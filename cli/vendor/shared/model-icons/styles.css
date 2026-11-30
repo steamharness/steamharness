@@ -1,0 +1,14 @@
+/* Lobe Icons, MIT: ./LICENSE. Bundled locally; no external requests are needed at runtime. */
+.model-brand { display: inline-block; flex: 0 0 16px; width: 16px; height: 16px; background-color: currentColor; mask: center / contain no-repeat; }
+.model-brand-openai { mask-image: url('./resources/model-icons/openai.svg'); }
+.model-brand-claude { mask-image: url('./resources/model-icons/claude.svg'); }
+.model-brand-gemini { mask-image: url('./resources/model-icons/gemini.svg'); }
+.model-brand-deepseek { mask-image: url('./resources/model-icons/deepseek.svg'); }
+.model-brand-qwen { mask-image: url('./resources/model-icons/qwen.svg'); }
+.model-brand-kimi { mask-image: url('./resources/model-icons/kimi.svg'); }
+.model-brand-minimax { mask-image: url('./resources/model-icons/minimax.svg'); }
+.model-brand-doubao { mask-image: url('./resources/model-icons/doubao.svg'); }
+.model-brand-grok { mask-image: url('./resources/model-icons/grok.svg'); }
+.model-brand-mistral { mask-image: url('./resources/model-icons/mistral.svg'); }
+.model-brand-meta { mask-image: url('./resources/model-icons/meta.svg'); }
+.model-brand-zhipu { mask-image: url('./resources/model-icons/zhipu.svg'); }
