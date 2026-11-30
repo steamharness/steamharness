@@ -116,6 +116,9 @@ importers:
       '@steamharness/kanban-project':
         specifier: workspace:*
         version: link:../shared/kanban-project
+      '@steamharness/model-icons':
+        specifier: workspace:*
+        version: link:../shared/model-icons
       '@steamharness/openai-responses':
         specifier: workspace:*
         version: link:../shared/openai-responses
@@ -364,6 +367,8 @@ importers:
       '@types/react-dom':
         specifier: ^19.0.0
         version: 19.3.0(@types/react@19.3.0)
+
+  shared/model-icons: {}
 
   shared/openai-responses: {}
 
