@@ -497,10 +497,16 @@ export default executor;`);
       await until(() => frameHeld, Boolean, 'The project iframe was not requested', 90_000);
       const loadingBounds = await page.locator('.studio-mode-loading').boundingBox();
       const editorBounds = await page.locator('.part.editor:not(.studio-steam-editors)').boundingBox();
-      for (const axis of ['x', 'y', 'width', 'height']) {
+      const chromeBounds = await page.locator('.studio-steam-window-chrome').boundingBox();
+      assert.equal(await page.locator('.studio-steam-window-chrome').evaluate(element => getComputedStyle(element).getPropertyValue('-webkit-app-region')), 'drag');
+      assert.ok(loadingBounds.y >= chromeBounds.y + chromeBounds.height - 1,
+        `Loading overlay must stay below the Steam header: ${JSON.stringify({ loadingBounds, chromeBounds })}`);
+      for (const axis of ['x', 'width']) {
         assert.ok(Math.abs(loadingBounds[axis] - editorBounds[axis]) <= 1,
           `Loading overlay must follow the settled editor layout: ${JSON.stringify({ loadingBounds, editorBounds })}`);
       }
+      assert.ok(loadingBounds.y + loadingBounds.height <= editorBounds.y + editorBounds.height + 1,
+        `Loading overlay must stay within the editor: ${JSON.stringify({ loadingBounds, editorBounds })}`);
       assert.equal(await page.locator('.studio-mode-switcher').getAttribute('aria-busy'), 'true');
       assert.equal(await page.locator('html.studio-mode-transition').count(), 0);
       await page.screenshot({ path: path.join(proof, `${language}-loading.png`) });
