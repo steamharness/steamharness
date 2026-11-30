@@ -62,7 +62,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
             return;
           }
           if(message?.type==='workflow-bot-credentials'){
-            if(projectDetails?.webCredentials===true&&message.version===1&&message.revision===projectDetails.revision&&document.activeElement===frame)
+            if(projectDetails?.webCredentials===true&&message.version===1&&message.revision===projectDetails.revision)
               vscode.postMessage({type:message.type,version:1,revision:projectDetails.revision});
             return;
           }

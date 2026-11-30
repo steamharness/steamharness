@@ -45,9 +45,11 @@ async function waitFor(read, message) {
 }
 
 async function launch(language, native, structured = native, useEnabled = structured, permissionPolicy = 'workspace', permissionSupport = useEnabled) {
-  const data = path.join(root, `data-${language}-${native}-${permissionPolicy}-${permissionSupport}`);
+  const home = path.join(root, `home-${language}-${native}-${permissionPolicy}-${permissionSupport}`);
+  await mkdir(home, { recursive: true });
+  const data = path.join(home, '.steamharness', 'accounts', 'local');
   const child = spawn(process.execPath, [path.join(workspace, 'cli/dist/index.js'), '--locale', language, 'web', directory, '--entry', entryId, '--host-stdio', '--no-open', '--json'], {
-    cwd: directory, env: { ...process.env, HOME: root, USERPROFILE: root, STEAMHARNESS_CLI_AUTH_DIR: path.join(root, 'auth'), STEAMHARNESS_WEB_HOST: 'studio',
+    cwd: directory, env: { ...process.env, HOME: home, USERPROFILE: home, STEAMHARNESS_CLI_AUTH_DIR: path.join(home, 'auth'), STEAMHARNESS_WEB_HOST: 'studio',
       STEAMHARNESS_SERVER_ADMIN_KEY: '', STEAMHARNESS_SERVER_URL: '' }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   const ended = once(child, 'exit');

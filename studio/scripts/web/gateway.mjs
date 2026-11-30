@@ -121,13 +121,14 @@ export async function startGateway({ config, directory, workbench, webviewDirect
       return json(res, 200, { ok: true });
     }
     if (input.action !== 'register' || !['project', 'hosted'].includes(input.kind) || !Number.isInteger(input.port) || input.port < 1 || input.port > 65_535 ||
-        [workbench, localPort, previewPort, adminPort, config.proxy?.port, ...(config.lan?.ports ?? [])].includes(input.port) || targets.size >= 512) {
+        [workbench, localPort, previewPort, adminPort, config.proxy?.port, ...(config.lan?.ports ?? [])].includes(input.port) || targets.size >= 512 ||
+        (input.credentialKey !== undefined && (input.kind !== 'project' || typeof input.credentialKey !== 'string' || !/^[a-f\d]{64}$/.test(input.credentialKey)))) {
       return json(res, 400, { error: 'invalid' });
     }
     const id = secret();
     // A private open response keeps the target owned by the extension host.
     // Losing that process also revokes the target, even without an explicit unregister.
-    targets.set(id, { port: input.port, registration: res });
+    targets.set(id, { port: input.port, registration: res, credentialKey: input.credentialKey });
     res.once('close', () => retireTarget(id));
     res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': 'application/x-ndjson' });
     res.write(`${JSON.stringify({ id })}\n`);
@@ -158,7 +159,8 @@ export async function startGateway({ config, directory, workbench, webviewDirect
     if (upgrade && req.headers.origin !== entry.origin || !['GET', 'HEAD'].includes(req.method) && req.headers.origin !== entry.origin) return;
     const host = `127.0.0.1:${lease.target.port}`;
     const webviewPort = webviewDirectory && localPreviewOrigins.has(lease.origin) ? localPort : undefined;
-    return { id: `lease:${id}`, port: lease.target.port, host, origin: entry.origin, ancestor: lease.origin, webviewPort, mount: `/p/${id}`, path: match[2] + url.search };
+    const credentialKey = !upgrade && req.method === 'POST' && /^\/entries\/[\w-]+\/api\/message$/.test(match[2]) ? lease.target.credentialKey : undefined;
+    return { id: `lease:${id}`, port: lease.target.port, host, origin: entry.origin, ancestor: lease.origin, webviewPort, mount: `/p/${id}`, path: match[2] + url.search, credentialKey };
   }
 
   function select(req, entries) {

@@ -4,8 +4,8 @@ import { mkdir, open, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as wait } from 'node:timers/promises';
-import { BOT_CREDENTIAL_MAX_FIELDS, isBotCredentialFieldName, parseBotCredentialSlot,
-  type BotCredentialCaptureReceipt, type BotCredentialFieldType, type BotCredentialStructure } from '../../../../harness/src/types/bot-credential';
+import { isBotCredentialFieldName, parseBotCredentialSlot, type BotCredentialCaptureReceipt, type BotCredentialStructure } from '../../../../harness/src/types/bot-credential';
+import { describeStudioCredentialShape } from '../../../upstream/vscode/src/vs/workbench/common/studioBotCredentialShape';
 import { parseBotCredentialUse, type BotCredentialUse, type BotCredentialUseResult } from '../../../../harness/src/types/bot-credential-use';
 import { DEVELOPER_ASSISTANT_PROJECT_ID } from './assistant-workspace';
 
@@ -116,29 +116,7 @@ function readObject(value: string): Record<string, unknown> | undefined {
 
 /** Report shape without samples, values, nested content, parser errors, or arbitrary property names. */
 export function describeBotCredential(slot: BotCredentialSlot, value: string): BotCredentialStructure {
-  const object = slot.kind === 'structured' || slot.kind === legacyPairKind ? readObject(value) : undefined;
-  const entries = Object.entries(object ?? {});
-  if (!entries.length) return { format: 'hidden' };
-  const candidates = entries.filter(([name]) => isBotCredentialFieldName(name)).slice(0, BOT_CREDENTIAL_MAX_FIELDS);
-  const names = new Set(candidates.map(([name]) => name));
-  // Pasted JSON can nest very deeply. Compare only the bounded display names,
-  // without recursion or retaining a second copy of every secret in the input.
-  const pending: unknown[] = [object];
-  while (pending.length && names.size) {
-    const item = pending.pop();
-    if (item && typeof item === 'object') {
-      for (const child of Object.values(item)) pending.push(child);
-    } else {
-      const text = String(item).trim();
-      if (text && text.length <= 64) for (const name of names) {
-        if (name === text || text.length >= 4 && name.includes(text)) names.delete(name);
-      }
-    }
-  }
-  if (!names.size) return { format: 'hidden' };
-  const fields = candidates.filter(([name]) => names.has(name)).map(([name, field]) => ({ name,
-    type: (field === null ? 'null' : Array.isArray(field) ? 'array' : typeof field) as BotCredentialFieldType }));
-  return { format: 'object', fields, ...(fields.length < entries.length && { partial: true }) };
+  return slot.kind === 'structured' || slot.kind === legacyPairKind ? describeStudioCredentialShape(value) : { format: 'hidden' };
 }
 
 export function parseStructuredCredential(value: string): Record<string, string> | undefined {
@@ -150,6 +128,14 @@ export function parseStructuredCredential(value: string): Record<string, string>
 
 function isPrivateKeyText(value: string): boolean {
   return /^-----BEGIN ((?:(?:OPENSSH|RSA|EC|DSA|ENCRYPTED) )?PRIVATE KEY)-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+-----END \1-----(?:\r?\n)?$/.test(value);
+}
+
+export function parseStoredBotCredential(slot: BotCredentialSlot, stored: string | undefined) {
+  if (stored === undefined) return;
+  if (!fitsStorage(stored)) return null;
+  if (slot.kind === 'structured' || slot.kind === legacyPairKind) return parseStructuredCredential(stored) ?? null;
+  if (slot.kind === 'ssh-private-key') return isPrivateKeyText(stored) ? stored : null;
+  return usableText(stored) ? stored : null;
 }
 
 /** Only called with a native file-picker result. No path from the Bot reaches here. */
@@ -234,11 +220,7 @@ export function createBotCredentialVault(store: SecretStore, profile: string, pr
       await requireStorage(signal);
       const stored = await getSaved(slot, signal);
       await requireStorage(signal);
-      if (stored === undefined) return;
-      if (!fitsStorage(stored)) return null;
-      if (slot.kind === 'structured' || slot.kind === legacyPairKind) return parseStructuredCredential(stored) ?? null;
-      if (slot.kind === 'ssh-private-key') return isPrivateKeyText(stored) ? stored : null;
-      return usableText(stored) ? stored : null;
+      return parseStoredBotCredential(slot, stored);
     },
     async list(signal?: AbortSignal): Promise<BotCredentialSummary[]> {
       await requireStorage(signal);

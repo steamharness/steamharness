@@ -157,6 +157,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   let authenticationInitialized = false;
   let authCheck: AbortController | undefined;
   const sensitiveTokens = new Set<string>();
+  const previewCredentialKey = options.host?.botCredentialPreviewKey && Buffer.from(options.host.botCredentialPreviewKey);
+  if (options.host?.botCredentialPreviewKey) sensitiveTokens.add(options.host.botCredentialPreviewKey);
   const rememberModelKeys = (settings: UserSettings) => { for (const model of settings.agent.models ?? []) if (model.source === "third-party") sensitiveTokens.add(model.apiKey); };
   rememberModelKeys(userSettings);
   let resourceProjects = options.host?.resourceProjects ?? [];
@@ -1213,8 +1215,12 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
             json(response, 200, { messages: await handleMessage(message) }); return;
           }
           let messages: Message[] = [];
-          const local = !studioPreviewMount(request) && host.host === new URL(origin).host;
-          const operation = () => handleMessage(message, local && !!artifactStore, local && !!credentialHost).then(value => { messages = value; });
+          const mount = studioPreviewMount(request), sameHost = host.host === new URL(origin).host;
+          const local = !mount && sameHost;
+          const proof = request.headers['x-steamharness-preview-credential'];
+          const credentialAccess = previewCredentialKey ? sameHost && !!mount && typeof proof === 'string' && /^[a-f\d]{64}$/.test(proof)
+            && timingSafeEqual(Buffer.from(proof), previewCredentialKey) : local;
+          const operation = () => handleMessage(message, local && !!artifactStore, credentialAccess && !!credentialHost).then(value => { messages = value; });
           const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-method-state', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
             || message.type === 'agent-command' && message.command?.type === 'cancel';
           const task = concurrent ? operation() : mutations.catch(() => undefined).then(operation);

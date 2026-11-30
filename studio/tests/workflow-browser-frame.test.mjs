@@ -98,7 +98,7 @@ test('only the same-host desktop frame can use the native picker, drop and path 
 
 test('the usage bridge forwards only the bound frame revision and strips directory overrides', () => {
   const posted = [], received = [];
-  const projectDetails = { version: 1, revision: 'open-project', localUsage: true };
+  const projectDetails = { version: 1, revision: 'open-project', localUsage: true, webCredentials: true };
   const html = module.exports.projectFrameHtml('http://127.0.0.1:3000/entries/main/', 'Project', 'file:///project', 'light', 'nonce', 'en',
     undefined, undefined, false, false, true, undefined, { projectDetails });
   const dom = new JSDOM(html, { runScripts: 'dangerously', url: 'https://studio.test/', beforeParse(window) {
@@ -116,5 +116,12 @@ test('the usage bridge forwards only the bound frame revision and strips directo
     send(incoming, 'http://127.0.0.1:3000');
     const { uri: _uri, ...expected } = incoming;
     assert.deepEqual(posted.filter(item => item.type === incoming.type).map(item => JSON.parse(JSON.stringify(item))), [expected]);
+    assert.notEqual(dom.window.document.activeElement, frame);
+    const credentials = { type: 'workflow-bot-credentials', version: 1, revision: projectDetails.revision };
+    send(credentials, 'https://other.test');
+    send(credentials, 'http://127.0.0.1:3000', dom.window);
+    send({ ...credentials, revision: 'closed' }, 'http://127.0.0.1:3000');
+    send({ ...credentials, uri: 'file:///wrong' }, 'http://127.0.0.1:3000');
+    assert.deepEqual(posted.filter(item => item.type === credentials.type).map(item => JSON.parse(JSON.stringify(item))), [credentials]);
   } finally { dom.window.close(); }
 });

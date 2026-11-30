@@ -30,6 +30,7 @@ export interface WebReady {
   botMemoryProtocolVersion?: number;
   botCredentialProtocolVersion?: number;
   botCredentialCaptureReceiptVersion?: number;
+  botCredentialPreviewVersion?: number;
   workflowScheduleProtocolVersion?: number;
   folderBotProfileVersion?: number;
   userSettingsProtocolVersion?: number;
@@ -46,6 +47,7 @@ export interface WebSession {
   closed: Promise<void>;
   retired?: Promise<void>;
   workflowScheduleKey?: string;
+  botCredentialPreviewKey?: string;
   close(): Promise<void>;
   updateAuth(connection?: Connection, ai?: Connection): void;
   connectPlatform?(purpose: 'project' | 'ai' | 'web-app', entryId: string, interactive?: boolean): Promise<void>;
@@ -95,7 +97,7 @@ export interface Launcher {
   readProjectUsage?(input: unknown): Promise<ProjectUsageSnapshot | undefined> | undefined;
   readProjectRuntimeDependencies?(uri: unknown, projectId: unknown, managed: unknown): Promise<readonly import('@steamharness/project-info/details').ProjectRuntimeDependency[] | undefined>;
   openHostedSidebar?: OpenHostedSidebar;
-  previewWeb?: (url: string, kind: 'project' | 'hosted') => Promise<{ url: URL; mount: string; dispose(): Promise<void> }>;
+  previewWeb?: (url: string, kind: 'project' | 'hosted', credentialKey?: string) => Promise<{ url: URL; mount: string; dispose(): Promise<void> }>;
   inspectAssistant(target: AssistantWorkspaceFolder, folders: AssistantWorkspaceFolder[]): Promise<{ projects: Omit<Project, 'uri'>[]; errors: string[] }>;
   localAssistantDirectory?(): Promise<string>;
   listBuiltinProjectDirectories?(): Promise<{ directories: string[]; pending?: boolean }>;

@@ -16,6 +16,7 @@
   "The credential is too large to save (maximum 64 KiB).": "凭据过大，无法保存（最大 64 KiB）。",
   "The credential changed or was removed. Reopen it before trying again.": "该凭据已被修改或删除，请重新打开后再试。",
   "System-protected credential storage is unavailable. No credential was saved.": "系统保护的凭据存储不可用，没有保存凭据。",
+  "Could not open credential management. Check workspace trust and browser storage, then try again.": "无法打开凭据管理。请确认工作区受信任、浏览器允许存储数据后再试。",
   "System-protected credential storage is unavailable. No query was sent.": "系统保护的凭据存储不可用，没有发起查询。",
   "Bot credentials: {0}": "Bot 凭据库：{0}",
   "Background Bot: {0}": "后台 Bot：{0}",

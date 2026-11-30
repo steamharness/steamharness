@@ -23,6 +23,7 @@ const { outputFiles } = await build({ stdin: { contents: `
       export const Uri = { parse: value => wrap(new URL(value)), file: value => wrap(pathToFileURL(value)) };
       export const workspace = { get isTrusted() { return globalThis.credentialManagementFixture.trusted; } };
       export const env = { uiKind: 1 }, UIKind = { Desktop: 1 };
+      export const window = { showWarningMessage() {} };
       export const commands = { executeCommand: (...args) => globalThis.credentialManagementFixture.command(...args),
         registerCommand: (...args) => globalThis.credentialManagementFixture.register(...args) };
     ` }));
@@ -87,7 +88,7 @@ test('the browser vault receives only an authorized prefix and rejects stale acc
     assert.fail(`Unexpected command: ${name}`);
   } };
   const scope = { projectId: randomUUID(), projectDirectory: root, entryId: 'main' };
-  const open = registerWebBotCredentialManagement({ globalStorageUri: { fsPath: root }, subscriptions }, () => owner);
+  const { open, vault } = registerWebBotCredentialManagement({ globalStorageUri: { fsPath: root }, subscriptions }, () => owner);
   const target = { scope, name: 'Fixture Bot', recheck: async () => trusted };
   const controller = new AbortController();
   await open(target, owner, controller.signal);
@@ -111,4 +112,23 @@ test('the browser vault receives only an authorized prefix and rejects stale acc
   controller.abort();
   assert.deepEqual(dismissed, [current]);
   assert.equal(await authorize(current), undefined);
+  const run = new AbortController();
+  let idInUse;
+  const pending = Promise.withResolvers();
+  globalThis.credentialManagementFixture.command = async (name, id) => {
+    if (name === 'studio.internalDismissWebBotCredentials') { dismissed.push(id); return; }
+    assert.equal(name, 'studio.internalRunWebBotCredential');
+    idInUse = id;
+    const access = await commands.get('studio.internalWebBotCredentialAccess')(id);
+    assert.equal(access.prefix, first);
+    assert.deepEqual(access.request, { action: 'capture', slot: { name: 'fixture', kind: 'password' } });
+    pending.resolve();
+    return new Promise(() => {});
+  };
+  const operation = vault(target, owner, run.signal).capture({ name: 'fixture', kind: 'password' }, run.signal);
+  await Promise.race([pending.promise, operation]);
+  run.abort();
+  await assert.rejects(operation, { name: 'AbortError' });
+  assert.equal(await commands.get('studio.internalWebBotCredentialAccess')(idInUse), undefined);
+  assert.equal(dismissed.at(-1), idInUse);
 });

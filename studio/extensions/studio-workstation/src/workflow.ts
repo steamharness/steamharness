@@ -219,7 +219,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const revision = ++previewRevision;
       await retiredPreview;
       if (session.ready.studioPreviewProtocolVersion !== 1) throw new Error(t("Update this project's SteamHarness CLI to run it in Studio Web."));
-      const mounted = await launcher.previewWeb(session.ready.url, 'project');
+      const mounted = await launcher.previewWeb(session.ready.url, 'project', session.botCredentialPreviewKey);
       if (closed || revision !== previewRevision) { await mounted.dispose(); throw new Error(t('The project is no longer open.')); }
       return preview = mounted;
     };
@@ -264,7 +264,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         identity: [project.id, project.distribution].join(':'), managed: !!project.folderBot,
       }, () => !closed && projectAvailable(project), launcher.readProjectUsage,
       launcher.openWebProjectCredentials && project.projectType === 'bot' && !project.folderBot?.background ? signal => launcher.openWebProjectCredentials!(project, signal)
-        .catch(() => { void vscode.window.showWarningMessage(t('System-protected credential storage is unavailable. No credential was saved.')); }) : undefined);
+        .catch(() => { if (!signal.aborted) void vscode.window.showWarningMessage(t('Could not open credential management. Check workspace trust and browser storage, then try again.')); }) : undefined);
       const pickerBinding = bindProjectPathPicker(panel.webview, workingDirectory);
       const localFilePaths = !vscode.env.remoteName && !launcher.previewWeb;
       const pathOpenBinding = bindProjectPathOpen(panel.webview, workingDirectory, localFilePaths && vscode.env.uiKind === vscode.UIKind.Desktop);

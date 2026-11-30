@@ -56,7 +56,7 @@ function registerTarget(endpoint: Endpoint, input: Record<string, unknown>, sign
 }
 
 /** Register only a URL returned by the local CLI or the built-in app runner. */
-export async function studioPreview(source: string, kind: 'project' | 'hosted') {
+export async function studioPreview(source: string, kind: 'project' | 'hosted', credentialKey?: string) {
   const local = new URL(source);
   if (local.protocol !== 'http:' || local.hostname !== '127.0.0.1' || !local.port || local.username || local.password) throw new Error(t('Unable to open the remote preview.'));
   const endpoint = parse(await readFile(process.env.STEAMHARNESS_STUDIO_WEB_REGISTRY!, 'utf8'));
@@ -68,7 +68,7 @@ export async function studioPreview(source: string, kind: 'project' | 'hosted') 
     if (id) await control(endpoint, 'targets', { action: 'unregister', id }).catch(() => undefined);
   })();
   try {
-    id = await registerTarget(endpoint, { action: 'register', port: Number(local.port), kind }, lifetime.signal);
+    id = await registerTarget(endpoint, { action: 'register', port: Number(local.port), kind, ...(credentialKey && { credentialKey }) }, lifetime.signal);
     clearTimeout(timer);
     const result = await vscode.commands.executeCommand<{ url?: string }>('studio.internalWebAccess', 'preview', { id });
     if (!result?.url) throw new Error(t('Unable to open the remote preview.'));

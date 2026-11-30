@@ -120,6 +120,7 @@ export async function startProjectCli(options: {
   folderBot?: Project['folderBot'];
   localBotArtifactLabel?: string;
   botCredentials?(entryId: string, label: string, action: BotCredentialAction, signal: AbortSignal): Promise<BotCredentialResult>;
+  botCredentialPreviewKey?: string;
   backgroundBotCredentials?: BackgroundBotCredentialAccess;
   workflowScheduleKey?: string;
   assistantProjectDir?: string;
@@ -148,7 +149,7 @@ export async function startProjectCli(options: {
   const child: ChildProcess | NonNullable<typeof transport> = transport || spawn(options.nodePath, args,
     { cwd: options.projectDir, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal: options.signal });
   const events = new EventEmitter();
-  const secrets = new Set([options.studioControl?.token, options.workflowScheduleKey].filter((token): token is string => !!token));
+  const secrets = new Set([options.studioControl?.token, options.workflowScheduleKey, options.botCredentialPreviewKey].filter((token): token is string => !!token));
   const rememberModels = (settings?: StudioUserSettings) => { for (const model of settings?.agent.models ?? []) if (model.source === 'third-party') secrets.add(model.apiKey); };
   rememberModels(options.userSettings);
   const cleanError = (message: string): string => { for (const token of secrets) { message = message.replaceAll(token, '[redacted]'); } return message; };
@@ -262,6 +263,7 @@ export async function startProjectCli(options: {
       child.once('error', failed); child.once('close', exited); child.stdout?.on('data', received);
       child.stdin?.write(`${JSON.stringify({ type: 'configure', surface: options.surface, platform: options.platform === true, ...authentication, userSettings: options.userSettings, assistant: options.assistant, assistantProjectDir: options.assistantProjectDir, folderBot: options.folderBot && { ...options.folderBot, projectId: options.expectedProjectId }, resourceProjects: options.resourceProjects ?? [],
         ...(options.localBotArtifactLabel && { localBotArtifacts: true, localBotArtifactLabel: options.localBotArtifactLabel }),
+        ...(options.botCredentialPreviewKey && { botCredentialPreviewKey: options.botCredentialPreviewKey }),
         ...(options.botCredentials && { ...(options.backgroundBotCredentials ? { backgroundBotCredentials: true } : { localBotCredentials: true }), localBotCredentialStructured: true, localBotCredentialUse: true,
           localBotCredentialConversationApproval: true, localBotCredentialPermissionPolicy: true, botCredentialUseOperations,
           botCredentialScopedOperations: options.backgroundBotCredentials ? botCredentialScopedOperations.filter(operation => !operation.requiresTool) : botCredentialScopedOperations }), workflowScheduleKey: options.workflowScheduleKey })}\n`);
@@ -292,6 +294,7 @@ export async function startProjectCli(options: {
             const { turn, ...payload } = reply;
             const action = parseBotCredentialAction(background ? payload : reply);
             if (!entry || !action || (options.assistant || options.folderBot || background) && entry.entryId !== options.entryId) { respond('unavailable'); return; }
+            if (options.botCredentialPreviewKey && ready.botCredentialPreviewVersion !== 1) { respond('unavailable'); return; }
             const use = action.action === 'use' && action.use;
             if (background && use && use.connector === 'host'
               && botCredentialScopedOperations.some(operation => operation.id === use.operation && operation.requiresTool)) { respond('unavailable'); return; }
@@ -344,6 +347,7 @@ export async function startProjectCli(options: {
       });
     }
     return { ready, closed, close, retired, workflowScheduleKey: transport?.getScheduleKey() ?? options.workflowScheduleKey,
+      botCredentialPreviewKey: ready.botCredentialPreviewVersion === 1 ? options.botCredentialPreviewKey : undefined,
       hostTurn: ready.hostConversationProtocolVersion !== 1 ? undefined : (entryId, input) => new Promise((resolve,reject) => {
         const id = globalThis.crypto.randomUUID(), line = JSON.stringify({ type:'host-turn', requestId:id, entryId, input });
         if (line.length > 256_000 || closing || finished || !child.stdin?.writable) { reject(new Error('Background conversation unavailable.')); return; }

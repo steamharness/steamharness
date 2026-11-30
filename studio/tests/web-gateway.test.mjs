@@ -288,10 +288,11 @@ test('the remote listener gates HTTP, upgrades and previews even with a loopback
   assert.equal((await request(workbenchOrigin, endpoint + 'manage', { Cookie: cookie }, { action: 'generate' })).status, 403);
   assert.equal((await request(workbenchOrigin, endpoint + 'manage', { Cookie: cookie }, { action: 'stop' })).status, 403);
 
-  const register = async () => {
+  const credentialKey = 'a'.repeat(64);
+  const register = async (credentials = false) => {
     const controller = new AbortController();
     const registry = await fetch(`http://127.0.0.1:${gateway.registry.port}/targets`, { method: 'POST', signal: controller.signal,
-      headers: { Authorization: `Bearer ${gateway.registry.key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'register', kind: 'hosted', port: target }) });
+      headers: { Authorization: `Bearer ${gateway.registry.key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'register', kind: credentials ? 'project' : 'hosted', port: target, ...(credentials && { credentialKey }) }) });
     const registration = registry.body.getReader();
     const { id } = JSON.parse(Buffer.from((await registration.read()).value).toString());
     return { id, controller, registration };
@@ -314,6 +315,18 @@ test('the remote listener gates HTTP, upgrades and previews even with a loopback
   assert.equal(content.headers.get('service-worker-allowed'), null);
   assert.equal(record.at(-1).cookie, undefined);
   assert.equal(record.at(-1)['x-steamharness-preview-mount'], mount);
+  const header = 'x-steamharness-preview-credential';
+  const postPreview = (path, headers) => request(previewOrigin, path, headers, { type: 'ready' });
+  assert.equal((await postPreview(mount + '/entries/main/api/message', { [header]: 'b'.repeat(64) })).status, 200);
+  assert.equal(record.at(-1)[header], undefined);
+  const credentialRegistration = await register(true);
+  const credentialPreview = await (await request(workbenchOrigin, endpoint + 'preview', { Cookie: cookie }, { id: credentialRegistration.id })).json();
+  const credentialMount = new URL(credentialPreview.url).pathname;
+  assert.equal((await postPreview(credentialMount + '/entries/main/api/message', { [header]: 'b'.repeat(64) })).status, 200);
+  assert.equal(record.at(-1)[header], credentialKey);
+  assert.equal((await request(previewOrigin, credentialMount + '/')).status, 200);
+  assert.equal(record.at(-1)[header], undefined);
+  credentialRegistration.controller.abort();
   const previewSocket = await upgrade(undefined, previewOrigin, mount + '/socket');
   assert.match(previewSocket.response, /101 Switching Protocols/);
   const previewClosed = once(previewSocket.socket, 'close');

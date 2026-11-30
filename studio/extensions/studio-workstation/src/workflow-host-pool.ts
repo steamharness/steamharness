@@ -64,6 +64,7 @@ export class AggregateWebHostPool {
           const url = new URL(ready.url); url.pathname = `/entries/${project.entryId}/`;
           return { ...ready, url: url.href };
         },
+        get botCredentialPreviewKey() { return released ? undefined : current.botCredentialPreviewKey; },
         closed, close: release, reconnect: () => current.reconnect(),
         get hostTurn(): WebSession['hostTurn'] {
           const call = current.hostTurn;

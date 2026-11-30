@@ -8,7 +8,7 @@ function filtered(raw) {
   return headers;
 }
 
-export function relayHeaders(req, { host, proof, mount, webviewPort, upgrade = false }) {
+export function relayHeaders(req, { host, proof, mount, webviewPort, credentialKey, upgrade = false }) {
   const headers = filtered(req.headers);
   for (const key of Object.keys(headers)) {
     if (/^(forwarded$|x-forwarded-|x-original-|x-steamharness-)/.test(key)) delete headers[key];
@@ -17,11 +17,12 @@ export function relayHeaders(req, { host, proof, mount, webviewPort, upgrade = f
   if (proof) headers['x-steamharness-gateway'] = proof;
   delete headers.referer;
   if (mount) {
-    // The only preview credential is in its path; never pass browser cookies to a project.
+    // Never pass workbench credentials or let a browser set the host's credential proof.
     delete headers.cookie;
     delete headers['sec-fetch-site'];
     if (headers.origin && headers.origin !== 'null') headers.origin = `http://${host}`;
     headers['x-steamharness-preview-mount'] = mount;
+    if (credentialKey) headers['x-steamharness-preview-credential'] = credentialKey;
   } else {
     if (webviewPort) headers['x-steamharness-webview-port'] = String(webviewPort);
     if (headers.cookie) headers.cookie = headers.cookie.split(';').filter(value => !value.trimStart().startsWith('__Host-steamharness-studio=')).join(';');

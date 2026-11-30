@@ -21,6 +21,8 @@ export interface WebHostConfiguration {
   localBotArtifacts?: true;
   localBotArtifactLabel?: string;
   localBotCredentials?: true;
+  /** Per-workbench lease, supplied over stdio and never sent to the preview page. */
+  botCredentialPreviewKey?: string;
   backgroundBotCredentials?: true;
   localBotCredentialStructured?: true;
   localBotCredentialUse?: true;
@@ -123,6 +125,8 @@ export function parseHostConfiguration(value: unknown): WebHostConfiguration {
       localBotArtifactLabel: typeof configuration.localBotArtifactLabel === 'string' ? configuration.localBotArtifactLabel.trim().slice(0, 160) : undefined } : {}),
     ...(backgroundBotCredentials && { backgroundBotCredentials: true as const }),
     ...(localBotCredentials && { localBotCredentials: true as const }),
+    ...(localBotCredentials && typeof configuration.botCredentialPreviewKey === 'string' && /^[a-f\d]{64}$/.test(configuration.botCredentialPreviewKey)
+      && { botCredentialPreviewKey: configuration.botCredentialPreviewKey }),
     ...(localBotCredentials || backgroundBotCredentials ? {
       ...(configuration.localBotCredentialStructured === true && { localBotCredentialStructured: true as const }),
       ...(configuration.localBotCredentialStructured === true && configuration.localBotCredentialUse === true && { localBotCredentialUse: true as const,

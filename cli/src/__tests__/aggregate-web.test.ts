@@ -28,7 +28,7 @@ async function fixture(options: {
   restrictedEntry?: string;
   folderHistory?: ConversationSession[];
   recovery?: 'manual' | 'automatic';
-  credentials?: { host: BotCredentialHost; policy?: 'read-only' | 'workspace' | 'auto'; ceiling?: 'read-only' | 'workspace' | 'auto'; legacy?: boolean };
+  credentials?: { host: BotCredentialHost; policy?: 'read-only' | 'workspace' | 'auto'; ceiling?: 'read-only' | 'workspace' | 'auto'; legacy?: boolean; previewKey?: string };
 } = {}) {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'aggregate-web-'))); folders.push(directory);
   const history = await realpath(await mkdtemp(path.join(os.tmpdir(), 'aggregate-web-history-'))); folders.push(history);
@@ -96,10 +96,11 @@ async function fixture(options: {
   };
   const folderBot = options.folderHistory && { id: randomUUID(), directory, projectId: id, background: true, permissionCeiling: options.credentials?.ceiling ?? 'read-only' };
   const host = folderBot || options.connection || options.credentials || options.platform !== undefined ? { surface: 'editor' as const, platform: options.platform, connection: options.connection, folderBot,
-    ...(options.credentials && { backgroundBotCredentials: true as const, localBotCredentialStructured: true as const, localBotCredentialUse: true as const, userSettings: { agent: { permissionPolicy: options.credentials.policy ?? 'workspace' } } }) } : undefined;
+    ...(options.credentials && { ...(options.credentials.previewKey ? { localBotCredentials: true as const, botCredentialPreviewKey: options.credentials.previewKey } : { backgroundBotCredentials: true as const }),
+      localBotCredentialStructured: true as const, localBotCredentialUse: true as const, userSettings: { agent: { permissionPolicy: options.credentials.policy ?? 'workspace' } } }) } : undefined;
   const open = async () => { const app = await startWebServer({ projectDir: directory, dataDir: history, runtime, onWebAppConfigurationChanged: options.configurationChanged, host, botCredentialHost: options.credentials?.host }); apps.push(app); return app; };
   let app = await open();
-  const post = (entryId: string, message: object) => fetch(`${app.origin}/entries/${entryId}/api/message`, { method: 'POST', headers: { Authorization: `Bearer ${new URLSearchParams(new URL(app.url).hash.slice(1)).get('session')}`, 'Content-Type': 'application/json' }, body: JSON.stringify(message) });
+  const post = (entryId: string, message: object, headers = {}) => fetch(`${app.origin}/entries/${entryId}/api/message`, { method: 'POST', headers: { Authorization: `Bearer ${new URLSearchParams(new URL(app.url).hash.slice(1)).get('session')}`, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(message) });
   const call = async (entryId: string, message: object) => {
     const response = await post(entryId, message);
     if (!response.headers.get('content-type')?.includes('application/json')) {
@@ -110,6 +111,25 @@ async function fixture(options: {
   };
   return { directory, entries, runtime, active, storage, post, call, resolveLiveInput, state: (entryId: string) => call(entryId, { type: 'ready' }), get app() { return app; }, async reopen() { await app.close(); apps.splice(apps.indexOf(app), 1); app = await open(); } };
 }
+
+it('admits Web Bot credentials only through its authorized Studio preview', async () => {
+  const previewKey = 'd'.repeat(64), host = vi.fn<BotCredentialHost>(async () => 'managed');
+  const f = await fixture({ credentials: { host, previewKey } });
+  const mount = { 'x-steamharness-preview-mount': `/p/${'a'.repeat(43)}` };
+  const proof = { 'x-steamharness-preview-credential': previewKey };
+  for (const headers of [{}, mount, proof, { ...mount, 'x-steamharness-preview-credential': 'e'.repeat(64) }]) {
+    expect((await f.post('agent', { type: 'bot-credentials-manage' }, headers)).status).toBe(400);
+  }
+  expect(host).not.toHaveBeenCalled();
+  expect((await f.post('agent', { type: 'bot-credentials-manage' }, { ...mount, ...proof })).status).toBe(200);
+  expect(host).toHaveBeenCalledExactlyOnceWith('agent', { action: 'manage' }, expect.any(AbortSignal));
+  const sent = await f.post('agent', { type: 'send', text: 'Use my saved credential', attachments: [], params: {} }, { ...mount, ...proof });
+  expect(sent.status).toBe(200);
+  expect(await sent.text()).not.toContain(previewKey);
+  await vi.waitFor(() => expect(f.runtime.run).toHaveBeenCalledOnce());
+  expect(vi.mocked(f.runtime.run).mock.calls[0][0].allowBotCredentialInput).toBe(true);
+  f.active.get('agent')?.finish({ status: 'success' });
+});
 
 it.each(['disabled', 'manual', 'automatic'] as const)('settles interrupted IM history using %s recovery without replaying from a history read', async recovery => {
   const conversationId = randomUUID(), requestId = randomUUID();

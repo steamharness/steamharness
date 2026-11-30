@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { homedir } from 'node:os';
 import { realpath, stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { inspectProjectCli, resolveProjectCli, startProjectCli, requestProjectCliConfiguration, type StudioControlConfiguration } from './workflow-cli-process';
 import type { Launcher, WebSession } from './workflow-cli-types';
 import { startLegacyLocalFrame } from './workflow-legacy-frame';
@@ -246,7 +246,19 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     resolveManaged: account.platform ? uri => vscode.commands.executeCommand<ManagedUsageTarget | undefined>('studio.internalResolveFolderBotUsage', uri) : undefined,
     trusted: credentialFolderTrusted,
   });
-  const showWebCredentials = browser ? registerWebBotCredentialManagement(context, credentialOwner) : undefined;
+  const webCredentials = browser ? registerWebBotCredentialManagement(context, credentialOwner) : undefined;
+  const webCredentialTarget = async (project: Project, entryId: string) => {
+    const uri = project.folderBot ? project.uri : vscode.Uri.file(project.folderPath).toString();
+    const target = await resolveCredentialTarget({ uri, projectId: project.id, entryId });
+    if (target === 'untrusted') throw new Error(t('Trust the current workspace first.'));
+    if (!target) throw new Error('The Bot credential target is unavailable.');
+    const workdir = !project.folderBot && project.assistant?.workdir;
+    return workdir ? { ...target, scope: { ...target.scope, workdir }, recheck: async () => {
+      try { assertAssistantWorkspace(project.assistant!); }
+      catch { return false; }
+      return await credentialFolderTrusted(workdir) && await target.recheck();
+    } } : target;
+  };
   const openCredentials = !desktop && !browser ? undefined : async (input: unknown, owner: unknown) => {
     const accountScope = await captureScope();
     const signal = AbortSignal.any([controller.signal, accountScope.lifetime.signal]);
@@ -254,7 +266,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     const target = await resolveCredentialTarget(input);
     if (target === 'untrusted') throw new Error(t('Trust the current workspace first.'));
     if (!target || signal.aborted || owner !== credentialOwner()) return;
-    if (showWebCredentials) { await showWebCredentials(target, accountScope.workspace?.owner ?? null, signal); return; }
+    if (webCredentials) { await webCredentials.open(target, accountScope.workspace?.owner ?? null, signal); return; }
     const { projectId, entryId, projectDirectory, instanceId, workdir } = target.scope;
     const result = await botCredentials({ id: projectId, folderPath: projectDirectory,
       folderBot: instanceId && workdir ? { id: instanceId, directory: workdir } : undefined,
@@ -442,19 +454,13 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     listBuiltinProjectDirectories: localDesktop ? listBuiltinProjectDirectories : undefined,
     isBuiltinProjectDirectory,
     openBotCredentials: openCredentials,
-    openWebProjectCredentials: showWebCredentials ? async (project, signal) => {
+    openWebProjectCredentials: webCredentials ? async (project, signal) => {
       const accountScope = await captureScope();
       const lifetime = AbortSignal.any([controller.signal, accountScope.lifetime.signal, signal]);
       const owner = accountScope.workspace?.owner ?? null;
-      const uri = project.folderBot ? project.uri : vscode.Uri.file(project.folderPath).toString();
-      const target = await resolveCredentialTarget({ uri, projectId: project.id, entryId: project.entryId });
-      if (!target || target === 'untrusted' || owner !== credentialOwner() || lifetime.aborted) return;
-      const workdir = !project.folderBot && project.assistant?.workdir;
-      await showWebCredentials(workdir ? { ...target, scope: { ...target.scope, workdir }, recheck: async () => {
-        try { assertAssistantWorkspace(project.assistant!); }
-        catch { return false; }
-        return await credentialFolderTrusted(workdir) && await target.recheck();
-      } } : target, owner, lifetime);
+      const target = await webCredentialTarget(project, project.entryId);
+      if (lifetime.aborted) return;
+      await webCredentials.open(target, owner, lifetime);
     } : undefined,
     inspectAssistant: async (target, folders) => {
       assertAvailable();
@@ -481,16 +487,21 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       const runtime = await selectedRuntime();
       const embeddedAccount = account.platform && options?.embedded === true && !project.entries.some(entry => entry.webApp);
       const localArtifacts = options?.embedded === true && desktop && !project.folderBot?.background && project.entries.some(entry => entry.type === 'bot');
+      const browserCredentialKey = webCredentials && options?.embedded === true && !project.folderBot?.background && project.entries.some(entry => entry.type === 'bot')
+        ? await Promise.resolve(vscode.commands.executeCommand<string | undefined>('studio.internalWebBotCredentialLeaseKey')).catch(() => undefined) : undefined;
+      const webCredentialHost = webCredentials && browserCredentialKey && options?.embedded === true && !project.folderBot?.background
+        && project.entries.some(entry => entry.type === 'bot');
       const backgroundCredentials = options?.backgroundBotCredentials;
       const backgroundCredentialHost = backgroundCredentials && !backgroundCredentials.signal.aborted && desktop && !options?.embedded && surface === 'editor'
         && !project.assistant && project.folderBot?.background !== false && await canAccessBotCredentialStorage(context) ? backgroundCredentials : undefined;
       const projectDirectory = await realpath(project.folderPath);
       scopeSignal.throwIfAborted();
-      // Keep desktop-only Bot capabilities and unattended callers out of the
-      // ordinary interactive pool, even when their account data is shared.
+      // Keep unattended callers separate. Browser vault requests must also go
+      // back to their originating workbench, not the first client of a shared CLI.
       const key = JSON.stringify([scope.data, scope.workspace?.owner, projectDirectory, project.id, project.distribution, surface, project.assistant ?? null,
         runtime.identity, account.platform, options?.embedded === true, embeddedAccount, project.folderBot ?? null, localArtifacts,
-        backgroundCredentialHost ? randomUUID() : null]);
+        backgroundCredentialHost ? randomUUID() : null, ...(webCredentialHost ? ['web-credentials'] : [])]);
+      const previewKey = webCredentialHost && /^[a-f\d]{64}$/.test(browserCredentialKey) ? createHmac('sha256', browserCredentialKey).update(key).digest('hex') : undefined;
       const lease = await hosts.acquire(
       key, project,
       async (port, hostSignal) => {
@@ -545,10 +556,19 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
           folderBot: project.folderBot,
           localBotArtifactLabel: localArtifacts ? project.folderBot ? project.name : project.aggregateName || project.name : undefined,
           backgroundBotCredentials: backgroundCredentialHost,
-          botCredentials: localArtifacts || backgroundCredentialHost ? (entryId, label, action, signal) => {
+          botCredentialPreviewKey: previewKey,
+          botCredentials: localArtifacts || backgroundCredentialHost || previewKey ? async (entryId, label, action, signal) => {
+            const active = AbortSignal.any([runSignal, signal]);
+            const credentialProject = { ...project, assistant };
+            if (previewKey && webCredentials) {
+              const owner = scope.workspace?.owner ?? null;
+              const target = await webCredentialTarget(credentialProject, entryId);
+              if (action.action === 'manage') { await webCredentials.open(target, owner, active); return 'managed'; }
+              return botCredentials(credentialProject, entryId, label, action, active, runSignal, undefined, webCredentials.vault(target, owner, runSignal));
+            }
             // Approval reuse is keyed to the lease, not to a newly constructed request signal.
-            return botCredentials({ ...project, assistant }, entryId, backgroundCredentialHost ? t('Background Bot: {0}', project.folderBot ? project.name : label) : label,
-              action, AbortSignal.any([runSignal, signal]), backgroundCredentialHost?.signal ?? runSignal);
+            return botCredentials(credentialProject, entryId, backgroundCredentialHost ? t('Background Bot: {0}', project.folderBot ? project.name : label) : label,
+              action, active, backgroundCredentialHost?.signal ?? runSignal);
           } : undefined,
           workflowScheduleKey,
           expectedProjectId: project.id,
@@ -559,7 +579,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
           theme: theme === vscode.ColorThemeKind.Light || theme === vscode.ColorThemeKind.HighContrastLight ? 'light' : 'dark',
           surface: assistant ? 'assistant' : surface, platform: account.platform, authRoot, locale: vscode.env.language, assistant,
           studioControl, userSettings: settingsSnapshot(), signal: runSignal, port,
-          managed: manager && { manager, key: JSON.stringify([key, assistant, studioControl ? desktop : null]), release: project.distribution === 'release', entries: project.entries,
+          managed: manager && { manager, key: JSON.stringify([key, assistant, studioControl ? desktop : null, ...(previewKey ? [previewKey] : [])]), release: project.distribution === 'release', entries: project.entries,
             sources: [projectDirectory, ...(options?.resourceProjects ?? []), ...assistant?.roots.map(root => root.folderPath) ?? [], ...(project.folderBot ? [project.folderBot.directory] : [])] } });
         if (runSignal.aborted || !vscode.workspace.isTrusted) {
           await session.close();

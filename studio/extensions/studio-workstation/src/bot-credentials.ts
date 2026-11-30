@@ -9,6 +9,7 @@ import { botCredentialTransports, prepareBotCredentialOperation } from './bot-cr
 import { containsCredentialValue } from './bot-credential-network';
 import { botCredentialKindLabel, canAccessBotCredentialStorage } from './bot-credential-metadata';
 import { readUserSettings } from './user-settings';
+import type { BrowserBotCredentialVault } from './bot-credential-management';
 
 type CredentialInputOptions = Pick<vscode.InputBoxOptions, 'title' | 'prompt' | 'placeHolder' | 'password' | 'ignoreFocusOut'> & {
   validateInput?(value: string): string | undefined;
@@ -55,8 +56,8 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
   const approvals = new WeakMap<AbortSignal, Map<string, string>>();
   const fingerprintKey = randomBytes(32);
   return async (project: CredentialProject, entryId: string, label: string, request: BotCredentialAction, signal: AbortSignal, lifetime?: AbortSignal,
-    authorize?: () => Promise<boolean>): Promise<BotCredentialResult> => {
-    const canPersist = async () => await canAccessBotCredentialStorage(context) && (!authorize || await authorize());
+    authorize?: () => Promise<boolean>, browserVault?: BrowserBotCredentialVault): Promise<BotCredentialResult> => {
+    const canPersist = async () => await (browserVault?.available() ?? canAccessBotCredentialStorage(context)) && (!authorize || await authorize());
     const reuse = request.action === 'use' && request.approval?.mode === 'reuse';
     const auto = request.action === 'use' && request.approval?.mode === 'auto';
     const metadata = request.action === 'use' && request.use.name === undefined;
@@ -90,6 +91,7 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
       const namespaces = await resolveBotCredentialNamespaces(profile, { projectId: project.id, entryId, projectDirectory: project.folderPath,
         instanceId: project.folderBot?.id, workdir: project.folderBot?.directory ?? project.assistant?.workdir });
       const vault = createBotCredentialVault(context.secrets, profile, namespaces, canPersist);
+      const reader = browserVault ?? vault;
       signal.throwIfAborted();
       const title = t('Bot credentials: {0}', label);
       if (request.action === 'use') {
@@ -99,7 +101,7 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
         catch { return { status: 'failed', reason: 'invalid-operation' }; }
         if ('list' in hosted) {
           const query = hosted.query;
-          const matches = (await vault.list(signal)).filter(item => !query || item.name.includes(query));
+          const matches = (await reader.list(signal)).filter(item => !query || item.name.includes(query));
           const blocked = queryBlock();
           return blocked ?? { status: 'ok', data: { credentials: matches.slice(0, 100), total: matches.length } };
         }
@@ -122,7 +124,7 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
         signal.throwIfAborted();
         const beforeRead = queryBlock();
         if (beforeRead) return beforeRead;
-        const stored = await Promise.all(hosted.slots.map(slot => vault.readForUse(slot, signal)));
+        const stored = await Promise.all(hosted.slots.map(slot => reader.readForUse(slot, signal)));
         const ready = stored.every(value => value !== null && value !== undefined);
         const fingerprint = grantKey && ready ? createHmac('sha256', fingerprintKey)
           .update(JSON.stringify(stored.map(value => typeof value === 'object' && value !== null ? Object.keys(value).sort().map(key => [key, value[key]]) : value))).digest('hex') : undefined;
@@ -172,6 +174,7 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
       };
       if (request.action === 'capture') {
         const { slot } = request;
+        if (browserVault) return await browserVault.capture(slot, signal);
         const before = await vault.snapshot(slot, signal);
         if (before && !slot.replace) return { status: 'existing', structure: before.structure };
         if (!before && slot.replace) return 'declined';

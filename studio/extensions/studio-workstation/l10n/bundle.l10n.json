@@ -16,6 +16,7 @@
   "The credential is too large to save (maximum 64 KiB).": "The credential is too large to save (maximum 64 KiB).",
   "The credential changed or was removed. Reopen it before trying again.": "The credential changed or was removed. Reopen it before trying again.",
   "System-protected credential storage is unavailable. No credential was saved.": "System-protected credential storage is unavailable. No credential was saved.",
+  "Could not open credential management. Check workspace trust and browser storage, then try again.": "Could not open credential management. Check workspace trust and browser storage, then try again.",
   "System-protected credential storage is unavailable. No query was sent.": "System-protected credential storage is unavailable. No query was sent.",
   "Bot credentials: {0}": "Bot credentials: {0}",
   "Background Bot: {0}": "Background Bot: {0}",
