@@ -1,0 +1,358 @@
+diff --git a/src/vs/workbench/browser/media/studioProjectDetailsView.css b/src/vs/workbench/browser/media/studioProjectDetailsView.css
+index dfb8c0cc58f812b5b0f641acd5dabb5627b48f5c..a9c911a9cb363c504591cccf2080e6908e2ba686 100644
+--- a/src/vs/workbench/browser/media/studioProjectDetailsView.css
++++ b/src/vs/workbench/browser/media/studioProjectDetailsView.css
+@@ -27,6 +27,12 @@
+ .lp-detail-facts dt, .lp-detail-entries small { color: var(--detail-muted); }
+ .lp-detail-facts dt, .lp-detail-facts dd { overflow-wrap: anywhere; }
+ .lp-detail-facts dd { margin: 0; white-space: pre-wrap; }
++.lp-detail-runtime { border-top: 1px solid var(--detail-line); padding-block: 12px; }
++.lp-detail-runtime > :is(h2,h4) { margin: 0; font-size: 14px; font-weight: 600; }
++.lp-detail-runtime > .lp-detail-facts { margin: 4px 0 0; }
++.lp-detail-runtime-status, .lp-detail-runtime-hash { color: var(--detail-muted); }
++.lp-detail-runtime > p { margin: 6px 0 0; }
++.lp-detail-runtime code { font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, monospace)); font-size: inherit; }
+ .lp-detail-entries { border-top: 1px solid var(--detail-line); padding-top: 18px; }
+ .lp-detail-entries .lp-entry-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.35; }
+ .lp-detail-entries ul { margin: 8px 0; padding: 0; list-style: none; }
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index ccd1558a977d65f4e90fd93bf19f0656cdd52bd6..1288cc0207c9a24ed6bd387feb980c8ec2b2f338 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -15,7 +15,8 @@ import { InstantiationType, registerSingleton } from '../../../../platform/insta
+ import { IProductService } from '../../../../platform/product/common/productService.js';
+ import { IStorageService } from '../../../../platform/storage/common/storage.js';
+ import { STEAMHARNESS_ICON_DATA_URI } from '../../../common/studioBranding.js';
+-import { projectDetails, type StudioProjectDetails } from '../../studioProjectDetails.js';
++import { projectDetails, projectRuntimeDependencyReader, type StudioProjectDetails, type StudioRuntimeDependencyReader } from '../../studioProjectDetails.js';
++import { projectRuntimeDependencyView } from '../../studioProjectDetailsView.js';
+ import { projectUsageBridge, projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from '../../studioProjectUsage.js';
+ import './media/studioStart.css';
+ 
+@@ -114,11 +115,13 @@ export class StudioStartView extends Disposable {
+ 	private readonly contentDisposables = this._register(new DisposableStore());
+ 	private readonly zh = getNLSLanguage()?.toLowerCase().startsWith('zh');
+ 	private readonly usageBridge: ProjectUsageBridge;
+-	private readonly usage = new Map<string, StudioProjectUsage>();
++	private readonly readRuntimeDependencies: StudioRuntimeDependencyReader;
++	private readonly projectViews = new Map<string, { usage: StudioProjectUsage; runtimeDependencies: ReturnType<typeof projectRuntimeDependencyView> }>();
+ 	private usageOwner?: string;
+ 	private renderKey = '';
+ 	private intersecting = false;
+ 	private enabled = true;
++	private visible = false;
+ 
+ 	constructor(
+ 		container: HTMLElement,
+@@ -129,6 +132,7 @@ export class StudioStartView extends Disposable {
+ 	) {
+ 		super();
+ 		this.usageBridge = projectUsageBridge(commands, clipboard, storage, () => service.state?.workspaceOwner);
++		this.readRuntimeDependencies = projectRuntimeDependencyReader(commands);
+ 		this.element = append(container, $('main.studio-start.loading'));
+ 		this.element.tabIndex = -1;
+ 		this.element.setAttribute('aria-label', 'SteamHarness');
+@@ -149,12 +153,16 @@ export class StudioStartView extends Disposable {
+ 	private publishVisibility(): void {
+ 		const visible = this.enabled && this.intersecting && !this.element.ownerDocument.hidden;
+ 		this.service.setVisible(this.id, visible);
+-		for (const view of this.usage.values()) { view.setVisible(visible); }
++		for (const { usage, runtimeDependencies } of this.projectViews.values()) {
++			usage.setVisible(visible);
++			if (visible && !this.visible) { runtimeDependencies.refresh(); }
++		}
++		this.visible = visible;
+ 	}
+ 
+ 	private pruneUsage(keys: Set<string>): void {
+-		for (const [key, view] of this.usage) {
+-			if (!keys.has(key)) { view.dispose(); this.usage.delete(key); }
++		for (const [key, { usage }] of this.projectViews) {
++			if (!keys.has(key)) { usage.dispose(); this.projectViews.delete(key); }
+ 		}
+ 	}
+ 
+@@ -272,11 +280,15 @@ export class StudioStartView extends Disposable {
+ 		const extraFacts: [string, string | undefined][] = [[text('serverVersion'), update?.status !== 'unavailable' ? update?.serverVersion : undefined],
+ 			[t('Update status', '更新状态'), status ? text(status) : undefined]];
+ 		const key = projectUsageKey(project);
+-		let usage = this.usage.get(key);
+-		if (!usage) { usage = new StudioProjectUsage(project, t, this.usageBridge); this.usage.set(key, usage); }
++		let view = this.projectViews.get(key);
++		if (!view) {
++			view = { usage: new StudioProjectUsage(project, t, this.usageBridge),
++				runtimeDependencies: projectRuntimeDependencyView(document, t, () => this.readRuntimeDependencies(project)) };
++			this.projectViews.set(key, view);
++		}
+ 		append(root, projectDetails({ ...project, kind: 'folder', path: folderPath, distribution,
+ 			entries: entries.map(entry => ({ ...entry, type: entry.projectType, primary: entry.entryId === defaultEntry })),
+-		}, t, { actions, extraFacts, currentWindow: true, usage: usage.element,
++		}, t, { actions, extraFacts, currentWindow: true, usage: view.usage.element, runtimeDependencies: view.runtimeDependencies.element,
+ 			openEntry: entryId => { void this.commands.executeCommand('studio.internalRunProjectEntry', { uri, entryId }).catch(() => undefined); } }));
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 56f9e295239fd3696c4655e589517e086f072d16..42b22c2d8f1fa39f570637ecbe34e3bd526f670b 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -12,8 +12,8 @@ import { generateUuid } from '../../base/common/uuid.js';
+ import { IContextMenuService } from '../../platform/contextview/browser/contextView.js';
+ import type { IHoverService } from '../../platform/hover/browser/hover.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+-import { projectDetails } from './studioProjectDetails.js';
+-import { projectBotAction, projectBotManagementLabel, projectDetailActionGroup, type ProjectBotAction } from './studioProjectDetailsView.js';
++import { projectDetails, type StudioRuntimeDependencyReader } from './studioProjectDetails.js';
++import { projectBotAction, projectBotManagementLabel, projectDetailActionGroup, projectRuntimeDependencyView, type ProjectBotAction } from './studioProjectDetailsView.js';
+ import { projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from './studioProjectUsage.js';
+ import { artwork, edition, LaunchpadProject, openProjectLabel, projectMark, typeLabel } from './studioLaunchpadCards.js';
+ import { button, element, icon, LaunchpadLabel } from './studioLaunchpadPicker.js';
+@@ -43,6 +43,7 @@ export interface LibraryActions {
+ 	contextMenu: IContextMenuService;
+ 	hoverService: IHoverService;
+ 	usage?: ProjectUsageBridge;
++	readRuntimeDependencies?: StudioRuntimeDependencyReader;
+ 	openLabel?(p: LaunchpadProject): string;
+ 	cover(p: LaunchpadProject): Promise<string | undefined>;
+ 	readActivity?(projects: ActivityProject[]): Promise<string[] | undefined>;
+@@ -90,6 +91,7 @@ export class LaunchpadLibrary extends Disposable {
+ 	private readingActivity = false;
+ 	private visible = false;
+ 	private usage?: { key: string; view: StudioProjectUsage };
++	private runtimeDependencies?: { key: string; view: ReturnType<typeof projectRuntimeDependencyView> };
+ 	private readonly botModal = this._register(new MutableDisposable<{ key: string; dispose(): void }>());
+ 
+ 	get hasBotModal(): boolean { return !!this.botModal.value; }
+@@ -510,12 +512,14 @@ export class LaunchpadLibrary extends Disposable {
+ 			this.updateDetailActions();
+ 			const usage = this.projectUsage(selected);
+ 			const detail = projectDetails(selected, t, { actions, secondaryActions, usage: usage?.element,
++				runtimeDependencies: this.projectRuntimeDependencies(selected),
+ 				openEntry: canRun ? runProject : undefined });
+ 			this.content.replaceChildren(detail); restoreFocus();
+ 			usage?.setVisible(this.visible);
+ 			return;
+ 		}
+ 		this.projectUsage();
++		this.runtimeDependencies = undefined;
+ 		this.detailActionStates.clear();
+ 		this.updateDetailActions = undefined;
+ 		this.content.replaceChildren();
+@@ -550,10 +554,21 @@ export class LaunchpadLibrary extends Disposable {
+ 	}
+ 
+ 	setVisible(visible: boolean): void {
++		if (visible && !this.visible) { this.runtimeDependencies?.view.refresh(); }
+ 		this.visible = visible;
+ 		this.usage?.view.setVisible(visible);
+ 	}
+ 
++	private projectRuntimeDependencies(project: LaunchpadProject): HTMLElement | undefined {
++		const read = this.actions.readRuntimeDependencies;
++		if (!read || !project.projectType || project.missing && !project.managed) { this.runtimeDependencies = undefined; return; }
++		const key = `${this.actionScope}:${projectUsageKey(project)}`;
++		if (key !== this.runtimeDependencies?.key) {
++			this.runtimeDependencies = { key, view: projectRuntimeDependencyView(document, this.t, () => read(project)) };
++		}
++		return this.runtimeDependencies.view.element;
++	}
++
+ 	private projectUsage(project?: LaunchpadProject): StudioProjectUsage | undefined {
+ 		const key = project && `${this.actionScope}:${projectUsageKey(project)}`;
+ 		if (key !== this.usage?.key) {
+@@ -616,6 +631,7 @@ export class LaunchpadLibrary extends Disposable {
+ 
+ 	override dispose(): void {
+ 		this.projectUsage();
++		this.runtimeDependencies = undefined;
+ 		super.dispose();
+ 	}
+ }
+diff --git a/src/vs/workbench/browser/studioProjectDetails.ts b/src/vs/workbench/browser/studioProjectDetails.ts
+index 021da48bf3d54d70430433021a20712b2ee4cb52..c1e00c5718c1c602f015065a6c14043bb08ffc29 100644
+--- a/src/vs/workbench/browser/studioProjectDetails.ts
++++ b/src/vs/workbench/browser/studioProjectDetails.ts
+@@ -3,9 +3,10 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++import type { ICommandService } from '../../platform/commands/common/commands.js';
+ import { studioProjectCardIcon, studioProjectIcon } from '../common/studioProjectIcons.js';
+ import { picture, type StudioLabel } from './studioUiElements.js';
+-import { projectDetailMark, renderProjectDetails, renderProjectEntryList, type ProjectDetailsData, type ProjectDetailsEntry } from './studioProjectDetailsView.js';
++import { projectDetailMark, renderProjectDetails, renderProjectEntryList, type ProjectDetailsData, type ProjectDetailsEntry, type ProjectRuntimeDependency } from './studioProjectDetailsView.js';
+ import './media/studioProjectDetailsView.css';
+ import './media/studioProjectDetails.css';
+ 
+@@ -20,6 +21,15 @@ export interface StudioProjectDetails extends ProjectDetailsData {
+ 	entries?: readonly StudioProjectEntry[];
+ }
+ 
++export type StudioRuntimeDependencyReader = (project: { uri: string; projectId?: string; managed?: boolean }) => Promise<readonly ProjectRuntimeDependency[] | undefined>;
++
++export function projectRuntimeDependencyReader(commands: ICommandService, hostUri: (uri: string) => string | undefined = uri => uri): StudioRuntimeDependencyReader {
++	return async project => {
++		const uri = hostUri(project.uri);
++		return uri && uri.startsWith('file:') ? commands.executeCommand('studio.internalProjectRuntimeDependencies', uri, project.projectId, project.managed === true) : undefined;
++	};
++}
++
+ export function glyph(p: StudioProjectDetails): string {
+ 	return studioProjectIcon(p.projectType) ?? (p.kind === 'workspace' ? 'project' : p.distribution ? 'package' : 'folder');
+ }
+@@ -48,6 +58,7 @@ interface ProjectDetailsOptions {
+ 	currentWindow?: boolean;
+ 	extraFacts?: [label: string, value: string | undefined][];
+ 	usage?: HTMLElement;
++	runtimeDependencies?: HTMLElement;
+ }
+ 
+ /** Native surfaces add window state and their own actions to the shared details view. */
+diff --git a/src/vs/workbench/browser/studioProjectDetailsView.ts b/src/vs/workbench/browser/studioProjectDetailsView.ts
+index 36f5dc6bd772733361833e9309664bfcce9bfd4c..c420d67828f2803024200a4d33d6daa3cbed89b5 100644
+--- a/src/vs/workbench/browser/studioProjectDetailsView.ts
++++ b/src/vs/workbench/browser/studioProjectDetailsView.ts
+@@ -41,6 +41,15 @@ export interface ProjectDetailSection {
+ 	expanded?: boolean;
+ }
+ 
++export interface ProjectRuntimeDependency {
++	name: 'steamharness' | '@steamharness/cli';
++	source: 'npm' | 'vendor' | 'archive' | 'local' | 'other' | 'undeclared';
++	installed?: string;
++	requested?: string;
++	matches?: boolean;
++	archive?: { version: string; sha256: string } | { error: 'missing' | 'unreadable' };
++}
++
+ export type ProjectBotAction = 'artifacts' | 'memory' | 'credentials';
+ 
+ export function projectBotManagementLabel(t: ProjectDetailsLabel): string {
+@@ -87,6 +96,7 @@ interface ProjectDetailsOptions extends Pick<EntryListOptions, 'openEntry'> {
+ 	currentWindow?: boolean;
+ 	extraFacts?: readonly ProjectDetailFact[];
+ 	sections?: readonly ProjectDetailSection[];
++	runtimeDependencies?: HTMLElement;
+ 	actions?: readonly HTMLElement[];
+ 	secondaryActions?: HTMLElement;
+ 	usage?: HTMLElement;
+@@ -138,6 +148,63 @@ function addFact(list: HTMLDListElement, label: string, value?: string, classNam
+ 	list.append(row);
+ }
+ 
++export function projectRuntimeDependencyView(doc: Document, t: ProjectDetailsLabel,
++	load: () => PromiseLike<readonly ProjectRuntimeDependency[] | undefined>, heading: 'h2' | 'h4' = 'h2'): { element: HTMLElement; refresh(): void } {
++	const section = element(doc, 'section', 'lp-detail-runtime');
++	const label = t('Runtime dependencies', '运行依赖');
++	const title = element(doc, heading, '', label);
++	const status = element(doc, 'p', 'lp-detail-runtime-status', t('Reading dependencies…', '正在读取依赖…'));
++	status.setAttribute('role', 'status');
++	section.setAttribute('aria-label', label);
++	section.append(title, status);
++	const unavailable = () => {
++		status.textContent = t('Dependency information unavailable', '无法读取依赖信息');
++		section.replaceChildren(title, status);
++	};
++	let reading = false;
++	const refresh = () => {
++		if (reading) { return; }
++		reading = true;
++		void Promise.resolve().then(load).then(dependencies => {
++			if (!dependencies?.length) { unavailable(); return; }
++			section.replaceChildren(title, runtimeDependencyFacts(doc, t, dependencies));
++		}).catch(unavailable).finally(() => { reading = false; });
++	};
++	refresh();
++	return { element: section, refresh };
++}
++
++function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependencies: readonly ProjectRuntimeDependency[]): HTMLDListElement {
++	const facts = element(doc, 'dl', 'lp-detail-facts');
++	for (const dep of dependencies) {
++		const row = element(doc, 'div'), value = element(doc, 'dd');
++		const archive = dep.archive && 'version' in dep.archive ? dep.archive : undefined;
++		if (archive || dep.installed) { value.append(element(doc, 'code', '', archive?.version ?? dep.installed)); }
++		const state: string[] = [];
++		if (dep.source === 'vendor') { state.push(t('Studio bundle', 'Studio 自带')); }
++		if (dep.source === 'archive') { state.push(t('Local archive', '本地归档')); }
++		if (dep.source === 'local') { state.push(t('Local dependency', '本地依赖')); }
++		if (dep.source === 'other') { state.push(t('Other source', '其他来源')); }
++		if (dep.source === 'undeclared') { state.push(t('Not declared', '未声明')); }
++		if (dep.archive && 'error' in dep.archive) {
++			state.push(dep.archive.error === 'missing' ? t('Archive missing', '归档缺失') : t('Archive unreadable', '归档无法读取'));
++		}
++		if (dep.requested && (!dep.installed || dep.matches === false)) { state.push(`${t('Declared', '声明版本')}: ${dep.requested}`); }
++		if (!dep.installed && dep.source !== 'undeclared') { state.push(t('Not installed in project', '项目内未安装')); }
++		if (dep.installed && dep.archive) {
++			state.push(dep.matches === false ? `${t('Installed version differs', '已安装版本不一致')}: ${dep.installed}` : t('Installed', '已安装'));
++		} else if (dep.matches === false) { state.push(t('Installed version does not satisfy the declaration', '已安装版本不符合声明')); }
++		if (state.length) { value.append(element(doc, 'span', 'lp-detail-runtime-status', (archive || dep.installed ? ' · ' : '') + state.join(' · '))); }
++		if (archive) {
++			const hash = element(doc, 'div', 'lp-detail-runtime-hash');
++			hash.append(t('Archive SHA-256', '归档 SHA-256') + ': ', element(doc, 'code', '', archive.sha256));
++			value.append(hash);
++		}
++		row.append(element(doc, 'dt', '', dep.name), value); facts.append(row);
++	}
++	return facts;
++}
++
+ /** The shared details layout has no actions or host-only status unless supplied by its caller. */
+ export function renderProjectDetails(doc: Document, project: ProjectDetailsData, t: ProjectDetailsLabel, options: ProjectDetailsOptions = {}): HTMLElement {
+ 	const page = element(doc, 'article', 'lp-project-details');
+@@ -160,7 +227,7 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
+ 	if (project.projectType) {
+ 		addFact(facts, t('Project type', '项目类型'), typeLabel((project.entries?.length ?? 0) > 1 ? 'aggregate' : project.projectType, t), 'lp-detail-type');
+ 	}
+-	addFact(facts, t('Version', '版本'), project.version);
++	addFact(facts, t('Project version', '项目版本'), project.version);
+ 	for (const [label, value] of options.extraFacts ?? []) { addFact(facts, label, value); }
+ 	if (options.showWindowStatus) {
+ 		addFact(facts, t('Window', '窗口状态'), project.missing ? t('Not found', '路径失效')
+@@ -170,6 +237,7 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
+ 	addFact(facts, options.locationLabel ?? t('Location', '位置'), project.path, 'lp-detail-location');
+ 	addFact(facts, t('Project ID', '项目 ID'), project.projectId);
+ 	page.append(facts);
++	if (options.runtimeDependencies) { page.append(options.runtimeDependencies); }
+ 	if (options.secondaryActions) { page.append(options.secondaryActions); }
+ 	if (options.usage) { page.append(options.usage); }
+ 	if (project.entries?.length) {
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index eef0f543599cd18afcceca3df907cb3705d719b2..1db38396aa1a147b22c9ed6e4fbb70eefb6952a1 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -34,6 +34,7 @@ import { LaunchpadProject, StudioLaunchpadView } from './studioLaunchpadView.js'
+ import { InboxAction, LaunchpadAccount, LaunchpadDirectory, LaunchpadInbox, LaunchpadMenuAccount, SocialResult } from './studioLaunchpadProfile.js';
+ import { StudioLaunchpadSettings } from './studioLaunchpadSettings.js';
+ import { projectUsageBridge } from './studioProjectUsage.js';
++import { projectRuntimeDependencyReader } from './studioProjectDetails.js';
+ import { CatalogPage } from './studioLaunchpadStore.js';
+ import { LaunchpadProjectMetadata, StoreListingDetails } from './studioLaunchpadCards.js';
+ import { StudioNotificationInbox } from './studioNotificationInbox.js';
+@@ -128,6 +129,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 			remove: project => run(this.removeProject(project)),
+ 			copyPath: project => run(clipboard.writeText(project.path)),
+ 			usage: projectUsageBridge(commands, clipboard, storage, () => this.account?.workspaceOwner, value => this.localUri(URI.parse(value))?.toString() ?? value),
++			readRuntimeDependencies: projectRuntimeDependencyReader(commands, value => this.localUri(URI.parse(value))?.toString()),
+ 			readActivity: async projects => {
+ 				const local = new Map(projects.flatMap(row => {
+ 					const uri = this.localUri(URI.parse(row.uri));
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index fad02056bc67726aeb52e1cdff5b24f70797db2e..ef9356983b4e243a2bf18da4090178b43a15b31f 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -43,6 +43,7 @@ import { IWorkspacesService, isRecentFolder } from '../../platform/workspaces/co
+ import { IStudioStartService, isStudioProjectScopeReady } from '../browser/parts/editor/studioStart.js';
+ import { INativeWorkbenchEnvironmentService } from '../services/environment/electron-browser/environmentService.js';
+ import { projectUsageBridge } from '../browser/studioProjectUsage.js';
++import { projectRuntimeDependencyReader } from '../browser/studioProjectDetails.js';
+ import { IWebviewService } from '../contrib/webview/browser/webview.js';
+ import { IAuxiliaryWindowService } from '../services/auxiliaryWindow/browser/auxiliaryWindowService.js';
+ import type { StudioNotificationInbox } from '../browser/studioNotificationInbox.js';
+@@ -186,6 +187,7 @@ export class StudioLaunchpad extends Disposable {
+ 			reveal: project => run(native.showItemInFolder(project.managed ? project.path : URI.parse(project.uri).fsPath)),
+ 			copyPath: project => run(clipboard.writeText(project.path)), contextMenu, hoverService,
+ 			usage: projectUsageBridge(commands, clipboard, storage, () => this.account?.workspaceOwner),
++			readRuntimeDependencies: projectRuntimeDependencyReader(commands),
+ 			openProjectSchedules: (project, entryId) => run(commands.executeCommand('studio.internalOpenProjectSchedules', { uri: project.uri, entryId })),
+ 			settings: () => run(commands.executeCommand('studio.openSettings', { section: 'account', target: 'user' })),
+ 			cover: project => this.cover(project),
