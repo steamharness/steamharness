@@ -253,6 +253,7 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
     localAssistantDirectory: launcher.localAssistantDirectory,
     readSidebarEntries: launcher.readSidebarEntries,
     async avatar(uri) { return (await icons.resolveMany([uri]))[0]?.avatarUrl; },
+    recentFolderUris: () => readProjectHistory(context).recent.filter(project => project.kind === 'folder' && project.uri.startsWith('file:')).map(project => project.uri),
   });
   const accountReady = account.waitForWorkspaceAccount();
   const restoreRecent = () => recent.reconcile().then(rememberCurrentWorkspace).catch(error => output.appendLine(`Recent projects: ${String(error)}`));

@@ -10,6 +10,8 @@ import type { Launcher } from './workflow-cli-types';
 interface LayerAccount {
   getState?: () => { serverUrl: string };
   getAccountScopeKey?: () => string | undefined;
+  workspace?: () => { owner: string } | undefined;
+  waitForWorkspaceAccount?: () => Promise<unknown> | undefined;
   getAiConnection?: () => { serverUrl: string; accessToken: string } | undefined;
   getConnection?: () => { serverUrl: string; accessToken: string } | undefined;
   onDidChange?: (listener: () => unknown) => vscode.Disposable;
@@ -17,7 +19,10 @@ interface LayerAccount {
   registerModelCatalogProvider?: (provider: UserModelCatalogProvider) => vscode.Disposable;
 }
 
-type LayerProjects = Pick<Launcher, 'inspect' | 'start' | 'localAssistantDirectory' | 'readSidebarEntries'> & { avatar(uri: string): Promise<string | undefined> };
+type LayerProjects = Pick<Launcher, 'inspect' | 'start' | 'localAssistantDirectory' | 'readSidebarEntries'> & {
+  avatar(uri: string): Promise<string | undefined>;
+  recentFolderUris(): string[];
+};
 type LayerSidebar = Pick<ProjectSidebar, 'registerHosted' | 'prepareHostedInLaunchpad' | 'showHostedInLaunchpad' | 'overrideAssistant' | 'setWorkspaceProjects'>;
 
 interface InternalLayer {
