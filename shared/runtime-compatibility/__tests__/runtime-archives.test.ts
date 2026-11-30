@@ -92,7 +92,7 @@ it("reads npm and vendor dependencies separately, including pnpm installs and un
   await install(store, "steamharness", "0.2.6");
   await symlink(path.join(store, "node_modules", "steamharness"), path.join(project, "node_modules", "steamharness"), process.platform === "win32" ? "junction" : "dir");
   await expect(readProjectRuntimeDependencies(project)).resolves.toMatchObject([
-    { source: "npm", requested: "^0.2.0", installed: "0.2.6", matches: true },
+    { source: "npm", requested: "^0.2.0", installed: "0.2.6", linked: undefined, matches: true },
     { source: "vendor", archive: { version: "0.2.6" } },
   ]);
   await writeFile(file, JSON.stringify({ devDependencies: { steamharness: "0.2.7", "@steamharness/cli": "0.2.7" } }));
@@ -100,4 +100,32 @@ it("reads npm and vendor dependencies separately, including pnpm installs and un
     { source: "npm", requested: "0.2.7", installed: "0.2.6", matches: false },
     { source: "npm", requested: "0.2.7", installed: undefined },
   ]);
+});
+
+it("reads the linked Studio runtime, including packages linked again into its development workspace", async () => {
+  const { project } = await fixture();
+  await writeFile(path.join(project, "package.json"), JSON.stringify({ devDependencies: { steamharness: "0.2.6", "@steamharness/cli": "0.2.6" } }));
+  const root = path.dirname(project), packages = path.join(root, "packages", "node_modules"), modules = path.join(root, "studio", "node_modules");
+  const directoryLink = process.platform === "win32" ? "junction" : "dir";
+  await install(path.dirname(packages), "steamharness", "0.2.6");
+  await install(path.dirname(packages), "@steamharness/cli", "0.2.6");
+  await mkdir(path.join(modules, "@steamharness"), { recursive: true });
+  await symlink(path.join(packages, "steamharness"), path.join(modules, "steamharness"), directoryLink);
+  await symlink(path.join(packages, "@steamharness/cli"), path.join(modules, "@steamharness/cli"), directoryLink);
+  await symlink(modules, path.join(project, "node_modules"), directoryLink);
+
+  await expect(readProjectRuntimeDependencies(project)).resolves.toEqual([
+    { name: "steamharness", source: "npm", requested: "0.2.6", installed: "0.2.6", linked: true, matches: true },
+    { name: "@steamharness/cli", source: "npm", requested: "0.2.6", installed: "0.2.6", linked: true, matches: true },
+  ]);
+});
+
+it.skipIf(process.platform === "win32")("does not follow a standalone package.json symlink", async () => {
+  const { project } = await fixture();
+  const modules = path.join(project, "node_modules", "steamharness");
+  const outside = path.join(path.dirname(project), "outside.json");
+  await mkdir(modules, { recursive: true });
+  await writeFile(outside, JSON.stringify({ name: "steamharness", version: "0.2.9" }));
+  await symlink(outside, path.join(modules, "package.json"));
+  await expect(readProjectRuntimeDependencies(project)).resolves.toMatchObject([{ installed: undefined }, { installed: undefined }]);
 });

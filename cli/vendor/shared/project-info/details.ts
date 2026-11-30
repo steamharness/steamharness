@@ -43,6 +43,7 @@ export interface ProjectRuntimeDependency {
 	name: 'steamharness' | '@steamharness/cli';
 	source: 'npm' | 'vendor' | 'archive' | 'local' | 'other' | 'undeclared';
 	installed?: string;
+	linked?: true;
 	requested?: string;
 	matches?: boolean;
 	archive?: { version: string; sha256: string } | { error: 'missing' | 'unreadable' };
@@ -184,13 +185,15 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
 		if (dep.source === 'local') { state.push(t('Local dependency', '本地依赖')); }
 		if (dep.source === 'other') { state.push(t('Other source', '其他来源')); }
 		if (dep.source === 'undeclared') { state.push(t('Not declared', '未声明')); }
+		if (dep.linked && dep.installed) { state.push(t('Linked installation', '链接安装')); }
 		if (dep.archive && 'error' in dep.archive) {
 			state.push(dep.archive.error === 'missing' ? t('Archive missing', '归档缺失') : t('Archive unreadable', '归档无法读取'));
 		}
 		if (dep.requested && (!dep.installed || dep.matches === false)) { state.push(`${t('Declared', '声明版本')}: ${dep.requested}`); }
 		if (!dep.installed && dep.source !== 'undeclared') { state.push(t('Not installed in project', '项目内未安装')); }
 		if (dep.installed && dep.archive) {
-			state.push(dep.matches === false ? `${t('Installed version differs', '已安装版本不一致')}: ${dep.installed}` : t('Installed', '已安装'));
+			if (dep.matches === false) { state.push(`${t('Installed version differs', '已安装版本不一致')}: ${dep.installed}`); }
+			else if (!dep.linked) { state.push(t('Installed', '已安装')); }
 		} else if (dep.matches === false) { state.push(t('Installed version does not satisfy the declaration', '已安装版本不符合声明')); }
 		if (state.length) { value.append(element(doc, 'span', 'lp-detail-runtime-status', (archive || dep.installed ? ' · ' : '') + state.join(' · '))); }
 		if (archive) {

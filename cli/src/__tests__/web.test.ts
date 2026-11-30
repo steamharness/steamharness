@@ -738,10 +738,14 @@ describe('steamharness web', () => {
     const pkgFile = path.join(directory, 'package.json');
     const pkg = JSON.parse(await readFile(pkgFile, 'utf8'));
     await writeFile(pkgFile, JSON.stringify({ ...pkg, dependencies: { steamharness: '0.2.9' }, devDependencies: { '@steamharness/cli': 'file:./vendor/steamharness/steamharness-cli.tgz' } }));
+    const sharedModules = path.join(directory, 'shared-runtime', 'node_modules');
+    await mkdir(path.join(sharedModules, 'steamharness'), { recursive: true });
+    await writeFile(path.join(sharedModules, 'steamharness', 'package.json'), JSON.stringify({ name: 'steamharness', version: '0.2.9' }));
+    await symlink(sharedModules, path.join(directory, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
     const response = await fetch(route, { headers: { Cookie: cookie } });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ dependencies: [
-      { name: 'steamharness', source: 'npm', requested: '0.2.9' },
+      { name: 'steamharness', source: 'npm', requested: '0.2.9', installed: '0.2.9', linked: true },
       { name: '@steamharness/cli', source: 'vendor', archive: { error: 'missing' } },
     ] });
     expect(runtime.run).not.toHaveBeenCalled();

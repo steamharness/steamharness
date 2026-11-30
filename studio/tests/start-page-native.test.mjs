@@ -33,7 +33,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   const view = new StudioStartView(document.getElementById('host'), service, { executeCommand: async (...args) => {
     calls.push(JSON.parse(JSON.stringify(args)));
     if (args[0] === 'studio.internalProjectRuntimeDependencies') return [
-      { name: 'steamharness', source: 'npm', installed: '0.2.7' },
+      { name: 'steamharness', source: 'npm', installed: '0.2.7', linked: true },
       { name: '@steamharness/cli', source: 'vendor', archive: { version: '0.2.8', sha256: '1'.repeat(64) } },
     ];
   } },
@@ -57,7 +57,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   await new Promise(resolve => setImmediate(resolve));
   const section = element.querySelector('.lp-detail-runtime');
   assert.deepEqual([...section.querySelectorAll('dt')].map(node => node.textContent), ['steamharness', '@steamharness/cli']);
-  assert.equal(section.querySelector('dd').textContent, '0.2.7');
+  assert.equal(section.querySelector('dd').textContent, zh ? '0.2.7 · 链接安装' : '0.2.7 · Linked installation');
   assert.equal(section.querySelector('.lp-detail-runtime-hash code').textContent, '1'.repeat(64));
   assert.match(section.textContent, zh ? /项目内未安装/u : /Not installed in project/u);
   assert.equal(element.querySelector('.lp-detail-location').textContent, '/aggregate');

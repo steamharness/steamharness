@@ -68,3 +68,13 @@ it.each(['en', 'zh-CN'] as const)('shows registry versions and copyable vendor h
   ]);
   expect(details.querySelector('.lp-detail-runtime-hash code')?.textContent).toBe(sha256);
 });
+
+it.each(['en', 'zh-CN'] as const)('marks the shared assistant runtime as installed in %s', async language => {
+  initI18n({ preference: language });
+  const view = projectInformation({ ...project, distribution: 'release' }, { studio: true, readRuntimeDependencies: async () => [
+    { name: 'steamharness', source: 'npm', requested: '0.2.10', installed: '0.2.10', linked: true },
+    { name: '@steamharness/cli', source: 'npm', requested: '0.2.10', installed: '0.2.10', linked: true },
+  ] });
+  const value = language === 'zh-CN' ? '0.2.10 · 链接安装' : '0.2.10 · Linked installation';
+  await expect.poll(() => rows(view.querySelector('.lp-detail-runtime')!)).toEqual([['steamharness', value], ['@steamharness/cli', value]]);
+});
