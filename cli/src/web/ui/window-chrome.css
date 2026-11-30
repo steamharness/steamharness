@@ -5,6 +5,7 @@
   align-items: center;
   padding-top: 0;
   padding-bottom: 0;
+  padding-left: calc(8px + var(--studio-window-chrome-left));
   padding-right: calc(16px + var(--studio-window-chrome-right));
 }
 #app[data-studio-window-chrome] > .toolbar .icon-button > .codicon {
@@ -21,7 +22,7 @@
   width: var(--studio-window-chrome-left);
   height: var(--studio-window-chrome-height);
 }
-#app[data-studio-window-chrome] > .toolbar:has(.studio-window-controls-slot) { padding-left: 0; }
+#app[data-studio-window-chrome] > .toolbar:has(.studio-window-controls-slot) { padding-left: 8px; }
 #app[data-studio-window-chrome] > .project-menu > .studio-window-controls-slot { flex-basis: var(--studio-window-chrome-height); }
 
 /* Native controls sit above the iframe's top layer. Center every modal below them,
