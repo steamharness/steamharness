@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "b03b80dd37d789ce99806e4995780a5f6ecdb17d",
+  "commit": "16580ab0c6483fd094a99e569c80fc099280ef1b",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -184,6 +184,7 @@
     "0189-studio-web-builtin-projects.patch": "014a04451432f7c5bba1c8d32cc6dd95aecd4e878bb61cb0753f3736800a5af8",
     "0190-studio-launchpad-native-quick-pick.patch": "cb63263314fa6f10800f2eb1d84ed0e72a4e0e71580bf9246b1ec97badbe69da",
     "0191-studio-web-library-parity.patch": "e6bf43bf73dca6fba09526376fa8a399b64d1dc841c78cafc15ec0c0a5ab6d8f",
-    "0192-studio-quick-pick-project-actions.patch": "20c68f070d09e065f7f359bdd38a0f9726fc12fa5ed175c27c449be353c6e312"
+    "0192-studio-quick-pick-project-actions.patch": "20c68f070d09e065f7f359bdd38a0f9726fc12fa5ed175c27c449be353c6e312",
+    "0193-studio-web-library-account-and-relocate.patch": "1acdff4907941b57913af687707efe8c088f4ee87b2de1717be71cf28d83e760"
   }
 }

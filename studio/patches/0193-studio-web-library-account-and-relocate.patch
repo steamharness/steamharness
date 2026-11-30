@@ -1,0 +1,389 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadCards.ts b/src/vs/workbench/browser/studioLaunchpadCards.ts
+index a14d6c1a52c471243542e676e7cd67a7fd84cb48..e1d19f34251639d51a4f55da3f10ebd4b6936124 100644
+--- a/src/vs/workbench/browser/studioLaunchpadCards.ts
++++ b/src/vs/workbench/browser/studioLaunchpadCards.ts
+@@ -38,7 +38,7 @@ export function projectCoverReader(files: IFileService, allowed: (uri: URI) => b
+ 		const key = JSON.stringify([project.uri, cover.name, cover.mtime]);
+ 		let data = covers.get(key);
+ 		if (!data) {
+-			data = (async () => {
++			const pending = (async () => {
+ 				const file = URI.joinPath(root, cover.name);
+ 				const stat = await files.stat(file);
+ 				if (!stat.isFile || stat.isSymbolicLink || stat.size > 2_000_000) { return; }
+@@ -46,7 +46,10 @@ export function projectCoverReader(files: IFileService, allowed: (uri: URI) => b
+ 				return `data:image/${cover.name.endsWith('.jpg') ? 'jpeg' : cover.name.split('.').pop()};base64,${encodeBase64(value)}`;
+ 			})().catch(() => undefined);
+ 			if (covers.size >= 24) { covers.delete(covers.keys().next().value!); }
+-			covers.set(key, data);
++			covers.set(key, pending);
++			// A transient file/provider failure must not pin the fallback artwork for this revision.
++			void pending.then(value => { if (!value && covers.get(key) === pending) { covers.delete(key); } });
++			data = pending;
+ 		}
+ 		return data;
+ 	};
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 9b91d64c4a1537add579cd7b5ee9d47a84dd8d7f..16c71af034fd4d0020f576358b79bbf9e61f8250 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -79,6 +79,7 @@ export class LaunchpadLibrary extends Disposable {
+ 	private filter = 'all';
+ 	private signature?: string;
+ 	private actionScope = '';
++	private actionRevision = 0;
+ 	private readonly detailActionStates = new Map<DetailActionSource, DetailActionState>();
+ 	private readonly runningActions = new Set<string>();
+ 	private updateDetailActions?: () => void;
+@@ -144,11 +145,18 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.createButton.disabled = loading || !canCreate;
+ 		this.importButton.disabled = loading;
+ 		const wasLoading = !this.loading.hidden;
++		if (actionScope !== this.actionScope || loading && !wasLoading) {
++			++this.actionRevision;
++			this.detailActionStates.clear();
++			this.updateDetailActions = undefined;
++			this.pendingSelection = undefined;
++			this.activeProjects.clear();
++		}
++		this.actionScope = actionScope;
+ 		if (wasLoading !== loading) {
+ 			this.loading.hidden = !loading;
+ 			if (loading) {
+ 				this.projectUsage();
+-				this.activeProjects.clear();
+ 				this.projects = new Map();
+ 				this.index.replaceChildren();
+ 				this.content.replaceChildren();
+@@ -159,8 +167,6 @@ export class LaunchpadLibrary extends Disposable {
+ 		if (loading) { this.signature = ''; return; }
+ 		const signature = JSON.stringify([recent, windows, actionScope, category, builtinProjects]); if (signature === this.signature) { return; }
+ 		this.signature = signature; this.history = new Set(recent.map(p => p.uri));
+-		if (actionScope !== this.actionScope) { this.activeProjects.clear(); }
+-		this.actionScope = actionScope;
+ 		this.category = category;
+ 		this.linkedProjects = new Set(category?.projectUris);
+ 		this.categoryButton.textContent = category?.label ?? '';
+@@ -204,7 +210,10 @@ export class LaunchpadLibrary extends Disposable {
+ 
+ 	private manage(p: LaunchpadProject, origin: HTMLElement, point?: { x: number; y: number }): void {
+ 		const t = this.t;
+-		const action = (id: string, label: string, run: () => void) => toAction({ id: `studio.library.${id}`, label, run });
++		const revision = this.actionRevision;
++		const action = (id: string, label: string, run: () => void) => toAction({ id: `studio.library.${id}`, label, run: () => {
++			if (revision === this.actionRevision && this.loading.hidden && this.projects.has(p.uri)) { run(); }
++		} });
+ 		const items: IAction[] = [action('details', t('View details', '查看详情'), () => this.show(p.uri)),
+ 			action('open', this.actions.openLabel?.(p) ?? openProjectLabel(p, t), () => this.actions.project(p))];
+ 		items.push(new Separator());
+@@ -316,6 +325,7 @@ export class LaunchpadLibrary extends Disposable {
+ 
+ 	private detailActionGroup(project: LaunchpadProject, label: string, defaultIcon: string, alwaysVisible = false) {
+ 		const { group, controls } = projectDetailActionGroup(document, label);
++		const revision = this.actionRevision;
+ 		let rendered: string | undefined;
+ 		let dynamicButtons: HTMLButtonElement[] = [];
+ 		return {
+@@ -327,14 +337,14 @@ export class LaunchpadLibrary extends Disposable {
+ 				rendered = signature;
+ 				const focused = dynamicButtons.find(action => action === controls.ownerDocument.activeElement)?.dataset.key;
+ 				const buttons = items.map(item => {
+-					const key = `action:${project.uri}:${item.id}`;
++					const key = `action:${revision}:${project.uri}:${item.id}`;
+ 					const action = button(item.label, item.id === 'create-folder-bot' ? studioBotIcon : item.icon ?? defaultIcon, () => {
+-						if (this.runningActions.has(key)) { return; }
++						if (revision !== this.actionRevision || this.runningActions.has(key)) { return; }
+ 						this.runningActions.add(key);
+ 						action.disabled = true;
+ 						void Promise.resolve(this.actions.runDetailAction?.(project, item.id)).finally(() => {
+ 							this.runningActions.delete(key);
+-							if (this.selected === project.uri) { this.render(); }
++							if (revision === this.actionRevision && this.selected === project.uri) { this.render(); }
+ 						});
+ 					}, 'studio-project-action lp-outline');
+ 					action.disabled = this.runningActions.has(key);
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 17272f76e48d00df8f7ce7f72a1f9e1bcfac02b5..114b0de0d1127c94e7813422ba712bd1d704d209 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -27,6 +27,7 @@ import { IWorkspacesService, isRecentFolder } from '../../platform/workspaces/co
+ import { studioWebImTarget } from '../common/studioWebImRoute.js';
+ import { IWebviewService } from '../contrib/webview/browser/webview.js';
+ import { IWebviewViewService } from '../contrib/webviewView/browser/webviewViewService.js';
++import type { BrowserHostService } from '../services/host/browser/browserHostService.js';
+ import { IHostService } from '../services/host/browser/host.js';
+ import { IWorkbenchLayoutService } from '../services/layout/browser/layoutService.js';
+ import { IStatusbarService, StatusbarAlignment } from '../services/statusbar/browser/statusbar.js';
+@@ -92,6 +93,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 	private libraryExtras?: LibraryExtras;
+ 	private readonly missingProjects = new Set<string>();
+ 	private projectOwner?: string;
++	private projectScopeRevision = 0;
+ 	private startVisibilitySettled = false;
+ 	private recent = new Map<string, RecentProject>();
+ 	private builtinProjects?: LaunchpadProject[];
+@@ -103,7 +105,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 		@IStudioStartService private readonly start: IStudioStartService,
+ 		@IWorkbenchLayoutService layout: IWorkbenchLayoutService,
+ 		@ICommandService private readonly commands: ICommandService,
+-		@IHostService private readonly host: IHostService,
++		@IHostService private readonly host: BrowserHostService,
+ 		@IFileDialogService private readonly dialogs: IFileDialogService,
+ 		@IDialogService private readonly dialogService: IDialogService,
+ 		@IFileService private readonly files: IFileService,
+@@ -296,6 +298,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 			scopeKey: state.scopeKey, workspaceOwner: state.workspaceOwner, storeScopeKey: state.storeScopeKey, statusLabel: state.statusLabel, signedIn: state.status === 'authenticated' };
+ 		const changed = this.account?.signedIn !== account?.signedIn || this.account?.scopeKey !== account?.scopeKey;
+ 		if (this.account?.workspaceOwner !== account?.workspaceOwner) {
++			++this.projectScopeRevision;
+ 			++this.revision; this.projects = undefined; this.recent.clear(); this.projectRefresh.schedule();
+ 			this.libraryExtras = undefined;
+ 			this.missingProjects.clear();
+@@ -366,12 +369,14 @@ export class StudioWebLaunchpad extends Disposable {
+ 	}
+ 
+ 	private async refreshProjects(): Promise<void> {
+-		if (!this.projectScopeReady()) { return; }
++		const scope = this.projectScope();
++		if (!scope.current()) { return; }
+ 		const state = this.start.state;
+-		const owner = this.account?.workspaceOwner;
++		const { owner } = scope;
+ 		const revision = ++this.revision;
++		const current = () => revision === this.revision && scope.current();
+ 		const history = owner ? undefined : await this.workspaces.getRecentlyOpened();
+-		if (revision !== this.revision || this._store.isDisposed) { return; }
++		if (!current()) { return; }
+ 		const projects = new Map<string, LaunchpadProject>();
+ 		const recent = new Map<string, RecentProject>();
+ 		for (const row of state?.recent ?? []) {
+@@ -403,8 +408,8 @@ export class StudioWebLaunchpad extends Disposable {
+ 			}
+ 		}
+ 		const result = extras ? await extras : undefined;
+-		if (revision !== this.revision || this._store.isDisposed) { return; }
+-		const managed = this.libraryExtras = state?.platform ? result ?? this.libraryExtras : undefined;
++		if (!current()) { return; }
++		const managed = state?.platform ? result ?? this.libraryExtras : undefined;
+ 		for (const raw of managed?.hiddenUris ?? []) {
+ 			const uri = this.hostUri(URI.parse(raw))?.toString();
+ 			if (uri) { projects.delete(uri); recent.delete(uri); }
+@@ -416,17 +421,18 @@ export class StudioWebLaunchpad extends Disposable {
+ 				projects.set(uri.toString(), { ...project, uri: uri.toString(), parentUri: parent.toString() });
+ 			}
+ 		}
+-		for (const key of this.missingProjects) { if (!projects.has(key)) { this.missingProjects.delete(key); } }
+ 		if (state && uninspected.size) {
+ 			const detected = await this.commands.executeCommand<(LaunchpadProjectMetadata & { uri: string })[]>('studio.internalDetectProjectTypes', [...uninspected.keys()]).catch(() => undefined);
+-			if (revision !== this.revision || this._store.isDisposed) { return; }
++			if (!current()) { return; }
+ 			for (const { uri, projectName, ...metadata } of detected ?? []) {
+ 				const project = uninspected.get(uri);
+-				if (project) {
++				if (project && projects.get(project.uri) === project) {
+ 					projects.set(project.uri, { ...project, ...metadata, name: projectName ?? project.name });
+ 				}
+ 			}
+ 		}
++		for (const key of this.missingProjects) { if (!projects.has(key)) { this.missingProjects.delete(key); } }
++		this.libraryExtras = managed;
+ 		this.recent = recent;
+ 		this.projectOwner = owner;
+ 		this.projects = [...projects.values()];
+@@ -472,24 +478,31 @@ export class StudioWebLaunchpad extends Disposable {
+ 		return isStudioProjectScopeReady(this.start.state, this.account?.workspaceOwner, this.startVisibilitySettled);
+ 	}
+ 
++	private projectScope() {
++		const revision = this.projectScopeRevision;
++		return { owner: this.account?.workspaceOwner,
++			current: () => revision === this.projectScopeRevision && !this._store.isDisposed && this.projectScopeReady() };
++	}
++
+ 	private async importFolders(): Promise<void> {
+-		if (!this.projectScopeReady()) { return; }
+-		const owner = this.account?.workspaceOwner;
++		const { owner, current } = this.projectScope();
++		if (!current()) { return; }
+ 		const uris = await this.dialogs.showOpenDialog({ title: studioLabel('Import project', '导入项目'), openLabel: studioLabel('Import', '导入'),
+ 			canSelectFolders: true, canSelectFiles: false, canSelectMany: true, availableFileSystems: [Schemas.vscodeRemote] });
+-		if (!uris?.length || this._store.isDisposed || !this.projectScopeReady() || owner !== this.account?.workspaceOwner) { return; }
++		if (!uris?.length || !current()) { return; }
+ 		if (owner) {
+ 			const local = uris.filter(uri => uri.scheme === Schemas.vscodeRemote && uri.authority === this.authority)
+ 				.map(uri => uri.with({ scheme: Schemas.file, authority: '' }).toString());
+ 			if (!await this.commands.executeCommand<boolean>('studio.internalEditWorkspaceHistory', owner, 'import', local)) { return; }
+ 		} else { await this.workspaces.addRecentlyOpened(uris.map(folderUri => ({ folderUri }))); }
+-		if (!this._store.isDisposed && owner === this.account?.workspaceOwner) { this.view.showImportedProjects(uris.length === 1 ? uris[0].toString() : undefined); }
++		if (current()) { this.view.showImportedProjects(uris.length === 1 ? uris[0].toString() : undefined); }
+ 	}
+ 
+ 	private async pickAndOpen(kind: 'folder' | 'workspace'): Promise<void> {
+-		const owner = this.account?.workspaceOwner;
++		const { current } = this.projectScope();
++		if (!current()) { return; }
+ 		const uri = await this.pickProject(kind);
+-		if (uri && !this._store.isDisposed && owner === this.account?.workspaceOwner) {
++		if (uri && current()) {
+ 			await this.host.openWindow([kind === 'folder' ? { folderUri: uri } : { workspaceUri: uri }], { forceNewWindow: true });
+ 		}
+ 	}
+@@ -508,26 +521,29 @@ export class StudioWebLaunchpad extends Disposable {
+ 
+ 	private async openProject(project: LaunchpadProject, entry?: { entryId?: string }): Promise<void> {
+ 		if (project.managed) { await this.runFolderBotAction(project, 'open-folder-bot'); return; }
+-		const owner = this.account?.workspaceOwner;
++		const scope = this.projectScope();
+ 		const uri = URI.parse(project.uri);
++		if (!scope.current() || !this.localUri(uri) || uri.query || uri.fragment) { return; }
++		let present: boolean;
+ 		try {
+ 			const stat = await this.files.stat(uri);
+-			if (!(project.kind === 'folder' ? stat.isDirectory : stat.isFile)) { throw new Error(studioLabel('The project path is no longer valid.', '项目路径已失效。')); }
++			present = project.kind === 'folder' ? stat.isDirectory : stat.isFile;
+ 		} catch (error) {
++			if (!scope.current()) { return; }
+ 			if (!(error instanceof Error) || toFileOperationResult(error) !== FileOperationResult.FILE_NOT_FOUND) { throw error; }
+-			if (this._store.isDisposed || owner !== this.account?.workspaceOwner) { return; }
++			present = false;
++		}
++		if (!scope.current()) { return; }
++		if (!present) {
+ 			if (project.builtin) { this.notifications.warn(studioLabel(`Project not found: ${project.path}`, `找不到项目：${project.path}`)); return; }
+-			await this.locateProject(project, owner);
++			await this.locateProject(project, scope);
+ 			return;
+ 		}
+-		if (!this._store.isDisposed && owner === this.account?.workspaceOwner) {
+-			if (this.missingProjects.delete(project.uri)) { this.paint(); }
+-			await this.host.openWindow([project.kind === 'folder' ? { folderUri: uri } : { workspaceUri: uri }], { forceNewWindow: true, studioProjectEntry: entry });
+-		}
++		if (this.missingProjects.delete(project.uri)) { this.paint(); }
++		await this.host.openWindow([project.kind === 'folder' ? { folderUri: uri } : { workspaceUri: uri }], { forceNewWindow: true, studioProjectEntry: entry });
+ 	}
+ 
+-	private async locateProject(project: LaunchpadProject, owner: string | undefined): Promise<void> {
+-		const current = () => !this._store.isDisposed && this.projectScopeReady() && owner === this.account?.workspaceOwner;
++	private async locateProject(project: LaunchpadProject, { owner, current }: ReturnType<StudioWebLaunchpad['projectScope']>): Promise<void> {
+ 		this.missingProjects.add(project.uri);
+ 		this.paint();
+ 		const { result } = await this.dialogService.prompt<'locate' | 'remove'>({
+@@ -543,33 +559,43 @@ export class StudioWebLaunchpad extends Disposable {
+ 		const stat = await this.files.stat(selected);
+ 		const folder = project.kind === 'folder';
+ 		if (!current() || !(folder ? stat.isDirectory : stat.isFile)) { return; }
+-		await this.host.openWindow([folder ? { folderUri: selected } : { workspaceUri: selected }], { forceNewWindow: true });
+-		// Opening adds the selected path normally. Keep the old record until explicitly removed.
++		const opened = await this.host.openWorkspaceInNewTab(folder ? { folderUri: selected } : { workspaceUri: selected }, current);
++		if (!opened || !current()) { return; }
++		if (selected.toString() === project.uri) {
++			if (this.missingProjects.delete(project.uri)) { this.paint(); }
++			return;
++		}
++		if (owner) {
++			const old = this.localUri(URI.parse(project.uri));
++			if (old) { await this.commands.executeCommand('studio.internalEditWorkspaceHistory', owner, 'remove', [old.toString()]); }
++		} else {
++			await this.workspaces.removeRecentlyOpened([URI.parse(project.uri)]);
++		}
+ 	}
+ 
+ 	private async runFolderBotAction(project: LaunchpadProject, action: string): Promise<void> {
+-		const owner = this.account?.workspaceOwner;
+-		const current = () => !this._store.isDisposed && this.projectScopeReady() && this.start.state?.platform && owner === this.account?.workspaceOwner;
++		const scope = this.projectScope();
++		const current = () => scope.current() && !!this.start.state?.platform;
+ 		const uri = this.localUri(URI.parse(project.uri));
+ 		if (!current() || !uri || uri.query || uri.fragment || project.builtin) { return; }
+ 		try {
+-			const result = await this.commands.executeCommand<{ workspace?: string }>('studio.runFolderBotAction', uri.toString(), action, owner ?? null);
++			const result = await this.commands.executeCommand<{ workspace?: string }>('studio.runFolderBotAction', uri.toString(), action, scope.owner ?? null);
+ 			if (!result?.workspace || !current()) { return; }
+ 			const workspace = this.hostUri(URI.parse(result.workspace));
+ 			if (workspace && !workspace.query && !workspace.fragment && workspace.path.endsWith('.code-workspace')) {
+-				await this.host.openWindow([{ workspaceUri: workspace }], { forceNewWindow: true });
++				await this.host.openWorkspaceInNewTab({ workspaceUri: workspace }, current);
+ 			}
+ 		} catch (error) { if (current()) { this.notifications.error(error); } }
+ 	}
+ 
+ 	private async removeProject(project: LaunchpadProject): Promise<void> {
+-		if (project.builtin || project.managed || !this.projectScopeReady()) { return; }
++		const { owner, current } = this.projectScope();
++		if (project.builtin || project.managed || !current()) { return; }
+ 		const uri = URI.parse(project.uri);
+-		const owner = this.account?.workspaceOwner;
+ 		const record = { ...(this.recent.get(project.uri) ?? { kind: project.kind, label: project.name, lastOpened: 0 }),
+ 			uri: owner && uri.scheme === Schemas.vscodeRemote && uri.authority === this.authority
+ 				? uri.with({ scheme: Schemas.file, authority: '' }).toString() : project.uri };
+-		if (await this.commands.executeCommand<boolean>('studio.removeRecentProject', record, owner ?? null) && !owner && !this.account?.workspaceOwner) {
++		if (await this.commands.executeCommand<boolean>('studio.removeRecentProject', record, owner ?? null) && !owner && current()) {
+ 			await this.workspaces.removeRecentlyOpened([URI.parse(project.uri)]);
+ 		}
+ 	}
+diff --git a/src/vs/workbench/services/host/browser/browserHostService.ts b/src/vs/workbench/services/host/browser/browserHostService.ts
+index 4250b7654c784cb18622740ed6897d3b99c4c0fc..95177114657623e95d8f667cf706d374e0c49b80 100644
+--- a/src/vs/workbench/services/host/browser/browserHostService.ts
++++ b/src/vs/workbench/services/host/browser/browserHostService.ts
+@@ -499,6 +499,11 @@ export class BrowserHostService extends Disposable implements IHostService {
+ 		});
+ 	}
+ 
++	/** Unlike openWindow, lets the caller commit changes only after the browser accepts the new tab. */
++	openWorkspaceInNewTab(workspace: NonNullable<IWorkspace>, current: () => boolean): Promise<boolean> {
++		return this.openProvidedWorkspace(workspace, { reuse: false, payload: this.preservePayload(false) }, current);
++	}
++
+ 	private async doOpen(workspace: IWorkspace, options?: IWorkspaceOpenOptions): Promise<void> {
+ 		if (options?.reuse && (this.environmentService.options?.studioLaunchpad || options.studioProjectEntry)) {
+ 			options = { ...options, reuse: false };
+@@ -524,25 +529,30 @@ export class BrowserHostService extends Disposable implements IHostService {
+ 			await this.handleExpectedShutdown(ShutdownReason.LOAD);
+ 		}
+ 
+-		const opened = await this.workspaceProvider.open(workspace, options);
+-		if (!opened) {
+-			await this.dialogService.prompt({
+-				type: Severity.Warning,
+-				message: workspace ?
+-					localize('unableToOpenExternalWorkspace', "The browser blocked opening a new tab or window for '{0}'. Press 'Retry' to try again.", this.getRecentLabel(workspace)) :
+-					localize('unableToOpenExternal', "The browser blocked opening a new tab or window. Press 'Retry' to try again."),
+-				custom: {
+-					markdownDetails: [{ markdown: new MarkdownString(localize('unableToOpenWindowDetail', "Please allow pop-ups for this website in your [browser settings]({0}).", 'https://aka.ms/allow-vscode-popup'), true) }]
+-				},
+-				buttons: [
+-					{
+-						label: localize({ key: 'retry', comment: ['&& denotes a mnemonic'] }, "&&Retry"),
+-						run: () => this.workspaceProvider.open(workspace, options)
+-					}
+-				],
+-				cancelButton: true
+-			});
+-		}
++		await this.openProvidedWorkspace(workspace, options);
++	}
++
++	private async openProvidedWorkspace(workspace: IWorkspace, options?: IWorkspaceOpenOptions, current = () => true): Promise<boolean> {
++		if (!current()) { return false; }
++		if (await this.workspaceProvider.open(workspace, options)) { return true; }
++		if (!current()) { return false; }
++		const { result } = await this.dialogService.prompt<boolean>({
++			type: Severity.Warning,
++			message: workspace ?
++				localize('unableToOpenExternalWorkspace', "The browser blocked opening a new tab or window for '{0}'. Press 'Retry' to try again.", this.getRecentLabel(workspace)) :
++				localize('unableToOpenExternal', "The browser blocked opening a new tab or window. Press 'Retry' to try again."),
++			custom: {
++				markdownDetails: [{ markdown: new MarkdownString(localize('unableToOpenWindowDetail', "Please allow pop-ups for this website in your [browser settings]({0}).", 'https://aka.ms/allow-vscode-popup'), true) }]
++			},
++			buttons: [
++				{
++					label: localize({ key: 'retry', comment: ['&& denotes a mnemonic'] }, "&&Retry"),
++					run: () => current() && this.workspaceProvider.open(workspace, options)
++				}
++			],
++			cancelButton: true
++		});
++		return result === true;
+ 	}
+ 
+ 	async toggleFullScreen(targetWindow: Window): Promise<void> {
