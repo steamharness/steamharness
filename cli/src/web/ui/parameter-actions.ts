@@ -1,3 +1,4 @@
+import { modelIconClass } from '@steamharness/model-icons';
 import { t } from '../localization';
 import { projectParamEffectiveValue } from '../workflow-types';
 import type { Field, ParamLayout, Parameters, ParamState, ParamValues, ParamValue } from '../workflow-types';
@@ -19,6 +20,23 @@ const icon = (name: string): HTMLSpanElement => {
   element.className = `codicon codicon-${name}`;
   element.ariaHidden = 'true';
   return element;
+};
+
+const modelIcon = (model: string, fallback: string): HTMLElement => {
+  const brand = modelIconClass(model);
+  if (brand) {
+    const element = document.createElement('span');
+    element.className = brand;
+    element.ariaHidden = 'true';
+    return element;
+  }
+  return icon(fallback);
+};
+
+const updateModelIcon = (element: Element, model: string): void => {
+  const brand = modelIconClass(model);
+  element.className = brand ?? 'codicon codicon-sparkle';
+  element.textContent = '';
 };
 
 const settingsShortcut = (field: Field): boolean => field.userSetting?.mode === 'fixed' && field.userSetting.key !== 'agent.model';
@@ -171,6 +189,14 @@ export class ParameterActions {
           .map((field) => parameterSelectionLabel(field, values[field.name], states[field.name])) ?? [];
         view.label.textContent = action.label;
         view.label.hidden = action.kind === 'quick';
+        if (action.kind === 'quick' && userModels) {
+          const modelField = fields.find(field => field.userSetting?.key === 'agent.model');
+          const selected = modelField && projectParamEffectiveValue(modelField, values[modelField.name]);
+          const option = modelField && this.visibleOptions(modelField).find(item => item.value === selected);
+          const modelName = option?.description || option?.label || String(selected || '');
+          const leading = view.button.children[0];
+          if (leading) { updateModelIcon(leading, modelName); }
+        }
         if (view.summary) { view.summary.textContent = configureModel ? t('Configure model') : summaries.join(' \u00b7 ') || t("Not selected"); }
         if (view.count) { view.count.textContent = String(fields.length); }
         view.button.dataset.configureModel = String(!!configureModel);
@@ -364,7 +390,7 @@ export class ParameterActions {
         const copy = document.createElement('span'); copy.className = 'quick-option-copy';
         const label = document.createElement('span'); label.textContent = option.label || option.value; copy.append(label);
         if (option.description) { const description = document.createElement('small'); description.textContent = option.description; copy.append(description); }
-        if (groupedModels) button.append(icon(source === 'system' ? 'sparkle' : 'plug'), copy, check);
+        if (groupedModels) button.append(modelIcon(option.description || option.label || option.value, source === 'system' ? 'sparkle' : 'plug'), copy, check);
         else button.append(check, copy);
         button.addEventListener('click', () => {
           const current = this.options.current().values[field.name];

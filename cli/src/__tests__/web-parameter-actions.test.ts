@@ -256,6 +256,28 @@ describe('Quick parameter menus', () => {
     expect(f.onOpenUserSetting).toHaveBeenCalledWith('agent.model');
   });
 
+  it('uses the same model brand icons as Settings while keeping an unknown-model fallback', () => {
+    const f = fixture();
+    const model = f.parameters.fields[0];
+    model.userSetting = { key: 'agent.model', mode: 'default' }; model.userSettingValue = 'deepseek';
+    model.options = [
+      { value: 'deepseek', label: 'DeepSeek Flash', description: 'deepseek-flash' },
+      { value: 'gpt', label: 'GPT 5.6', description: 'gpt-5.6' },
+      { value: 'custom', label: 'Custom', description: 'custom-model-7' },
+    ];
+    model.userModelSources = { deepseek: 'system', gpt: 'system', custom: 'third-party' };
+    f.state.values.model = '';
+    f.actions.render(f.parameters); f.flush();
+    f.container.children[0].dispatchEvent(new Event('click'));
+    const options = f.popup.querySelectorAll('[role=option]');
+    expect(options.map(option => option.children[0]?.className)).toEqual([
+      'model-brand model-brand-deepseek',
+      'model-brand model-brand-openai',
+      'codicon codicon-plug',
+    ]);
+    expect(f.container.children[0].children[0]?.className).toBe('model-brand model-brand-deepseek');
+  });
+
   it('opens a single field directly and closes after selection, restoring trigger focus', () => {
     const f = fixture();
     const trigger = f.container.children[1];

@@ -47,6 +47,7 @@
     "@steamharness/kanban-project": "workspace:*",
     "@steamharness/openai-responses": "workspace:*",
     "@steamharness/project-card-metadata": "workspace:*",
+    "@steamharness/model-icons": "workspace:*",
     "@steamharness/project-info": "workspace:*",
     "@steamharness/project-upload": "workspace:*",
     "@steamharness/repository-boundary": "workspace:*",

@@ -1,12 +1,12 @@
 import { build } from 'esbuild';
-import { mkdir, cp } from 'node:fs/promises';
+import { mkdir, cp, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
 const output = path.join(root, 'dist/web');
 await mkdir(output, { recursive: true });
-await build({ absWorkingDir: root, entryPoints: ['src/web/ui/main.ts'], outfile: path.join(output, 'workflow-ui.js'), bundle: true, platform: 'browser', target: 'es2022', logLevel: 'info' });
+await build({ absWorkingDir: root, entryPoints: ['src/web/ui/main.ts'], outfile: path.join(output, 'workflow-ui.js'), bundle: true, platform: 'browser', target: 'es2022', logLevel: 'info', loader: { '.svg': 'dataurl' } });
 await build({ absWorkingDir: root, entryPoints: ['src/web/ui/workflow-main.ts'], outfile: path.join(output, 'workflow-workspace.js'), bundle: true, platform: 'browser', target: 'es2022', logLevel: 'info' });
 await build({ absWorkingDir: root, entryPoints: ['src/web/ui/kanban-main.ts'], outfile: path.join(output, 'kanban-workspace.js'), bundle: true, platform: 'browser', target: 'es2022', logLevel: 'info' });
 await build({ absWorkingDir: root, entryPoints: ['src/web/ui/resource-preview.ts'], outfile: path.join(output, 'resource-preview.js'), bundle: true, platform: 'browser', target: 'es2022', logLevel: 'info' });
@@ -16,6 +16,18 @@ const require = createRequire(import.meta.url);
 const codicons = path.dirname(require.resolve('@vscode/codicons/package.json'));
 await cp(path.join(codicons, 'dist'), path.join(output, 'codicons'), { recursive: true });
 await cp(path.join(root, 'src/web/theme.css'), path.join(output, 'theme.css'));
+const sharedStyles = await build({
+  absWorkingDir: path.resolve(root, '../shared/model-icons'),
+  entryPoints: ['styles.css'],
+  bundle: true,
+  write: false,
+  outfile: path.join(output, 'model-icons.css'),
+  minify: true,
+  loader: { '.svg': 'dataurl' },
+});
+const uiStyles = await readFile(path.join(root, 'src/web/ui/style.css'), 'utf8');
+await writeFile(path.join(output, 'workflow-ui.css'), `${sharedStyles.outputFiles[0].text}
+${uiStyles}`);
 // The worker imports private workspace metadata at runtime. Inline those
 // modules so installed CLI packages work outside a monorepo checkout.
 await build({ absWorkingDir: root, entryPoints: ['src/web/worker.mjs'], outfile: path.join(output, 'worker.mjs'), bundle: true, format: 'esm', platform: 'node', target: 'es2022', external: ['tsx/esm/api', 'import-meta-resolve'], logLevel: 'info' });
