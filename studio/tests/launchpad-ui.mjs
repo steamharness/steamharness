@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsFixture, settingsThemeCss } from './settings-ui-fixture.mjs';
-import { checkFolderBotBranches, checkFolderBotStartup, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
+import { checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
 import { checkProfileRowInteractions } from './launchpad-profile-ui.mjs';
 import { checkStudioNoticeAcknowledgement, checkTrayClearRead } from './launchpad-profile-ui.mjs';
 import { storeFixture } from './launchpad-store-ui.mjs';
@@ -30,6 +30,22 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { InMemoryStorageService, StorageScope, StorageTarget } from './src/vs/platform/storage/common/storage.ts';
   import { Emitter, Event } from './src/vs/base/common/event.ts';
   import { observableValue } from './src/vs/base/common/observable.ts';
+  import { IAccessibilityService } from './src/vs/platform/accessibility/common/accessibility.ts';
+  import { IConfigurationService } from './src/vs/platform/configuration/common/configuration.ts';
+  import { ContextKeyService } from './src/vs/platform/contextkey/browser/contextKeyService.ts';
+  import { IContextKeyService } from './src/vs/platform/contextkey/common/contextkey.ts';
+  import { IContextMenuService, IContextViewService } from './src/vs/platform/contextview/browser/contextView.ts';
+  import { IHoverService } from './src/vs/platform/hover/browser/hover.ts';
+  import { InstantiationService } from './src/vs/platform/instantiation/common/instantiationService.ts';
+  import { ServiceCollection } from './src/vs/platform/instantiation/common/serviceCollection.ts';
+  import { IKeybindingService } from './src/vs/platform/keybinding/common/keybinding.ts';
+  import { ILayoutService } from './src/vs/platform/layout/browser/layoutService.ts';
+  import { IListService, ListService } from './src/vs/platform/list/browser/listService.ts';
+  import { IQuickInputService } from './src/vs/platform/quickinput/common/quickInput.ts';
+  import { IStorageService } from './src/vs/platform/storage/common/storage.ts';
+  import { IThemeService } from './src/vs/platform/theme/common/themeService.ts';
+  import { TestThemeService } from './src/vs/platform/theme/test/common/testThemeService.ts';
+  import { QuickInputService } from './src/vs/workbench/services/quickinput/browser/quickInputService.ts';
   import { OverlayWebview } from './src/vs/workbench/contrib/webview/browser/overlayWebview.ts';
   import { BrowserAuxiliaryWindowService } from './src/vs/workbench/services/auxiliaryWindow/browser/auxiliaryWindowService.ts';
   import { WebviewViewService } from './src/vs/workbench/contrib/webviewView/browser/webviewViewService.ts';
@@ -51,7 +67,14 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.sashDrags = [];
   sashes.forEach(sash=>sash.onDidStart(()=>window.sashDrags.push(sash.orientation)));
   const layoutChange = new Emitter();
-  const layout = { mainContainer:root, activeContainer:root, getContainer:(_window,part)=>part ? root.querySelector('.titlebar') : root, mainContainerOffset:{top:36}, onDidLayoutMainContainer:layoutChange.event, onDidLayoutContainer:Event.None };
+  const layout = { mainContainer:root, activeContainer:root, getContainer:(_window,part)=>part ? root.querySelector('.titlebar') : root,
+    mainContainerOffset:{top:36,quickPickTop:6}, activeContainerOffset:{top:36,quickPickTop:6},
+    get activeContainerDimension() { return {width:root.clientWidth,height:root.clientHeight}; },
+    onDidLayoutMainContainer:layoutChange.event, onDidLayoutContainer:Event.None, onDidChangeActiveContainer:Event.None,
+    onDidLayoutActiveContainer: listener=>layoutChange.event(()=>listener(layout.activeContainerDimension)),
+    focus:()=>root.querySelector('.studio-launchpad')?.focus() };
+  const resize = () => layoutChange.fire();
+  window.addEventListener('resize', resize);
   window.placeWindowControls = side => {
     const controls=root.querySelector('.window-controls-container'); root.querySelector('.titlebar-'+side).append(controls);
     controls.style.width=side==='right'?'138px':'66px'; layoutChange.fire();
@@ -386,7 +409,30 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     const accessibility = {isScreenReaderOptimized:()=>false};
     const hover = new HoverService({createInstance:(Widget,options)=>new Widget(options,hoverKeybindings,hoverConfiguration,{},accessibility)},
       hoverConfiguration,menus,hoverKeybindings,layout,accessibility);
-    const controller = new StudioLaunchpad(notices,start,native,{getRecentlyOpened:async()=>{
+    const quickConfig = {onDidChangeConfiguration:Event.None, getValue:key=>key==='workbench.quickOpen.closeOnFocusLost' ? true : hoverConfiguration.getValue(key)};
+    const quickKeys = new ContextKeyService(quickConfig);
+    const keybindings = {...hoverKeybindings, mightProducePrintableCharacter:()=>false};
+    const theme = new TestThemeService();
+    const lists = new ListService();
+    const services = new ServiceCollection(
+      [IConfigurationService,quickConfig], [IContextKeyService,quickKeys], [IContextMenuService,menus], [IContextViewService,contextView],
+      [ILayoutService,layout], [IListService,lists], [IThemeService,theme], [IStorageService,noticeStorage], [IHoverService,hover],
+      [IKeybindingService,keybindings], [IAccessibilityService,accessibility],
+    );
+    const instantiation = new InstantiationService(services, true);
+    const quickInput = new QuickInputService(quickConfig,instantiation,keybindings,quickKeys,theme,layout);
+    services.set(IQuickInputService, quickInput);
+    // The fixture has no workbench keybinding dispatcher. Invoke the actual Quick Input actions.
+    const dispatchQuickInputKey = event => {
+      const id = event.key === 'Escape' ? 'quickInput.hide' : event.key === 'Enter' ? 'quickInput.accept' : undefined;
+      if (id && !event.defaultPrevented && !event.isComposing && event.target.closest('.quick-input-widget')) {
+        event.preventDefault();
+        instantiation.invokeFunction(CommandsRegistry.getCommand(id).handler);
+      }
+    };
+    root.addEventListener('keydown', dispatchQuickInputKey);
+    const trust = {onDidChangeTrustedFolders:Event.None,onDidChangeTrust:Event.None};
+    const controller = new StudioLaunchpad(notices,start,native,{userHome:URI.file('/home/studio-test')},{getRecentlyOpened:async()=>{
       window.projectReads.history++;
       if (window.delayHistory) {
         window.delayHistory=false;
@@ -398,8 +444,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       recent.workspaces=[...entries,...recent.workspaces.filter(row=>!paths.has((row.folderUri??row.workspace.configPath).path))]; historyChange.fire();
     },removeRecentlyOpened:async ([uri])=>{
       window.actions.push(['forget',uri.path]); recent.workspaces=recent.workspaces.filter(row=>(row.folderUri??row.workspace.configPath).path!==uri.path); historyChange.fire();
-    }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,webviews,files,storage,webviewViews,auxiliary,menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
-    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined);
+    }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,webviews,contextKeys,trust,files,storage,webviewViews,auxiliary,menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
+    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput);
     window.clearHistory=()=>{recent.workspaces=[];historyChange.fire();};
     window.refreshInbox=()=>CommandsRegistry.getCommand('studio.internalLaunchpadInboxChanged').handler(undefined,true);
     window.refreshSocial=()=>window.events['vscode:studioSocialChanged']({});
@@ -408,21 +454,28 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     window.showHome=()=>CommandsRegistry.getCommand('studio.internalShowLaunchpad').handler();
     window.openInbox=()=>CommandsRegistry.getCommand('studio.internalOpenLaunchpadInbox').handler();
     window.stopLaunchpad=()=>{
-      controller.dispose();hover.dispose();menus.dispose();contextView.dispose();auxiliary.dispose();notices.dispose();projectNotices.dispose();
+      root.removeEventListener('keydown', dispatchQuickInputKey);
+      controller.dispose();quickInput.dispose();root.querySelector('.quick-input-widget')?.remove();
+      instantiation.dispose();lists.dispose();quickKeys.dispose();hover.dispose();menus.dispose();contextView.dispose();auxiliary.dispose();notices.dispose();projectNotices.dispose();
       for (const notifications of [launchpadNotifications,projectNotifications]) {
         for (const item of [...notifications.model.notifications]) item.close();
         notifications.dispose();
       }
       noticeStorage.dispose();
     };
-    window.cleanup=()=>{ window.stopLaunchpad(); settingsResolver.dispose(); webviewViews.dispose(); sashes.forEach(sash=>sash.dispose()); commandEvent.dispose(); startEvent.dispose(); edits.dispose(); historyChange.dispose(); layoutChange.dispose(); };
+    window.cleanup=()=>{ window.stopLaunchpad(); settingsResolver.dispose(); webviewViews.dispose(); sashes.forEach(sash=>sash.dispose()); commandEvent.dispose(); startEvent.dispose(); edits.dispose(); historyChange.dispose(); layoutChange.dispose(); window.removeEventListener('resize',resize); };
   };
 ` }, tsconfig: `${kernel}/src/tsconfig.json`, bundle: true, write: false, outdir: 'out', target: 'es2022',
   loader: { '.svg':'dataurl', '.ttf':'dataurl', '.png':'dataurl' } });
 const js = bundle.outputFiles.find(file=>file.path.endsWith('.js')).text;
 const css = bundle.outputFiles.find(file=>file.path.endsWith('.css')).text;
 const settingsBundle = await build({ entryPoints:[fileURLToPath(new URL('../extensions/studio-workstation/webview/account.ts',import.meta.url))],
-  bundle:true, write:false, outdir:'out', target:'es2022', loader:{'.svg':'dataurl'} });
+  bundle:true, write:false, outdir:'out', target:'es2022', loader:{'.svg':'dataurl'},
+  plugins:[{name:'fixture-model-icons', setup(builder) {
+    builder.onResolve({filter:/^\$\{model:[a-z]+\}$/}, ({path}) => ({
+      path:fileURLToPath(new URL(`../../shared/model-icons/resources/model-icons/${path.slice('${model:'.length,-1)}.svg`,import.meta.url)),
+    }));
+  }}] });
 const settingsJs = settingsBundle.outputFiles.find(file=>file.path.endsWith('.js')).text;
 const settingsCss = settingsBundle.outputFiles.find(file=>file.path.endsWith('.css')).text;
 const chinese = JSON.parse(await readFile(new URL('../extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json',import.meta.url),'utf8'));
@@ -721,6 +774,7 @@ async function checkAccountProjectLoading(page, language, enhanced) {
 
 const browser = await chromium.launch({ headless:true, executablePath:process.env.STUDIO_START_TEST_BROWSER_PATH || undefined });
 const statusGuideOnly = process.argv.includes('--status-guide-only');
+const searchOnly = process.argv.includes('--search-only');
 const folderBotsOnly = process.argv.includes('--folder-bots-only');
 const profileRowsOnly = process.argv.includes('--profile-rows-only');
 const notificationsOnly = process.argv.includes('--notifications-only');
@@ -746,6 +800,9 @@ try {
     const page = await browser.newPage({viewport:{width:1120,height:680}, reducedMotion:language==='zh-cn'?'reduce':'no-preference'});
     const stem = `${language}-${enhanced?'enhanced':'local'}-${light?'light':'dark'}`;
     const errors=[]; page.on('pageerror', e=>errors.push(e.message));
+    page.on('console', message => {
+      if (message.type() === 'error' && message.text().startsWith('[Studio Launchpad] Failed to start')) { errors.push(message.text()); }
+    });
     await page.context().addInitScript(() => { window.acquireVsCodeApi = () => ({ postMessage:fixtureHost=>parent.postMessage({fixtureHost},window.origin) }); });
     let loads=0;
     await page.context().route('http://127.0.0.1:4321/**', route => {
@@ -766,6 +823,7 @@ try {
     await page.goto('http://127.0.0.1:4321/');
     await page.setContent(`<style>
       :root{--vscode-foreground:#d4d4d4;--vscode-editor-background:#1f1f1f;--vscode-sideBar-background:#252526;--vscode-panel-border:#3a3a3a;--vscode-textLink-foreground:#68b6ed;--vscode-button-background:#007acc;--vscode-button-foreground:white;--vscode-descriptionForeground:#aaa;--vscode-focusBorder:#007acc;--vscode-badge-background:#38383c;--vscode-badge-foreground:#eee;--vscode-list-hoverBackground:#303030;--vscode-input-background:#272727;--vscode-input-foreground:#ddd;--vscode-charts-yellow:#dcbd85;}
+      :root{--vscode-quickInput-background:var(--vscode-sideBar-background);--vscode-quickInput-foreground:var(--vscode-foreground);--vscode-quickInputList-focusBackground:#0069c2;--vscode-quickInputList-focusForeground:#fff;--vscode-pickerGroup-foreground:var(--vscode-descriptionForeground);--vscode-pickerGroup-border:var(--vscode-panel-border);--vscode-cornerRadius-xLarge:9px;--vscode-shadow-xl:0 6px 25px #0003;}
       main,body{margin:0}.monaco-workbench{position:fixed;inset:0;background:var(--vscode-editor-background);color:var(--vscode-foreground);font:13px system-ui}.part.statusbar{height:22px}.part.titlebar{height:44px}.titlebar-container{display:flex;align-items:center;justify-content:space-between;height:100%}.titlebar-right{display:flex}.monaco-workbench .part.titlebar>.titlebar-container>.titlebar-right>.action-toolbar-container:not(.has-no-actions){display:flex}
       .monaco-grid-view {position:absolute;inset:0}
       .part.titlebar {position:relative}.titlebar-drag-region {position:absolute;inset:0;-webkit-app-region:drag}.window-controls-container {position:relative}
@@ -823,6 +881,17 @@ try {
     }
     await page.evaluate(() => { window.showHome(); window.resumeHistory(); });
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'revealing the resident launchpad does not replay startup');
+    if (searchOnly) {
+      page.setDefaultTimeout(6000);
+      await page.evaluate(() => window.activateProjects());
+      await page.locator('.lp-index-row').getByText('Project 8', { exact: true }).waitFor();
+      await checkLaunchpadSearch({ page, language, enhanced, screenshot: name => page.screenshot({ path: fileURLToPath(new URL(`${stem}-${name}.png`, proof)) }) });
+      await page.evaluate(() => window.cleanup());
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(`${stem}: Launchpad Quick Pick groups, alignment, filtering and keyboard interaction passed`);
+      continue;
+    }
     if (accountProjectLoadingOnly) {
       await checkAccountProjectLoading(page, language, enhanced);
       await page.evaluate(() => window.cleanup());

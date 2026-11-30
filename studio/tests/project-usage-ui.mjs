@@ -52,6 +52,7 @@ try {
     await page.evaluate(() => {
       const { StudioLaunchpadView, StudioStartView, StudioWebBotCredentials, StudioWebSecretStorageProvider, CommandsRegistry, Event,
         projectUsageBridge, projectRuntimeDependencyReader, InMemoryStorageService } = window.usageFixture;
+      const unusedQuickInput = { createQuickPick() { throw new Error('Project details do not invoke Launchpad search.'); } };
       const projects = ['Aggregate', 'Other'].map(name => ({ name, kind: 'folder', uri: `file:///${name}`, path: `/${name}`, distribution: 'source',
         projectId: name, projectType: 'bot', version: '1.2.3', entries: [{ entryId: 'agent', type: 'bot', name: 'Agent', primary: true }] }));
       const assistant = { name: 'Project Assistant', kind: 'folder', uri: 'file:///Assistant', path: '/Assistant', distribution: 'release', builtin: true,
@@ -97,7 +98,7 @@ try {
       };
       const view = new StudioLaunchpadView(window._VSCODE_NLS_LANGUAGE, { usage: projectUsageBridge(commands, clip, storage),
         readRuntimeDependencies: projectRuntimeDependencyReader(commands),
-        hoverService: { setupDelayedHover: () => ({ dispose() {} }) } });
+        hoverService: { setupDelayedHover: () => ({ dispose() {} }) } }, unusedQuickInput);
       const state = { recent: projects, windows: [], canCreate: false, platform: false, notices: [], notificationUnread: false };
       document.getElementById('launchpad').append(view.element);
       view.update(state);
@@ -153,7 +154,7 @@ try {
             requests.push([project.uri, entryId]);
             if (window.useWebCredentials) CommandsRegistry.getCommand('studio.internalShowWebBotCredentials').handler(undefined, crypto.randomUUID(), project.name);
           },
-        });
+        }, unusedQuickInput);
         const parent = document.createElement('dialog'); parent.id = 'fixture-project-details'; parent.setAttribute('aria-label', 'Project details');
         parent.style.cssText = 'position:fixed; inset:0; margin:0; padding:0; border:0; width:100vw; height:100dvh; max-width:none; max-height:none';
         parent.append(library.element); document.getElementById('launchpad').append(parent); parent.showModal();

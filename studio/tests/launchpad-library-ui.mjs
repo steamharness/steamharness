@@ -198,6 +198,67 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   await libraryTab.click();
 }
 
+export async function checkLaunchpadSearch({ page, language, enhanced, screenshot }) {
+  const t = (en, cn) => language === 'zh-cn' ? cn : en;
+  const home = page.locator('.studio-launchpad'), quick = page.locator('.monaco-workbench > .quick-input-widget');
+  const center = home.getByRole('button', { name: t('Search projects or commands', '搜索项目或命令'), exact: true });
+  const query = quick.locator('.quick-input-box input');
+  const labels = quick.getByRole('option').locator('.label-name');
+  const openCount = () => page.evaluate(() => window.openRequests.length);
+  const previousOpens = await openCount();
+  await home.press('F1'); await quick.getByRole('listbox').waitFor();
+  assert.deepEqual(await labels.allTextContents(), [
+    t('Open folder…', '打开文件夹…'), t('Open workspace…', '打开工作区…'),
+    ...(enhanced ? [t('View recent chats', '查看最近会话')] : []), t('Search projects', '搜索项目'),
+  ]);
+  await page.keyboard.press('Escape');
+  await center.click(); await query.waitFor();
+  await quick.getByText(t('Recently opened projects', '最近打开的项目'), { exact: true }).waitFor();
+  assert.equal(await home.locator('dialog[open]').count(), 0, 'header search belongs to the native workbench widget');
+  assert.ok(await quick.getByRole('option').first().evaluate(row => row.classList.contains('focused')));
+  const columns = await labels.evaluateAll(nodes => nodes.map(label => label.getBoundingClientRect().left));
+  assert.ok(columns.length > 1 && columns.every(left => left === columns[0]), 'commands and projects align on the same native label column');
+  await screenshot('command-center');
+  assert.equal(await center.getAttribute('aria-expanded'), 'true');
+  await quick.getByText(t('Show and Run Commands', '显示并运行命令'), { exact: true }).click();
+  assert.equal(await query.inputValue(), '>');
+  await screenshot('command-center-commands');
+  await quick.getByText(t('Search projects', '搜索项目'), { exact: true }).click();
+  assert.equal(await query.inputValue(), '');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await center.evaluate(el => [el.getAttribute('aria-expanded'), el === document.activeElement]), ['false', true]);
+  await center.click();
+  await query.fill('/projects/Project 8');
+  const result = quick.getByRole('option', { name: /Project 8/ });
+  await result.getByText('/projects/Project 8', { exact: true }).waitFor();
+  assert.equal(await quick.getByRole('option').count(), 1, 'the native filter matches the path shown as a description');
+  await result.click();
+  await home.getByRole('heading', { name: 'Project 8', exact: true }).waitFor();
+  assert.equal(await openCount(), previousOpens, 'a picker result shows details without opening or focusing a project window');
+  await page.keyboard.press('Control+Shift+p');
+  assert.equal(await query.getAttribute('aria-label'), t('Find a command', '查找命令'));
+  await query.fill('> ' + t('Open workspace', '打开工作区'));
+  await quick.getByRole('option', { name: t('Open workspace…', '打开工作区…'), exact: true }).waitFor();
+  assert.equal(await quick.getByRole('option').count(), 1);
+  await page.keyboard.press('Enter');
+  await quick.waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => window.actions.at(-1)), ['pickWorkspace', true]);
+  await page.keyboard.press('Control+p'); await query.fill('>');
+  await page.keyboard.press('Control+p'); assert.equal(await query.inputValue(), '');
+  await query.fill('Project 6'); await page.keyboard.press('Enter');
+  await home.getByRole('heading', { name: 'Project 6', exact: true }).waitFor();
+  assert.equal(await openCount(), previousOpens);
+  const originalSize = page.viewportSize();
+  await page.setViewportSize({ width: 420, height: originalSize.height });
+  await center.click(); await query.waitFor();
+  const { x, width } = await quick.boundingBox();
+  assert.ok(x >= 0 && x + width <= 420, 'the native picker stays within the compact window');
+  await query.fill('no-matching-project');
+  assert.equal(await quick.getByRole('option').count(), 0);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize(originalSize);
+}
+
 export async function checkLibraryExperience({ page, language, enhanced, checkEditorSashes, checkProjectDrop, screenshot, loads }) {
   const zh = language === 'zh-cn', t = (en, cn) => zh ? cn : en;
   const home = page.locator('.studio-launchpad'), library = home.locator('#lp-page-library');
@@ -291,9 +352,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await cards.first().waitFor(); await row('Project 1').waitFor({state:'detached'}); assert.equal(await detail.count(),0);
   const find = library.getByRole('searchbox'); await find.fill('Project 8'); assert.equal(await cards.count(),1);
   await tab('community').click(); await home.getByText(t('Coming soon','暂未开放')).waitFor();
-  await checkActionsHidden(); await home.press('F1'); await home.locator('dialog[open] [role=listbox]').waitFor();
-  for (const name of [createLabel,importLabel]) assert.equal(await home.getByRole('option',{name,exact:true}).count(),0);
-  await page.keyboard.press('Escape');
+  await checkActionsHidden();
   await tab('library').click(); assert.equal(await find.inputValue(),'Project 8'); await find.fill('');
   await library.getByRole('button',{name:t('Installed','已安装'),exact:true}).click(); assert.equal(await cards.count(),2);
   const linked = library.getByRole('button',{name:t('Linked projects','已关联项目'),exact:true});
@@ -331,26 +390,13 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await checkActionsHidden();
   await tab('profile').click(); await checkActionsHidden();
   assert.ok(await center.getByText(searchLabel, { exact:true }).isVisible());
-  const quick = home.getByRole('dialog', { name:t('Command center','命令中心') });
-  const previousOpens = await openCount();
-  await center.click(); await quick.getByRole('combobox').waitFor();
-  await screenshot('command-center');
-  assert.equal(await center.getAttribute('aria-expanded'), 'true');
-  await quick.getByRole('combobox').fill('/projects/Project 8');
-  await quick.getByRole('option', { name:/Project 8/ }).click();
-  await detail.getByRole('heading', { name:'Project 8', exact:true }).waitFor();
-  assert.equal(await openCount(), previousOpens, 'a picker result shows details without opening or focusing a project window');
-  await page.keyboard.press('Control+Shift+p');
-  await quick.getByRole('combobox', { name:t('Find a command','查找命令') }).waitFor();
-  await page.keyboard.press('Escape');
-  assert.deepEqual(await center.evaluate(el => [el.getAttribute('aria-expanded'), el === document.activeElement]), ['false', true]);
+  await checkLaunchpadSearch({ page, language, enhanced, screenshot });
   await tab('library').click(); await home.getByRole('button',{name:t('Open project…','打开项目…'),exact:true}).click();
   await home.getByRole('button',{name:t('Open folder…','打开文件夹…')}).click();
   assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),['pickFolder',true]);
   await home.press('Control+o'); await home.getByRole('button',{name:t('Open workspace…','打开工作区…')}).click();
   assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),['pickWorkspace',true]);
-  await page.keyboard.press('Control+p'); await home.locator('dialog[open] input').fill('Project 6'); const searches = await openCount(); await page.keyboard.press('Enter');
-  await detail.getByRole('heading',{name:'Project 6'}).waitFor(); assert.equal(await openCount(),searches); await tab('library').click();
+  await tab('library').click();
   await create.click(); await page.getByRole('dialog').waitFor(); await page.keyboard.press('Escape');
   const oldOpens=await openCount(); await find.fill('no matching folder'); await importProject.click();
   assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id])=>id==='pickPaths').at(-1)[1]),{
