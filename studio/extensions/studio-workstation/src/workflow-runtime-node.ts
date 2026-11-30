@@ -78,6 +78,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const userModelsChanged = account.onDidChangeUserModels?.(syncUserSettings);
   const selectedRuntime = () => configuredNodeRuntime(context.globalStorageUri.fsPath);
   const localDesktop = !vscode.env.remoteName && typeof vscode.env.uiKind === 'number' && vscode.env.uiKind === vscode.UIKind.Desktop;
+  const localProjectHost = localDesktop || browser;
   const desktop = !browser && localDesktop;
   const botCredentials = createBotCredentialInteraction(context, undefined, () => currentData());
   const startSchedules = (scope: RuntimeScope) => new WorkflowScheduleRuntime(path.join(scope.data, 'schedules'), scope.data,
@@ -158,7 +159,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     },
   };
   const runtimePackageDirectory = process.env.STEAMHARNESS_PROJECT_PACKAGE_DIR;
-  const runtimeNpmLatest = desktop ? createRuntimeNpmLatest(controller.signal) : undefined;
+  const runtimeNpmLatest = localProjectHost ? createRuntimeNpmLatest(controller.signal) : undefined;
   const templates = projectTemplatesRuntime(context.extensionUri.fsPath, vscode.env.language, runtimePackageDirectory);
   const currentData = () => account.workspace?.()?.runs ?? localAccountDirectory();
   const isBuiltinProjectDirectory = (directory: string): boolean => {
@@ -303,7 +304,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   };
   return {
     available: true,
-    runtimeDependencies: !desktop ? undefined : {
+    runtimeDependencies: !localProjectHost ? undefined : {
       bundleDirectory: runtimePackageDirectory && path.isAbsolute(runtimePackageDirectory) ? runtimePackageDirectory : undefined,
       inspect: (candidate, signal) => inspectRuntimeDependencies(candidate, runtimePackageDirectory, AbortSignal.any([signal, controller.signal]), runtimeNpmLatest),
       async replace(candidate, revision, signal, beforeReplace, log) {
@@ -451,7 +452,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return { projects, errors };
     },
     localAssistantDirectory: assistantDirectory,
-    listBuiltinProjectDirectories: localDesktop ? listBuiltinProjectDirectories : undefined,
+    listBuiltinProjectDirectories: localProjectHost ? listBuiltinProjectDirectories : undefined,
     isBuiltinProjectDirectory,
     openBotCredentials: openCredentials,
     openWebProjectCredentials: webCredentials ? async (project, signal) => {
