@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  allocateDevVersion,
   fetchRegistryState,
   npmReleasePlan,
   parseDevVersion,
@@ -39,6 +40,7 @@ test("the command resolves its repository root independently of the working dire
       await mkdir(path.join(root, name));
     }
     await copyFile(new URL("../npm-release.mjs", import.meta.url), path.join(root, "scripts/npm-release.mjs"));
+    await copyFile(new URL("../dev-versions.mjs", import.meta.url), path.join(root, "scripts/dev-versions.mjs"));
     await writeFile(path.join(root, "harness/package.json"), JSON.stringify({ name: "steamharness", version: "0.2.0" }));
     await writeFile(path.join(root, "cli/package.json"), JSON.stringify({ name: "@steamharness/cli", version: "0.2.0",
       devDependencies: { steamharness: "0.2.0" }, peerDependencies: { steamharness: "0.2.0" } }));
@@ -145,10 +147,33 @@ test("registry reads treat 404 as not-published and refuse on network errors", a
   );
 });
 
-test("the entrypoint exports NPM_DIST_TAG and STEAMHARNESS_SERVICE_CHANNEL for a manual dev dispatch", async () => {
+test("development sequences use both packages and the Shanghai publication date", () => {
+  const now = new Date('2026-11-29T16:01:00Z');
+  const registry = {
+    steamharness: { versions: ['0.2.10-dev.20261130003'] },
+    '@steamharness/cli': { versions: ['0.2.10-dev.20261130006', '0.2.9-dev.20261130008'] },
+  };
+  assert.equal(allocateDevVersion('0.2.10', registry, now), '0.2.10-dev.20261130007');
+  assert.throws(() => allocateDevVersion('0.2.10', registry, new Date('2026-11-29T12:00:00Z')), /later/);
+  assert.throws(() => allocateDevVersion('0.2.10', {
+    ...registry, steamharness: { versions: ['0.2.10-dev.20261130999'] },
+  }, now), /No more/);
+});
+
+test("the npm dev tag and stable latest are both protected against a downgrade", () => {
+  const plan = { version: '0.2.10-dev.20261130001', distTag: 'dev' };
+  const registry = { steamharness: { versions: [], latest: '0.2.9' }, '@steamharness/cli': { versions: [], latest: '0.2.10' } };
+  assert.throws(() => verifyPublishState({ plan, registry }), /higher than the npm latest/);
+  registry['@steamharness/cli'] = { versions: [], latest: '0.2.9', dev: '0.3.0-dev.20261130001' };
+  assert.throws(() => verifyPublishState({ plan, registry }), /higher than the npm dev/);
+  registry['@steamharness/cli'] = { versions: [], latest: '0.2.9', dev: '0.2.10-dev.20261130002' };
+  assert.throws(() => verifyPublishState({ plan, registry }), /higher than the npm dev/);
+});
+
+test("manual dev dispatch stages prerelease manifests for both packages", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "npm-release-"));
   try {
-    const version = "0.2.0-dev.20261117001";
+    const version = "0.2.0";
     await mkdir(path.join(root, "harness"), { recursive: true });
     await mkdir(path.join(root, "cli"), { recursive: true });
     await Promise.all([
@@ -165,6 +190,7 @@ test("the entrypoint exports NPM_DIST_TAG and STEAMHARNESS_SERVICE_CHANNEL for a
     const result = await runNpmRelease({
       root,
       env: { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/dev", GITHUB_ENV: envPath },
+      now: new Date('2026-11-30T00:00:00Z'),
       fetchImpl: stubRegistry({
         steamharness: { versions: { "0.1.2": {} }, "dist-tags": { latest: "0.1.2" } },
         "@steamharness/cli": { versions: { "0.1.2": {} }, "dist-tags": { latest: "0.1.2" } },
@@ -172,6 +198,13 @@ test("the entrypoint exports NPM_DIST_TAG and STEAMHARNESS_SERVICE_CHANNEL for a
     });
     assert.equal(result.distTag, "dev");
     assert.equal(result.serviceChannel, "dev");
+    assert.equal(result.version, "0.2.0-dev.20261130001");
+    const core = JSON.parse(await readFile(path.join(root, 'harness/package.json'), 'utf8'));
+    const cli = JSON.parse(await readFile(path.join(root, 'cli/package.json'), 'utf8'));
+    assert.equal(core.version, result.version);
+    assert.equal(cli.version, result.version);
+    assert.equal(cli.peerDependencies.steamharness, result.version);
+    assert.equal(cli.devDependencies.steamharness, result.version);
     const env = await readFile(envPath, "utf8");
     assert.match(env, /^NPM_DIST_TAG=dev$/mu);
     assert.match(env, /^STEAMHARNESS_SERVICE_CHANNEL=dev$/mu);

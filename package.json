@@ -6,6 +6,7 @@
     "check:skill-copies": "node scripts/check-skill-copies.mjs",
     "check:vendor-copies": "node scripts/check-vendor-copies.mjs",
     "test:scripts": "node --test --test-reporter=spec scripts/__tests__/*.test.mjs",
+    "release:next": "node scripts/dev-versions.mjs advance",
     "test:performance": "node scripts/check-performance.mjs",
     "check": "pnpm check:skill-copies && pnpm check:vendor-copies && pnpm test:scripts && pnpm test:performance",
     "typecheck": "pnpm -r --filter \"./shared/*\" --filter \"./harness\" --filter \"./cli\" run typecheck",

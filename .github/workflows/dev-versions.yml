@@ -1,0 +1,22 @@
+name: Dev versions
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      - run: node scripts/dev-versions.mjs check
+      - run: node --test scripts/__tests__/dev-versions.test.mjs scripts/__tests__/npm-release.test.mjs

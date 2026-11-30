@@ -1,8 +1,8 @@
 # 发布 npm 包。
 #
 # 独立手动发布，不由产品流水线、推送或 GitHub Release 触发。
-# 选择 steamharness/vX.Y.Z tag 发 latest，或选择 dev 分支发布日期 dev 版本。
-# 版本必须与包清单一致。
+# 选择 steamharness/vX.Y.Z tag 发 latest，或根据 dev 清单中的下一版本生成日期预发布版。
+# dev 的后缀只写入这次构建的临时检出，不修改 Git 分支。
 #
 # 凭证：npm Trusted Publishing（OIDC）。workflow 里的 id-token 权限让 npm CLI 用
 # 这一次运行的 OIDC 令牌换出短期发布凭证，GitHub 里不存放任何 npm token。
@@ -50,6 +50,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: 检查双语版本页已上线
+        if: startsWith(github.ref, 'refs/tags/steamharness/v')
         run: node docs/scripts/check-npm-release-notes.mjs
 
       # pnpm pack 执行 prepack 构建并应用 publishConfig、workspace 版本替换。
