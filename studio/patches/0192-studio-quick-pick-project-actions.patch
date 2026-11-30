@@ -1,0 +1,270 @@
+diff --git a/src/vs/workbench/browser/actions/quickAccessActions.ts b/src/vs/workbench/browser/actions/quickAccessActions.ts
+index 92258bdd1c8613e1eb5800298313b4e0e0edba55..c1b733cc10845b92e4fd11bafb0702f2ac8def55 100644
+--- a/src/vs/workbench/browser/actions/quickAccessActions.ts
++++ b/src/vs/workbench/browser/actions/quickAccessActions.ts
+@@ -17,6 +17,7 @@ import { inQuickPickContext, defaultQuickAccessContext, getQuickNavigateHandler
+ import { ILocalizedString } from '../../../platform/action/common/action.js';
+ import { AnythingQuickAccessProviderRunOptions } from '../../../platform/quickinput/common/quickAccess.js';
+ import { Codicon } from '../../../base/common/codicons.js';
++import { studioProjectActionsContext } from './studioProjectQuickAccess.js';
+ 
+ const UNIFIED_AGENTS_BAR_SETTING = 'chat.unifiedAgentsBar.enabled';
+ 
+@@ -160,6 +161,7 @@ registerAction2(class QuickAccessAction extends Action2 {
+ 			icon: Codicon.search,
+ 			menu: {
+ 				id: MenuId.CommandCenterCenter,
++				when: studioProjectActionsContext.negate(),
+ 				order: 100
+ 			}
+ 		});
+diff --git a/src/vs/workbench/browser/actions/studioProjectQuickAccess.ts b/src/vs/workbench/browser/actions/studioProjectQuickAccess.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef82da78a2708a0548f8ffcfa171b360dcc307ac
+--- /dev/null
++++ b/src/vs/workbench/browser/actions/studioProjectQuickAccess.ts
+@@ -0,0 +1,49 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { Codicon } from '../../../base/common/codicons.js';
++import { getNLSLanguage } from '../../../nls.js';
++import { Action2, IMenuService, MenuId, MenuItemAction, registerAction2 } from '../../../platform/actions/common/actions.js';
++import { ContextKeyExpr, IContextKeyService } from '../../../platform/contextkey/common/contextkey.js';
++import { ServicesAccessor } from '../../../platform/instantiation/common/instantiation.js';
++import { IQuickInputService } from '../../../platform/quickinput/common/quickInput.js';
++
++export const studioProjectActionsCommand = 'studio.showProjectActions';
++export const studioProjectActionsContext = ContextKeyExpr.has('studio.projectAvailable');
++export const studioProjectActionsMenuGroup = '0_studio';
++
++export function studioProjectActionsLabel(): string {
++	return getNLSLanguage()?.startsWith('zh') ? '项目操作' : 'Project Actions';
++}
++
++registerAction2(class StudioProjectQuickAccess extends Action2 {
++	constructor() {
++		super({
++			id: studioProjectActionsCommand,
++			title: studioProjectActionsLabel(),
++			icon: Codicon.search,
++			precondition: studioProjectActionsContext,
++			menu: { id: MenuId.CommandCenterCenter, order: 100, when: studioProjectActionsContext },
++		});
++	}
++
++	async run(accessor: ServicesAccessor): Promise<void> {
++		const menuService = accessor.get(IMenuService);
++		const contextKeys = accessor.get(IContextKeyService);
++		const quickInput = accessor.get(IQuickInputService);
++		const availableActions = () => {
++			if (!contextKeys.contextMatchesRules(studioProjectActionsContext)) { return []; }
++			const actions = menuService.getMenuActions(MenuId.TitleBarAdjacentCenter, contextKeys).find(([group]) => group === studioProjectActionsMenuGroup)?.[1] ?? [];
++			return actions.filter((action): action is MenuItemAction => action instanceof MenuItemAction && action.enabled);
++		};
++		const items = availableActions().map(action => ({ id: action.id, label: action.label, iconClass: action.class }));
++		if (!items.length) { return; }
++		const selected = await quickInput.pick(items, {
++			placeHolder: getNLSLanguage()?.startsWith('zh') ? '搜索项目操作' : 'Search project actions',
++			sortByLabel: false,
++		});
++		if (selected) { await availableActions().find(action => action.id === selected.id)?.run(); }
++	}
++});
+diff --git a/src/vs/workbench/browser/parts/titlebar/commandCenterControl.ts b/src/vs/workbench/browser/parts/titlebar/commandCenterControl.ts
+index b2ffcdc3f3eb8fee704a157a08a6fae9e25d638d..cf53470a965d9674bc3212edd3e128220f931828 100644
+--- a/src/vs/workbench/browser/parts/titlebar/commandCenterControl.ts
++++ b/src/vs/workbench/browser/parts/titlebar/commandCenterControl.ts
+@@ -25,9 +25,14 @@ import { IEditorGroupsService } from '../../../services/editor/common/editorGrou
+ import { IHoverService } from '../../../../platform/hover/browser/hover.js';
+ import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+ import { ChatAIDisabledSettingId } from '../../../../platform/chat/common/chatSettings.js';
++import { studioProjectActionsCommand, studioProjectActionsLabel } from '../../actions/studioProjectQuickAccess.js';
+ 
+ const AGENT_STATUS_ENABLED_SETTING = 'chat.agentsControl.enabled';
+ 
++function isCenterQuickPick(action: IAction): boolean {
++	return action.id === 'workbench.action.quickOpenWithModes' || action.id === studioProjectActionsCommand;
++}
++
+ export class CommandCenterControl {
+ 
+ 	private readonly _disposables = new DisposableStore();
+@@ -94,8 +99,6 @@ export class CommandCenterControl {
+ 
+ class CommandCenterCenterViewItem extends BaseActionViewItem {
+ 
+-	private static readonly _quickOpenCommandId = 'workbench.action.quickOpenWithModes';
+-
+ 	private readonly _hoverDelegate: IHoverDelegate;
+ 
+ 	constructor(
+@@ -108,7 +111,7 @@ class CommandCenterCenterViewItem extends BaseActionViewItem {
+ 		@IEditorGroupsService private _editorGroupService: IEditorGroupsService,
+ 		@IConfigurationService private _configurationService: IConfigurationService,
+ 	) {
+-		super(undefined, _submenu.actions.find(action => action.id === 'workbench.action.quickOpenWithModes') ?? _submenu.actions[0], options);
++		super(undefined, _submenu.actions.find(isCenterQuickPick) ?? _submenu.actions[0], options);
+ 		this._hoverDelegate = options.hoverDelegate ?? getDefaultHoverDelegate('mouse');
+ 	}
+ 
+@@ -147,7 +150,7 @@ class CommandCenterCenterViewItem extends BaseActionViewItem {
+ 						hoverDelegate: this._hoverDelegate,
+ 					};
+ 
+-					if (action.id !== CommandCenterCenterViewItem._quickOpenCommandId) {
++					if (!isCenterQuickPick(action)) {
+ 						return createActionViewItem(this._instaService, action, options);
+ 					}
+ 
+@@ -254,6 +257,9 @@ class CommandCenterCenterViewItem extends BaseActionViewItem {
+ 	}
+ 
+ 	protected override getTooltip() {
++		if (this.action.id === studioProjectActionsCommand) {
++			return `${studioProjectActionsLabel()}: ${this._windowTitle.value}`;
++		}
+ 
+ 		// tooltip: full windowTitle
+ 		const kb = this._keybindingService.lookupKeybinding(this.action.id)?.getLabel();
+diff --git a/src/vs/workbench/browser/parts/titlebar/titlebarActions.ts b/src/vs/workbench/browser/parts/titlebar/titlebarActions.ts
+index 3b4516f0f76eef2caac3db23bf04b79f04989dec..a34de7270695b2b5377beef91eacb8a9e8e1e0f4 100644
+--- a/src/vs/workbench/browser/parts/titlebar/titlebarActions.ts
++++ b/src/vs/workbench/browser/parts/titlebar/titlebarActions.ts
+@@ -16,6 +16,7 @@ import { IAction } from '../../../../base/common/actions.js';
+ import { IsMainWindowFullscreenContext, IsCompactTitleBarContext, TitleBarStyleContext, TitleBarVisibleContext } from '../../../common/contextkeys.js';
+ import { CustomTitleBarVisibility, TitleBarSetting, TitlebarStyle } from '../../../../platform/window/common/window.js';
+ import { NotificationsPosition, NotificationsSettings } from '../../../common/notifications.js';
++import { studioProjectActionsMenuGroup } from '../../actions/studioProjectQuickAccess.js';
+ 
+ /**
+  * Menu group for actions contributed to {@link MenuId.TitleBar} that should render
+@@ -32,7 +33,7 @@ MenuRegistry.appendMenuItem(MenuId.TitleBarAdjacentCenter, {
+ 		icon: Codicon.play
+ 	},
+ 	when: ContextKeyExpr.equals('studio.projectAvailable', true),
+-	group: '0_studio',
++	group: studioProjectActionsMenuGroup,
+ 	order: 0
+ });
+ MenuRegistry.appendMenuItem(MenuId.TitleBarAdjacentCenter, {
+@@ -42,7 +43,7 @@ MenuRegistry.appendMenuItem(MenuId.TitleBarAdjacentCenter, {
+ 		icon: Codicon.rocket
+ 	},
+ 	when: ContextKeyExpr.equals('studio.projectReleaseAvailable', true),
+-	group: '0_studio', order: 0.5
++	group: studioProjectActionsMenuGroup, order: 0.5
+ });
+ 
+ 
+@@ -53,7 +54,7 @@ MenuRegistry.appendMenuItem(MenuId.TitleBarAdjacentCenter, {
+ 		icon: Codicon.cloudUpload
+ 	},
+ 	when: ContextKeyExpr.and(ContextKeyExpr.has('studio.platformAvailable'), ContextKeyExpr.has('studio.projectUploadAvailable')),
+-	group: '0_studio',
++	group: studioProjectActionsMenuGroup,
+ 	order: 1
+ });
+ 
+diff --git a/src/vs/workbench/browser/studioLaunchpadPicker.ts b/src/vs/workbench/browser/studioLaunchpadPicker.ts
+index fb2b8b341197e30e98b71af88b65df30ab635e6c..57d726b422e3af0dd9281002ff7cb903e29957de 100644
+--- a/src/vs/workbench/browser/studioLaunchpadPicker.ts
++++ b/src/vs/workbench/browser/studioLaunchpadPicker.ts
+@@ -5,6 +5,7 @@
+ 
+ import { equals } from '../../base/common/arrays.js';
+ import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
++import { URI } from '../../base/common/uri.js';
+ import type { IQuickInputService, IQuickPick, IQuickPickItem, QuickPickInput } from '../../platform/quickinput/common/quickInput.js';
+ import { button, element, type StudioLabel } from './studioUiElements.js';
+ 
+@@ -73,7 +74,7 @@ export class LaunchpadPicker {
+ 	}
+ }
+ 
+-interface LaunchpadSearchOption extends LaunchpadOption { id?: string; description?: string }
++interface LaunchpadSearchOption extends LaunchpadOption { id?: string; description?: string; avatarUrl?: string }
+ type SearchItem = IQuickPickItem & ({ run(): void } | { nextMode: boolean });
+ 
+ /** Reuse the workbench Quick Pick without exposing project-window commands on the launchpad. */
+@@ -123,7 +124,8 @@ export class LaunchpadSearch extends Disposable {
+ 			if (options.length && !hasQuery) {
+ 				items.push({ type: 'separator', label: commands ? t('Commands', '命令') : t('Recently opened projects', '最近打开的项目') });
+ 			}
+-			items.push(...options.map(({ id, label, description, glyph, run }) => ({ id, label, description, iconClass: `codicon codicon-${glyph}`, run })));
++			items.push(...options.map(({ id, label, description, glyph, avatarUrl, run }) => ({ id, label, description,
++				iconClass: `codicon codicon-${glyph}`, iconPath: avatarUrl ? { dark: URI.parse(avatarUrl) } : undefined, run })));
+ 			if (commands && !hasQuery) {
+ 				items.push({ type: 'separator' }, { label: t('Search projects', '搜索项目'), iconClass: 'codicon codicon-search', nextMode: false });
+ 			}
+@@ -136,7 +138,8 @@ export class LaunchpadSearch extends Disposable {
+ 				if (a.type === 'separator' || b.type === 'separator') {
+ 					return a.type === b.type && a.label === b.label;
+ 				}
+-				return a.id === b.id && a.label === b.label && a.description === b.description && a.iconClass === b.iconClass;
++				return a.id === b.id && a.label === b.label && a.description === b.description && a.iconClass === b.iconClass
++					&& a.iconPath?.dark.toString() === b.iconPath?.dark.toString();
+ 			})) {
+ 				pick.items = items;
+ 			}
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 668f29c0c4f9d3f09606283f181166cd8bc457b7..a4384c61c3c91463237cfebb90e2e0f2c5b41fa1 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -13,6 +13,7 @@ import { button, element, icon, LaunchpadLabel, LaunchpadOption, LaunchpadPicker
+ import { avatar, InboxAction, LaunchpadAccount, LaunchpadInbox, LaunchpadProfile, ProfileActions, StudioNotice } from './studioLaunchpadProfile.js';
+ import { LaunchpadStore, StoreActions } from './studioLaunchpadStore.js';
+ import { StudioLaunchpadUpdate, type LaunchpadVersion } from './studioLaunchpadUpdate.js';
++import { projectAvatarSource } from './studioProjectDetails.js';
+ 
+ export type { LaunchpadProject, LaunchpadAccount, LaunchpadInbox };
+ export interface LaunchpadState {
+@@ -79,7 +80,8 @@ export class StudioLaunchpadView extends Disposable {
+ 		this.commandCenter.setAttribute('aria-expanded', 'false');
+ 		this.search = this._register(new LaunchpadSearch(t, quickInput, this.commandCenter, commands => commands
+ 			? [...this.fileOptions(), ...(this.state?.platform && this.profile ? [{ label: t('View recent chats', '查看最近会话'), glyph: 'comment', run: () => this.showSocial('activity') }] : [])]
+-			: (this.state?.recent ?? []).map(p => ({ id: p.uri, label: p.name, glyph: glyph(p), description: p.path, run: () => this.select('library', p.uri) }))));
++			: (this.state?.recent ?? []).map(p => ({ id: p.uri, label: p.name, glyph: glyph(p), avatarUrl: projectAvatarSource(p.avatarUrl, p.projectType),
++				description: p.path, run: () => this.select('library', p.uri) }))));
+ 		this.bell = tool(t('Studio notifications', 'Studio 通知'), 'bell', () => { this.select('profile'); this.profile?.select('notifications'); });
+ 		this.bell.hidden = !actions.profile;
+ 		this.settingsButton = tool(t('Settings', '设置'), 'settings-gear', actions.settings);
+diff --git a/src/vs/workbench/browser/studioProjectDetails.ts b/src/vs/workbench/browser/studioProjectDetails.ts
+index c1e00c5718c1c602f015065a6c14043bb08ffc29..b25cbf20bd42926ef82ffafa5de1da3eaefd1cd4 100644
+--- a/src/vs/workbench/browser/studioProjectDetails.ts
++++ b/src/vs/workbench/browser/studioProjectDetails.ts
+@@ -35,7 +35,7 @@ export function glyph(p: StudioProjectDetails): string {
+ }
+ 
+ export function projectMark(p: StudioProjectDetails): HTMLElement {
+-	return projectDetailMark(document, avatar(p.avatarUrl, p.projectType), glyph(p));
++	return projectDetailMark(document, projectAvatarSource(p.avatarUrl, p.projectType), glyph(p));
+ }
+ 
+ export function projectTypeMark(type: string | undefined, fallback: HTMLElement): HTMLElement {
+@@ -43,12 +43,12 @@ export function projectTypeMark(type: string | undefined, fallback: HTMLElement)
+ 	return source ? picture(source) : fallback;
+ }
+ 
+-function avatar(url: string | undefined, type: string | undefined): string | undefined {
++export function projectAvatarSource(url: string | undefined, type: string | undefined): string | undefined {
+ 	return url?.startsWith('data:image/') ? url : studioProjectCardIcon(type);
+ }
+ 
+ function withEntryAvatars(entries: readonly ProjectDetailsEntry[]): ProjectDetailsEntry[] {
+-	return entries.map(entry => ({ ...entry, avatarUrl: avatar(entry.avatarUrl, entry.type) }));
++	return entries.map(entry => ({ ...entry, avatarUrl: projectAvatarSource(entry.avatarUrl, entry.type) }));
+ }
+ 
+ interface ProjectDetailsOptions {
+@@ -63,7 +63,7 @@ interface ProjectDetailsOptions {
+ 
+ /** Native surfaces add window state and their own actions to the shared details view. */
+ export function projectDetails(p: StudioProjectDetails, t: StudioLabel, options: ProjectDetailsOptions): HTMLElement {
+-	return renderProjectDetails(document, { ...p, avatarUrl: avatar(p.avatarUrl, p.projectType), entries: p.entries && withEntryAvatars(p.entries) },
++	return renderProjectDetails(document, { ...p, avatarUrl: projectAvatarSource(p.avatarUrl, p.projectType), entries: p.entries && withEntryAvatars(p.entries) },
+ 		t, { ...options, fallbackIcon: glyph(p), showWindowStatus: true });
+ }
+ 
