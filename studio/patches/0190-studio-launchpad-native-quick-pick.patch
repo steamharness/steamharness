@@ -1,0 +1,399 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 3ae0fe032ae6e6ae3ff3940235517b8bcf77ae64..e0d540ec5cf6e5cc2b0e2e03674de750d9c185ef 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -256,11 +256,9 @@
+ .lp-latest-notice > .codicon { flex: none; }
+ .lp-latest-notice > span:last-child { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+ .lp-dialog { width: min(420px,calc(100% - 20px)); max-height: calc(100% - 20px); padding: 16px; margin: auto; background: var(--lp-panel); color: var(--lp-text); border: 1px solid var(--lp-edge); border-radius: 6px; box-shadow: 0 12px 38px #0005; }
+-.lp-dialog::backdrop { background: #0006; } .lp-dialog.lp-quick::backdrop { background: transparent; }
++.lp-dialog::backdrop { background: #0006; }
+ .lp-dialog-detail { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--lp-muted); padding-block: 7px; }
+ .lp-dialog .lp-choice { display: flex; width: 100%; justify-content: flex-start; gap: 10px; min-height: 34px; }
+-.lp-dialog.lp-quick { width: min(560px,calc(100% - 16px)); margin: 0 auto; top: max(8px,var(--studio-launchpad-bar)); padding: 8px; }
+-.lp-filter,.lp-option { display: flex; align-items: center; gap: 8px; } .lp-results { max-height: 45vh; } .lp-option { min-height: 30px; cursor: pointer; } .lp-option[aria-selected=true] { background: var(--lp-hover); }
+ .lp-project-drop { position: absolute; inset: var(--studio-launchpad-bar) 0 0; display: grid; align-content: center; justify-items: center; background: color-mix(in srgb,var(--lp-bg) 94%,transparent); border: 2px dashed var(--lp-edge); pointer-events: none; }
+ .studio-launchpad-settings { position: absolute; inset: var(--studio-launchpad-bar,44px) 0 0; overflow: hidden; z-index: 24; background: var(--vscode-editor-background); }
+ .studio-launchpad-app-close { position: absolute; z-index: 25; inset-inline-start: calc(var(--lp-controls-left,0px) + 12px); top: calc((var(--studio-launchpad-bar,44px) - 26px)/2); display: flex; align-items: center; gap: 4px; height: 26px; padding-inline: 6px; border: 0; border-radius: 4px; background: var(--lp-chrome); color: var(--lp-text); cursor: pointer; -webkit-app-region: no-drag; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadPicker.ts b/src/vs/workbench/browser/studioLaunchpadPicker.ts
+index 4b21175ea65120b8858543483a3dccb3cd92b3e0..fb2b8b341197e30e98b71af88b65df30ab635e6c 100644
+--- a/src/vs/workbench/browser/studioLaunchpadPicker.ts
++++ b/src/vs/workbench/browser/studioLaunchpadPicker.ts
+@@ -3,19 +3,20 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import { button, element, icon, type StudioLabel } from '../browser/studioUiElements.js';
++import { equals } from '../../base/common/arrays.js';
++import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
++import type { IQuickInputService, IQuickPick, IQuickPickItem, QuickPickInput } from '../../platform/quickinput/common/quickInput.js';
++import { button, element, type StudioLabel } from './studioUiElements.js';
+ 
+-export { button, element, icon } from '../browser/studioUiElements.js';
++export { button, element, icon } from './studioUiElements.js';
+ 
+-export interface LaunchpadOption { label: string; glyph: string; detail?: string; visible?(): boolean; run(): void }
++export interface LaunchpadOption { label: string; glyph: string; visible?(): boolean; run(): void }
+ export type LaunchpadLabel = StudioLabel;
+ 
+-/** Only launchpad actions are offered here; the workbench command palette belongs to project windows. */
+ export class LaunchpadPicker {
+ 	readonly dialog = element('dialog', 'lp-dialog lp-scroll');
+ 	private origin?: HTMLElement;
+ 	private refresh?: () => void;
+-	private toggleMode?: (commands: boolean) => void;
+ 
+ 	constructor(private readonly t: LaunchpadLabel) {
+ 		this.dialog.addEventListener('cancel', e => { e.preventDefault(); this.close(); });
+@@ -28,7 +29,7 @@ export class LaunchpadPicker {
+ 	close(): void {
+ 		if (!this.dialog.open) { return; }
+ 		this.dialog.close();
+-		this.refresh = this.toggleMode = undefined;
++		this.refresh = undefined;
+ 		this.origin?.setAttribute('aria-expanded', 'false');
+ 		if (this.origin?.isConnected) { this.origin.focus({ preventScroll: true }); }
+ 		this.origin = undefined;
+@@ -46,18 +47,13 @@ export class LaunchpadPicker {
+ 		}
+ 	}
+ 
+-	private open(title: string, origin: HTMLElement, quick: boolean): void {
++	choices(title: string, options: LaunchpadOption[], origin: HTMLElement, detail?: string | HTMLElement): void {
+ 		this.close();
+ 		this.origin = origin;
+ 		origin.setAttribute('aria-expanded', 'true');
+-		this.dialog.classList.toggle('lp-quick', quick);
+ 		this.dialog.setAttribute('aria-label', title);
+ 		this.dialog.replaceChildren();
+ 		this.dialog.showModal();
+-	}
+-
+-	choices(title: string, options: LaunchpadOption[], origin: HTMLElement, detail?: string | HTMLElement): void {
+-		this.open(title, origin, false);
+ 		this.dialog.append(element('h2', '', title));
+ 		if (detail) { this.dialog.append(typeof detail === 'string' ? element('p', 'lp-dialog-detail', detail) : detail); }
+ 		const choices = options.map(item => button(item.label, item.glyph, () => { this.close(); item.run(); }, 'lp-choice'));
+@@ -75,69 +71,101 @@ export class LaunchpadPicker {
+ 		this.refresh();
+ 		first().focus({ preventScroll: true });
+ 	}
++}
++
++interface LaunchpadSearchOption extends LaunchpadOption { id?: string; description?: string }
++type SearchItem = IQuickPickItem & ({ run(): void } | { nextMode: boolean });
++
++/** Reuse the workbench Quick Pick without exposing project-window commands on the launchpad. */
++export class LaunchpadSearch extends Disposable {
++	private readonly session = this._register(new MutableDisposable<{
++		pick: IQuickPick<SearchItem, { useSeparators: true }>;
++		update(): void;
++		dispose(): void;
++	}>());
++
++	constructor(
++		private readonly t: LaunchpadLabel,
++		private readonly quickInput: IQuickInputService,
++		private readonly origin: HTMLButtonElement,
++		private readonly options: (commands: boolean) => LaunchpadSearchOption[],
++	) { super(); }
+ 
+-	search(commands: boolean, origin: HTMLElement, options: (commands: boolean) => LaunchpadOption[]): void {
+-		if (this.toggleMode) { this.toggleMode(commands); return; }
++	get isOpen(): boolean { return !!this.session.value; }
++	close(): void { this.session.value?.pick.hide(); }
++	update(): void { this.session.value?.update(); }
++
++	show(commands: boolean): void {
++		const open = this.session.value;
++		if (open) {
++			open.pick.value = commands ? '>' : '';
++			this.quickInput.focus();
++			return;
++		}
+ 		const t = this.t;
+-		this.open(t('Command center', '命令中心'), origin, true);
+-		const input = element('input', 'lp-query');
+-		input.setAttribute('role', 'combobox');
+-		input.setAttribute('aria-controls', 'lp-results');
+-		input.setAttribute('aria-expanded', 'true');
+-		input.setAttribute('aria-autocomplete', 'list');
+-		input.autocomplete = 'off'; input.spellcheck = false;
+-		const filter = element('div', 'lp-filter');
+-		const close = button('', 'close', () => this.close(), 'lp-tool');
+-		close.title = t('Close command center', '关闭命令中心'); close.setAttribute('aria-label', close.title);
+-		filter.append(input, close);
+-		const heading = element('div', 'lp-quick-heading');
+-		heading.id = 'lp-quick-heading';
+-		const results = element('div', 'lp-results lp-scroll');
+-		results.id = 'lp-results'; results.setAttribute('role', 'listbox'); results.setAttribute('aria-labelledby', heading.id);
+-		const empty = element('p', 'lp-quick-empty'); empty.setAttribute('role', 'status');
+-		const foot = element('footer', 'lp-quick-foot');
+-		const swap = button('', '', () => this.toggleMode?.(!input.value.trimStart().startsWith('>')), 'lp-link');
+-		foot.append(swap);
+-		this.dialog.append(filter, heading, results, empty, foot);
+-		let items: LaunchpadOption[] = [], index = 0;
+-		const select = (scroll: boolean) => {
+-			for (let i = 0; i < results.children.length; ++i) { results.children[i].setAttribute('aria-selected', String(i === index)); }
+-			const active = results.children[index];
+-			if (!active) { input.removeAttribute('aria-activedescendant'); return; }
+-			input.setAttribute('aria-activedescendant', active.id);
+-			if (scroll) { active.scrollIntoView({ block: 'nearest' }); }
++		const disposables = new DisposableStore();
++		const pick = disposables.add(this.quickInput.createQuickPick<SearchItem>({ useSeparators: true }));
++		pick.matchOnDescription = true;
++		pick.sortByLabel = false;
++		pick.value = commands ? '>' : '';
++		pick.valueSelection = [pick.value.length, pick.value.length];
++		pick.filterValue = value => {
++			const query = value.trimStart();
++			return query.startsWith('>') ? query.slice(1).trimStart() : query;
+ 		};
+-		const choose = (i: number) => { const item = items[i]; if (item) { this.close(); item.run(); } };
+-		const render = () => {
+-			const value = input.value.trimStart();
+-			const mode = value.startsWith('>');
+-			const words = (mode ? value.slice(1) : value).trim().toLocaleLowerCase().split(/\s+/);
+-			input.placeholder = mode ? t('Find a command', '查找命令') : t('Search by project name or path', '按名称或路径搜索项目');
+-			input.setAttribute('aria-label', input.placeholder);
+-			heading.textContent = mode ? t('Commands', '命令') : value ? t('Matching projects', '匹配的项目') : t('Recently opened projects', '最近打开的项目');
+-			const candidates = options(mode);
+-			items = candidates.filter(item => words.every(word => `${item.label} ${item.detail ?? ''}`.toLocaleLowerCase().includes(word)));
+-			empty.hidden = !!items.length;
+-			empty.textContent = mode ? t('No matching commands.', '没有匹配的命令。') : candidates.length ? t('No projects match this name or path.', '没有匹配的项目，试试其他名称或路径。') : t('No open history yet.', '还没有打开记录。');
+-			swap.replaceChildren(icon(mode ? 'search' : 'terminal'), mode ? t('Search projects', '搜索项目') : t('Run a command', '运行命令'));
+-			results.replaceChildren(...items.map((item, i) => {
+-				const row = element('div', 'lp-option'); row.id = `lp-option-${i}`; row.setAttribute('role', 'option');
+-				row.append(icon(item.glyph), element('strong', 'lp-ellipsis', item.label), element('small', 'lp-ellipsis', item.detail));
+-				row.title = item.detail ?? item.label; row.addEventListener('click', () => choose(i));
+-				return row;
+-			}));
+-			index = Math.min(index, Math.max(0, items.length - 1)); select(false);
++		let hasQuery = false;
++		const update = () => {
++			const options = this.options(commands);
++			const items: QuickPickInput<SearchItem>[] = [];
++			if (!commands && !hasQuery) {
++				items.push({ label: t('Show and Run Commands', '显示并运行命令'), description: '>', iconClass: 'codicon codicon-terminal', nextMode: true });
++			}
++			if (options.length && !hasQuery) {
++				items.push({ type: 'separator', label: commands ? t('Commands', '命令') : t('Recently opened projects', '最近打开的项目') });
++			}
++			items.push(...options.map(({ id, label, description, glyph, run }) => ({ id, label, description, iconClass: `codicon codicon-${glyph}`, run })));
++			if (commands && !hasQuery) {
++				items.push({ type: 'separator' }, { label: t('Search projects', '搜索项目'), iconClass: 'codicon codicon-search', nextMode: false });
++			}
++			const placeholder = commands ? t('Find a command', '查找命令') : t('Search by project name or path', '按名称或路径搜索项目');
++			if (pick.placeholder !== placeholder) { pick.placeholder = placeholder; }
++			const prompt = !commands && !options.length ? t('No open history yet.', '还没有打开记录。') : undefined;
++			if (pick.prompt !== prompt) { pick.prompt = prompt; }
++			// Launchpad refreshes also include unrelated account, window and notification updates.
++			if (!equals(pick.items, items, (a, b) => {
++				if (a.type === 'separator' || b.type === 'separator') {
++					return a.type === b.type && a.label === b.label;
++				}
++				return a.id === b.id && a.label === b.label && a.description === b.description && a.iconClass === b.iconClass;
++			})) {
++				pick.items = items;
++			}
+ 		};
+-		input.addEventListener('input', () => { index = 0; render(); results.scrollTop = 0; });
+-		input.addEventListener('keydown', event => {
+-			if (event.isComposing || event.keyCode === 229) { return; }
+-			if (event.key === 'Enter') { event.preventDefault(); choose(index); }
+-			if (items.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+-				event.preventDefault(); index = (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; select(true);
++		disposables.add(pick.onDidChangeValue(value => {
++			const nextCommands = value.trimStart().startsWith('>');
++			const nextHasQuery = !!pick.filterValue(value).trim();
++			if (commands !== nextCommands || hasQuery !== nextHasQuery) {
++				commands = nextCommands;
++				hasQuery = nextHasQuery;
++				update();
+ 			}
+-		});
+-		this.refresh = render;
+-		this.toggleMode = mode => { input.value = mode ? '>' : ''; index = 0; render(); input.focus(); };
+-		this.toggleMode(commands);
++		}));
++		disposables.add(pick.onDidAccept(() => {
++			const item = pick.selectedItems[0];
++			if (!item) { return; }
++			if ('nextMode' in item) {
++				pick.value = item.nextMode ? '>' : '';
++				this.quickInput.focus();
++			} else {
++				pick.hide();
++				item.run();
++			}
++		}));
++		disposables.add(pick.onDidHide(() => this.session.clear()));
++		disposables.add(toDisposable(() => this.origin.setAttribute('aria-expanded', 'false')));
++		this.session.value = { pick, update, dispose: () => disposables.dispose() };
++		this.origin.setAttribute('aria-expanded', 'true');
++		update();
++		pick.show();
+ 	}
+ }
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 1e5f451a63bd09d031c4d1a42327ac039d67bde9..668f29c0c4f9d3f09606283f181166cd8bc457b7 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -5,10 +5,11 @@
+ 
+ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { Disposable } from '../../base/common/lifecycle.js';
++import type { IQuickInputService } from '../../platform/quickinput/common/quickInput.js';
+ import { STEAMHARNESS_ICON_DATA_URI } from '../common/studioBranding.js';
+ import { glyph, LaunchpadProject, picture, StoreListing } from './studioLaunchpadCards.js';
+ import { LaunchpadLibrary, LibraryActions, LibraryProjectCategory } from './studioLaunchpadLibrary.js';
+-import { button, element, icon, LaunchpadLabel, LaunchpadOption, LaunchpadPicker } from './studioLaunchpadPicker.js';
++import { button, element, icon, LaunchpadLabel, LaunchpadOption, LaunchpadPicker, LaunchpadSearch } from './studioLaunchpadPicker.js';
+ import { avatar, InboxAction, LaunchpadAccount, LaunchpadInbox, LaunchpadProfile, ProfileActions, StudioNotice } from './studioLaunchpadProfile.js';
+ import { LaunchpadStore, StoreActions } from './studioLaunchpadStore.js';
+ import { StudioLaunchpadUpdate, type LaunchpadVersion } from './studioLaunchpadUpdate.js';
+@@ -44,6 +45,7 @@ export class StudioLaunchpadView extends Disposable {
+ 	private readonly bell: HTMLButtonElement;
+ 	private readonly consoleButton: HTMLButtonElement;
+ 	private readonly picker: LaunchpadPicker;
++	private readonly search: LaunchpadSearch;
+ 	private readonly store: LaunchpadStore;
+ 	private readonly library: LaunchpadLibrary;
+ 	private readonly profile?: LaunchpadProfile;
+@@ -51,7 +53,7 @@ export class StudioLaunchpadView extends Disposable {
+ 	private active: Tab = 'library';
+ 	private state?: LaunchpadState;
+ 
+-	constructor(language: string, private readonly actions: LaunchpadActions, release?: LaunchpadVersion) {
++	constructor(language: string, private readonly actions: LaunchpadActions, quickInput: IQuickInputService, release?: LaunchpadVersion) {
+ 		super();
+ 		const zh = language.toLowerCase().startsWith('zh'), t = this.t = (en, cn) => zh ? cn : en;
+ 		this.picker = new LaunchpadPicker(t);
+@@ -69,12 +71,15 @@ export class StudioLaunchpadView extends Disposable {
+ 		this.consoleButton = resource('server', t('Web console', 'Web 控制台'), 'link-external'); this.consoleButton.hidden = true;
+ 		resources.append(resource('docs', t('Documentation', '文档'), 'book'), resource('github', 'GitHub', 'github'), this.consoleButton);
+ 		const searchLabel = t('Search projects or commands', '搜索项目或命令');
+-		this.commandCenter = button('', 'search', () => this.search(false), 'lp-command-center');
++		this.commandCenter = button('', 'search', () => this.search.show(false), 'lp-command-center');
+ 		this.commandCenter.append(element('span', 'lp-command-label', searchLabel), element('span', 'lp-command-short', t('Search', '搜索')));
+ 		this.commandCenter.title = searchLabel;
+ 		this.commandCenter.setAttribute('aria-label', searchLabel);
+-		this.commandCenter.setAttribute('aria-haspopup', 'dialog');
++		this.commandCenter.setAttribute('aria-haspopup', 'listbox');
+ 		this.commandCenter.setAttribute('aria-expanded', 'false');
++		this.search = this._register(new LaunchpadSearch(t, quickInput, this.commandCenter, commands => commands
++			? [...this.fileOptions(), ...(this.state?.platform && this.profile ? [{ label: t('View recent chats', '查看最近会话'), glyph: 'comment', run: () => this.showSocial('activity') }] : [])]
++			: (this.state?.recent ?? []).map(p => ({ id: p.uri, label: p.name, glyph: glyph(p), description: p.path, run: () => this.select('library', p.uri) }))));
+ 		this.bell = tool(t('Studio notifications', 'Studio 通知'), 'bell', () => { this.select('profile'); this.profile?.select('notifications'); });
+ 		this.bell.hidden = !actions.profile;
+ 		this.settingsButton = tool(t('Settings', '设置'), 'settings-gear', actions.settings);
+@@ -129,16 +134,18 @@ export class StudioLaunchpadView extends Disposable {
+ 	}
+ 
+ 	private fileOptions(): LaunchpadOption[] { return [{ label: this.t('Open folder…', '打开文件夹…'), glyph: 'folder-opened', run: this.actions.open }, { label: this.t('Open workspace…', '打开工作区…'), glyph: 'project', run: this.actions.workspace }]; }
+-	private openOptions(origin: HTMLElement): void { this.picker.choices(this.t('Open project…', '打开项目…'), this.fileOptions(), origin); }
+-	private search(commands: boolean): void {
+-		this.picker.search(commands, this.commandCenter, mode => mode ? [...this.fileOptions(), ...(this.state?.platform && this.profile ? [{ label: this.t('View recent chats', '查看最近会话'), glyph: 'comment', run: () => this.showSocial('activity') }] : [])] : (this.state?.recent ?? []).map(p => ({ label: p.name, glyph: glyph(p), detail: p.path, run: () => this.select('library', p.uri) })));
++	private openOptions(origin: HTMLElement): void {
++		this.search.close();
++		this.picker.choices(this.t('Open project…', '打开项目…'), this.fileOptions(), origin);
+ 	}
+ 	shortcut(event: KeyboardEvent): void {
+-		if (this.element.hidden || this.library.hasBotModal || event.defaultPrevented || event.isComposing || event.altKey || !(event.target instanceof Node) || (!this.element.contains(event.target) && event.target !== document.body) || (this.picker.dialog.open && !this.picker.dialog.classList.contains('lp-quick'))) { return; }
++		if (this.element.hidden || this.library.hasBotModal || this.picker.dialog.open || event.defaultPrevented || event.isComposing || event.altKey || !(event.target instanceof Node)) { return; }
++		// The native search widget is a sibling of the Launchpad, not a child.
++		if (!this.search.isOpen && !this.element.contains(event.target) && event.target !== document.body) { return; }
+ 		const key = event.key.toLowerCase(); if (key !== 'f1' && (!(event.ctrlKey || event.metaKey) || !['p', 'f', 'o'].includes(key) || (event.shiftKey && key !== 'p'))) { return; }
+-		event.preventDefault(); event.stopImmediatePropagation(); if (key === 'o') { this.openOptions(this.commandCenter); } else { this.search(key === 'f1' || event.shiftKey); }
++		event.preventDefault(); event.stopImmediatePropagation(); if (key === 'o') { this.openOptions(this.commandCenter); } else { this.search.show(key === 'f1' || event.shiftKey); }
+ 	}
+-	get canDropProject(): boolean { return !this.element.hidden && !this.state?.libraryLoading && !this.picker.dialog.open && !this.library.hasBotModal; }
++	get canDropProject(): boolean { return !this.element.hidden && !this.state?.libraryLoading && !this.picker.dialog.open && !this.search.isOpen && !this.library.hasBotModal; }
+ 	setProjectDropActive(active: boolean): void { this.drop.hidden = !active; }
+ 	setVisible(visible: boolean): void {
+ 		if (!visible) { this.library.closeBotModal(); }
+@@ -151,7 +158,7 @@ export class StudioLaunchpadView extends Disposable {
+ 	}
+ 	setInboxActionBusy(action: InboxAction, busy: boolean): void { this.profile?.setInboxActionBusy(action, busy); }
+ 	focusSettings(): void { this.settingsButton.focus({ preventScroll: true }); }
+-	closePicker(): void { this.picker.close(); }
++	closePicker(): void { this.search.close(); this.picker.close(); }
+ 	closeBotModal(): void { this.library.closeBotModal(); }
+ 	refreshLibraryActivity(): void {
+ 		if (this.active === 'library' && !this.element.hidden && !document.hidden) { void this.library.refreshActivity(); }
+@@ -165,7 +172,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		if (state.libraryLoading) { this.setProjectDropActive(false); }
+ 		this.consoleButton.hidden = !state.platform;
+ 		this.accountButton.hidden = !this.profile && !(this.actions.account && state.platform);
+-		if (previous?.account?.scopeKey !== state.account?.scopeKey || previous?.account?.signedIn !== state.account?.signedIn) { this.picker.close(); }
++		if (previous?.account?.scopeKey !== state.account?.scopeKey || previous?.account?.signedIn !== state.account?.signedIn) { this.closePicker(); }
+ 		if (!previous || JSON.stringify(previous.account) !== JSON.stringify(state.account)) { this.accountButton.replaceChildren(avatar(state.account?.name ?? '', state.account?.avatarUrl)); }
+ 		const notice = state.platform && state.account?.signedIn ? state.inbox?.latestNotice : undefined;
+ 		this.latestNotice.hidden = !notice?.conversation;
+@@ -175,6 +182,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		this.library.update(state.recent, state.windows, state.canCreate, state.platform && state.account?.signedIn ? state.account.scopeKey ?? 'signed-in' : '', state.libraryCategory, state.builtinProjects, state.libraryLoading);
+ 		this.store.update(this.active === 'store', state.platform, state.account?.scopeKey ?? state.account?.storeScopeKey, state.store?.items ?? []);
+ 		this.profile?.update(this.active === 'profile', state.platform, state.account, state.inbox, state.notices, state.notificationUnread, state.dismissedSocialNoticeIds);
+-		if (this.picker.dialog.open) { this.picker.update(); }
++		this.picker.update();
++		this.search.update();
+ 	}
+ }
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index d23efe398417781e28dd46761936f38feeb7d97f..53daed0230d54f013fda41766d10b9045eda6c9a 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -21,6 +21,7 @@ import { ILabelService } from '../../platform/label/common/label.js';
+ import { INotificationService } from '../../platform/notification/common/notification.js';
+ import { IOpenerService } from '../../platform/opener/common/opener.js';
+ import { IProductService } from '../../platform/product/common/productService.js';
++import { IQuickInputService } from '../../platform/quickinput/common/quickInput.js';
+ import { IStorageService } from '../../platform/storage/common/storage.js';
+ import { IWorkspacesService, isRecentFolder } from '../../platform/workspaces/common/workspaces.js';
+ import { studioWebImTarget } from '../common/studioWebImRoute.js';
+@@ -113,6 +114,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 		@IWebviewViewService webviewViews: IWebviewViewService,
+ 		@IProductService product: IProductService,
+ 		@IStorageService storage: IStorageService,
++		@IQuickInputService quickInput: IQuickInputService,
+ 	) {
+ 		super();
+ 		const run = (operation: Promise<unknown>) => { void operation.catch(error => notifications.error(error)); };
+@@ -183,7 +185,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 			},
+ 			storeImage: async src => src.startsWith('http:') ? commands.executeCommand<string | undefined>('studio.readLocalStoreImage', src) : src,
+ 			getListing: (id, platform) => run(commands.executeCommand(platform ? 'studio.getStoreListing' : 'studio.createExample', id)),
+-		}, {
++		}, quickInput, {
+ 			version: product.studioVersion,
+ 			openAbout: () => run(commands.executeCommand('studio.openSettings', { section: 'about', target: 'user' })),
+ 		}));
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index ef9356983b4e243a2bf18da4090178b43a15b31f..821d4546eeeee845c8203513ab36e79aa28bfe3b 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -32,6 +32,7 @@ import { FocusMode, INativeHostService } from '../../platform/native/common/nati
+ import { INotificationService } from '../../platform/notification/common/notification.js';
+ import { IOpenerService } from '../../platform/opener/common/opener.js';
+ import { IProductService } from '../../platform/product/common/productService.js';
++import { IQuickInputService } from '../../platform/quickinput/common/quickInput.js';
+ import { IStorageService } from '../../platform/storage/common/storage.js';
+ import { IUpdateService } from '../../platform/update/common/update.js';
+ import { IUserDataProfilesService } from '../../platform/userDataProfile/common/userDataProfile.js';
+@@ -128,6 +129,7 @@ export class StudioLaunchpad extends Disposable {
+ 		@IStorageService storage: IStorageService,
+ 		@IProductService product: IProductService,
+ 		@IUpdateService updates: IUpdateService,
++		@IQuickInputService quickInput: IQuickInputService,
+ 	) {
+ 		super();
+ 		this.chat = this._register(new StudioChatWindow(auxiliaryWindows, webviews, opener, native, contextMenu,
+@@ -244,7 +246,7 @@ export class StudioLaunchpad extends Disposable {
+ 			},
+ 			resource: id => run(id === 'github' ? opener.open(URI.parse('https://github.com/steamharness/steamharness'), { openExternal: true }) : commands.executeCommand('studio.openLaunchpadResource', id)),
+ 			openStore: () => run(commands.executeCommand('studio.openStore')),
+-		}, {
++		}, quickInput, {
+ 			version: product.studioVersion,
+ 			openAbout: () => run(commands.executeCommand('studio.openSettings', { section: 'about', target: 'user' })),
+ 			updater: product.updateUrl ? updates : undefined,
