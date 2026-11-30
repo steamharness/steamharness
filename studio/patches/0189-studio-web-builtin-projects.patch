@@ -1,0 +1,135 @@
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 1db38396aa1..d23efe39841 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -77,6 +77,8 @@ export class StudioWebLaunchpad extends Disposable {
+ 	private readonly refreshInbox = this._register(new RunOnceScheduler(() => void this.readInbox(), 160));
+ 	private readonly refreshNotices = this._register(new RunOnceScheduler(() => void this.readNotices(), 160));
+ 	private readonly projectRefresh = this._register(new RunOnceScheduler(() => void this.refreshProjects().catch(error => this.notifications.error(error)), 100));
++	private readonly builtinRefresh = this._register(new RunOnceScheduler(() => void this.refreshBuiltins(), 100));
++	private builtinReading = false;
+ 	private account?: LaunchpadAccount;
+ 	private accountRevision = 0;
+ 	private inbox?: LaunchpadInbox;
+@@ -264,16 +266,12 @@ export class StudioWebLaunchpad extends Disposable {
+ 		this._register(workspaces.onDidChangeRecentlyOpened(changed));
+ 		this._register(start.onDidChange(changed));
+ 		this._register(addDisposableListener(mainWindow, 'focus', () => { changed(); this.refreshProfile(); }));
+-		const builtins = this._register(new RunOnceScheduler(() => run(this.refreshBuiltins(builtins)), 100));
+-		const loadBuiltins = () => {
+-			if (start.state && !document.hidden && !builtins.isScheduled()) { builtins.schedule(); }
+-		};
+-		this._register(addDisposableListener(document, 'visibilitychange', loadBuiltins));
+-		this._register(start.onDidChange(() => { if (!this.builtinProjects) { loadBuiltins(); } }));
++		this._register(addDisposableListener(document, 'visibilitychange', () => this.scheduleBuiltins()));
++		this._register(start.onDidChange(() => { if (!this.builtinProjects) { this.scheduleBuiltins(); } }));
+ 		this.view.element.focus({ preventScroll: true });
+ 		updatePlatform();
+ 		visible();
+-		loadBuiltins();
++		this.scheduleBuiltins();
+ 		changed();
+ 	}
+ 
+@@ -283,8 +281,11 @@ export class StudioWebLaunchpad extends Disposable {
+ 		const changed = this.account?.signedIn !== account?.signedIn || this.account?.scopeKey !== account?.scopeKey;
+ 		if (this.account?.workspaceOwner !== account?.workspaceOwner) {
+ 			++this.revision; this.projects = undefined; this.recent.clear(); this.projectRefresh.schedule();
++			this.builtinProjects = undefined;
++			this.builtinRefresh.cancel();
+ 		}
+ 		this.account = account;
++		if (!this.builtinProjects) { this.scheduleBuiltins(); }
+ 		if (changed) {
+ 			++this.inboxRevision; ++this.noticeRevision;
+ 			this.inbox = undefined; this.socialUnread = false;
+@@ -394,15 +395,28 @@ export class StudioWebLaunchpad extends Disposable {
+ 		this.paint();
+ 	}
+ 
+-	private async refreshBuiltins(scheduler: RunOnceScheduler): Promise<void> {
+-		const result = await this.commands.executeCommand<{ projects: LaunchpadProject[]; pending?: boolean }>('studio.internalListBuiltinProjects').catch(() => undefined);
+-		if (this._store.isDisposed || !result) { return; }
+-		this.builtinProjects = result.projects.flatMap(project => {
+-			const uri = this.hostUri(URI.parse(project.uri));
+-			return uri ? [{ ...project, uri: uri.toString(), builtin: true as const }] : [];
+-		});
+-		this.paint();
+-		if (result.pending && !document.hidden) { scheduler.schedule(1500); }
++	private scheduleBuiltins(): void {
++		if (this.projectScopeReady() && !document.hidden && !this.builtinReading && !this.builtinRefresh.isScheduled()) { this.builtinRefresh.schedule(); }
++	}
++
++	private async refreshBuiltins(): Promise<void> {
++		if (!this.projectScopeReady() || document.hidden || this._store.isDisposed) { return; }
++		const owner = this.account?.workspaceOwner;
++		this.builtinReading = true;
++		try {
++			const result = await this.commands.executeCommand<{ projects: LaunchpadProject[]; pending?: boolean }>('studio.internalListBuiltinProjects');
++			if (this._store.isDisposed || owner !== this.account?.workspaceOwner || !this.projectScopeReady() || !result) { return; }
++			this.builtinProjects = result.projects.flatMap(project => {
++				const uri = this.hostUri(URI.parse(project.uri));
++				return uri && project.kind === 'folder' && project.distribution === 'release' ? [{ ...project, uri: uri.toString(), builtin: true as const }] : [];
++			});
++			this.paint();
++			if (result.pending && !document.hidden) { this.builtinRefresh.schedule(1500); }
++		} catch { /* An inactive or changing extension host will publish its scope again. */ }
++		finally {
++			this.builtinReading = false;
++			if (!this._store.isDisposed && owner !== this.account?.workspaceOwner) { this.scheduleBuiltins(); }
++		}
+ 	}
+ 
+ 	private paint(): void {
+diff --git a/src/vs/workbench/browser/web.main.ts b/src/vs/workbench/browser/web.main.ts
+index f953dc04f91..a87f2b1eb76 100644
+--- a/src/vs/workbench/browser/web.main.ts
++++ b/src/vs/workbench/browser/web.main.ts
+@@ -11,7 +11,8 @@ import { ConsoleLogInAutomationLogger } from '../../platform/log/browser/log.js'
+ import { Disposable, DisposableStore, toDisposable } from '../../base/common/lifecycle.js';
+ import { BrowserWorkbenchEnvironmentService, IBrowserWorkbenchEnvironmentService } from '../services/environment/browser/environmentService.js';
+ import { Workbench } from './workbench.js';
+-import { initializeStudioReleaseProject } from './parts/studioMode.js';
++import { initializeStudioReleaseProject, studioModeState } from './parts/studioMode.js';
++import { parseStudioReleaseProject } from '../../platform/window/common/studioReleaseProject.js';
+ import { RemoteFileSystemProviderClient } from '../services/remote/common/remoteFileSystemProviderClient.js';
+ import { IWorkbenchEnvironmentService } from '../services/environment/common/environmentService.js';
+ import { IProductService } from '../../platform/product/common/productService.js';
+@@ -50,7 +51,7 @@ import { ILifecycleService, WillShutdownEvent } from '../services/lifecycle/comm
+ import { Event } from '../../base/common/event.js';
+ import { Action2, MenuId, registerAction2 } from '../../platform/actions/common/actions.js';
+ import { IInstantiationService, ServicesAccessor } from '../../platform/instantiation/common/instantiation.js';
+-import { localize, localize2 } from '../../nls.js';
++import { getNLSLanguage, localize, localize2 } from '../../nls.js';
+ import { Categories } from '../../platform/action/common/actionCommonCategories.js';
+ import { IDialogService } from '../../platform/dialogs/common/dialogs.js';
+ import { IHostService } from '../services/host/browser/host.js';
+@@ -136,8 +137,17 @@ export class BrowserMain extends Disposable {
+ 		// Init services and wait for DOM to be ready in parallel
+ 		const [services] = await Promise.all([this.initServices(), domContentLoaded(getWindow(this.domElement))]);
+ 
+-		if (this.configuration.studioWeb && this.configuration.studioProjectEntry) {
+-			initializeStudioReleaseProject(undefined, true, this.configuration.studioProjectEntry);
++		if (this.configuration.studioWeb && !this.configuration.studioIm && !this.configuration.studioLaunchpad) {
++			const workspace = this.configuration.workspaceProvider?.workspace;
++			const folder = workspace && isFolderToOpen(workspace) ? workspace.folderUri : undefined;
++			const fileService = services.serviceCollection.get(IFileService) as IFileService;
++			const read = (folder: URI, name: string) => fileService.readFile(joinPath(folder, name), { limits: { size: 2_000_000 } }).then(file => file.value.toString(), () => undefined);
++			const manifest = folder?.scheme === Schemas.vscodeRemote && folder.authority === this.configuration.remoteAuthority
++				? await read(folder, 'steamharness.release.json') : undefined;
++			const project = folder && manifest ? await read(folder, 'steamharness.json') : undefined;
++			const release = folder && project && manifest
++				? parseStudioReleaseProject(folder.with({ scheme: Schemas.file, authority: '' }).toString(), project, manifest, getNLSLanguage()) : undefined;
++			initializeStudioReleaseProject(release, !!this.configuration.studioProjectEntry, this.configuration.studioProjectEntry);
+ 		}
+ 
+ 		// Create Workbench
+@@ -290,7 +300,7 @@ export class BrowserMain extends Disposable {
+ 	protected createWorkbench(domElement: HTMLElement, serviceCollection: ServiceCollection, logService: ILogService): IBrowserMainWorkbench {
+ 		const studioWeb = this.configuration.studioWeb && this.configuration.remoteAuthority;
+ 		const extraClasses = studioWeb && this.configuration.studioIm ? ['studio-web-im-window'] : studioWeb && this.configuration.studioLaunchpad
+-			? ['studio-launchpad-window', 'studio-web-launchpad-window', 'lp-no-native-bar'] : undefined;
++			? ['studio-launchpad-window', 'studio-web-launchpad-window', 'lp-no-native-bar'] : studioWeb && studioModeState.state.releaseOnly ? ['studio-steam-mode'] : undefined;
+ 		return new Workbench(domElement, extraClasses ? { extraClasses } : undefined, serviceCollection, logService);
+ 	}
+ 
