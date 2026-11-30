@@ -218,6 +218,23 @@ export async function checkLaunchpadSearch({ page, language, enhanced, screensho
   assert.ok(await quick.getByRole('option').first().evaluate(row => row.classList.contains('focused')));
   const columns = await labels.evaluateAll(nodes => nodes.map(label => label.getBoundingClientRect().left));
   assert.ok(columns.length > 1 && columns.every(left => left === columns[0]), 'commands and projects align on the same native label column');
+  for (const name of ['Project 8', 'Project 6']) {
+    const avatar = home.locator('.lp-index-row').filter({ hasText: name }).locator('img');
+    const icon = quick.getByRole('option', { name: new RegExp(name) }).locator('.quick-input-list-icon');
+    const match = await icon.evaluate(async (element, source) => {
+      const imageUrl = getComputedStyle(element).backgroundImage.slice(5, -2).replaceAll('\\"', '"');
+      const pixels = async url => {
+        const image = new Image(); image.src = url; await image.decode();
+        const canvas = document.createElement('canvas'); canvas.width = canvas.height = 24;
+        const context = canvas.getContext('2d'); context.drawImage(image, 0, 0, 24, 24);
+        return context.getImageData(0, 0, 24, 24).data;
+      };
+      const [actual, expected] = await Promise.all([pixels(imageUrl), pixels(source)]);
+      return actual.every((value, index) => value === expected[index]);
+    }, await avatar.getAttribute('src'));
+    assert.ok(match, `${name} uses the same custom or default color avatar as the project library`);
+  }
+  assert.equal(await quick.getByRole('option', { name: /Project 2/ }).locator('.quick-input-list-icon.codicon-folder').count(), 1);
   await screenshot('command-center');
   assert.equal(await center.getAttribute('aria-expanded'), 'true');
   await quick.getByText(t('Show and Run Commands', '显示并运行命令'), { exact: true }).click();

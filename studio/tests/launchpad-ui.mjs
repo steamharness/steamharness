@@ -31,6 +31,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { Emitter, Event } from './src/vs/base/common/event.ts';
   import { observableValue } from './src/vs/base/common/observable.ts';
   import { IAccessibilityService } from './src/vs/platform/accessibility/common/accessibility.ts';
+  import { IActionViewItemService } from './src/vs/platform/actions/browser/actionViewItemService.ts';
+  import { IMenuService, MenuId, MenuRegistry } from './src/vs/platform/actions/common/actions.ts';
+  import { MenuService } from './src/vs/platform/actions/common/menuService.ts';
   import { IConfigurationService } from './src/vs/platform/configuration/common/configuration.ts';
   import { ContextKeyService } from './src/vs/platform/contextkey/browser/contextKeyService.ts';
   import { IContextKeyService } from './src/vs/platform/contextkey/common/contextkey.ts';
@@ -43,6 +46,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { IListService, ListService } from './src/vs/platform/list/browser/listService.ts';
   import { IQuickInputService } from './src/vs/platform/quickinput/common/quickInput.ts';
   import { IStorageService } from './src/vs/platform/storage/common/storage.ts';
+  import { ITelemetryService } from './src/vs/platform/telemetry/common/telemetry.ts';
   import { IThemeService } from './src/vs/platform/theme/common/themeService.ts';
   import { TestThemeService } from './src/vs/platform/theme/test/common/testThemeService.ts';
   import { QuickInputService } from './src/vs/workbench/services/quickinput/browser/quickInputService.ts';
@@ -52,7 +56,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { Sash, Orientation } from './src/vs/base/browser/ui/sash/sash.ts';
   import './src/vs/base/browser/ui/splitview/splitview.css';
   import './src/vs/workbench/contrib/modernUI/browser/media/sashHandles.css';
-  import { CommandsRegistry } from './src/vs/platform/commands/common/commands.ts';
+  import './src/vs/workbench/browser/actions/quickAccessActions.ts';
+  import './src/vs/workbench/browser/parts/titlebar/titlebarActions.ts';
+  import { CommandCenterControl } from './src/vs/workbench/browser/parts/titlebar/commandCenterControl.ts';
+  import { IEditorGroupsService } from './src/vs/workbench/services/editor/common/editorGroupsService.ts';
+  import { CommandsRegistry, ICommandService } from './src/vs/platform/commands/common/commands.ts';
   import { ContextMenuService } from './src/vs/platform/contextview/browser/contextMenuService.ts';
   import { ContextViewService } from './src/vs/platform/contextview/browser/contextViewService.ts';
   import { FileOperationError, FileOperationResult } from './src/vs/platform/files/common/files.ts';
@@ -422,6 +430,35 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     const instantiation = new InstantiationService(services, true);
     const quickInput = new QuickInputService(quickConfig,instantiation,keybindings,quickKeys,theme,layout);
     services.set(IQuickInputService, quickInput);
+    const menuCommands = { async executeCommand(id, ...args) {
+      const command = CommandsRegistry.getCommand(id);
+      return command ? instantiation.invokeFunction(command.handler, ...args) : commands.executeCommand(id, ...args);
+    } };
+    const menuService = new MenuService(menuCommands, keybindings, noticeStorage);
+    services.set(IMenuService, menuService);
+    services.set(ICommandService, menuCommands);
+    services.set(IActionViewItemService, { lookUp:()=>undefined, onDidChange:Event.None });
+    services.set(ITelemetryService, { publicLog2(){} });
+    services.set(IEditorGroupsService, { partOptions:{showTabs:'multiple'}, onDidChangeEditorPartOptions:Event.None });
+    const projectContext = Object.fromEntries(['projectAvailable','projectReleaseAvailable','projectUploadAvailable','platformAvailable']
+      .map(key => [key, quickKeys.createKey('studio.'+key, false)]));
+    const projectLabels = Object.entries(window.projectCommandLabels).map(([id, title]) => MenuRegistry.addCommand({ id, title }));
+    let projectCenter;
+    window.showProjectTitlebar = () => {
+      root.querySelector('.studio-launchpad').hidden = true;
+      root.classList.remove('studio-launchpad-window');
+      const header = root.querySelector('.titlebar-container');
+      projectCenter = instantiation.createInstance(CommandCenterControl, {
+        workspaceName:'Project 8', value:'Project 8', onDidChange:Event.None,
+        getTitleDecorations:()=>({}), isCustomTitleFormat:()=>false,
+      }, undefined);
+      header.insertBefore(projectCenter.element, header.querySelector('.titlebar-right'));
+    };
+    window.setProjectActions = ({ run = true, release = false, upload = false, platform = false } = {}) => {
+      projectContext.projectAvailable.set(run); projectContext.projectReleaseAvailable.set(release);
+      projectContext.projectUploadAvailable.set(upload); projectContext.platformAvailable.set(platform);
+      return menuService.getMenuActions(MenuId.CommandCenterCenter, quickKeys).flatMap(([,actions]) => actions.map(action => action.id));
+    };
     // The fixture has no workbench keybinding dispatcher. Invoke the actual Quick Input actions.
     const dispatchQuickInputKey = event => {
       const id = event.key === 'Escape' ? 'quickInput.hide' : event.key === 'Enter' ? 'quickInput.accept' : undefined;
@@ -455,6 +492,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     window.openInbox=()=>CommandsRegistry.getCommand('studio.internalOpenLaunchpadInbox').handler();
     window.stopLaunchpad=()=>{
       root.removeEventListener('keydown', dispatchQuickInputKey);
+      projectCenter?.dispose();projectCenter?.element.remove();projectLabels.forEach(label=>label.dispose());menuService.dispose();
       controller.dispose();quickInput.dispose();root.querySelector('.quick-input-widget')?.remove();
       instantiation.dispose();lists.dispose();quickKeys.dispose();hover.dispose();menus.dispose();contextView.dispose();auxiliary.dispose();notices.dispose();projectNotices.dispose();
       for (const notifications of [launchpadNotifications,projectNotifications]) {
@@ -479,6 +517,10 @@ const settingsBundle = await build({ entryPoints:[fileURLToPath(new URL('../exte
 const settingsJs = settingsBundle.outputFiles.find(file=>file.path.endsWith('.js')).text;
 const settingsCss = settingsBundle.outputFiles.find(file=>file.path.endsWith('.css')).text;
 const chinese = JSON.parse(await readFile(new URL('../extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json',import.meta.url),'utf8'));
+const projectCommandLabels = Object.fromEntries(await Promise.all(['en','zh-cn'].map(async language => {
+  const nls = JSON.parse(await readFile(new URL(`../extensions/studio-workstation/package.nls${language === 'en' ? '' : '.zh-cn'}.json`,import.meta.url),'utf8'));
+  return [language,Object.fromEntries(['openProject','openProjectRelease','uploadProject'].map(id=>['studio.'+id,nls['command.'+id]]))];
+})));
 const proof = new URL('../.studio/launchpad-ui/', import.meta.url);
 await mkdir(proof, {recursive:true});
 const hostFocusCss = '.monaco-workbench [tabindex=\"-1\"]:focus, .monaco-workbench button:focus { outline: 2px solid #007acc; outline-offset: -1px; }';
@@ -772,6 +814,51 @@ async function checkAccountProjectLoading(page, language, enhanced) {
   assert.ok(await importProject.isEnabled());
 }
 
+async function checkProjectWindowActions(page, language, enhanced, screenshot) {
+  const t = (en, cn) => language === 'zh-cn' ? cn : en;
+  const titlebar = page.locator('.titlebar-container');
+  const center = titlebar.locator('.command-center-quick-pick');
+  const quick = page.locator('.monaco-workbench > .quick-input-widget');
+  const options = quick.getByRole('option'), query = quick.locator('.quick-input-box input');
+  const run = t('Run Project','运行项目');
+  const release = t('Run (Release Mode)','运行（发行模式）');
+  const upload = t('Upload Project','上传项目');
+  const setContext = availability => page.evaluate(value => window.setProjectActions(value), availability);
+  await page.evaluate(() => window.showProjectTitlebar());
+  assert.deepEqual(await setContext({run:false}), ['workbench.action.quickOpenWithModes']);
+  await center.getByText('Project 8', { exact: true }).waitFor();
+
+  const open = async (availability, labels) => {
+    assert.deepEqual(await setContext(availability), ['studio.showProjectActions']);
+    await titlebar.locator('.command-center-quick-pick[aria-description="' + t('Project Actions','项目操作') + ': Project 8"]').click();
+    await query.waitFor();
+    assert.equal(await query.getAttribute('placeholder'), t('Search project actions','搜索项目操作'));
+    await options.first().waitFor();
+    assert.deepEqual(await options.locator('.label-name').allTextContents(), labels);
+  };
+  const ran = id => page.waitForFunction(command => window.actions.at(-1)?.[0] === command, id);
+  await open({ release:true, upload:true, platform:enhanced }, [run,release,...(enhanced ? [upload] : [])]);
+  await screenshot('project-window-actions');
+  await query.fill(release);
+  assert.equal(await options.count(), 1);
+  await query.press('Enter');
+  await ran('studio.openProjectRelease');
+  await open({}, [run]);
+  await options.first().click();
+  await ran('studio.openProject');
+  if (enhanced) {
+    await open({ upload:true, platform:true }, [run,upload]);
+    await options.getByText(upload, { exact:true }).click();
+    await ran('studio.uploadProject');
+    const uploads = await page.evaluate(() => window.actions.filter(([id]) => id === 'studio.uploadProject').length);
+    await open({ upload:true, platform:true }, [run,upload]);
+    await setContext({ upload:true, platform:false });
+    await options.getByText(upload, { exact:true }).click();
+    await quick.waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(() => window.actions.filter(([id]) => id === 'studio.uploadProject').length), uploads);
+  }
+}
+
 const browser = await chromium.launch({ headless:true, executablePath:process.env.STUDIO_START_TEST_BROWSER_PATH || undefined });
 const statusGuideOnly = process.argv.includes('--status-guide-only');
 const searchOnly = process.argv.includes('--search-only');
@@ -831,14 +918,14 @@ try {
       <div class="part titlebar"><div class="titlebar-container"><div class="titlebar-drag-region"></div><div class="titlebar-left"><button>IDE</button><button class="window-controls-container" style="width:66px">×</button></div><div class="titlebar-right"><div class="action-toolbar-container"><button>Layout</button></div></div></div></div><div class="part editor"><button>Editor</button></div><div class="part statusbar"></div></div></div></div></div>`);
     if (light) await page.addStyleTag({content:':root{--vscode-foreground:#262626;--vscode-editor-background:#fff;--vscode-sideBar-background:#f6f6f6;--vscode-panel-border:#d9d9d9;--vscode-descriptionForeground:#565656;--vscode-input-background:#fafafa;--vscode-input-foreground:#333;--vscode-textLink-foreground:#005fb8;--vscode-list-hoverBackground:#ededed;--vscode-badge-background:#dedede;--vscode-badge-foreground:#333}'});
     await page.addStyleTag({content:'.vs{--vscode-list-warningForeground:#855f00}.vs-dark{--vscode-list-warningForeground:#cca700}.hc-black,.hc-light{--vscode-contrastBorder:currentColor}'});
-    await page.evaluate(({language,enhanced,coverBytes,coverName,store})=>{
-      window.storeFixture=store;
+    await page.evaluate(({language,enhanced,coverBytes,coverName,store,projectCommandLabels})=>{
+      window.storeFixture=store; window.projectCommandLabels=projectCommandLabels;
       window.coverBytes=coverBytes; window.coverName=coverName;
       window._VSCODE_NLS_LANGUAGE=language; window.enhanced=enhanced; window.actions=[]; window.events={};
       window.vscodeWindowId=1; // The UI fixture loads before the bootstrap replaces this with the real window ID.
       window.vscode={ipcRenderer:{on:(id,fn)=>window.events[id]=fn,removeListener:id=>delete window.events[id]},
         webUtils:{getPathForFile:file=>'/projects/'+file.name}};
-    },{language,enhanced,coverBytes:coverBytes.toString('base64'),coverName,store:storeFixture(language==='zh-cn')});
+    },{language,enhanced,coverBytes:coverBytes.toString('base64'),coverName,store:storeFixture(language==='zh-cn'),projectCommandLabels:projectCommandLabels[language]});
     if (enhanced) {
       const localization = JSON.stringify({locale:language,bundle:language==='zh-cn'?chinese:{}}).replace(/</g,'\\u003c');
       const html = `<!doctype html><html lang="${language}"><head><style>${settingsThemeCss(light?'light':'dark')}\n${settingsCss}\n${iconCss}</style></head>
@@ -885,11 +972,13 @@ try {
       page.setDefaultTimeout(6000);
       await page.evaluate(() => window.activateProjects());
       await page.locator('.lp-index-row').getByText('Project 8', { exact: true }).waitFor();
-      await checkLaunchpadSearch({ page, language, enhanced, screenshot: name => page.screenshot({ path: fileURLToPath(new URL(`${stem}-${name}.png`, proof)) }) });
+      const screenshot = name => page.screenshot({ path: fileURLToPath(new URL(`${stem}-${name}.png`, proof)) });
+      await checkLaunchpadSearch({ page, language, enhanced, screenshot });
+      await checkProjectWindowActions(page, language, enhanced, screenshot);
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();
-      console.log(`${stem}: Launchpad Quick Pick groups, alignment, filtering and keyboard interaction passed`);
+      console.log(`${stem}: Launchpad avatars, native Quick Pick and project-window actions passed`);
       continue;
     }
     if (accountProjectLoadingOnly) {
