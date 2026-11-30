@@ -1,7 +1,15 @@
+import { readFile } from 'node:fs/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ProjectWindowChrome } from '../web/ui/window-chrome';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('ships the native header and composer component styles alongside the model icons', async () => {
+  const css = await readFile(new URL('../../dist/web/workflow-ui.css', import.meta.url), 'utf8');
+  expect(css).toMatch(/\.model-brand-deepseek\s*\{\s*mask-image:\s*url\(["']?data:image\/svg\+xml/);
+  expect(css).toContain('#app[data-studio-window-chrome] > .toolbar');
+  expect(css).toMatch(/\.mention-highlights\s*\{[^}]*position:\s*absolute/);
+});
 
 function fixture() {
   let menuOpen = false, changed = () => {};

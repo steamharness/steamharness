@@ -25,9 +25,9 @@ const sharedStyles = await build({
   minify: true,
   loader: { '.svg': 'dataurl' },
 });
-const uiStyles = await readFile(path.join(root, 'src/web/ui/style.css'), 'utf8');
-await writeFile(path.join(output, 'workflow-ui.css'), `${sharedStyles.outputFiles[0].text}
-${uiStyles}`);
+const workflowStyles = path.join(output, 'workflow-ui.css');
+// Extend the emitted bundle, which also contains styles imported by the UI components.
+await writeFile(workflowStyles, `${sharedStyles.outputFiles[0].text}\n${await readFile(workflowStyles, 'utf8')}`);
 // The worker imports private workspace metadata at runtime. Inline those
 // modules so installed CLI packages work outside a monorepo checkout.
 await build({ absWorkingDir: root, entryPoints: ['src/web/worker.mjs'], outfile: path.join(output, 'worker.mjs'), bundle: true, format: 'esm', platform: 'node', target: 'es2022', external: ['tsx/esm/api', 'import-meta-resolve'], logLevel: 'info' });

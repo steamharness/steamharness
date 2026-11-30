@@ -19,6 +19,7 @@ const upstream = await assertUpstream();
 const platform = process.env.STEAMHARNESS_STUDIO_INTERNAL === '1';
 const titlebarOnly = process.env.STEAMHARNESS_UI_FOCUS === 'titlebar';
 const toolsToggleOnly = process.env.STEAMHARNESS_UI_FOCUS === 'tools-toggle';
+const steamChromeOnly = process.env.STEAMHARNESS_UI_FOCUS === 'steam-chrome';
 const attachmentPreviewOnly = process.argv.includes('--attachment-preview');
 const sourceRoot = path.resolve(process.env.STUDIO_STEAMHARNESS_SOURCE ?? path.join(ROOT, '..'));
 const proof = path.resolve(ROOT, process.env.STEAMHARNESS_UI_PROOF ?? '.studio/studio-mode-ui');
@@ -501,6 +502,23 @@ export default executor;`);
       assert.equal(await page.locator('.studio-steam-window-chrome').evaluate(element => getComputedStyle(element).getPropertyValue('-webkit-app-region')), 'drag');
       assert.ok(loadingBounds.y >= chromeBounds.y + chromeBounds.height - 1,
         `Loading overlay must stay below the Steam header: ${JSON.stringify({ loadingBounds, chromeBounds })}`);
+      const loadingDrag = page.locator('.studio-mode-loading > .studio-mode-loading-drag');
+      const drag = await loadingDrag.evaluate(element => {
+        const workbench = element.closest('.monaco-workbench');
+        const webDisplay = getComputedStyle(element).display;
+        // Probe the desktop CSS in the headless workbench without exercising any OS inputs.
+        workbench.classList.remove('web');
+        try {
+          return { webDisplay, region: getComputedStyle(element).getPropertyValue('-webkit-app-region'),
+            strip: element.getBoundingClientRect().toJSON(),
+            left: workbench.querySelector('.studio-steam-window-chrome').getBoundingClientRect().right,
+            right: workbench.querySelector('.studio-steam-tools-chrome').getBoundingClientRect().left };
+        } finally { workbench.classList.add('web'); }
+      });
+      assert.equal(drag.webDisplay, 'none');
+      assert.equal(drag.region, 'drag');
+      assert.ok(drag.strip.width > 0 && drag.strip.left >= drag.left - 1 && drag.strip.right <= drag.right + 1, JSON.stringify(drag));
+      assert.ok(Math.abs(drag.strip.bottom - loadingBounds.y) <= 1, JSON.stringify({ drag, loadingBounds }));
       for (const axis of ['x', 'width']) {
         assert.ok(Math.abs(loadingBounds[axis] - editorBounds[axis]) <= 1,
           `Loading overlay must follow the settled editor layout: ${JSON.stringify({ loadingBounds, editorBounds })}`);
@@ -615,7 +633,8 @@ export default executor;`);
       await until(() => frame.locator('.studio-window-controls-slot').evaluate((slot, parent) => slot.parentElement.matches(parent), parent), Boolean, `Native controls slot did not move to ${parent}`);
       const slot = await frame.locator('.studio-window-controls-slot').boundingBox();
       const controls = await page.locator('.studio-steam-window-chrome').boundingBox();
-      assert.ok(Math.abs(slot.x - controls.x) <= 1 && Math.abs(slot.y - controls.y) <= 1 && slot.width >= controls.width - 1, JSON.stringify({ slot, controls }));
+      // The title slot has a small inset; it only needs to reserve all space up to the end of the native controls.
+      assert.ok(slot.x >= controls.x - 1 && slot.x <= controls.x + 9 && Math.abs(slot.y - controls.y) <= 1 && slot.x + slot.width >= controls.x + controls.width - 1, JSON.stringify({ slot, controls }));
       await assertDragRegions();
     };
     if (await frame.locator('#hide-menu').isVisible()) { await frame.locator('#hide-menu').click(); }
@@ -623,10 +642,37 @@ export default executor;`);
     await page.screenshot({ path: path.join(proof, `${language}-steam-title-chrome.png`) });
     await frame.locator('#menu-toggle').click();
     await assertChromeSlot('#project-menu');
+    const headingInset = await frame.locator('.project-heading').evaluate(heading =>
+      heading.getBoundingClientRect().left - document.querySelector('#project-menu').getBoundingClientRect().right);
+    assert.ok(Math.abs(headingInset - 16) <= 1, `Title should use the normal 16px inset after the sidebar, got ${headingInset}px`);
     await page.screenshot({ path: path.join(proof, `${language}-steam-menu-chrome.png`) });
     await frame.locator('#hide-menu').click();
     await assertChromeSlot('.project-title');
     check(`${language}: native mode controls integrate with the project menu or title and stay clear in narrow layouts`);
+    const readProjectLayout = () => frame.evaluate(() => {
+      const bar = document.querySelector('.toolbar').getBoundingClientRect();
+      const actions = document.querySelector('.toolbar-actions').getBoundingClientRect();
+      const rightInset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--studio-window-chrome-right'));
+      const input = document.querySelector('#message').getBoundingClientRect();
+      const mirror = getComputedStyle(document.querySelector('.mention-highlights'));
+      return { rightInset, actionsGap: bar.right - actions.right, inputHeight: input.height, mirrorPosition: mirror.position, mirrorDisplay: mirror.display };
+    });
+    const toolsWereOpen = await toggleTools.getAttribute('aria-expanded') === 'true';
+    if (toolsWereOpen) { await toggleTools.click(); }
+    try {
+      const projectLayout = await until(readProjectLayout, value => value.rightInset > 0, 'The collapsed tools toggle did not publish a right inset');
+      assert.ok(projectLayout.actionsGap >= projectLayout.rightInset, JSON.stringify(projectLayout));
+      assert.ok(projectLayout.inputHeight >= 64 && projectLayout.inputHeight <= 80, JSON.stringify(projectLayout));
+      assert.equal(projectLayout.mirrorPosition, 'absolute');
+      assert.equal(projectLayout.mirrorDisplay, 'none');
+    } finally {
+      if (toolsWereOpen) {
+        await toggleTools.click();
+        await until(partState, state => state.auxiliarybar.visible, 'Tools panel was not restored');
+      }
+    }
+    check(`${language}: project actions reserve the host inset and the empty composer has no mirror in its layout`);
+    if (steamChromeOnly) { continue; }
     if (process.env.STEAMHARNESS_UI_FOCUS === 'native-tabs') {
       const native = tool => page.locator(`.studio-steam-editors[data-tool="${tool}"]:visible`);
       const visibleTool = selector => until(async () => {
