@@ -20,7 +20,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   const zh = language === 'zh-cn';
   const labels = Object.fromEntries(Object.entries({ overview: 'Project Overview', source: 'Open Project Source', upload: 'Upload Project',
     noWorkspace: 'No project is open.', noCurrent: 'No SteamHarness projects in this workspace.', retry: 'Retry Project Setup', installationLog: 'Show Installation Log',
-    unavailable: 'Unavailable', details: 'Details', installFailed: 'Dependency installation failed', validationFailed: 'Project validation failed',
+    unavailable: 'Unavailable', details: 'Details', installFailed: 'Dependency installation failed', validationFailed: 'Project validation failed', cancelled: 'Project setup cancelled',
     registrationFailed: 'Server registration needs attention', registering: 'Registering Project', 'type.aggregate': 'Aggregate Project',
     'type.bot': 'Bot', 'type.workflow': 'Workflow', 'type.kanban': 'Kanban' }).map(([key, message]) => [key, bundle[message]]));
   const dom = new JSDOM('<div id="host"></div>', { runScripts: 'outside-only' });
@@ -92,7 +92,11 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   assert.equal(element.querySelectorAll('button').length, 0);
 
   state.hasWorkspace = true; state.busy = false;
-  state.pending = ['dependencies', 'validation', 'registration'].map(stage => ({ id: stage, name: 'Aggregate', stage, status: 'failed', error: '<specific error>' }));
+  state.pending = [
+    { id: 'dependencies', name: 'Aggregate', stage: 'dependencies', status: 'failed', error: '<specific error>' },
+    { id: 'validation', name: 'Aggregate', stage: 'validation', status: 'failed', dependenciesInstalled: true, error: '<specific error>' },
+    { id: 'registration', name: 'Aggregate', stage: 'registration', status: 'failed', dependenciesInstalled: true, error: '<specific error>' },
+  ];
   service.change();
   const statusLines = () => [...element.querySelectorAll('.studio-start-setup-status')].map(node => node.lastElementChild.textContent);
   assert.deepEqual(statusLines(), [labels.installFailed, labels.validationFailed, labels.registrationFailed].map(label => `Aggregate · ${label}`));
@@ -104,6 +108,10 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   state.installing = 'registration'; service.change();
   assert.equal(statusLines().at(-1), `Aggregate · ${labels.registering}`);
   assert.equal(element.querySelectorAll('details').length, 2);
+  state.installing = undefined;
+  state.pending = [{ id: 'stale-validation', name: 'Aggregate', stage: 'validation', status: 'cancelled', dependenciesInstalled: false }];
+  service.change();
+  assert.deepEqual(statusLines(), [`Aggregate · ${labels.cancelled}`]);
   view.dispose();
 });
 

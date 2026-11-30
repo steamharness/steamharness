@@ -91,7 +91,14 @@ function fixture(t, options = {}) {
       const abort = new AbortController(), run = { options, stages: [], log: '' };
       f.dependencyTasks.push(run);
       f.cancel = () => abort.abort();
-      try { return await task({ signal: AbortSignal.any([abort.signal, options.signal]), report: stage => run.stages.push(stage), append: chunk => { run.log += chunk; } }); }
+      const signal = AbortSignal.any([abort.signal, options.signal]);
+      const guarded = {
+        get aborted() { return signal.aborted; },
+        addEventListener: signal.addEventListener.bind(signal),
+        removeEventListener: signal.removeEventListener.bind(signal),
+        throwIfAborted() { if (signal.aborted) throw new DOMException('Dependency installation cancelled.', 'AbortError'); },
+      };
+      try { return await task({ signal: guarded, report: stage => run.stages.push(stage), append: chunk => { run.log += chunk; } }); }
       catch (error) { run.error = options.describeError(error); throw error; }
     },
   });
@@ -351,7 +358,9 @@ test('form and window-choice cancellation create nothing, while install cancella
   assert.equal(f.dialog.templateId, 'workflow-hello');
   const target = fixture(t, { storage: f.storage, folders: [path.join(f.parent, f.name)], install: async signal => { target.cancel(); signal.throwIfAborted(); } });
   await until(async () => !(await target.state()).busy, 'Cancellation did not settle');
-  assert.equal((await target.state()).pending[0].status, 'cancelled'); assert.equal(target.savedSetups()[0].installOnOpen, false);
+  assert.equal((await target.state()).pending[0].status, 'cancelled');
+  assert.equal((await target.state()).pending[0].dependenciesInstalled, undefined);
+  assert.equal(target.savedSetups()[0].installOnOpen, false);
   const restored = fixture(t, { storage: f.storage, folders: [path.join(f.parent, f.name)] });
   await restored.execute('studio.refreshStart'); assert.deepEqual(restored.installs, []);
   assert.equal(f.calls.filter(([name]) => name === 'vscode.openFolder').length, 1);
