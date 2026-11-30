@@ -66,6 +66,7 @@
     "test:settings-models-ui": "node tests/settings-models-ui.mjs"
   },
   "dependencies": {
+    "@steamharness/model-icons": "file:../shared/model-icons",
     "@steamharness/project-card-metadata": "file:../shared/project-card-metadata",
     "@vscode/codicons": "0.0.45",
     "@vscode/l10n": "^0.0.18",

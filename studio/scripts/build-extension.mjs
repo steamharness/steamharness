@@ -59,10 +59,24 @@ export async function buildExtension({ watch = false } = {}) {
   }
   const webviews = Object.fromEntries(['account', 'login', 'trace', 'info', 'versions', 'welcome', 'schedules'].map(name => [name, `webview/${name}.ts`]));
   webviews['bot-management'] = path.join(monorepo, 'cli/src/web/ui/bot-management-standalone.ts');
+  const modelIconDirectory = path.join(monorepo, 'shared/model-icons/resources/model-icons');
   for (const [name, entry] of Object.entries(webviews)) {
     const ui = {
       absWorkingDir: directory, entryPoints: [entry], bundle: true, platform: 'browser',
       target: 'es2022', outfile: `dist/${name}-ui.js`, logLevel: 'info', loader: { '.svg': 'dataurl' },
+      plugins: [{
+        name: 'studio-model-icons',
+        setup(build) {
+          build.onResolve({ filter: /^\$\{model:/ }, async args => {
+            const brand = args.path.slice('${model:'.length, -1);
+            if (!/^[a-z]+$/.test(brand)) return { errors: [{ text: `Invalid model icon brand: ${brand}` }] };
+            return { path: path.join(modelIconDirectory, `${brand}.svg`), namespace: 'studio-model-icon' };
+          });
+          build.onLoad({ filter: /.*/, namespace: 'studio-model-icon' }, async args => ({
+            contents: await fs.readFile(args.path), loader: 'dataurl',
+          }));
+        },
+      }],
     };
     if (watch) { await (await esbuild.context(ui)).watch(); }
     else { await esbuild.build(ui); }
