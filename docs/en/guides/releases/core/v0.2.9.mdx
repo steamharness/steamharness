@@ -1,0 +1,22 @@
+---
+title: "Core v0.2.9"
+---
+
+# Core v0.2.9
+
+2026-11-30
+
+#### Changed
+
+- Local runtime data is separated by account, project, and entry. Folder Bots and linked workspaces keep separate histories. {/* note: account-structured-runtime-data */}
+- An approved command can reference saved Bot credentials through environment variables without a separate setup for each query type. {/* note: command-scoped-bot-credentials */}
+
+#### Fixed
+
+- Agents run from their project directory. File tools and completion receipts use the working directory for the current turn. {/* note: bot-turn-workdir */}
+- The context estimate no longer counts past reasoning usage as part of the current context. {/* note: current-context-estimate */}
+
+#### Breaking Changes
+
+- Local runtime data now lives under `~/.steamharness/accounts/`. Existing data does not move automatically. {/* note: runtime-storage-layout-migration */}
+  Migration: Back up the previous data. Check the records for the same account, project, and entry in the new layout before removing old directories.

@@ -1,0 +1,23 @@
+---
+title: "Studio v0.1.1"
+---
+
+# Studio v0.1.1
+
+2026-11-30
+
+#### Changed
+
+- Desktop and browser workbenches use separate host profiles. Runtime data for the same account is organized by project and entry. {/* note: isolated-studio-host-profiles */}
+- Desktop uses native Bot credential controls, and the browser uses an encrypted editor. Tool results contain only masked values and field names. {/* note: studio-bot-credential-editor */}
+
+#### Fixed
+
+- Managed Assistant opens files and terminals relative to the actual project directory. {/* note: assistant-project-home */}
+- Studio preserves Finder paths when files are pasted or imported. Browser attachments can be previewed in the workbench. {/* note: studio-finder-browser-attachments */}
+- The workbench can reconnect to a project that is still running after a brief disconnect. {/* note: reconnect-project-runtime */}
+
+#### Breaking Changes
+
+- Desktop profiles and project histories move to a new storage layout. Studio does not automatically merge the old directories. {/* note: studio-host-storage-migration */}
+  Migration: Close the old app and back up its settings and project data. After upgrading, verify the projects and history for the same account before deleting the old directories.

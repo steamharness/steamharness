@@ -46,8 +46,8 @@ node --test scripts/__tests__/*.test.mjs
 
 - 公开包只有 `steamharness`（SDK）与 `@steamharness/cli`（CLI），两者同一条版本线，一起抬高版本号。其余包保持 `private: true`。
 - npm 只用于独立公开分发，不是增强版应用发版的前置条件。不要为本地打包创建 tag 或发布 npm。需公开发布时，手动运行 `release.yml`：选定 `steamharness/vX.Y.Z` tag 发 `latest`，或从 `dev` 分支发日期版到 `dev`。创建 GitHub Release 不触发 npm。凭证走 npm Trusted Publishing（OIDC），SDK 必须先于 CLI。
-- 仅在用户明确要求编写、更新或定版发布日志时处理日志。日常代码、文档、配置修改及构建、发布、部署指令本身均不触发，不主动新增、补写或归档日志。下述日志路径、双语格式和定版发布顺序仅在收到该类指令后适用。
-- 收到明确的发布日志指令后，将用户可见变化写到 `docs/guides/releases/<组件>/unreleased.mdx` 及 `docs/en/guides/releases/<组件>/unreleased.mdx`。明确要求新版本日志定版时，生成双语 `v<版本>.mdx`，先确认版本页可访问，GitHub Release 正文链接到对应版本页。格式、校验和定版规则见 `docs/AGENTS.md`。
+- 收到正式发版指令后，直接整理本次新版本需要的双语发布日志、校验版本并执行发布，不再逐项询问。日常修改、单独构建及同版本重部署不新增、补写或归档日志；单独编写或更新日志按用户指令处理。
+- 按上次正式版本之后的用户可见变化在 `docs/guides/releases/<组件>/` 及英文镜像整理双语 `v<版本>.mdx`。先确认对外版本页可访问，再发布产品。GitHub Release 正文链接到对应版本页。格式、校验和定版规则见 `docs/AGENTS.md`。
 - npm 工作流使用 `scripts/npm-release.mjs`，不调用拆分仓库时期的 `shared/release-tools/` 发布门禁；不要给旧特性分支发布工具接入 npm 工作流。
 
 ## 测试

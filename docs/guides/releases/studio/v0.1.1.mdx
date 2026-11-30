@@ -1,0 +1,23 @@
+---
+title: "Studio v0.1.1"
+---
+
+# Studio v0.1.1
+
+2026-11-30
+
+#### 变更
+
+- 桌面端和浏览器工作台使用独立的宿主配置目录。同一账号的项目运行数据按项目和入口保存。 {/* note: isolated-studio-host-profiles */}
+- 桌面端使用原生界面管理 Bot 凭据，浏览器工作台使用加密编辑器；工具结果只返回掩码和字段结构。 {/* note: studio-bot-credential-editor */}
+
+#### 修复
+
+- 在受管小助手中打开文件或终端时，以实际项目目录为准。 {/* note: assistant-project-home */}
+- 从 Finder 粘贴或导入文件时保留原路径；浏览器附件可在工作台预览。 {/* note: studio-finder-browser-attachments */}
+- 短暂断开工作台连接后，可重新连接仍在运行的项目。 {/* note: reconnect-project-runtime */}
+
+#### 破坏性变更
+
+- 升级会改变桌面配置和项目历史的存储位置；旧目录不会自动合并。 {/* note: studio-host-storage-migration */}
+  迁移：关闭旧版后备份其配置与项目数据。升级后用同一账号确认项目和历史记录可读，再清理旧目录。

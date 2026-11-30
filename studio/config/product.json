@@ -1,7 +1,7 @@
 {
   "nameShort": "SteamHarness",
   "nameLong": "SteamHarness",
-  "studioVersion": "0.1.0",
+  "studioVersion": "0.1.1",
   "studioVersionSeries": "studio",
   "applicationName": "studio",
   "dataFolderName": ".steamharness/studio",

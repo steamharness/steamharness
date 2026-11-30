@@ -1,0 +1,22 @@
+---
+title: "Core v0.2.9"
+---
+
+# Core v0.2.9
+
+2026-11-30
+
+#### 变更
+
+- 本地运行数据按账号、项目和入口隔离，Bot 分身与绑定工作区分别保存历史。 {/* note: account-structured-runtime-data */}
+- Agent 可在获准的单次命令中用环境变量引用已保存的凭据，不再按查询类型单独配置。 {/* note: command-scoped-bot-credentials */}
+
+#### 修复
+
+- Agent 从所属项目目录执行；文件工具和完成回执使用当前轮次的工作目录。 {/* note: bot-turn-workdir */}
+- 上下文占用不再包含历史推理消耗，避免把累计使用量误当成当前上下文大小。 {/* note: current-context-estimate */}
+
+#### 破坏性变更
+
+- 本地运行数据改存到 `~/.steamharness/accounts/` 下，旧数据不会自动移动。 {/* note: runtime-storage-layout-migration */}
+  迁移：升级前备份旧运行数据，按同一账号、项目和入口核对所需记录。确认新布局能读取记录后，再清理旧目录。
