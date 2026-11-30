@@ -41,7 +41,7 @@ import { canAccessBotCredentialStorage } from './bot-credential-metadata';
 import { createBotCredentialTargetResolver } from './bot-credential-list';
 import { registerWebBotCredentialManagement } from './bot-credential-management';
 import { registerBotManagementView } from './bot-management-view';
-import { localAccountDirectory, localDataHome, localProjectDirectory, prepareLocalDirectory } from '@steamharness/project-manifest/node';
+import { localAccountDirectory, localDataHome, localProjectDirectory, prepareLocalDirectory, readProjectDeclarationFromDirectory } from '@steamharness/project-manifest/node';
 import { PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
 import type { AccountWorkspace } from './account-workspace-data';
 import { ProjectProcessManager } from './workflow-process-client';
@@ -396,6 +396,24 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return scope.lifetime.signal.aborted ? [] : result;
     },
     readProjectUsage: browser || desktop ? async input => (await captureScope()).usage.request(input) : undefined,
+    readProjectRuntimeDependencies: browser || desktop ? async (address, projectId, managed) => {
+      if (typeof address !== 'string' || address.length > 16_384 || !address.startsWith('file:')) return;
+      try {
+        const uri = vscode.Uri.parse(address, true);
+        if (uri.authority || uri.query || uri.fragment || !path.isAbsolute(uri.fsPath)) return;
+        const scope = await captureScope();
+        const target = managed === true ? await vscode.commands.executeCommand<ManagedUsageTarget | undefined>('studio.internalResolveFolderBotUsage', address) : undefined;
+        const directory = managed === true ? target?.projectDirectory : uri.fsPath;
+        if (!directory || scope.lifetime.signal.aborted) return;
+        const root = await realpath(directory);
+        const declaration = await readProjectDeclarationFromDirectory(root);
+        // Don't return details for a stale library item whose folder now belongs to another project.
+        const expected = target?.projectId ?? projectId;
+        if (typeof expected === 'string' && PROJECT_UUID_PATTERN.test(expected) && declaration.projectId !== expected.toLowerCase()) return;
+        const { readProjectRuntimeDependencies } = await import('@steamharness/runtime-compatibility/node');
+        return await readProjectRuntimeDependencies(root, AbortSignal.any([scope.lifetime.signal, AbortSignal.timeout(12_000)]));
+      } catch { return undefined; }
+    } : undefined,
     previewWeb: browser ? studioPreview : undefined,
     openHostedSidebar: async (...args) => {
       const preview = await (await import('./hosted-sidebar-preview')).openHostedSidebar(...args);

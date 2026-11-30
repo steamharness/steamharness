@@ -731,6 +731,22 @@ describe('steamharness web', () => {
     expect((await fetch(`${app.origin}/api/session?session=${token}`)).status).toBe(401);
   });
 
+  it('reads project runtime dependency metadata on demand without running or installing the project', async () => {
+    const { app, directory, runtime, cookie } = await fixture();
+    const route = `${app.origin}/api/project-runtime-dependencies`;
+    expect((await fetch(route)).status).toBe(401);
+    const pkgFile = path.join(directory, 'package.json');
+    const pkg = JSON.parse(await readFile(pkgFile, 'utf8'));
+    await writeFile(pkgFile, JSON.stringify({ ...pkg, dependencies: { steamharness: '0.2.9' }, devDependencies: { '@steamharness/cli': 'file:./vendor/steamharness/steamharness-cli.tgz' } }));
+    const response = await fetch(route, { headers: { Cookie: cookie } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ dependencies: [
+      { name: 'steamharness', source: 'npm', requested: '0.2.9' },
+      { name: '@steamharness/cli', source: 'vendor', archive: { error: 'missing' } },
+    ] });
+    expect(runtime.run).not.toHaveBeenCalled();
+  });
+
   it('supports a forwarded loopback port for embedded pages while rejecting foreign origins', async () => {
     const { app } = await fixture({ surface: 'editor' });
     const sockets = new Set<Socket>();

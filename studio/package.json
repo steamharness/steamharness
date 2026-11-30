@@ -86,6 +86,7 @@
     "@steamharness/project-info": "file:../shared/project-info",
     "@steamharness/workflow-ids": "file:../shared/workflow-ids",
     "@steamharness/project-manifest": "file:../shared/project-manifest",
+    "@steamharness/runtime-compatibility": "file:../shared/runtime-compatibility",
     "jdenticon": "3.3.0"
   },
   "devDependencies": {

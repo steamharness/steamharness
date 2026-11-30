@@ -30,7 +30,13 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   window.IntersectionObserver = class { observe() {} disconnect() {} };
   const { StudioStartView } = window.eval(`${compiled.outputFiles[0].text}\nstudioStart;`);
   const calls = [], service = { state: undefined, onDidChange: callback => { service.change = callback; return { dispose() {} }; }, setVisible() {} };
-  const view = new StudioStartView(document.getElementById('host'), service, { executeCommand: async (...args) => calls.push(JSON.parse(JSON.stringify(args))) },
+  const view = new StudioStartView(document.getElementById('host'), service, { executeCommand: async (...args) => {
+    calls.push(JSON.parse(JSON.stringify(args)));
+    if (args[0] === 'studio.internalProjectRuntimeDependencies') return [
+      { name: 'steamharness', source: 'npm', installed: '0.2.7' },
+      { name: '@steamharness/cli', source: 'vendor', archive: { version: '0.2.8', sha256: '1'.repeat(64) } },
+    ];
+  } },
     { writeText: async () => {} }, { getObject: () => undefined });
   const { element } = view;
   assert.equal(element.getAttribute('aria-busy'), 'true');
@@ -47,7 +53,13 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   assert.equal(element.getAttribute('aria-busy'), 'false');
   assert.equal(element.querySelector('.lp-section-kicker').textContent, zh ? '项目详情' : 'Project details');
   assert.equal(element.querySelector('h1').textContent, 'Aggregate');
-  assert.deepEqual([...element.querySelectorAll('h2')].map(heading => heading.textContent), zh ? ['本机用量', '项目入口'] : ['Local usage', 'Project entries']);
+  assert.deepEqual([...element.querySelectorAll('h2')].map(heading => heading.textContent), zh ? ['运行依赖', '本机用量', '项目入口'] : ['Runtime dependencies', 'Local usage', 'Project entries']);
+  await new Promise(resolve => setImmediate(resolve));
+  const section = element.querySelector('.lp-detail-runtime');
+  assert.deepEqual([...section.querySelectorAll('dt')].map(node => node.textContent), ['steamharness', '@steamharness/cli']);
+  assert.equal(section.querySelector('dd').textContent, '0.2.7');
+  assert.equal(section.querySelector('.lp-detail-runtime-hash code').textContent, '1'.repeat(64));
+  assert.match(section.textContent, zh ? /项目内未安装/u : /Not installed in project/u);
   assert.equal(element.querySelector('.lp-detail-location').textContent, '/aggregate');
   assert.equal(element.querySelector('.lp-detail-description').textContent, state.projects[0].description);
   assert.equal(element.querySelector('script'), null);
@@ -61,7 +73,8 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   assert.equal(rows[1].querySelector('button').getAttribute('aria-label'), `${zh ? '打开入口' : 'Open entry'}: Database`);
   assert.equal(element.querySelector('.lp-detail-actions .lp-primary').textContent, zh ? '运行项目' : 'Run project');
   for (const button of element.querySelectorAll('.lp-detail-actions button, .lp-detail-entries button')) { button.click(); }
-  assert.deepEqual(calls, [['studio.internalRunProjectEntry', { uri, entryId: 'database' }], ['studio.openProjectSource', { uri, entryId: 'database' }],
+  assert.deepEqual(calls, [['studio.internalProjectRuntimeDependencies', uri, null, false],
+    ['studio.internalRunProjectEntry', { uri, entryId: 'database' }], ['studio.openProjectSource', { uri, entryId: 'database' }],
     ['studio.internalRunProjectEntry', { uri, entryId: 'agent' }], ['studio.internalRunProjectEntry', { uri, entryId: 'database' }]]);
   const focused = rows[1].querySelector('button'); focused.focus();
   state.recent = []; state.recommendations = undefined; state.busy = true; service.change();

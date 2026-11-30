@@ -13,6 +13,7 @@ import type { ProjectConfigurationsPanel } from './project-configurations';
 import './project-settings.css';
 import { bindOutputFileLinks, type FileLinkTarget } from './output-file-links';
 import { projectDetailsHost } from './project-details-host';
+import { requestProjectRuntimeDependencies } from './connection';
 
 export type ProjectSettingsSection = 'overview' | 'configurations' | 'tools' | 'skills' | 'usage';
 export interface ProjectSettingsOptions {
@@ -40,6 +41,7 @@ export class ConversationTools {
   private refresh?: HTMLButtonElement;
   private disposeImage?: () => void;
   private localUsage?: ProjectUsageView;
+  private dependenciesRequest?: AbortController;
   private readonly detailsHost;
   private disposeNavigation?: () => void;
   private refreshTools?: (tools: ReturnType<NonNullable<ProjectSettingsOptions['tools']>>) => void;
@@ -63,6 +65,7 @@ export class ConversationTools {
   get open(): boolean { return this.dialog.open; }
   get activeSection(): ProjectSettingsSection | undefined { return this.open ? this.section : undefined; }
   private cleanup(): void {
+    this.dependenciesRequest?.abort(); this.dependenciesRequest = undefined;
     this.disposeImage?.(); this.disposeImage = undefined; this.localUsage?.dispose(); this.localUsage = undefined;
     this.disposeNavigation?.(); this.disposeNavigation = undefined; this.refreshTools = undefined;
     this.skillGuides?.dispose(); this.skillGuides = undefined;
@@ -178,8 +181,10 @@ export class ConversationTools {
         const label = (en: string, zh: string) => locale() === 'zh-CN' ? zh : en;
         this.localUsage = new ProjectUsageView({ uri: project.uri, projectId: project.id, distribution: project.distribution }, label, bridge, 'h4');
       }
+      const dependenciesRequest = this.dependenciesRequest = new AbortController();
       add('overview', t('Overview'), 'info', undefined, projectInformation(project, {
         secondaryActions: this.botManagement(project), studio: this.detailsHost?.studio, usage: this.localUsage?.element,
+        readRuntimeDependencies: () => requestProjectRuntimeDependencies(dependenciesRequest.signal),
       }));
     }
     if (project && this.settings.configurations) {

@@ -39,6 +39,15 @@ export interface ProjectDetailSection {
 	expanded?: boolean;
 }
 
+export interface ProjectRuntimeDependency {
+	name: 'steamharness' | '@steamharness/cli';
+	source: 'npm' | 'vendor' | 'archive' | 'local' | 'other' | 'undeclared';
+	installed?: string;
+	requested?: string;
+	matches?: boolean;
+	archive?: { version: string; sha256: string } | { error: 'missing' | 'unreadable' };
+}
+
 export type ProjectBotAction = 'artifacts' | 'memory' | 'credentials';
 
 export function projectBotManagementLabel(t: ProjectDetailsLabel): string {
@@ -85,6 +94,7 @@ interface ProjectDetailsOptions extends Pick<EntryListOptions, 'openEntry'> {
 	currentWindow?: boolean;
 	extraFacts?: readonly ProjectDetailFact[];
 	sections?: readonly ProjectDetailSection[];
+	runtimeDependencies?: HTMLElement;
 	actions?: readonly HTMLElement[];
 	secondaryActions?: HTMLElement;
 	usage?: HTMLElement;
@@ -136,6 +146,63 @@ function addFact(list: HTMLDListElement, label: string, value?: string, classNam
 	list.append(row);
 }
 
+export function projectRuntimeDependencyView(doc: Document, t: ProjectDetailsLabel,
+	load: () => PromiseLike<readonly ProjectRuntimeDependency[] | undefined>, heading: 'h2' | 'h4' = 'h2'): { element: HTMLElement; refresh(): void } {
+	const section = element(doc, 'section', 'lp-detail-runtime');
+	const label = t('Runtime dependencies', '运行依赖');
+	const title = element(doc, heading, '', label);
+	const status = element(doc, 'p', 'lp-detail-runtime-status', t('Reading dependencies…', '正在读取依赖…'));
+	status.setAttribute('role', 'status');
+	section.setAttribute('aria-label', label);
+	section.append(title, status);
+	const unavailable = () => {
+		status.textContent = t('Dependency information unavailable', '无法读取依赖信息');
+		section.replaceChildren(title, status);
+	};
+	let reading = false;
+	const refresh = () => {
+		if (reading) { return; }
+		reading = true;
+		void Promise.resolve().then(load).then(dependencies => {
+			if (!dependencies?.length) { unavailable(); return; }
+			section.replaceChildren(title, runtimeDependencyFacts(doc, t, dependencies));
+		}).catch(unavailable).finally(() => { reading = false; });
+	};
+	refresh();
+	return { element: section, refresh };
+}
+
+function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependencies: readonly ProjectRuntimeDependency[]): HTMLDListElement {
+	const facts = element(doc, 'dl', 'lp-detail-facts');
+	for (const dep of dependencies) {
+		const row = element(doc, 'div'), value = element(doc, 'dd');
+		const archive = dep.archive && 'version' in dep.archive ? dep.archive : undefined;
+		if (archive || dep.installed) { value.append(element(doc, 'code', '', archive?.version ?? dep.installed)); }
+		const state: string[] = [];
+		if (dep.source === 'vendor') { state.push(t('Studio bundle', 'Studio 自带')); }
+		if (dep.source === 'archive') { state.push(t('Local archive', '本地归档')); }
+		if (dep.source === 'local') { state.push(t('Local dependency', '本地依赖')); }
+		if (dep.source === 'other') { state.push(t('Other source', '其他来源')); }
+		if (dep.source === 'undeclared') { state.push(t('Not declared', '未声明')); }
+		if (dep.archive && 'error' in dep.archive) {
+			state.push(dep.archive.error === 'missing' ? t('Archive missing', '归档缺失') : t('Archive unreadable', '归档无法读取'));
+		}
+		if (dep.requested && (!dep.installed || dep.matches === false)) { state.push(`${t('Declared', '声明版本')}: ${dep.requested}`); }
+		if (!dep.installed && dep.source !== 'undeclared') { state.push(t('Not installed in project', '项目内未安装')); }
+		if (dep.installed && dep.archive) {
+			state.push(dep.matches === false ? `${t('Installed version differs', '已安装版本不一致')}: ${dep.installed}` : t('Installed', '已安装'));
+		} else if (dep.matches === false) { state.push(t('Installed version does not satisfy the declaration', '已安装版本不符合声明')); }
+		if (state.length) { value.append(element(doc, 'span', 'lp-detail-runtime-status', (archive || dep.installed ? ' · ' : '') + state.join(' · '))); }
+		if (archive) {
+			const hash = element(doc, 'div', 'lp-detail-runtime-hash');
+			hash.append(t('Archive SHA-256', '归档 SHA-256') + ': ', element(doc, 'code', '', archive.sha256));
+			value.append(hash);
+		}
+		row.append(element(doc, 'dt', '', dep.name), value); facts.append(row);
+	}
+	return facts;
+}
+
 /** The shared details layout has no actions or host-only status unless supplied by its caller. */
 export function renderProjectDetails(doc: Document, project: ProjectDetailsData, t: ProjectDetailsLabel, options: ProjectDetailsOptions = {}): HTMLElement {
 	const page = element(doc, 'article', 'lp-project-details');
@@ -158,7 +225,7 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
 	if (project.projectType) {
 		addFact(facts, t('Project type', '项目类型'), typeLabel((project.entries?.length ?? 0) > 1 ? 'aggregate' : project.projectType, t), 'lp-detail-type');
 	}
-	addFact(facts, t('Version', '版本'), project.version);
+	addFact(facts, t('Project version', '项目版本'), project.version);
 	for (const [label, value] of options.extraFacts ?? []) { addFact(facts, label, value); }
 	if (options.showWindowStatus) {
 		addFact(facts, t('Window', '窗口状态'), project.missing ? t('Not found', '路径失效')
@@ -168,6 +235,7 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
 	addFact(facts, options.locationLabel ?? t('Location', '位置'), project.path, 'lp-detail-location');
 	addFact(facts, t('Project ID', '项目 ID'), project.projectId);
 	page.append(facts);
+	if (options.runtimeDependencies) { page.append(options.runtimeDependencies); }
 	if (options.secondaryActions) { page.append(options.secondaryActions); }
 	if (options.usage) { page.append(options.usage); }
 	if (project.entries?.length) {

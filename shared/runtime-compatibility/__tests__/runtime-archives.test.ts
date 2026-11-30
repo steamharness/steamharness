@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { create } from "tar";
 import { afterEach, expect, it } from "vitest";
 import { BUNDLED_PROJECT_RUNTIME_FILES } from "../index";
-import { readBundledProjectRuntime } from "../node";
+import { readBundledProjectRuntime, readProjectRuntimeDependencies } from "../node";
 
 const [core, cli] = BUNDLED_PROJECT_RUNTIME_FILES;
 const manifest = { devDependencies: { steamharness: `file:./${core}`, "@steamharness/cli": `file:./${cli}` } };
@@ -23,6 +24,7 @@ async function fixture() {
   };
   await pack(core, { name: "steamharness", version: "0.2.6" });
   await pack(cli, { name: "@steamharness/cli", version: "0.2.6", steamharnessProjectRuntime: "archive-manifest" });
+  await writeFile(path.join(project, "package.json"), JSON.stringify(manifest));
   return { project, pack };
 }
 
@@ -52,4 +54,50 @@ it("rejects symlinked archive directories instead of reading packages outside th
   await rename(directory, external);
   await symlink(external, directory, process.platform === "win32" ? "junction" : "dir");
   await expect(readBundledProjectRuntime(project, manifest)).rejects.toThrow(/runtime package version/);
+  await expect(readProjectRuntimeDependencies(project)).resolves.toMatchObject([
+    { source: "vendor", archive: { error: "unreadable" } }, { source: "vendor", archive: { error: "unreadable" } },
+  ]);
+});
+
+async function install(directory: string, name: string, version: string) {
+  const installed = path.join(directory, "node_modules", name);
+  await mkdir(installed, { recursive: true });
+  await writeFile(path.join(installed, "package.json"), JSON.stringify({ name, version }));
+}
+
+it("identifies the current archive bytes even if a separately packed archive has the same version", async () => {
+  const { project, pack } = await fixture();
+  const hash = async () => createHash("sha256").update(await readFile(path.join(project, core))).digest("hex");
+  const original = await hash();
+  await expect(readProjectRuntimeDependencies(project)).resolves.toMatchObject([
+    { name: "steamharness", source: "vendor", archive: { version: "0.2.6", sha256: original } },
+    { name: "@steamharness/cli", source: "vendor", archive: { version: "0.2.6", sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) } },
+  ]);
+  await pack(core, { name: "steamharness", version: "0.2.6", description: "Different build" });
+  const replacement = await hash();
+  expect(replacement).not.toBe(original);
+  await install(project, "steamharness", "0.2.5");
+  await rm(path.join(project, cli));
+  await expect(readProjectRuntimeDependencies(project)).resolves.toMatchObject([
+    { installed: "0.2.5", matches: false, archive: { version: "0.2.6", sha256: replacement } },
+    { archive: { error: "missing" } },
+  ]);
+});
+
+it("reads npm and vendor dependencies separately, including pnpm installs and unmet declarations", async () => {
+  const { project } = await fixture();
+  const file = path.join(project, "package.json");
+  await writeFile(file, JSON.stringify({ dependencies: { steamharness: "^0.2.0" }, devDependencies: { "@steamharness/cli": `file:${cli}` } }));
+  const store = path.join(project, "node_modules", ".pnpm", "steamharness@0.2.6");
+  await install(store, "steamharness", "0.2.6");
+  await symlink(path.join(store, "node_modules", "steamharness"), path.join(project, "node_modules", "steamharness"), process.platform === "win32" ? "junction" : "dir");
+  await expect(readProjectRuntimeDependencies(project)).resolves.toMatchObject([
+    { source: "npm", requested: "^0.2.0", installed: "0.2.6", matches: true },
+    { source: "vendor", archive: { version: "0.2.6" } },
+  ]);
+  await writeFile(file, JSON.stringify({ devDependencies: { steamharness: "0.2.7", "@steamharness/cli": "0.2.7" } }));
+  await expect(readProjectRuntimeDependencies(project)).resolves.toMatchObject([
+    { source: "npm", requested: "0.2.7", installed: "0.2.6", matches: false },
+    { source: "npm", requested: "0.2.7", installed: undefined },
+  ]);
 });

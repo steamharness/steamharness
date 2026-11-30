@@ -13,6 +13,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, sourcefile: 'usage-fix
   export { CommandsRegistry } from './src/vs/platform/commands/common/commands.ts';
   export { Event } from './src/vs/base/common/event.ts';
   export { projectUsageBridge } from './src/vs/workbench/browser/studioProjectUsage.ts';
+  export { projectRuntimeDependencyReader } from './src/vs/workbench/browser/studioProjectDetails.ts';
   export { InMemoryStorageService } from './src/vs/platform/storage/common/storage.ts';
   import ${JSON.stringify(codicons)};
   import './src/vs/workbench/browser/media/studioLaunchpad.css';` },
@@ -49,14 +50,19 @@ try {
     await page.addStyleTag({ content: styles });
     await page.addScriptTag({ content: script });
     await page.evaluate(() => {
-      const { StudioLaunchpadView, StudioStartView, StudioWebBotCredentials, StudioWebSecretStorageProvider, CommandsRegistry, Event, projectUsageBridge, InMemoryStorageService } = window.usageFixture;
+      const { StudioLaunchpadView, StudioStartView, StudioWebBotCredentials, StudioWebSecretStorageProvider, CommandsRegistry, Event,
+        projectUsageBridge, projectRuntimeDependencyReader, InMemoryStorageService } = window.usageFixture;
       const projects = ['Aggregate', 'Other'].map(name => ({ name, kind: 'folder', uri: `file:///${name}`, path: `/${name}`, distribution: 'source',
-        projectId: name, version: '1.2.3', entries: [{ entryId: 'agent', type: 'bot', name: 'Agent', primary: true }] }));
+        projectId: name, projectType: 'bot', version: '1.2.3', entries: [{ entryId: 'agent', type: 'bot', name: 'Agent', primary: true }] }));
       const assistant = { name: 'Project Assistant', kind: 'folder', uri: 'file:///Assistant', path: '/Assistant', distribution: 'release', builtin: true,
         projectId: 'a3aca697-b086-459b-84e4-d357ad2d9fb2', entries: [{ entryId: 'main', type: 'bot', name: 'Assistant', primary: true },
           { entryId: 'studio-control', type: 'workflow', name: 'Studio Control' }] };
       const requests = window.requests = [], cancelled = window.cancelled = [], clipboard = window.clipboard = [];
       const commands = { async executeCommand(command, arg) {
+        if (command === 'studio.internalProjectRuntimeDependencies') return [
+          { name: 'steamharness', source: 'npm', installed: '0.2.8' },
+          { name: '@steamharness/cli', source: 'vendor', installed: '0.2.9', archive: { version: '0.2.9', sha256: 'ad'.repeat(32) } },
+        ];
         if (command !== 'studio.internalProjectUsage') return;
         if (arg.cancel) { cancelled.push(arg.id); return; }
         return new Promise((resolve, reject) => requests.push({ ...arg, resolve, reject }));
@@ -90,6 +96,7 @@ try {
         }
       };
       const view = new StudioLaunchpadView(window._VSCODE_NLS_LANGUAGE, { usage: projectUsageBridge(commands, clip, storage),
+        readRuntimeDependencies: projectRuntimeDependencyReader(commands),
         hoverService: { setupDelayedHover: () => ({ dispose() {} }) } });
       const state = { recent: projects, windows: [], canCreate: false, platform: false, notices: [], notificationUnread: false };
       document.getElementById('launchpad').append(view.element);
@@ -172,6 +179,15 @@ try {
     await page.evaluate(() => window.view.select('library', 'file:///Aggregate'));
     const panel = page.locator('.lp-project-usage');
     await panel.getByRole('heading', { name: zh ? '本机用量' : 'Local usage' }).waitFor();
+    const dependencies = page.locator('.lp-detail-runtime');
+    await dependencies.getByRole('heading', { name: zh ? '运行依赖' : 'Runtime dependencies' }).waitFor();
+    const hash = dependencies.getByText('ad'.repeat(32), { exact: true });
+    await hash.waitFor();
+    assert.equal(await dependencies.locator('dd').first().textContent(), '0.2.8');
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 410, height: viewport.height });
+    assert.ok(await hash.evaluate(element => [...element.getClientRects()].every(rect => rect.right <= element.closest('dd').getBoundingClientRect().right + 1)));
+    await page.setViewportSize(viewport);
     assert.equal(await panel.evaluate(element => element.nextElementSibling.className), 'lp-detail-entries');
     const status = panel.getByRole('status');
     assert.equal(await status.textContent(), zh ? '正在统计…' : 'Measuring…');

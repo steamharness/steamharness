@@ -25,6 +25,12 @@
 .lp-detail-facts dt, .lp-detail-entries small { color: var(--detail-muted); }
 .lp-detail-facts dt, .lp-detail-facts dd { overflow-wrap: anywhere; }
 .lp-detail-facts dd { margin: 0; white-space: pre-wrap; }
+.lp-detail-runtime { border-top: 1px solid var(--detail-line); padding-block: 12px; }
+.lp-detail-runtime > :is(h2,h4) { margin: 0; font-size: 14px; font-weight: 600; }
+.lp-detail-runtime > .lp-detail-facts { margin: 4px 0 0; }
+.lp-detail-runtime-status, .lp-detail-runtime-hash { color: var(--detail-muted); }
+.lp-detail-runtime > p { margin: 6px 0 0; }
+.lp-detail-runtime code { font-family: var(--monaco-monospace-font, var(--vscode-editor-font-family, monospace)); font-size: inherit; }
 .lp-detail-entries { border-top: 1px solid var(--detail-line); padding-top: 18px; }
 .lp-detail-entries .lp-entry-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.35; }
 .lp-detail-entries ul { margin: 8px 0; padding: 0; list-style: none; }

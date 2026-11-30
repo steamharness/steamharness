@@ -93,6 +93,7 @@ export interface Launcher {
   openBotCredentials?(target: unknown, owner: unknown): Promise<void>;
   openWebProjectCredentials?(project: Project, signal: AbortSignal): Promise<void>;
   readProjectUsage?(input: unknown): Promise<ProjectUsageSnapshot | undefined> | undefined;
+  readProjectRuntimeDependencies?(uri: unknown, projectId: unknown, managed: unknown): Promise<readonly import('@steamharness/project-info/details').ProjectRuntimeDependency[] | undefined>;
   openHostedSidebar?: OpenHostedSidebar;
   previewWeb?: (url: string, kind: 'project' | 'hosted') => Promise<{ url: URL; mount: string; dispose(): Promise<void> }>;
   inspectAssistant(target: AssistantWorkspaceFolder, folders: AssistantWorkspaceFolder[]): Promise<{ projects: Omit<Project, 'uri'>[]; errors: string[] }>;

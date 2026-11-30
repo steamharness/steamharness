@@ -1,3 +1,5 @@
+import type { ProjectRuntimeDependency } from '@steamharness/project-info/details';
+
 const entryBase = () => document.querySelector<HTMLMetaElement>('meta[name=steamharness-base]')?.content ?? '';
 const studioMount = () => /^\/p\/[\w-]{43}(?=\/|$)/.exec(entryBase())?.[0] ?? '';
 const sessionKey = () => `steamharness-web-session${studioMount()}`;
@@ -14,6 +16,11 @@ export function requestBotMemory(input: object, signal?: AbortSignal): Promise<R
 
 export function requestRunDraft(sessionId: string, messageId: string, signal?: AbortSignal): Promise<Response> {
   return requestLocalManagement('/api/workflow-draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, messageId }), signal });
+}
+
+export async function requestProjectRuntimeDependencies(signal: AbortSignal): Promise<ProjectRuntimeDependency[] | undefined> {
+  const response = await requestLocalManagement('/api/project-runtime-dependencies', { signal });
+  if (response.ok) return (await response.json()).dependencies;
 }
 
 function requestLocalManagement(route: string, init: RequestInit): Promise<Response> {

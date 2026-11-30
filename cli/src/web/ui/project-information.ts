@@ -1,12 +1,13 @@
 import { readProjectInfo, resolveProjectName } from '@steamharness/project-info';
-import { renderProjectDetails, type ProjectDetailSection } from '@steamharness/project-info/details';
+import { projectRuntimeDependencyView, renderProjectDetails, type ProjectDetailSection, type ProjectRuntimeDependency } from '@steamharness/project-info/details';
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
 import { locale, t } from '../localization';
 import type { Project } from '../workflow-types';
 import '@steamharness/project-info/details.css';
 
-export function projectInformation(project: Project, { secondaryActions, usage, studio = false }: {
+export function projectInformation(project: Project, { secondaryActions, usage, studio = false, readRuntimeDependencies }: {
   secondaryActions?: HTMLElement; usage?: HTMLElement; studio?: boolean;
+  readRuntimeDependencies?: () => Promise<readonly ProjectRuntimeDependency[] | undefined>;
 } = {}): HTMLElement {
   const info = project.projectInfo, language = locale();
   const label = (en: string, zh: string) => language === 'zh-CN' ? zh : en;
@@ -45,6 +46,7 @@ export function projectInformation(project: Project, { secondaryActions, usage, 
     })),
   }, label, {
     title: 'h3', sections, secondaryActions, usage, showWindowStatus: studio, currentWindow: studio,
+    runtimeDependencies: readRuntimeDependencies && projectRuntimeDependencyView(document, label, readRuntimeDependencies, 'h4').element,
     formatLabel: studio ? undefined : project.distribution === 'release' ? label('Release', '发行版') : project.distribution === 'source' ? label('Source', '源码') : undefined,
     locationLabel: !studio && project.assistant ? t('Working directory') : undefined,
     extraFacts: !studio && defaultName && defaultName !== project.aggregateName ? [[t('Default name'), defaultName]] : undefined,

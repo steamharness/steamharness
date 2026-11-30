@@ -217,6 +217,9 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
   if (launcher.readProjectUsage) {
     context.subscriptions.push(vscode.commands.registerCommand('studio.internalProjectUsage', launcher.readProjectUsage));
   }
+  if (launcher.readProjectRuntimeDependencies) {
+    context.subscriptions.push(vscode.commands.registerCommand('studio.internalProjectRuntimeDependencies', launcher.readProjectRuntimeDependencies));
+  }
   if (launcher.openBotCredentials) {
     context.subscriptions.push(vscode.commands.registerCommand('studio.internalOpenBotCredentials', launcher.openBotCredentials));
   }

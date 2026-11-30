@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
+import semver from "semver";
 import { Parser } from "tar";
 import {
   BUNDLED_PROJECT_RUNTIME_FILES, normalizeExactVersion, projectBundlesRuntime,
@@ -11,7 +13,7 @@ const archiveLimit = 128 * 1024 * 1024;
 const expandedLimit = 512 * 1024 * 1024;
 const manifestLimit = 256 * 1024;
 
-async function readArchiveManifest(root: string, relative: string, name: string, signal?: AbortSignal) {
+async function readArchiveManifest(root: string, relative: string, name: string, signal?: AbortSignal, includeDigest = false) {
   try {
     const file = path.join(root, relative);
     const stat = await lstat(file);
@@ -19,7 +21,8 @@ async function readArchiveManifest(root: string, relative: string, name: string,
       throw new Error("Expected a regular archive inside the project.");
     }
 
-    let found = false, expanded = 0;
+    let found = false, expanded = 0, compressed = 0;
+    const digest = includeDigest ? createHash("sha256") : undefined;
     const chunks: Buffer[] = [];
     const deadline = AbortSignal.timeout(10_000);
     await new Promise<void>((resolve, reject) => {
@@ -44,6 +47,11 @@ async function readArchiveManifest(root: string, relative: string, name: string,
         },
       });
       input.once("error", reject);
+      if (digest) input.on("data", chunk => {
+        compressed += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length;
+        if (compressed > archiveLimit) { input.destroy(new Error("Runtime archive is too large.")); return; }
+        digest.update(chunk);
+      });
       parser.on("error", error => { input.destroy(); reject(error); });
       parser.once("end", resolve);
       input.pipe(parser);
@@ -51,7 +59,8 @@ async function readArchiveManifest(root: string, relative: string, name: string,
     if (!found) throw new Error("Archive has no package/package.json.");
     const pkg = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     if (pkg?.name !== name || typeof pkg.version !== "string") throw new Error(`Expected manifest for ${name}.`);
-    return { version: normalizeExactVersion(pkg.version, `${name} archive version`), readsArchiveManifest: pkg.steamharnessProjectRuntime === "archive-manifest" };
+    return { version: normalizeExactVersion(pkg.version, `${name} archive version`), sha256: digest?.digest("hex"),
+      readsArchiveManifest: pkg.steamharnessProjectRuntime === "archive-manifest" };
   } catch (cause) {
     signal?.throwIfAborted();
     throw new Error(`Cannot read the runtime package version from ${relative}.`, { cause });
@@ -69,4 +78,65 @@ export async function readBundledProjectRuntime(directory: string, manifest: unk
   ]);
   if (core.version !== cli.version) throw new Error(`The bundled Core (${core.version}) and CLI (${cli.version}) versions do not match.`);
   return { version: core.version, cliReadsArchiveManifest: cli.readsArchiveManifest };
+}
+
+function object(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+async function readPackageManifest(file: string, signal: AbortSignal) {
+  const info = await lstat(file);
+  if (!info.isFile() || info.size > manifestLimit) return undefined;
+  return object(JSON.parse(await readFile(file, { encoding: "utf8", signal })));
+}
+
+async function installedVersion(root: string, name: string, signal: AbortSignal) {
+  try {
+    const modules = path.join(root, "node_modules");
+    const file = await realpath(path.join(modules, name, "package.json"));
+    // Admit npm installs and pnpm's in-project links, not links into another checkout.
+    if (!file.startsWith(modules + path.sep)) return undefined;
+    const pkg = await readPackageManifest(file, signal);
+    if (pkg?.name === name && typeof pkg.version === "string") return normalizeExactVersion(pkg.version);
+  } catch { /* No readable installation of this package in the project. */ }
+}
+
+function localArchive(spec: string | undefined) {
+  const match = /^file:(?:\.\/)?((?:[\w.-]+\/)*[\w.-]+\.tgz)$/u.exec(spec ?? "");
+  const relative = match?.[1];
+  return relative && !relative.split("/").some(part => part === "." || part === "..") ? relative : undefined;
+}
+
+/** Inspect the project's own declarations, installation and archives, independently for each package. */
+export async function readProjectRuntimeDependencies(directory: string, signal = AbortSignal.timeout(12_000)) {
+  let root: string, manifest: Record<string, unknown> | undefined;
+  try {
+    root = await realpath(directory);
+    manifest = await readPackageManifest(path.join(root, "package.json"), signal);
+  } catch { return undefined; }
+  if (!manifest || signal.aborted) return undefined;
+  const pkg = manifest;
+  const dependencies = await Promise.all(([STEAMHARNESS_HARNESS_PACKAGE_NAME, STEAMHARNESS_CLI_PACKAGE_NAME] as const).map(async (name, index) => {
+    const spec = ["optionalDependencies", "dependencies", "devDependencies", "peerDependencies"]
+      .map(group => object(pkg[group])?.[name]).find((value): value is string => typeof value === "string")?.trim();
+    const installed = await installedVersion(root, name, signal);
+    const file = localArchive(spec);
+    if (file) {
+      const source = file === BUNDLED_PROJECT_RUNTIME_FILES[index] ? "vendor" as const : "archive" as const;
+      try {
+        const { version, sha256 } = await readArchiveManifest(root, file, name, signal, true);
+        return { name, source, installed, archive: { version, sha256: sha256! }, matches: installed === undefined ? undefined : installed === version };
+      } catch (error) {
+        const missing = (error as { cause?: NodeJS.ErrnoException }).cause?.code === "ENOENT";
+        return { name, source, installed, archive: { error: missing ? "missing" as const : "unreadable" as const } };
+      }
+    }
+    if (!spec) return { name, source: "undeclared" as const, installed };
+    if (/^(?:file|link|workspace):/u.test(spec)) return { name, source: "local" as const, installed };
+    const range = spec.length <= 128 ? semver.validRange(spec) : null;
+    if (!range && !/^[a-z][\w.-]{0,47}$/iu.test(spec)) return { name, source: "other" as const, installed };
+    return { name, source: "npm" as const, installed, requested: spec,
+      matches: installed && range ? semver.satisfies(installed, range) : undefined };
+  }));
+  return signal.aborted ? undefined : dependencies;
 }

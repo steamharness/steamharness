@@ -42,3 +42,9 @@ Registration requires sign-in; sign in and retry if it failed. If the registrati
 3. Install the project's dependencies, then select **Run Project**.
 
 A new window preserves the original window and unsaved files. Opening in the current window retains the editor's save prompts. Recent projects can be reopened or removed; deleted directories are removed from the registry automatically.
+
+## Check runtime dependencies
+
+Open **Project details → Runtime dependencies** to check `steamharness` and `@steamharness/cli` separately. In CLI Web, find the same information under **Project information → Overview**.
+
+For npm dependencies, the details show the version installed in the project. If no installation is found, they show the declared version or range and mark it as not installed. For packages bundled by Studio, the details show the archive version and full SHA-256, which distinguishes archives with the same version. This hash identifies the archive file; it does not verify the installed files.

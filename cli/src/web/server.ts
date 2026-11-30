@@ -20,6 +20,7 @@ import { mkdir, readFile, rename, writeFile, realpath, rm } from 'node:fs/promis
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { assertLocalCliCoreCompatible } from '../local';
+import { readProjectRuntimeDependencies } from '@steamharness/runtime-compatibility/node';
 import { readOnlineConnection } from '../online';
 import type { PlatformConnections } from 'steamharness';
 import { ConversationController, sessionRunning } from './conversation-controller';
@@ -126,6 +127,7 @@ export async function startEntryWebServer(options: WebOptions, sharedCredentials
 
 async function startProjectWebServer(options: WebOptions, credentials: { capability: string; cookie: string }, identityChanged: () => void) {
   const projectDir = await realpath(path.resolve(options.projectDir));
+  let runtimeDependencies: ReturnType<typeof readProjectRuntimeDependencies> | undefined;
   const folderBot = options.host?.folderBot;
   const storageDir = options.dataDir ? path.resolve(options.dataDir) : prepareLocalDirectory(localAccountDirectory(options.accountKey));
   assertProjectDataDirectory(projectDir, storageDir);
@@ -1119,6 +1121,12 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const readSession = request.method === 'GET' && (url.pathname === '/api/events' || url.pathname.startsWith('/api/file/')) ? url.searchParams.get('session') ?? '' : '';
         if (!authMatches(value) && !authMatches(bearer) && !authMatches(readSession)) { json(response, 401, { message: 'Open the URL printed by steamharness web.' }); return; }
         if (url.pathname === '/api/session' && request.method === 'GET') { json(response, 200, { connected: true }); return; }
+        if (url.pathname === '/api/project-runtime-dependencies' && request.method === 'GET') {
+          // Read the current project's metadata only. Reopening the details checks the files again.
+          const pending = runtimeDependencies ??= readProjectRuntimeDependencies(projectDir).finally(() => { runtimeDependencies = undefined; });
+          const dependencies = await pending;
+          json(response, 200, publicState({ dependencies })); return;
+        }
         if (url.pathname === '/api/workflow-draft') {
           if (!workflowDrafts || studioPreviewMount(request) || host.host !== new URL(origin).host) { json(response, 404, { code: 'WORKFLOW_DRAFT_UNAVAILABLE' }); return; }
           if (request.method !== 'POST') { json(response, 405, { code: 'METHOD_NOT_ALLOWED' }); return; }
