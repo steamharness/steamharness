@@ -13,7 +13,7 @@ import { agentRuntimeSessionKey, type RuntimeHistoryLease, type RuntimePersisten
 import { SnapshotMemoryStorage } from "./memory";
 import { createLocalOutputJournal } from "./output-journal";
 import { createSqliteBotMemoryStore, type BotMemoryStore } from "./bot-memory";
-import { BOT_SETTINGS_SCHEMA, openBotSettings } from "./bot-settings";
+import { BOT_SETTINGS_SCHEMA, openBotSettings, reconcileConversationSettings } from "./bot-settings";
 import { createBotFileWorkspace } from "./bot-files";
 import { createBotArtifactStore } from "./bot-artifacts";
 
@@ -125,12 +125,15 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
           return transaction(database => {
             const row = database.prepare("SELECT revision FROM history WHERE kind=? AND key=?").get(record.kind, record.key);
             if (Number(row?.revision ?? 0) !== record.revision) throw revisionConflict();
+            if (record.kind === "conversation" && options.botScope && (deleted || previous && previous.scope !== scope && scope === record.key)
+              && (settingsReady || database.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_settings'").get())) {
+              const previousOwner = previous?.scope as string | undefined;
+              const child = previousOwner && previousOwner !== record.key ? database.prepare("SELECT json_extract(record,'$.state.agentConversationId') AS child FROM history WHERE kind='conversation' AND key=?").get(record.key)?.child : undefined;
+              reconcileConversationSettings(database, botKey(options.botScope.projectId, options.botScope.entryId), record.key, previousOwner, child, deleted);
+            }
             const saved = JSON.parse(JSON.stringify({ ...record, revision: record.revision + 1 })) as RuntimeHistoryRecord;
             database.prepare("INSERT INTO history(kind,key,scope,revision,deleted,record) VALUES(?,?,?,?,?,?) ON CONFLICT(kind,key) DO UPDATE SET scope=excluded.scope,revision=excluded.revision,deleted=excluded.deleted,record=excluded.record")
               .run(record.kind, record.key, scope, saved.revision, Number(deleted), JSON.stringify(saved));
-            if (deleted && record.kind === "conversation" && options.botScope && (settingsReady || database.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_settings'").get())) {
-              database.prepare("DELETE FROM bot_settings WHERE bot=? AND conversation=?").run(botKey(options.botScope.projectId, options.botScope.entryId), record.key);
-            }
             if (deleted && record.kind === "run") outputs.delete(record.key);
             if (deleted && record.kind === "state") database.prepare("DELETE FROM usage WHERE conversation_id=?").run(record.key);
             return saved;

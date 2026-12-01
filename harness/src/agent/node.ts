@@ -49,7 +49,7 @@ import {
 } from "./plan";
 import { createAgentRuntime, resolveAgentWorkdir, type AgentRuntimeInternalOptions } from "./runtime";
 import { createSkillTools } from "./skills";
-import { BOT_SETTINGS_GUIDANCE, BOT_SETTINGS_TOOLS, botSettingsTools, settingsFor } from "./bot-settings";
+import { BOT_SETTINGS_GUIDANCE, BOT_SETTINGS_TOOLS, botSettingsTools } from "./bot-settings";
 import { getUserSettings } from "../user-settings";
 import { BOT_MEMORY_SYSTEM_PROMPT, BOT_MEMORY_TOOL_NAMES, botMemoryDirectoryGuidance, createBotMemoryRecall, createBotMemoryTools, isBotMemoryEnabled } from "./memory";
 import { BOT_FILES_SYSTEM_PROMPT, BOT_FILE_TOOL_NAMES, createBotFileTools, resolveBotFiles } from "./bot-files";
@@ -317,8 +317,12 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
         const readOnly = parseAgentMode(runInput.agent ?? this.options.mode) === "plan"
           || resolveAgentPermissionPolicySetting(runInput.permissionPolicy ?? this.options.permissionPolicy) === "read-only";
         if (customTools.some(tool => BOT_SETTINGS_TOOLS.some(setting => setting.name === tool.name))) throw new Error("Bot variable and binding tool names are reserved by Core.");
-        const settings = input.hostInput === undefined ? settingsFor(context) : undefined;
-        const settingsTools = settings ? botSettingsTools(context, settings, readOnly || getUserSettings().agent.permissionPolicy === "read-only") : [];
+        const readPreparedInput = bot.readPreparedInput;
+        const settingsTools = input.hostInput === undefined ? botSettingsTools(context, readOnly || getUserSettings().agent.permissionPolicy === "read-only",
+          readPreparedInput && (async id => {
+            const prepared = id === runInput.requestId ? undefined : await readPreparedInput(id, context);
+            return prepared?.agent === "plan" || prepared?.permissionPolicy === "read-only";
+          })) : [];
         const memoryTools = isBotMemoryEnabled(context, bot.memoryDefaultEnabled)
           ? createBotMemoryTools({ context, defaultEnabled: bot.memoryDefaultEnabled, input: runInput, readOnly }) : [];
         const fileTools = botFiles ? createBotFileTools(botFiles, readOnly) : [];

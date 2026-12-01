@@ -21,7 +21,10 @@ export interface BotBinding {
 export interface BotSettingSummary { name: string; scope: BotSettingScope; revision: string }
 export interface BotSetting extends BotSettingSummary { definition: BotVariable | BotBinding }
 export interface BotSettingsResult { entries?: BotSettingSummary[]; entry?: BotSetting | null }
+export const BOT_SETTINGS_CHILD_VERSION = 1;
 export interface BotSettings {
+  /** A child running on this host conversation. Its numeric ID comes from the durable runtime. */
+  forChild?(childId: number): BotSettings;
   manage(collection: BotSettingCollection, input: unknown, readOnly?: boolean): BotSettingsResult;
   /** One SQLite read snapshot for both layers and both collections. */
   effective(): { variables: Map<string, BotVariable>; bindings: Map<string, BotBinding> };
@@ -82,13 +85,40 @@ export const BOT_SETTINGS_SCHEMA = `CREATE TABLE IF NOT EXISTS bot_settings (
   bot TEXT NOT NULL, conversation TEXT NOT NULL, collection TEXT NOT NULL, name TEXT NOT NULL,
   revision TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY(bot,conversation,collection,name));`;
 
+// Root IDs are host-owned text. A reserved control separator keeps legacy root rows and child rows disjoint.
+const childSeparator = '\u001f';
+function childKey(owner: string, child: number) {
+  if (!owner || owner.includes(childSeparator) || !Number.isSafeInteger(child) || child < 1) invalid();
+  return `${owner}${childSeparator}${child}`;
+}
+
+/** Called inside the host history transaction when a view is removed or a fork becomes independent. */
+export function reconcileConversationSettings(database: DatabaseSync, bot: string, key: string, previousOwner: string | undefined,
+  previousChild: unknown, deleted: boolean) {
+  if (deleted) {
+    database.prepare('DELETE FROM bot_settings WHERE bot=? AND (conversation=? OR instr(conversation,?)=1)').run(bot, key, key + childSeparator);
+  }
+  if (!previousOwner || previousOwner === key || typeof previousChild !== 'number' || !Number.isSafeInteger(previousChild) || previousChild < 1) return;
+  const previous = childKey(previousOwner, previousChild);
+  if (!deleted) {
+    // A concurrent edit made directly to the now-independent fork wins.
+    database.prepare('UPDATE OR IGNORE bot_settings SET conversation=? WHERE bot=? AND conversation=?').run(key, bot, previous);
+  }
+  database.prepare('DELETE FROM bot_settings WHERE bot=? AND conversation=?').run(bot, previous);
+}
+
 /** bot and conversation come exclusively from the host. The empty layer holds Bot defaults. */
 export function openBotSettings(db: () => DatabaseSync, bot: string, conversationId?: string): BotSettings {
-  if (conversationId !== undefined && !conversationId) invalid();
+  if (conversationId !== undefined && (!conversationId || conversationId.includes(childSeparator))) invalid();
+  return settingsView(db, bot, conversationId);
+}
+
+function settingsView(db: () => DatabaseSync, bot: string, conversationId?: string): BotSettings {
   type Row = { name: string; conversation: string; revision: string; definition: string; collection: BotSettingCollection };
   const summary = (row: Row): BotSettingSummary => ({ name: row.name, scope: row.conversation ? 'conversation' : 'bot', revision: row.revision });
   const entry = (row: Row | undefined) => row ? { ...summary(row), definition: JSON.parse(row.definition) } as BotSetting : null;
   return {
+    forChild(childId) { return settingsView(db, bot, childKey(conversationId ?? '', childId)); },
     manage(collection, raw, readOnly = false) {
       if (collection !== 'variables' && collection !== 'bindings') invalid();
       const request = object(raw);

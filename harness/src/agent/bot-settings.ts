@@ -1,6 +1,8 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { RuntimePersistence } from '../runtime-storage/history';
-import type { BotSettings, BotSettingCollection } from '../runtime-storage/bot-settings';
+import { currentBotChildId, currentBotRequestId } from './bot-lifecycle';
+import { getUserSettings } from '../user-settings';
+import type { BotSettingCollection } from '../runtime-storage/bot-settings';
 import type { NodeContext } from '../types/context';
 
 export const BOT_SETTINGS_TOOLS = [
@@ -9,13 +11,18 @@ export const BOT_SETTINGS_TOOLS = [
 ];
 export const BOT_SETTINGS_GUIDANCE = 'When asked to remember an execution default, save it with bot_vars and bind it with bot_bindings. Use scope bot for future conversations or conversation for this chat only. Get values on demand. Never store passwords or tokens as ordinary variables. Reference their vault alias instead. For matching commands use the managed command.run operation of bot_credentials_use. Ordinary shell does not apply bindings. On a missing or conflicting identity stop and ask the user. Never retry with personal credentials. Commit authorship and push authentication are independent.';
 
-export function settingsFor(context: NodeContext): BotSettings | undefined {
+export function settingsFor(context: NodeContext) {
   const persistence = context.metadata?.runtimePersistence as RuntimePersistence | undefined;
   if (!persistence?.allowBotSettings) return;
-  return persistence.botSettings?.({ projectId: context.projectId, entryId: context.entryId }, context.conversation?.conversationId);
+  const store = persistence.botSettings?.({ projectId: context.projectId, entryId: context.entryId }, context.conversation?.conversationId);
+  const childId = currentBotChildId();
+  if (childId === undefined) return store;
+  if (!store?.forChild) throw new Error('The host cannot isolate settings for this child conversation.');
+  return store.forChild(childId);
 }
 
-export function botSettingsTools(context: NodeContext, store: BotSettings, readOnly: boolean): AgentTool[] {
+export function botSettingsTools(context: NodeContext, readOnly: boolean, turnReadOnly?: (requestId: string) => Promise<boolean>): AgentTool[] {
+  if (!settingsFor(context)) return [];
   return BOT_SETTINGS_TOOLS.filter(tool => context.toolPermissions?.getTool(tool.name)?.enabled !== false).map(tool => {
     const variables = tool.name === 'bot_vars';
     const collection: BotSettingCollection = variables ? 'variables' : 'bindings';
@@ -28,7 +35,12 @@ export function botSettingsTools(context: NodeContext, store: BotSettings, readO
         expectedRevision: { type: ['string', 'null'], description: 'Pass the revision read from the destination layer, or null to create only.' },
       } }, replay: 'never', async execute(_id: string, input: unknown, signal?: AbortSignal) {
         signal?.throwIfAborted();
-        return { content: [{ type: 'text', text: JSON.stringify(store.manage(collection, input, readOnly)) }], details: {} };
+        const turn = currentBotRequestId();
+        const restricted = readOnly || getUserSettings().agent.permissionPolicy === 'read-only' || !!(turn && await turnReadOnly?.(turn));
+        signal?.throwIfAborted();
+        const store = settingsFor(context);
+        if (!store) throw new Error('Bot settings are unavailable for this call.');
+        return { content: [{ type: 'text', text: JSON.stringify(store.manage(collection, input, restricted)) }], details: {} };
       },
     } as unknown as AgentTool;
   });

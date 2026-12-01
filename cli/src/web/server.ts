@@ -212,7 +212,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const runtime: Runtime = Object.assign(Object.create(executor), runtimeOverrides);
   let inspected;
   try { inspected = await inspectWebProject(runtime, projectDir, options.host); } catch (error) { unsubscribeLogin(); runtime.dispose(); throw error; }
-  const descriptor = (inspected.projects.find(entry => entry.entryId === options.entryId) ?? inspected.projects[0]) as Project & { runtime?: { harnessVersion: string; harnessPath: string; botMemoryManagementVersion?: number; botMemoryDirectoryVersion?: number; folderBotProfileVersion?: number; botCredentialInputVersion?: number; botCredentialUseVersion?: number } };
+  const descriptor = (inspected.projects.find(entry => entry.entryId === options.entryId) ?? inspected.projects[0]) as Project & { runtime?: { harnessVersion: string; harnessPath: string; botSettingsChildVersion?: number; botMemoryManagementVersion?: number; botMemoryDirectoryVersion?: number; folderBotProfileVersion?: number; botCredentialInputVersion?: number; botCredentialUseVersion?: number } };
   try {
     if (!descriptor) throw new Error(inspected.errors.join('\n') || 'No Workflow project found.');
     if (folderBot?.profileRecord && descriptor.runtime?.folderBotProfileVersion !== 1) throw new Error('Update the project SDK to use this folder Bot profile.');
@@ -338,7 +338,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     ...(isKanban ? { kanban: kanbanController!.state() } : isProject ? projectActions!.state() : { sessions: conversationState.sessions(controller.sessions) }),
     account: platformUi || aiConnection ? { ...account, signInPending: browserLogin.busy || undefined, user: account.user && { userId: account.user.userId, email: account.user.email, displayName: account.user.displayName, avatarUrl: account.user.avatarUrl } } : undefined,
     authenticationRevision: authRevision, parameterRevision, resourceRevision: resources.revision, botCredentials: !!credentialHost,
-    ...(settingsHost && { botSettings: settingsAvailable ? 'ready' : 'upgrade' }),
+    ...(settingsHost && { botSettings: settingsAvailable ? 'ready' : 'upgrade', botSettingsChildren: descriptor.runtime?.botSettingsChildVersion === 1 }),
     ...(localBot || settingsHost ? { botArtifactScope: { instance: !!folderBot, label: options.host?.localBotArtifactLabel || project.name } } : {}),
     ...(localBot ? { botArtifacts: artifactStore ? 'ready' : 'upgrade', artifactRemovalRevision, workflowDrafts: !!workflowDrafts,
       botMemory: project.conversation?.engine === 'llm' ? 'unsupported' : memoryStore?.manage ? 'ready' : 'upgrade',
@@ -890,16 +890,21 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (!isKanban && !isProject && !current) { throw new Error(t("Conversation no longer exists.")); }
     if (message.type === 'bot-settings') {
       const selected = () => selections.get(message.clientId) ?? controller.activeId;
-      if (!settingsAvailable || !(allowDelivery || allowCredentials) || !ownership || !page || pinnedId
-        || !current || current.origin || current.agentOwnerId || !message.sessionId || current.id !== selected()
-        || !['variables', 'bindings'].includes(message.collection)) throw new Error(t('Bot settings are unavailable.'));
+      if (!settingsAvailable || !(allowDelivery || allowCredentials) || !ownership || !page || pinnedId || !current || current.origin
+        || !message.sessionId || current.id !== selected() || !['variables', 'bindings'].includes(message.collection)) throw new Error(t('Bot settings are unavailable.'));
       if (!['get', 'list'].includes(message.input?.action)) {
         held.push(await ownership.edit(current.id, message.clientId, checkPage));
         checkPage();
-        if (current.id !== selected()) throw new Error(t('Connection changed.'));
+        current = controller.sessions.find(session => session.id === selected())!;
+        if (!current || current.origin || current.id !== message.sessionId) throw new Error(t('Connection changed.'));
       }
-      const result = runtimePersistence.botSettings!(botScope, current.id).manage(message.collection, message.input);
-      return [{ type: 'bot-settings-result', result }];
+      let store = runtimePersistence.botSettings!(botScope, current.agentOwnerId ?? current.id);
+      if (current.agentOwnerId) {
+        const owner = controller.sessions.find(session => session.id === current.agentOwnerId);
+        if (descriptor.runtime?.botSettingsChildVersion !== 1 || !owner || owner.origin || !store.forChild || !current.agentConversationId) throw new Error(t('Bot settings are unavailable.'));
+        store = store.forChild(current.agentConversationId);
+      }
+      return [{ type: 'bot-settings-result', result: store.manage(message.collection, message.input) }];
     }
     const readOnly = ['ready', 'select', 'new', 'agent-open', 'trace', 'logs', 'export-message', 'usage', 'verify', 'logout'];
     if (ownership && !readOnly.includes(message.type) && !(message.type === 'session-action' && message.action === 'export')) {

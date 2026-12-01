@@ -178,11 +178,12 @@ try {
   if (request.method === 'inspect') {
     const projects = [];
     const errors = [];
-    let memoryManagement, memoryDirectories;
+    let memoryManagement, memoryDirectories, settingsChildren;
     try {
       const storage = await import(resolve('steamharness/runtime-storage', coreUrl));
       memoryManagement = storage.BOT_MEMORY_MANAGEMENT_VERSION;
       memoryDirectories = storage.BOT_MEMORY_DIRECTORY_VERSION;
+      settingsChildren = storage.BOT_SETTINGS_CHILD_VERSION;
     }
     catch { /* An older SDK may not export runtime storage. */ }
     for (const folderPath of request.paths) {
@@ -198,7 +199,7 @@ try {
           entryId: registration.entryId, entryRoot: path.resolve(folderPath, registration.root),
           aggregateName: resolveProjectName(pkg.name, projectInfo, language),
           entries: manifest.entries, defaultEntry: manifest.defaultEntry,
-          runtime: { harnessVersion: coreManifest.version, harnessPath, botMemoryManagementVersion: memoryManagement, botMemoryDirectoryVersion: memoryDirectories, folderBotProfileVersion: core.LOCAL_BOT_PROFILE_PROTOCOL_VERSION, botCredentialInputVersion: core.BOT_CREDENTIAL_INPUT_VERSION, botCredentialUseVersion: core.BOT_CREDENTIAL_USE_VERSION },
+          runtime: { harnessVersion: coreManifest.version, harnessPath, botSettingsChildVersion: settingsChildren, botMemoryManagementVersion: memoryManagement, botMemoryDirectoryVersion: memoryDirectories, folderBotProfileVersion: core.LOCAL_BOT_PROFILE_PROTOCOL_VERSION, botCredentialInputVersion: core.BOT_CREDENTIAL_INPUT_VERSION, botCredentialUseVersion: core.BOT_CREDENTIAL_USE_VERSION },
           folderPath,
           name: resolveProjectName(registration.name, readProjectInfo(registration), language),
           manifest: Object.fromEntries(['name', 'version', 'description'].filter(key => typeof pkg[key] === 'string').map(key => [key, pkg[key]])),

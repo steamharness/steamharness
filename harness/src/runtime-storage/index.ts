@@ -15,4 +15,5 @@ export { createServerAgentStorage, ServerAgentStorage, type ServerAgentStorageOp
 export { apply as applyAgentDocumentDelta } from "@earendil-works/chord/delta";
 export { StorageRequestError as AgentStorageRequestError } from "@earendil-works/pi-durable";
 
+export { BOT_SETTINGS_CHILD_VERSION } from "./bot-settings";
 export type { BotSettings, BotSetting, BotSettingScope, BotSettingCollection, BotSettingsResult, BotVariable, BotBinding } from "./bot-settings";

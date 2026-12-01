@@ -506,6 +506,14 @@ test('native input accepts any shape, supports secure replacement, and checks us
     hosting.signal, async () => authorized), { status: 'denied', reason: 'blocked-policy' });
   duringQuery = undefined;
 
+  const beforeDispatch = httpCalls.length;
+  let permissionChecks = 0;
+  policy = 'auto';
+  const changedDuringAccess = await interaction(project, 'main', 'Fixture Bot', { action: 'use', use: hostRequest, approval: { mode: 'auto' } }, hosting.signal,
+    hosting.signal, undefined, { available: async () => { if (++permissionChecks === 2) policy = 'read-only'; return true; }, readForUse: async () => token });
+  assert.equal(changedDuringAccess.reason, 'blocked-policy');
+  assert.equal(httpCalls.length, beforeDispatch, 'permission lost during the final async scope check must prevent dispatch');
+
   const env = { FIXTURE_ID: 'clientId', FIXTURE_SECRET: 'clientSecret' };
   const client = 'const {FIXTURE_ID, FIXTURE_SECRET} = process.env; if (!FIXTURE_ID || !FIXTURE_SECRET) process.exit(1); process.stdout.write(process.argv[1]);';
   const command = { connector: 'host', name: slot.name, operation: 'command.run',

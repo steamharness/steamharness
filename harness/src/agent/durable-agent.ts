@@ -749,7 +749,7 @@ export class DurableAgent {
             const snapshot = json(update);
             progress = progress.then(() => api.details(snapshot, callContext));
             void progress.catch(error => this.fail(error));
-          })), this.botEntry);
+          }), api.conversationId === this.root!.id ? undefined : api.conversationId), this.botEntry);
         } finally { await progress; }
         return {
           output: result.content, isError: result.isError,

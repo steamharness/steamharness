@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createMemoryRuntimePersistence } from 'steamharness/runtime-storage';
 import { openBotSettings } from '../web/ui/bot-settings';
+
+beforeEach(() => {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); } });
+});
+afterEach(() => {
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal'); Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+});
 
 it('edits an inherited default from the conversation panel and restores it without changing the Bot', async () => {
   const storage = createMemoryRuntimePersistence();
   const store = storage.botSettings!({ entryId: 'entry', projectId: 'project' }, 'current');
-  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
-  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); } });
   store.manage('variables', { action: 'set', name: 'report.columns', definition: { value: ['date'] } });
   const close = openBotSettings({ identity: 'Report Bot', conversation: 'Selected conversation', request: async (collection, input) => store.manage(collection, input) });
   const action = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === label)!;
@@ -24,6 +30,39 @@ it('edits an inherited default from the conversation panel and restores it witho
     await vi.waitFor(() => expect(action('Restore inheritance')).toBeUndefined());
     expect(store.manage('variables', { action: 'get', name: 'report.columns' }).entry).toMatchObject({ scope: 'bot', definition: { value: ['date'] } });
   } finally {
-    close(); await storage.close(); Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal'); Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+    close(); await storage.close();
   }
+});
+
+
+it('read-only viewers can inspect structured values without mutation controls', async () => {
+  const storage = createMemoryRuntimePersistence(), store = storage.botSettings!({ entryId: 'main', projectId: 'fixture' }, 'chat');
+  store.manage('variables', { action: 'set', name: 'region', definition: { value: 'west' } });
+  const close = openBotSettings({ identity: 'Bot', conversation: 'Chat', readOnly: true, request: async (collection, input) => store.manage(collection, input, true) });
+  try {
+    const detailButton = () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Details');
+    await vi.waitFor(() => expect(detailButton()).toBeDefined()); detailButton()!.click();
+    await vi.waitFor(() => expect(document.querySelector('pre')?.textContent).toContain('west'));
+    expect(document.querySelectorAll('form,textarea')).toHaveLength(0);
+    expect([...document.querySelectorAll('button')].map(button => button.textContent)).not.toContain('Add');
+  } finally { close(); await storage.close(); }
+});
+
+it('clears a stale editor when loading another row fails and supports retry', async () => {
+  const storage = createMemoryRuntimePersistence(), store = storage.botSettings!({ entryId: 'main', projectId: 'fixture' });
+  for (const name of ['first', 'second']) store.manage('variables', { action: 'set', name, definition: { value: name } });
+  let failNextGet = false;
+  const close = openBotSettings({ identity: 'Bot', request: async (collection, input) => {
+    if (failNextGet && 'action' in input && input.action === 'get') { failNextGet = false; throw new Error('fixture'); }
+    return store.manage(collection, input);
+  } });
+  try {
+    const buttons = () => [...document.querySelectorAll('button')].filter(button => button.textContent === 'Edit');
+    await vi.waitFor(() => expect(buttons()).toHaveLength(2)); buttons()[0].click();
+    await vi.waitFor(() => expect(document.querySelector('textarea')?.value).toContain('first'));
+    failNextGet = true; buttons()[1].click();
+    await vi.waitFor(() => expect(document.querySelector('[role=status]')?.textContent).toMatch(/Could not/));
+    expect(document.querySelector('form')).toBeNull(); buttons()[1].click();
+    await vi.waitFor(() => expect(document.querySelector('textarea')?.value).toContain('second'));
+  } finally { close(); await storage.close(); }
 });

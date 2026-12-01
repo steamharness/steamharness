@@ -4,7 +4,7 @@ import type { BotCredentialSlot } from './bot-credential-vault';
 import { runBotCredentialHttpQuery, type StoredHttpCredential } from './bot-credential-http';
 import { runBotCredentialSshQuery } from './bot-credential-ssh';
 import { botCredentialFileSupported, credentialEnvName, runBotCredentialCommand, type BotCredentialCommand } from './bot-credential-command';
-import { parseGitPushTarget, pushWithBoundIdentity, verifyGitPush } from './bot-command-git';
+import { isGitPush, parseGitPushTarget, pushWithBoundIdentity, verifyGitPush } from './bot-command-git';
 import { t } from './localization';
 
 type TextKind = 'api-key' | 'password';
@@ -24,12 +24,12 @@ export const botCredentialTransports = { https: runBotCredentialHttpQuery, ssh: 
 
 interface PreparedUse {
   delivery?: 'command';
-  verifyTarget?(cwd: string, signal: AbortSignal): Promise<void>;
+  verifyTarget?(cwd: string, signal: AbortSignal): Promise<string>;
   target: string;
   detail: string;
   binding: object;
   slots: readonly BotCredentialSlot[];
-  run(values: readonly StoredHttpCredential[], signal: AbortSignal, cwd: string): Promise<BotCredentialHostResult>;
+  run(values: readonly StoredHttpCredential[], signal: AbortSignal, cwd: string, approvedCommit?: string): Promise<BotCredentialHostResult>;
 }
 
 type RegistryEntry = BotCredentialUseOperation & { prepare(use: BotCredentialHostUse, transports: typeof botCredentialTransports): PreparedUse | { list: true; query?: string } };
@@ -170,18 +170,19 @@ const scopedOperations: readonly RegistryEntry[] = [
         command.env = Object.fromEntries(mapping) as NonNullable<BotCredentialCommand['env']>;
       }
       const push = gitPush === undefined ? undefined : parseGitPushTarget(gitPush, program, argv);
-      if (!push && use.args.bound && /(?:^|[\\/])git(?:\.exe)?$/i.test(program) && argv[0] === 'push') throw invalid();
+      if (!push && (use.args.bound || !slot) && isGitPush(program, argv)) throw invalid();
       if (push && (!command.env || !Object.hasOwn(command.env, push.tokenEnv))) throw invalid();
       return { delivery: 'command', target: push?.url ?? program,
         detail: t('Pass credential to local command: {0}', JSON.stringify({ ...command, ...(push && { gitPush: push }) })),
         binding: { kind, ...command, ...(push && { push }) }, slots: slot ? [slot] : [],
-        ...(push && { verifyTarget: (cwd: string, signal: AbortSignal) => verifyGitPush(push, cwd, signal) }),
-        run: async ([value], signal, cwd) => {
+        ...(push && { verifyTarget: (cwd: string, signal: AbortSignal) => verifyGitPush(push, argv[2], cwd, signal) }),
+        run: async ([value], signal, cwd, approvedCommit) => {
           if (slot && value === undefined) return { status: 'missing' };
           if (!push) return runBotCredentialCommand(command, value, cwd, signal);
+          if (!approvedCommit) return { status: 'failed', reason: 'target-blocked' };
           const field = command.env![push.tokenEnv];
           const token = typeof value === 'string' && field === true ? value : typeof value === 'object' && typeof field === 'string' && Object.hasOwn(value, field) ? value[field] : undefined;
-          return token ? pushWithBoundIdentity(push, argv[2], token, cwd, signal) : { status: 'missing-fields' };
+          return token ? pushWithBoundIdentity(push, argv[2], token, cwd, signal, approvedCommit) : { status: 'missing-fields' };
         } };
     } },
 ];

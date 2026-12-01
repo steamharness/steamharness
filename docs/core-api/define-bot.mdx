@@ -225,6 +225,8 @@ Bot 将 `name`、`connector: "host"`、`operation` 和 `args` 交给 `bot_creden
 
 也可以直接告诉 Bot：“以后生成报告时，列使用 `date` 和 `count`，本次对话的区域用 `west`。”`bot_vars` 可以保存字符串、数字、布尔值、`null`、数组和对象。设置 `scope: "bot"` 可跨对话复用，`scope: "conversation"` 只影响当前对话。变量名由你决定。令牌和密码通过安全输入保存，变量只填写保险库别名、类型和需要的字段名。
 
+子任务也可以有自己的对话覆盖。父对话和兄弟子任务分别继承 Bot 默认值。分叉转成独立对话时，会保留这个分叉自己的设置。只读窗口可以打开详情，查看生效值和来源。
+
 要让命令自动使用变量，再用 `bot_bindings` 添加绑定。以下两次工具调用会让受管 `report build` 子进程收到 `REGION=west`。两种工具都支持 `list`、`get`、`set` 和 `delete`。
 
 ```json
@@ -242,7 +244,7 @@ Bot 将 `name`、`connector: "host"`、`operation` 和 `args` 交给 `bot_creden
 1. 告诉 Bot 哪个署名和邮箱用于提交。它可以针对 `command.run` 的 `git commit`，把两个普通变量分别绑定到 `GIT_AUTHOR_NAME`、`GIT_COMMITTER_NAME` 和对应的邮箱环境变量。
 2. 推送身份单独设置。保存令牌后，给变量填写 `{"credential":{"alias":"work-token","kind":"api-key"}}`。把它绑定到 `git push` 子进程的 `SERVICE_TOKEN`。
 3. 告诉 Bot 远端名、完整的 HTTPS 仓库地址和认证用户名。它可以把这些普通设置保存在一个变量中，通过绑定的 `constraints.gitPush` 引用。该对象包含 `remote`、`url`、`username` 和 `tokenEnv`。如果实际推送地址是 SSH，还需提供 `from`，写明允许映射的完整 SSH 地址。
-4. 让 Bot 推送时，它用 `git push origin HEAD:refs/heads/<分支>` 形式发起受管调用。Studio 核对该远端唯一的实际推送地址，按当前权限授权，再通过 HTTPS 交付指定提交。仓库的 `origin` 和个人 Git 配置保持原值。
+4. 让 Bot 推送时，它用 `git push origin HEAD:refs/heads/<分支>` 形式发起受管调用。Studio 核对该远端唯一的实际推送地址。需要授权时，弹窗会列出提交哈希。等待期间源提交发生变化，本次推送会停止。成功后，本地远端跟踪分支按仓库的 fetch 规则更新。仓库的 `origin` 和个人 Git 配置保持原值。
 
 ## Bot 文件目录
 

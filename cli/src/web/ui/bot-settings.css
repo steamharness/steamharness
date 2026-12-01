@@ -7,3 +7,4 @@
 .bot-settings-dialog small { color: var(--vscode-descriptionForeground); }
 .bot-settings-dialog form { display: grid; gap: 8px; }
 .bot-settings-dialog textarea { resize: vertical; font-family: var(--vscode-editor-font-family, monospace); }
+.bot-settings-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }

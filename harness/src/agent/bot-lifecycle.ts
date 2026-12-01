@@ -12,9 +12,10 @@ export interface BotNodeLifecycle {
 const nodes = new WeakMap<object, BotNodeLifecycle>();
 interface BotRequestScope { requestId: string; projectId?: string; entryId?: string }
 const requests = new AsyncLocalStorage<BotRequestScope>();
-const toolCalls = new AsyncLocalStorage<string>();
-export function currentBotToolCallId(): string | undefined { return toolCalls.getStore(); }
-export function withBotToolCall<T>(id: string, run: () => T): T { return toolCalls.run(id, run); }
+const toolCalls = new AsyncLocalStorage<{ id: string; childId?: number }>();
+export function currentBotToolCallId(): string | undefined { return toolCalls.getStore()?.id; }
+export function currentBotChildId(): number | undefined { return toolCalls.getStore()?.childId; }
+export function withBotToolCall<T>(id: string, run: () => T, childId?: number): T { return toolCalls.run({ id, childId }, run); }
 export function registerBotNode(node: object, lifecycle?: BotNodeLifecycle): void { if (lifecycle) nodes.set(node, lifecycle); }
 export function botNodeLifecycle(node: object): BotNodeLifecycle | undefined { return nodes.get(node); }
 export function currentBotRequestScope(): BotRequestScope | undefined { return requests.getStore(); }

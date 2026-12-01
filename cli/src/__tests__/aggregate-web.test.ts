@@ -25,7 +25,7 @@ afterEach(async () => {
 async function fixture(options: {
   id?: unknown; connection?: WebConnection; platform?: boolean; savedServer?: string; fail?: boolean; webApp?: boolean;
   configurationChanged?: Parameters<typeof startWebServer>[0]['onWebAppConfigurationChanged'];
-  restrictedEntry?: string; botSettings?: boolean;
+  restrictedEntry?: string; botSettings?: boolean; botSettingsChildren?: boolean; localHistory?: ConversationSession[];
   folderHistory?: ConversationSession[];
   recovery?: 'manual' | 'automatic';
   credentials?: { host: BotCredentialHost; policy?: 'read-only' | 'workspace' | 'auto'; ceiling?: 'read-only' | 'workspace' | 'auto'; legacy?: boolean; previewKey?: string };
@@ -74,14 +74,14 @@ async function fixture(options: {
   const projects: Project[] = entries.map(entry => ({ id, entryId: entry.entryId, name: entry.name, aggregateName: pkg.name, entries, defaultEntry: 'agent', entryRoot: path.join(directory, entry.root), folderPath: directory, uri: '', projectType: entry.type, fields: [], entrypoints: entry.type === 'workflow' ? [{ id: 'operation', title: 'Operation', fields: [] }] : [], ...(entry.type === 'workflow' ? { defaultEntrypoint: 'operation' } : entry.type === 'kanban' ? { kanban: { artifactDir: 'dist/steamharness/entries/board/build/board', entry: 'index.html', ...(options.webApp ? { webApp: { service: 'sample.app' } } : {}) } } : {}) }));
   if (options.botSettings) projects[0].tools = [{ name: 'bot_vars', enabled: true, autoApprove: true }];
   const storage = temporaryRuntimePersistence(history, 'agent');
-  for (const session of options.folderHistory ?? []) {
-    const lease = await storage.acquire(session.id);
+  for (const session of options.localHistory ?? options.folderHistory ?? []) {
+    const lease = await storage.acquire(session.agentOwnerId ?? session.id);
     try { await lease.write(encodeSession(session, 0)); } finally { await lease.close(); }
   }
   if (options.recovery) projects[0].conversation = { recovery: { enabled: true, startup: options.recovery } };
   if (options.credentials) {
     projects[0].conversation = { ...projects[0].conversation, engine: 'agent' };
-    if (!options.credentials.legacy) Object.assign(projects[0], { runtime: { botCredentialInputVersion: 1, botCredentialUseVersion: 1 } });
+    if (!options.credentials.legacy) Object.assign(projects[0], { runtime: { botCredentialInputVersion: 1, botCredentialUseVersion: 1, ...(options.botSettingsChildren && { botSettingsChildVersion: 1 }) } });
   }
   const active = new Map<string, { runId?: string; emit(event: Record<string, unknown>): void; finish(report: Report): void }>();
   const resolveLiveInput = vi.fn(async (runId: string, input: ResolvedInput) => {
@@ -802,4 +802,26 @@ it('manages effective settings from the selected Studio Web conversation only wi
   expect((await f.post('agent', read, headers)).status).toBe(400);
   const other = await (await f.post('agent', { ...read, sessionId: otherId }, headers)).json();
   expect(other.messages[0].result.entry).toBeNull();
+});
+
+
+it.each([true, false])('resolves a shared child from the host selection (child storage supported: %s)', async supported => {
+  const id = randomUUID(), owner = randomUUID(), child = randomUUID(), previewKey = 'c'.repeat(64);
+  const f = await fixture({ botSettings: true, botSettingsChildren: supported, credentials: { host: vi.fn(), previewKey }, localHistory: [
+    { id: owner, title: 'Root', messages: [], queuedInputs: [] },
+    { id: child, title: 'Child', agentOwnerId: owner, agentConversationId: 42, messages: [], queuedInputs: [] },
+  ] });
+  const headers = { 'x-steamharness-preview-mount': `/p/${'b'.repeat(43)}`, 'x-steamharness-preview-credential': previewKey };
+  const select = (session: string, requestId: number) => f.call('agent', { type: 'navigate', id: session, clientId: id, requestId, updates: [] });
+  const call = (sessionId: string, input: object) => f.post('agent', { type: 'bot-settings', sessionId, clientId: id, collection: 'variables', input }, headers);
+  const write = (value: string) => ({ action: 'set', scope: 'conversation', name: 'region', definition: { value } });
+  const read = { action: 'get', name: 'region' };
+  await select(owner, 1); expect((await call(owner, write('parent'))).status).toBe(200);
+  await select(child, 2); const current = await call(child, read);
+  if (!supported) { expect(current.status).toBe(400); return; }
+  expect(await current.json()).toMatchObject({ messages: [{ result: { entry: null } }] });
+  expect((await call(child, write('child'))).status).toBe(200);
+  expect(await (await call(child, read)).json()).toMatchObject({ messages: [{ result: { entry: { definition: { value: 'child' } } } }] });
+  await select(owner, 3);
+  expect(await (await call(owner, read)).json()).toMatchObject({ messages: [{ result: { entry: { definition: { value: 'parent' } } } }] });
 });

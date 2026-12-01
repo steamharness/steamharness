@@ -126,7 +126,7 @@ function initialize(): void {
   });
   mountAggregateToolbar();
 
-  interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; artifactRemovalRevision?: number; workflowDrafts?: boolean; botArtifactScope?: { instance: boolean; label: string } }
+  interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; workflowDrafts?: boolean; botArtifactScope?: { instance: boolean; label: string } }
   interface FieldView {
     field: Field; root: HTMLDivElement;
     controls: (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement)[];
@@ -307,7 +307,7 @@ function initialize(): void {
   });
   let openArtifacts = false;
   let openMemory = false;
-  let settingsDialog: { session: string; close(): void } | undefined;
+  let settingsDialog: { session: string; readOnly: boolean; close(): void } | undefined;
   const memoryPanel = new BotMemoryPanel({ navigate: id => navigate(id) });
   let artifactSource: { conversationId: string; artifact: string } | undefined;
   const library = new BotArtifactLibrary({ navigate: (conversationId, artifact) => {
@@ -337,8 +337,12 @@ function initialize(): void {
       if (!navigationReady()) { showError(t('Bot settings are unavailable.')); return; }
       const session = state.activeId, request = vscode.requestBotSettings;
       const identity = t(state.botArtifactScope?.instance ? 'Bot instance: {0}' : 'Original Bot: {0}', state.botArtifactScope?.label ?? state.project.name);
-      const close = openBotSettings({ identity, conversation: currentSession()?.title || session, upgrade: state.botSettings === 'upgrade', request: (collection, input) => request(session, collection, input), onClose: () => { settingsDialog = undefined; } });
-      settingsDialog = { session, close };
+      const viewReadOnly = readOnly();
+      const close = openBotSettings({ identity, conversation: currentSession()?.title || session, readOnly: viewReadOnly,
+        upgrade: state.botSettings === 'upgrade' || !!currentSession()?.agentOwnerId && !state.botSettingsChildren,
+        request: (collection, input) => request(session, collection, input),
+        onClose: () => { if (settingsDialog?.close === close) settingsDialog = undefined; } });
+      settingsDialog = { session, readOnly: viewReadOnly, close };
     } },
     credentials: { available: () => !!state?.botCredentials && !hostHistory() && !embeddedConversation, open: () => post({ type: 'bot-credentials-manage' }) },
     skills: { load: (requestId, skillId) => post({ type: 'project-skills', requestId, skillId, entrypointId: entrypoint.value || undefined }) },
@@ -1398,7 +1402,7 @@ function initialize(): void {
     if (fromServer) submissions.retain(next.project.uri, new Set(next.sessions.map(session => session.id)));
     next = { ...next, sessions: next.sessions.map(session => submissions.project(next.project.uri, session, fromServer)) };
     state = next;
-    if (settingsDialog && settingsDialog.session !== next.activeId) settingsDialog.close();
+    if (settingsDialog && (settingsDialog.session !== next.activeId || settingsDialog.readOnly !== readOnly() || !next.botSettings || hostHistory())) settingsDialog.close();
     const artifactScope = next.botArtifactScope;
     const botIdentity = artifactScope?.instance ? t('Bot instance: {0}', artifactScope.label) : t('Original Bot: {0}', artifactScope?.label ?? next.project.name);
     library.configure(embeddedConversation ? undefined : next.botArtifacts, botIdentity, next.artifactRemovalRevision);

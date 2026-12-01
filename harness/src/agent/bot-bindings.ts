@@ -11,9 +11,9 @@ function targetOf(use: BotCredentialUse): string | undefined {
   if (use.operation.startsWith('ssh.') && typeof use.args.host === 'string') return `${use.args.host.toLowerCase()}:${use.args.port ?? 22}`;
   return typeof use.args.target === 'string' ? use.args.target : undefined;
 }
-function matches(rule: BotBinding, use: BotCredentialUse, target: string | undefined): boolean {
+function matches(rule: BotBinding, use: BotCredentialUse): boolean {
   const argv = use.args.argv;
-  return rule.operation === use.operation && rule.target === target && (!rule.argvPrefix || Array.isArray(argv) && rule.argvPrefix.every((arg, i) => argv[i] === arg));
+  return !rule.argvPrefix || Array.isArray(argv) && rule.argvPrefix.every((arg, i) => argv[i] === arg);
 }
 function mapOf(input: unknown): Args {
   if (input === undefined) return {};
@@ -26,7 +26,9 @@ export function applyBotBindings(use: BotCredentialUse, store?: BotSettings, req
   if (!store) { if (required !== undefined) conflict('the requested binding is unavailable'); return use; }
   if (use.operation === 'vault.list' && required === undefined) return use;
   const { variables, bindings } = store.effective();
-  const rules = [...bindings.entries()].filter(([, rule]) => matches(rule, use, targetOf(use)));
+  const target = targetOf(use);
+  const candidates = [...bindings.entries()].filter(([, rule]) => rule.operation === use.operation && rule.target === target);
+  const rules = candidates.filter(([, rule]) => matches(rule, use));
   if (required !== undefined && !rules.some(([name]) => name === required)) conflict('the requested binding does not match this target');
   if (use.name) {
     const usesAlias = (rule: BotBinding) => [rule.credential, ...Object.values(rule.environment ?? {})].some(name => {
@@ -35,7 +37,11 @@ export function applyBotBindings(use: BotCredentialUse, store?: BotSettings, req
     });
     if ([...bindings.values()].some(rule => rule.operation === use.operation && usesAlias(rule)) && !rules.some(([, rule]) => usesAlias(rule))) conflict('the credential is bound to a different target');
   }
-  if (!rules.length) return use;
+  if (!rules.length) {
+    // The command adapter still needs to know a program has a configured identity when the argv prefix misses.
+    return use.operation === 'command.run' && candidates.length
+      ? parseBotCredentialUse({ ...use, args: { ...use.args, bound: true } }) : use;
+  }
   const args = { ...use.args }, claimed = new Set<string>();
   let alias = use.name, kind: string | undefined;
   const get = (name: string) => variables.get(name) ?? conflict(`variable ${name} is missing`);

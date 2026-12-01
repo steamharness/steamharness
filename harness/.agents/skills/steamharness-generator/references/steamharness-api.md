@@ -1040,7 +1040,7 @@ Core 在模型请求前按当前输入提取关键词，静默检索最多 5 条
 
 记忆只提供查证线索。回答部署位置、运行状态、版本或配置等现状前，Bot 应在已有权限内用只读工具核对实际目标；现场结果与记忆冲突时，以现场为准。无法核实就说明是上次记录，不把再次读取记忆当成现场检查，也不为查证扩大权限或修改系统。
 
-本地 Studio Agent Bot 使用 `bot_vars` 保存命名 JSON 值或保险库别名引用，使用 `bot_bindings` 绑定受管操作的参数和子进程环境变量。两者提供 `list/get/set/delete`。读取默认返回当前对话的生效值，写入默认选 `bot`，显式 `scope: "conversation"` 只修改当前对话。删除对话覆盖可恢复继承。本体与分身各用自己的运行目录。需要执行默认设置时使用这两个工具，记忆只用于记录事实。普通 shell 使用自己的环境。详见 `core-api/define-bot`。
+本地 Studio Agent Bot 使用 `bot_vars` 保存命名 JSON 值或保险库别名引用，使用 `bot_bindings` 绑定受管操作的参数和子进程环境变量。两者提供 `list/get/set/delete`。读取默认返回当前对话的生效值，写入默认选 `bot`，显式 `scope: "conversation"` 只修改当前对话。删除对话覆盖可恢复继承。子任务的对话覆盖按宿主确认的子对话 ID 隔离。本体与分身各用自己的运行目录。需要执行默认设置时使用这两个工具，记忆只用于记录事实。普通 shell 使用自己的环境。详见 `core-api/define-bot`。
 
 支持安全输入的本地 Studio Agent Bot 可用 `bot_credentials_request({ name, kind, fields?, replace? })` 请求保存。`name` 是小写别名，`kind` 为 `api-key`、`password`、`ssh-private-key` 或 `structured`。`fields` 只是占位示例；输入不要求是 JSON，也不要求按提示匹配键名。单条最多 64 KiB，原样保存。
 

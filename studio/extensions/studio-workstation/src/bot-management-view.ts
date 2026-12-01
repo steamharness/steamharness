@@ -102,7 +102,11 @@ export function registerBotManagementView(context: vscode.ExtensionContext, opti
       const perform = async (selected: Selection, request: BotPanelRequest, jobSignal: AbortSignal): Promise<BotPanelResponse> => {
         const signal = AbortSignal.any([selected.signal, jobSignal]);
         if (!await authorized(selected, signal)) return { status: 403 };
-        if (request.kind === 'settings' && !await selected.target.supportsSettings()) return { status: 409, json: { code: 'BOT_SETTINGS_UPGRADE' } };
+        if (request.kind === 'settings') {
+          const supported = await selected.target.supportsSettings();
+          if (!await authorized(selected, signal)) return { status: 403 };
+          if (!supported) return { status: 409, json: { code: 'BOT_SETTINGS_UPGRADE' } };
+        }
         const run = (action: Operation) => storageRequest(workerFile, selected.target.storage, action, AbortSignal.any([signal, AbortSignal.timeout(30_000)]));
         if (request.kind === 'save') {
           const meta = await run({ kind: 'artifacts', route: `/${request.id}`, method: 'GET' });
@@ -128,9 +132,10 @@ export function registerBotManagementView(context: vscode.ExtensionContext, opti
         if (message.type === 'init') {
           const selected = await (selection ??= scope());
           if (lifetime.signal.aborted) return;
+          const upgrade = input.kind === 'settings' && selected && selected !== 'untrusted' && !await selected.target.supportsSettings();
           const target = selected && selected !== 'untrusted' && await authorized(selected, selected.signal) ? selected.target : undefined;
           post({ type: 'init', kind: input.kind, status: target ? 'ready' : selected === 'untrusted' ? 'untrusted' : 'unavailable',
-            ...(input.kind === 'settings' && target && { upgrade: !await target.supportsSettings() }), name: target?.name, instance: target?.instance, directories: target?.storage.directories });
+            ...(input.kind === 'settings' && target && { upgrade: !!upgrade }), name: target?.name, instance: target?.instance, directories: target?.storage.directories });
           return;
         }
         if (!Number.isSafeInteger(message.id) || message.id! < 1) return;

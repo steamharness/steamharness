@@ -68,20 +68,40 @@ test('managed author identity and authenticated HTTPS push use the bound setting
   const target = { remote: 'origin', from, url, username: 'bot', tokenEnv: 'SERVICE_TOKEN' };
   variable('push.target', { value: target }); variable('push.identity', { credential: { alias: 'work-identity', kind: 'api-key' } });
   bind('push', { argvPrefix: ['push', 'origin'], constraints: { gitPush: 'push.target' }, environment: { SERVICE_TOKEN: 'push.identity' } });
+  for (const argv of [['push', 'other', 'HEAD:refs/heads/report'], ['-C', work, 'push', 'origin', 'HEAD:refs/heads/report']]) {
+    assert.throws(() => command({ program: 'git', argv }), /push|operation|binding/i);
+  }
   const push = command({ program: 'git', argv: ['push', 'origin', 'HEAD:refs/heads/report'] });
   assert.deepEqual(push.slots, [{ name: 'work-identity', kind: 'api-key' }]);
-  await push.verifyTarget(work, signal);
+  const approvedCommit = await push.verifyTarget(work, signal);
+  assert.equal(approvedCommit, await git('rev-parse', 'HEAD'));
   const hookLog = path.join(work, 'hook-log');
   await writeFile(path.join(work, '.git/hooks/pre-push'), '#!/bin/sh\ntest -z "$GIT_CONFIG_VALUE_0" || exit 1\ncat >hook-log\necho "$1" >>hook-log\n', { mode: 0o700 });
-  const result = await push.run([token], signal, work);
+  const nested = path.join(work, 'reports'); await mkdir(nested);
+  const result = await push.run([token], signal, nested, approvedCommit);
+  assert.equal(result.data?.trackingRef, 'refs/remotes/origin/report'); assert.equal(result.data?.trackingUpdated, true);
+  assert.equal(await git('rev-parse', 'refs/remotes/origin/report'), approvedCommit);
   assert.equal(result.status, 'ok'); assert.doesNotMatch(JSON.stringify(result), new RegExp(token)); assert.ok(accepted > 0);
   assert.match(await readFile(hookLog, 'utf8'), /HEAD .*refs\/heads\/report.*\norigin/);
   assert.equal(await git('--git-dir', path.join(root, 'remote.git'), 'rev-parse', 'refs/heads/report'), await git('rev-parse', 'HEAD'));
   const old = token; token = randomBytes(25).toString('hex');
-  assert.equal((await push.run([old], signal, work)).status, 'failed'); assert.ok(denied > 0);
-  assert.equal((await push.run([token], signal, work)).status, 'ok');
+  assert.equal((await push.run([old], signal, work, approvedCommit)).status, 'failed'); assert.ok(denied > 0);
+  assert.equal((await push.run([token], signal, work, approvedCommit)).status, 'ok');
+  const beforeChangedSource = accepted + denied;
+  await git('commit', '--allow-empty', '-m', 'another local commit during approval');
+  assert.deepEqual(await push.run([token], signal, work, approvedCommit), { status: 'failed', reason: 'target-blocked' });
+  assert.equal(accepted + denied, beforeChangedSource);
+  assert.equal(await git('--git-dir', path.join(root, 'remote.git'), 'rev-parse', 'refs/heads/report'), approvedCommit);
+  // A fetch can update the working copy while Git is waiting for the receive-pack response.
+  await git('config', '--replace-all', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/test-mirror/*');
+  await writeFile(path.join(work, '.git/hooks/pre-push'), `#!/bin/sh\ngit update-ref refs/remotes/test-mirror/report ${approvedCommit}\n`, { mode: 0o700 });
+  const secondCommit = await push.verifyTarget(work, signal);
+  const delivered = await push.run([token], signal, work, secondCommit);
+  assert.deepEqual(delivered.data, { commit: secondCommit, destination: 'refs/heads/report', trackingRef: 'refs/remotes/test-mirror/report', trackingUpdated: false });
+  assert.equal(await git('--git-dir', path.join(root, 'remote.git'), 'rev-parse', 'refs/heads/report'), secondCommit);
+  assert.equal(await git('rev-parse', 'refs/remotes/test-mirror/report'), approvedCommit);
   await git('config', '--add', 'remote.origin.pushurl', from); await git('config', '--add', 'remote.origin.pushurl', 'https://elsewhere.invalid/repo');
   const sent = accepted + denied;
-  await assert.rejects(push.verifyTarget(work, signal)); assert.equal((await push.run([token], signal, work)).status, 'failed');
+  await assert.rejects(push.verifyTarget(work, signal)); assert.equal((await push.run([token], signal, work, approvedCommit)).status, 'failed');
   assert.equal(accepted + denied, sent); assert.equal(await git('remote', 'get-url', 'origin'), from);
 });

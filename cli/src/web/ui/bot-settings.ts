@@ -10,7 +10,7 @@ const button = (title: string, action: () => void) => Object.assign(node('button
 const label = (title: string, control: HTMLElement) => { const element = node('label', title); element.append(control); return element; };
 const option = (title: string, value: string) => Object.assign(node('option', title), { value });
 
-export function openBotSettings(options: { identity: string; conversation?: string; request: RequestSettings; upgrade?: boolean; onClose?(): void }) {
+export function openBotSettings(options: { identity: string; conversation?: string; request: RequestSettings; readOnly?: boolean; upgrade?: boolean; onClose?(): void }) {
   const dialog = node('dialog'); dialog.className = 'conversation-dialog bot-settings-dialog';
   const lifetime = new AbortController(); let version = 0, busy = false;
   const title = node('h2', t('Variables and bindings')); title.id = `settings-${crypto.randomUUID()}`;
@@ -31,6 +31,10 @@ export function openBotSettings(options: { identity: string; conversation?: stri
   function edit(entry?: BotSetting) {
     const ticket = ++version;
     editor.replaceChildren(); status.textContent = '';
+    if (options.readOnly) {
+      if (entry) editor.append(node('h3', entry.name), node('pre', format(entry.definition)));
+      return;
+    }
     const form = node('form'), name = node('input'), area = node('textarea'), mode = node('select');
     name.required = true; name.value = entry?.name ?? ''; name.readOnly = !!entry;
     const binding = collectionId() === 'bindings';
@@ -67,14 +71,15 @@ export function openBotSettings(options: { identity: string; conversation?: stri
       status.textContent = result.entries?.length ? '' : t('No saved settings.');
       for (const row of result.entries ?? []) {
         const item = node('li'); item.append(node('strong', row.name), node('small', t(row.scope === 'conversation' ? 'This conversation' : 'Bot defaults')));
-        item.append(button(t('Edit'), async () => {
+        item.append(button(t(options.readOnly ? 'Details' : 'Edit'), async () => {
           const selected = ++version;
+          editor.replaceChildren(); status.textContent = t('Loading…');
           try {
             const result = await options.request(collection, { action: 'get', name: row.name, scope: row.scope });
             if (alive(selected)) { if (result.entry) edit(result.entry); else refresh(); }
           } catch { if (alive(selected)) error(); }
         }));
-        if (scope === row.scope) {
+        if (!options.readOnly && scope === row.scope) {
           const remove = t(scope === 'conversation' ? 'Restore inheritance' : 'Delete');
           item.append(button(remove, async () => {
             if (await requestAction({ title: remove, confirm: remove, description: row.name, danger: true, signal: lifetime.signal }) === undefined || lifetime.signal.aborted) return;
@@ -86,9 +91,12 @@ export function openBotSettings(options: { identity: string; conversation?: stri
     } catch { if (alive(ticket)) error(); }
   }
   scope.onchange = refresh; collection.onchange = refresh;
-  controls.append(label(t('Collection'), collection), label(t('Scope'), scope), button(t('Add'), () => edit()), iconButton('refresh', t('Refresh'), refresh));
+  controls.append(label(t('Collection'), collection), label(t('Scope'), scope));
+  if (!options.readOnly) controls.append(button(t('Add'), () => edit()));
+  controls.append(iconButton('refresh', t('Refresh'), refresh));
   body.append(node('p', options.identity));
   if (options.conversation) body.append(node('p', options.conversation));
+  if (options.readOnly) body.append(node('p', t('Read-only')));
   if (options.upgrade) body.append(node('p', t('Update the project Core and CLI to manage Bot settings.')));
   else body.append(controls, status, list, editor);
   dialog.append(header, body); document.body.append(dialog);

@@ -1,3 +1,5 @@
+import { constants } from 'node:fs';
+import { platform } from 'node:os';
 import { lstat, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,15 +63,24 @@ async function readBinding(input: TargetInput, options: TargetOptions) {
 }
 
 async function supportsBotSettings(directory: string): Promise<boolean> {
-  return (await Promise.all(['steamharness', '@steamharness/cli'].map(async name => {
-    const file = await open(path.join(directory, 'node_modules', name, 'package.json'), 'r');
+  const results = await Promise.allSettled(['steamharness', '@steamharness/cli'].map(async name => {
+    const file = await open(path.join(directory, 'node_modules', name, 'package.json'), constants.O_RDONLY | (platform() === 'win32' ? 0 : constants.O_NONBLOCK));
     try {
       const info = await file.stat();
-      if (!info.isFile() || info.size > 256 * 1024) return false;
-      const manifest = JSON.parse(await file.readFile('utf8'));
+      if (!info.isFile() || !info.size || info.size > 256 * 1024) return false;
+      const buffer = Buffer.alloc(info.size + 1);
+      let length = 0;
+      while (length < buffer.length) {
+        const { bytesRead } = await file.read(buffer, length, buffer.length - length, length);
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      if (length !== info.size) return false;
+      const manifest = JSON.parse(buffer.toString('utf8', 0, length));
       return manifest.name === name && manifest.steamharnessBotSettingsVersion === 1;
     } finally { await file.close(); }
-  }))).every(Boolean);
+  }));
+  return results.every(result => result.status === 'fulfilled' && result.value);
 }
 
 export async function resolveBotStorageTarget(input: TargetInput, options: TargetOptions & { storage: string; signal?: AbortSignal }): Promise<BotStorageTarget | 'untrusted' | undefined> {
@@ -82,7 +93,7 @@ export async function resolveBotStorageTarget(input: TargetInput, options: Targe
   const directories = directory ? { kind: 'folder-context' as const, primary: directory, roots: [directory] }
     : assistant ? { kind: 'workspace-roots' as const, primary: workdir, roots: [workdir] } : undefined;
   return { storage: { root, runtimeDirectory: path.join(location, 'runtime'), bot, directories }, name, instance: instanceId !== undefined,
-    supportsSettings: () => supportsBotSettings(canonical).catch(() => false),
+    supportsSettings: () => supportsBotSettings(canonical),
     async recheck() {
       const current = await readBinding(input, options).catch(() => undefined);
       // Recheck identity and trust without hashing every release file for each operation.

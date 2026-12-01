@@ -109,7 +109,8 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
           return blocked ?? { status: 'ok', data: { credentials: matches.slice(0, 100), total: matches.length } };
         }
         const cwd = project.folderBot?.directory ?? project.assistant?.workdir ?? project.folderPath;
-        if (hosted.verifyTarget) try { await hosted.verifyTarget(cwd, signal); }
+        let approvedCommit: string | undefined;
+        try { approvedCommit = await hosted.verifyTarget?.(cwd, signal); }
         catch { return { status: 'failed', reason: 'target-blocked' }; }
         // Workspace command use is per call. Auto Approve is a separate host policy.
         if (reuse && hosted.delivery === 'command') return 'approval-required';
@@ -120,7 +121,8 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
         if (reuse) {
           if (!approved) return 'approval-required';
         } else if (!auto) {
-          const { target, detail } = hosted;
+          const { target } = hosted;
+          const detail = approvedCommit ? `${hosted.detail} · ${approvedCommit}` : hosted.detail;
           const choices = [{ label: t('Allow once'), description: target, detail, conversation: false }];
           if (grantKey) choices.push({ label: t('Allow for this conversation'), description: target, detail, conversation: true });
           const selected = await vscode.window.showQuickPick(choices, { title: t('Use {0} for {1}', use.name ?? use.operation, label), ignoreFocusOut: true }, cancellation.token);
@@ -140,12 +142,12 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
         }
         if (stored.includes(undefined)) return { status: 'missing' };
         if (!ready) return { status: 'failed', reason: 'invalid-credential' };
-        const beforeQuery = queryBlock();
-        if (beforeQuery) return beforeQuery;
         if (!await canExecute()) return { status: 'denied', reason: 'blocked-policy' };
         signal.throwIfAborted();
+        const beforeQuery = queryBlock();
+        if (beforeQuery) return beforeQuery;
         const values = stored.filter(value => value != null);
-        const raw = await hosted.run(values, signal, cwd);
+        const raw = await hosted.run(values, signal, cwd, approvedCommit);
         if (!await canExecute()) return { status: 'denied', reason: 'blocked-policy' };
         signal.throwIfAborted();
         const afterQuery = queryBlock();
