@@ -1,0 +1,38 @@
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index 9b59ae2a44e..41846fe54b6 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -240,13 +240,20 @@
+ .monaco-workbench .studio-steam-editors[hidden] { display: none; }
+ .monaco-workbench .studio-steam-editor-active > .title > .title-actions { display: none; }
+ 
+-.monaco-workbench.studio-steam-mode .studio-mode-loading { top: var(--studio-window-chrome-height, 52px) !important; height: auto !important; bottom: 0; }
++/* The editor reaches behind the Steam controls before the project is ready. */
++.monaco-workbench.studio-steam-mode .studio-mode-loading {
++	top: 0 !important;
++	bottom: 0;
++	height: auto !important;
++	padding-top: var(--studio-window-chrome-height, 52px);
++	border-radius: 0;
++}
+ .monaco-workbench .studio-mode-loading-drag { display: none; }
+ /* Until the project frame can report its own drag regions, reserve the empty header between the native controls. */
+ .monaco-workbench.studio-steam-mode:not(.web) .studio-mode-loading:not([hidden]) > .studio-mode-loading-drag {
+ 	display: block;
+ 	position: absolute;
+-	inset: auto var(--studio-window-chrome-right, 0px) 100% var(--studio-window-chrome-left, 0px);
++	inset: 0 var(--studio-window-chrome-right, 0px) auto var(--studio-window-chrome-left, 0px);
+ 	height: var(--studio-window-chrome-height, 52px);
+ 	-webkit-app-region: drag;
+ }
+@@ -268,7 +275,9 @@
+ 
+ .monaco-workbench .studio-mode-loading { opacity: 1; transition: opacity 160ms ease, display 160ms allow-discrete; }
+ .monaco-workbench .studio-mode-loading[hidden] { display: none; opacity: 0; pointer-events: none; }
+-@starting-style { .monaco-workbench .studio-mode-loading { opacity: 0; } }
++/* Make the Steam mask opaque on entry and keep the fade when hiding it. */
++.monaco-workbench.studio-steam-mode .studio-mode-loading:not([hidden]) { transition: none; }
++@starting-style { .monaco-workbench:not(.studio-steam-mode) .studio-mode-loading { opacity: 0; } }
+ 
+ .monaco-workbench .studio-steam-tools {
+ 	height: 100%;

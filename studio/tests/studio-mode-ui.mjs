@@ -493,15 +493,21 @@ export default executor;`);
     });
     try {
       await steam.click();
-      await page.locator('.studio-mode-loading').waitFor();
-      assert.equal(await page.locator('.studio-mode-loading').innerText(), language === 'en' ? 'Loading project...' : '正在加载项目…');
+      const loading = page.locator('.studio-steam-mode .studio-mode-loading');
+      await loading.waitFor();
+      assert.equal(await loading.innerText(), language === 'en' ? 'Loading project...' : '正在加载项目…');
       await until(() => frameHeld, Boolean, 'The project iframe was not requested', 90_000);
-      const loadingBounds = await page.locator('.studio-mode-loading').boundingBox();
+      const loadingBounds = await loading.boundingBox();
       const editorBounds = await page.locator('.part.editor:not(.studio-steam-editors)').boundingBox();
       const chromeBounds = await page.locator('.studio-steam-window-chrome').boundingBox();
       assert.equal(await page.locator('.studio-steam-window-chrome').evaluate(element => getComputedStyle(element).getPropertyValue('-webkit-app-region')), 'drag');
-      assert.ok(loadingBounds.y >= chromeBounds.y + chromeBounds.height - 1,
-        `Loading overlay must stay below the Steam header: ${JSON.stringify({ loadingBounds, chromeBounds })}`);
+      assert.ok(Math.abs(loadingBounds.y - chromeBounds.y) <= 1,
+        `Loading background must cover the editor behind the Steam header: ${JSON.stringify({ loadingBounds, chromeBounds })}`);
+      const coversHeader = await loading.evaluate((element, y) => {
+        const { left, width } = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(left + width / 2, y)) && getComputedStyle(element).opacity === '1';
+      }, chromeBounds.y + chromeBounds.height / 2);
+      assert.ok(coversHeader, 'The loading background must conceal the outgoing IDE beneath the Steam header');
       const loadingDrag = page.locator('.studio-mode-loading > .studio-mode-loading-drag');
       const drag = await loadingDrag.evaluate(element => {
         const workbench = element.closest('.monaco-workbench');
@@ -518,7 +524,8 @@ export default executor;`);
       assert.equal(drag.webDisplay, 'none');
       assert.equal(drag.region, 'drag');
       assert.ok(drag.strip.width > 0 && drag.strip.left >= drag.left - 1 && drag.strip.right <= drag.right + 1, JSON.stringify(drag));
-      assert.ok(Math.abs(drag.strip.bottom - loadingBounds.y) <= 1, JSON.stringify({ drag, loadingBounds }));
+      assert.ok(Math.abs(drag.strip.top - loadingBounds.y) <= 1 && Math.abs(drag.strip.bottom - chromeBounds.y - chromeBounds.height) <= 1,
+        JSON.stringify({ drag, loadingBounds, chromeBounds }));
       for (const axis of ['x', 'width']) {
         assert.ok(Math.abs(loadingBounds[axis] - editorBounds[axis]) <= 1,
           `Loading overlay must follow the settled editor layout: ${JSON.stringify({ loadingBounds, editorBounds })}`);
@@ -536,7 +543,8 @@ export default executor;`);
     } finally {
       releaseFrame(); await context.unroute(frameRoute);
     }
-    check(`${language}: slow frame loading stays visible and returning to IDE cancels the wait`);
+    check(`${language}: slow frame loading covers the Steam header gap and returning to IDE cancels the wait`);
+    if (process.env.STEAMHARNESS_UI_FOCUS === 'mode-loading') continue;
 
     await page.evaluate(() => {
       window.studioModeTransitions = [];
