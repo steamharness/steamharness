@@ -28,7 +28,7 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 interface KanbanState { revision: number; configurations: {id:string;name:string}[]; activeConfigurationId?: string; configuration: KanbanInjectedConfiguration; params: Project['fields']; preview: { url: string; nonce: string; webApp?: boolean; permissions?: string[]; accountUrl?: string }; }
-const app = document.querySelector<HTMLElement>('#app')!, host = acquireProjectHost();
+const app = document.querySelector<HTMLElement>('#app')!, host = acquireProjectHost({ conversationPage: true });
 app.classList.add('kanban-app');
 app.innerHTML = `
 <header class="toolbar"><div class="project-title"><h1 id="kanban-title">Kanban</h1></div><div class="toolbar-actions"><div id="preview-modes" class="kanban-modes" role="group" aria-label="${t("Preview size")}"></div><button id="dimensions" class="icon-button" title="${t("Resize preview")}" aria-label="${t("Resize preview")}" hidden>${iconHtml('settings')}</button><button id="methods" class="icon-button" title="${t("Page methods")}" aria-label="${t("Page methods")}">${iconHtml('wrench')}</button>${projectToolbarButtons()}</div></header>

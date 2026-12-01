@@ -678,6 +678,78 @@ it('lets same-page views share a session writer and retains it until the final v
   expect(await state('restored-bot')).toMatchObject({ conversationAccess: { readOnly: false } });
 });
 
+it('releases embedded writers when a board closes before its event stream opens', async () => {
+  const f = await fixture(), board = await f.state('board'), page = randomUUID(), native = randomUUID();
+  const id = (await f.state('agent')).activeId;
+  const open = () => f.post('board', { type: 'kanban-bridge', clientId: page, nonce: board.kanban.preview.nonce,
+    call: { requestId: randomUUID(), operation: 'conversations.openView', input: { viewId: 'composer', entryId: 'agent', conversationId: id } } });
+  expect((await (await open()).json()).messages[0].ok).toBe(true);
+  const ready = () => f.call('agent', { type: 'ready', clientId: native });
+  expect((await ready()).conversationAccess.readOnly).toBe(true);
+  const response = await fetch(`${f.app.origin}/entries/board/api/conversation-page`, { method: 'POST',
+    headers: { Authorization: `Bearer ${new URL(f.app.url).hash.slice('#session='.length)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'leave', clientId: page }) });
+  expect(response.status).toBe(204);
+  expect((await ready()).conversationAccess.readOnly).toBe(false);
+  expect((await open()).status).toBe(409);
+});
+
+it('checks the writer before dispatching an embedded Workflow submission', async () => {
+  const f = await fixture(), board = await f.state('board');
+  const session = (await f.call('agent', { type: 'ready', clientId: randomUUID() })).activeId;
+  const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', nonce: board.kanban.preview.nonce,
+    call: { requestId: randomUUID(), operation, input } });
+  const viewId = 'read-only-composer';
+  expect((await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId: session,
+    submit: { entryId: 'workflow', entrypointId: 'operation', payload: {} } })).ok).toBe(true);
+  vi.mocked(f.runtime.run).mockResolvedValueOnce({ status: 'success' } as Report);
+  const result = await bridge('conversations.viewMessage', { viewId, message: { type: 'send', text: 'A queued click', params: {}, requestId: 'click' } });
+  expect(result).toMatchObject({ ok: false, error: { code: 'CONVERSATION_OWNED_ELSEWHERE' } });
+  expect(f.runtime.run).not.toHaveBeenCalled();
+});
+
+it('keeps embedded draft navigation scoped and drops its late reply after close', async () => {
+  const f = await fixture(), board = await f.state('board'), original = (await f.state('agent')).activeId;
+  const page = randomUUID(), id = 'embedded-topic', viewId = 'composer';
+  const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', clientId: page, nonce: board.kanban.preview.nonce,
+    call: { requestId: randomUUID(), operation, input } });
+  const navigate = (requestId: number, text: string, attachments: object[] = []) => bridge('conversations.viewMessage', { viewId,
+    message: { type: 'navigate', id, requestId, updates: [{ id, draft: { text, attachments } }] } });
+  expect((await bridge('conversations.openView', { viewId, conversationId: id, entryId: 'agent' })).ok).toBe(true);
+  expect((await navigate(1, 'saved')).ok).toBe(true);
+  expect((await f.state('agent')).activeId).toBe(original);
+  let enter!: () => void, resume!: () => void;
+  const started = new Promise<void>(resolve => { enter = resolve; }), gate = new Promise<void>(resolve => { resume = resolve; });
+  vi.mocked(f.runtime.readFile).mockImplementationOnce(async (_project, fileId) => {
+    enter(); await gate;
+    return { reference: { id: fileId, name: 'note', kind: 'file', size: 1, storage: 'local', mimeType: 'text/plain', createdAt: new Date().toISOString(), conversationId: id }, path: 'note' };
+  });
+  const pending = navigate(2, 'stale', [{ id: 'note' }]);
+  try { await started; expect((await bridge('conversations.closeView', { viewId })).ok).toBe(true); }
+  finally { resume(); }
+  expect((await pending).ok).toBe(false);
+  const clientId = randomUUID();
+  await f.call('agent', { type: 'navigate', clientId, requestId: 1, id, updates: [] });
+  const native = await f.call('agent', { type: 'ready', clientId });
+  expect(native.sessions.find((session: ConversationSession) => session.id === id)?.draft.text).toBe('saved');
+  expect(native.conversationAccess.readOnly).toBe(false);
+});
+
+it('expires an embedded view when its conversation is removed without claiming the default conversation', async () => {
+  const f = await fixture(), board = await f.state('board'), original = (await f.state('agent')).activeId;
+  const viewId = 'removed-view', id = 'remove-this-topic', clientId = randomUUID();
+  const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', nonce: board.kanban.preview.nonce,
+    call: { requestId: randomUUID(), operation, input } });
+  expect((await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId: id })).ok).toBe(true);
+  await f.call('agent', { type: 'navigate', id, clientId, requestId: 1, updates: [] });
+  const { conversationAccess } = await f.call('agent', { type: 'ready', clientId });
+  await f.call('agent', { type: 'conversation-takeover', clientId, sessionId: id, writerVersion: conversationAccess.writerVersion });
+  expect((await f.post('agent', { type: 'session-action', action: 'delete', id, sessionId: id, clientId })).ok).toBe(true);
+  const expired = await bridge('conversations.viewMessage', { viewId, message: { type: 'ready' } });
+  expect(expired).toMatchObject({ ok: false, error: { code: 'KANBAN_BRIDGE_SESSION_INVALID' } });
+  expect((await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId: original })).ok).toBe(true);
+});
+
 it.each([
   { id: undefined, platform: undefined }, { id: 'local-draft', platform: false }, { id: randomUUID(), platform: true },
 ])('runs every local entry and restores history without contacting the platform (platform UI: $platform)', async ({ id, platform }) => {

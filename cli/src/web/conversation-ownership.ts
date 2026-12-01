@@ -1,10 +1,14 @@
 import type { RuntimeHistoryLease, RuntimePersistence } from 'steamharness/runtime-storage';
 import { t } from './localization';
 
-export interface ConversationAccess { readOnly: boolean; reason?: 'pending' | 'opened' | 'running' | 'host'; canTakeOver?: true }
-interface Edit { writer: string; count: number }
-interface Owner { lease: RuntimeHistoryLease; clients: Map<string, string>; edits: Map<string, Edit>; executing: boolean; running: boolean; retained: number }
+export interface ConversationAccess { readOnly: boolean; reason?: 'pending' | 'opened' | 'running' | 'host'; canTakeOver?: true; writerVersion?: string }
+interface Writer { id: string; version: string }
+interface Edit { writer: string; count: number; owner: Owner }
+interface Owner { lease: RuntimeHistoryLease; clients: Map<string, Writer>; edits: Map<string, Edit>; executing: boolean; running: boolean; retained: number }
 const ownershipConflict = () => Object.assign(new Error(t('This conversation is open or running in another window. You can read it here or start a new conversation.')), { code: 'CONVERSATION_OWNED_ELSEWHERE' });
+function setWriter(owner: Owner, id: string, writer: string): void {
+  if (owner.clients.get(id)?.id !== writer) owner.clients.set(id, { id: writer, version: crypto.randomUUID() });
+}
 
 /** Persistence owners protect execution across windows, processes and restarts. */
 export class ConversationOwnership {
@@ -80,14 +84,14 @@ export class ConversationOwnership {
     if (previous !== id) { if (previous) this.releaseClient(previous, clientId); this.selections.set(clientId, id); }
     if (!this.owns(id)) {
       void this.acquire(id).then(owner => {
-        if (owner && this.selections.get(clientId) === id && !owner.clients.has(id) && !owner.edits.has(id)) owner.clients.set(id, this.writer(clientId));
+        if (owner && this.selections.get(clientId) === id && !owner.clients.has(id) && !owner.edits.has(id)) setWriter(owner, id, this.writer(clientId));
       });
       return { readOnly: true, reason: this.conflicts.has(this.scope(id)) ? 'opened' : 'pending' };
     }
     const owner = this.owners.get(this.scope(id))!;
-    const writer = owner.edits.get(id)?.writer ?? owner.clients.get(id);
-    if (writer && writer !== this.writer(clientId)) return { readOnly: true, reason: owner.running ? 'running' : 'opened', ...(owner.clients.has(id) && { canTakeOver: true }) };
-    owner.clients.set(id, this.writer(clientId)); return { readOnly: false };
+    const current = owner.clients.get(id), writer = owner.edits.get(id)?.writer ?? current?.id;
+    if (writer && writer !== this.writer(clientId)) return { readOnly: true, reason: owner.running ? 'running' : 'opened', ...(current && { canTakeOver: true, writerVersion: current.version }) };
+    setWriter(owner, id, this.writer(clientId)); return { readOnly: false };
   }
   selectHostHistory(clientId: string): ConversationAccess {
     clearTimeout(this.disconnects.get(clientId)); this.disconnects.delete(clientId);
@@ -99,10 +103,10 @@ export class ConversationOwnership {
   async assertWritable(id: string, clientId?: string): Promise<void> {
     const owner = await this.acquire(id);
     this.assertWriter(owner, id, clientId);
-    if (clientId) owner.clients.set(id, this.writer(clientId));
+    if (clientId) setWriter(owner, id, this.writer(clientId));
   }
   private assertWriter(owner: Owner | undefined, id: string, clientId?: string): asserts owner is Owner {
-    const writer = owner?.edits.get(id)?.writer ?? owner?.clients.get(id);
+    const writer = owner?.edits.get(id)?.writer ?? owner?.clients.get(id)?.id;
     if (!owner || clientId && writer && writer !== this.writer(clientId)) throw ownershipConflict();
     owner.lease.assertOwned();
   }
@@ -111,41 +115,59 @@ export class ConversationOwnership {
     check();
     const owner = await this.acquire(id);
     check(); this.assertWriter(owner, id, clientId);
-    const edit = clientId ? owner.edits.get(id) ?? { writer: this.writer(clientId), count: 0 } : undefined;
+    const edit = clientId ? owner.edits.get(id) ?? { writer: this.writer(clientId), count: 0, owner } : undefined;
     if (edit) { edit.count++; owner.edits.set(id, edit); }
     owner.retained++;
     return () => {
-      owner.retained--;
-      if (edit && --edit.count === 0) owner.edits.delete(id);
-      if (!owner.clients.has(id)) this.changed();
+      const current = edit?.owner ?? owner;
+      current.retained--;
+      if (edit && --edit.count === 0) current.edits.delete(id);
+      if (!current.clients.has(id)) this.changed();
     };
   }
-  takeOver(id: string, clientId: string): void {
+  takeOver(id: string, clientId: string, expectedVersion: unknown): void {
     if (this.selections.get(clientId) !== id || !this.owns(id)) throw ownershipConflict();
-    const owner = this.owners.get(this.scope(id))!;
-    if (owner.clients.get(id) === this.writer(clientId)) return;
+    const owner = this.owners.get(this.scope(id))!, current = owner.clients.get(id);
+    if (current?.id === this.writer(clientId)) return;
+    if (typeof expectedVersion !== 'string') throw new Error(t('Refresh this page before taking over the conversation.'));
+    if (!current || current.version !== expectedVersion) throw new Error(t('The editing window changed. Check the conversation before taking over again.'));
     if (owner.retained) throw new Error(t('Another window is updating this conversation. Try again shortly.'));
-    owner.clients.set(id, this.writer(clientId));
+    setWriter(owner, id, this.writer(clientId));
     this.changed();
   }
   async hold(id: string): Promise<() => void> {
     const owner = await this.acquire(id);
     if (!owner) throw ownershipConflict();
     owner.retained++;
-    return () => { owner.retained--; };
+    return () => {
+      owner.retained--;
+      if (!owner.retained && !owner.executing && !owner.clients.size) this.changed();
+    };
   }
   execute(id: string): boolean {
     if (!this.owns(id)) { void this.acquire(id); return false; }
     this.owners.get(this.scope(id))!.executing = true; return true;
   }
   async independent(id: string): Promise<() => void> {
-    const previous = this.scopes.get(id) ?? id; this.scopes.set(id, id);
+    const epoch = this.epoch, previous = this.scopes.get(id) ?? id; this.scopes.set(id, id);
     const owner = await this.acquire(id);
+    if (epoch !== this.epoch) throw ownershipConflict();
     if (!owner) { this.scopes.set(id, previous); throw ownershipConflict(); }
     owner.retained++;
-    const parent = this.owners.get(previous), client = parent?.clients.get(id);
-    if (client && previous !== id) { parent!.clients.delete(id); owner.clients.set(id, client); }
-    return () => { owner.retained--; if (!owner.retained && !owner.executing && !owner.clients.size) this.release(id); };
+    const parent = this.owners.get(previous);
+    if (parent && parent !== owner) {
+      const client = parent.clients.get(id), edit = parent.edits.get(id);
+      if (client) { parent.clients.delete(id); owner.clients.set(id, client); }
+      // An admitted fork edit can outlive both isolation and its original page.
+      if (edit) {
+        parent.edits.delete(id); parent.retained -= edit.count;
+        edit.owner = owner; owner.edits.set(id, edit); owner.retained += edit.count;
+      }
+    }
+    return () => {
+      owner.retained--;
+      if (!owner.retained && !owner.executing && !owner.clients.size && this.owners.get(id) === owner) this.release(id);
+    };
   }
   update(executing: Set<string>, running: Set<string>): void {
     const executingScopes = new Set([...executing].map(id => this.scope(id)));
@@ -167,8 +189,8 @@ export class ConversationOwnership {
   handoff(previous: string, next: string): void {
     const id = this.selections.get(previous);
     const owner = id ? this.owners.get(this.scope(id)) : undefined;
-    if (id && owner?.clients.get(id) === previous) {
-      owner.clients.set(id, next);
+    if (id && owner && owner.clients.get(id)?.id === previous) {
+      setWriter(owner, id, next);
       this.selections.set(next, id);
     }
     this.detach(previous);
@@ -176,14 +198,14 @@ export class ConversationOwnership {
   /** A destroyed view cannot reconnect; release its writer without the SSE grace period. */
   detach(clientId: string): void {
     clearTimeout(this.disconnects.get(clientId)); this.disconnects.delete(clientId); this.selections.delete(clientId);
-    for (const owner of this.owners.values()) for (const [id, writer] of owner.clients) if (writer === this.writer(clientId)) this.releaseClient(id, clientId);
+    for (const owner of this.owners.values()) for (const [id, writer] of owner.clients) if (writer.id === this.writer(clientId)) this.releaseClient(id, clientId);
     this.writerGroups.delete(clientId);
   }
   private releaseClient(id: string, clientId: string): void {
     const writer = this.writer(clientId);
     if ([...this.selections].some(([other, selected]) => other !== clientId && selected === id && this.writer(other) === writer)) return;
     for (const [scope, owner] of this.owners) {
-      if (owner.clients.get(id) !== writer) continue;
+      if (owner.clients.get(id)?.id !== writer) continue;
       owner.clients.delete(id); if (!owner.retained && !owner.executing && !owner.clients.size) this.release(scope);
     }
   }
@@ -196,6 +218,7 @@ export class ConversationOwnership {
     this.releasing.set(id, closing);
   }
   async reset(): Promise<void> {
+    for (const timer of this.disconnects.values()) clearTimeout(timer); this.disconnects.clear();
     this.epoch++; this.scopes.clear(); this.acquired.clear(); this.conflicts.clear(); this.selections.clear(); this.writerGroups.clear();
     const owners = [...this.owners.values()]; this.owners.clear();
     const pending = [...this.pending.values()]; this.pending.clear();
@@ -203,6 +226,6 @@ export class ConversationOwnership {
     await Promise.allSettled([...owners.map(owner => owner.lease.close()), ...pending, ...releasing]);
   }
   async close(): Promise<void> {
-    this.closed = true; for (const timer of this.disconnects.values()) clearTimeout(timer); this.disconnects.clear(); await this.reset();
+    this.closed = true; await this.reset();
   }
 }

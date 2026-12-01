@@ -30,13 +30,18 @@ export class KanbanController {
   private generation = 0;
   private readonly requests = new Set<AbortController>();
   private readonly diagnostics = new KanbanDiagnostics();
-  private readonly viewOwners = new Map<string, { clientId: string; documentId: string }>();
+  private readonly viewOwners = new Map<string, { clientId: string; documentId: string; lifetime: AbortController }>();
   private readonly conversationViews = new Map<string, import("./conversation-view").ConversationView>();
   private readonly conversationSubscriptions = new Map<string, () => void>();
   private readonly subscriptionOwners = new Map<string, string>();
-  private clearConversationSubscriptions() { for (const view of this.conversationViews.values()) view.close(); this.conversationViews.clear(); this.viewOwners.clear(); for (const stop of this.conversationSubscriptions.values()) stop(); this.conversationSubscriptions.clear(); this.subscriptionOwners.clear(); }
+  private closeView(id: string): void {
+    const owner = this.viewOwners.get(id), view = this.conversationViews.get(id);
+    this.viewOwners.delete(id); this.conversationViews.delete(id);
+    owner?.lifetime.abort(); view?.close();
+  }
+  private clearConversationSubscriptions() { for (const id of this.viewOwners.keys()) this.closeView(id); for (const stop of this.conversationSubscriptions.values()) stop(); this.conversationSubscriptions.clear(); this.subscriptionOwners.clear(); }
   disconnectClient(clientId: string) {
-    for (const [id, owner] of this.viewOwners) if (owner.clientId === clientId) { this.conversationViews.get(id)?.close(); this.conversationViews.delete(id); this.viewOwners.delete(id); }
+    for (const [id, owner] of this.viewOwners) if (owner.clientId === clientId) this.closeView(id);
     for (const [id, owner] of this.subscriptionOwners) if (owner === clientId) { this.conversationSubscriptions.get(id)?.(); this.conversationSubscriptions.delete(id); this.subscriptionOwners.delete(id); }
   }
   readonly methods: KanbanMethodHub;
@@ -139,28 +144,32 @@ export class KanbanController {
     if (this.disposed) throw new Error('Kanban has closed.');
     if (['conversations.closeView', 'conversations.viewMessage'].includes(call.operation) && this.viewOwners.get(String(call.input.viewId))?.clientId !== clientId) throw Object.assign(new Error('The conversation view expired.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
     if (call.operation === 'conversations.closeView') {
-      const id = String(call.input.viewId); this.conversationViews.get(id)?.close(); this.conversationViews.delete(id); this.viewOwners.delete(id); return { closed: true };
+      this.closeView(String(call.input.viewId)); return { closed: true };
     }
     if (call.operation === 'conversations.viewMessage') {
-      const view = this.conversationViews.get(String(call.input.viewId));
+      const id = String(call.input.viewId), view = this.conversationViews.get(id);
       if (!view) throw Object.assign(new Error('The conversation view expired.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
-      return view.request(call.input.message as Message);
+      try { return await view.request(call.input.message as Message); }
+      catch (error) {
+        if ((error as { code?: string }).code === 'KANBAN_BRIDGE_SESSION_INVALID' && this.conversationViews.get(id) === view) this.closeView(id);
+        throw error;
+      }
     }
     if (call.operation === 'conversations.openView') {
       if (!this.runtime.openConversationView) throw Object.assign(new Error('Local execution host unavailable.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
       const id = String(call.input.viewId), nonce = this.preview.nonce, generation = this.generation;
       const documentId = String(call.input.documentId ?? clientId);
-      for (const [key, owner] of this.viewOwners) if (owner.clientId === clientId && owner.documentId !== documentId) { this.conversationViews.get(key)?.close(); this.conversationViews.delete(key); this.viewOwners.delete(key); }
+      for (const [key, owner] of this.viewOwners) if (owner.clientId === clientId && owner.documentId !== documentId) this.closeView(key);
       if (this.viewOwners.has(id) || this.viewOwners.size >= 8) throw Object.assign(new Error('Too many conversation views.'), { code: 'KANBAN_CONVERSATION_VIEW_LIMIT' });
-      const owner = { clientId, documentId }; this.viewOwners.set(id, owner);
+      const owner = { clientId, documentId, lifetime: new AbortController() }; this.viewOwners.set(id, owner);
       try {
-      const view = await this.runtime.openConversationView({ projectId: this.project.id, entryId: this.project.entryId, clientId },
+      const view = await this.runtime.openConversationView({ projectId: this.project.id, entryId: this.project.entryId, clientId, signal: owner.lifetime.signal },
         call.input as unknown as Parameters<NonNullable<Runtime['openConversationView']>>[1], messages => {
           if (!this.disposed && generation === this.generation && this.viewOwners.get(id) === owner) this.hooks.emit({ type: 'kanban-conversation-view', nonce, viewId: id, messages });
         });
       if (this.disposed || generation !== this.generation || this.viewOwners.get(id) !== owner) { view.close(); throw Object.assign(new Error('Kanban preview changed.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' }); }
       this.conversationViews.set(id, view); return { html: view.html };
-      } catch (error) { if (this.viewOwners.get(id) === owner) this.viewOwners.delete(id); throw error; }
+      } catch (error) { if (this.viewOwners.get(id) === owner) this.closeView(id); throw error; }
     }
     if (call.operation === 'conversations.unsubscribe') {
       const id = String(call.input.subscriptionId);

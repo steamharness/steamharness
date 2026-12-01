@@ -179,11 +179,11 @@ it.each([['en', 'Continue in this window'], ['zh-CN', '在此窗口继续']])('o
   const button = document.querySelector<HTMLButtonElement>('.conversation-access button')!;
   f.receive([entry], entry.id, { readOnly: true, reason: 'opened' });
   expect(button.hidden).toBe(true);
-  f.receive([entry], entry.id, { readOnly: true, reason: 'opened', canTakeOver: true });
+  f.receive([entry], entry.id, { readOnly: true, reason: 'opened', canTakeOver: true, writerVersion: 'shown-writer' });
   expect(button.hidden).toBe(false); expect(button.textContent).toBe(label); expect(f.input.disabled).toBe(true);
   button.click();
   const request = host.postMessage.mock.calls.find(([message]) => message.type === 'conversation-takeover')?.[0];
-  expect(request).toMatchObject({ projectUri: project.uri, sessionId: entry.id });
+  expect(request).toMatchObject({ projectUri: project.uri, sessionId: entry.id, writerVersion: 'shown-writer' });
   expect(button.disabled).toBe(true);
   f.emit({ type: 'error', requestType: 'conversation-takeover', requestId: request.requestId, sessionId: entry.id, message: 'Busy' });
   expect(button.disabled).toBe(false);
@@ -202,6 +202,29 @@ it('keeps an unsynced draft without blocking navigation from a displaced window'
   document.querySelector<HTMLButtonElement>('#new')!.click();
   expect(f.requests().at(-1).updates.map((update: { id: string }) => update.id)).not.toContain(entry.id);
   expect(f.savedState().drafts[`${project.uri}:${entry.id}`]).toBe('Local draft');
+});
+
+it('keeps a deferred draft locally without repeatedly trying to write it', async () => {
+  const draft = { text: 'Not yet synced', attachments: [] }, update = { id: 'other', draft };
+  const f = await fixture('', { navigation: { projectUri: project.uri, activeId: 'viewed', updates: [update] } });
+  const entries = [session('viewed'), session('other')];
+  f.receive(entries, 'viewed', { readOnly: false });
+  const request = f.requests()[0]; expect(request).toMatchObject({ deferConflictingDrafts: true, updates: [update] });
+  f.emit({ type: 'navigated', requestId: request.requestId, activeId: 'viewed', deferredDraftIds: ['other'] });
+  f.receive(entries, 'viewed', { readOnly: false });
+  expect(f.requests()).toHaveLength(1);
+  expect(f.savedState().navigation.updates).toEqual([update]);
+});
+
+it('shows changes to a saved draft before a clean read-only window takes over', async () => {
+  const f = await fixture(), entry = session('topic');
+  const readOnly = { readOnly: true, reason: 'opened' } as const;
+  f.receive([entry], entry.id, readOnly);
+  const changed = { ...entry, draft: { text: 'Saved in the editing window', attachments: [] } };
+  f.receive([changed], entry.id, readOnly);
+  expect(f.input.value).toBe(changed.draft.text);
+  f.receive([changed], entry.id, { readOnly: false });
+  expect(f.input.disabled).toBe(false); expect(f.input.value).toBe(changed.draft.text);
 });
 
 it('restores a compact file reference but saves and submits its complete path after editing surrounding text', async () => {

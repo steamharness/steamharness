@@ -380,6 +380,50 @@ describe('steamharness web', () => {
     expect(reopened.sessions.find((session: ConversationSession) => session.id === initial.activeId).draft.text).toBe('Saved draft');
   });
 
+  it('opens a conversation read-only when its restored draft belongs to another window', async () => {
+    const { app, post, runtime } = await fixture(), writer = randomUUID(), reader = randomUUID();
+    const id = app.controller!.activeId;
+    await post({ type: 'ready', clientId: writer });
+    await post({ type: 'draft', clientId: writer, sessionId: id, text: 'Current draft' });
+    const response = await post({ type: 'navigate', id, clientId: reader, requestId: 1, deferConflictingDrafts: true,
+      updates: [{ id, draft: { text: 'Unsynced local draft', attachments: [{ id: 'no-longer-available' }] } }] });
+    expect(response.status).toBe(200);
+    expect((await response.json()).messages).toMatchObject([
+      { activeId: id, conversationAccess: { readOnly: true, canTakeOver: true } },
+      { type: 'navigated', activeId: id, deferredDraftIds: [id] },
+    ]);
+    expect(app.controller!.current.draft?.text).toBe('Current draft');
+    expect(runtime.readFile).not.toHaveBeenCalled();
+  });
+
+  it('keeps the newest navigation even when an older save finishes last', async () => {
+    const { app, post } = await fixture(), clientId = randomUUID(), first = app.controller!.activeId, next = randomUUID();
+    const navigate = (id: string, requestId: number, updates: object[] = []) => post({ type: 'navigate', clientId, requestId, id, updates });
+    await navigate(next, 1, [{ id: next, create: true, draft: { text: '', attachments: [] } }]);
+    let entered!: () => void, resume!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; }), gate = new Promise<void>(resolve => { resume = resolve; });
+    const original = app.controller!.navigate.bind(app.controller!);
+    vi.spyOn(app.controller!, 'navigate').mockImplementationOnce(async (...args) => { await original(...args); entered(); await gate; });
+    const older = navigate(first, 2);
+    try { await started; expect((await navigate(next, 3)).status).toBe(200); }
+    finally { resume(); }
+    expect((await (await older).json()).messages[0].activeId).toBe(next);
+    expect((await (await post({ type: 'ready', clientId })).json()).messages[0].activeId).toBe(next);
+  });
+
+  it('does not transfer the writer twice for clicks on the same ownership notice', async () => {
+    const { app, post } = await fixture(), sessionId = app.controller!.activeId;
+    const ready = async (clientId: string) => (await (await post({ type: 'ready', clientId })).json()).messages[0];
+    const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+    await ready(a);
+    const access = (await ready(b)).conversationAccess; await ready(c);
+    const take = (clientId: string) => post({ type: 'conversation-takeover', clientId, sessionId, writerVersion: access.writerVersion, requestId: randomUUID() });
+    expect((await take(b)).status).toBe(200);
+    expect((await take(c)).ok).toBe(false);
+    expect((await ready(b)).conversationAccess.readOnly).toBe(false);
+    expect((await ready(c)).conversationAccess.readOnly).toBe(true);
+  });
+
   it('moves a running conversation to the new window without restarting it or admitting writes from the old window', async () => {
     const { app, cookie, post, runtime } = await fixture();
     const original = crypto.randomUUID(), replacement = crypto.randomUUID(), sessionId = app.controller!.activeId;
@@ -393,10 +437,11 @@ describe('steamharness web', () => {
         expect(stream.status).toBe(200);
       }
       expect((await post({ type: 'send', clientId: original, sessionId, text: 'Keep this turn running', params: {}, attachments: [] })).status).toBe(200);
-      expect((await ready(replacement)).conversationAccess).toMatchObject({ readOnly: true, canTakeOver: true });
+      const access = (await ready(replacement)).conversationAccess;
+      expect(access).toMatchObject({ readOnly: true, canTakeOver: true, writerVersion: expect.any(String) });
       expect((await post({ type: 'conversation-takeover', clientId: replacement, sessionId: randomUUID() })).status).toBe(400);
       const requestId = randomUUID();
-      const takeover = await post({ type: 'conversation-takeover', clientId: replacement, sessionId, requestId });
+      const takeover = await post({ type: 'conversation-takeover', clientId: replacement, sessionId, requestId, writerVersion: access.writerVersion });
       expect(takeover.status).toBe(200);
       expect((await takeover.json()).messages).toMatchObject([
         { activeId: sessionId, running: true, conversationAccess: { readOnly: false } },
@@ -1307,7 +1352,7 @@ describe('steamharness web', () => {
     await originalStream.body!.cancel();
     const duplicateId = randomUUID();
     expect((await post({ type: 'select', id: originalId, clientId: duplicateId })).status).toBe(200);
-    expect((await initialState(await events(duplicateId, returnTicket))).conversationAccess).toEqual({ readOnly: true, reason: 'opened', canTakeOver: true });
+    expect((await initialState(await events(duplicateId, returnTicket))).conversationAccess).toEqual({ readOnly: true, reason: 'opened', canTakeOver: true, writerVersion: expect.any(String) });
     const draft = { text: 'After return', attachments: [] };
     expect((await post({ type: 'navigate', id: originalId, clientId: resumeClientId, requestId: 1, updates: [{ id: originalId, draft }] })).status).toBe(200);
     expect(app.controller!.sessions.find(session => session.id === originalId)?.draft).toMatchObject(draft);

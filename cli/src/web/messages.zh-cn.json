@@ -746,6 +746,8 @@
   "Continue in this window": "在此窗口继续",
   "Makes the other view read-only without stopping the Bot.": "其他窗口中的此对话将变为只读，Bot 不会停止。",
   "Another window is updating this conversation. Try again shortly.": "其他窗口正在更新此对话，请稍后重试。",
+  "The editing window changed. Check the conversation before taking over again.": "编辑此对话的窗口已更换，请确认后再接管。",
+  "Refresh this page before taking over the conversation.": "请先刷新此页面，再接管对话。",
   "This conversation belongs to a different Bot engine.": "此会话使用的是另一个 Bot 引擎。",
   "Bot invocation": "Bot 调用",
   "Bot invocation · Read-only": "Bot 调用 · 只读",

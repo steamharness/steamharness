@@ -303,13 +303,14 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     selections.set(clientId, id);
     if (selections.size > 256) selections.delete(selections.keys().next().value!);
   };
-  const conversationPages = ownership && new ConversationPages(id => {
-    ownership.detach(id);
+  const conversationPages = (ownership || isKanban) ? new ConversationPages(id => {
+    ownership?.detach(id);
+    kanbanController?.disconnectClient(id);
     for (const client of clients) {
       if (clientIds.get(client) === id) { clients.delete(client); client.end(); }
     }
     broadcast();
-  });
+  }) : undefined;
   const publicFile = (file: Attachment) => ({ ...file, previewUrl: `${options.mount?.basePath ?? ""}/api/file/${encodeURIComponent(file.id)}` });
   const publicValue = (value: unknown): any => {
     if (Array.isArray(value)) { return value.map(publicValue); }
@@ -340,15 +341,17 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     // Configuration values are user-owned JSON, including explicitly entered credentials.
     return { ...result, configurations: configurations.state };
   };
-  const clientState = (clientId?: string) => {
-    const selected = controller?.sessions.find(entry => entry.id === selections.get(clientId ?? '')) ?? controller?.current;
+  const clientState = (clientId?: string, pinnedId?: string) => {
+    const selectedId = pinnedId ?? selections.get(clientId ?? '');
+    const selected = controller?.sessions.find(entry => entry.id === selectedId) ?? (pinnedId ? undefined : controller?.current);
+    if (pinnedId && !selected) throw Object.assign(new Error('The conversation view expired. Reopen it.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
     // Pin open pages before navigation changes the persisted default for new pages.
     if (clientId && selected) rememberSelection(clientId, selected.id);
     return publicState({ stateRevision: ++stateRevision,
       ...(selected ? { activeId: selected.id, running: sessionRunning(selected), parameterValues: selected.parameterValues ?? {} } : {}),
       ...(ownership && selected && clientId ? { conversationAccess: selectAccess(clientId, selected.id) } : {}) });
   };
-  const state = (clientId?: string) => ({ ...sharedState(), ...clientState(clientId) });
+  const state = (clientId?: string, pinnedId?: string) => ({ ...sharedState(), ...clientState(clientId, pinnedId) });
   const writeFrame = (client: ServerResponse, data: string) => {
     if (!client.write(data)) {
       blockedClients.add(client);
@@ -694,9 +697,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (!card) { throw new Error(t('This resource no longer exists.')); }
     return { card, reference: source };
   };
-  const handleMessage = async (message: Message, allowDelivery = false, allowCredentials = false, page?: AbortSignal): Promise<Message[]> => {
+  const handleMessage = async (message: Message, allowDelivery = false, allowCredentials = false, page?: AbortSignal, pinnedId?: string): Promise<Message[]> => {
     const checkPage = () => { if (page?.aborted) throw new Error(t('Connection changed.')); };
-    const replyState = () => { checkPage(); return state(message.clientId); };
+    const replyState = () => { checkPage(); return state(message.clientId, pinnedId); };
     const held: Array<() => void> = [];
     try {
     checkPage();
@@ -815,7 +818,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       await ownership.acquire(id);
       checkPage();
       if (selections.get(message.clientId) !== id) throw new Error(t('Conversation no longer exists.'));
-      ownership.takeOver(id, message.clientId);
+      ownership.takeOver(id, message.clientId, message.writerVersion);
       return [replyState(), { type: 'conversation-taken-over', projectUri: project.uri, sessionId: id, requestId: message.requestId }];
     }
     if (message.type === 'navigate') {
@@ -823,35 +826,48 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       checkPage();
       if (!conversationController || typeof message.id !== 'string' || !Array.isArray(message.updates) || message.updates.length > 1000
         || typeof message.clientId !== 'string' || !sessionIdPattern.test(message.clientId) || !Number.isSafeInteger(message.requestId) || message.requestId < 1) { throw new Error('Invalid conversation navigation.'); }
-      const reply = () => [replyState(), { type: 'navigated', requestId: message.requestId, activeId: selections.get(message.clientId) ?? conversationController.activeId }];
+      const deferredDraftIds: string[] = [];
+      const reply = () => [replyState(), { type: 'navigated', requestId: message.requestId, activeId: selections.get(message.clientId) ?? conversationController.activeId,
+        ...(deferredDraftIds.length && { deferredDraftIds }) }];
       if (message.requestId < (navigationSequences.get(message.clientId) ?? 0)) { return reply(); }
       navigationSequences.delete(message.clientId); navigationSequences.set(message.clientId, message.requestId);
       if (navigationSequences.size > 256) { navigationSequences.delete(navigationSequences.keys().next().value!); }
-      const updates: ConversationDraftUpdate[] = [];
       const ids = new Set<string>();
-      for (const update of message.updates) {
+      const updates = message.updates.map((update: Message) => {
         if (typeof update?.id !== 'string' || ids.has(update.id) || update.create && !sessionIdPattern.test(update.id)
           || typeof update.draft?.text !== 'string' || update.draft.text.length > 100_000 || update.draft.editingQueueId !== undefined && typeof update.draft.editingQueueId !== 'string') { throw new Error('Invalid conversation draft.'); }
+        const files: unknown = update.draft.attachments;
+        if (!Array.isArray(files) || files.length > 32 || files.some(file => typeof file?.id !== 'string')) throw new Error('Invalid attachments.');
         ids.add(update.id);
         const references = pathReferences(update.draft.references);
-        updates.push({ id: update.id, create: update.create === true, draft: { text: update.draft.text, editingQueueId: update.draft.editingQueueId, attachments: await readAttachments(update.draft.attachments, update.id), ...(references.length ? { references } : {}) } });
-      }
+        return { id: update.id, create: update.create === true, draft: { text: update.draft.text, editingQueueId: update.draft.editingQueueId, attachments: files, ...(references.length ? { references } : {}) } };
+      });
       if (navigationSequences.get(message.clientId) === message.requestId) {
         const writable: ConversationDraftUpdate[] = [];
         for (const update of updates) {
           const session = controller.sessions.find(session => session.id === update.id);
           if (isHostConversation(update.id)) continue;
+          const resolveDraft = async () => ({ ...update.draft, attachments: await readAttachments(update.draft.attachments, update.id) });
           try {
             if (ownership) held.push(await ownership.edit(update.id, message.clientId, checkPage));
-            writable.push(update);
           }
-          catch (error) { if (!session || JSON.stringify(update.draft) !== JSON.stringify(session.draft)) throw error; }
+          catch (error) {
+            if (!session || (error as { code?: string }).code !== 'CONVERSATION_OWNED_ELSEWHERE') throw error;
+            // Only clients that keep unacknowledged drafts may proceed without saving one.
+            const defer = message.deferConflictingDrafts === true;
+            if (JSON.stringify(defer ? update.draft : await resolveDraft()) !== JSON.stringify(session.draft)) {
+              if (!defer) throw error;
+              deferredDraftIds.push(update.id);
+            }
+            continue;
+          }
+          writable.push({ ...update, draft: await resolveDraft() });
         }
         await refreshHistory();
         checkPage();
         if (navigationSequences.get(message.clientId) !== message.requestId) return reply();
-        await conversationController.navigate(message.id, writable.filter(update => !isHostConversation(update.id)));
-        if (!page?.aborted) rememberSelection(message.clientId, message.id);
+        await conversationController.navigate(message.id, writable.filter(update => !isHostConversation(update.id)), !pinnedId);
+        if (!page?.aborted && navigationSequences.get(message.clientId) === message.requestId) rememberSelection(message.clientId, message.id);
       }
       return reply();
     }
@@ -1255,8 +1271,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
             clearInterval(heartbeat); clients.delete(response); blockedClients.delete(response); pendingStates.delete(response); disconnectKanban?.();
             if (clientId && ![...clients].some(client => clientIds.get(client) === clientId)) {
               if (page) conversationPages?.disconnect(clientId, page);
-              else ownership?.disconnect(clientId, broadcast);
-              kanbanController?.disconnectClient(clientId);
+              else { ownership?.disconnect(clientId, broadcast); kanbanController?.disconnectClient(clientId); }
             }
           });
           clients.add(response); response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); writeState(response); return;
@@ -1459,12 +1474,16 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const epoch = authRevision, configuration = parameterRevision, id = target.conversationId;
       // A group's composer and its focused Bot view belong to one page. They
       // may share a session writer; another page still gets a different identity.
-      const clientId = conversationViewClientId(source.entryId, source.clientId, target.viewId);
+      // A remounted iframe may reuse viewId while its predecessor is still closing.
+      const clientId = crypto.randomUUID();
       const writerId = conversationViewClientId(source.entryId, source.clientId, `conversation:${id}`);
       const lifetime = new AbortController();
-      let closed = false;
+      const signal = source.signal ? AbortSignal.any([source.signal, lifetime.signal]) : lifetime.signal;
+      let closed = false, bound = false;
       // Background profile checks advance authEpoch even when identity is unchanged.
-      const check = () => { if (closed || epoch !== authRevision || configuration !== parameterRevision) throw Object.assign(new Error('The conversation view expired. Reopen it.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' }); };
+      const currentView = () => !closing && !signal.aborted && epoch === authRevision && configuration === parameterRevision
+        && (!bound || controller.sessions.some(session => session.id === id && session.origin !== 'host'));
+      const check = () => { if (!currentView()) throw Object.assign(new Error('The conversation view expired. Reopen it.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' }); };
       await refreshHistory();
       check();
       assertLocalConversation(id);
@@ -1477,27 +1496,35 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       check();
       const session = controller.sessions.find(session => session.id === id);
       await ownership?.acquire(id);
+      bound = true;
       check(); rememberSelection(clientId, id);
       ownership?.shareWriter(clientId, writerId);
       ownership?.select(clientId, id);
-      const releaseWriter = () => {
-        selections.delete(clientId); ownership?.detach(clientId);
+      const close = () => {
+        if (closed) return;
+        closed = true; lifetime.abort(); source.signal?.removeEventListener('abort', close); entryObservers.delete(notify);
+        selections.delete(clientId); navigationSequences.delete(clientId); ownership?.detach(clientId);
         broadcast();
       };
       const snapshot = () => {
-        const current = state(clientId);
+        check();
+        const current = state(clientId, id);
         // Project/account configuration is managed by the enclosing host.
         return { ...current, aggregate: undefined, configurations: undefined,
           sessions: current.sessions.filter((session: ConversationSession) => session.id === id), activeId: id };
       };
-      const notify = () => { if (!closed && epoch === authRevision && configuration === parameterRevision) emit([snapshot()]); };
+      const notify = () => { if (currentView()) emit([snapshot()]); else close(); };
       entryObservers.add(notify);
+      source.signal?.addEventListener('abort', close, { once: true });
       try {
-        if (target.draft && session && !session.draft?.text && !ownership?.select(clientId, id).readOnly)
-          await controller.updateDraft(id, target.draft, session.draft?.attachments ?? []);
+        if (target.draft && session && !session.draft?.text && !ownership?.select(clientId, id).readOnly) {
+          const release = await ownership!.edit(id, clientId, check);
+          try { check(); if (!session.draft?.text) await controller.updateDraft(id, target.draft, session.draft?.attachments ?? []); }
+          finally { release(); }
+        }
         const html = await conversationViewHtml(path.join(cliRoot(), 'dist/web'), target.viewId, id, target.locale ?? locale(), !!target.submit);
         check();
-        return { html, close: () => { if (closed) return; closed = true; lifetime.abort(); entryObservers.delete(notify); releaseWriter(); },
+        return { html, close,
           request: async (input: Message): Promise<Message[]> => {
             check();
             const message = scopeConversationViewMessage(input, id, project.uri, clientId);
@@ -1507,31 +1534,35 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
             if (message.type === 'send' && target.submit && !message.editingQueueId) {
               const adapter = target.submit;
               if (message.attachments?.length || message.references?.length) throw new Error('This Workflow submission adapter accepts text and parameters.');
-              const result = await options.mount!.invokeEntry!({ projectId: project.id, actor: { userId: source.userId, isSystemAdmin: false }, abortSignal: lifetime.signal,
-                entryId: adapter.entryId, sourceEntryId: source.entryId, action: 'workflow',
-                input: { entrypointId: adapter.entrypointId, args: ['--payload', JSON.stringify({ ...adapter.payload,
-                  conversationId: id, text: message.text, params: message.params, requestId: message.requestId })] } }) as { data?: { errCode?: number; errMessage?: string; data?: { id: string; conversationId: string }[] } };
-              check();
-              if (!result?.data || !Number.isSafeInteger(result.data.errCode)) throw Object.assign(new Error('The Workflow did not acknowledge the submission.'), { code: 'KANBAN_SUBMISSION_INVALID_RECEIPT' });
-              if (result.data.errCode !== 0) throw Object.assign(new Error('The Workflow rejected the message.'), {
-                code: 'KANBAN_SUBMISSION_REJECTED', publicMessage: result.data.errMessage,
-              });
-              const receipts = Array.isArray(result.data.data) ? result.data.data : [];
-              if (receipts.some(receipt => typeof receipt?.id !== 'string' || !receipt.id || typeof receipt.conversationId !== 'string' || !receipt.conversationId)) throw Object.assign(new Error('The Workflow returned an invalid durable receipt.'), { code: 'KANBAN_SUBMISSION_INVALID_RECEIPT' });
-              const own = receipts?.find(receipt => receipt.conversationId === id);
-              const receiptId = own?.id ?? receipts?.[0]?.id;
-              if (typeof receiptId !== 'string' || !receiptId) throw Object.assign(new Error('The Workflow did not return a durable receipt.'), { code: 'KANBAN_SUBMISSION_INVALID_RECEIPT' });
-              return [snapshot(), { type: 'sent', projectUri: project.uri, sessionId: id, requestId: message.requestId, receiptId,
-                external: !own || target.ui?.presentation === 'composer', submissionResult: receipts }];
+              const release = await ownership!.edit(id, clientId, check);
+              try {
+                check();
+                const result = await options.mount!.invokeEntry!({ projectId: project.id, actor: { userId: source.userId, isSystemAdmin: false }, abortSignal: signal,
+                  entryId: adapter.entryId, sourceEntryId: source.entryId, action: 'workflow',
+                  input: { entrypointId: adapter.entrypointId, args: ['--payload', JSON.stringify({ ...adapter.payload,
+                    conversationId: id, text: message.text, params: message.params, requestId: message.requestId })] } }) as { data?: { errCode?: number; errMessage?: string; data?: { id: string; conversationId: string }[] } };
+                check();
+                if (!result?.data || !Number.isSafeInteger(result.data.errCode)) throw Object.assign(new Error('The Workflow did not acknowledge the submission.'), { code: 'KANBAN_SUBMISSION_INVALID_RECEIPT' });
+                if (result.data.errCode !== 0) throw Object.assign(new Error('The Workflow rejected the message.'), {
+                  code: 'KANBAN_SUBMISSION_REJECTED', publicMessage: result.data.errMessage,
+                });
+                const receipts = Array.isArray(result.data.data) ? result.data.data : [];
+                if (receipts.some(receipt => typeof receipt?.id !== 'string' || !receipt.id || typeof receipt.conversationId !== 'string' || !receipt.conversationId)) throw Object.assign(new Error('The Workflow returned an invalid durable receipt.'), { code: 'KANBAN_SUBMISSION_INVALID_RECEIPT' });
+                const own = receipts?.find(receipt => receipt.conversationId === id);
+                const receiptId = own?.id ?? receipts?.[0]?.id;
+                if (typeof receiptId !== 'string' || !receiptId) throw Object.assign(new Error('The Workflow did not return a durable receipt.'), { code: 'KANBAN_SUBMISSION_INVALID_RECEIPT' });
+                return [snapshot(), { type: 'sent', projectUri: project.uri, sessionId: id, requestId: message.requestId, receiptId,
+                  external: !own || target.ui?.presentation === 'composer', submissionResult: receipts }];
+              } finally { release(); }
             }
             // Editing a persisted queued input retains its Core identity; Bot context
             // freezes the edited text when that queued turn actually starts.
-            const replies = await handleMessage(message);
+            const replies = await handleMessage(message, false, false, signal, id);
             check();
             return replies.map(reply => reply.type === 'state' ? snapshot() : reply);
           },
         };
-      } catch (error) { closed = true; lifetime.abort(); entryObservers.delete(notify); releaseWriter(); throw error; }
+      } catch (error) { close(); throw error; }
     }) satisfies OpenConversationView,
     subscribeConversation: (id: string, listener: (snapshot: EntryConversationSnapshot) => void) => {
       if (!controller || !storageReady) throw new Error('Conversation runtime is unavailable.');

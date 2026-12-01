@@ -277,7 +277,7 @@ function initialize(): void {
     if (!state || takeOver.disabled || takeOver.hidden) return;
     takeoverRequest = { requestId: crypto.randomUUID(), sessionId: state.activeId };
     updateControls();
-    post({ type: 'conversation-takeover', ...takeoverRequest });
+    post({ type: 'conversation-takeover', ...takeoverRequest, writerVersion: state.conversationAccess?.writerVersion });
   });
   accessNotice.append(accessLabel, takeOver);
   document.querySelector('main')!.prepend(accessNotice);
@@ -951,7 +951,7 @@ function initialize(): void {
     const updates = [...draftUpdates.values()].filter(update => !readOnlyDrafts.has(update.id));
     if (!navigationNeeded && (!updates.length || draftTimer !== undefined)) { return; }
     navigationRequest = { requestId: ++navigationSequence, activeId: state.activeId, updates, refreshParameters: !navigationReady() };
-    vscode.postMessage({ type: 'navigate', projectUri: state.project.uri, id: navigationRequest.activeId, requestId: navigationRequest.requestId, updates: navigationRequest.updates });
+    vscode.postMessage({ type: 'navigate', projectUri: state.project.uri, id: navigationRequest.activeId, requestId: navigationRequest.requestId, deferConflictingDrafts: true, updates: navigationRequest.updates });
     updateControls(); updateConnectionFeedback();
   }
 
@@ -959,7 +959,7 @@ function initialize(): void {
     if (!state || !connectionAvailable) return;
     let changed = false;
     for (const entry of submissions.list()) {
-      if (entry.projectUri !== state.project.uri || entry.phase !== 'pending' || localSessions.has(entry.sessionId)
+      if (entry.projectUri !== state.project.uri || entry.phase !== 'pending' || localSessions.has(entry.sessionId) || readOnlyDrafts.has(entry.sessionId)
         || !state.sessions.some(session => session.id === entry.sessionId && session.origin !== 'host')) continue;
       entry.phase = 'sending'; changed = true;
       const { input } = entry;
@@ -1494,8 +1494,12 @@ function initialize(): void {
       sizeComposer();
     }
     const editingChanged = editingQueueId !== session.draft?.editingQueueId;
+    const observingDraft = fromServer && !switching && !draftUpdates.has(session.id)
+      && (previous?.conversationAccess?.readOnly || next.conversationAccess?.readOnly)
+      && (conversationMentions.text() !== (session.draft?.text ?? '') || attachmentSignature(draftFiles) !== attachmentSignature(session.draft?.attachments ?? [])
+        || JSON.stringify(draftReferences) !== JSON.stringify(session.draft?.references ?? []));
     if (editingChanged) { fileMenu.close(); dropGeneration++; uploading = Math.max(0, uploading - pendingDrops.size); pendingDrops.clear(); }
-    if (editingChanged) {
+    if (editingChanged || observingDraft) {
       editingQueueId = session.draft?.editingQueueId;
       conversationMentions.setText(session.draft?.text ?? ''); draftFiles = session.draft?.attachments ?? []; draftReferences = session.draft?.references ?? [];
       const queued = session.queuedInputs?.find((input) => input.id === editingQueueId);
@@ -1917,6 +1921,7 @@ function initialize(): void {
       manualReconnect = !!message.manual;
       reconnectFailed = !!message.retryFailed;
       connectionAvailable = message.status === 'connected';
+      if (!connectionAvailable) takeoverRequest = undefined;
       for (const view of messages.values()) view.output?.setConnected(connectionAvailable);
       const session = currentSession();
       const latest = session && [...session.messages].reverse().find(message => message.role === 'assistant');
@@ -1956,8 +1961,10 @@ function initialize(): void {
     if (message.type === 'navigated' && navigationRequest && navigationRequest.requestId === message.requestId) {
       forkDialog.opened(message.activeId);
       const refreshParameters = navigationRequest.refreshParameters;
+      const deferred = new Set<string>(message.deferredDraftIds);
       for (const update of navigationRequest.updates) {
-        if (draftUpdates.get(update.id) === update) { draftUpdates.delete(update.id); }
+        if (deferred.has(update.id)) readOnlyDrafts.add(update.id);
+        else if (draftUpdates.get(update.id) === update) draftUpdates.delete(update.id);
         if (update.create) { localSessions.delete(update.id); }
       }
       navigationRequest = undefined; serverSessionId = message.activeId;

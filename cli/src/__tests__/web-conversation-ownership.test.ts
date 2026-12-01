@@ -30,12 +30,13 @@ it('moves only the selected page writer and leaves its execution lease with the 
   const f = fixture(id => id === 'child' ? 'root' : id), one = f.owner(), other = f.owner();
   await one.assertWritable('child', 'original'); one.select('original', 'child');
   await one.assertWritable('unrelated', 'third'); one.select('third', 'unrelated');
-  expect(one.select('replacement', 'child')).toMatchObject({ readOnly: true, canTakeOver: true });
+  const access = one.select('replacement', 'child');
+  expect(access).toMatchObject({ readOnly: true, canTakeOver: true });
   expect(one.execute('child')).toBe(true);
   const inFlight = await one.edit('child', 'original', () => {});
-  expect(() => one.takeOver('child', 'replacement')).toThrow(/updating/i);
+  expect(() => one.takeOver('child', 'replacement', access.writerVersion)).toThrow(/updating/i);
   inFlight();
-  one.takeOver('child', 'replacement');
+  one.takeOver('child', 'replacement', access.writerVersion);
   one.update(new Set(['child']), new Set(['child']));
   expect(one.select('original', 'child')).toMatchObject({ readOnly: true, reason: 'running' });
   await expect(one.edit('child', 'original', () => {})).rejects.toMatchObject({ code: 'CONVERSATION_OWNED_ELSEWHERE' });
@@ -66,6 +67,36 @@ it('does not pin an edit for a conversation the page did not select', async () =
   await expect(other.assertWritable('previous-draft')).rejects.toMatchObject({ code: 'CONVERSATION_OWNED_ELSEWHERE' });
   release(); one.update(new Set(), new Set());
   await other.assertWritable('previous-draft');
+});
+
+it('keeps an admitted edit fenced when its fork becomes independent', async () => {
+  let separated = false;
+  const f = fixture(id => id === 'fork' && !separated ? 'parent' : id), owner = f.owner(), other = f.owner();
+  owner.scope('fork');
+  await owner.assertWritable('fork', 'writer'); owner.select('writer', 'fork');
+  const edit = await owner.edit('fork', 'writer', () => {});
+  separated = true;
+  const releaseFork = await owner.independent('fork');
+  releaseFork(); owner.detach('writer'); owner.update(new Set(), new Set());
+  await expect(other.assertWritable('fork')).rejects.toMatchObject({ code: 'CONVERSATION_OWNED_ELSEWHERE' });
+  await expect(owner.edit('fork', 'other-window', () => {})).rejects.toMatchObject({ code: 'CONVERSATION_OWNED_ELSEWHERE' });
+  edit(); owner.update(new Set(), new Set()); await other.assertWritable('fork');
+});
+
+it('does not release a replacement lease when an old fork finishes after reset', async () => {
+  const owner = fixture().owner();
+  const finishOld = await owner.independent('fork');
+  await owner.reset(); await owner.assertWritable('fork', 'new-window');
+  finishOld(); expect(owner.owns('fork')).toBe(true);
+});
+
+it('rechecks idle ownership after a save finishes with no page left', async () => {
+  const f = fixture(), changed = vi.fn();
+  const owner = new ConversationOwnership(() => f.persistence, undefined, changed); owners.push(owner);
+  await owner.assertWritable('topic', 'page'); owner.select('page', 'topic');
+  const finish = await owner.hold('topic'); owner.detach('page'); owner.update(new Set(), new Set());
+  changed.mockClear(); finish(); expect(changed).toHaveBeenCalledOnce();
+  owner.update(new Set(), new Set()); expect(owner.owns('topic')).toBe(false);
 });
 it('keeps navigation pending until the new conversation lease is acquired', async () => {
   const persistence = createMemoryRuntimePersistence();

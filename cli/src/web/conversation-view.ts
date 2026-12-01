@@ -8,10 +8,10 @@ export interface ConversationView {
   request(message: Record<string, any>): Promise<Record<string, any>[]>;
   close(): void;
 }
-export type OpenConversationView = (source: { projectId: string; entryId: string; clientId: string; userId?: string },
+export type OpenConversationView = (source: { projectId: string; entryId: string; clientId: string; userId?: string; signal?: AbortSignal },
   target: KanbanConversationViewTarget & { viewId: string }, emit: (messages: Record<string, any>[]) => void) => Promise<ConversationView>;
 
-/** The same authenticated page/view keeps its writer identity through SSE recovery. */
+/** The same authenticated page shares a writer across its views of one conversation. */
 export function conversationViewClientId(entryId: string, parentClientId: string, viewId: string): string {
   const hash = createHash('sha256').update(JSON.stringify([entryId, parentClientId, viewId])).digest('hex');
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
