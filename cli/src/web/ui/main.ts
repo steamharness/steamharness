@@ -66,7 +66,7 @@ interface AttachmentDetails { name: string; details: string; path?: string; down
 function initialize(): void {
   const app = document.querySelector<HTMLDivElement>('#app')!;
   if (app.dataset.initialized === 'true') { return; }
-  const vscode = acquireProjectHost({ connectionBanner: false });
+  const vscode = acquireProjectHost({ connectionBanner: false, conversationPage: true });
   const fileIcons = new FileIcons(message => { void vscode.postMessage(message); });
   const embeddedConversation = document.querySelector<HTMLMetaElement>('meta[name=steamharness-conversation-view]')?.content;
   const viewQuery = new URLSearchParams(embeddedConversation ? `projectView=embedded&conversationId=${encodeURIComponent(embeddedConversation)}` : location.search);
@@ -175,6 +175,7 @@ function initialize(): void {
   let navigationRequest: NavigationRequest | undefined;
   const localSessions = new Map<string, ConversationSession>();
   const draftUpdates = new Map<string, ConversationDraftUpdate>();
+  const readOnlyDrafts = new Set<string>();
   let submitting = false;
   let retryingMessage: string | undefined;
   let requestId = 0;
@@ -268,8 +269,17 @@ function initialize(): void {
   const hostHistory = () => currentSession()?.origin === 'host' || state?.conversationAccess?.reason === 'host';
   const readOnly = () => hostHistory() || oldEngine() || state?.conversationAccess?.readOnly === true;
   const accessNotice = document.createElement('div');
-  accessNotice.className = 'conversation-access'; accessNotice.setAttribute('role', 'status'); accessNotice.hidden = true;
-  accessNotice.textContent = t('This conversation is open or running in another window. You can read it here or start a new conversation.');
+  accessNotice.className = 'conversation-access'; accessNotice.hidden = true;
+  const accessLabel = document.createElement('span'); accessLabel.setAttribute('role', 'status');
+  const takeOver = document.createElement('button'); takeOver.type = 'button'; takeOver.className = 'conversation-takeover'; takeOver.hidden = true;
+  let takeoverRequest: { requestId: string; sessionId: string } | undefined;
+  takeOver.addEventListener('click', () => {
+    if (!state || takeOver.disabled || takeOver.hidden) return;
+    takeoverRequest = { requestId: crypto.randomUUID(), sessionId: state.activeId };
+    updateControls();
+    post({ type: 'conversation-takeover', ...takeoverRequest });
+  });
+  accessNotice.append(accessLabel, takeOver);
   document.querySelector('main')!.prepend(accessNotice);
   const queueView = new ConversationQueue(document.querySelector<HTMLElement>('#input-queue')!, {
     action: action => {
@@ -725,7 +735,14 @@ function initialize(): void {
     invocation.querySelector('span')!.textContent = waitingForLinkedConversation && waitingForLinkedConversation === state.activeId
       ? t('Waiting for Bot conversation') : t('Bot invocation · Read-only');
     accessNotice.hidden = !readOnly() || !oldEngine() && (hostHistory() || state.conversationAccess?.reason === 'pending');
-    accessNotice.textContent = oldEngine() ? t('This conversation belongs to a different Bot engine.')
+    takeOver.hidden = accessNotice.hidden || !!embeddedConversation || oldEngine() || !state.conversationAccess?.canTakeOver;
+    const transferring = takeoverRequest?.sessionId === state.activeId;
+    takeOver.disabled = !connectionAvailable || !navigationReady() || transferring;
+    takeOver.setAttribute('aria-busy', String(transferring));
+    takeOver.textContent = t('Continue in this window');
+    takeOver.title = t('Makes the other view read-only without stopping the Bot.');
+    accessLabel.textContent = oldEngine() ? t('This conversation belongs to a different Bot engine.')
+      : !takeOver.hidden ? t('This conversation is open in another window.')
       : t('This conversation is open or running in another window. You can read it here or start a new conversation.');
     textarea.disabled = readOnly() || busy() && !pendingSend();
     entrypoint.disabled = busy() || parametersLoading();
@@ -895,7 +912,7 @@ function initialize(): void {
   function saveDraft(sync = true): void {
     clearTimeout(draftTimer);
     draftTimer = undefined;
-    if (!state || submitting || hostHistory()) { return; }
+    if (!state || submitting || readOnly()) { return; }
     drafts[`${state.project.uri}:${state.activeId}`] = conversationMentions.text();
     const draft = { text: conversationMentions.text(), attachments: [...draftFiles], ...(draftReferences.length ? { references: [...draftReferences] } : {}), editingQueueId };
     currentSession()!.draft = draft;
@@ -931,8 +948,9 @@ function initialize(): void {
 
   function syncNavigation(): void {
     if (!state || waitingForLinkedConversation && waitingForLinkedConversation === state.activeId || navigationRequest || !navigator.onLine) { return; }
-    if (!navigationNeeded && (!draftUpdates.size || draftTimer !== undefined)) { return; }
-    navigationRequest = { requestId: ++navigationSequence, activeId: state.activeId, updates: [...draftUpdates.values()], refreshParameters: !navigationReady() };
+    const updates = [...draftUpdates.values()].filter(update => !readOnlyDrafts.has(update.id));
+    if (!navigationNeeded && (!updates.length || draftTimer !== undefined)) { return; }
+    navigationRequest = { requestId: ++navigationSequence, activeId: state.activeId, updates, refreshParameters: !navigationReady() };
     vscode.postMessage({ type: 'navigate', projectUri: state.project.uri, id: navigationRequest.activeId, requestId: navigationRequest.requestId, updates: navigationRequest.updates });
     updateControls(); updateConnectionFeedback();
   }
@@ -955,7 +973,7 @@ function initialize(): void {
   function mergeNavigation(next: State): State {
     if (state?.project.uri !== next.project.uri) {
       preferredSessionId = undefined; navigationRequest = undefined; navigationNeeded = false;
-      localSessions.clear(); draftUpdates.clear();
+      localSessions.clear(); draftUpdates.clear(); readOnlyDrafts.clear();
       if (saved.navigation?.projectUri === next.project.uri) {
         preferredSessionId = saved.navigation.activeId;
         for (const update of saved.navigation.updates ?? []) {
@@ -975,11 +993,14 @@ function initialize(): void {
       initialConversation = undefined;
     }
     serverSessionId = next.activeId;
+    if (next.conversationAccess?.readOnly === false) readOnlyDrafts.delete(next.activeId);
+    else if (next.conversationAccess?.reason && next.conversationAccess.reason !== 'pending') readOnlyDrafts.add(next.activeId);
     const sessions = next.sessions.map(entry => draftUpdates.has(entry.id) ? { ...entry, draft: draftUpdates.get(entry.id)!.draft } : entry);
     for (const entry of localSessions.values()) {
       if (!sessions.some(session => session.id === entry.id)) { sessions.push({ ...entry, draft: draftUpdates.get(entry.id)?.draft ?? entry.draft }); }
     }
     for (const id of draftUpdates.keys()) { if (!sessions.some(entry => entry.id === id)) { draftUpdates.delete(id); } }
+    for (const id of readOnlyDrafts) { if (!sessions.some(entry => entry.id === id)) readOnlyDrafts.delete(id); }
     if (waitingForLinkedConversation && next.project.projectType === 'bot') {
       preferredSessionId = waitingForLinkedConversation;
       const existing = sessions.find(entry => entry.id === preferredSessionId);
@@ -1776,6 +1797,8 @@ function initialize(): void {
   window.addEventListener('resize', () => { fileMenu.close(); closeSessionMenu(); sizeComposer(); syncTranscriptLayout(); positionHistory(); });
   window.addEventListener('pagehide', event => {
     if (!event.persisted) fileIcons.dispose();
+    else if (state) preferredSessionId = state.activeId;
+    takeoverRequest = undefined;
     fileMenu.close();
     vscode.postMessage({ type: 'drop-target' }); advertisedDropTarget = undefined;
     dropGeneration++; uploading = Math.max(0, uploading - pendingDrops.size); pendingDrops.clear();
@@ -1864,6 +1887,16 @@ function initialize(): void {
       return;
     }
     if (message?.type === 'error' && state && message.projectUri && message.projectUri !== state.project.uri) return;
+    if (message.type === 'conversation-taken-over' || message.type === 'error' && message.requestType === 'conversation-takeover') {
+      if (!takeoverRequest || takeoverRequest.requestId !== message.requestId) return;
+      const current = takeoverRequest.sessionId === state?.activeId;
+      takeoverRequest = undefined;
+      if (current) {
+        if (message.type === 'conversation-taken-over') operationError.show();
+        else if (!message.silent) showError(message.message);
+      }
+      updateControls(); return;
+    }
     if (fileIcons.receive(message)) return;
     if (message.type === 'error' && message.requestType === 'resolve') {
       if (state && message.requestId === parameterRequest?.id && (!message.sessionId || message.sessionId === state.activeId)) {

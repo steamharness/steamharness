@@ -13,6 +13,7 @@ it('recovers automatic and manual connections over real HTTP/SSE without replayi
     const streams = new Set();
     const listeners = new Map();
     const messages = [];
+    const presence = [], pageIds = [];
     let available = false, heartbeat = true, sessions = 0, connections = 0, commands = 0, version = 1;
     let eventsAvailable = true, stalled = false, obsoleteClosed = false;
     let expectedToken = 'test-capability', recoveries = 0;
@@ -38,10 +39,18 @@ it('recovers automatic and manual connections over real HTTP/SSE without replayi
         });
         return;
       }
+      if (url.pathname === '/api/conversation-page') {
+        let body = '';
+        request.on('data', chunk => { body += chunk; });
+        request.on('end', () => { presence.push(JSON.parse(body)); response.writeHead(204).end(); });
+        return;
+      }
       if (url.pathname === '/api/session') sessions++;
       if (!available) { response.writeHead(503).end(); return; }
       if (url.pathname === '/api/events') {
         if (!eventsAvailable) { response.writeHead(503).end(); return; }
+        assert.equal(url.searchParams.get('conversationPage'), '1');
+        pageIds.push(url.searchParams.get('clientId'));
         connections++; streams.add(response);
         response.writeHead(200, { 'Content-Type': 'text/event-stream' });
         response.write('data: ' + JSON.stringify({ type: 'state', version, running: false, queuedInputs: [{ id: 'existing' }] }) + '\\n\\n');
@@ -61,7 +70,10 @@ it('recovers automatic and manual connections over real HTTP/SSE without replayi
       try {
         await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
         const origin = 'http://127.0.0.1:' + server.address().port;
-        globalThis.fetch = (input, init) => nativeFetch(new URL(input, origin), init);
+        globalThis.fetch = (input, init) => {
+          if (String(input).endsWith('/api/conversation-page') && JSON.parse(init.body).action === 'leave') assert.equal(init.keepalive, true);
+          return nativeFetch(new URL(input, origin), init);
+        };
         globalThis.document = {querySelector(){return null;}};
         globalThis.location = new URL(origin + '/#session=test-capability');
         globalThis.sessionStorage = { getItem() { return null; }, setItem() {} };
@@ -76,7 +88,7 @@ it('recovers automatic and manual connections over real HTTP/SSE without replayi
           const timer = setTimeout(() => { timers.delete(timer); callback(); }, delay === 10000 ? 1000 : delay === 45000 ? 1000 : 20);
           timers.add(timer); return timer;
         }, timer => { clearTimeout(timer); timers.delete(timer); });
-        connection = new BrowserConnection(message => messages.push(message), true, false, () => recoverHost());
+        connection = new BrowserConnection(message => messages.push(message), true, false, () => recoverHost(), undefined, true);
         await waitFor(() => sessions >= 3);
         available = true;
         await waitFor(() => messages.at(-1)?.status === 'connected');
@@ -138,6 +150,12 @@ it('recovers automatic and manual connections over real HTTP/SSE without replayi
         await exitService();
         await waitFor(() => recoveries === 3 && messages.at(-1)?.status === 'connected');
         assert.equal(commands, 3, 'Automatic process recovery must not replay a command');
+        assert.equal(new Set(pageIds).size, 1, 'Network reconnects must retain the active page ID');
+        assert(presence.some(entry => entry.action === 'heartbeat' && entry.clientId === pageIds[0]));
+        listeners.get('pagehide')({ persisted: true });
+        await waitFor(() => presence.some(entry => entry.action === 'leave' && entry.clientId === pageIds[0]));
+        listeners.get('pageshow')({ persisted: true });
+        await waitFor(() => pageIds.at(-1) !== pageIds[0] && messages.at(-1)?.status === 'connected');
         console.log('HTTP/SSE automatic recovery, manual Retry, heartbeat recovery, and command isolation passed');
       } finally {
         listeners.get('pagehide')?.();

@@ -20,7 +20,7 @@ type Message = Record<string, any>;
 export interface Host { postMessage(message: Message): void | Promise<void | boolean>; getState(): unknown; setState(state: unknown): void; fileUrl?(id: string): string; keyboard?: ReturnType<typeof acquireHostKeyboard>; editing?: { readonly enabled: boolean }; readonly canOpenAttachments?: boolean; readonly canRevealAttachments?: boolean; readonly resolveLocalFiles?: (files: File[]) => Promise<string[] | undefined>; copyText?(text: string): Promise<boolean>; reloadProject?(draft?: Message): Promise<void> }
 interface EditTarget { element: HTMLElement; selection?: { start: number; end: number; direction: 'forward' | 'backward' | 'none'; value: string } }
 
-export function acquireProjectHost(options: { live?: boolean; connectionBanner?: boolean } = {}): Host {
+export function acquireProjectHost(options: { live?: boolean; connectionBanner?: boolean; conversationPage?: boolean } = {}): Host {
   let contextInput: EditTarget | undefined, lastInput: EditTarget | undefined;
   let contextText: string | undefined;
   addEventListener('keydown', event => {
@@ -199,7 +199,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     projectCreation.update(message);
     if (message.type === 'state' && message.account) { accountPanel?.update(message.account); }
     emit(message);
-  }, options.live, options.connectionBanner, () => recovery.recover(), returnTicket);
+  }, options.live, options.connectionBanner, () => recovery.recover(), returnTicket, options.conversationPage);
   const request = async (message: Message) => {
     for (const entry of await connection.request(message)) { handleReply(entry); }
   };

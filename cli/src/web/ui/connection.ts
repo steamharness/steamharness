@@ -48,7 +48,7 @@ export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'off
 export class ConnectionError extends Error {}
 
 export class BrowserConnection {
-  private readonly clientId = crypto.randomUUID();
+  private clientId = crypto.randomUUID();
   private source?: EventSource;
   private banner?: HTMLElement;
   private connecting?: Promise<void>;
@@ -70,7 +70,7 @@ export class BrowserConnection {
   private token?: string | null;
 
   constructor(private readonly emit: (message: Message) => void, private readonly live = true, showBanner = true,
-    private readonly recoverHost?: () => Promise<string | undefined>, private returnTicket?: string) {
+    private readonly recoverHost?: () => Promise<string | undefined>, private returnTicket?: string, private readonly conversationPage = false) {
     const hash = new URLSearchParams(location.hash.slice(1));
     const query = new URLSearchParams(location.search);
     this.token = hash.get('session') ?? query.get('session') ?? sessionStorage.getItem(sessionKey());
@@ -96,8 +96,25 @@ export class BrowserConnection {
     });
     addEventListener('offline', () => { this.abortRequests(true); this.disconnect(); this.update('offline'); });
     addEventListener('online', () => { void this.connect(); });
-    addEventListener('pagehide', () => { this.closed = true; this.abortRequests(true); this.disconnect(); clearTimeout(this.bannerShowTimer); clearTimeout(this.bannerHideTimer); this.bannerShowTimer = this.bannerHideTimer = undefined; if (this.banner) this.banner.hidden = true; });
-    addEventListener('pageshow', event => { if (event.persisted) { this.closed = false; void this.connect(); } });
+    addEventListener('pagehide', () => {
+      if (this.conversationPage) this.presence('leave');
+      this.closed = true; this.abortRequests(true); this.disconnect();
+      clearTimeout(this.bannerShowTimer); clearTimeout(this.bannerHideTimer); this.bannerShowTimer = this.bannerHideTimer = undefined; if (this.banner) this.banner.hidden = true;
+    });
+    addEventListener('pageshow', event => {
+      if (!event.persisted) return;
+      // A cached document resumes as a new view; an in-flight leave still refers to its old ID.
+      if (this.conversationPage) this.clientId = crypto.randomUUID();
+      this.closed = false; void this.connect();
+    });
+  }
+
+  private presence(action: 'heartbeat' | 'leave'): void {
+    void fetch(entryBase() + '/api/conversation-page', {
+      method: 'POST', headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, clientId: this.clientId }), redirect: 'error',
+      ...(action === 'leave' ? { keepalive: true } : { signal: AbortSignal.timeout(10_000) }),
+    }).catch(() => undefined);
   }
 
   private update(status: ConnectionState): void {
@@ -212,6 +229,7 @@ export class BrowserConnection {
         if (!this.live) { await this.snapshot(epoch, signal); return; }
         const eventsUrl = new URL(this.fileUrl(entryBase() + '/api/events'), location.href);
         eventsUrl.searchParams.set('clientId', this.clientId);
+        if (this.conversationPage) eventsUrl.searchParams.set('conversationPage', '1');
         if (this.returnTicket) eventsUrl.searchParams.set('returnTicket', this.returnTicket);
         await new Promise<void>(resolve => {
           const source = this.source = new EventSource(eventsUrl.href);
@@ -224,7 +242,10 @@ export class BrowserConnection {
           };
           signal.addEventListener('abort', aborted, { once: true });
           source.onopen = alive;
-          source.addEventListener('heartbeat', alive);
+          source.addEventListener('heartbeat', () => {
+            alive();
+            if (this.conversationPage && active()) this.presence('heartbeat');
+          });
           source.onmessage = event => {
             if (!active()) { return; }
             let message: Message;

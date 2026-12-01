@@ -1,8 +1,9 @@
 import type { RuntimeHistoryLease, RuntimePersistence } from 'steamharness/runtime-storage';
 import { t } from './localization';
 
-export interface ConversationAccess { readOnly: boolean; reason?: 'pending' | 'opened' | 'running' | 'host' }
-interface Owner { lease: RuntimeHistoryLease; clients: Map<string, string>; executing: boolean; running: boolean; retained: number }
+export interface ConversationAccess { readOnly: boolean; reason?: 'pending' | 'opened' | 'running' | 'host'; canTakeOver?: true }
+interface Edit { writer: string; count: number }
+interface Owner { lease: RuntimeHistoryLease; clients: Map<string, string>; edits: Map<string, Edit>; executing: boolean; running: boolean; retained: number }
 const ownershipConflict = () => Object.assign(new Error(t('This conversation is open or running in another window. You can read it here or start a new conversation.')), { code: 'CONVERSATION_OWNED_ELSEWHERE' });
 
 /** Persistence owners protect execution across windows, processes and restarts. */
@@ -59,7 +60,7 @@ export class ConversationOwnership {
     })().then(async lease => {
       if (!lease) return;
       if (this.closed || epoch !== this.epoch) { await lease.close(); return; }
-      const owner = { lease, clients: new Map<string, string>(), executing: false, running: false, retained: 0 };
+      const owner: Owner = { lease, clients: new Map(), edits: new Map(), executing: false, running: false, retained: 0 };
       this.conflicts.delete(scope);
       this.owners.set(scope, owner); this.acquired.add(scope); this.changed(); return owner;
     }).catch(error => {
@@ -79,15 +80,13 @@ export class ConversationOwnership {
     if (previous !== id) { if (previous) this.releaseClient(previous, clientId); this.selections.set(clientId, id); }
     if (!this.owns(id)) {
       void this.acquire(id).then(owner => {
-        if (!owner) return;
-        if (this.selections.get(clientId) === id && !owner.clients.has(id)) owner.clients.set(id, this.writer(clientId));
-        else if (!owner.clients.size && !owner.executing && !owner.retained) this.release(this.scope(id));
+        if (owner && this.selections.get(clientId) === id && !owner.clients.has(id) && !owner.edits.has(id)) owner.clients.set(id, this.writer(clientId));
       });
       return { readOnly: true, reason: this.conflicts.has(this.scope(id)) ? 'opened' : 'pending' };
     }
     const owner = this.owners.get(this.scope(id))!;
-    const writer = owner.clients.get(id);
-    if (writer && writer !== this.writer(clientId)) return { readOnly: true, reason: owner.running ? 'running' : 'opened' };
+    const writer = owner.edits.get(id)?.writer ?? owner.clients.get(id);
+    if (writer && writer !== this.writer(clientId)) return { readOnly: true, reason: owner.running ? 'running' : 'opened', ...(owner.clients.has(id) && { canTakeOver: true }) };
     owner.clients.set(id, this.writer(clientId)); return { readOnly: false };
   }
   selectHostHistory(clientId: string): ConversationAccess {
@@ -98,9 +97,36 @@ export class ConversationOwnership {
     return { readOnly: true, reason: 'host' };
   }
   async assertWritable(id: string, clientId?: string): Promise<void> {
-    const owner = await this.acquire(id), writer = owner?.clients.get(id);
+    const owner = await this.acquire(id);
+    this.assertWriter(owner, id, clientId);
+    if (clientId) owner.clients.set(id, this.writer(clientId));
+  }
+  private assertWriter(owner: Owner | undefined, id: string, clientId?: string): asserts owner is Owner {
+    const writer = owner?.edits.get(id)?.writer ?? owner?.clients.get(id);
     if (!owner || clientId && writer && writer !== this.writer(clientId)) throw ownershipConflict();
-    owner.lease.assertOwned(); if (clientId) owner.clients.set(id, this.writer(clientId));
+    owner.lease.assertOwned();
+  }
+  /** Admit a request without pinning the conversation to a page that hasn't selected it. */
+  async edit(id: string, clientId: string | undefined, check: () => void): Promise<() => void> {
+    check();
+    const owner = await this.acquire(id);
+    check(); this.assertWriter(owner, id, clientId);
+    const edit = clientId ? owner.edits.get(id) ?? { writer: this.writer(clientId), count: 0 } : undefined;
+    if (edit) { edit.count++; owner.edits.set(id, edit); }
+    owner.retained++;
+    return () => {
+      owner.retained--;
+      if (edit && --edit.count === 0) owner.edits.delete(id);
+      if (!owner.clients.has(id)) this.changed();
+    };
+  }
+  takeOver(id: string, clientId: string): void {
+    if (this.selections.get(clientId) !== id || !this.owns(id)) throw ownershipConflict();
+    const owner = this.owners.get(this.scope(id))!;
+    if (owner.clients.get(id) === this.writer(clientId)) return;
+    if (owner.retained) throw new Error(t('Another window is updating this conversation. Try again shortly.'));
+    owner.clients.set(id, this.writer(clientId));
+    this.changed();
   }
   async hold(id: string): Promise<() => void> {
     const owner = await this.acquire(id);
@@ -122,9 +148,11 @@ export class ConversationOwnership {
     return () => { owner.retained--; if (!owner.retained && !owner.executing && !owner.clients.size) this.release(id); };
   }
   update(executing: Set<string>, running: Set<string>): void {
+    const executingScopes = new Set([...executing].map(id => this.scope(id)));
+    const runningScopes = new Set([...running].map(id => this.scope(id)));
     for (const [id, owner] of this.owners) {
       if (!this.owns(id)) continue;
-      owner.executing = executing.has(id); owner.running = running.has(id);
+      owner.executing = executingScopes.has(id); owner.running = runningScopes.has(id);
       if (!owner.retained && !owner.executing && !owner.clients.size) this.release(id);
     }
   }

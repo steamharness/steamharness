@@ -29,7 +29,7 @@ import { KanbanController } from './kanban-controller';
 import { createProjectActions } from './workflow-actions';
 import { migrateProjectHistory, type WorkspaceContract } from './workflow-workspace';
 import { createWebRuntime, cliRoot, WEB_HOST_ENV, type WebConnection } from './runtime';
-import { redactProjectData, projectWithUserSettings, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState } from './workflow-types';
+import { redactProjectData, projectWithUserSettings, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, archivedConversation, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState } from './workflow-types';
 import { conversationResourceCards, type ResourceCardReference } from './resource-cards';
 import type { AccountState } from './workflow-auth-client';
 import { sharedWebLogin, signOutCliAccount } from './account-auth';
@@ -38,6 +38,7 @@ import { inspectWebProject, isLocalBuiltinAssistant } from './assistant-project'
 import { ResourcePreviews } from './resource-preview';
 import { createLocalActivityWriter, summarizeLocalRuns } from './local-analysis';
 import { ConversationOwnership } from './conversation-ownership';
+import { ConversationPages } from './conversation-pages';
 import { ConversationHistory } from './conversation-history';
 import { ConversationState, withoutModelRequest } from './conversation-state';
 import { pathReferences } from './conversation-paths';
@@ -302,6 +303,13 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     selections.set(clientId, id);
     if (selections.size > 256) selections.delete(selections.keys().next().value!);
   };
+  const conversationPages = ownership && new ConversationPages(id => {
+    ownership.detach(id);
+    for (const client of clients) {
+      if (clientIds.get(client) === id) { clients.delete(client); client.end(); }
+    }
+    broadcast();
+  });
   const publicFile = (file: Attachment) => ({ ...file, previewUrl: `${options.mount?.basePath ?? ""}/api/file/${encodeURIComponent(file.id)}` });
   const publicValue = (value: unknown): any => {
     if (Array.isArray(value)) { return value.map(publicValue); }
@@ -686,9 +694,12 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (!card) { throw new Error(t('This resource no longer exists.')); }
     return { card, reference: source };
   };
-  const handleMessage = async (message: Message, allowDelivery = false, allowCredentials = false): Promise<Message[]> => {
+  const handleMessage = async (message: Message, allowDelivery = false, allowCredentials = false, page?: AbortSignal): Promise<Message[]> => {
+    const checkPage = () => { if (page?.aborted) throw new Error(t('Connection changed.')); };
+    const replyState = () => { checkPage(); return state(message.clientId); };
     const held: Array<() => void> = [];
     try {
+    checkPage();
     if (replacementId || message.applicationId && message.applicationId !== `${project.id}:${project.entryId}`) { throw new Error(t('The application ID changed. The new application is opening.')); }
     if (typeof message.type !== 'string') { throw new Error('Invalid message.'); }
     if (message.projectUri && message.projectUri !== project.uri) { throw new Error('Project changed.'); }
@@ -712,7 +723,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       }
       return [{ type: 'login-started', signIn }];
     }
-    if (message.type === 'project-server-check') return [state(message.clientId), { type: 'project-server-checked', requestId: message.requestId }];
+    if (message.type === 'project-server-check') return [replyState(), { type: 'project-server-checked', requestId: message.requestId }];
     if (message.type === 'project-server-open') {
       if (!connection) throw new Error(t('Please sign in to the project Server.'));
       const selected = connection;
@@ -729,7 +740,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (message.type === 'ready') await configurations.refresh().catch(() => undefined);
     if (message.type === 'kanban-refresh') {
       await configurations.refresh();
-      if (kanbanController) { const replies = await kanbanController.handle(message); return [state(message.clientId), ...replies]; }
+      if (kanbanController) { const replies = await kanbanController.handle(message); return [replyState(), ...replies]; }
     }
     if (message.type === 'project-configuration') {
       return [{ type: 'project-configuration-result', requestId: message.requestId, value: await configurations.dispatch(message.call) }];
@@ -795,11 +806,24 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (workflowAccess && message.type === 'workflow-stop' && workflowHistory?.ownsHistory && projectController?.running) return publicValue(await action());
       return publicValue(await (workflowAccess ? workflowAccess.run(read ? 'read' : 'write', action) : action()));
     }
+    if (message.type === 'conversation-takeover') {
+      await refreshHistory();
+      const id = message.sessionId;
+      const session = typeof id === 'string' && controller?.sessions.find(entry => entry.id === id);
+      if (!ownership || !page || !session || folderBot?.background || session.origin || archivedConversation(project, session)
+        || selections.get(message.clientId) !== id) throw new Error(t('Conversation no longer exists.'));
+      await ownership.acquire(id);
+      checkPage();
+      if (selections.get(message.clientId) !== id) throw new Error(t('Conversation no longer exists.'));
+      ownership.takeOver(id, message.clientId);
+      return [replyState(), { type: 'conversation-taken-over', projectUri: project.uri, sessionId: id, requestId: message.requestId }];
+    }
     if (message.type === 'navigate') {
       await refreshHistory();
+      checkPage();
       if (!conversationController || typeof message.id !== 'string' || !Array.isArray(message.updates) || message.updates.length > 1000
         || typeof message.clientId !== 'string' || !sessionIdPattern.test(message.clientId) || !Number.isSafeInteger(message.requestId) || message.requestId < 1) { throw new Error('Invalid conversation navigation.'); }
-      const reply = () => [state(message.clientId), { type: 'navigated', requestId: message.requestId, activeId: selections.get(message.clientId) ?? conversationController.activeId }];
+      const reply = () => [replyState(), { type: 'navigated', requestId: message.requestId, activeId: selections.get(message.clientId) ?? conversationController.activeId }];
       if (message.requestId < (navigationSequences.get(message.clientId) ?? 0)) { return reply(); }
       navigationSequences.delete(message.clientId); navigationSequences.set(message.clientId, message.requestId);
       if (navigationSequences.size > 256) { navigationSequences.delete(navigationSequences.keys().next().value!); }
@@ -818,15 +842,16 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const session = controller.sessions.find(session => session.id === update.id);
           if (isHostConversation(update.id)) continue;
           try {
-            await ownership?.assertWritable(update.id, message.clientId);
-            if (ownership) held.push(await ownership.hold(update.id));
+            if (ownership) held.push(await ownership.edit(update.id, message.clientId, checkPage));
             writable.push(update);
           }
           catch (error) { if (!session || JSON.stringify(update.draft) !== JSON.stringify(session.draft)) throw error; }
         }
         await refreshHistory();
+        checkPage();
+        if (navigationSequences.get(message.clientId) !== message.requestId) return reply();
         await conversationController.navigate(message.id, writable.filter(update => !isHostConversation(update.id)));
-        rememberSelection(message.clientId, message.id);
+        if (!page?.aborted) rememberSelection(message.clientId, message.id);
       }
       return reply();
     }
@@ -837,6 +862,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (!isHostConversation(selectedId) && controller.sessions.some(session => session.id === selectedId)) await ownership.acquire(selectedId);
     }
     await refreshHistory();
+    checkPage();
     const replies: Message[] = [];
     let current = (message.sessionId ? conversationController?.sessions.find(entry => entry.id === message.sessionId) : conversationController?.current) as ConversationSession;
     if (!isKanban && !isProject && !current) { throw new Error(t("Conversation no longer exists.")); }
@@ -845,8 +871,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const target = message.type === 'session-action' ? controller.sessions.find(session => session.id === message.id) : current;
       if (target) {
         assertLocalConversation(target.id);
-        await ownership.assertWritable(target.id, message.clientId);
-        held.push(await ownership.hold(target.id));
+        held.push(await ownership.edit(target.id, message.clientId, checkPage));
         await refreshHistory();
         assertLocalConversation(target.id);
         current = controller.sessions.find(session => session.id === current.id)!;
@@ -855,7 +880,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const entrypointId = typeof message.entrypointId === 'string' && message.entrypointId ? message.entrypointId : project.defaultEntrypoint;
     if (entrypointId && !project.entrypoints.some(entry => entry.id === entrypointId)) { throw new Error('Unknown entrypoint.'); }
     switch (message.type) {
-      case 'ready': await workflowAccess?.refresh(); replies.push(state(message.clientId)); break;
+      case 'ready': await workflowAccess?.refresh(); replies.push(replyState()); break;
       case 'agent-command': {
         if (!message.command || typeof message.command.requestId !== 'string' || message.command.requestId.length > 256) throw new Error('Invalid agent command.');
         if ((credentialConversationHost || credentialAutomaticHost) && !allowCredentials && message.command.type === 'submit') {
@@ -875,13 +900,13 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (message.errorScope === 'stop' && message.command.type === 'cancel' && message.command.scope === 'all' && message.command.targetId === undefined) {
           if (message.runId !== undefined && current.activeRunId && message.runId !== current.activeRunId) throw new Error(t('Task state changed. Refresh the trace and try again.'));
           await controller.stop(current, message.command.requestId);
-          replies.push(state(message.clientId), { type: 'stopped', projectUri: project.uri, sessionId: current.id, requestId: message.command.requestId });
+          replies.push(replyState(), { type: 'stopped', projectUri: project.uri, sessionId: current.id, requestId: message.command.requestId });
           break;
         }
         const receipt = await controller.agentCommand(current.id, message.command);
         const fork = receipt.forkId === undefined ? undefined : controller.sessions.find(entry => entry.agentOwnerId === (current.agentOwnerId ?? current.id) && entry.agentConversationId === receipt.forkId
           || entry.forkSource?.agentOwnerId === (current.agentOwnerId ?? current.id) && entry.forkSource.agentConversationId === receipt.forkId);
-        replies.push(state(message.clientId), { type: 'agent-receipt', receipt, projectUri: project.uri, sessionId: current.id, requestId: message.command.requestId, forkSessionId: fork?.id });
+        replies.push(replyState(), { type: 'agent-receipt', receipt, projectUri: project.uri, sessionId: current.id, requestId: message.command.requestId, forkSessionId: fork?.id });
         break;
       }
       case 'agent-open': {
@@ -889,7 +914,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (!Number.isSafeInteger(message.conversationId)) throw new Error('Invalid agent conversation.');
         if (message.agentOwner !== undefined && current.agent?.ownerId !== message.agentOwner) throw new Error(t('Task state changed. Refresh the trace and try again.'));
         const sessionId = await controller.openAgentConversation(current.id, message.conversationId);
-        replies.push(state(message.clientId), { type: 'agent-opened', sessionId, sourceSessionId: current.id, projectUri: project.uri, requestId: message.requestId }); break;
+        replies.push(replyState(), { type: 'agent-opened', sessionId, sourceSessionId: current.id, projectUri: project.uri, requestId: message.requestId }); break;
       }
       case 'resolve': {
         try {
@@ -909,7 +934,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const result = parameters.paramResolver?.enabled ? await runtime.resolveParams(project, { draftText: String(message.draftText ?? '').slice(0, 20_000), args: projectParamArgs(parameters.fields, values, states), inputMode: 'form', trigger }, entrypointId) : { params: {} };
           const latest = controller.sessions.find(session => session.id === current.id);
           if (revision !== authRevision || configurationRevision !== parameterRevision || !latest || parameterRevisions !== JSON.stringify(latest.parameterRevisions?.[entrypointId ?? ''] ?? {})) {
-            replies.push(state(message.clientId), { type: 'params', projectUri: project.uri, sessionId: current.id, requestId: message.requestId, stale: true });
+            replies.push(replyState(), { type: 'params', projectUri: project.uri, sessionId: current.id, requestId: message.requestId, stale: true });
             break;
           }
           // Reply to every page; only the newest request may persist shared parameters.
@@ -972,22 +997,30 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if(revision!==authRevision)throw new Error('Workflow login changed. Send the message again.');
         await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(allowDelivery && { allowBotArtifactPublish: true }),
           ...(allowCredentials && credentialInput && { allowBotCredentialInput: true }), ...(references.length ? { references } : {}) }, current, !!command || message.preserveDraft === true, message.requestId, message.mode, message.editingQueueId);
-        replies.push(state(message.clientId), { type: command ? 'command-executed' : 'sent', ...(command ? { command: command.command } : {}), projectUri: project.uri, sessionId: current.id, requestId: message.requestId }); break;
+        replies.push(replyState(), { type: command ? 'command-executed' : 'sent', ...(command ? { command: command.command } : {}), projectUri: project.uri, sessionId: current.id, requestId: message.requestId }); break;
       }
       case 'stop': {
         if (message.runId !== undefined && current.activeRunId !== message.runId) throw new Error(t('Task state changed. Refresh the trace and try again.'));
         await controller.stop(current);
-        replies.push(state(message.clientId), { type: 'stopped', projectUri: project.uri, sessionId: current.id, requestId: message.requestId });
+        replies.push(replyState(), { type: 'stopped', projectUri: project.uri, sessionId: current.id, requestId: message.requestId });
         break;
       }
-      case 'new':
-        if (!isHostConversation(current.id) && (!ownership || !message.clientId || !selectAccess(message.clientId, current.id).readOnly)) await controller.updateDraft(current.id, String(message.text ?? ''), await readAttachments(message.attachments ?? [], current.id), undefined, pathReferences(message.references));
+      case 'new': {
+        if (!isHostConversation(current.id) && (!ownership || !message.clientId || !selectAccess(message.clientId, current.id).readOnly)) {
+          const release = await ownership?.edit(current.id, message.clientId, checkPage).catch(error => {
+            if (error.code !== 'CONVERSATION_OWNED_ELSEWHERE') throw error;
+          });
+          if (release) held.push(release);
+          if (!ownership || release) await controller.updateDraft(current.id, String(message.text ?? ''), await readAttachments(message.attachments ?? [], current.id), undefined, pathReferences(message.references));
+        }
+        checkPage();
         await controller.create(true);
-        if (message.clientId) rememberSelection(message.clientId, controller.activeId);
+        if (message.clientId && !page?.aborted) rememberSelection(message.clientId, controller.activeId);
         break;
+      }
       case 'select':
         await controller.select(String(message.id));
-        if (message.clientId) rememberSelection(message.clientId, controller.activeId);
+        if (message.clientId && !page?.aborted) rememberSelection(message.clientId, controller.activeId);
         break;
       case 'draft': await controller.updateDraft(current.id, String(message.text ?? ''), await readAttachments(message.attachments ?? [], current.id), undefined, pathReferences(message.references)); break;
       case 'retry': await controller.retry(String(message.messageId), current, allowDelivery ? true : undefined, allowCredentials && credentialInput ? true : undefined); break;
@@ -1017,7 +1050,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (message.requestId !== undefined && (typeof message.requestId !== 'string' || !sessionIdPattern.test(message.requestId))) throw new Error('Invalid queue action identity.');
         if (message.type === 'queue-remove') await controller.removeQueued(String(message.id), current, message.requestId);
         else await controller.promoteQueued(String(message.id), current, message.requestId);
-        replies.push(state(message.clientId), { type: 'queue-updated', projectUri: project.uri, sessionId: current.id, requestId: message.requestId, id: message.id });
+        replies.push(replyState(), { type: 'queue-updated', projectUri: project.uri, sessionId: current.id, requestId: message.requestId, id: message.id });
         break;
       }
       case 'queue-cancel-edit': await controller.cancelQueueEdit(current); break;
@@ -1182,37 +1215,61 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           return;
         }
         if (url.pathname === '/api/resource-state' && request.method === 'GET') { json(response, 200, { type: 'state', project: { id: project.id, entryId: project.entryId }, authenticationRevision: authRevision, resourceRevision: resources.revision }); return; }
+        if (conversationPages && url.pathname === '/api/conversation-page' && request.method === 'POST') {
+          const { clientId, action } = await readBody(request, 1024);
+          if (typeof clientId !== 'string' || !sessionIdPattern.test(clientId) || !['heartbeat', 'leave'].includes(action)) {
+            json(response, 400, { message: 'Invalid conversation page.' }); return;
+          }
+          if (action === 'heartbeat') conversationPages.heartbeat(clientId);
+          else { conversationPages.leave(clientId); selections.delete(clientId); navigationSequences.delete(clientId); }
+          response.writeHead(204).end(); return;
+        }
         if (url.pathname === '/api/events' && request.method === 'GET') {
           const clientId = url.searchParams.get('clientId') ?? '';
+          const tracked = conversationPages && sessionIdPattern.test(clientId);
+          const page = tracked ? conversationPages.touch(clientId) : undefined;
+          if (tracked && !page) { response.writeHead(204).end(); return; }
           if (signInHandoff && signInHandoff.ticket === url.searchParams.get('returnTicket')
             && clientId !== signInHandoff.previousClientId && sessionIdPattern.test(clientId)) {
             const { state, previousClientId, selectedId } = signInHandoff;
             signInHandoff = undefined;
             if (browserLogin.matchesReturn(state, signInReturnUrl())) {
-              for (const client of clients) {
+              ownership?.handoff(previousClientId, clientId);
+              if (conversationPages) conversationPages.leave(previousClientId);
+              else for (const client of clients) {
                 if (clientIds.get(client) === previousClientId) { clients.delete(client); client.end(); }
               }
-              ownership?.handoff(previousClientId, clientId);
               if (selectedId) rememberSelection(clientId, selectedId);
             }
           }
           await refreshHistory();
           await workflowAccess?.refresh();
+          if (response.destroyed || response.socket?.destroyed) return;
+          if (page?.aborted) { response.writeHead(204).end(); return; }
           if (closing) { json(response, 503, { message: t('The project is already reloading. Try again shortly.') }); return; }
+          if (tracked) conversationPages.touch(clientId, url.searchParams.get('conversationPage') === '1' ? 'heartbeat' : 'socket');
           const disconnectKanban = kanbanController?.methods.connect(clientId);
           clientIds.set(response, clientId);
-          response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); writeState(response); clients.add(response);
           const heartbeat = setInterval(() => { if (!blockedClients.has(response)) writeFrame(response, 'event: heartbeat\ndata: {}\n\n'); }, 20_000);
           response.once('close', () => {
             clearInterval(heartbeat); clients.delete(response); blockedClients.delete(response); pendingStates.delete(response); disconnectKanban?.();
-            if (clientId && ![...clients].some(client => clientIds.get(client) === clientId)) { ownership?.disconnect(clientId, broadcast); kanbanController?.disconnectClient(clientId); }
-          }); return;
+            if (clientId && ![...clients].some(client => clientIds.get(client) === clientId)) {
+              if (page) conversationPages?.disconnect(clientId, page);
+              else ownership?.disconnect(clientId, broadcast);
+              kanbanController?.disconnectClient(clientId);
+            }
+          });
+          clients.add(response); response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); writeState(response); return;
         }
         if (url.pathname === '/api/message' && request.method === 'POST') {
           const message = await readBody(request);
+          if (response.destroyed || response.socket?.destroyed) return;
           if (closing) { json(response, 503, { message: t('The project is already reloading. Try again shortly.') }); return; }
+          const tracked = conversationPages && typeof message.clientId === 'string' && sessionIdPattern.test(message.clientId);
+          const page = tracked ? conversationPages.touch(message.clientId) : undefined;
+          if (tracked && !page) { json(response, 409, { message: t('Connection changed.') }); return; }
           if (message.type === 'project-reload') {
-            json(response, 200, { messages: await handleMessage(message) }); return;
+            json(response, 200, { messages: await handleMessage(message, false, false, page) }); return;
           }
           let messages: Message[] = [];
           const mount = studioPreviewMount(request), sameHost = host.host === new URL(origin).host;
@@ -1220,8 +1277,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const proof = request.headers['x-steamharness-preview-credential'];
           const credentialAccess = previewCredentialKey ? sameHost && !!mount && typeof proof === 'string' && /^[a-f\d]{64}$/.test(proof)
             && timingSafeEqual(Buffer.from(proof), previewCredentialKey) : local;
-          const operation = () => handleMessage(message, local && !!artifactStore, credentialAccess && !!credentialHost).then(value => { messages = value; });
-          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-method-state', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
+          const operation = () => handleMessage(message, local && !!artifactStore, credentialAccess && !!credentialHost, page).then(value => { messages = value; });
+          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-takeover', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-method-state', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
             || message.type === 'agent-command' && message.command?.type === 'cancel';
           const task = concurrent ? operation() : mutations.catch(() => undefined).then(operation);
           if (!concurrent) { mutations = task; }
@@ -1516,6 +1573,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     },
     close: () => closing ??= (async () => {
       credentialLifetime.abort();
+      conversationPages?.close();
       entryObservers.clear();
       projectCreation.close();
       authEpoch++; authCheck?.abort();

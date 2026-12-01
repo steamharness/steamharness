@@ -327,7 +327,8 @@ describe('steamharness web', () => {
         const response = await fetch(`${app.origin}/api/events?session=${new URL(app.url).hash.slice('#session='.length)}&clientId=${clientId}`);
         const reader = response.body!.getReader(); streams.push(reader); await reader.read();
       }
-      expect((await replies(await post(two, right, { type: 'ready' }))).conversationAccess.readOnly).toBe(true);
+      expect((await replies(await post(two, right, { type: 'ready' }))).conversationAccess).toEqual({ readOnly: true, reason: 'opened' });
+      expect((await post(two, right, { type: 'conversation-takeover', sessionId: original })).status).toBe(400);
       const blocked = await post(two, right, { type: 'send', sessionId: original, text: 'Duplicate', params: {}, attachments: [] });
       expect(blocked.status).toBe(400); expect((await blocked.json()).message).toMatch(/another window|其它/);
       expect(second.run).not.toHaveBeenCalled();
@@ -356,6 +357,63 @@ describe('steamharness web', () => {
     } finally {
       finishLeft?.({ status: 'aborted' }); finishRight?.({ status: 'aborted' });
       await Promise.all(streams.map(reader => reader.cancel()));
+    }
+  });
+
+  it('releases an authorized page that closes after ready but before EventSource connects', async () => {
+    const { app, cookie, post } = await fixture();
+    const original = crypto.randomUUID(), replacement = crypto.randomUUID();
+    const ready = async (clientId: string) => (await (await post({ type: 'ready', clientId })).json()).messages[0];
+    const initial = await ready(original);
+    await post({ type: 'draft', sessionId: initial.activeId, clientId: original, text: 'Saved draft' });
+    const leave = (headers: Record<string, string>) => fetch(`${app.origin}/api/conversation-page`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ action: 'leave', clientId: original }),
+    });
+    expect((await leave({})).status).toBe(401);
+    expect((await leave({ Cookie: cookie, Origin: 'http://example.test' })).status).toBe(403);
+    expect((await ready(replacement)).conversationAccess).toMatchObject({ readOnly: true, canTakeOver: true });
+    expect((await leave({ Cookie: cookie })).status).toBe(204);
+    expect((await post({ type: 'ready', clientId: original })).status).toBe(409);
+    expect((await fetch(`${app.origin}/api/events?clientId=${original}&conversationPage=1`, { headers: { Cookie: cookie } })).status).toBe(204);
+    const reopened = await ready(replacement);
+    expect(reopened).toMatchObject({ activeId: initial.activeId, conversationAccess: { readOnly: false } });
+    expect(reopened.sessions.find((session: ConversationSession) => session.id === initial.activeId).draft.text).toBe('Saved draft');
+  });
+
+  it('moves a running conversation to the new window without restarting it or admitting writes from the old window', async () => {
+    const { app, cookie, post, runtime } = await fixture();
+    const original = crypto.randomUUID(), replacement = crypto.randomUUID(), sessionId = app.controller!.activeId;
+    const ready = async (clientId: string) => (await (await post({ type: 'ready', clientId })).json()).messages[0];
+    const connections = [new AbortController(), new AbortController()];
+    let finish: ((report: Report) => void) | undefined;
+    vi.mocked(runtime.run).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      for (const [index, clientId] of [original, replacement].entries()) {
+        const stream = await fetch(`${app.origin}/api/events?clientId=${clientId}&conversationPage=1`, { headers: { Cookie: cookie }, signal: connections[index]!.signal });
+        expect(stream.status).toBe(200);
+      }
+      expect((await post({ type: 'send', clientId: original, sessionId, text: 'Keep this turn running', params: {}, attachments: [] })).status).toBe(200);
+      expect((await ready(replacement)).conversationAccess).toMatchObject({ readOnly: true, canTakeOver: true });
+      expect((await post({ type: 'conversation-takeover', clientId: replacement, sessionId: randomUUID() })).status).toBe(400);
+      const requestId = randomUUID();
+      const takeover = await post({ type: 'conversation-takeover', clientId: replacement, sessionId, requestId });
+      expect(takeover.status).toBe(200);
+      expect((await takeover.json()).messages).toMatchObject([
+        { activeId: sessionId, running: true, conversationAccess: { readOnly: false } },
+        { type: 'conversation-taken-over', sessionId, requestId },
+      ]);
+      expect((await ready(original)).conversationAccess).toMatchObject({ readOnly: true });
+      expect((await post({ type: 'draft', clientId: original, sessionId, text: 'Old window must not write' })).status).toBe(400);
+      expect(runtime.cancel).not.toHaveBeenCalled(); expect(runtime.cancelConversation).not.toHaveBeenCalled();
+      expect(runtime.run).toHaveBeenCalledOnce();
+      finish!({ status: 'success' }); await app.controller!.idle();
+      expect((await post({ type: 'send', clientId: replacement, sessionId, text: 'Next turn here', params: {}, attachments: [] })).status).toBe(200);
+      await app.controller!.idle();
+      expect(runtime.run).toHaveBeenCalledTimes(2);
+    } finally {
+      for (const connection of connections) connection.abort();
+      finish?.({ status: 'failed' });
+      await app.controller!.idle();
     }
   });
 
@@ -1249,7 +1307,7 @@ describe('steamharness web', () => {
     await originalStream.body!.cancel();
     const duplicateId = randomUUID();
     expect((await post({ type: 'select', id: originalId, clientId: duplicateId })).status).toBe(200);
-    expect((await initialState(await events(duplicateId, returnTicket))).conversationAccess).toEqual({ readOnly: true, reason: 'opened' });
+    expect((await initialState(await events(duplicateId, returnTicket))).conversationAccess).toEqual({ readOnly: true, reason: 'opened', canTakeOver: true });
     const draft = { text: 'After return', attachments: [] };
     expect((await post({ type: 'navigate', id: originalId, clientId: resumeClientId, requestId: 1, updates: [{ id: originalId, draft }] })).status).toBe(200);
     expect(app.controller!.sessions.find(session => session.id === originalId)?.draft).toMatchObject(draft);

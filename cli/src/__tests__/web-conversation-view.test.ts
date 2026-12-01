@@ -21,6 +21,7 @@ afterEach(() => {
 
 async function fixture(query = '', saved?: object) {
   vi.resetModules(); vi.useFakeTimers(); host.postMessage.mockReset(); host.getState.mockReturnValue(saved); host.setState.mockReset();
+  document.documentElement.lang = 'en';
   history.replaceState(null, '', `/${query}`);
   for (const target of [window, document]) {
     const add = target.addEventListener.bind(target);
@@ -171,6 +172,36 @@ it('creates a distinct conversation when the current and historical blanks belon
   f.input.value = 'Independent message'; f.input.dispatchEvent(new Event('input', { bubbles: true }));
   document.querySelector<HTMLButtonElement>('#send')!.click();
   expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'send', sessionId: id, text: 'Independent message' }));
+});
+
+it.each([['en', 'Continue in this window'], ['zh-CN', '在此窗口继续']])('offers takeover only for a transferable writer (%s)', async (language, label) => {
+  const f = await fixture(`?projectLocale=${language}`), entry = session('topic');
+  const button = document.querySelector<HTMLButtonElement>('.conversation-access button')!;
+  f.receive([entry], entry.id, { readOnly: true, reason: 'opened' });
+  expect(button.hidden).toBe(true);
+  f.receive([entry], entry.id, { readOnly: true, reason: 'opened', canTakeOver: true });
+  expect(button.hidden).toBe(false); expect(button.textContent).toBe(label); expect(f.input.disabled).toBe(true);
+  button.click();
+  const request = host.postMessage.mock.calls.find(([message]) => message.type === 'conversation-takeover')?.[0];
+  expect(request).toMatchObject({ projectUri: project.uri, sessionId: entry.id });
+  expect(button.disabled).toBe(true);
+  f.emit({ type: 'error', requestType: 'conversation-takeover', requestId: request.requestId, sessionId: entry.id, message: 'Busy' });
+  expect(button.disabled).toBe(false);
+  button.click();
+  const retry = host.postMessage.mock.calls.at(-1)?.[0];
+  f.emit({ type: 'conversation-taken-over', requestId: retry.requestId, sessionId: entry.id });
+  f.receive([entry], entry.id, { readOnly: false });
+  expect(button.hidden).toBe(true); expect(f.input.disabled).toBe(false);
+});
+
+it('keeps an unsynced draft without blocking navigation from a displaced window', async () => {
+  const f = await fixture(), entry = session('topic');
+  f.receive([entry], entry.id, { readOnly: false });
+  f.input.value = 'Local draft'; f.input.dispatchEvent(new Event('input', { bubbles: true }));
+  f.receive([entry], entry.id, { readOnly: true, reason: 'opened', canTakeOver: true });
+  document.querySelector<HTMLButtonElement>('#new')!.click();
+  expect(f.requests().at(-1).updates.map((update: { id: string }) => update.id)).not.toContain(entry.id);
+  expect(f.savedState().drafts[`${project.uri}:${entry.id}`]).toBe('Local draft');
 });
 
 it('restores a compact file reference but saves and submits its complete path after editing surrounding text', async () => {

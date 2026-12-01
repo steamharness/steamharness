@@ -26,6 +26,47 @@ it('admits one process and one page per conversation while allowing independent 
   expect(two.select('page-c', 'different').readOnly).toBe(false);
   await one.close(); await two.assertWritable('same', 'page-c');
 });
+it('moves only the selected page writer and leaves its execution lease with the running Bot', async () => {
+  const f = fixture(id => id === 'child' ? 'root' : id), one = f.owner(), other = f.owner();
+  await one.assertWritable('child', 'original'); one.select('original', 'child');
+  await one.assertWritable('unrelated', 'third'); one.select('third', 'unrelated');
+  expect(one.select('replacement', 'child')).toMatchObject({ readOnly: true, canTakeOver: true });
+  expect(one.execute('child')).toBe(true);
+  const inFlight = await one.edit('child', 'original', () => {});
+  expect(() => one.takeOver('child', 'replacement')).toThrow(/updating/i);
+  inFlight();
+  one.takeOver('child', 'replacement');
+  one.update(new Set(['child']), new Set(['child']));
+  expect(one.select('original', 'child')).toMatchObject({ readOnly: true, reason: 'running' });
+  await expect(one.edit('child', 'original', () => {})).rejects.toMatchObject({ code: 'CONVERSATION_OWNED_ELSEWHERE' });
+  expect(one.select('replacement', 'child').readOnly).toBe(false);
+  expect(one.select('third', 'unrelated').readOnly).toBe(false);
+  one.detach('replacement');
+  await expect(other.assertWritable('root')).rejects.toMatchObject({ code: 'CONVERSATION_OWNED_ELSEWHERE' });
+  one.update(new Set(), new Set());
+  await other.assertWritable('root');
+});
+
+it('fences late writes after disconnect and still lets a previously admitted edit settle', async () => {
+  const f = fixture(), one = f.owner();
+  const abort = new AbortController();
+  await one.assertWritable('topic', 'closing'); one.select('closing', 'topic');
+  const admitted = await one.edit('topic', 'closing', () => abort.signal.throwIfAborted());
+  const late = one.edit('topic', 'closing', () => abort.signal.throwIfAborted());
+  abort.abort(); one.detach('closing');
+  await expect(late).rejects.toHaveProperty('name', 'AbortError');
+  expect(one.select('replacement', 'topic')).toEqual({ readOnly: true, reason: 'opened' });
+  admitted();
+  expect(one.select('replacement', 'topic')).toEqual({ readOnly: false });
+});
+
+it('does not pin an edit for a conversation the page did not select', async () => {
+  const f = fixture(), one = f.owner(), other = f.owner();
+  const release = await one.edit('previous-draft', 'page', () => {});
+  await expect(other.assertWritable('previous-draft')).rejects.toMatchObject({ code: 'CONVERSATION_OWNED_ELSEWHERE' });
+  release(); one.update(new Set(), new Set());
+  await other.assertWritable('previous-draft');
+});
 it('keeps navigation pending until the new conversation lease is acquired', async () => {
   const persistence = createMemoryRuntimePersistence();
   let finish!: () => void;
