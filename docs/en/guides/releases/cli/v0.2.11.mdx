@@ -1,0 +1,12 @@
+---
+title: "CLI v0.2.11"
+---
+
+# CLI v0.2.11
+
+2026-12-01
+
+#### Fixed
+
+- Fixed write conflicts when the same Bot conversation is open in multiple CLI Web windows. Continue in this window takes over editing and makes the other view read-only without stopping the Bot. {/* note: cli-web-conversation-takeover */}
+- Fixed takeover fencing: after the editing window changes, refresh the page before taking over again, and closed embedded views no longer hold the conversation writer. {/* note: cli-web-takeover-fencing */}
