@@ -35,6 +35,23 @@ test("local configuration uses canonical paths, atomic versions and persisted ru
     assert.deepEqual(await a.read(),before);
   } finally { await rm(temp,{recursive:true,force:true}); }
 });
+
+test("a first configuration read and subsequent writes work past the Windows path limit", async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), "project-config-long-"));
+  try {
+    const project = path.join(temp, "project");
+    const rootDir = path.join(temp, "account-profile", "a".repeat(64), "project-" + "b".repeat(36), "entries", "main", "configurations");
+    assert(path.join(rootDir, `${"c".repeat(64)}.json.lock.sqlite`).length >= 260);
+    await mkdir(project);
+    await writeFile(path.join(project, "configuration.json"), JSON.stringify({ version: 1, fields: [{ name: "label", type: "string" }] }));
+    const store = await configurationFixtureStore(project, { rootDir });
+    const initial = await store.read();
+    await store.dispatch({ action: "save", revision: initial.revision, id: initial.activeConfigurationId, values: { label: "kept" } });
+    const reopened = await configurationFixtureStore(project, { rootDir });
+    assert.equal((await reopened.snapshot()).values.label, "kept");
+  } finally { await rm(temp, { recursive: true, force: true }); }
+});
+
 test("configuration scope isolates asynchronous runs and freezes nested values", async () => {
   process.env.PROJECT_CONFIG_TEST = "environment";
   try {

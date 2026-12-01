@@ -388,7 +388,8 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
   const exclusive = async <T>(run: () => Promise<T>): Promise<T> => {
     await mkdir(root, { recursive: true, mode: 0o700 });
     // SQLite releases this cross-process guard on crash; stale PID-file recovery cannot remove a new owner's lock.
-    const guard = new DatabaseSync(lock);
+    // SQLite opens files outside Node's fs layer, so long Windows paths need an explicit prefix.
+    const guard = new DatabaseSync(path.toNamespacedPath(lock));
     const started = Date.now();
     try {
       guard.exec("PRAGMA busy_timeout = 0");
