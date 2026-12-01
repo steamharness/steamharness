@@ -46,7 +46,7 @@ it('carries host settings into real workers and IPC tools until a durable sessio
     await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({ type: 'module', id: applicationId, name: 'user-settings', version: '1.0.0',  defaultEntry: 'main', entries: [{entryId:'main',name:'Main',type:'bot',root:'.',entry:'index.ts'}] }));
     model.listen(0, '127.0.0.1'); await once(model, 'listening');
     await writeFile(path.join(directory, 'index.ts'), `
-      import { writeFileSync } from 'node:fs';
+      import { appendFileSync } from 'node:fs';
       export const executor = steamharness.defineBot({
 engine: "agent",
 agent: {provider: 'openai',
@@ -68,7 +68,7 @@ params: [{ kind: 'quick', id: 'access', label: 'Access', summary: ['access'], fi
             options: [{ value: 'read-only' }, { value: 'workspace' }, { value: 'auto' }] }] }],
 prepareInput(input, { args, paramValues, runtimeInfo }) {
           if (runtimeInfo?.host?.kind !== 'cli-web' || runtimeInfo.host.cliVersion !== ${JSON.stringify(cliPackage.version)}) throw new Error('Unexpected Web worker runtime host');
-          writeFileSync(new URL('./settings-seen', import.meta.url), steamharness.getUserSettings().agent.permissionPolicy);
+          appendFileSync(new URL('./settings-seen', import.meta.url), JSON.stringify([input.requestId, steamharness.getUserSettings().agent.permissionPolicy]) + '\\n');
           return { ...input, permissionPolicy: paramValues.access };
         }
 });
@@ -84,23 +84,27 @@ prepareInput(input, { args, paramValues, runtimeInfo }) {
     const done = async (count: number) => {
       await expect.poll(() => { if (failure) throw failure; return snapshot?.turns.filter(turn => turn.status === 'done').length; }, { timeout: 15_000 }).toBe(count);
     };
+    const preparations = async (): Promise<string[][]> => (await readFile(path.join(directory, 'settings-seen'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
     start(); await done(1);
-    expect(await readFile(path.join(directory, 'settings-seen'), 'utf8')).toBe('auto');
+    expect(await preparations()).toEqual([[expect.any(String), 'auto']]);
     const ownerId = snapshot!.ownerId;
     settings = { agent: { permissionPolicy: 'read-only' } };
     await runtime.agentControl!('settings-run', { type: 'submit', requestId: 'same-owner', prompt: 'Next', mode: 'followUp' }, 'settings-session');
     await done(2);
     expect(snapshot!.turns.at(-1)!.items.map(item => item.content).join('')).toContain('Observed auto');
     expect(toolSets.every(tools => tools.includes('write'))).toBe(true);
+    const beforeRestore = await preparations();
     runtime.cancel('settings-run'); await run; run = undefined;
     snapshot = undefined; start(true); await done(2);
     expect(snapshot!.ownerId).not.toBe(ownerId);
-    expect(await readFile(path.join(directory, 'settings-seen'), 'utf8')).toBe('read-only');
+    // Recovery reuses prepared requests. Only a new input should run project hooks again.
+    expect(await preparations()).toEqual(beforeRestore);
     const before = toolSets.length;
     const command = { type: 'submit' as const, requestId: 'new-owner', prompt: 'New permissions', mode: 'followUp' as const };
     const receipt = await runtime.agentControl!('settings-run', command, 'settings-session');
     await runtime.agentControl!('settings-run', command, 'settings-session');
     await done(3);
+    expect(await preparations()).toEqual([...beforeRestore, ['new-owner', 'read-only']]);
     expect(snapshot!.turns.at(-1)!.items.map(item => item.content).join('')).toContain('Observed read-only');
     expect(toolSets.slice(before).every(tools => !tools.includes('write') && !tools.includes('bash') && tools.includes('read'))).toBe(true);
     expect(snapshot!.turns.filter(turn => turn.requestId === 'new-owner')).toHaveLength(1);
