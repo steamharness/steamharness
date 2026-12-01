@@ -233,16 +233,16 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     analysisReads.set(scope, pending);
     return pending;
   };
-  if (desktop) context.subscriptions.push(registerBotManagementView(context, { captureScope,
-    currentOwner: () => account.workspace?.()?.owner ?? null,
-    target: { assistantId: DEVELOPER_ASSISTANT_PROJECT_ID, isBuiltinProjectDirectory, localAssistantDirectory: assistantDirectory,
-      resolveManaged: account.platform ? uri => vscode.commands.executeCommand<ManagedUsageTarget | undefined>('studio.internalResolveFolderBotUsage', uri) : undefined,
-      trusted: directory => vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust', vscode.Uri.file(directory).toString(), false),
-    },
-  }));
   const credentialOwner = () => account.workspace?.()?.owner ?? null;
   const credentialFolderTrusted = (directory: string) => vscode.commands.executeCommand<boolean>(browser ? 'studio.internalIsWebBotFolderTrusted'
     : 'studio.internalSidebarProjectTrust', vscode.Uri.file(directory).toString(), false);
+  if (desktop || browser) context.subscriptions.push(registerBotManagementView(context, { captureScope,
+    currentOwner: () => account.workspace?.()?.owner ?? null,
+    target: { assistantId: DEVELOPER_ASSISTANT_PROJECT_ID, isBuiltinProjectDirectory, localAssistantDirectory: assistantDirectory,
+      resolveManaged: account.platform ? uri => vscode.commands.executeCommand<ManagedUsageTarget | undefined>('studio.internalResolveFolderBotUsage', uri) : undefined,
+      trusted: credentialFolderTrusted,
+    },
+  }));
   const resolveCredentialTarget = createBotCredentialTargetResolver({ isBuiltinProjectDirectory, localAssistantDirectory: assistantDirectory,
     resolveManaged: account.platform ? uri => vscode.commands.executeCommand<ManagedUsageTarget | undefined>('studio.internalResolveFolderBotUsage', uri) : undefined,
     trusted: credentialFolderTrusted,

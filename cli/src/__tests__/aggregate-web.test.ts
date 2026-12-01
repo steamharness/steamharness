@@ -25,7 +25,7 @@ afterEach(async () => {
 async function fixture(options: {
   id?: unknown; connection?: WebConnection; platform?: boolean; savedServer?: string; fail?: boolean; webApp?: boolean;
   configurationChanged?: Parameters<typeof startWebServer>[0]['onWebAppConfigurationChanged'];
-  restrictedEntry?: string;
+  restrictedEntry?: string; botSettings?: boolean;
   folderHistory?: ConversationSession[];
   recovery?: 'manual' | 'automatic';
   credentials?: { host: BotCredentialHost; policy?: 'read-only' | 'workspace' | 'auto'; ceiling?: 'read-only' | 'workspace' | 'auto'; legacy?: boolean; previewKey?: string };
@@ -72,6 +72,7 @@ async function fixture(options: {
       : { version: 1, fields: [{ name: 'label', type: 'string' }] }));
   }
   const projects: Project[] = entries.map(entry => ({ id, entryId: entry.entryId, name: entry.name, aggregateName: pkg.name, entries, defaultEntry: 'agent', entryRoot: path.join(directory, entry.root), folderPath: directory, uri: '', projectType: entry.type, fields: [], entrypoints: entry.type === 'workflow' ? [{ id: 'operation', title: 'Operation', fields: [] }] : [], ...(entry.type === 'workflow' ? { defaultEntrypoint: 'operation' } : entry.type === 'kanban' ? { kanban: { artifactDir: 'dist/steamharness/entries/board/build/board', entry: 'index.html', ...(options.webApp ? { webApp: { service: 'sample.app' } } : {}) } } : {}) }));
+  if (options.botSettings) projects[0].tools = [{ name: 'bot_vars', enabled: true, autoApprove: true }];
   const storage = temporaryRuntimePersistence(history, 'agent');
   for (const session of options.folderHistory ?? []) {
     const lease = await storage.acquire(session.id);
@@ -780,4 +781,25 @@ it.each([
   expect((await f.state('agent')).sessions[0].messages.map((message: { content: string }) => message.content)).toContain('Run offline');
   expect((await f.state('workflow')).runs.length).toBeGreaterThan(0);
   expect(remote).toEqual([]);
+});
+
+
+it('manages effective settings from the selected Studio Web conversation only with its gateway proof', async () => {
+  const previewKey = 'a'.repeat(64), id = randomUUID();
+  const f = await fixture({ botSettings: true, credentials: { host: vi.fn(), previewKey } });
+  const headers = { 'x-steamharness-preview-mount': `/p/${'b'.repeat(43)}`, 'x-steamharness-preview-credential': previewKey };
+  const { activeId, botSettings } = await f.call('agent', { type: 'ready', clientId: id });
+  expect(botSettings).toBe('ready');
+  const message = { type: 'bot-settings', sessionId: activeId, clientId: id, collection: 'variables', input: { action: 'set', name: 'deploy.region', scope: 'conversation', definition: { value: 'west' } } };
+  expect((await f.post('agent', message)).status).toBe(400);
+  expect((await f.post('agent', message, { ...headers, 'x-steamharness-preview-credential': '0'.repeat(64) })).status).toBe(400);
+  expect((await f.post('agent', message, headers)).status).toBe(200);
+  const read = { ...message, input: { action: 'get', name: 'deploy.region' } };
+  const result = await (await f.post('agent', read, headers)).json();
+  expect(result.messages[0].result.entry).toMatchObject({ scope: 'conversation', definition: { value: 'west' } });
+  const otherId = randomUUID();
+  await f.call('agent', { type: 'navigate', id: otherId, clientId: id, requestId: 1, updates: [{ id: otherId, create: true, draft: { text: '', attachments: [] } }] });
+  expect((await f.post('agent', read, headers)).status).toBe(400);
+  const other = await (await f.post('agent', { ...read, sessionId: otherId }, headers)).json();
+  expect(other.messages[0].result.entry).toBeNull();
 });

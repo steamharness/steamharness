@@ -1374,7 +1374,7 @@ export class ConversationController {
       const host = credentialConversationHost ?? credentialAutomaticHost;
       const policy = this.credentialUsePolicy(request, task);
       if (policy === 'read-only' || !host) { await resolve(unavailable); return; }
-      if (request.credentialUse!.name === undefined) { await resolve(host); return; }
+      if (request.credentialUse!.operation === 'vault.list') { await resolve(host); return; }
       if (policy === 'auto') {
         if (!credentialAutomaticHost) { await resolve(unavailable); return; }
         if (await resolve(credentialAutomaticHost, { mode: 'auto' })) return;
@@ -1461,7 +1461,7 @@ export class ConversationController {
     void (async () => {
       const policy = request.credentialUse && this.credentialUsePolicy(request, task);
       if (policy === 'read-only') { await resolve(); return; }
-      if (request.credentialUse?.connector === 'host' && request.credentialUse.name === undefined && await resolve()) return;
+      if (request.credentialUse?.connector === 'host' && request.credentialUse.operation === 'vault.list' && await resolve()) return;
       const scopeId = policy && this.credentialScope(entry.id, true);
       if (policy === 'auto' && await resolve({ mode: 'auto' })) return;
       if (scopeId && await resolve({ scopeId, mode: 'reuse' })) return;

@@ -33,6 +33,7 @@ function openEnvelope(reply: unknown, privateKey: KeyObject, id: string): string
 }
 
 export interface BrowserBotCredentialVault {
+  authorized(): Promise<boolean>;
   available(): Promise<boolean>;
   list(signal: AbortSignal): Promise<BotCredentialSummary[]>;
   readForUse(slot: BotCredentialSlot, signal: AbortSignal): Promise<ReturnType<typeof parseStoredBotCredential>>;
@@ -120,7 +121,7 @@ export function registerWebBotCredentialManagement(context: vscode.ExtensionCont
       } finally { requests.delete(id); active.removeEventListener('abort', cancel); }
     }
     return {
-      available,
+      authorized: () => authorized(target, owner, lifetime), available,
       list: signal => invoke(signal, { action: 'list' }, value => {
         const result = value as { status?: string; rows?: BotCredentialSummary[] } | undefined;
         if (result?.status !== 'ok' || !Array.isArray(result.rows)) throw unavailable();

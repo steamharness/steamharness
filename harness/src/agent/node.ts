@@ -49,6 +49,8 @@ import {
 } from "./plan";
 import { createAgentRuntime, resolveAgentWorkdir, type AgentRuntimeInternalOptions } from "./runtime";
 import { createSkillTools } from "./skills";
+import { BOT_SETTINGS_GUIDANCE, BOT_SETTINGS_TOOLS, botSettingsTools, settingsFor } from "./bot-settings";
+import { getUserSettings } from "../user-settings";
 import { BOT_MEMORY_SYSTEM_PROMPT, BOT_MEMORY_TOOL_NAMES, botMemoryDirectoryGuidance, createBotMemoryRecall, createBotMemoryTools, isBotMemoryEnabled } from "./memory";
 import { BOT_FILES_SYSTEM_PROMPT, BOT_FILE_TOOL_NAMES, createBotFileTools, resolveBotFiles } from "./bot-files";
 import { BOT_ARTIFACT_GUIDANCE, BOT_ARTIFACT_TOOL, botArtifactChunks, createBotArtifactTool } from "./bot-artifact";
@@ -314,12 +316,15 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
         if (customTools.some(tool => tool.name === BOT_CREDENTIAL_TOOL.name || tool.name === BOT_CREDENTIAL_USE_TOOL.name)) throw new Error("Bot credential tool names are reserved by Core.");
         const readOnly = parseAgentMode(runInput.agent ?? this.options.mode) === "plan"
           || resolveAgentPermissionPolicySetting(runInput.permissionPolicy ?? this.options.permissionPolicy) === "read-only";
+        if (customTools.some(tool => BOT_SETTINGS_TOOLS.some(setting => setting.name === tool.name))) throw new Error("Bot variable and binding tool names are reserved by Core.");
+        const settings = input.hostInput === undefined ? settingsFor(context) : undefined;
+        const settingsTools = settings ? botSettingsTools(context, settings, readOnly || getUserSettings().agent.permissionPolicy === "read-only") : [];
         const memoryTools = isBotMemoryEnabled(context, bot.memoryDefaultEnabled)
           ? createBotMemoryTools({ context, defaultEnabled: bot.memoryDefaultEnabled, input: runInput, readOnly }) : [];
         const fileTools = botFiles ? createBotFileTools(botFiles, readOnly) : [];
         if (delivery) fileTools.push(delivery);
         if (delivery && botFiles && context.toolPermissions?.getTool(BOT_JSON_SUMMARY_DEFINITION.name)?.enabled !== false) fileTools.push(createBotJsonSummaryTool(botFiles));
-        if (memoryTools.length || fileTools.length || credentialTool || credentialUseTool) toolSet = { ...toolSet, tools: [...(toolSet?.tools ?? []), ...memoryTools, ...fileTools, ...(credentialTool ? [credentialTool] : []), ...(credentialUseTool ? [credentialUseTool] : [])] };
+        if (settingsTools.length || memoryTools.length || fileTools.length || credentialTool || credentialUseTool) toolSet = { ...toolSet, tools: [...(toolSet?.tools ?? []), ...settingsTools, ...memoryTools, ...fileTools, ...(credentialTool ? [credentialTool] : []), ...(credentialUseTool ? [credentialUseTool] : [])] };
       }
       if (toolSet) runtime.setExternalTools(toolSet.tools, toolSet.catalogs);
       const runInScope = AsyncLocalStorage.snapshot();
@@ -740,6 +745,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
         memoryEnabled && botMemoryDirectoryGuidance(persistence),
         botFiles && BOT_FILES_SYSTEM_PROMPT,
         canDeliver && BOT_ARTIFACT_GUIDANCE,
+        bot && input.hostInput === undefined && persistence?.allowBotSettings && persistence.botSettings && BOT_SETTINGS_GUIDANCE,
         bot && BOT_CREDENTIAL_MANAGEMENT_GUIDANCE,
         canRequestCredential && BOT_CREDENTIAL_GUIDANCE,
         canUseCredential && BOT_CREDENTIAL_USE_GUIDANCE,

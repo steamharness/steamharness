@@ -4,6 +4,7 @@ import type { BotCredentialSlot } from './bot-credential-vault';
 import { runBotCredentialHttpQuery, type StoredHttpCredential } from './bot-credential-http';
 import { runBotCredentialSshQuery } from './bot-credential-ssh';
 import { botCredentialFileSupported, credentialEnvName, runBotCredentialCommand, type BotCredentialCommand } from './bot-credential-command';
+import { parseGitPushTarget, pushWithBoundIdentity, verifyGitPush } from './bot-command-git';
 import { t } from './localization';
 
 type TextKind = 'api-key' | 'password';
@@ -23,6 +24,7 @@ export const botCredentialTransports = { https: runBotCredentialHttpQuery, ssh: 
 
 interface PreparedUse {
   delivery?: 'command';
+  verifyTarget?(cwd: string, signal: AbortSignal): Promise<void>;
   target: string;
   detail: string;
   binding: object;
@@ -137,28 +139,50 @@ const scopedOperations: readonly RegistryEntry[] = [
       return { list: true, ...(query && { query: query.toLowerCase() }) };
     } },
   { id: 'command.run', requiresTool: 'bash',
-    description: 'Use a saved alias with a trusted local executable (an installed CLI or local SDK). Pass name and args {kind,program,argv,env}. Map child environment variables to saved field names, e.g. {APP_ID:"clientId",APP_SECRET:"clientSecret"}; for a single value use {APP_TOKEN:true}. Pass references, never values. This runs without a shell. Never print the environment or persist the secret. Requires an enabled command tool. If the executable is missing, report that separately from credential access.',
+    description: 'Run a trusted local executable without a shell. Pass {program,argv}. Optional publicEnv holds plain child strings, env maps child names to saved fields (true for a scalar). A saved alias requires kind. Bot bindings can supply these. For git push, bind the gitPush destination through constraints and pass argv ["push",remote,"HEAD:refs/heads/branch"] and gitPush {remote,url,username,tokenEnv,from?}, where url is the exact HTTPS repository and from explicitly maps an SSH push URL. Do not print or persist credentials.',
     prepare(use: BotCredentialHostUse): PreparedUse {
-      const { kind, program, argv, env } = use.args;
-      if (!use.name || !only(use.args, 'kind', 'program', 'argv', 'env')
+      const { kind, program, argv, env, publicEnv, gitPush } = use.args;
+      if (!only(use.args, 'kind', 'program', 'argv', 'env', 'publicEnv', 'gitPush', 'bound') || use.args.bound !== undefined && use.args.bound !== true
         || !text(program, 256) || program.startsWith('-') || !Array.isArray(argv) || argv.length > 48
         || !argv.every((value): value is string => typeof value === 'string' && value.length <= 2048 && !/[\u0000-\u001f\u007f]/u.test(value))) throw invalid();
-      const slot: BotCredentialSlot = kind === 'access-key-pair' ? { name: use.name, kind } : parseBotCredentialSlot({ name: use.name, kind });
-      if (env === undefined && !botCredentialFileSupported) throw invalid();
+      const slot: BotCredentialSlot | undefined = use.name ? kind === 'access-key-pair' ? { name: use.name, kind } : parseBotCredentialSlot({ name: use.name, kind }) : undefined;
+      if (!slot && (kind !== undefined || env !== undefined) || slot && env === undefined && !botCredentialFileSupported) throw invalid();
       const command: BotCredentialCommand = { program, args: argv };
-      if (env !== undefined) {
-        const mapping = record(env);
-        const entries = Object.entries(mapping ?? {});
-        if (!entries.length || entries.length > 16 || new Set(entries.map(([key]) => key.toUpperCase())).size !== entries.length
-          || !entries.every(([key]) => credentialEnvName(key))) throw invalid();
-        const structured = slot.kind === 'structured' || slot.kind === 'access-key-pair';
-        if (structured) fieldNames(...new Set(entries.map(([, field]) => field)));
-        else if (entries.some(([, field]) => field !== true)) throw invalid();
-        command.env = Object.fromEntries(entries) as NonNullable<BotCredentialCommand['env']>;
+      const taken = new Set<string>();
+      const entries = (value: unknown) => {
+        const map = record(value);
+        if (!map || !Object.keys(map).length || Object.keys(map).length > 16) throw invalid();
+        for (const key of Object.keys(map)) {
+          if (!credentialEnvName(key) || taken.has(key.toUpperCase())) throw invalid();
+          taken.add(key.toUpperCase());
+        }
+        return Object.entries(map);
+      };
+      if (publicEnv !== undefined) {
+        const values = entries(publicEnv);
+        if (values.some(([, value]) => typeof value !== 'string' || value.includes('\0'))) throw invalid();
+        command.publicEnv = Object.fromEntries(values) as Record<string, string>;
       }
-      return { delivery: 'command', target: program, detail: t('Pass credential to local command: {0}', JSON.stringify(command.env ? { argv, env: command.env } : argv)),
-        binding: { kind, ...command }, slots: [slot], run: ([value], signal, cwd) => value === undefined
-          ? Promise.resolve({ status: 'missing' }) : runBotCredentialCommand(command, value, cwd, signal) };
+      if (env !== undefined && slot) {
+        const mapping = entries(env);
+        if (slot.kind === 'structured' || slot.kind === 'access-key-pair') fieldNames(...new Set(mapping.map(([, field]) => field)));
+        else if (mapping.some(([, field]) => field !== true)) throw invalid();
+        command.env = Object.fromEntries(mapping) as NonNullable<BotCredentialCommand['env']>;
+      }
+      const push = gitPush === undefined ? undefined : parseGitPushTarget(gitPush, program, argv);
+      if (!push && use.args.bound && /(?:^|[\\/])git(?:\.exe)?$/i.test(program) && argv[0] === 'push') throw invalid();
+      if (push && (!command.env || !Object.hasOwn(command.env, push.tokenEnv))) throw invalid();
+      return { delivery: 'command', target: push?.url ?? program,
+        detail: t('Pass credential to local command: {0}', JSON.stringify({ ...command, ...(push && { gitPush: push }) })),
+        binding: { kind, ...command, ...(push && { push }) }, slots: slot ? [slot] : [],
+        ...(push && { verifyTarget: (cwd: string, signal: AbortSignal) => verifyGitPush(push, cwd, signal) }),
+        run: async ([value], signal, cwd) => {
+          if (slot && value === undefined) return { status: 'missing' };
+          if (!push) return runBotCredentialCommand(command, value, cwd, signal);
+          const field = command.env![push.tokenEnv];
+          const token = typeof value === 'string' && field === true ? value : typeof value === 'object' && typeof field === 'string' && Object.hasOwn(value, field) ? value[field] : undefined;
+          return token ? pushWithBoundIdentity(push, argv[2], token, cwd, signal) : { status: 'missing-fields' };
+        } };
     } },
 ];
 

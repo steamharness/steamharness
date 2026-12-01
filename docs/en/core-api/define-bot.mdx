@@ -219,6 +219,31 @@ Credential queries follow **Settings → Permissions → Agent permissions**. If
 
 In Workspace mode, Studio keeps conversation approvals in local memory and never exports them. New or forked conversations, a different credential or mapping, and a Studio restart require approval again. Using temporary variables requires an updated Studio and project runtime.
 
+## Reuse settings across Bot runs
+
+Open **Bot management → Variables and bindings** in project details in Studio desktop or Studio Web. The Launchpad edits defaults for the selected Bot or instance. Open project information from a Bot chat and select **This conversation** to override a default. Each row shows its source. Choose **Restore inheritance** to use the Bot default on the next call.
+
+You can also ask the Bot to keep report columns `date` and `count` and use the `west` region for this conversation. `bot_vars` stores named JSON strings, numbers, booleans, `null`, arrays and objects. Use `scope: "bot"` for defaults or `scope: "conversation"` for an override. Choose your own variable names. Save passwords and tokens through secure input. Put only the vault alias, kind and optional field name in a credential reference.
+
+Use `bot_bindings` to supply variables to a managed operation. These two calls give a managed `report build` child process `REGION=west`. Both tools support `list`, `get`, `set` and `delete`.
+
+```json
+{"action":"set","scope":"conversation","name":"deploy.region","definition":{"value":"west"}}
+```
+
+```json
+{"action":"set","name":"build-report","definition":{"operation":"command.run","target":"report","argvPrefix":["build"],"environment":{"REGION":"deploy.region"}}}
+```
+
+To supply a command-line option, bind `flags: {"--region":"deploy.region"}`. The managed command receives `--region=west`. An explicit `--region` takes precedence. Use `parameters` for public tool arguments. A missing variable, an incompatible credential or a conflicting target stops the call. Managed operations apply bindings. An ordinary terminal uses its own environment.
+
+### Use separate Git identities for the same repository
+
+1. Tell the Bot which name and email to use for commits. It can bind public variables to `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME` and the corresponding email variables for managed `git commit` calls.
+2. Set up push authentication separately. Save the token and define a variable as `{"credential":{"alias":"work-token","kind":"api-key"}}`. Bind it to `SERVICE_TOKEN` for `git push`.
+3. Give the Bot the remote name, exact HTTPS repository URL and authentication username. It can store these in a public variable and reference it through `constraints.gitPush`. The object takes `remote`, `url`, `username` and `tokenEnv`. For an SSH remote, include the exact SSH push URL in `from` to allow that mapping.
+4. Ask the Bot to push. It uses the form `git push origin HEAD:refs/heads/<branch>`. Studio checks that the remote resolves to a single matching push URL, applies the current approval policy and sends the commit over HTTPS. Your repository retains its `origin` and your personal Git settings.
+
 ## Bot files
 
 A Bot can keep drafts, working copies of downloads and intermediate output under `temp/YYYY-MM-DD/`, and save reports and other deliverables under `artifacts/YYYY-MM-DD/`. The date follows local time on the execution host. The host creates directories on the first write or local shell call. Project source stays in the workspace, and other output locations requested by the user still follow the usual permissions.

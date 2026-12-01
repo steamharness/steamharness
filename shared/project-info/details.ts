@@ -49,7 +49,7 @@ export interface ProjectRuntimeDependency {
 	archive?: { version: string; sha256: string } | { error: 'missing' | 'unreadable' };
 }
 
-export type ProjectBotAction = 'artifacts' | 'memory' | 'credentials';
+export type ProjectBotAction = 'artifacts' | 'memory' | 'settings' | 'credentials';
 
 export function projectBotManagementLabel(t: ProjectDetailsLabel): string {
 	return t('Bot management', 'Bot 管理');
@@ -59,6 +59,7 @@ export function projectBotAction(kind: ProjectBotAction, t: ProjectDetailsLabel)
 	switch (kind) {
 		case 'artifacts': return [t('Artifact library', '产物库'), 'archive'];
 		case 'memory': return [t('Memory management', '记忆管理'), 'database'];
+		case 'settings': return [t('Variables and bindings', '变量与绑定'), 'symbol-variable'];
 		case 'credentials': return [t('Credential management', '凭据管理'), 'key'];
 	}
 }

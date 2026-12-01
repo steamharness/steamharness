@@ -1,3 +1,5 @@
+import { applyBotBindings } from "./bot-bindings";
+import { settingsFor } from "./bot-settings";
 import { randomUUID } from "node:crypto";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { NodeContext, UserInputRequest } from "../types/context";
@@ -41,13 +43,17 @@ export function createBotCredentialUseTool(context: NodeContext, agentPolicy: Ag
     description: "Use a saved credential by alias with an authorized Studio operation. Returns operation data or status, never the credential itself. " + BOT_CREDENTIAL_VISIBILITY,
     parameters: { type: "object", additionalProperties: false, required: ["connector", "operation", "args"], properties: {
       name: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,63}$", description: "The saved alias in this Bot scope. Omit only for a host operation that does not consume a credential." },
+      binding: { type: "string", description: "Optional saved binding name. Its operation and actual target must match. Matching defaults are also applied automatically." },
       connector: { type: "string", enum: ["host"] },
       operation: { type: "string", enum: host.map(operation => operation.id) },
       args: { type: "object", additionalProperties: true, description: hostDescription },
     } },
     replay: "never",
     async execute(_id: string, input: unknown, signal?: AbortSignal) {
-      const credentialUse = parseBotCredentialUse(input);
+      if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid managed operation.");
+      const { binding, ...descriptor } = input as Record<string, unknown>;
+      if (binding !== undefined && typeof binding !== "string") throw new Error("Invalid binding name.");
+      const credentialUse = applyBotBindings(parseBotCredentialUse(descriptor), settingsFor(context), binding);
       if (!host.some(operation => operation.id === credentialUse.operation)) throw new Error("This credential operation is not supported by the local Studio host.");
       const request = { requestId: `credential:${randomUUID()}`, nodeName: "bot-credential-use",
         title: "Use a saved Bot credential", params: [], credentialUse, createdAt: new Date(),

@@ -1,0 +1,9 @@
+.bot-settings-dialog { width: min(700px, calc(100vw - 24px)); }
+.bot-settings-controls, .bot-settings-dialog li { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.bot-settings-dialog label { display: grid; gap: 4px; }
+.bot-settings-dialog ul { padding: 0; list-style: none; }
+.bot-settings-dialog li { align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.bot-settings-dialog li strong { flex: 1; overflow-wrap: anywhere; }
+.bot-settings-dialog small { color: var(--vscode-descriptionForeground); }
+.bot-settings-dialog form { display: grid; gap: 8px; }
+.bot-settings-dialog textarea { resize: vertical; font-family: var(--vscode-editor-font-family, monospace); }

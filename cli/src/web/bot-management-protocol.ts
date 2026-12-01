@@ -1,7 +1,8 @@
-export type BotPanelKind = 'artifacts' | 'memory';
+export type BotPanelKind = 'artifacts' | 'memory' | 'settings';
 
 export type BotPanelRequest = { kind: 'artifacts'; route: string; method: string }
   | { kind: 'memory'; input: object }
+  | { kind: 'settings'; collection: 'variables' | 'bindings'; input: object }
   | { kind: 'save'; id: string };
 
 export type BotPanelResponse = { status: number; json?: unknown; preview?: { bytes: ArrayBuffer; mime: string; truncated: boolean } };

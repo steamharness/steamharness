@@ -26,7 +26,7 @@ async function eventually(predicate) {
   }
 }
 
-async function fixture(t, { managed = false } = {}) {
+async function fixture(t, { managed = false, kind = 'artifacts', supportsSettings = false } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-bot-management-view-')));
   let registration, dispose;
   t.after(async () => {
@@ -36,6 +36,10 @@ async function fixture(t, { managed = false } = {}) {
   });
   const project = path.join(root, 'bot'), folder = path.join(root, 'bound');
   await mkdir(project); await mkdir(folder);
+  if (supportsSettings) for (const name of ['steamharness', '@steamharness/cli']) {
+    const directory = path.join(project, 'node_modules', name); await mkdir(directory, { recursive: true });
+    await writeFile(path.join(directory, 'package.json'), JSON.stringify({ name, steamharnessBotSettingsVersion: 1 }));
+  }
   const projectId = randomUUID(), entryId = 'main';
   // No executable exists. The Launchpad must only read the declaration.
   await writeFile(path.join(project, 'steamharness.json'), JSON.stringify({ id: projectId, name: 'Fixture', version: '1.0.0', defaultEntry: entryId,
@@ -81,11 +85,11 @@ async function fixture(t, { managed = false } = {}) {
       async postMessage(message) { messages.push(message); if (message.type === 'response') responses.set(message.id, message.result); },
     },
     onDidDispose: callback => { dispose = callback; return { dispose() {} }; },
-  }, { state: { uri: uri(managed ? path.join(root, 'copy.code-workspace') : project).toString(), projectId, entryId, kind: 'artifacts', owner } },
+  }, { state: { uri: uri(managed ? path.join(root, 'copy.code-workspace') : project).toString(), projectId, entryId, kind, owner } },
   { onCancellationRequested: () => ({ dispose() {} }) });
   await receive({ type: 'init' });
   assert.equal(messages[0].status, 'ready');
-  return { root, project, folder, trusted, workers, responses, writes, saveShown: () => saveShown, saveSelected,
+  return { root, project, folder, trusted, workers, responses, messages, writes, saveShown: () => saveShown, saveSelected,
     newOwner: () => { owner = 'owner-b'; scope.lifetime.abort(); }, rebind: () => { instanceId = randomUUID(); },
     dispose, uri, run: (id, request = list) => { void receive({ type: 'request', id, request }); }, cancel: id => { void receive({ type: 'cancel', id }); } };
 }
@@ -168,4 +172,17 @@ test('closing the panel drops queued work and suppresses late worker results', a
   await wait(0);
   assert.equal(f.workers.length, 4);
   assert.equal(f.responses.size, 0);
+});
+
+
+test('the settings view uses the selected instance and marks older runtimes for upgrade', async t => {
+  const request = { kind: 'settings', collection: 'variables', input: { action: 'list' } };
+  const old = await fixture(t, { kind: 'settings' });
+  assert.equal(old.messages[0].upgrade, true); old.run(1, request);
+  await eventually(() => old.responses.has(1)); assert.equal(old.responses.get(1).status, 409); assert.equal(old.workers.length, 0);
+  const current = await fixture(t, { kind: 'settings', managed: true, supportsSettings: true });
+  assert.equal(current.messages[0].upgrade, false); assert.equal(current.messages[0].instance, true);
+  current.run(1, request); await eventually(() => current.workers.length === 1);
+  current.workers[0].complete({ status: 200, json: { entries: [] } });
+  await eventually(() => current.responses.has(1)); assert.equal(current.responses.get(1).status, 200);
 });

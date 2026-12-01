@@ -11,29 +11,33 @@ const FILE_VARIABLE = 'STEAMHARNESS_BOT_CREDENTIAL_FILE';
 const MAX_OUTPUT = 24 * 1024;
 const inheritedVariable = /^(?:PATH|HOME|TMP(?:DIR)?|TEMP|LANG|LC_[A-Z_]+|SYSTEMROOT|USERPROFILE|WINDIR)$/i;
 
-export type BotCredentialCommand = { program: string; args: string[]; env?: Record<string, string | true> };
+export type BotCredentialCommand = { program: string; args: string[]; publicEnv?: Record<string, string>; env?: Record<string, string | true> };
 
 export const credentialEnvName = (name: string): boolean => /^[a-z_][a-z0-9_]{0,127}$/i.test(name)
   && !inheritedVariable.test(name) && !/^(?:steamharness_|node_|ld_|dyld_|bash_env$|env$|python(?:home|path)$)/i.test(name)
   && !['__proto__', 'constructor', 'prototype'].includes(name.toLowerCase());
 
 /** Use only the child environment, or the original POSIX anonymous descriptor. */
-export async function runBotCredentialCommand(command: BotCredentialCommand, stored: StoredHttpCredential, cwd: string, signal: AbortSignal): Promise<BotCredentialHostResult> {
-  if (!command.env && !botCredentialFileSupported) return { status: 'failed', reason: 'invalid-operation' };
+export async function runBotCredentialCommand(command: BotCredentialCommand, stored: StoredHttpCredential | undefined, cwd: string, signal: AbortSignal): Promise<BotCredentialHostResult> {
+  if (stored !== undefined && !command.env && !botCredentialFileSupported) return { status: 'failed', reason: 'invalid-operation' };
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
   let directory: string | undefined, writer: FileHandle | undefined, reader: FileHandle | undefined;
   try {
     deadline.throwIfAborted();
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => inheritedVariable.test(key)));
+    for (const [name, value] of Object.entries(command.publicEnv ?? {})) {
+      if (!credentialEnvName(name) || typeof value !== 'string' || value.includes('\0')) return { status: 'failed', reason: 'invalid-operation' };
+      env[name] = value;
+    }
     if (command.env) {
       for (const [variable, field] of Object.entries(command.env)) {
         if (!credentialEnvName(variable)) return { status: 'failed', reason: 'invalid-operation' };
         const value = typeof stored === 'string' ? field === true ? stored : undefined
-          : typeof field === 'string' && Object.hasOwn(stored, field) ? stored[field] : undefined;
+          : stored !== undefined && typeof field === 'string' && Object.hasOwn(stored, field) ? stored[field] : undefined;
         if (value === undefined) return { status: 'missing-fields' };
         env[variable] = value;
       }
-    } else {
+    } else if (stored !== undefined) {
       directory = await mkdtemp(path.join(tmpdir(), 'steamharness-credential-'));
       const file = path.join(directory, 'value');
       writer = await open(file, 'wx', 0o600);
@@ -46,7 +50,7 @@ export async function runBotCredentialCommand(command: BotCredentialCommand, sto
       env[FILE_VARIABLE] = '/dev/fd/3';
     }
     deadline.throwIfAborted();
-    const secrets = typeof stored === 'string' ? [stored, ...stored.split(/\r?\n/).filter(line => line.length >= 16)] : Object.values(stored);
+    const secrets = typeof stored === 'string' ? [stored, ...stored.split(/\r?\n/).filter(line => line.length >= 16)] : Object.values(stored ?? {});
     const stdio: ['ignore', 'pipe', 'pipe', number?] = ['ignore', 'pipe', 'pipe'];
     if (reader) stdio.push(reader.fd);
     const group = process.platform !== 'win32';

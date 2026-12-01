@@ -13,6 +13,7 @@ import { agentRuntimeSessionKey, type RuntimeHistoryLease, type RuntimePersisten
 import { SnapshotMemoryStorage } from "./memory";
 import { createLocalOutputJournal } from "./output-journal";
 import { createSqliteBotMemoryStore, type BotMemoryStore } from "./bot-memory";
+import { BOT_SETTINGS_SCHEMA, openBotSettings } from "./bot-settings";
 import { createBotFileWorkspace } from "./bot-files";
 import { createBotArtifactStore } from "./bot-artifacts";
 
@@ -20,6 +21,9 @@ export interface LocalRuntimePersistenceOptions {
   /** Host-owned directory, isolated by project/entry and optionally account. */
   directory: string;
   allowBotArtifactPublish?: boolean;
+  allowBotSettings?: boolean;
+  /** Entry owning conversation history in this directory. */
+  botScope?: { projectId: string; entryId: string };
 }
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -37,6 +41,7 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
   const agents = new Set<() => Promise<void>>();
   const memories = new Map<string, BotMemoryStore>();
   const assertOpen = () => { if (closed) throw new Error("Local runtime persistence is closed."); };
+  let settingsReady = false;
   const db = () => {
     assertOpen();
     if (!database) {
@@ -47,6 +52,11 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
         CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,conversation_id TEXT,record TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_sessions(key TEXT PRIMARY KEY,file TEXT NOT NULL,deleted INTEGER NOT NULL DEFAULT 0);`);
     }
+    return database;
+  };
+  const settingsDatabase = () => {
+    const database = db();
+    if (!settingsReady) { database.exec(BOT_SETTINGS_SCHEMA); settingsReady = true; }
     return database;
   };
   const transaction = <T>(action: (database: DatabaseSync) => T): T => {
@@ -74,6 +84,8 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
 
   return {
     allowBotArtifactPublish: options.allowBotArtifactPublish === true,
+    allowBotSettings: options.allowBotSettings === true,
+    botSettings(scope, conversationId) { return openBotSettings(settingsDatabase, botKey(scope.projectId, scope.entryId), conversationId); },
     botFiles({ projectId, entryId }) {
       assertOpen();
       return createBotFileWorkspace(root, botKey(projectId, entryId));
@@ -116,6 +128,9 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
             const saved = JSON.parse(JSON.stringify({ ...record, revision: record.revision + 1 })) as RuntimeHistoryRecord;
             database.prepare("INSERT INTO history(kind,key,scope,revision,deleted,record) VALUES(?,?,?,?,?,?) ON CONFLICT(kind,key) DO UPDATE SET scope=excluded.scope,revision=excluded.revision,deleted=excluded.deleted,record=excluded.record")
               .run(record.kind, record.key, scope, saved.revision, Number(deleted), JSON.stringify(saved));
+            if (deleted && record.kind === "conversation" && options.botScope && (settingsReady || database.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_settings'").get())) {
+              database.prepare("DELETE FROM bot_settings WHERE bot=? AND conversation=?").run(botKey(options.botScope.projectId, options.botScope.entryId), record.key);
+            }
             if (deleted && record.kind === "run") outputs.delete(record.key);
             if (deleted && record.kind === "state") database.prepare("DELETE FROM usage WHERE conversation_id=?").run(record.key);
             return saved;

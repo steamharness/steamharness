@@ -17,7 +17,7 @@ import { acquireHostKeyboard } from './host-keyboard';
 import { prepareImageFiles } from './image-cropper';
 
 type Message = Record<string, any>;
-export interface Host { postMessage(message: Message): void | Promise<void | boolean>; getState(): unknown; setState(state: unknown): void; fileUrl?(id: string): string; keyboard?: ReturnType<typeof acquireHostKeyboard>; editing?: { readonly enabled: boolean }; readonly canOpenAttachments?: boolean; readonly canRevealAttachments?: boolean; readonly resolveLocalFiles?: (files: File[]) => Promise<string[] | undefined>; copyText?(text: string): Promise<boolean>; reloadProject?(draft?: Message): Promise<void> }
+export interface Host { requestBotSettings?(sessionId: string, collection: import('steamharness/runtime-storage').BotSettingCollection, input: object): Promise<import('steamharness/runtime-storage').BotSettingsResult>; postMessage(message: Message): void | Promise<void | boolean>; getState(): unknown; setState(state: unknown): void; fileUrl?(id: string): string; keyboard?: ReturnType<typeof acquireHostKeyboard>; editing?: { readonly enabled: boolean }; readonly canOpenAttachments?: boolean; readonly canRevealAttachments?: boolean; readonly resolveLocalFiles?: (files: File[]) => Promise<string[] | undefined>; copyText?(text: string): Promise<boolean>; reloadProject?(draft?: Message): Promise<void> }
 interface EditTarget { element: HTMLElement; selection?: { start: number; end: number; direction: 'forward' | 'backward' | 'none'; value: string } }
 
 export function acquireProjectHost(options: { live?: boolean; connectionBanner?: boolean; conversationPage?: boolean } = {}): Host {
@@ -403,6 +403,12 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
   });
   return {
     keyboard,
+    async requestBotSettings(sessionId, collection, input) {
+      const replies = await connection.request({ type: 'bot-settings', sessionId, collection, input });
+      const response = replies.find(message => message.type === 'bot-settings-result');
+      if (!response) throw new Error(t('Bot settings are unavailable.'));
+      return response.result;
+    },
     editing: { get enabled() { return editHost; } },
     copyText,
     reloadProject: async (draft) => {

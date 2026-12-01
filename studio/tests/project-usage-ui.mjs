@@ -137,7 +137,7 @@ try {
               if (message.type === 'close') modal.close();
               if (message.type === 'request') {
                 const artifact = { id: 'ba_' + 'a'.repeat(32), name: 'Summary.txt', title: 'Summary', size: 4, createdAt: '2026-11-26T00:00:00Z' };
-                const json = kind === 'artifacts' ? { artifacts: [artifact] } : { memories: [], categories: [] };
+                const json = kind === 'settings' ? { entries: [{ name: 'report.columns', scope: 'bot', revision: 'v1' }] } : kind === 'artifacts' ? { artifacts: [artifact] } : { memories: [], categories: [] };
                 post({ type: 'response', id: message.id, result: { status: 200, json } });
               }
             };
@@ -314,6 +314,14 @@ try {
     assert.equal(await credentialButton.evaluate(button => button === document.activeElement), true);
     assert.equal(await details.getByRole('heading', { name: 'Project Assistant' }).isVisible(), true);
 
+    const settingsButton = management.getByRole('button', { name: zh ? '变量与绑定' : 'Variables and bindings', exact: true });
+    await settingsButton.click();
+    const settings = page.frameLocator('.lp-bot-modal iframe').locator('.bot-settings-dialog[open]');
+    await settings.getByText('report.columns', { exact: true }).waitFor();
+    await settings.getByRole('button', { name: zh ? '关闭' : 'Close' }).click();
+    await page.locator('.lp-bot-modal').waitFor({ state: 'detached' });
+    assert.equal(await settingsButton.evaluate(button => button === document.activeElement), true);
+
     const artifactButton = management.getByRole('button', { name: zh ? '产物库' : 'Artifact library', exact: true });
     await artifactButton.click();
     const botPanel = page.frameLocator('.lp-bot-modal iframe');
@@ -346,8 +354,8 @@ try {
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await actions.count(), 1);
     assert.deepEqual(await actions.getByRole('button').allTextContents(), zh
-      ? ['产物库', '记忆管理', '凭据管理', '分身档案…', '复制分身…', '导出模板…', '导入模板…']
-      : ['Artifact library', 'Memory management', 'Credential management', 'Profile…', 'Clone…', 'Export template…', 'Import template…']);
+      ? ['产物库', '记忆管理', '变量与绑定', '凭据管理', '分身档案…', '复制分身…', '导出模板…', '导入模板…']
+      : ['Artifact library', 'Memory management', 'Variables and bindings', 'Credential management', 'Profile…', 'Clone…', 'Export template…', 'Import template…']);
     for (const width of [1440, 850, 410]) {
       await page.setViewportSize({ width, height: 840 });
       const layout = await management.evaluate(group => {

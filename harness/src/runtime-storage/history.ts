@@ -30,6 +30,9 @@ export interface BotMemoryDirectories {
 }
 
 export interface RuntimePersistence {
+  /** The host admits the current run separately from providing storage for management. */
+  allowBotSettings?: boolean;
+  botSettings?(scope: BotMemoryScope, conversationId?: string): import("./bot-settings").BotSettings;
   /** Shared by this Bot's conversations; never keyed by account or conversation ID. */
   botMemory?(scope: BotMemoryScope): BotMemoryStore;
   botMemoryDirectories?: BotMemoryDirectories;

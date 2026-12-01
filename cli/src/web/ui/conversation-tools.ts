@@ -25,6 +25,7 @@ export interface ProjectSettingsOptions {
   configurations?: ProjectConfigurationsPanel;
   artifacts?: { available(): boolean; open(): void };
   memory?: { available(): boolean; open(): void };
+  settings?: { available(): boolean; open(): void };
   credentials?: { available(): boolean; open(): void };
   tools?(): { parameters: Parameters; policies: ToolPolicies; changed(policies: ToolPolicies): void; readOnly?: boolean };
   usage?: { available(): boolean; load(requestId: string): void };
@@ -123,7 +124,7 @@ export class ConversationTools {
     const label = (en: string, zh: string) => locale() === 'zh-CN' ? zh : en;
     const { group, controls } = projectDetailActionGroup(document, projectBotManagementLabel(label), 'h4');
     const entry = project.entries.filter(entry => entry.type === 'bot').length > 1 ? project.name : undefined;
-    for (const kind of ['artifacts', 'memory', 'credentials'] as const) {
+    for (const kind of ['artifacts', 'memory', 'settings', 'credentials'] as const) {
       const feature = kind === 'credentials' && this.detailsHost?.webCredentials ? {
         available: () => this.detailsHost?.webCredentials === true, open: () => this.detailsHost?.openWebCredentials(),
       } : this.settings[kind];

@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+import { BOT_SETTINGS_SCHEMA, openBotSettings } from "./bot-settings";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord";
 import { RuntimeStorageError, type AgentSessionSnapshot, type AgentStorageWrite, type Id, type RuntimeHistoryRecord, type Seq } from "./contract";
@@ -12,8 +14,15 @@ export function createMemoryRuntimePersistence(): RuntimePersistence {
   const deletedAgents = new Set<string>();
   const usage = new Map<string, import("../token-usage").TokenUsageEntry>();
   const deleted = new Set<string>();
+  let settingsDb: DatabaseSync | undefined;
   const memories = new Map<string, BotMemoryStore>();
   return {
+    botSettings(scope, conversationId) {
+      return openBotSettings(() => {
+        if (!settingsDb) { settingsDb = new DatabaseSync(":memory:"); settingsDb.exec(BOT_SETTINGS_SCHEMA); }
+        return settingsDb;
+      }, JSON.stringify([scope.projectId.toLowerCase(), scope.entryId]), conversationId);
+    },
     botMemory(scope) {
       const key = JSON.stringify([scope.projectId.toLowerCase(), scope.entryId]);
       let memory = memories.get(key);
@@ -70,7 +79,7 @@ export function createMemoryRuntimePersistence(): RuntimePersistence {
       agents.set(key, new SnapshotMemoryStorage(snapshot));
     },
     async deleteSession(key) { if (activeAgents.has(key)) throw new RuntimeStorageError("RUNTIME_STORAGE_OWNER_CONFLICT", "Agent session has an execution owner."); agents.delete(key); deletedAgents.add(key); },
-    async close() { owned.clear(); activeAgents.clear(); for (const memory of memories.values()) memory.close(); memories.clear(); },
+    async close() { settingsDb?.close(); settingsDb = undefined; owned.clear(); activeAgents.clear(); for (const memory of memories.values()) memory.close(); memories.clear(); },
   };
 }
 

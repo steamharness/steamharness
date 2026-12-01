@@ -58,9 +58,12 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
   return async (project: CredentialProject, entryId: string, label: string, request: BotCredentialAction, signal: AbortSignal, lifetime?: AbortSignal,
     authorize?: () => Promise<boolean>, browserVault?: BrowserBotCredentialVault): Promise<BotCredentialResult> => {
     const canPersist = async () => await (browserVault?.available() ?? canAccessBotCredentialStorage(context)) && (!authorize || await authorize());
+    const publicCommand = request.action === 'use' && request.use.operation === 'command.run' && request.use.name === undefined;
+    const canExecute = publicCommand ? async () => vscode.workspace.isTrusted && !signal.aborted && !lifetime?.aborted
+      && (!authorize || await authorize()) && (!browserVault || await browserVault.authorized()) : canPersist;
     const reuse = request.action === 'use' && request.approval?.mode === 'reuse';
     const auto = request.action === 'use' && request.approval?.mode === 'auto';
-    const metadata = request.action === 'use' && request.use.name === undefined;
+    const metadata = request.action === 'use' && request.use.operation === 'vault.list';
     const silent = reuse || auto || metadata;
     const grants = lifetime && !lifetime.aborted ? approvals.get(lifetime) : undefined;
     if (reuse && !grants?.size) return 'approval-required';
@@ -80,7 +83,7 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
       signal.throwIfAborted();
       const blocked = queryBlock();
       if (blocked) return blocked;
-      if (!await canPersist()) {
+      if (!await canExecute()) {
         if (reuse) return 'approval-required';
         if (auto || metadata) return { status: 'failed', reason: 'storage-unavailable' };
         void vscode.window.showWarningMessage(request.action === 'use' ? t('System-protected credential storage is unavailable. No query was sent.')
@@ -105,6 +108,9 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
           const blocked = queryBlock();
           return blocked ?? { status: 'ok', data: { credentials: matches.slice(0, 100), total: matches.length } };
         }
+        const cwd = project.folderBot?.directory ?? project.assistant?.workdir ?? project.folderPath;
+        if (hosted.verifyTarget) try { await hosted.verifyTarget(cwd, signal); }
+        catch { return { status: 'failed', reason: 'target-blocked' }; }
         // Workspace command use is per call. Auto Approve is a separate host policy.
         if (reuse && hosted.delivery === 'command') return 'approval-required';
         const grantKey = approval && approval.mode !== 'auto' && lifetime && !lifetime.aborted && hosted.delivery !== 'command'
@@ -117,7 +123,7 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
           const { target, detail } = hosted;
           const choices = [{ label: t('Allow once'), description: target, detail, conversation: false }];
           if (grantKey) choices.push({ label: t('Allow for this conversation'), description: target, detail, conversation: true });
-          const selected = await vscode.window.showQuickPick(choices, { title: t('Use {0} for {1}', use.name, label), ignoreFocusOut: true }, cancellation.token);
+          const selected = await vscode.window.showQuickPick(choices, { title: t('Use {0} for {1}', use.name ?? use.operation, label), ignoreFocusOut: true }, cancellation.token);
           if (!selected) return { status: 'declined' };
           allowConversation = selected.conversation;
         }
@@ -136,9 +142,11 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
         if (!ready) return { status: 'failed', reason: 'invalid-credential' };
         const beforeQuery = queryBlock();
         if (beforeQuery) return beforeQuery;
+        if (!await canExecute()) return { status: 'denied', reason: 'blocked-policy' };
+        signal.throwIfAborted();
         const values = stored.filter(value => value != null);
-        const raw = await hosted.run(values, signal, project.folderBot?.directory ?? project.assistant?.workdir ?? project.folderPath);
-        if (!await canPersist()) return { status: 'denied', reason: 'blocked-policy' };
+        const raw = await hosted.run(values, signal, cwd);
+        if (!await canExecute()) return { status: 'denied', reason: 'blocked-policy' };
         signal.throwIfAborted();
         const afterQuery = queryBlock();
         // A policy change after execution must not trigger a second run through the approval fallback.

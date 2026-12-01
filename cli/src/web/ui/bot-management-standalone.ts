@@ -1,3 +1,4 @@
+import { openBotSettings } from './bot-settings';
 import { BotArtifactLibrary } from './bot-artifacts';
 import { BotMemoryPanel, type MemoryDirectoryScope } from './bot-memory';
 import { t } from '../localization';
@@ -36,7 +37,7 @@ function request(input: BotPanelRequest, signal?: AbortSignal): Promise<Response
 window.addEventListener('pagehide', () => viewLifetime.abort(), { once: true });
 const close = () => { viewLifetime.abort(); host.postMessage({ type: 'close' }); };
 
-type PanelInit = { type: 'init'; kind: BotPanelKind; status: 'ready' | 'untrusted' | 'unavailable'; name?: string; instance?: boolean;
+type PanelInit = { type: 'init'; kind: BotPanelKind; status: 'ready' | 'untrusted' | 'unavailable'; name?: string; instance?: boolean; upgrade?: boolean;
   directories?: Omit<MemoryDirectoryScope, 'selectable'> };
 window.addEventListener('message', (event: MessageEvent<PanelInit | { type: 'response'; id: number; result: BotPanelResponse }>) => {
   const data = event.data;
@@ -54,6 +55,12 @@ window.addEventListener('message', (event: MessageEvent<PanelInit | { type: 'res
       });
       artifacts.configure('ready', identity);
       artifacts.open();
+    } else if (data.kind === 'settings') {
+      openBotSettings({ identity, upgrade: data.upgrade, onClose: close, request: async (collection, input) => {
+        const response = await request({ kind: 'settings', collection, input });
+        if (!response.ok) throw new Error(t('Bot settings are unavailable.'));
+        return response.json();
+      } });
     } else {
       const memory = new BotMemoryPanel({ request: (input, signal) => request({ kind: 'memory', input }, signal), onClose: close });
       memory.configure('ready', identity, data.directories && { ...data.directories, selectable: true });

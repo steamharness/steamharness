@@ -18,6 +18,11 @@ export async function manageBotStorage(target: BotStorageScope, request: Exclude
       return readBotArtifactResult(new URL(`/api/bot-artifacts${request.route}`, 'http://localhost'), request.method,
         persistence.botArtifacts?.(target.bot), undefined, 8 * 1024 * 1024);
     }
+    if (request.kind === 'settings') {
+      const store = persistence.botSettings?.(target.bot);
+      if (!store) return { status: 409, json: { code: 'BOT_SETTINGS_UPGRADE' } };
+      return { status: 200, json: store.manage(request.collection, request.input) };
+    }
     const { projectPath, ...fields } = request.input as Record<string, unknown>;
     if (projectPath !== undefined && (!target.directories || typeof projectPath !== 'string')) throw botMemoryDirectoryError();
     const directories = target.directories && createWebBotMemoryDirectories(target.directories, {

@@ -20,7 +20,7 @@ let tools: Tool[], policies: ToolPolicies;
 let botManagementAvailable: boolean;
 let listener: EventListener | undefined;
 const policiesChanged = vi.fn();
-const openArtifacts = vi.fn(), openMemory = vi.fn(), openCredentials = vi.fn();
+const openArtifacts = vi.fn(), openMemory = vi.fn(), openSettings = vi.fn(), openCredentials = vi.fn();
 const emit = (data: unknown) => window.dispatchEvent(new MessageEvent('message', { source: null, data }));
 const settle = () => vi.advanceTimersByTimeAsync(0);
 const tab = (id: string) => document.querySelector<HTMLButtonElement>(`.project-information-tabs [data-tab=${id}]`)!;
@@ -49,6 +49,7 @@ beforeEach(() => {
     account: () => host.postMessage({ type: 'open-account' }),
     configurations,
     artifacts: { available: () => botManagementAvailable, open: openArtifacts },
+    settings: { available: () => botManagementAvailable, open: openSettings },
     memory: { available: () => botManagementAvailable, open: openMemory },
     credentials: { available: () => botManagementAvailable, open: openCredentials },
     tools: () => ({ parameters: { fields: [], tools }, policies, changed: policiesChanged, readOnly }),
@@ -115,6 +116,7 @@ it.each(['en', 'zh-CN'] as const)('places Bot management in the details and leav
   const actions = [
     [zh ? '产物库' : 'Artifact library', openArtifacts],
     [zh ? '记忆管理' : 'Memory management', openMemory],
+    [zh ? '变量与绑定' : 'Variables and bindings', openSettings],
     [zh ? '凭据管理' : 'Credential management', openCredentials],
   ] as const;
   for (const [label, handler] of actions) {

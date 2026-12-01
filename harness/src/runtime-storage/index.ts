@@ -14,3 +14,5 @@ export { createServerAgentStorage, ServerAgentStorage, type ServerAgentStorageOp
 // is used by trusted storage backends, never to execute project code on Server.
 export { apply as applyAgentDocumentDelta } from "@earendil-works/chord/delta";
 export { StorageRequestError as AgentStorageRequestError } from "@earendil-works/pi-durable";
+
+export type { BotSettings, BotSetting, BotSettingScope, BotSettingCollection, BotSettingsResult, BotVariable, BotBinding } from "./bot-settings";

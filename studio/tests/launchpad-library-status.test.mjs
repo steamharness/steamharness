@@ -96,8 +96,9 @@ for (const language of ['en', 'zh-cn']) {
     resolveLocal([{ id: 'profile', label: 'Profile' }, { id: 'clone', label: 'Clone' }]);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(group.querySelectorAll('.lp-detail-group-actions').length, 1);
-    assert.deepEqual([...toolbar.children].slice(0, 3), initial);
-    assert.deepEqual([...toolbar.children].slice(3).map(button => button.dataset.detailAction), ['profile', 'clone']);
+    assert.ok(initial.some(button => button.dataset.key?.startsWith('bot-settings:')));
+    assert.deepEqual([...toolbar.children].slice(0, initial.length), initial);
+    assert.deepEqual([...toolbar.children].slice(initial.length).map(button => button.dataset.detailAction), ['profile', 'clone']);
     assert.equal(f.window.document.activeElement, initial[0]);
     initial[0].click();
     f.library.closeBotModal();

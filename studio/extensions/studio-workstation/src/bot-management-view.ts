@@ -18,7 +18,7 @@ function readTarget(value: unknown): TargetInput | undefined {
   if (!value || typeof value !== 'object') return;
   const input = value as Record<string, unknown>;
   const { kind, uri, entryId, projectId, owner } = input;
-  if ((kind === 'artifacts' || kind === 'memory') && typeof uri === 'string' && (entryId === undefined || typeof entryId === 'string')
+  if ((kind === 'artifacts' || kind === 'memory' || kind === 'settings') && typeof uri === 'string' && (entryId === undefined || typeof entryId === 'string')
     && (projectId === undefined || typeof projectId === 'string') && (owner === null || typeof owner === 'string')) return { kind, uri, projectId, entryId, owner };
 }
 
@@ -27,6 +27,8 @@ function readRequest(panel: BotPanelKind, value: unknown): BotPanelRequest | und
   const input = value as Record<string, unknown>;
   if (panel === 'memory' && input.kind === 'memory' && input.input && typeof input.input === 'object' && !Array.isArray(input.input)
     && Buffer.byteLength(JSON.stringify(input.input)) <= 96 * 1024) return { kind: 'memory', input: input.input };
+  if (panel === 'settings' && input.kind === panel && (input.collection === 'variables' || input.collection === 'bindings') && input.input && typeof input.input === 'object' && !Array.isArray(input.input)
+    && Buffer.byteLength(JSON.stringify(input.input)) <= 16_384) return { kind: panel, collection: input.collection, input: input.input };
   if (panel !== 'artifacts') return;
   if (input.kind === 'save' && typeof input.id === 'string' && botArtifactId.test(input.id)) return { kind: 'save', id: input.id };
   if (input.kind === 'artifacts' && typeof input.route === 'string' && input.route.length < 100 && botArtifactRoute.test(input.route)
@@ -100,6 +102,7 @@ export function registerBotManagementView(context: vscode.ExtensionContext, opti
       const perform = async (selected: Selection, request: BotPanelRequest, jobSignal: AbortSignal): Promise<BotPanelResponse> => {
         const signal = AbortSignal.any([selected.signal, jobSignal]);
         if (!await authorized(selected, signal)) return { status: 403 };
+        if (request.kind === 'settings' && !await selected.target.supportsSettings()) return { status: 409, json: { code: 'BOT_SETTINGS_UPGRADE' } };
         const run = (action: Operation) => storageRequest(workerFile, selected.target.storage, action, AbortSignal.any([signal, AbortSignal.timeout(30_000)]));
         if (request.kind === 'save') {
           const meta = await run({ kind: 'artifacts', route: `/${request.id}`, method: 'GET' });
@@ -127,7 +130,7 @@ export function registerBotManagementView(context: vscode.ExtensionContext, opti
           if (lifetime.signal.aborted) return;
           const target = selected && selected !== 'untrusted' && await authorized(selected, selected.signal) ? selected.target : undefined;
           post({ type: 'init', kind: input.kind, status: target ? 'ready' : selected === 'untrusted' ? 'untrusted' : 'unavailable',
-            name: target?.name, instance: target?.instance, directories: target?.storage.directories });
+            ...(input.kind === 'settings' && target && { upgrade: !await target.supportsSettings() }), name: target?.name, instance: target?.instance, directories: target?.storage.directories });
           return;
         }
         if (!Number.isSafeInteger(message.id) || message.id! < 1) return;

@@ -1,4 +1,4 @@
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isProjectEntryId, PROJECT_RELEASE_FILE, PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
@@ -10,6 +10,7 @@ export interface BotStorageTarget {
   storage: BotStorageScope;
   name: string;
   instance: boolean;
+  supportsSettings(): Promise<boolean>;
   recheck(): Promise<boolean>;
 }
 
@@ -59,6 +60,18 @@ async function readBinding(input: TargetInput, options: TargetOptions) {
     release: await releaseStamp(canonical) };
 }
 
+async function supportsBotSettings(directory: string): Promise<boolean> {
+  return (await Promise.all(['steamharness', '@steamharness/cli'].map(async name => {
+    const file = await open(path.join(directory, 'node_modules', name, 'package.json'), 'r');
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size > 256 * 1024) return false;
+      const manifest = JSON.parse(await file.readFile('utf8'));
+      return manifest.name === name && manifest.steamharnessBotSettingsVersion === 1;
+    } finally { await file.close(); }
+  }))).every(Boolean);
+}
+
 export async function resolveBotStorageTarget(input: TargetInput, options: TargetOptions & { storage: string; signal?: AbortSignal }): Promise<BotStorageTarget | 'untrusted' | undefined> {
   const binding = await readBinding(input, options);
   if (!binding || binding === 'untrusted') return binding;
@@ -69,6 +82,7 @@ export async function resolveBotStorageTarget(input: TargetInput, options: Targe
   const directories = directory ? { kind: 'folder-context' as const, primary: directory, roots: [directory] }
     : assistant ? { kind: 'workspace-roots' as const, primary: workdir, roots: [workdir] } : undefined;
   return { storage: { root, runtimeDirectory: path.join(location, 'runtime'), bot, directories }, name, instance: instanceId !== undefined,
+    supportsSettings: () => supportsBotSettings(canonical).catch(() => false),
     async recheck() {
       const current = await readBinding(input, options).catch(() => undefined);
       // Recheck identity and trust without hashing every release file for each operation.

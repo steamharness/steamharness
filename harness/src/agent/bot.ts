@@ -26,6 +26,7 @@ import { createOutputNode, createOutputPayload } from "../node/output/index";
 import { HarnessError } from "../workflow/errors";
 import { AGENT_ANSWER_ITEM_ID } from "./output-items";
 import { botMemoryDefault, type BotMemoryOptions } from "./memory-configuration";
+import { BOT_SETTINGS_TOOLS } from "./bot-settings";
 import { BOT_MEMORY_TOOL_DEFINITIONS } from "./memory";
 import { BOT_FILE_TOOL_DEFINITIONS, BOT_FILE_TOOL_NAMES } from "./bot-files";
 import { BOT_ARTIFACT_TOOL } from "./bot-artifact";
@@ -133,7 +134,7 @@ export function assertBotLLMOptions(value: unknown): asserts value is BotLLMOpti
 }
 export function botTools(agent: Pick<AgentProjectOptions, "tools" | "session" | "skills"> & { createSession?: unknown } = {}, overrides: ToolPermissionDefinition[] = []): ToolPermissionDefinition[] {
   normalizeToolPermissionDefinitions(overrides);
-  const defaults = [...readAgentToolDefinitions(agent.tools), ...BOT_MEMORY_TOOL_DEFINITIONS, ...BOT_FILE_TOOL_DEFINITIONS, BOT_ARTIFACT_TOOL, BOT_JSON_SUMMARY_DEFINITION, BOT_CREDENTIAL_TOOL, BOT_CREDENTIAL_USE_TOOL,
+  const defaults = [...readAgentToolDefinitions(agent.tools), ...BOT_MEMORY_TOOL_DEFINITIONS, ...BOT_SETTINGS_TOOLS, ...BOT_FILE_TOOL_DEFINITIONS, BOT_ARTIFACT_TOOL, BOT_JSON_SUMMARY_DEFINITION, BOT_CREDENTIAL_TOOL, BOT_CREDENTIAL_USE_TOOL,
     { name: "update_plan", label: "Task plan", enabled: true, autoApprove: true },
     ...(agent.session?.subagents || agent.createSession ? [{ name: "subagent", label: "Delegate task", enabled: true, autoApprove: true }] : []),
     ...(agent.skills ? [{ name: "skill", label: "Skills", enabled: true, autoApprove: true }] : []),

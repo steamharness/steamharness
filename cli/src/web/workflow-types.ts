@@ -230,6 +230,7 @@ export interface Run {
   resumeAfterRequestId?: string;
   toolPermissionPolicies?: ToolPolicies;
   /** Internal host admission; never read from browser or model arguments. */
+  allowBotSettings?: true;
   allowBotArtifactPublish?: true;
   allowBotCredentialInput?: true;
   allowBotCredentialStructured?: true;

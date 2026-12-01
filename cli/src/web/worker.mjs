@@ -246,6 +246,7 @@ try {
     const { createLocalRuntimePersistence, BOT_MEMORY_DIRECTORY_VERSION } = await import(resolve('steamharness/runtime-storage', coreUrl));
     const runtimeDirectory = path.join(dataDir, 'runtime');
     runtimePersistence = createLocalRuntimePersistence({ directory: runtimeDirectory,
+      allowBotSettings: request.method === 'run' && request.runtimeHost?.kind === 'studio' && request.allowBotSettings === true,
       allowBotArtifactPublish: request.method === 'run' && request.runtimeHost?.kind === 'studio' && request.allowBotArtifactPublish === true && !request.folderBot?.background });
     if (request.method === 'run' && request.runtimeHost?.kind === 'studio' && BOT_MEMORY_DIRECTORY_VERSION === 1) {
       const scope = botMemoryDirectoryScope(request.project, request.folderBot);

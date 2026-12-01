@@ -1,6 +1,7 @@
 {
   "name": "@steamharness/cli",
   "steamharnessProjectRuntime": "archive-manifest",
+  "steamharnessBotSettingsVersion": 1,
   "version": "0.2.11",
   "license": "MIT",
   "packageManager": "pnpm@10.15.1",

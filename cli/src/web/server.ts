@@ -196,6 +196,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const allowBotCredentialInput = credentialsAllowed && request.allowBotCredentialInput && !request.readOnly && !request.entryCall ? true as const : undefined;
       const allowUse = hosted ? backgroundCredentialMode === 'capture-and-use' : credentialUse;
       const input = { ...request, allowBotArtifactPublish: artifactStore && request.allowBotArtifactPublish && !hosted ? true as const : undefined,
+        allowBotSettings: settingsAvailable && !hosted && !request.entryCall && (request.allowBotArtifactPublish || allowBotCredentialInput) ? true as const : undefined,
         allowBotCredentialInput, allowBotCredentialStructured: allowBotCredentialInput && options.host?.localBotCredentialStructured,
         allowBotCredentialUse: allowBotCredentialInput && allowUse ? true as const : undefined,
         botCredentialUseOperations: allowBotCredentialInput && allowUse ? options.host?.botCredentialUseOperations : undefined,
@@ -246,10 +247,12 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   let saved: { sessions?: ConversationSession[]; activeId?: string; selectionVersion?: number } = {};
   let pendingSave = Promise.resolve();
   const runtimeDirectory = path.join(activityDirectory, 'runtime');
-  const runtimePersistence = options.runtimePersistence ?? createLocalRuntimePersistence({ directory: runtimeDirectory });
   const botScope = { projectId: project.id, entryId: project.entryId };
+  const runtimePersistence = options.runtimePersistence ?? createLocalRuntimePersistence({ directory: runtimeDirectory, botScope });
   const localBot = localBotManagement && project.projectType === 'bot';
   const artifactStore = localBot && descriptor.tools?.some(tool => tool.name === 'bot_files_publish') ? runtimePersistence.botArtifacts?.(botScope) : undefined;
+  const settingsHost = hostKind === 'studio' && !projectOnline && !folderBot?.background && project.conversation?.engine === 'agent' && (localBot || !!credentialHost);
+  const settingsAvailable = settingsHost && !!runtimePersistence.botSettings && descriptor.tools?.some(tool => tool.name === 'bot_vars');
   const workflowDrafts = localBot && project.conversation?.engine === 'agent' && descriptor.tools?.some(tool => tool.name === 'bot_json_summary');
   let artifactRemovalRevision: number | undefined;
   const memoryStore = localBot && project.conversation?.engine === 'agent' && descriptor.runtime?.botMemoryManagementVersion === 1
@@ -334,6 +337,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     ...(isKanban ? { kanban: kanbanController!.state() } : isProject ? projectActions!.state() : { sessions: conversationState.sessions(controller.sessions) }),
     account: platformUi || aiConnection ? { ...account, signInPending: browserLogin.busy || undefined, user: account.user && { userId: account.user.userId, email: account.user.email, displayName: account.user.displayName, avatarUrl: account.user.avatarUrl } } : undefined,
     authenticationRevision: authRevision, parameterRevision, resourceRevision: resources.revision, botCredentials: !!credentialHost,
+    ...(settingsHost && { botSettings: settingsAvailable ? 'ready' : 'upgrade' }),
+    ...(localBot || settingsHost ? { botArtifactScope: { instance: !!folderBot, label: options.host?.localBotArtifactLabel || project.name } } : {}),
     ...(localBot ? { botArtifacts: artifactStore ? 'ready' : 'upgrade', artifactRemovalRevision, workflowDrafts: !!workflowDrafts,
       botMemory: project.conversation?.engine === 'llm' ? 'unsupported' : memoryStore?.manage ? 'ready' : 'upgrade',
       botMemoryDirectories: memoryScope && { ...memoryScope, selectable: !!memoryDirectories },
@@ -882,6 +887,19 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const replies: Message[] = [];
     let current = (message.sessionId ? conversationController?.sessions.find(entry => entry.id === message.sessionId) : conversationController?.current) as ConversationSession;
     if (!isKanban && !isProject && !current) { throw new Error(t("Conversation no longer exists.")); }
+    if (message.type === 'bot-settings') {
+      const selected = () => selections.get(message.clientId) ?? controller.activeId;
+      if (!settingsAvailable || !(allowDelivery || allowCredentials) || !ownership || !page || pinnedId
+        || !current || current.origin || current.agentOwnerId || !message.sessionId || current.id !== selected()
+        || !['variables', 'bindings'].includes(message.collection)) throw new Error(t('Bot settings are unavailable.'));
+      if (!['get', 'list'].includes(message.input?.action)) {
+        held.push(await ownership.edit(current.id, message.clientId, checkPage));
+        checkPage();
+        if (current.id !== selected()) throw new Error(t('Connection changed.'));
+      }
+      const result = runtimePersistence.botSettings!(botScope, current.id).manage(message.collection, message.input);
+      return [{ type: 'bot-settings-result', result }];
+    }
     const readOnly = ['ready', 'select', 'new', 'agent-open', 'trace', 'logs', 'export-message', 'usage', 'verify', 'logout'];
     if (ownership && !readOnly.includes(message.type) && !(message.type === 'session-action' && message.action === 'export')) {
       const target = message.type === 'session-action' ? controller.sessions.find(session => session.id === message.id) : current;
@@ -1292,7 +1310,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const proof = request.headers['x-steamharness-preview-credential'];
           const credentialAccess = previewCredentialKey ? sameHost && !!mount && typeof proof === 'string' && /^[a-f\d]{64}$/.test(proof)
             && timingSafeEqual(Buffer.from(proof), previewCredentialKey) : local;
-          const operation = () => handleMessage(message, local && !!artifactStore, credentialAccess && !!credentialHost, page).then(value => { messages = value; });
+          const operation = () => handleMessage(message, local && (!!artifactStore || message.type === 'bot-settings' && localBot), credentialAccess && !!credentialHost, page).then(value => { messages = value; });
           const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-takeover', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-method-state', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
             || message.type === 'agent-command' && message.command?.type === 'cancel';
           const task = concurrent ? operation() : mutations.catch(() => undefined).then(operation);
