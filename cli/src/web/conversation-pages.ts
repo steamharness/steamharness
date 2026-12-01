@@ -1,7 +1,8 @@
 // HTTP initialization and navigation can run before EventSource connects.
 const HANDSHAKE_MS = 15_000;
 const HEARTBEAT_TIMEOUT_MS = 65_000;
-const RECONNECT_GRACE_MS = 1_000;
+// Keep page-owned requests alive through several of the client's reconnect attempts.
+const RECONNECT_GRACE_MS = 15_000;
 const CLOSED_PAGE_MS = 2 * HEARTBEAT_TIMEOUT_MS;
 
 type Stream = 'socket' | 'heartbeat';

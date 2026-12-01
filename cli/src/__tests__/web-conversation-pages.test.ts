@@ -35,7 +35,7 @@ it('preserves short reconnects and ignores delayed requests from a closed docume
   const { pages, detach } = fixture();
   const first = pages.touch('first', 'heartbeat')!;
   pages.disconnect('first', first);
-  vi.advanceTimersByTime(750);
+  vi.advanceTimersByTime(2_500);
   expect(pages.touch('first', 'heartbeat')).toBe(first);
   vi.advanceTimersByTime(500);
   expect(first.aborted).toBe(false);

@@ -76,11 +76,15 @@ async function readManifest(file: string): Promise<{ root: string; manifest: Run
       for (const relative of [manifest.node, manifest.npm, manifest.pnpm]) if (!manifest.hashes[relative]) throw new Error('Missing checksum');
       // The manifest can cover the complete manager payload. Checking just its
       // entrypoints misses missing or damaged modules loaded by npm and pnpm.
-      for (const [relative, expected] of Object.entries(manifest.hashes)) {
-        if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error('Invalid checksum');
-        const hash = createHash('sha256');
-        for await (const chunk of createReadStream(await resolvePath(relative))) hash.update(chunk);
-        if (hash.digest('hex') !== expected) throw new Error('Corrupt runtime');
+      const hashes = Object.entries(manifest.hashes);
+      const parallelReads = 8;
+      for (let offset = 0; offset < hashes.length; offset += parallelReads) {
+        await Promise.all(hashes.slice(offset, offset + parallelReads).map(async ([relative, expected]) => {
+          if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error('Invalid checksum');
+          const hash = createHash('sha256');
+          for await (const chunk of createReadStream(await resolvePath(relative))) hash.update(chunk);
+          if (hash.digest('hex') !== expected) throw new Error('Corrupt runtime');
+        }));
       }
     }
     return { root, manifest, identity: createHash('sha256').update(contents).digest('hex') };

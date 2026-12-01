@@ -29,7 +29,7 @@ it('recovers automatic and manual connections over real HTTP/SSE without replayi
         request.on('data', chunk => { body += chunk; });
         request.on('end', () => {
           const message = JSON.parse(body);
-          if (message.type === 'send') {
+          if (message.type === 'resource-data') {
             stalled = true;
             response.on('close', () => { obsoleteClosed = true; });
             response.writeHead(200, { 'Content-Type': 'application/json' }); response.flushHeaders(); return;
@@ -113,7 +113,7 @@ it('recovers automatic and manual connections over real HTTP/SSE without replayi
         assert.equal(commands, 0, 'Reconnecting must not replay a model or tool command');
         assert(messages.filter(message => message.type === 'state').every(message => message.queuedInputs[0].id === 'existing'));
 
-        const obsolete = connection.request({ type: 'send', sessionId: 'original', requestId: 'input' }).then(() => { throw new Error('Obsolete response was accepted'); }, error => error.message);
+        const obsolete = connection.request({ type: 'resource-data', id: 'card' }).then(() => { throw new Error('Obsolete response was accepted'); }, error => error.message);
         await waitFor(() => stalled);
         await connection.reconnect();
         assert.match(await obsolete, /Connection interrupted|Connection changed/);

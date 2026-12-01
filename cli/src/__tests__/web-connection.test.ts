@@ -73,6 +73,29 @@ it('accepts the project reload acknowledgement after the old event stream discon
   fixture.listeners.get('pagehide')!();
 });
 
+it('accepts a pending Bot send after an idle event stream drops without asking the host to restart the project', async () => {
+  const recover = vi.fn(async () => undefined);
+  const fixture = await connectionFixture(200, true, recover);
+  fixture.listeners.get('online')!(); await vi.waitFor(() => expect(fixture.source()).toBeDefined()); fixture.open();
+  const old = fixture.source()!;
+  fixture.fire(45_000);
+  // The browser can discover the dead stream just as the user submits a message.
+  fixture.fetcher.mockResolvedValueOnce(Response.json({ messages: [{ type: 'sent', requestId: 'input' }] }));
+  await expect(fixture.connection.request({ type: 'send', requestId: 'input' })).resolves.toEqual([{ type: 'sent', requestId: 'input' }]);
+  fixture.fire(2_000); await vi.waitFor(() => expect(fixture.source()).not.toBe(old)); fixture.open();
+  expect(recover).not.toHaveBeenCalled();
+
+  let finish!: (response: Response) => void, signal!: AbortSignal;
+  fixture.fetcher.mockImplementationOnce((_url, options) => new Promise(resolve => { finish = resolve; signal = options.signal; }));
+  const pending = fixture.connection.request({ type: 'send', requestId: 'next' });
+  fixture.source()!.onerror!();
+  expect(signal.aborted).toBe(false);
+  finish(Response.json({ messages: [{ type: 'sent', requestId: 'next' }] }));
+  await expect(pending).resolves.toEqual([{ type: 'sent', requestId: 'next' }]);
+  expect(fixture.fetcher.mock.calls.filter(([url]) => url === '/api/message')).toHaveLength(2);
+  fixture.listeners.get('pagehide')!();
+});
+
 it('recovers an expired control endpoint once if the host exits before the event stream notices', async () => {
   const recover = vi.fn(async () => 'b'.repeat(64));
   const fixture = await connectionFixture(200, true, recover);
@@ -97,7 +120,7 @@ it('retries temporary session errors without marking the capability expired', as
   await vi.waitFor(() => expect(connection.source()).toBeDefined());
   connection.open();
   expect(connection.updates.at(-1)).toBe('connected');
-  expect(connection.fetcher).toHaveBeenCalledTimes(3);
+  expect(connection.fetcher).toHaveBeenCalledTimes(2);
 });
 
 it('requires a new capability after the server rejects the session with 401', async () => {
@@ -251,21 +274,25 @@ it('times out a stream that opens without a snapshot and reconnects without wait
 });
 
 it('starts another attempt when a session handshake hangs, even if abort has not settled its fetch', async () => {
-  const fixture = await connectionFixture(200);
+  const recover = vi.fn(async () => undefined);
+  const fixture = await connectionFixture(200, true, recover);
   let signal!: AbortSignal;
-  fixture.fetcher.mockImplementationOnce((_url, options) => { signal = options.signal; return new Promise(() => {}); });
+  fixture.fetcher.mockReset().mockImplementationOnce((_url, options) => { signal = options.signal; return new Promise(() => {}); })
+    .mockResolvedValue(new Response(null, { status: 200 }));
   fixture.listeners.get('online')!(); await vi.waitFor(() => expect(signal).toBeDefined());
   fixture.fire(10_000);
   expect(signal.aborted).toBe(true); expect(fixture.updates.at(-1)).toBe('reconnecting');
   fixture.fire(2_000);
   await vi.waitFor(() => expect(fixture.source()).toBeDefined()); fixture.open();
+  expect(recover).toHaveBeenCalledOnce();
   expect(fixture.updates.at(-1)).toBe('connected');
 });
 
 it('manual Retry cancels a pending attempt and reads a new snapshot immediately', async () => {
   const fixture = await connectionFixture(200);
   let finish!: (response: Response) => void, signal!: AbortSignal;
-  fixture.fetcher.mockImplementationOnce((_url, options) => { signal = options.signal; return new Promise(resolve => { finish = resolve; }); });
+  fixture.fetcher.mockReset().mockImplementationOnce((_url, options) => { signal = options.signal; return new Promise(resolve => { finish = resolve; }); })
+    .mockResolvedValue(new Response(null, { status: 200 }));
   fixture.listeners.get('online')!(); await vi.waitFor(() => expect(finish).toBeDefined());
   const reconnect = fixture.connection.reconnect();
   expect(signal.aborted).toBe(true);

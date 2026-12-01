@@ -387,15 +387,41 @@ async function runPlatformProfile(context) {
 
 function reverseProxy(tls, port) {
   const sockets = new Set();
+  const previewStreams = new Set();
+  let dropAfterSend;
   const agent = new http.Agent({ keepAlive: true, maxSockets: 16, maxFreeSockets: 6 });
-  const server = https.createServer(tls, (req, res) => {
+  const forward = (req, res, body, interrupt) => {
     const upstream = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers, agent }, incoming => {
       incoming.on('error', () => res.destroy());
-      res.writeHead(incoming.statusCode, incoming.headers); incoming.pipe(res);
+      const pipe = () => {
+        if (res.destroyed) { incoming.destroy(); return; }
+        res.writeHead(incoming.statusCode, incoming.headers);
+        incoming.pipe(res);
+      };
+      if (!interrupt) { pipe(); return; }
+      for (const stream of previewStreams) stream.destroy();
+      interrupt.resolve(previewStreams.size);
+      // The Bot accepted the input, but the HTTP receipt arrives after the SSE socket closes.
+      setTimeout(pipe, 300).unref();
     });
     upstream.on('error', () => res.destroy());
     res.once('close', () => { if (!res.writableFinished) upstream.destroy(); });
-    req.pipe(upstream);
+    if (body) upstream.end(body); else req.pipe(upstream);
+  };
+  const server = https.createServer(tls, (req, res) => {
+    const pathname = new URL(req.url, 'https://preview.example.test').pathname;
+    if (/^\/p\/[\w-]+\/entries\/[\w-]+\/api\/events$/u.test(pathname)) {
+      previewStreams.add(res); res.once('close', () => previewStreams.delete(res));
+    }
+    if (!dropAfterSend || req.method !== 'POST' || !/^\/p\/[\w-]+\/entries\/[\w-]+\/api\/message$/u.test(pathname)) {
+      forward(req, res); return;
+    }
+    void (async () => {
+      const body = Buffer.concat(await Array.fromAsync(req));
+      const interrupt = JSON.parse(body).type === 'send' ? dropAfterSend : undefined;
+      if (interrupt) dropAfterSend = undefined;
+      forward(req, res, body, interrupt);
+    })().catch(() => res.destroy());
   });
   server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
   server.on('upgrade', (req, socket, head) => {
@@ -410,7 +436,8 @@ function reverseProxy(tls, port) {
     upstream.on('response', incoming => { incoming.destroy(); socket.destroy(); });
     upstream.on('error', () => socket.destroy()); upstream.end();
   });
-  return { server, close: async () => { agent.destroy(); for (const socket of sockets) socket.destroy(); await close(server); } };
+  return { server, dropEventsDuringSend() { dropAfterSend = Promise.withResolvers(); return dropAfterSend.promise; },
+    close: async () => { agent.destroy(); for (const socket of sockets) socket.destroy(); await close(server); } };
 }
 
 let model, proxy, runner, browser, local, startupError;
@@ -422,6 +449,8 @@ const workflowReady = '#app[data-connection=connected]';
 const subject = 'Browser pairing regression';
 let modelRequests = 0, pendingModel;
 const reconnectOnly = process.argv.includes('--bot-reconnect-only');
+const idleOnly = process.argv.includes('--bot-idle-only');
+const dropIdleStream = process.argv.includes('--bot-drop-stream');
 async function checkBotReconnect(origin, previewOrigin) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'en-US' });
   const gate = Promise.withResolvers();
@@ -436,11 +465,26 @@ async function checkBotReconnect(origin, previewOrigin) {
     await home.getByRole('button', { name: 'Confirm pairing' }).click();
     const library = home.locator('.studio-launchpad');
     await library.getByRole('tab', { name: 'Library', exact: true }).click({ timeout: 60_000 });
-    await library.locator('.lp-library-loading').waitFor({ state: 'hidden' });
+    await library.locator('.lp-library-loading').waitFor({ state: 'hidden', timeout: 60_000 });
     await importFolder(home, path.join(directory, 'bot'));
+    const openedAt = performance.now();
     const tab = await openTab(home, () => library.locator('.lp-project-details').getByRole('button', { name: 'Run project', exact: true }).click());
     const failures = [];
     tab.on('requestfailed', request => { if (request.resourceType() === 'document') failures.push(`${new URL(request.url()).origin}: ${request.failure()?.errorText}`); });
+    const eventLog = [];
+    const endpoint = request => {
+      const url = new URL(request.url());
+      return url.origin === previewOrigin ? url.pathname.match(/\/api\/(?:session|events|message)$/u)?.[0] : undefined;
+    };
+    const record = (request, status) => {
+      const route = endpoint(request);
+      if (route) eventLog.push([Math.round(performance.now() - openedAt), request.method(), route, status]);
+    };
+    if (idleOnly) {
+      tab.on('request', request => record(request, 'start'));
+      tab.on('requestfailed', request => record(request, request.failure()?.errorText));
+      tab.on('response', response => record(response.request(), response.status()));
+    }
     const botFrame = (except = '') => until(async () => {
       for (const frame of tab.frames()) {
         if (frame.url() !== except && frame.url().startsWith(`${previewOrigin}/p/`) &&
@@ -453,6 +497,32 @@ async function checkBotReconnect(origin, previewOrigin) {
     });
     const first = await botFrame();
     await first.getByText('Paired fixture', { exact: true }).first().waitFor();
+    if (idleOnly) {
+      try {
+        await until(() => eventLog.some(([, , route, status]) => route === '/api/events' && status === 200), 'The Bot event stream did not open.');
+        const assets = await first.evaluate(() => Object.fromEntries(performance.getEntriesByType('resource').flatMap(entry => {
+          const file = new URL(entry.name).pathname.split('/').at(-1);
+          return ['workflow-ui.js', 'workflow-ui.css', 'codicon.ttf'].includes(file) ? [[file, entry.encodedBodySize]] : [];
+        })));
+        console.log('[Timing] Bot composer:', Math.round(performance.now() - openedAt), 'ms', JSON.stringify(assets));
+        const idle = Number(process.env.STEAMHARNESS_TEST_BOT_IDLE_MS ?? 125_000);
+        await delay(idle);
+        await first.locator('#message').fill('Message after idle');
+        const sendReceipt = tab.waitForResponse(response => endpoint(response.request()) === '/api/message' && response.request().postDataJSON()?.type === 'send');
+        const cut = dropIdleStream ? proxy.dropEventsDuringSend() : undefined;
+        await first.locator('#message').press('Enter');
+        if (cut) assert.ok(await Promise.race([cut, delay(20_000).then(() => 0)]), 'The proxy must close an open event stream during the send.');
+        assert.equal((await sendReceipt).status(), 200);
+        if (cut) await until(() => eventLog.filter(([, , route, status]) => route === '/api/events' && status === 200).length > 1, 'The event stream did not reconnect.');
+        gate.resolve();
+        await first.getByText('Paired Bot response', { exact: true }).waitFor();
+        await first.locator('#app[data-run-state=idle]').waitFor();
+        assert.equal(await first.getByText('Connection interrupted.', { exact: true }).count(), 0);
+        assert.equal(modelRequests - before, 1);
+        console.log(`[OK] Paired HTTPS Bot answered once after ${idle} ms idle.`);
+      } finally { console.log('[Preview requests]', JSON.stringify(eventLog)); }
+      return;
+    }
     await first.locator('#new').click();
     await first.locator('#message').fill('Continue after workbench reload');
     await first.locator('#message').press('Enter');
@@ -586,7 +656,10 @@ regression: try {
     proxy: browserProxy ? { server: browserProxy, bypass: '.example.test,localhost,127.0.0.1' } : undefined,
     // The fixture maps the HTTPS workbench and preview origins onto loopback.
     args: [...(liveWebviews ? [] : ['--no-proxy-server', '--disable-features=LocalNetworkAccessChecks']), '--host-resolver-rules=MAP *.example.test 127.0.0.1'] });
-  if (reconnectOnly) { await checkBotReconnect(remote[1], previews[1]); break regression; }
+  if (idleOnly || reconnectOnly) {
+    const target = idleOnly && dropIdleStream ? 0 : 1;
+    await checkBotReconnect(remote[target], previews[target]); break regression;
+  }
   const localContext = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 900 } });
   await checkPairedBundleCache(browser, local, remote[0]);
   // Local shells and real webview workers must load even if the CDN is unreachable.

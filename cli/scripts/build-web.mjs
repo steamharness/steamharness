@@ -1,6 +1,8 @@
 import { build } from 'esbuild';
 import { mkdir, cp, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { promisify } from 'node:util';
+import { brotliCompress, constants, gzip } from 'node:zlib';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -28,6 +30,15 @@ const sharedStyles = await build({
 const workflowStyles = path.join(output, 'workflow-ui.css');
 // Extend the emitted bundle, which also contains styles imported by the UI components.
 await writeFile(workflowStyles, `${sharedStyles.outputFiles[0].text}\n${await readFile(workflowStyles, 'utf8')}`);
+const compressBrotli = promisify(brotliCompress), compressGzip = promisify(gzip);
+// Project previews have their own assets. Precompress them once at build time
+// so a remote project open doesn't spend CPU or network bandwidth on raw bundles.
+for (const file of ['workflow-ui', 'workflow-workspace', 'kanban-workspace', 'resource-preview'].flatMap(ui => [`${ui}.js`, `${ui}.css`]).concat('theme.css')) {
+  const asset = path.join(output, file);
+  const content = await readFile(asset);
+  const [br, gz] = await Promise.all([compressBrotli(content, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }), compressGzip(content)]);
+  await Promise.all([writeFile(`${asset}.br`, br), writeFile(`${asset}.gz`, gz)]);
+}
 // The worker imports private workspace metadata at runtime. Inline those
 // modules so installed CLI packages work outside a monorepo checkout.
 await build({ absWorkingDir: root, entryPoints: ['src/web/worker.mjs'], outfile: path.join(output, 'worker.mjs'), bundle: true, format: 'esm', platform: 'node', target: 'es2022', external: ['tsx/esm/api', 'import-meta-resolve'], logLevel: 'info' });

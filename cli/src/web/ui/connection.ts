@@ -159,12 +159,14 @@ export class BrowserConnection {
     this.manual = false;
   }
 
-  private interrupted(): void {
+  private interrupted(recoverOnRetry = false): void {
     if (this.manual) { this.retryFailed = true; }
     this.abortRequests();
     this.disconnect();
     this.update(navigator.onLine ? 'reconnecting' : 'offline');
-    if (!this.closed && navigator.onLine) { this.retry = setTimeout(() => { void this.connect(); }, Math.min(2_000 * 2 ** this.attempts++, 30_000)); }
+    if (!this.closed && navigator.onLine) {
+      this.retry = setTimeout(() => { void this.connect(false, recoverOnRetry); }, Math.min(2_000 * 2 ** this.attempts++, 30_000));
+    }
   }
 
   async reconnect(): Promise<void> {
@@ -173,7 +175,7 @@ export class BrowserConnection {
     this.attempts = 0;
     const epoch = this.epoch;
     this.manual = true; this.retryFailed = false; this.update('reconnecting');
-    try { await this.recoverHostSession(); }
+    try { await this.recoverHostSession(() => epoch === this.epoch && !this.closed); }
     catch {
       if (epoch === this.epoch && !this.closed) this.interrupted();
       return;
@@ -182,16 +184,16 @@ export class BrowserConnection {
     return this.connect(true);
   }
 
-  private async recoverHostSession(): Promise<boolean> {
+  private async recoverHostSession(current = () => !this.closed): Promise<boolean> {
     const token = await this.recoverHost?.();
-    if (!token || this.closed) return false;
+    if (!token || !current()) return false;
     const changed = token !== this.token;
     this.token = token;
     sessionStorage.setItem(sessionKey(), token);
     return changed;
   }
 
-  private connect(manual = false): Promise<void> {
+  private connect(manual = false, recoverOnRetry = false): Promise<void> {
     if (this.connecting) { return this.connecting; }
     clearTimeout(this.retry);
     if (this.closed) { return Promise.resolve(); }
@@ -202,29 +204,40 @@ export class BrowserConnection {
     const epoch = this.epoch, handshake = this.handshake = new AbortController();
     const active = () => epoch === this.epoch && !this.closed && navigator.onLine;
     const signal = handshake.signal;
+    let authenticating = true;
     // Advance recovery even if an obsolete network request has not settled its abort.
-    this.connectTimer = setTimeout(() => { if (active()) { this.interrupted(); } }, 10_000);
+    const armDeadline = () => {
+      this.connectTimer = setTimeout(() => { if (active()) this.interrupted(authenticating); }, 10_000);
+    };
+    const recover = async () => {
+      clearTimeout(this.connectTimer);
+      await this.recoverHostSession(active);
+      if (active()) armDeadline();
+    };
+    armDeadline();
     this.update(manual || this.attempts ? 'reconnecting' : 'connecting');
     this.connecting = (async () => {
       try {
-        if (this.attempts && this.recoverHost) {
-          // The host startup has its own bounded deadline. Do not let the
-          // shorter HTTP handshake timer cancel a process still being restored.
-          clearTimeout(this.connectTimer);
-          await this.recoverHostSession();
+        // POST both validates the capability and installs the cookie for direct visits.
+        // The preview also sends the capability itself, since its cookie may be blocked.
+        const authenticate = () => fetch(entryBase() + '/api/session', { method: this.token ? 'POST' : 'GET', headers: this.headers(), signal }).catch(() => undefined);
+        if (recoverOnRetry && this.recoverHost) {
+          await recover();
           if (!active()) return;
-          this.connectTimer = setTimeout(() => { if (active()) this.interrupted(); }, 10_000);
         }
-        if (this.token) {
-          const session = await fetch(entryBase() + '/api/session', { method: 'POST', headers: { Authorization: `Bearer ${this.token}` }, signal });
-          if (!active()) { return; }
-          if (session.status === 401) { this.update('expired'); return; }
-          if (!session.ok) { throw new Error('Cannot connect to the project.'); }
-        }
-        const session = await fetch(entryBase() + '/api/session', { headers: this.headers(), signal });
+        let session = await authenticate();
         if (!active()) { return; }
-        if (session.status === 401) { this.update('expired'); return; }
-        if (!session.ok) { throw new Error('Cannot connect to the project.'); }
+        if (!session?.ok && this.attempts && this.recoverHost && !recoverOnRetry) {
+          // Try the existing preview first. A dropped event stream often needs
+          // only a new HTTP connection, without waiting on the extension host.
+          await recover();
+          if (!active()) return;
+          session = await authenticate();
+          if (!active()) { return; }
+        }
+        if (session?.status === 401) { this.update('expired'); return; }
+        if (!session?.ok) { throw new Error('Cannot connect to the project.'); }
+        authenticating = false;
         // Embedded card snapshots must not each reserve a browser HTTP connection.
         if (!this.live) { await this.snapshot(epoch, signal); return; }
         const eventsUrl = new URL(this.fileUrl(entryBase() + '/api/events'), location.href);
@@ -297,8 +310,10 @@ export class BrowserConnection {
     const controller = new AbortController();
     const control = message.type === 'stop' || message.type === 'workflow-stop' || message.type === 'agent-command' && message.command?.type === 'cancel';
     const signal = control && this.recoverHost ? AbortSignal.any([controller.signal, AbortSignal.timeout(AGENT_COMMAND_REQUEST_TIMEOUT_MS + 10_000)]) : controller.signal;
-    // Reload closes the old event stream before its HTTP acknowledgement arrives.
-    this.requests.set(controller, control || message.type === 'project-reload');
+    // A send can already be committed when its event stream drops. Keep the
+    // original HTTP receipt alive through reconnect, without resubmitting it.
+    const independent = control || message.type === 'project-reload' || message.type === 'send';
+    this.requests.set(controller, independent);
     try {
       // Only explicit cancellation can cross process recovery. A failed send or
       // tool action is never replayed by this transport.

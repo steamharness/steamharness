@@ -5,6 +5,7 @@ import { createLocalRuntimePersistence, type RuntimePersistence } from "steamhar
 import { WorkflowHistory } from "./workflow-history";
 import { StudioHistoryAccess } from './studio-workflow-access';
 import { studioPreviewMount } from './studio-preview-mount';
+import { serveWebAsset } from './web-assets';
 import { EntryWorkflows } from './entry-workflows';
 import { hydrateUserSettings, userSettingsJsonReplacer } from './user-settings';
 import {configurationCapability} from '@steamharness/project-configuration';
@@ -1336,12 +1337,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const ui = url.pathname !== '/' ? 'resource-preview' : isKanban ? 'kanban-workspace' : isProject ? 'workflow-workspace' : 'workflow-ui';
         response.end(`<!doctype html><html lang="${locale()}" data-theme="${options.theme ?? 'auto'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="steamharness-project" content="${key}"><meta name="steamharness-base" content="${base}"><title>Workflow</title><link rel="stylesheet" href="${base}/assets/codicons/codicon.css"><link rel="stylesheet" href="${base}/assets/${ui}.css"><link rel="stylesheet" href="${base}/assets/theme.css"></head><body data-surface="${options.host?.surface ?? 'editor'}" data-account-host="${hostManaged}" data-platform="${platformUi}"><div id="app"></div><script src="${base}/assets/${ui}.js" defer></script></body></html>`); return;
       }
-      const assets: Record<string, string> = { '/assets/workflow-ui.js': 'application/javascript', '/assets/workflow-ui.css': 'text/css', '/assets/theme.css': 'text/css', '/assets/codicons/codicon.css': 'text/css', '/assets/codicons/codicon.ttf': 'font/ttf' };
-      assets['/assets/workflow-workspace.js'] = 'application/javascript'; assets['/assets/workflow-workspace.css'] = 'text/css';
-      assets['/assets/kanban-workspace.js'] = 'application/javascript'; assets['/assets/kanban-workspace.css'] = 'text/css';
-      assets['/assets/resource-preview.js'] = 'application/javascript'; assets['/assets/resource-preview.css'] = 'text/css';
-      if (!assets[url.pathname]) { json(response, 404, { message: 'Not found.' }); return; }
-      const content = await readFile(path.join(cliRoot(), 'dist/web', url.pathname.slice('/assets/'.length))); response.writeHead(200, { 'Content-Type': assets[url.pathname], 'Cache-Control': 'no-cache' }); response.end(content);
+      if (await serveWebAsset(path.join(cliRoot(), 'dist/web'), url.pathname, request, response)) return;
+      json(response, 404, { message: 'Not found.' });
     })().catch(error => { if (!response.headersSent) { json(response, 400, { message: String(redactProjectData((error as Error).message, [...sensitiveTokens])) }); } else { response.end(); } });
   });
   try { if (!options.mount) await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(options.port ?? 0, '127.0.0.1', () => { server.off('error', reject); resolve(); }); }); }

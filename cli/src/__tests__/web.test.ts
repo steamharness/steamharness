@@ -1272,6 +1272,22 @@ describe('steamharness web', () => {
     expect((await post({ type: 'upload', files: [{ name: 'secret', data: '', path: '/etc/passwd' }] })).status).toBe(400);
   });
 
+  it('serves the same project UI with Brotli, gzip and identity representations', async () => {
+    const { app } = await fixture();
+    const url = `${app.origin}/assets/workflow-ui.js`;
+    const identity = await fetch(url, { headers: { 'Accept-Encoding': 'identity' } });
+    const body = await identity.text();
+    for (const [header, encoding] of [['gzip, br', 'br'], ['br;q=0, gzip', 'gzip']]) {
+      const response = await fetch(url, { headers: { 'Accept-Encoding': header } });
+      expect(response.headers.get('content-encoding')).toBe(encoding);
+      expect(response.headers.get('vary')).toBe('Accept-Encoding');
+      expect(Number(response.headers.get('content-length'))).toBeLessThan(body.length / 2);
+      expect(await response.text()).toBe(body);
+    }
+    expect((await fetch(url, { headers: { 'Accept-Encoding': 'identity;q=0, br;q=0, gzip;q=0' } })).status).toBe(406);
+    expect((await fetch(`${url}.br`)).status).toBe(404);
+  });
+
   it('streams state, passes project parameters and restores history after restart', async () => {
     const { directory, runtime, app, cookie, post } = await fixture();
     const events = await fetch(`${app.origin}/api/events`, { headers: { Cookie: cookie } });
