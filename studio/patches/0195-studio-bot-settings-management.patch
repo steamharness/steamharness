@@ -1,0 +1,189 @@
+diff --git a/src/vs/workbench/browser/studioBotManagementView.ts b/src/vs/workbench/browser/studioBotManagementView.ts
+new file mode 100644
+index 00000000000..ae53d35e980
+--- /dev/null
++++ b/src/vs/workbench/browser/studioBotManagementView.ts
+@@ -0,0 +1,42 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { mainWindow } from '../../base/browser/window.js';
++import { RunOnceScheduler } from '../../base/common/async.js';
++import { CancellationTokenSource } from '../../base/common/cancellation.js';
++import { Event } from '../../base/common/event.js';
++import { DisposableStore, toDisposable } from '../../base/common/lifecycle.js';
++import type { IContextKeyService } from '../../platform/contextkey/common/contextkey.js';
++import type { IWebviewService } from '../contrib/webview/browser/webview.js';
++import type { IWebviewViewService } from '../contrib/webviewView/browser/webviewViewService.js';
++import type { LibraryBotModal } from './studioLaunchpadLibrary.js';
++
++export function mountStudioBotManagement(kind: 'settings' | 'memory' | 'artifacts', input: { uri: string; projectId?: string; entryId?: string; owner: string | null }, modal: LibraryBotModal, webviews: IWebviewService, webviewViews: IWebviewViewService, contextKeys: IContextKeyService) {
++	const { surface, title } = modal;
++	const lifetime = modal.lifetime.add(new DisposableStore());
++	const fail = (reason?: 'untrusted') => { modal.fail(reason); lifetime.dispose(); };
++	const viewType = 'studio.launchpadBotManagement';
++	const source = new CancellationTokenSource();
++	lifetime.add(toDisposable(() => source.dispose(true)));
++	const webview = lifetime.add(webviews.createWebviewElement({ providedViewType: viewType, title, options: {}, contentOptions: {}, extension: undefined }));
++	webview.setContextKeyService(lifetime.add(contextKeys.createScoped(surface)));
++	webview.state = JSON.stringify({ kind, uri: input.uri, projectId: input.projectId, entryId: input.entryId, owner: input.owner });
++	const deadline = lifetime.add(new RunOnceScheduler(() => fail(), 15_000));
++	lifetime.add(webview.onFatalError(() => fail()));
++	lifetime.add(webview.onMessage(({ message }) => {
++		if (lifetime.isDisposed) { return; }
++		if (message?.type === 'ready' && deadline.isScheduled()) {
++			deadline.cancel(); modal.ready(); webview.focus();
++		} else if (message?.type === 'unavailable' && deadline.isScheduled()) {
++			fail(message.status === 'untrusted' ? 'untrusted' : undefined);
++		} else if (message?.type === 'close') { modal.close(); }
++	}));
++	webview.mountTo(surface, mainWindow);
++	deadline.schedule();
++	void webviewViews.resolve(viewType, { title, webview, onDidChangeVisibility: Event.None, onDispose: webview.onDidDispose,
++		dispose: () => { if (!lifetime.isDisposed) { modal.close(); } },
++		show: preserveFocus => { if (!preserveFocus && !lifetime.isDisposed) { webview.focus(); } },
++	}, source.token).catch(() => { if (!lifetime.isDisposed) { fail(); } });
++}
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 16c71af034f..b02db6c85a3 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -33,7 +33,8 @@ export interface LibraryActions {
+ 	importProjects(): void;
+ 	project(p: LaunchpadProject, entryId?: string): void;
+ 	runProject?(p: LaunchpadProject, entryId?: string): void;
+-	mountBotManagement?(kind: 'artifacts' | 'memory', project: LaunchpadProject, entryId: string | undefined, modal: LibraryBotModal): void;
++	canMountBotManagement?(kind: Exclude<ProjectBotAction, 'credentials'>, project: LaunchpadProject): boolean;
++	mountBotManagement?(kind: Exclude<ProjectBotAction, 'credentials'>, project: LaunchpadProject, entryId: string | undefined, modal: LibraryBotModal): void;
+ 	openBotCredentials?(p: LaunchpadProject, entryId?: string): void;
+ 	canOpenBotCredentials?(p: LaunchpadProject): boolean;
+ 	remove(p: LaunchpadProject): void;
+@@ -475,9 +476,9 @@ export class LaunchpadLibrary extends Disposable {
+ 			secondaryActions.append(bot.group, im.group);
+ 			const entryBots = (selected.entries ?? []).filter(entry => entry.type === 'bot');
+ 			const botEntries = entryBots.length ? entryBots : selected.projectType === 'bot' ? [undefined] : [];
+-			const localManagement = !!this.actions.mountBotManagement && selected.uri.startsWith('file:');
++			const panels = (['artifacts', 'memory', 'settings'] as const).filter(kind => this.actions.mountBotManagement && (this.actions.canMountBotManagement?.(kind, selected) ?? selected.uri.startsWith('file:')));
+ 			const credentials = this.actions.openBotCredentials && (this.actions.canOpenBotCredentials?.(selected) ?? selected.uri.startsWith('file:'));
+-			const canManageBot = (localManagement || credentials) && !selected.missing && botEntries.length > 0;
++			const canManageBot = (panels.length || credentials) && !selected.missing && botEntries.length > 0;
+ 			const label = projectBotManagementLabel(t);
+ 			const management = canManageBot && selected.managed ? this.detailActionGroup(selected, label, 'settings-gear', true) : undefined;
+ 			if (canManageBot) {
+@@ -494,7 +495,7 @@ export class LaunchpadLibrary extends Disposable {
+ 						open.setAttribute('aria-haspopup', 'dialog');
+ 						controls.append(open);
+ 					};
+-					if (localManagement) { add('artifacts'); add('memory'); }
++					for (const kind of panels) { add(kind); }
+ 					if (credentials) { add('credentials'); }
+ 				}
+ 				secondaryActions.append(group);
+diff --git a/src/vs/workbench/browser/studioProjectDetailsView.ts b/src/vs/workbench/browser/studioProjectDetailsView.ts
+index 1b208404ddb..afad1b82517 100644
+--- a/src/vs/workbench/browser/studioProjectDetailsView.ts
++++ b/src/vs/workbench/browser/studioProjectDetailsView.ts
+@@ -51,7 +51,7 @@ export interface ProjectRuntimeDependency {
+ 	archive?: { version: string; sha256: string } | { error: 'missing' | 'unreadable' };
+ }
+ 
+-export type ProjectBotAction = 'artifacts' | 'memory' | 'credentials';
++export type ProjectBotAction = 'artifacts' | 'memory' | 'settings' | 'credentials';
+ 
+ export function projectBotManagementLabel(t: ProjectDetailsLabel): string {
+ 	return t('Bot management', 'Bot 管理');
+@@ -61,6 +61,7 @@ export function projectBotAction(kind: ProjectBotAction, t: ProjectDetailsLabel)
+ 	switch (kind) {
+ 		case 'artifacts': return [t('Artifact library', '产物库'), 'archive'];
+ 		case 'memory': return [t('Memory management', '记忆管理'), 'database'];
++		case 'settings': return [t('Variables and bindings', '变量与绑定'), 'symbol-variable'];
+ 		case 'credentials': return [t('Credential management', '凭据管理'), 'key'];
+ 	}
+ }
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 114b0de0d11..c892a128cd6 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -5,6 +5,8 @@
+ 
+ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
++import { mountStudioBotManagement } from './studioBotManagementView.js';
++import { IContextKeyService } from '../../platform/contextkey/common/contextkey.js';
+ import { RunOnceScheduler } from '../../base/common/async.js';
+ import { Disposable, toDisposable } from '../../base/common/lifecycle.js';
+ import { Schemas } from '../../base/common/network.js';
+@@ -116,6 +118,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 		@IClipboardService clipboard: IClipboardService,
+ 		@IContextMenuService contextMenu: IContextMenuService,
+ 		@IHoverService hoverService: IHoverService,
++		@IContextKeyService contextKeys: IContextKeyService,
+ 		@IWebviewService webviews: IWebviewService,
+ 		@IWebviewViewService webviewViews: IWebviewViewService,
+ 		@IProductService product: IProductService,
+@@ -131,6 +134,12 @@ export class StudioWebLaunchpad extends Disposable {
+ 			importProjects: () => run(this.importFolders()),
+ 			project: project => run(this.openProject(project, project.builtin ? {} : undefined)),
+ 			runProject: (project, entryId) => run(this.openProject(project, { entryId })),
++			canMountBotManagement: (kind, project) => kind === 'settings' && !!this.localUri(URI.parse(project.uri)),
++			mountBotManagement: (kind, project, entryId, modal) => {
++				const uri = this.localUri(URI.parse(project.uri));
++				if (!uri || kind !== 'settings') { modal.fail(); return; }
++				mountStudioBotManagement(kind, { uri: uri.toString(), projectId: project.projectId, entryId, owner: this.account?.workspaceOwner ?? null }, modal, webviews, webviewViews, contextKeys);
++			},
+ 			canOpenBotCredentials: project => !!this.localUri(URI.parse(project.uri)),
+ 			openBotCredentials: (project, entryId) => {
+ 				const uri = this.localUri(URI.parse(project.uri));
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 79b0a727525..535ef6fe48c 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -7,9 +7,9 @@ import { DataTransfers } from '../../base/browser/dnd.js';
+ import { addDisposableListener, DragAndDropObserver } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
+ import { RunOnceScheduler, Throttler } from '../../base/common/async.js';
+-import { CancellationTokenSource } from '../../base/common/cancellation.js';
++import { mountStudioBotManagement } from '../browser/studioBotManagementView.js';
+ import { Event } from '../../base/common/event.js';
+-import { Disposable, DisposableStore, toDisposable } from '../../base/common/lifecycle.js';
++import { Disposable, toDisposable } from '../../base/common/lifecycle.js';
+ import { ResourceSet } from '../../base/common/map.js';
+ import { Schemas } from '../../base/common/network.js';
+ import { basenameOrAuthority, extUriBiasedIgnorePathCase } from '../../base/common/resources.js';
+@@ -153,33 +153,7 @@ export class StudioLaunchpad extends Disposable {
+ 			create: () => run(commands.executeCommand('studio.createProject')),
+ 			importProjects: () => run(this.pickProjectsToImport()),
+ 			project: (project, entryId) => run(this.openProject(project, entryId)),
+-			mountBotManagement: (kind, project, entryId, modal) => {
+-				const { surface, title } = modal;
+-				const lifetime = modal.lifetime.add(new DisposableStore());
+-				const fail = (reason?: 'untrusted') => { modal.fail(reason); lifetime.dispose(); };
+-				const viewType = 'studio.launchpadBotManagement';
+-				const source = new CancellationTokenSource();
+-				lifetime.add(toDisposable(() => source.dispose(true)));
+-				const webview = lifetime.add(webviews.createWebviewElement({ providedViewType: viewType, title, options: {}, contentOptions: {}, extension: undefined }));
+-				webview.setContextKeyService(lifetime.add(contextKeys.createScoped(surface)));
+-				webview.state = JSON.stringify({ kind, uri: project.uri, projectId: project.projectId, entryId, owner: this.account?.workspaceOwner ?? null });
+-				const deadline = lifetime.add(new RunOnceScheduler(() => fail(), 15_000));
+-				lifetime.add(webview.onFatalError(() => fail()));
+-				lifetime.add(webview.onMessage(({ message }) => {
+-					if (lifetime.isDisposed) { return; }
+-					if (message?.type === 'ready' && deadline.isScheduled()) {
+-						deadline.cancel(); modal.ready(); webview.focus();
+-					} else if (message?.type === 'unavailable' && deadline.isScheduled()) {
+-						fail(message.status === 'untrusted' ? 'untrusted' : undefined);
+-					} else if (message?.type === 'close') { modal.close(); }
+-				}));
+-				webview.mountTo(surface, mainWindow);
+-				deadline.schedule();
+-				void webviewViews.resolve(viewType, { title, webview, onDidChangeVisibility: Event.None, onDispose: webview.onDidDispose,
+-					dispose: () => { if (!lifetime.isDisposed) { modal.close(); } },
+-					show: preserveFocus => { if (!preserveFocus && !lifetime.isDisposed) { webview.focus(); } },
+-				}, source.token).catch(() => { if (!lifetime.isDisposed) { fail(); } });
+-			},
++			mountBotManagement: (kind, project, entryId, modal) => mountStudioBotManagement(kind, { uri: project.uri, projectId: project.projectId, entryId, owner: this.account?.workspaceOwner ?? null }, modal, webviews, webviewViews, contextKeys),
+ 			openBotCredentials: (project, entryId) => {
+ 				if (project.uri.startsWith('file:')) { run(commands.executeCommand('studio.internalOpenBotCredentials', { uri: project.uri, projectId: project.projectId, entryId }, this.account?.workspaceOwner ?? null)); }
+ 			},
