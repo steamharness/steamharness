@@ -1,0 +1,28 @@
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index c892a128cd69c2c19da2ab369917e5812a9ac905..8f266c619b64889b3d4a58c6f4df8262ab3d6a6d 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -265,16 +265,15 @@ export class StudioWebLaunchpad extends Disposable {
+ 			}
+ 		}));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalLibraryProjectCategoryChanged', () => this.projectRefresh.schedule()));
+-		let platform = false;
++		let platform: boolean | undefined;
+ 		const updatePlatform = () => {
+-			if (platform !== !!start.state?.platform) {
+-				platform = !!start.state?.platform;
++			if (start.state && platform !== start.state.platform) {
++				platform = start.state.platform;
+ 				const revision = ++this.accountRevision;
+-				if (platform) {
+-					void commands.executeCommand<LaunchpadMenuAccount>('studio.internalGetAccountMenuState').then(account => {
+-						if (revision === this.accountRevision && !this._store.isDisposed) { this.setAccount(account); }
+-					}, () => undefined);
+-				} else { this.setAccount(); }
++				// Managed Web uses the host's local project history even without platform sign-in.
++				void commands.executeCommand<LaunchpadMenuAccount>('studio.internalGetAccountMenuState').then(account => {
++					if (revision === this.accountRevision && !this._store.isDisposed) { this.setAccount(account); }
++				}, () => undefined);
+ 			}
+ 			this.paint();
+ 		};
