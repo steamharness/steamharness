@@ -1,0 +1,12 @@
+---
+title: "CLI v0.2.11"
+---
+
+# CLI v0.2.11
+
+2026-12-01
+
+#### 修复
+
+- 修复 CLI Web 的 Bot 对话在多个窗口同时打开时的写入冲突：选择「在此窗口继续」即可接管，原窗口转为只读，Bot 不会被停止。 {/* note: cli-web-conversation-takeover */}
+- 修复 对话接管的边界校验：编辑窗口变化后需刷新页面确认再接管；关闭的嵌入视图不再占用对话写入。 {/* note: cli-web-takeover-fencing */}
