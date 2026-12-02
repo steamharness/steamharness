@@ -253,6 +253,10 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
     localAssistantDirectory: launcher.localAssistantDirectory,
     readSidebarEntries: launcher.readSidebarEntries,
     async avatar(uri) { return (await icons.resolveMany([uri]))[0]?.avatarUrl; },
+    async libraryIdentity(uri) {
+      const [project] = await icons.resolveMany([uri]);
+      return { avatarUrl: project?.avatarUrl, accentColor: project?.artwork?.accentColor };
+    },
     recentFolderUris: () => readProjectHistory(context).recent.filter(project => project.kind === 'folder' && project.uri.startsWith('file:')).map(project => project.uri),
   });
   const accountReady = account.waitForWorkspaceAccount();

@@ -4,6 +4,7 @@ export const projectTypeIcons: Record<ProjectType, string> = { workflow: 'run-al
 /** Keep only the cover filename and version in history, never the image bytes. */
 export interface LibraryArtwork {
   cover?: { name: string; mtime: number };
+  accentColor?: string;
   entries?: string[];
   files?: string[];
 }

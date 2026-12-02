@@ -21,6 +21,7 @@ interface LayerAccount {
 
 type LayerProjects = Pick<Launcher, 'inspect' | 'start' | 'localAssistantDirectory' | 'readSidebarEntries'> & {
   avatar(uri: string): Promise<string | undefined>;
+  libraryIdentity(uri: string): Promise<{ avatarUrl?: string; accentColor?: string }>;
   recentFolderUris(): string[];
 };
 type LayerSidebar = Pick<ProjectSidebar, 'registerHosted' | 'prepareHostedInLaunchpad' | 'showHostedInLaunchpad' | 'overrideAssistant' | 'setWorkspaceProjects'>;

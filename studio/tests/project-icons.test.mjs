@@ -185,7 +185,44 @@ test('default Bot projects have stable colors and share their library avatar wit
   const rows = new Map((await f.icons.resolveMany([a, copy, b])).map(row => [row.uri, row]));
   assert.equal(rows.get(a).avatarUrl, rows.get(copy).avatarUrl);
   assert.notEqual(rows.get(a).avatarUrl, rows.get(b).avatarUrl);
-  for (const row of rows.values()) assert.equal(row.artwork.entries[0], row.avatarUrl);
+  for (const row of rows.values()) {
+    assert.equal(row.artwork.entries[0], row.avatarUrl);
+    assert.ok(decodeURIComponent(row.avatarUrl).includes(`fill="${row.artwork.accentColor}"`));
+  }
+});
+
+test('library covers use the persisted project or primary entry identity for every type regardless of its path', async t => {
+  const f = fixture(t), roots = ['file:///source', 'vscode-remote://host/renamed'];
+  for (const type of ['workflow', 'kanban', 'bot']) {
+    const pkg = declaration(type);
+    pkg.entries[0].projectCard = { icon: 'cpu', iconColor: '#ffffff', iconBackgroundColor: '#31744e' };
+    for (const projectCard of [undefined, { icon: 'brain', iconColor: '#17304e', iconBackgroundColor: '#eadef4' }]) {
+      for (const root of roots) f.files.set(`${root}/steamharness.json`, JSON.stringify({ ...pkg, projectCard }));
+      f.icons.refresh();
+      const [source, copy] = await f.icons.resolveMany(roots);
+      const { iconColor, iconBackgroundColor } = projectCard ?? pkg.entries[0].projectCard;
+      assert.equal(source.artwork.accentColor, iconBackgroundColor);
+      assert.equal(source.artwork.entries[0], source.avatarUrl);
+      assert.match(decodeURIComponent(source.avatarUrl), new RegExp(`fill="${iconBackgroundColor}".*stroke="${iconColor}"`));
+      assert.deepEqual(copy.artwork, source.artwork);
+    }
+  }
+});
+
+test('a multi-entry stack keeps the primary mark visible and uses its color without repainting the other marks', async t => {
+  const f = fixture(t), root = 'file:///multi', pkg = declaration();
+  for (const [entryId, type] of [['chat', 'bot'], ['tools', 'workflow'], ['board', 'kanban']]) {
+    pkg.entries.push({ entryId, root: entryId });
+    f.files.set(`${root}/${entryId}/steamharness.json`, JSON.stringify({ type, name: entryId, entry: type === 'kanban' ? 'index.html' : 'index.ts',
+      projectCard: { icon: 'cpu', iconBackgroundColor: entryId === 'board' ? '#6c225a' : '#276949' } }));
+  }
+  f.files.set(`${root}/steamharness.json`, JSON.stringify({ ...pkg, defaultEntry: 'board' }));
+  const [row] = await f.icons.resolveMany([root]);
+  assert.equal(row.artwork.accentColor, '#6c225a');
+  assert.equal(row.artwork.entries.length, 3);
+  assert.equal(row.artwork.entries[0], studioProjectCardIcon('workflow'));
+  assert.match(decodeURIComponent(row.artwork.entries[1]), /fill="#276949"/);
+  assert.equal(row.artwork.entries[2], row.avatarUrl);
 });
 
 test('an aggregate uses its custom project card in the library, or the primary Bot card if not set', async t => {

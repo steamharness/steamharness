@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsFixture, settingsThemeCss } from './settings-ui-fixture.mjs';
+import { checkLibraryPalette } from './launchpad-artwork-ui.mjs';
 import { checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
 import { checkProfileRowInteractions } from './launchpad-profile-ui.mjs';
 import { checkStudioNoticeAcknowledgement, checkTrayClearRead } from './launchpad-profile-ui.mjs';
@@ -941,6 +942,7 @@ const builtinProjectsOnly = process.argv.includes('--builtin-projects-only');
 const accountProjectLoadingOnly = process.argv.includes('--account-project-loading-only');
 const storeOnly = process.argv.includes('--store-only');
 try {
+  await checkLibraryPalette(browser);
   const project = await browser.newPage();
   await project.route('http://127.0.0.1:4321/', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
   await project.goto('http://127.0.0.1:4321/');

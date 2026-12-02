@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { defaultProjectCardBackgroundColor } from '@steamharness/project-card-metadata';
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
 import { readProjectInfo, resolveProjectName } from '@steamharness/project-info';
 import { readProjectDeclarationWithReader, selectProjectEntry } from '@steamharness/project-manifest';
@@ -134,11 +135,16 @@ export class ProjectIcons implements vscode.Disposable {
     const primary = selectProjectEntry(manifest);
     const projectType = primary.type;
     const identity = manifest.projectId || uri;
-    const avatarUrl = projectAvatarDataUrl(manifest.projectCard ?? (projectType === 'bot'
-      ? primary.projectCard ?? defaultBotCard(identity) : undefined), projectType);
+    const primaryCard = manifest.projectCard ?? primary.projectCard ?? (projectType === 'bot' ? defaultBotCard(identity) : undefined);
+    const avatarUrl = projectAvatarDataUrl(primaryCard, projectType);
     const cover = ['studio-cover.webp', 'studio-cover.png', 'studio-cover.jpg'].find(name => files.includes(name));
-    const artwork: LibraryArtwork = { entries: manifest.entries.slice(0, 3).map(e => e === primary && projectType === 'bot'
-      ? avatarUrl : projectAvatarDataUrl(e.projectCard ?? (e.type === 'bot' ? defaultBotCard(`${identity}:${e.entryId}`) : undefined), e.type)) };
+    const visible = manifest.entries.slice(0, 3);
+    if (!visible.includes(primary)) { visible[visible.length - 1] = primary; }
+    const artwork: LibraryArtwork = {
+      accentColor: primaryCard?.iconBackgroundColor ?? defaultProjectCardBackgroundColor(projectType),
+      entries: visible.map(e => e === primary ? avatarUrl
+        : projectAvatarDataUrl(e.projectCard ?? (e.type === 'bot' ? defaultBotCard(`${identity}:${e.entryId}`) : undefined), e.type)),
+    };
     if (cover) {
       const stat = await Promise.resolve(vscode.workspace.fs.stat(vscode.Uri.joinPath(root, cover))).catch(() => undefined);
       if (stat && stat.size > 0 && stat.size <= 2_000_000) artwork.cover = { name: cover, mtime: stat.mtime };

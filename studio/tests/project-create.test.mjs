@@ -119,6 +119,21 @@ test('the shipped template runtime uses the host locale and exact bundled versio
   const runtime = projectTemplatesRuntime(extension, 'zh-cn');
   const templates = await runtime.templates();
   assert.deepEqual(templates.map(template => template.id), ['workflow-starter', 'bot-starter', 'bot-llm', 'kanban-starter', 'workflow-hello']);
+  await t.test('every template persists the high-contrast pair drawn for that creation', async t => {
+    const random = t.mock.method(Math, 'random');
+    const cards = new Map();
+    for (const sample of [0.15, 0.75]) {
+      random.mock.mockImplementation(() => sample);
+      for (const { id, projectType } of templates) {
+        const created = await runtime.create({ templateId: id, name: `${id}-${sample}`, parentDirectory: directory });
+        const { projectCard } = JSON.parse(await readFile(path.join(created.directory, 'steamharness.json'), 'utf8'));
+        assert.equal(projectCard.icon, { workflow: 'workflow', bot: 'bot', kanban: 'boxes' }[projectType]);
+        assert.ok(getProjectCardColorContrastRatio(projectCard.iconColor, projectCard.iconBackgroundColor) >= 4.5);
+        if (cards.has(id)) assert.notEqual(projectCard.iconBackgroundColor, cards.get(id));
+        cards.set(id, projectCard.iconBackgroundColor);
+      }
+    }
+  });
   assert.equal(templates[0].name, '\u5de5\u4f5c\u6d41');
   const english = await projectTemplatesRuntime(extension, 'en').templates();
   for (const catalog of [templates, english]) {
@@ -159,8 +174,12 @@ test('the shipped template runtime uses the host locale and exact bundled versio
   const filename = path.join(deferred.directory, 'index.ts');
   await writeFile(filename, '// Edits made in the opened project window\n');
   const assignedId = '78648759-bcde-4fd5-b3bd-9a2dd46a7192';
+  const deferredManifest = path.join(deferred.directory, 'steamharness.json');
+  const savedCard = JSON.parse(await readFile(deferredManifest, 'utf8')).projectCard;
   assert.equal(await runtime.register(deferred.directory, new AbortController().signal, async () => assignedId), assignedId);
-  assert.equal(JSON.parse(await readFile(path.join(deferred.directory, 'steamharness.json'), 'utf8')).id, assignedId);
+  const registered = JSON.parse(await readFile(deferredManifest, 'utf8'));
+  assert.equal(registered.id, assignedId);
+  assert.deepEqual(registered.projectCard, savedCard);
   assert.equal(await readFile(filename, 'utf8'), '// Edits made in the opened project window\n');
 
   const bundled = path.join(directory, 'local bundle');
