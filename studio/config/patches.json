@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "a92354f13a8ee5f00a9aef3ac6dc0ed399426be8",
+  "commit": "c4365a28a69ab46cc3248388d0c5478d688ee6ba",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -189,6 +189,7 @@
     "0194-studio-steam-loading-header.patch": "89cce393e92276ad09d501a0874957a9992496a15b42e661f3f88685df1bd492",
     "0195-studio-bot-settings-management.patch": "5f4ecb90ae1d1e2396c9585e253e08ba9e5e1c1e632d62853303589ced98b2cf",
     "0196-studio-web-local-project-scope.patch": "99c148857bc56931c0a84ed620d4aeab3b4631691b7d686466d8b79e816a3968",
-    "0197-studio-shared-store-surface.patch": "fb373af355c2c22092f6fb112c95b57f4f4371b8f4b890a93c1ba7e398b0f3a2"
+    "0197-studio-shared-store-surface.patch": "fb373af355c2c22092f6fb112c95b57f4f4371b8f4b890a93c1ba7e398b0f3a2",
+    "0198-studio-windows-installer-copy.patch": "a98dd0112c9d6f997b218e9fcba7241ea65bf9a8bd573c3c61e5c5e752835258"
   }
 }

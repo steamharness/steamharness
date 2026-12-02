@@ -1,0 +1,347 @@
+diff --git a/build/gulpfile.vscode.win32.ts b/build/gulpfile.vscode.win32.ts
+index 95211af56ffa282bcc8c9022bc06bda5a2ede731..8ad613974af7cb19f2a8c03ead717698faeae626 100644
+--- a/build/gulpfile.vscode.win32.ts
++++ b/build/gulpfile.vscode.win32.ts
+@@ -81,10 +81,15 @@ function buildWin32Setup(arch: string, target: string): task.CallbackTask {
+ 		const productJson = JSON.parse(fs.readFileSync(originalProductJsonPath, 'utf8'));
+ 		productJson['target'] = target;
+ 		const version: string = productJson.studioVersion ?? pkg.version;
++		const installer = (product as typeof product & { win32Installer?: { publisher?: string; publisherUrl?: string; supportUrl?: string; updatesUrl?: string } }).win32Installer;
+ 
+ 		const definitions: Record<string, unknown> = {
+ 			NameLong: product.nameLong,
+ 			NameShort: product.nameShort,
++			Publisher: installer?.publisher ?? product.nameLong,
++			PublisherUrl: installer?.publisherUrl ?? '',
++			SupportUrl: installer?.supportUrl ?? '',
++			UpdatesUrl: installer?.updatesUrl ?? '',
+ 			DirName: product.win32DirName,
+ 			Version: version,
+ 			RawVersion: version.replace(/-\w+$/, ''),
+diff --git a/build/win32/code.iss b/build/win32/code.iss
+index aca38bbfb224b5bfaea7392fa0883b4ce9b811fa..20f6fcbaf2a91a939b28ec0715818183fd645ce0 100644
+--- a/build/win32/code.iss
++++ b/build/win32/code.iss
+@@ -8,10 +8,16 @@
+ AppId={#AppId}
+ AppName={#NameLong}
+ AppVerName={#NameVersion}
+-AppPublisher=Microsoft Corporation
+-AppPublisherURL=https://code.visualstudio.com/
+-AppSupportURL=https://code.visualstudio.com/
+-AppUpdatesURL=https://code.visualstudio.com/
++AppPublisher={#Publisher}
++#if PublisherUrl != ""
++AppPublisherURL={#PublisherUrl}
++#endif
++#if SupportUrl != ""
++AppSupportURL={#SupportUrl}
++#endif
++#if UpdatesUrl != ""
++AppUpdatesURL={#UpdatesUrl}
++#endif
+ DefaultGroupName={#NameLong}
+ AllowNoIcons=yes
+ OutputDir={#OutputDir}
+@@ -1382,7 +1388,7 @@ begin
+ 
+   #if "user" == InstallTarget
+     if not WizardSilent() and IsAdmin() then begin
+-      if MsgBox('This User Installer is not meant to be run as an Administrator. If you would like to install VS Code for all users in this system, download the System Installer instead from https://code.visualstudio.com. Are you sure you want to continue?', mbError, MB_OKCANCEL) = IDCANCEL then begin
++      if MsgBox(ExpandConstant('{cm:UserInstallerElevated,{#NameLong}}'), mbError, MB_OKCANCEL) = IDCANCEL then begin
+         Result := False;
+       end;
+     end;
+@@ -1399,7 +1405,7 @@ begin
+       RegKey := 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\' + copy('{#IncompatibleTargetAppId}', 2, 38) + '_is1';
+ 
+       if RegKeyExists({#IncompatibleArchRootKey}, RegKey) then begin
+-        if MsgBox('{#NameShort} is already installed on this system for all users. We recommend first uninstalling that version before installing this one. Are you sure you want to continue the installation?', mbConfirmation, MB_YESNO) = IDNO then begin
++        if MsgBox(ExpandConstant('{cm:ExistingSystemInstallation,{#NameLong}}'), mbConfirmation, MB_YESNO) = IDNO then begin
+           Result := False;
+         end;
+       end;
+@@ -1864,7 +1870,7 @@ begin
+       if not SessionEndFileExists() and not CancelFileExists() then begin
+         StopTunnelServiceIfNeeded();
+         Log('Invoking inno_updater for background update');
+-        Exec(ExpandConstant('{app}\{#VersionedResourcesFolder}\tools\inno_updater.exe'), '"' + GetExtendedLengthPath(ExpandConstant('{app}\{#ExeBasename}.exe')) + '" ' + BoolToStr(LockFileExists()) + ' "' + ExpandConstant('{cm:UpdatingVisualStudioCode}') + '"', '', SW_SHOW, ewWaitUntilTerminated, UpdateResultCode);
++        Exec(ExpandConstant('{app}\{#VersionedResourcesFolder}\tools\inno_updater.exe'), '"' + GetExtendedLengthPath(ExpandConstant('{app}\{#ExeBasename}.exe')) + '" ' + BoolToStr(LockFileExists()) + ' "' + ExpandConstant('{cm:UpdatingApplication,{#NameLong}}') + '"', '', SW_SHOW, ewWaitUntilTerminated, UpdateResultCode);
+         DeleteFile(ExpandConstant('{app}\updating_version'));
+         Log('inno_updater completed successfully');
+         #if "system" == InstallTarget
+diff --git a/build/win32/i18n/Default.zh-cn.isl b/build/win32/i18n/Default.zh-cn.isl
+index 96d89f074e3c8fcec9efc5168adf62a3d354cae3..1a93c701478a82f95aa3ae1bce4fe2bd909b4705 100644
+--- a/build/win32/i18n/Default.zh-cn.isl
++++ b/build/win32/i18n/Default.zh-cn.isl
+@@ -215,11 +215,11 @@ WizardPreparing=正在准备安装
+ PreparingDesc=安装程序正在准备安装 [name] 到您的电脑中。
+ PreviousInstallNotCompleted=先前程序的安装/卸载未完成。您需要重新启动您的电脑才能完成安装。%n%n在重新启动电脑后，再运行安装完成 [name] 的安装。
+ CannotContinue=安装程序不能继续。请单击“取消”退出。
+-ApplicationsFound=下列应用程序正在使用的文件需要更新设置。它是建议您允许安装程序自动关闭这些应用程序。
+-ApplicationsFound2=下列应用程序正在使用的文件需要更新设置。它是建议您允许安装程序自动关闭这些应用程序。安装完成后，安装程序将尝试重新启动应用程序。
++ApplicationsFound=以下应用程序正在使用安装程序需要更新的文件。建议允许安装程序自动关闭这些应用程序。
++ApplicationsFound2=以下应用程序正在使用安装程序需要更新的文件。建议允许安装程序自动关闭这些应用程序。安装完成后，安装程序将尝试重新启动它们。
+ CloseApplications=自动关闭该应用程序(&A)
+ DontCloseApplications=不要关闭该应用程序(D)
+-ErrorCloseApplications=安装程序无法自动关闭所有应用程序。在继续之前，我们建议您关闭所有使用需要更新的安装程序文件。
++ErrorCloseApplications=安装程序未能自动关闭所有相关应用程序。继续前，请关闭仍在使用待更新文件的应用程序。
+ PrepareToInstallNeedsRestart=安装程序必须重新启动计算机。重新启动计算机后，请再次运行安装程序以完成 [name] 的安装。%n%n是否立即重新启动？
+ 
+ ; *** “正在安装”向导页
+diff --git a/build/win32/i18n/messages.de.isl b/build/win32/i18n/messages.de.isl
+index 3a3c7fa67c38a8caa61443a1d42bd7d635c2efb5..a5f3b9a7dee9aa644dd0ef9cf2a4dac0be142192 100644
+--- a/build/win32/i18n/messages.de.isl
++++ b/build/win32/i18n/messages.de.isl
+@@ -7,4 +7,6 @@ RunAfter=%1 nach der Installation ausführen
+ Other=Andere:
+ SourceFile=%1-Quelldatei
+ OpenWithCodeContextMenu=Mit %1 öffnen
+-UpdatingVisualStudioCode=Visual Studio Code wird aktualisiert...
+\ No newline at end of file
++UpdatingApplication=%1 wird aktualisiert...
++UserInstallerElevated=Dieses Installationsprogramm installiert %1 nur für das aktuelle Windows-Benutzerkonto. Brechen Sie die Installation am besten ab und starten Sie das Installationsprogramm erneut ohne Administratorrechte.%n%nTrotzdem fortfahren?
++ExistingSystemInstallation=%1 ist bereits für alle Benutzer installiert. Deinstallieren Sie diese Version am besten, bevor Sie %1 für das aktuelle Benutzerkonto installieren.%n%nTrotzdem fortfahren?
+diff --git a/build/win32/i18n/messages.en.isl b/build/win32/i18n/messages.en.isl
+index 6255123d34d1a5107d5cad847e9f32ce775d0ab7..e31d1a44f60983f30140e7e6a44a933121837484 100644
+--- a/build/win32/i18n/messages.en.isl
++++ b/build/win32/i18n/messages.en.isl
+@@ -14,4 +14,6 @@ RunAfter=Run %1 after installation
+ Other=Other:
+ SourceFile=%1 Source File
+ OpenWithCodeContextMenu=Open w&ith %1
+-UpdatingVisualStudioCode=Updating Visual Studio Code...
++UpdatingApplication=Updating %1...
++UserInstallerElevated=This installer installs %1 for the current Windows user only. We recommend canceling and running it again without administrator privileges.%n%nContinue anyway?
++ExistingSystemInstallation=%1 is already installed for all users. We recommend uninstalling that version before installing this one for the current user.%n%nContinue anyway?
+diff --git a/build/win32/i18n/messages.es.isl b/build/win32/i18n/messages.es.isl
+index 7f6f1bd06c581cb5fecb1f6d66024592ba5ab5a5..0b3c70d87585d1d3f9d800877e805a9560632322 100644
+--- a/build/win32/i18n/messages.es.isl
++++ b/build/win32/i18n/messages.es.isl
+@@ -7,4 +7,6 @@ RunAfter=Ejecutar %1 después de la instalación
+ Other=Otros:
+ SourceFile=Archivo de origen %1
+ OpenWithCodeContextMenu=Abrir &con %1
+-UpdatingVisualStudioCode=Actualizando Visual Studio Code...
+\ No newline at end of file
++UpdatingApplication=Actualizando %1...
++UserInstallerElevated=Este instalador solo instala %1 para el usuario actual de Windows. Se recomienda cancelar la instalación y volver a ejecutar el instalador sin privilegios de administrador.%n%n¿Desea continuar de todos modos?
++ExistingSystemInstallation=%1 ya está instalado para todos los usuarios. Se recomienda desinstalar esa versión antes de continuar con la instalación para el usuario actual.%n%n¿Desea continuar de todos modos?
+diff --git a/build/win32/i18n/messages.fr.isl b/build/win32/i18n/messages.fr.isl
+index 65ad8f194fbb4b63dc2a81795083567a7df1e79c..71e9517c507ba70fb1bdb99ba3121d53872f4be7 100644
+--- a/build/win32/i18n/messages.fr.isl
++++ b/build/win32/i18n/messages.fr.isl
+@@ -7,4 +7,6 @@ RunAfter=Exécuter %1 après l'installation
+ Other=Autre :
+ SourceFile=Fichier source %1
+ OpenWithCodeContextMenu=Ouvrir avec %1
+-UpdatingVisualStudioCode=Mise à jour de Visual Studio Code...
+\ No newline at end of file
++UpdatingApplication=Mise à jour de %1...
++UserInstallerElevated=Ce programme installe %1 uniquement pour l’utilisateur Windows actuel. Nous vous conseillons d’annuler l’installation et de la relancer sans droits d’administrateur.%n%nVoulez-vous quand même continuer ?
++ExistingSystemInstallation=%1 est déjà installé pour tous les utilisateurs. Nous vous conseillons de désinstaller cette version avant de poursuivre l’installation pour l’utilisateur actuel.%n%nVoulez-vous quand même continuer ?
+diff --git a/build/win32/i18n/messages.hu.isl b/build/win32/i18n/messages.hu.isl
+index 87487f60214e745c73b87f15446b3d8371222651..10227f1244369cf790ee8f645c4768fd2f06e197 100644
+--- a/build/win32/i18n/messages.hu.isl
++++ b/build/win32/i18n/messages.hu.isl
+@@ -7,4 +7,6 @@ RunAfter=%1 indítása a telepítés után
+ Other=Egyéb:
+ SourceFile=%1 forrásfájl
+ OpenWithCodeContextMenu=Megnyitás a következővel: %1
+-UpdatingVisualStudioCode=A Visual Studio Code frissítése...
+\ No newline at end of file
++UpdatingApplication=%1 frissítése...
++UserInstallerElevated=A telepítő csak az aktuális Windows-felhasználó számára telepíti a következő alkalmazást: %1. Javasoljuk, hogy szakítsa meg a telepítést, és indítsa újra a telepítőt rendszergazdai jogosultság nélkül.%n%nMindenképpen folytatja?
++ExistingSystemInstallation=A következő alkalmazás már telepítve van minden felhasználó számára: %1. Javasoljuk, hogy távolítsa el azt a verziót, mielőtt folytatja a telepítést az aktuális felhasználó számára.%n%nMindenképpen folytatja?
+diff --git a/build/win32/i18n/messages.it.isl b/build/win32/i18n/messages.it.isl
+index ac64aae78b984565850d00ba25f33481ee8b8b6c..d00cb8297216839a4d7403c351496886a6c237d3 100644
+--- a/build/win32/i18n/messages.it.isl
++++ b/build/win32/i18n/messages.it.isl
+@@ -7,4 +7,6 @@ RunAfter=Esegui %1 dopo l'installazione
+ Other=Altro:
+ SourceFile=File di origine %1
+ OpenWithCodeContextMenu=Apri con %1
+-UpdatingVisualStudioCode=Aggiornamento di Visual Studio Code...
+\ No newline at end of file
++UpdatingApplication=Aggiornamento di %1...
++UserInstallerElevated=Questo programma di installazione installa %1 solo per l’utente Windows corrente. Si consiglia di annullare l’installazione e di riavviare il programma di installazione senza privilegi di amministratore.%n%nContinuare comunque?
++ExistingSystemInstallation=%1 è già installato per tutti gli utenti. Si consiglia di disinstallare quella versione prima di proseguire con l’installazione per l’utente corrente.%n%nContinuare comunque?
+diff --git a/build/win32/i18n/messages.ja.isl b/build/win32/i18n/messages.ja.isl
+index 76e634fde0743ce705cd87bf224ddb490ac80bac..362297d104ea4cdf76ac0e41b3285d4336e39608 100644
+--- a/build/win32/i18n/messages.ja.isl
++++ b/build/win32/i18n/messages.ja.isl
+@@ -7,4 +7,6 @@ RunAfter=インストール後に %1 を実行する
+ Other=その他:
+ SourceFile=%1 ソース ファイル
+ OpenWithCodeContextMenu=%1 で開く
+-UpdatingVisualStudioCode=Visual Studio Code を更新しています...
+\ No newline at end of file
++UpdatingApplication=%1 を更新しています...
++UserInstallerElevated=このインストーラーは、現在の Windows ユーザーにのみ %1 をインストールします。インストールをキャンセルし、管理者権限を使わずにインストーラーを起動し直すことをおすすめします。%n%nこのまま続行しますか？
++ExistingSystemInstallation=%1 はすでにすべてのユーザーにインストールされています。現在のユーザーにインストールする前に、そのバージョンをアンインストールすることをおすすめします。%n%nこのまま続行しますか？
+diff --git a/build/win32/i18n/messages.ko.isl b/build/win32/i18n/messages.ko.isl
+index 40abfafad06eeed674febfdf27e94316aff4cab1..69a1ecde3fc7b12cf1dafa3a28ce58c16b93bf88 100644
+--- a/build/win32/i18n/messages.ko.isl
++++ b/build/win32/i18n/messages.ko.isl
+@@ -7,4 +7,6 @@ RunAfter=설치 후 %1 실행
+ Other=기타:
+ SourceFile=%1 원본 파일
+ OpenWithCodeContextMenu=%1(으)로 열기
+-UpdatingVisualStudioCode=Visual Studio Code 업데이트 중...
+\ No newline at end of file
++UpdatingApplication=%1 업데이트 중...
++UserInstallerElevated=이 설치 프로그램은 현재 Windows 사용자에게만 %1을(를) 설치합니다. 설치를 취소하고 관리자 권한 없이 설치 프로그램을 다시 실행하는 것이 좋습니다.%n%n그래도 계속하시겠습니까?
++ExistingSystemInstallation=%1이(가) 이미 모든 사용자에게 설치되어 있습니다. 현재 사용자에게 설치하기 전에 해당 버전을 제거하는 것이 좋습니다.%n%n그래도 계속하시겠습니까?
+diff --git a/build/win32/i18n/messages.pt-br.isl b/build/win32/i18n/messages.pt-br.isl
+index 08c77290f5129460bf953d6af62c461c3f07c072..14ed704ad00cfe89c041155db3761cfd7fc4314d 100644
+--- a/build/win32/i18n/messages.pt-br.isl
++++ b/build/win32/i18n/messages.pt-br.isl
+@@ -7,4 +7,6 @@ RunAfter=Executar %1 após a instalação
+ Other=Outros:
+ SourceFile=Arquivo Fonte %1
+ OpenWithCodeContextMenu=Abrir com %1
+-UpdatingVisualStudioCode=Atualizando o Visual Studio Code...
+\ No newline at end of file
++UpdatingApplication=Atualizando %1...
++UserInstallerElevated=Este instalador instala %1 apenas para o usuário atual do Windows. Recomendamos cancelar a instalação e executar o instalador novamente sem privilégios de administrador.%n%nDeseja continuar mesmo assim?
++ExistingSystemInstallation=%1 já está instalado para todos os usuários. Recomendamos desinstalar essa versão antes de prosseguir com a instalação para o usuário atual.%n%nDeseja continuar mesmo assim?
+diff --git a/build/win32/i18n/messages.ru.isl b/build/win32/i18n/messages.ru.isl
+index d4f427a11e11299857d7275ac5073103b14cae5c..e72734ce1527154add9c0d1bf03924bca1576a6c 100644
+--- a/build/win32/i18n/messages.ru.isl
++++ b/build/win32/i18n/messages.ru.isl
+@@ -7,4 +7,6 @@ RunAfter=Запустить %1 после установки
+ Other=Другое:
+ SourceFile=Исходный файл %1
+ OpenWithCodeContextMenu=Открыть с помощью %1
+-UpdatingVisualStudioCode=Обновление Visual Studio Code...
+\ No newline at end of file
++UpdatingApplication=Обновление %1...
++UserInstallerElevated=Эта программа устанавливает %1 только для текущего пользователя Windows. Рекомендуем отменить установку и повторно запустить программу установки без прав администратора.%n%nВсё равно продолжить?
++ExistingSystemInstallation=Приложение %1 уже установлено для всех пользователей. Рекомендуем удалить эту версию, прежде чем продолжать установку для текущего пользователя.%n%nВсё равно продолжить?
+diff --git a/build/win32/i18n/messages.tr.isl b/build/win32/i18n/messages.tr.isl
+index 7cc658640c24e833db9f63ba07a48ad3f76b0afe..95fe8919918bf4130cef2c78a5ed918f684f7716 100644
+--- a/build/win32/i18n/messages.tr.isl
++++ b/build/win32/i18n/messages.tr.isl
+@@ -7,4 +7,6 @@ RunAfter=Kurulumdan sonra %1 uygulamasını çalıştır.
+ Other=Diğer:
+ SourceFile=%1 Kaynak Dosyası
+ OpenWithCodeContextMenu=%1 İle Aç
+-UpdatingVisualStudioCode=Visual Studio Code güncelleniyor...
+\ No newline at end of file
++UpdatingApplication=%1 güncelleniyor...
++UserInstallerElevated=Bu yükleyici %1 uygulamasını yalnızca geçerli Windows kullanıcısı için yükler. Yüklemeyi iptal edip yükleyiciyi yönetici ayrıcalıkları olmadan yeniden çalıştırmanız önerilir.%n%nYine de devam etmek istiyor musunuz?
++ExistingSystemInstallation=%1 uygulaması tüm kullanıcılar için zaten yüklü. Geçerli kullanıcı için yüklemeye devam etmeden önce bu sürümü kaldırmanız önerilir.%n%nYine de devam etmek istiyor musunuz?
+diff --git a/build/win32/i18n/messages.zh-cn.isl b/build/win32/i18n/messages.zh-cn.isl
+index 79e9cdbb59d20238c272b1b63791fc5b4fcbc6f6..4f4ad0f97e736133a30bd5bfc6b63e2e6a1904c7 100644
+--- a/build/win32/i18n/messages.zh-cn.isl
++++ b/build/win32/i18n/messages.zh-cn.isl
+@@ -2,9 +2,11 @@
+ AddContextMenuFiles=将“通过 %1 打开”操作添加到 Windows 资源管理器文件上下文菜单
+ AddContextMenuFolders=将“通过 %1 打开”操作添加到 Windows 资源管理器目录上下文菜单
+ AssociateWithFiles=将 %1 注册为受支持的文件类型的编辑器
+-AddToPath=添加到 PATH (重启后生效)
++AddToPath=添加到 PATH（重新打开终端后生效）
+ RunAfter=安装后运行 %1
+ Other=其他:
+ SourceFile=%1 源文件
+ OpenWithCodeContextMenu=通过 %1 打开
+-UpdatingVisualStudioCode=正在更新 Visual Studio Code...
+\ No newline at end of file
++UpdatingApplication=正在更新 %1…
++UserInstallerElevated=此安装程序仅为当前 Windows 用户安装 %1。建议取消安装，然后双击安装程序，不要以管理员身份运行。%n%n仍要继续安装吗？
++ExistingSystemInstallation=此电脑已为所有用户安装 %1。建议先卸载该版本，再为当前用户安装。%n%n仍要继续安装吗？
+diff --git a/build/win32/i18n/messages.zh-tw.isl b/build/win32/i18n/messages.zh-tw.isl
+index d7a95a94750d77e83f2518d93d5c8e5e40295978..62b9a044ea8280b82e58a31498e6e8d97f1da837 100644
+--- a/build/win32/i18n/messages.zh-tw.isl
++++ b/build/win32/i18n/messages.zh-tw.isl
+@@ -7,4 +7,6 @@ RunAfter=安裝後執行 %1
+ Other=其他:
+ SourceFile=%1 來源檔案
+ OpenWithCodeContextMenu=以 %1 開啟
+-UpdatingVisualStudioCode=正在更新 Visual Studio Code...
+\ No newline at end of file
++UpdatingApplication=正在更新 %1…
++UserInstallerElevated=此安裝程式只會為目前的 Windows 使用者安裝 %1。建議取消安裝，再按兩下安裝程式，不要以系統管理員身分執行。%n%n仍要繼續安裝嗎？
++ExistingSystemInstallation=這部電腦已為所有使用者安裝 %1。建議先解除安裝該版本，再為目前的使用者安裝。%n%n仍要繼續安裝嗎？
+diff --git a/src/vs/platform/update/common/update.config.contribution.ts b/src/vs/platform/update/common/update.config.contribution.ts
+index f00f77df9862c25fa3ce2d11f629454a4d0a06a9..9b8bc5e080983a6cda029b270a27e48a719e3952 100644
+--- a/src/vs/platform/update/common/update.config.contribution.ts
++++ b/src/vs/platform/update/common/update.config.contribution.ts
+@@ -3,13 +3,15 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import { isWeb, isWindows } from '../../../base/common/platform.js';
++import { isWeb, isWindows, language } from '../../../base/common/platform.js';
+ import { PolicyCategory } from '../../../base/common/policy.js';
+ import { localize } from '../../../nls.js';
+ import { ConfigurationScope, Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../configuration/common/configurationRegistry.js';
+ import { Registry } from '../../registry/common/platform.js';
+ 
+ const configurationRegistry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration);
++const updateModeDescription = language === 'zh-cn' ? "选择何时检查更新。" : localize('studio.updateMode', "Choose when the application checks for updates.");
++const automaticUpdatesDescription = language === 'zh-cn' ? "定期自动检查更新。" : localize('studio.automaticUpdates', "Check for updates automatically and periodically.");
+ configurationRegistry.registerConfiguration({
+ 	id: 'update',
+ 	order: 15,
+@@ -21,20 +23,20 @@ configurationRegistry.registerConfiguration({
+ 			enum: ['none', 'manual', 'start', 'default'],
+ 			default: 'default',
+ 			scope: ConfigurationScope.APPLICATION,
+-			description: localize('updateMode', "Configure whether you receive automatic updates. The updates are fetched from a Microsoft online service."),
++			description: updateModeDescription,
+ 			tags: ['usesOnlineServices'],
+ 			enumDescriptions: [
+ 				localize('none', "Disable updates."),
+ 				localize('manual', "Disable automatic background update checks. Updates will be available if you manually check for updates."),
+ 				localize('start', "Check for updates only on startup. Disable automatic background update checks."),
+-				localize('default', "Enable automatic update checks. Code will check for updates automatically and periodically.")
++				automaticUpdatesDescription
+ 			],
+ 			policy: {
+ 				name: 'UpdateMode',
+ 				category: PolicyCategory.Update,
+ 				minimumVersion: '1.67',
+ 				localization: {
+-					description: { key: 'updateMode', value: localize('updateMode', "Configure whether you receive automatic updates. The updates are fetched from a Microsoft online service."), },
++					description: { key: 'studio.updateMode', value: updateModeDescription },
+ 					enumDescriptions: [
+ 						{
+ 							key: 'none',
+@@ -49,8 +51,8 @@ configurationRegistry.registerConfiguration({
+ 							value: localize('start', "Check for updates only on startup. Disable automatic background update checks."),
+ 						},
+ 						{
+-							key: 'default',
+-							value: localize('default', "Enable automatic update checks. Code will check for updates automatically and periodically."),
++							key: 'studio.automaticUpdates',
++							value: automaticUpdatesDescription,
+ 						}
+ 					]
+ 				},
+@@ -60,7 +62,7 @@ configurationRegistry.registerConfiguration({
+ 			type: 'string',
+ 			default: 'default',
+ 			scope: ConfigurationScope.APPLICATION,
+-			description: localize('updateMode', "Configure whether you receive automatic updates. The updates are fetched from a Microsoft online service."),
++			description: updateModeDescription,
+ 			deprecationMessage: localize('deprecated', "This setting is deprecated, please use '{0}' instead.", 'update.mode')
+ 		},
+ 		'update.enableWindowsBackgroundUpdates': {
+@@ -68,14 +70,14 @@ configurationRegistry.registerConfiguration({
+ 			default: true,
+ 			scope: ConfigurationScope.APPLICATION,
+ 			title: localize('enableWindowsBackgroundUpdatesTitle', "Enable Background Updates"),
+-			description: localize('enableWindowsBackgroundUpdates', "Enable to download and install new VS Code versions in the background."),
++			description: language === 'zh-cn' ? "在后台下载并安装更新。" : localize('studio.enableWindowsBackgroundUpdates', "Download and install updates in the background."),
+ 			included: isWindows && !isWeb
+ 		},
+ 		'update.showReleaseNotes': {
+ 			type: 'boolean',
+ 			default: true,
+ 			scope: ConfigurationScope.APPLICATION,
+-			description: localize('showReleaseNotes', "Show Release Notes after an update. The Release Notes are fetched from a Microsoft online service."),
++			description: language === 'zh-cn' ? "安装更新后显示发布说明。" : localize('studio.showReleaseNotes', "Show release notes after installing an update."),
+ 			tags: ['usesOnlineServices'],
+ 			agentsWindow: { default: false, readOnly: true },
+ 		},

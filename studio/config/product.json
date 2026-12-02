@@ -27,6 +27,11 @@
   "win32arm64UserAppId": "{{D0B01DB5-49C9-4FAD-89FE-4CABF8438358}",
   "win32TunnelServiceMutex": "studio-tunnelservice",
   "win32TunnelMutex": "studio-tunnel",
+  "win32Installer": {
+    "publisher": "SteamHarness",
+    "publisherUrl": "https://github.com/steamharness/steamharness",
+    "supportUrl": "https://github.com/steamharness/steamharness/issues"
+  },
   "reportIssueUrl": "https://github.com/GRCmade/steamharness/issues/new",
   "enableTelemetry": false,
   "webviewContentExternalBaseUrlTemplate": "https://{{uuid}}.vscode-cdn.net/stable/8a14f0cc1b08d531eb83255ea3764ae22aa932b5/out/vs/workbench/contrib/webview/browser/pre/",
