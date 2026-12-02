@@ -62,6 +62,14 @@ export function parseServerProjectShareLink(value: string): { serverUrl: string;
   throw new Error(t('Enter a valid project share link.'));
 }
 export interface ProjectTransferProgress { message: string }
+export type ProjectRegistration = { state: 'unregistered' } | { state: 'registered'; canUpload: boolean };
+class ProjectApiError extends AuthError {
+  constructor(message: string, status: number, readonly apiErrorCode: number, readonly code?: string) { super(message, status); }
+}
+/** A proxy's 404 page, a network error or a denied request is not evidence that a new ID is needed. */
+export function isUnregisteredProjectError(error: unknown): boolean {
+  return error instanceof ProjectApiError && error.status === 404 && error.apiErrorCode === 404;
+}
 export interface ProjectPreparation {
   jobId: string; projectId: string; status: 'queued' | 'preparing' | 'success' | 'failed';
   stage: string; failureReason?: string;
@@ -95,10 +103,9 @@ export class ProjectServerClient {
     if (!response.ok || payload.errCode !== 0 || payload.data === undefined) {
       const message = response.status===403 ? t('Your project or group role does not allow this operation.') : response.status === 401 ? t('Sign-in expired. Sign in again.')
         : payload.errMessage || t('SteamHarness Server request failed ({0}).', response.status);
-      const error = new AuthError(message.replaceAll(this.connection.accessToken, '[redacted]'), response.status);
       const details = payload.data as { code?: unknown } | undefined;
-      if (typeof details?.code === 'string') Object.assign(error, { code: details.code });
-      throw error;
+      throw new ProjectApiError(message.replaceAll(this.connection.accessToken, '[redacted]'), response.status, payload.errCode,
+        typeof details?.code === 'string' ? details.code : undefined);
     }
     return payload.data;
   }
@@ -110,6 +117,18 @@ export class ProjectServerClient {
   async groups(signal:AbortSignal):Promise<Array<{id:string;name:string}>> {
     const items:Array<{id:string;name:string}>=[];
     for(let page=1;;page++){const result=await this.request<{items:Array<{id:string;name:string}>;total:number}>(`/api/groups?minRole=developer&pageSize=100&page=${page}`,signal);items.push(...result.items);if(items.length>=result.total||!result.items.length)return items;}
+  }
+  async registration(id: string, signal: AbortSignal): Promise<ProjectRegistration> {
+    let project: ServerProject;
+    try { project = await this.request(`/api/projects/${encodeURIComponent(id)}`, signal); }
+    catch (error) {
+      if (isUnregisteredProjectError(error)) return { state: 'unregistered' };
+      throw error;
+    }
+    if (typeof project?.id !== 'string' || project.id.toLowerCase() !== id.toLowerCase() || !Array.isArray(project.access?.capabilities)) {
+      throw new Error(t('The server returned an invalid response.'));
+    }
+    return { state: 'registered', canUpload: ['upload', 'publish'].every(capability => project.access!.capabilities.includes(capability)) };
   }
   versions(id: string, signal: AbortSignal): Promise<ServerProjectVersions> {
     return this.request(`/api/projects/${encodeURIComponent(id)}/versions`, signal);

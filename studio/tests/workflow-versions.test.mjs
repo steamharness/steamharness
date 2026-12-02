@@ -25,7 +25,7 @@ function fixture(t, options = {}) {
     projects: [{ id, name: 'Demo', latest: '0.9.0',entries:[{entryId:'main',type:'workflow',name:'Main'}],defaultEntry:'main', access: { effectiveRole: 'developer', capabilities: ['read', 'downloadSource', 'readDraft', 'upload', 'publish', 'writeData'], sources: [] }, sourceDownload: { allowed: true, available: true } },
       { id: otherId, name: 'Other', latest: '2.0.0',entries:[{entryId:'main',type:'workflow',name:'Main'}],defaultEntry:'main', access: { effectiveRole: null, capabilities: [], sources: [] }, sourceDownload: { allowed: false, available: true } }],
     groups: [], versions: new Map([[id, [{ version: '0.9.0', latest: true, releaseLog: '<script>project notes</script>', dependencies: [] }]], [otherId, [{ version: '2.0.0', latest: true, dependencies: [] }]]]),
-    manifest: { id, version: '1.0.0' }, documents: [], openDownload: false, windowChoice: 'new' };
+    manifest: { id, version: '1.0.0' }, documents: [], prepared: [], openedManifests: [], openDownload: false, windowChoice: 'new' };
   const context = { subscriptions: [], extensionUri: uri(path.resolve('/extension')), globalState: { get: key => storage.get(key), update: async (key, value) => storage.set(key, value) } };
   const view = { visible: true, webview: { cspSource: 'vscode-resource:', asWebviewUri: value => value, postMessage: value => { messages.push(plain(value)); return Promise.resolve(true); }, onDidReceiveMessage: new Emitter().event },
     onDidChangeVisibility: visibility.event, onDidDispose: new Emitter().event };
@@ -36,6 +36,7 @@ function fixture(t, options = {}) {
     commands: { registerCommand: (name, action) => { commands.set(name, action); return { dispose: () => commands.delete(name) }; },
       executeCommand: async (name, ...args) => {
         if (name === 'vscode.openFolder') { f.opens.push(args); }
+        if (name === 'vscode.open') { f.openedManifests.push(args[0].toString()); }
         if (name === 'studio.internalShowProjectUpload') {
           f.uploadDialog = args[0];
           f.uploadResult = undefined;
@@ -60,6 +61,11 @@ function fixture(t, options = {}) {
   const fetcher = async (url, init) => {
     requests.push({ url, init });
     if (f.read) { const result = await f.read(url, init); if (result) { return result; } }
+    const projectId = /\/projects\/([^/]+)$/.exec(url)?.[1];
+    if (projectId) {
+      const project = f.projects.find(p => p.id === projectId);
+      return project ? Response.json({ errCode: 0, data: project }) : Response.json({ errCode: 404 }, { status: 404 });
+    }
     const selected = /\/projects\/([^/]+)\/versions$/.exec(url)?.[1];
     return Response.json({ errCode: 0, data: selected ? { id: selected, versions: f.versions.get(selected) ?? [] } : { items: url.includes('/groups?') ? f.groups : f.projects, total: url.includes('/groups?') ? f.groups.length : f.projects.length, page: 1, pageSize: 100 } });
   };
@@ -69,6 +75,7 @@ function fixture(t, options = {}) {
     setInterval: () => ({}), clearInterval() {}, crypto: globalThis.crypto, Error, DOMException });
   if (options.uploadProvider) { context.subscriptions.push(module.exports.registerProjectUploadProvider(options.uploadProvider)); }
   const launcher = {
+    prepareDistribution: async project => { f.prepared.push(project.uri); return { directory: project.folderPath, mode: 'release' }; },
     uploadProject: async (project, notes, signal, _progress, groupId) => { f.uploads.push({ project, notes, groupId }); await f.upload?.(signal); f.versions.set(project.id, [...f.versions.get(project.id), { version: project.manifest.version, latest: true, dependencies: [] }]); },
     downloadProject: async (projectId, version, signal) => { f.downloads.push({ projectId, version }); await f.download?.(signal); return [{ id: projectId, name: 'Demo', version, directory: path.resolve('/defaults/demo-0.9.0'), role: 'root' }]; },
   };
@@ -152,7 +159,7 @@ test('upload publishes the saved package version with release notes and refreshe
   assert.equal(f.uploads[0].project.manifest.version, '1.0.0'); assert.equal(f.uploads[0].notes, 'New version');
   assert.ok(f.state().versions.some(entry => entry.version === '1.0.0')); assert.equal(f.state().busy, false);
   await f.command('studio.uploadProject');
-  assert.equal(f.uploads.length, 1); assert.match(f.uploadResult.error, /already exists/);
+  assert.equal(f.uploads.length, 1); assert.match(f.errors.at(-1), /already exists/);
 });
 
 for (const kind of ['kanban', 'workflow', 'bot']) test(`opening a ${kind} upload dialog does not upload until the user submits it`, async t => {
@@ -190,7 +197,8 @@ for (const phase of ['dialog', 'save', 'version check']) {
     await f.command('studio.uploadProject');
     assert.equal(f.uploads.length, 0);
     if (phase === 'save') assert.match(f.errors.join(' '), /Account changed/);
-    else assert.match(f.uploadResult.error, phase === 'dialog' ? /Account changed/ : /Upload cancelled/);
+    else if (phase === 'dialog') assert.match(f.uploadResult.error, /Account changed/);
+    else assert.equal(f.uploadDialog, undefined);
   });
 }
 
@@ -217,7 +225,7 @@ test('guests can download published source but cannot upload', async t => {
   await f.command('studio.refreshVersions');
   await f.command('studio.uploadProject');
   assert.equal(f.state().canDownload, true);
-  assert.equal(f.uploads.length, 0); assert.match(f.uploadResult.error, /role does not allow/);
+  assert.equal(f.uploads.length, 0); assert.match(f.errors.at(-1), /role does not allow/); assert.equal(f.uploadDialog, undefined);
 });
 
 test('downloads register exact version directories and open only the downloaded root in a new window', async t => {
@@ -350,15 +358,44 @@ test('account changes while loading upload options cannot open or submit a stale
 });
 
 
-test('uploading an unregistered project requires an explicit CLI action in a release copy', async t => {
+test('an unregistered project opens its source manifest before building or asking for release notes', async t => {
   const f = fixture(t); f.projects = [];
-  f.read = async url => url.endsWith('/versions') ? Response.json({ errCode: 404, errMessage: 'missing' }, { status: 404 }) : undefined;
   f.pick = () => assert.fail('Project groups must be chosen when applying for an ID');
-  await f.command('studio.refreshVersions');
   await f.command('studio.uploadProject');
+  assert.equal(f.uploads.length, 0); assert.equal(f.uploadDialog, undefined); assert.deepEqual(f.prepared, []);
+  assert.match(f.errors.at(-1), /not registered on this server/); assert.deepEqual(f.openedManifests, ['file:///demo/steamharness.json']);
+  assert.equal(f.requests.length, 1); assert.equal(f.requests[0].init.method, 'GET');
+});
+
+for (const value of [undefined, '', 'bad-uuid']) test(`preflight never looks up an inferred identity for authored ID ${value}`, async t => {
+  const f = fixture(t); f.manifest.id = value;
+  await f.command('studio.uploadProject');
+  assert.equal(f.uploadDialog, undefined); assert.equal(f.requests.length, 0); assert.deepEqual(f.prepared, []);
+  assert.deepEqual(f.openedManifests, ['file:///demo/steamharness.json']);
+});
+
+test('a signed-out project without an ID opens the source manifest without a login prompt', async t => {
+  const f = fixture(t, { signedOut: true }); delete f.manifest.id;
+  await f.command('studio.uploadProject');
+  assert.equal(f.signIn, undefined); assert.deepEqual(f.openedManifests, ['file:///demo/steamharness.json']);
+  assert.equal(f.uploadDialog, undefined); assert.deepEqual(f.requests, []);
+});
+
+test('duplicate version stops before distribution and upload provider preparation', async t => {
+  const f = fixture(t, { uploadProvider: { prepare: () => assert.fail('must not prepare upload options') } });
+  f.versions.set(id, [{ version: f.manifest.version }]);
+  await f.command('studio.uploadProject');
+  assert.equal(f.uploadDialog, undefined); assert.deepEqual(f.prepared, []); assert.match(f.errors.at(-1), /already exists/);
+});
+
+test('submit rechecks remote permission and version even after successful preflight', async t => {
+  const f = fixture(t);
+  f.input = () => { f.projects[0].access.capabilities = ['read', 'upload']; };
+  await f.command('studio.uploadProject'); assert.match(f.uploadResult.error, /role does not allow/);
+  f.projects[0].access.capabilities.push('publish');
+  f.input = () => { f.versions.set(id, [{ version: f.manifest.version }]); };
+  await f.command('studio.uploadProject'); assert.match(f.uploadResult.error, /already exists/);
   assert.equal(f.uploads.length, 0);
-  assert.match(f.uploadResult.error, /steamharness workspace upload --create in a separate release copy/);
-  assert.equal(f.requests.some(request => request.url.includes('/api/groups?minRole=developer')), false);
 });
 
 

@@ -79,6 +79,7 @@ export interface Launcher {
   createRunDraft?(input: { name: string; parentDirectory: string; options: unknown }, signal?: AbortSignal): Promise<CreatedProject>;
   openProjectSchedules?(project: Project, openRun: (id: string, liveUrl?: string) => Promise<void>): Promise<void>;
   registerProject?(directory: string, signal: AbortSignal): Promise<string>;
+  requestServerProjectId?(directory: string, source: string, groupId: string | undefined, connection: Connection, signal: AbortSignal, assertCurrent: () => void): Promise<string>;
   installDependencies?(directory: string, signal: AbortSignal, log: (message: string) => void): Promise<void>;
   hasProjectDependencies?(directory: string): Promise<boolean>;
   prepareProjectTemplate?(directory: string, signal: AbortSignal): Promise<boolean>;

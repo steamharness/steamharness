@@ -32,6 +32,7 @@ import { SideResourcePreview } from './workflow-resource-preview';
 import type { ProjectSidebar } from './project-sidebar';
 import { findProjectCandidates, ignoredProjectDirectories } from './project-candidates';
 import { registerRuntimeDependencyIndicators } from './project-runtime-dependency-lenses';
+import { registerProjectIdentityIndicators } from './project-identity-lenses';
 import type { ProjectDependencyProgress } from './project-dependency-progress';
 
 class ProjectCatalog {
@@ -621,8 +622,13 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     if (!projectAvailable(project)) throw new Error(t('The project is no longer available for upgrading.'));
     return prepareProjectReplacement(project.uri, signal, true);
   };
+  const identities = account.platform && launcher.requestServerProjectId ? registerProjectIdentityIndicators(context, account, launcher.requestServerProjectId, root => {
+    if (lockedWindow) return false;
+    const project = provider.projects.find(project => project.uri === root);
+    return project ? !project.assistant && !project.builtin && !project.releasePreview : !!vscode.workspace.workspaceFolders?.some(folder => folder.uri.toString() === root);
+  }, provider.onDidChange, (root, signal) => prepareProjectReplacement(root, signal, false)) : undefined;
   const versions = new VersionsView(context, launcher, account, output, prepareUpgrade,
-    (projects, replacedRoot) => rememberDownloadedProjects(context, projects, replacedRoot), account.platform);
+    (projects, replacedRoot) => rememberDownloadedProjects(context, projects, replacedRoot), account.platform, context.subscriptions, undefined, identities);
   const info = new InfoView(context, versions);
   const toolInstances = new ToolInstances(context, (kind, subscriptions, restored) => {
     if (kind === 'trace') {

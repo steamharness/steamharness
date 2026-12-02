@@ -5,10 +5,17 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { compileFunction } from 'node:vm';
+import { buildStudioNode } from '../scripts/node-extension-build.mjs';
 import { register } from 'tsx/esm/api';
 register();
 const { ProjectServerClient } = await import('../extensions/studio-workstation/src/steamharness-server-projects.ts');
 const { downloadServerProject, uploadServerProject, runWorkspaceTransfer, allocateServerProjectId } = await import('../extensions/studio-workstation/src/steamharness-server-projects-node.ts');
+const compiledRegistration = await buildStudioNode({ entryPoints: ['extensions/studio-workstation/src/project-registration-node.ts'], bundle: true, format: 'cjs', write: false });
+const registration = { exports: {} };
+compileFunction(compiledRegistration.outputFiles[0].text, ['module', 'exports', 'require'])(registration, registration.exports, createRequire(import.meta.url));
+const { registerSourceProjectId } = registration.exports;
 const { configureLocalization } = await import('../extensions/studio-workstation/src/localization.ts');
 const id = '784af2d9-240a-45d1-a659-452a21867934';
 const dependencyId = '4c8bed84-e667-446e-860d-663caa5c3587';
@@ -53,7 +60,7 @@ async function server(t, handler) {
   const http = createServer(async (request, response) => {
     const body = []; for await (const chunk of request) { body.push(chunk); }
     requests.push({ url: request.url, method: request.method, auth: request.headers.authorization, body: Buffer.concat(body).toString() });
-    const result = handler(request);
+    const result = await handler(request);
     response.writeHead(result.status ?? 200, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify(result.payload ?? { errCode: 0, data: result.data }));
   });
@@ -146,6 +153,49 @@ test('ID allocation accepts normalized Server entries with reordered object keys
 test('API errors redact credentials and retain permission status', async () => {
   const client = new ProjectServerClient({ serverUrl: 'https://steamharness.test', accessToken: 'private-token' }, async () => Response.json({ errCode: 403, errMessage: 'private-token forbidden' }, { status: 403 }));
   await assert.rejects(client.projects(signal()), error => error.status === 403 && error.message === 'Your project or group role does not allow this operation.' && !error.message.includes('private-token'));
+});
+
+for (const oldId of [undefined, '', id]) test(`registering a source with ${oldId || 'no ID'} only sends metadata and changes the ID`, async t => {
+  const { directory } = await fixture(t), file = path.join(directory, 'steamharness.json');
+  const manifest = { id: oldId, name: 'Demo', entries: entriesFor(), defaultEntry: 'main', version: '0.1.0' };
+  const source = JSON.stringify(manifest, null, '\t').replaceAll('\n', '\r\n') + '\r\n'; await fs.writeFile(file, source);
+  const remote = await server(t, request => request.method === 'GET' ? { status: 404, payload: { errCode: 404 } } : { data: { projectId: dependencyId, entries: entriesFor(), defaultEntry: 'main' } });
+  const registered = await registerSourceProjectId(directory, source, 'demo-group', { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {});
+  assert.equal(registered, dependencyId);
+  const result = await fs.readFile(file, 'utf8'); assert.deepEqual(JSON.parse(result), { ...manifest, id: dependencyId });
+  assert.ok(result.endsWith('\r\n')); assert.ok(result.includes('\r\n\t"name"')); if (oldId) assert.equal(result, source.replace(id, dependencyId));
+  assert.deepEqual(remote.requests.map(r => r.method), oldId ? ['GET', 'POST'] : ['POST']);
+  const create = remote.requests.at(-1); assert.equal(create.url, '/api/projects');
+  const body = JSON.parse(create.body); assert.equal(body.visibility, 'private'); assert.equal(body.groupId, 'demo-group');
+  assert.deepEqual(Object.keys(body).sort(), ['name', 'entries', 'defaultEntry', 'groupId', 'projectInfo', 'projectCard', 'visibility'].sort());
+});
+
+test('a stale, registered, unauthorized or sealed manifest never creates a remote project', async t => {
+  const { directory } = await fixture(t), file = path.join(directory, 'steamharness.json'), source = await fs.readFile(file, 'utf8');
+  let result = { data: { id, access: { capabilities: ['upload', 'publish'] } } };
+  const remote = await server(t, () => result);
+  const attempt = text => registerSourceProjectId(directory, text, undefined, { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {});
+  await assert.rejects(attempt(source + '\n'), /manifest changed/); assert.equal(remote.requests.length, 0);
+  await assert.rejects(attempt(source), /already registered/);
+  for (const status of [401, 403, 500]) { result = { status, payload: { errCode: status } }; await assert.rejects(attempt(source), e => e.status === status); }
+  result = { status: 404, payload: {} }; await assert.rejects(attempt(source), /invalid response/);
+  assert.ok(remote.requests.every(r => r.method === 'GET')); assert.equal(await fs.readFile(file, 'utf8'), source);
+  await fs.writeFile(path.join(directory, 'steamharness.release.json'), '{}');
+  const requests = remote.requests.length; await assert.rejects(attempt(source), /not in a release/); assert.equal(remote.requests.length, requests);
+});
+
+test('concurrent registration allocates once and reports the allocated ID without overwriting new edits', async t => {
+  const { directory } = await fixture(t), file = path.join(directory, 'steamharness.json'), source = await fs.readFile(file, 'utf8');
+  const received = Promise.withResolvers(), finish = Promise.withResolvers();
+  const remote = await server(t, async request => {
+    if (request.method === 'GET') return { status: 404, payload: { errCode: 404 } };
+    received.resolve(); await finish.promise; return { data: { projectId: dependencyId, entries: entriesFor(), defaultEntry: 'main' } };
+  });
+  const attempt = () => registerSourceProjectId(directory, source, undefined, { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {});
+  const first = attempt(); await received.promise;
+  try { await assert.rejects(attempt(), /Another window/); await fs.writeFile(file, source + '\n'); } finally { finish.resolve(); }
+  await assert.rejects(first, new RegExp(`assigned ID ${dependencyId}`));
+  assert.equal(await fs.readFile(file, 'utf8'), source + '\n'); assert.deepEqual(remote.requests.map(r => r.method), ['GET', 'POST']);
 });
 
 test('configuration error codes survive the Server client boundary', async () => {
@@ -249,7 +299,7 @@ test('upload waits for static preparation and only then publishes release notes'
 test('uploading an unregistered ID guides reapplication without creating a project or uploading files', async t => {
   const f = await fixture(t);
   const remote = await server(t, () => ({ status: 404, payload: { errCode: 404 } }));
-  await assert.rejects(uploadServerProject({ ...f.options, directory: f.directory, releaseLog: '', connection: { ...f.options.connection, serverUrl: remote.url } }), /workspace upload --create in a separate release copy/);
+  await assert.rejects(uploadServerProject({ ...f.options, directory: f.directory, releaseLog: '', connection: { ...f.options.connection, serverUrl: remote.url } }), /source steamharness.json to request a server ID/);
   assert.ok(remote.requests.every(request => request.method === 'GET'));
   await assert.rejects(fs.stat(path.join(f.directory, 'request.json')), { code: 'ENOENT' });
 });

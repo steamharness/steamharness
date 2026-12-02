@@ -27,6 +27,7 @@ import { nodeRuntimeEnvironment, type NodeRuntime } from './node-runtime';
 import type { ProjectType } from './projects';
 import { uploadServerProject, downloadServerProject } from './steamharness-server-projects-node';
 import { ProjectServerClient } from './steamharness-server-projects';
+import { registerSourceProjectId } from './project-registration-node';
 import { readStudioKanbanDiagnostics, type StudioKanbanHost } from './studio-kanban';
 import type { Connection } from './workflow-auth-client';
 import { readSidebarProjectEntries } from './project-sidebar-node';
@@ -364,6 +365,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       const combined = AbortSignal.any([signal, controller.signal]);
       return templates.register(directory, combined, async () => randomUUID());
     },
+    requestServerProjectId: account.platform ? registerSourceProjectId : undefined,
     installDependencies: async (directory, signal, log) => installProjectDependencies({ directory, signal: AbortSignal.any([signal, controller.signal]), log, runtime: await selectedRuntime() }),
     hasProjectDependencies: async directory => {
       try {

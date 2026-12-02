@@ -5,8 +5,8 @@ import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { t, locale } from './localization';
-import { AuthError, type Connection } from './workflow-auth-client';
-import { ProjectServerClient, type DownloadedServerProject, type ProjectPreparation, type ProjectTransferProgress } from './steamharness-server-projects';
+import type { Connection } from './workflow-auth-client';
+import { isUnregisteredProjectError, ProjectServerClient, type DownloadedServerProject, type ProjectPreparation, type ProjectTransferProgress } from './steamharness-server-projects';
 import { isProjectUuid } from '../../../../shared/workflow-ids/index';
 import { normalizeProjectEntry } from '@steamharness/project-manifest';
 import { isDeepStrictEqual } from 'node:util';
@@ -14,14 +14,13 @@ import type { TemplateProjectRegistration } from '../../../vendor/project-templa
 import { nodeRuntimeEnvironment, type NodeRuntime } from './node-runtime';
 
 export async function allocateServerProjectId(options: {
-  project: TemplateProjectRegistration; connection: Connection; signal: AbortSignal; assertCurrent: () => void;
+  project: TemplateProjectRegistration; groupId?: string; connection: Connection; signal: AbortSignal; assertCurrent: () => void;
 }): Promise<string> {
   options.signal.throwIfAborted();
   options.assertCurrent();
   const result = await new ProjectServerClient(options.connection).request<{ projectId: string; entries: import("@steamharness/project-manifest").ProjectEntry[]; defaultEntry: string }>('/api/projects', options.signal, {
-    ...options.project, visibility: 'private',
+    ...options.project, visibility: 'private', ...(options.groupId ? { groupId: options.groupId } : {}),
   });
-  options.assertCurrent();
   let matchingEntries = false;
   try {
     const normalized = (entries: unknown[]): unknown => JSON.parse(JSON.stringify(entries.map(entry => normalizeProjectEntry(entry))));
@@ -30,7 +29,12 @@ export async function allocateServerProjectId(options: {
   if (typeof result?.projectId !== 'string' || !isProjectUuid(result.projectId) || !matchingEntries || result.defaultEntry !== options.project.defaultEntry) {
     throw new Error(t('The server returned an unexpected project. Retry project setup.'));
   }
+  try { options.assertCurrent(); } catch { throw projectIdNotWritten(options.connection.serverUrl, result.projectId); }
   return result.projectId;
+}
+
+export function projectIdNotWritten(server: string, id: string): Error {
+  return new Error(t('Server {0} assigned ID {1}, but it was not written. Review steamharness.json and use this ID instead of requesting another.', server, id));
 }
 
 interface TransferOptions {
@@ -89,7 +93,7 @@ export async function uploadServerProject(options: TransferOptions & { projectId
   try {
     const client = new ProjectServerClient(options.connection);
     try { await client.versions(options.projectId, options.signal); }
-    catch (error) { if (error instanceof AuthError && error.status === 404) { throw new Error(t('This project ID is not registered. Run steamharness workspace upload --create in a separate release copy. The server assigns a new ID to that copy.')); } else { throw error; } }
+    catch (error) { if (isUnregisteredProjectError(error)) throw new Error(t('This project ID is not registered on this server. Open the source steamharness.json to request a server ID.')); throw error; }
     const manifest = await readProjectManifestFromDirectory(options.directory);
     const expectedConfigurationRevisions = Object.fromEntries(await Promise.all(manifest.entries.map(async entry => {
       const state = await client.configurations<{publicationRevision?:number}>(options.projectId, entry.entryId, 'draft', options.signal);
