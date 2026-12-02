@@ -463,22 +463,26 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       if (lifetime.aborted) return;
       await webCredentials.open(target, owner, lifetime);
     } : undefined,
-    inspectAssistant: async (target, folders) => {
+    inspectAssistant: async (target, folders, signal) => {
+      const lifetime = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+      lifetime.throwIfAborted();
       assertAvailable();
       const assistant = { standalone: true, workdir: target.folderPath, roots: [target, ...folders.filter(folder => folder.uri !== target.uri)] };
       assertAssistantWorkspace(assistant);
-      const preparation = assistantDirectory();
-      const directory = await preparation;
+      const directory = await assistantDirectory();
+      lifetime.throwIfAborted();
       assertAvailable(); assertAssistantWorkspace(assistant);
       try {
         const runtime = await selectedRuntime();
-        const result = await inspectProjectCli(directory, runtime.nodePath, controller.signal, directory, assistant, vscode.env.language, false, runtime, authRoot);
+        lifetime.throwIfAborted();
+        const result = await inspectProjectCli(directory, runtime.nodePath, lifetime, directory, assistant, vscode.env.language, false, runtime, authRoot);
+        lifetime.throwIfAborted();
         if (result.errors.length || !result.projects.some(project => project.id === DEVELOPER_ASSISTANT_PROJECT_ID && project.projectType === 'bot')) {
           applications.delete(JSON.stringify([currentData(), DEVELOPER_ASSISTANT_PROJECT_ID]));
         }
         return { ...result, projects: result.projects.map(project => createAssistantProject({ ...project, uri: '', assistant }, target, folders)) };
       } catch (error) {
-        applications.delete(JSON.stringify([currentData(), DEVELOPER_ASSISTANT_PROJECT_ID]));
+        if (!lifetime.aborted) applications.delete(JSON.stringify([currentData(), DEVELOPER_ASSISTANT_PROJECT_ID]));
         throw error;
       }
     },

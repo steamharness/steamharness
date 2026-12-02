@@ -74,6 +74,7 @@ function environment(studioControl?: StudioControlConfiguration, runtime?: NodeR
 
 export async function inspectProjectCli(projectDir: string, nodePath: string, signal?: AbortSignal, assistantProjectDir?: string, assistant?: Project['assistant'], locale = 'en', validationDetails = false, runtime?: NodeRuntime, authRoot?: string): Promise<{ projects: Omit<Project, 'uri'>[]; errors: string[] }> {
   const { entry } = await resolveProjectCli(projectDir);
+  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawn(nodePath, [entry, '--locale', locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en', 'web', projectDir, '--inspect', '--json', '--no-open', ...(assistantProjectDir ? ['--host-stdio'] : [])], { cwd: projectDir, env: environment(undefined, runtime, authRoot), shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal });
     child.stdin.on('error', () => undefined);

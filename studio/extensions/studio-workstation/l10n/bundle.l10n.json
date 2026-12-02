@@ -362,6 +362,8 @@
   "Extensions": "Extensions",
   "Failed": "Failed",
   "Failed to load Assistant": "Failed to load Assistant",
+  "Starting Assistant...": "Starting Assistant...",
+  "The Assistant stopped.": "The Assistant stopped.",
   "Assistant retry failed": "Assistant retry failed",
   "Retrying Assistant...": "Retrying Assistant...",
   "Retrying...": "Retrying...",

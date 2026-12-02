@@ -2,7 +2,7 @@ import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildStudioNode as build } from '../scripts/node-extension-build.mjs';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -107,6 +107,7 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
   assert.notEqual(assistant.folderPath, workdir, 'The opened folder must never supply the assistant executor.');
   const session = await runtime.start(assistant, 'assistant');
   t.after(() => session.close());
+  await assert.rejects(stat(path.join(workdir, 'node_modules')), { code: 'ENOENT' }, 'The Assistant must start before the new project has installed dependencies.');
   assert.equal(session.ready.project.id, assistant.id);
   const configuration = JSON.parse(await readFile(path.join(source.projectDir, 'assistant.json'), 'utf8'));
   assert.equal(configuration.assistant.workdir, workdir);

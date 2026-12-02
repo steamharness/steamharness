@@ -98,7 +98,7 @@ export interface Launcher {
   readProjectRuntimeDependencies?(uri: unknown, projectId: unknown, managed: unknown): Promise<readonly import('@steamharness/project-info/details').ProjectRuntimeDependency[] | undefined>;
   openHostedSidebar?: OpenHostedSidebar;
   previewWeb?: (url: string, kind: 'project' | 'hosted', credentialKey?: string) => Promise<{ url: URL; mount: string; dispose(): Promise<void> }>;
-  inspectAssistant(target: AssistantWorkspaceFolder, folders: AssistantWorkspaceFolder[]): Promise<{ projects: Omit<Project, 'uri'>[]; errors: string[] }>;
+  inspectAssistant(target: AssistantWorkspaceFolder, folders: AssistantWorkspaceFolder[], signal?: AbortSignal): Promise<{ projects: Omit<Project, 'uri'>[]; errors: string[] }>;
   localAssistantDirectory?(): Promise<string>;
   listBuiltinProjectDirectories?(): Promise<{ directories: string[]; pending?: boolean }>;
   isBuiltinProjectDirectory?(directory: string): boolean;

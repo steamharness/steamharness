@@ -362,6 +362,8 @@
   "Extensions": "扩展",
   "Failed": "失败",
   "Failed to load Assistant": "小助手加载失败",
+  "Starting Assistant...": "正在启动小助手...",
+  "The Assistant stopped.": "小助手已停止。",
   "Assistant retry failed": "小助手重试失败",
   "Retrying Assistant...": "正在重试小助手...",
   "Retrying...": "正在重试...",

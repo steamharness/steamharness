@@ -22,7 +22,7 @@ const [extension, frame, client] = await Promise.all([
     parameters.fields.find(field => field.name === 'model').options = [{ value: 'user-model', label: 'User configured model' }];
     parameters.fields.find(field => field.name === 'model').userSettingValue = 'user-model';
     const actions = new ParameterActions(document.querySelector('#parameter-actions'), {
-      current: () => ({ values: {}, states: {}, disabled: false, loading: false }),
+      current: () => ({ values: {}, states: { provider: { visible: false } }, disabled: false, loading: false }),
       fieldRoot() { throw new Error('Permission shortcuts must not open a local field editor.'); },
       onChange() { throw new Error('Permission shortcuts must not override user settings.'); },
       onOpenUserSetting: key => host.postMessage({ type: 'open-user-setting', key })
@@ -41,7 +41,7 @@ const [extension, frame, client] = await Promise.all([
 ]);
 function load(bundle, vscode) {
   const module = { exports: {} };
-  runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), crypto: globalThis.crypto, URL, setTimeout, clearTimeout });
+  runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), crypto: globalThis.crypto, AbortController, URL, setTimeout, clearTimeout });
   return module.exports;
 }
 const { projectFrameHtml } = load(frame);
@@ -86,7 +86,8 @@ try {
         .replace(`<script nonce="${nonce}">`, `<script nonce="${nonce}">window.acquireVsCodeApi=()=>({getState(){},setState(){},postMessage:message=>window.studioMessage(message)});</script><script nonce="${nonce}">`);
       return { closed, dispose: async () => finish() };
     }, register);
-    const view = { webview: { onDidReceiveMessage: receive => { receivers.add(receive); return { dispose: () => receivers.delete(receive) }; } }, onDidDispose: () => disposable };
+    const view = { webview: { cspSource: origin, asWebviewUri: () => new URL(origin),
+      onDidReceiveMessage: receive => { receivers.add(receive); return { dispose: () => receivers.delete(receive) }; } }, onDidDispose: () => disposable };
     try {
       await provider.resolveWebviewView(view);
       html = view.webview.html;
@@ -97,7 +98,7 @@ try {
       await assertEventually(() => commands.length === 1);
       assert.deepEqual(commands[0], ['studio.openSettings', { section: 'permissions', target: 'user' }]);
       assert.equal(await page.frameLocator('#workflow-frame').locator('.parameter-popover:not([hidden])').count(), 0);
-      const model = page.frameLocator('#workflow-frame').locator('[data-action-id=ai]');
+      const model = page.frameLocator('#workflow-frame').locator('[data-action-id=model]');
       await model.click();
       assert.equal(commands.length, 1, 'Model click must first open available choices');
       const popup = page.frameLocator('#workflow-frame').locator('.parameter-popover:not([hidden])');

@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { build } from 'esbuild';
+import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 
-const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/assistant-view.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
+const compiled = await build({ stdin: { resolveDir: process.cwd(), contents: `
+  export { AssistantViewProvider } from './extensions/studio-workstation/src/assistant-view';
+  export { configureLocalization } from './extensions/studio-workstation/src/localization';
+` }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const folder = path => ({ uri: { scheme: 'file', fsPath: path, toString: () => `file://${path}` }, name: path });
 const descriptor = () => ({ id: 'a3aca697-b086-459b-84e4-d357ad2d9fb2', folderPath: '/assistant/app', name: 'Project Assistant', projectType: 'bot',
   entrypoints: [], fields: [{ name: 'model', defaultValue: 'assistant-model' }], tools: [{ name: 'read' }, { name: 'skill' }],
@@ -23,7 +27,7 @@ function fixture(t, options = {}) {
   const inspections = [], projects = [], sessions = [], messages = [], executions = [], output = [];
   const uri = folder('/extension').uri;
   const vscode = {
-    env: { language: 'en' },
+    env: { language: options.language ?? 'en' },
     Uri: { joinPath: (root, ...parts) => ({ toString: () => `${root.toString()}/${parts.join('/')}` }) },
     commands: { registerCommand: (name, callback) => { commands.set(name, callback); return disposable; }, executeCommand: async (...args) => { executions.push(args); return options.executeCommand?.(...args); } },
     workspace: { workspaceFolders: options.folders ?? [folder('/workspace')], isTrusted: options.trusted ?? true,
@@ -35,14 +39,15 @@ function fixture(t, options = {}) {
     window: { registerWebviewViewProvider: () => disposable, onDidChangeActiveTextEditor: callback => { events.editor = callback; return disposable; } },
   };
   const module = { exports: {} };
-  runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name), crypto: globalThis.crypto, setTimeout, clearTimeout });
+  runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name), crypto: globalThis.crypto, AbortController, setTimeout, clearTimeout });
+  module.exports.configureLocalization(options.bundle ?? {}, vscode.env.language);
   const runtime = { available: options.available ?? true,
     inspect: async () => { throw new Error('The workspace executor must not be used as the assistant.'); },
     inspectAssistant: async (...args) => { inspections.push(args); return options.inspect ? options.inspect(...args) : { projects: [descriptor()], errors: [] }; },
   };
-  const provider = new module.exports.AssistantViewProvider({ subscriptions: [], extensionUri: uri }, runtime, { appendLine: line => output.push(line) }, async (project, view) => {
+  const provider = new module.exports.AssistantViewProvider({ subscriptions: [], extensionUri: uri }, runtime, { appendLine: line => output.push(line) }, async (project, view, signal) => {
     projects.push(project);
-    await options.open?.(project, view);
+    await options.open?.(project, view, signal);
     let finish;
     const closed = new Promise(resolve => { finish = resolve; });
     const session = { closed, finish, disposed: false, dispose: async () => { session.disposed = true; await options.close?.(); finish(); } };
@@ -168,14 +173,48 @@ test('adding a linked root rebinds the scope and a nested active file chooses th
 test('disposing the view during inspection never opens an orphan assistant', async t => {
   let finish;
   const pending = new Promise(resolve => { finish = resolve; });
-  const { provider, view, events, projects } = fixture(t, { inspect: () => pending });
+  const { provider, view, events, projects, inspections } = fixture(t, { inspect: () => pending });
   const binding = provider.resolveWebviewView(view);
   await new Promise(resolve => setImmediate(resolve));
   events.dispose();
   finish({ projects: [descriptor()], errors: [] });
   await binding;
   assert.equal(projects.length, 0);
+  assert.equal(inspections[0][2]?.aborted, true);
 });
+
+for (const [language, label] of [['en', 'Starting Assistant...'], ['zh-cn', '正在启动小助手...']]) {
+  test(`the new project assistant shows startup in ${language} and mounts once despite same-folder editor events`, async t => {
+    const bundle = JSON.parse(await readFile(new URL(`../extensions/studio-workstation/l10n/bundle.l10n${language === 'en' ? '' : '.zh-cn'}.json`, import.meta.url), 'utf8'));
+    const inspection = Promise.withResolvers(), startup = Promise.withResolvers();
+    const f = fixture(t, { language, bundle, inspect: () => inspection.promise,
+      open: async (_project, view, signal) => { await startup.promise; signal.throwIfAborted(); view.webview.html = '<main>Assistant ready</main>'; },
+    });
+    const binding = f.provider.resolveWebviewView(f.view);
+    assert.ok(f.view.webview.html?.includes(`<p id="assistant-status">${label}</p>`), 'The view must not be blank while the assistant runtime is being prepared.');
+    assert.match(f.view.webview.html, /role="status"[^>]+aria-busy="true"/);
+    await new Promise(resolve => setImmediate(resolve));
+    f.vscode.window.activeTextEditor = { document: { uri: 'file:///workspace/index.ts' } };
+    f.events.editor(); await f.flushEditor();
+    assert.equal(f.inspections.length, 1);
+    assert.equal(f.inspections[0][2].aborted, false);
+    inspection.resolve({ projects: [descriptor()], errors: [] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.projects.length, 1);
+    assert.ok(f.view.webview.html.includes(label), 'The status remains until the conversation is mounted.');
+    // Opening the setup log moves editor focus outside the project but does not change the assistant's scope.
+    f.vscode.window.activeTextEditor = { document: { uri: 'file:///studio/project-setup/installation.log' } };
+    f.events.editor();
+    const reopened = f.commands.get('studio.openAssistant')();
+    await f.flushEditor();
+    startup.resolve();
+    await Promise.all([binding, reopened]);
+    assert.equal(f.view.webview.html, '<main>Assistant ready</main>');
+    assert.equal(f.inspections.length, 1);
+    assert.equal(f.sessions.length, 1);
+    assert.equal(f.sessions[0].disposed, false);
+  });
+}
 
 test('missing assistant dependencies show retry without asking to select another project', async t => {
   let installed = false;
@@ -260,18 +299,44 @@ for (const [name, options] of [['empty workspace', { folders: [] }], ['untrusted
 
 test('a superseded inspection cannot open a worker in the previous folder', async t => {
   let finish;
-  const { provider, view, vscode, events, projects, flushEditor } = fixture(t, {
+  const { provider, view, vscode, events, inspections, projects, flushEditor } = fixture(t, {
     folders: [folder('/workspace'), folder('/other-project')],
     inspect: target => target.folderPath === '/workspace' ? new Promise(resolve => { finish = resolve; }) : { projects: [descriptor()], errors: [] },
   });
   const binding = provider.resolveWebviewView(view);
   await new Promise(resolve => setImmediate(resolve));
   vscode.window.activeTextEditor = { document: { uri: 'file:///other-project/index.ts' } };
-  events.editor(); finish({ projects: [descriptor()], errors: [] });
+  events.editor();
+  assert.equal(inspections[0][2].aborted, true, 'A real scope change cancels the pending CLI inspection.');
+  finish({ projects: [descriptor()], errors: [] });
   await binding;
   assert.equal(projects.length, 0, 'A pending debounce must immediately invalidate the previous inspection.');
   await flushEditor();
   assert.equal(projects.length, 1); assert.equal(projects[0].assistant.workdir, '/other-project');
+});
+
+test('switching folders aborts an unfinished conversation mount without showing a stale error', async t => {
+  const pending = Promise.withResolvers();
+  let originalSignal;
+  const f = fixture(t, { folders: [folder('/workspace'), folder('/other-project')], open: async (project, view, signal) => {
+    if (project.assistant.workdir === '/workspace') {
+      originalSignal = signal;
+      await pending.promise;
+      signal.throwIfAborted();
+    }
+    view.webview.html = `<main>${project.assistant.workdir}</main>`;
+  } });
+  const binding = f.provider.resolveWebviewView(f.view);
+  await new Promise(resolve => setImmediate(resolve));
+  f.vscode.window.activeTextEditor = { document: { uri: 'file:///other-project/index.ts' } };
+  f.events.editor();
+  assert.equal(originalSignal.aborted, true);
+  pending.resolve();
+  await binding;
+  await f.flushEditor();
+  assert.equal(f.view.webview.html, '<main>/other-project</main>');
+  assert.equal(f.sessions.length, 1);
+  assert.deepEqual(f.output, []);
 });
 
 test('rapid editor changes debounce the rebind while preserving the current conversation', async t => {
@@ -298,6 +363,23 @@ test('the browser extension host reports that the independent CLI needs Node', a
   assert.equal(projects.length, 0);
   assert.equal(inspections.length, 0);
   assert.ok(view.webview.html.includes('Node'));
+});
+
+test('a stopped assistant restores the retry webview resources and can start again', async t => {
+  const f = fixture(t, { open: (_project, view) => {
+    view.webview.options = { enableScripts: true, localResourceRoots: [] };
+    view.webview.html = '<main>Assistant ready</main>';
+  } });
+  await f.provider.resolveWebviewView(f.view);
+  f.sessions[0].finish(); await f.sessions[0].closed;
+  assert.match(f.view.webview.html, /The Assistant stopped\./);
+  assert.match(f.view.webview.html, /data-action="assistant-retry"/);
+  assert.equal(f.view.webview.options.localResourceRoots[0]?.toString(), 'file:///extension/dist');
+  f.events.editor(); await f.flushEditor();
+  assert.equal(f.inspections.length, 1, 'An editor event must not dismiss the stopped state.');
+  await f.events.message({ type: 'assistant-retry' });
+  assert.equal(f.sessions.length, 2);
+  assert.equal(f.view.webview.html, '<main>Assistant ready</main>');
 });
 
 test('assistant commands restart an exited CLI before sending the command', async t => {

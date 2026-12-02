@@ -237,7 +237,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     // Explicit host retirement (e.g. sign-out) is not a recoverable CLI exit.
     void session.closed.then(() => {
       if (closed) return;
-      if ('reveal' in panel) { panel.dispose(); } else { panel.webview.html = ''; }
+      // Sidebar providers own their loading and stopped states.
+      if ('reveal' in panel) { panel.dispose(); }
       void close().catch(error => output.appendLine(`Closing project: ${String(error)}`));
     });
     try {
@@ -512,7 +513,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     preview.webview.html = projectFrameHtml(url.href, card.title, owner.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language);
   };
   const assistant = new AssistantViewProvider(context, launcher, output,
-    (project, view) => createWorkspace(project, undefined, view, undefined, undefined, false, 'restore'), true, context.subscriptions, false);
+    (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, 'restore'), true, context.subscriptions, false);
   void sidebar.start(assistant, () => provider.projects, async (project, view, signal, conversationId) => {
     sidebarProjects.add(project);
     try {
@@ -583,7 +584,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     }
     if (kind === 'assistant') {
       const instance = new AssistantViewProvider(context, launcher, output,
-        (project, view) => createWorkspace(project, undefined, view, undefined, undefined, false, restored ? 'restore' : 'new'), false, subscriptions);
+        (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, restored ? 'restore' : 'new'), false, subscriptions);
       return { update() {}, resolve: view => instance.resolveWebviewView(view) };
     }
     const instance = kind === 'info' ? new InfoView(context, versions, false, subscriptions)
