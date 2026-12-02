@@ -115,6 +115,16 @@ describe("translation resolution", () => {
     })).toBe("This single-use link expires 2026-08-27 10:00:00.");
   });
 
+  it("names the Console in both branding and account security instructions", () => {
+    initI18n({ preference: "zh-CN" });
+    expect(i18n.t("serverWeb:loginBadge")).toBe("SteamHarness 控制台");
+    expect(i18n.t("server:authManageOnWebsite")).toBe("请登录控制台后管理账号安全。");
+
+    initI18n({ preference: "en" });
+    expect(i18n.t("serverWeb:loginBadge")).toBe("SteamHarness Console");
+    expect(i18n.t("server:authManageOnWebsite")).toBe("Sign in to the Console to manage account security.");
+  });
+
   it("uses host system languages for the system preference", () => {
     initI18n({ preference: "system", systemLanguages: ["zh-Hans-CN", "en-CN"] });
     expect(i18n.language).toBe("zh-CN");

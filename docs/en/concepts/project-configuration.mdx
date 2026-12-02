@@ -5,7 +5,7 @@ description: "Shared fields, named configurations, import/export and execution s
 
 # Project configurations
 
-Use project configuration for reusable business settings shared across Workflow, Bot, and Kanban. Open it from project information in Studio or CLI Web, or project details in Server Web. Projects without declared fields can still add custom fields.
+Use project configuration for reusable business settings shared across Workflow, Bot, and Kanban. Open it from project information in Studio or CLI Web, or project details in the Console. Projects without declared fields can still add custom fields.
 
 ## Declare fields
 
@@ -42,7 +42,7 @@ Keys start with a letter or underscore and then allow letters, digits, underscor
 
 ## Manage profiles
 
-Studio, CLI Web and Server Web open on a configuration list. The active profile has a highlighted row and an In use badge with an icon; other profiles offer a Use this configuration button. Click a profile name to open its details and edit its fields. The plus icon creates a profile; row actions copy, rename or delete it. Use this configuration explicitly changes the execution selection.
+Studio, CLI Web, and the Console open on a configuration list. The active profile has a highlighted row and an In use badge with an icon; other profiles offer a Use this configuration button. Click a profile name to open its details and edit its fields. The plus icon creates a profile; row actions copy, rename or delete it. Use this configuration explicitly changes the execution selection.
 
 Switching shows progress and disables duplicate actions; failure retains the previous selection and allows retrying. Viewing or saving another profile preserves that selection. Use Back to list in the detail header; save or discard unsaved values or publication rules before returning.
 
@@ -103,7 +103,7 @@ To allow only system AI, explicitly declare the model field in the project's sou
 }
 ```
 
-Omitting the option or setting it to `true` keeps both sources available. With `false`, Studio, CLI Web and Server Web hide the source selector and third-party form. Direct saves, imports and assistant CRUD reject third-party entries; imported definitions cannot relax the project's declaration. Existing third-party entries remain available for inspection, full backups, deletion or replacement with system AI, but are excluded from runtime options. The first available system entry becomes the default.
+Omitting the option or setting it to `true` keeps both sources available. With `false`, Studio, CLI Web, and the Console hide the source selector and third-party form. Direct saves, imports and assistant CRUD reject third-party entries; imported definitions cannot relax the project's declaration. Existing third-party entries remain available for inspection, full backups, deletion or replacement with system AI, but are excluded from runtime options. The first available system entry becomes the default.
 
 Core also rejects explicit URLs, API keys and injected model collections; remove custom direct-endpoint branches from the project. The rule freezes with the execution snapshot, including waiting-run recovery. Publishing the model field includes the rule without automatically including personal values. This is a source declaration, so someone holding a source copy can still edit the code.
 
@@ -178,7 +178,9 @@ Read Server configuration with `GET /api/projects/:id/configurations?target=draf
 
 Personal values, publication drafts and immutable version templates are separate. In **Publication and permissions**, authors select profiles and a default profile, then control `publish` (include the field), `includeValue` (carry its value) and `editable` (allow recipient edits) independently. Defaults are public fields, editable values and no carried values. `defaultValue` is filtered as a value too. Existing v1 projects keep their behavior until an author explicitly saves a publication draft; historical personal values are never automatically published.
 
-Configuration fields have distinct bordered groups, and model lists mark their default entry. When publication management is unavailable, fields appear directly without a lone Configuration values tab. Authors retain both tabs. Server Web arranges configuration values in responsive columns, with inline boolean controls and wrapping multiple-choice options. Publication editors in Server Web, Studio, and CLI Web group profiles and the default selection in a compact toolbar and align field permissions in columns. Expand JSON paths when needed, use the action menu to refresh published values or fields, and use the eye icon to preview the recipient configuration.
+Configuration fields have distinct bordered groups, and model lists mark their default entry. When publication management is unavailable, fields appear directly without a lone Configuration values tab. Authors retain both tabs. The Console arranges configuration values in responsive columns, with inline boolean controls and wrapping multiple-choice options.
+
+The publication editors in the Console, Studio, and CLI Web group profiles and the default selection in a compact toolbar and align field permissions in columns. Expand JSON paths as needed. Use the action menu to refresh published values or fields, and the eye icon to preview the recipient configuration.
 
 ```json
 {

@@ -15,7 +15,7 @@ export const server: typeof Enserver = {
   authIdentityChanged: "账号信息已变更，请重新验证后重试。",
   authUsernameAlreadySet: "用户名已设置，无法再次修改。",
   authUnbindNeedsPassword: "解绑邮箱前请先设置用户名和密码。",
-  authManageOnWebsite: "请在 Server 网页登录后管理账号安全。",
+  authManageOnWebsite: "请登录控制台后管理账号安全。",
   authPurposeInvalid: "验证码用途无效。",
   authRegistrationMethodInvalid: "注册方式无效。",
   authOriginInvalid: "请求来源无效。",

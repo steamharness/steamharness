@@ -5,7 +5,7 @@
 - 内容形态固定为 Markdown/MDX、`docs.json` 导航、`openapi/` 规范与 `images/` 静态图。不要在 `docs/` 下重新引入 `package.json`、Docusaurus 配置、主题、插件或构建产物。
 - 简体中文使用根路径，英文使用 `/en/**` 镜像。新增、移动或删除 MDX 或 OpenAPI 时，必须同步两种语言及导航；版本页由文件生成导航，不手动登记。英文站内绝对链接必须带 `/en/` 前缀。
 - 公开文档只写用户可执行的功能、配置、API、限制和排查方法，不写内部 issue、MR、构建机、本机路径、私有域名、未脱敏凭据或过程性讨论。
-- 浏览器产品统一称为 “Server Web 管理端”；它连接 Server 并管理云端项目。不得再描述 Desktop renderer Web Studio、`app/out/studio-web`、7133 端口或在浏览器执行 Electron 本地逻辑。
+- 浏览器管理端的产品名称统一为「控制台」（Console），跳转入口用「去到控制台」（Go to Console）；Server 仍指后端服务。不得再描述 Desktop renderer Web Studio、`app/out/studio-web`、7133 端口或在浏览器执行 Electron 本地逻辑。
 - 正式发版时直接整理新版本的双语日志；日常修改、单独构建和同版本重部署不新增、补写或归档日志。单独编写或更新日志按用户指令处理。
 - 将用户可见变更写入 `guides/releases/<组件>/` 和 `en/guides/releases/<组件>/`。组件使用 `core`、`cli`、`server`、`server-web`、`studio` 或 `builtin-<项目标识>`；跨组件的同一条变更在主要受影响组件记一次。环境部署记录、内部实现和纯测试调整不写公开日志。
 - 草稿 `unreleased.mdx` 保留 `draft: true`，不进生产网页或搜索。新版本定版时只将本次发布的条目写入对应的双语 `v<产品版本>.mdx`，不带 `draft` 属性，标题和 H1 结尾写明版本。保持旧页面和锚点；勘误直接更新原页，不改版本号。版本目录由文件生成，不手填 `docs.json` 的版本条目。

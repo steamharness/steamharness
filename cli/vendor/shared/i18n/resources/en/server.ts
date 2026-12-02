@@ -13,7 +13,7 @@ export const server = {
   authIdentityChanged: "Account changed. Try again.",
   authUsernameAlreadySet: "Username has already been set.",
   authUnbindNeedsPassword: "Set a username and password before unbinding email.",
-  authManageOnWebsite: "Sign in on the Server website to manage account security.",
+  authManageOnWebsite: "Sign in to the Console to manage account security.",
   authPurposeInvalid: "Invalid verification purpose.",
   authRegistrationMethodInvalid: "Invalid registration method.",
   authOriginInvalid: "Invalid request origin.",
