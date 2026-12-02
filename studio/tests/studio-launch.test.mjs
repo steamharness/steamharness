@@ -74,11 +74,12 @@ test('a desktop product default does not prevent the user from re-enabling Works
 });
 
 test('explicit folder and workspace arguments still reach the launcher', async () => {
+  const workspace = '/my-project.code-workspace';
   const desktop = launch('dev', undefined, ['/my-project']);
-  const web = launch('web', undefined, ['--default-workspace', '/my-project.code-workspace']);
+  const web = launch('web', undefined, ['--default-workspace', workspace]);
   await Promise.all([desktop.run(), web.run()]);
   assert.equal(desktop.launches[0].args.at(-1), '/my-project');
-  assert.equal(web.launches[0].args.at(-1), '--default-workspace=/my-project.code-workspace');
+  assert.equal(web.launches[0].args.at(-1), `--default-workspace=${path.resolve(workspace)}`);
 });
 
 test('workflow development shortcuts still open the monorepo by default', async () => {
