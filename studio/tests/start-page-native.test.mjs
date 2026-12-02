@@ -15,11 +15,11 @@ const source = await readFile(path.join(ROOT, 'upstream/vscode', file), 'utf8');
 const compiled = await build({ entryPoints: [path.join(ROOT, 'upstream/vscode', file)], bundle: true, platform: 'browser', format: 'iife',
   globalName: 'studioStart', loader: { '.css': 'empty' }, write: false });
 
-for (const language of ['en', 'zh-cn']) test(`native overview renders only current projects and opens every available entry in ${language}`, async t => {
+for (const language of ['en', 'zh-cn']) test(`native overview renders current projects and folders in ${language}`, async t => {
   const bundle = JSON.parse(await readFile(path.join(ROOT, `extensions/studio-workstation/l10n/bundle.l10n${language === 'en' ? '' : '.zh-cn'}.json`), 'utf8'));
   const zh = language === 'zh-cn';
   const labels = Object.fromEntries(Object.entries({ overview: 'Project Overview', source: 'Open Project Source', upload: 'Upload Project',
-    noWorkspace: 'No project is open.', noCurrent: 'No SteamHarness projects in this workspace.', retry: 'Retry Project Setup',
+    noWorkspace: 'No project is open.', retry: 'Retry Project Setup',
     installationLog: 'Installation Log', noInstallationOutput: 'No installation output yet.',
     unavailable: 'Unavailable', details: 'Details', installFailed: 'Dependency installation failed', validationFailed: 'Project validation failed', cancelled: 'Project setup cancelled',
     registrationFailed: 'Server registration needs attention', registering: 'Registering Project', 'type.aggregate': 'Aggregate Project',
@@ -30,6 +30,10 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   window._VSCODE_NLS_LANGUAGE = language;
   window.IntersectionObserver = class { observe() {} disconnect() {} };
   const { StudioStartView } = window.eval(`${compiled.outputFiles[0].text}\nstudioStart;`);
+  const folder = { uri: 'file:///documents/files', name: 'files', path: '/documents/files' };
+  const lastOpened = 1_785_000_000_000;
+  const directoryUsage = { part: 'directory', measuredAt: lastOpened,
+    usage: { state: 'ok', path: folder.path, bytes: 4096, files: 7, directories: 0, folders: [] } };
   const calls = [], service = { state: undefined, setupLogs: new Map(),
     onDidChange: callback => { service.change = callback; return { dispose() {} }; },
     onDidChangeSetupLog: callback => { service.changeLog = callback; return { dispose() {} }; }, setVisible() {} };
@@ -40,12 +44,13 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
       { name: '@steamharness/cli', source: 'vendor', archive: { version: '0.2.8', sha256: '1'.repeat(64) } },
     ];
   } },
-    { writeText: async () => {} }, { getObject: () => undefined });
+    { writeText: async () => {} }, { getObject: key => key.includes(folder.uri) && key.endsWith(':directory') ? directoryUsage : undefined });
   const { element } = view;
   assert.equal(element.getAttribute('aria-busy'), 'true');
   assert.equal(element.querySelectorAll('button').length, 0);
   const uri = 'file:///aggregate', avatarUrl = 'data:image/svg+xml,%3Csvg%2F%3E';
   const state = { labels, hasWorkspace: true, pending: [], recent: [{ label: 'Recent record' }], recommendations: { title: 'Store recommendation' },
+    workspaceFolders: [{ uri, name: 'Aggregate folder', path: '/aggregate' }],
     projects: [{ uri, name: 'Aggregate', description: '<script>Plain text</script>', folderPath: '/aggregate', projectType: 'aggregate', version: '1.2.3', avatarUrl,
       defaultEntry: 'database', entries: [
         { entryId: 'agent', name: 'Agent', projectType: 'bot', avatarUrl, available: true },
@@ -56,6 +61,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   assert.equal(element.getAttribute('aria-busy'), 'false');
   assert.equal(element.querySelector('.lp-section-kicker').textContent, zh ? '项目详情' : 'Project details');
   assert.equal(element.querySelector('h1').textContent, 'Aggregate');
+  assert.equal(element.querySelectorAll('.lp-project-details').length, 1, 'A recognized workspace root appears only as a project');
   assert.deepEqual([...element.querySelectorAll('h2')].map(heading => heading.textContent), zh ? ['运行依赖', '本机用量', '项目入口'] : ['Runtime dependencies', 'Local usage', 'Project entries']);
   await new Promise(resolve => setImmediate(resolve));
   const section = element.querySelector('.lp-detail-runtime');
@@ -88,8 +94,23 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   state.projects[0].distribution = 'release'; service.change();
   assert.ok(element.textContent.includes(zh ? '发行版 · Steam' : 'Release · Steam'));
   assert.equal(element.querySelector('[data-action="studio.openProjectSource"], [data-action="studio.uploadProject"]'), null);
-  state.projects = []; service.change();
-  assert.equal(element.querySelector('.studio-start-empty p').textContent, labels.noCurrent);
+  state.workspaceFolders.push(folder);
+  state.recent = [{ uri: folder.uri, label: 'Recent folder label', lastOpened }, { uri: 'file:///old', label: 'Unrelated history' }];
+  service.change();
+  assert.deepEqual([...element.querySelectorAll('.lp-detail-title')].map(title => title.textContent), ['Aggregate', 'files']);
+  const usage = element.querySelectorAll('.lp-project-usage')[1];
+  state.projects = []; state.workspaceFolders = [folder]; service.change();
+  const folderDetail = element.querySelector('.lp-project-details');
+  assert.equal(folderDetail.querySelector('.lp-section-kicker').textContent, zh ? '项目详情' : 'Project details');
+  assert.ok(folderDetail.querySelector('.lp-detail-mark .codicon-folder'));
+  assert.deepEqual([...folderDetail.querySelectorAll('.lp-detail-facts dd')].map(value => value.textContent),
+    [zh ? '文件夹' : 'Folder', zh ? '已打开' : 'Open', new Date(lastOpened).toLocaleString(zh ? 'zh-CN' : 'en'), folder.path]);
+  assert.equal(folderDetail.querySelector('.lp-project-usage'), usage, 'Folder usage is preserved across project updates');
+  assert.equal(usage.querySelector('.lp-usage-value').textContent, '4 KiB');
+  assert.equal(element.querySelector('.studio-start-empty, .lp-detail-actions, .lp-detail-runtime, .lp-detail-entries'), null);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.some(([command, uri]) => command === 'studio.internalProjectRuntimeDependencies' && uri === folder.uri), false);
+  state.workspaceFolders = [];
   state.hasWorkspace = false; service.change();
   assert.equal(element.querySelector('.studio-start-empty p').textContent, labels.noWorkspace);
   assert.equal(element.querySelectorAll('button').length, 0);
@@ -161,7 +182,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   view.dispose();
 });
 
-for (const patchName of ['0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
+for (const patchName of ['0203-studio-folder-overview.patch', '0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
   '0061-studio-project-setup-stages.patch', '0065-studio-start-entry-targets.patch', '0067-studio-start-recent-projects.patch']) {
 test(`${patchName} replays against its original files and preserves the index`, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-setup-patch-')); t.after(() => rm(directory, { recursive: true, force: true }));

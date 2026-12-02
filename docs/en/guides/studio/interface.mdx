@@ -43,6 +43,8 @@ Web links open in the browser; document files use document previews. Missing fil
 
 Empty editor areas show the start workbench. **Studio: Open Start Page** opens a separate tab; `studio.startPage.enabled` disables the background entry. Untitled remains an ordinary blank document, and double-clicking the background does not create a file.
 
+Open any local folder to see its name, path, and disk usage in Project Overview. No SteamHarness project is required. In a multi-root workspace, the overview lists recognized projects and the remaining workspace folders.
+
 Each editor group has a close button when several groups exist, with save protection for dirty files. The last group has no close button. The start page supports both languages, light/dark themes, and narrow panes. Initial loading shows placeholders; subsequent refreshes preserve content.
 
 Project icons come from root `steamharness.json.projectCard`; entry icons use `entries[].projectCard`. Icon, foreground, and background can be set independently, with type defaults for missing fields. Reading icons needs neither execution nor installed dependencies.

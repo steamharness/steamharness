@@ -104,17 +104,21 @@ try {
       view.update(state);
       window.view = view;
       window.updateWindowState = () => view.update({ ...state, windows: [{ ...projects[0], windowId: 5 }] });
-      window.showOverview = () => {
-        view.dispose(); view.element.remove();
+      let overviewView;
+      window.showOverview = folder => {
+        if (overviewView) { overviewView.dispose(); }
+        else { view.dispose(); view.element.remove(); }
         const host = document.getElementById('overview');
         host.hidden = false;
         const project = { ...projects[0], folderPath: projects[0].path, defaultEntry: 'agent', projectType: 'bot',
           entries: projects[0].entries.map(entry => ({ ...entry, available: true, projectType: entry.type })) };
-        const service = { state: { version: 1, labels: { overview: 'Overview' }, recent: [], pending: [], hasWorkspace: true, projects: [project] },
-          onDidChange: () => ({ dispose() {} }), setVisible() {} };
-        window.overview = new StudioStartView(host, service, commands, clip, storage);
+        const service = { state: { version: 1, labels: { overview: 'Overview' }, recent: [], pending: [], hasWorkspace: true,
+          projects: folder ? [] : [project], workspaceFolders: folder ? [folder] : [] },
+          setupLogs: new Map(), onDidChange: Event.None, onDidChangeSetupLog: Event.None, setVisible() {} };
+        overviewView = new StudioStartView(host, service, commands, clip, storage);
       };
       window.showCredentialFixture = () => {
+        overviewView?.dispose();
         document.getElementById('overview').hidden = true;
         const requests = window.credentialRequests = [];
         const zh = window._VSCODE_NLS_LANGUAGE === 'zh-cn';
@@ -268,6 +272,24 @@ try {
     await page.evaluate(() => window.resolveUsage('file:///Aggregate', 16384));
     await overview.getByText('16 KiB', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.requests.every(({ refresh }) => refresh === true)), true);
+
+    const folderPath = '/projects/' + 'long-folder-'.repeat(16) + '/files';
+    const folder = { uri: `file://${folderPath}`, name: 'files', path: folderPath };
+    await page.evaluate(folder => window.showOverview(folder), folder);
+    const folderDetails = page.locator('#overview .lp-project-details');
+    await folderDetails.getByRole('heading', { name: 'files', exact: true }).waitFor();
+    await page.waitForFunction(uri => window.requests.filter(item => item.uri === uri).length === 2, folder.uri);
+    await page.evaluate(folder => {
+      for (const reading of window.requests.filter(item => item.uri === folder.uri)) {
+        const usage = reading.part === 'directory' ? { state: 'ok', bytes: 4096, files: 7, directories: 0, path: folder.path, folders: [] }
+          : { state: 'not-project', size: { state: 'ok', bytes: 0 }, entries: [] };
+        reading.resolve({ part: reading.part, usage, measuredAt: Date.now() });
+      }
+    }, folder);
+    await folderDetails.getByText('4 KiB', { exact: true }).waitFor();
+    assert.equal(await folderDetails.locator('.lp-detail-location').textContent(), folderPath);
+    assert.equal(await folderDetails.locator('.lp-detail-actions, .lp-detail-runtime, .lp-detail-entries').count(), 0);
+    assert.ok(await folderDetails.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     await page.setViewportSize({ width: 1120, height: 840 });
     await page.evaluate(() => window.showCredentialFixture());
     const credentialTitle = zh ? '凭据管理' : 'Credential management';

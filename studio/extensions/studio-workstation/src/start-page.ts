@@ -23,7 +23,7 @@ export function startPageLabels(): Record<string, string> {
   return {
     overview: t('Project Overview'), create: t('New Project'), examples: t('Examples'), upload: t('Upload Project'),
     importLink: t('Import from Link'), shareUrl: t('Project Share Link'), confirmImport: t('Import'), requiredShareUrl: t('Enter a project share link.'),
-    source: t('Open Project Source'), noCurrent: t('No SteamHarness projects in this workspace.'), noWorkspace: t('No project is open.'),
+    source: t('Open Project Source'), noWorkspace: t('No project is open.'),
     projectFolder: t('Project Folder'), entries: t('Project Entries'), defaultEntry: t('Default Entry'), openEntry: t('Open Entry'),
     localVersion: t('Local Version'), serverVersion: t('Server Version'), upgrade: t('Upgrade...'), updateAvailable: t('Update Available'),
     upToDate: t('Up to Date'), localNewer: t('Local Version Is Newer'), downloadUnavailable: t('Source download is unavailable.'),
@@ -110,7 +110,7 @@ export class StudioStartController implements vscode.Disposable {
     private readonly recent: { getChildren(): RecentProject[]; onDidChangeTreeData: vscode.Event<void>; reconcile?(): Promise<void> },
     private readonly remember: (project: CreatedProject) => Promise<void>, private readonly output: vscode.OutputChannel,
     private readonly dependencyProgress: ProjectDependencyProgress) {
-    this.state = { version: 1, platform: account.platform, labels: startPageLabels(), hasWorkspace: false, projects: [], recent: [], pending: [], busy: false,
+    this.state = { version: 1, platform: account.platform, labels: startPageLabels(), hasWorkspace: false, workspaceFolders: [], projects: [], recent: [], pending: [], busy: false,
       canCreate: !!launcher.templates && !!launcher.createProject && !!launcher.installDependencies };
     const register = <Args extends unknown[]>(command: string, callback: (...args: Args) => unknown): void => {
       this.subscriptions.push(vscode.commands.registerCommand(command, async (...args: Args) => {
@@ -242,7 +242,8 @@ export class StudioStartController implements vscode.Disposable {
       const { provider } = recommendations;
       this.state.recommendations = { title: provider.title, openLabel: provider.openLabel, browseLabel: provider.browseLabel, items: [], message: provider.loadingMessage };
     }
-    const roots = new Set(vscode.workspace.workspaceFolders?.map(folder => folder.uri.toString()));
+    this.state.workspaceFolders = (vscode.workspace.workspaceFolders ?? []).map(({ uri, name }) => ({ uri: uri.toString(), name, path: uri.fsPath }));
+    const roots = new Set(this.state.workspaceFolders.map(folder => folder.uri));
     this.state.hasWorkspace = roots.size > 0;
     this.state.workspaceOwner = this.account.workspace?.()?.owner;
     this.state.workspaceRestoring = this.account.workspaceRestoring;

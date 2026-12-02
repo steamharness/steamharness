@@ -1,0 +1,136 @@
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index baad9afe17951080ea2236cf724232aa2007b050..3fe867bf42ac8018a935d13977d398188e2719a6 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -20,6 +20,8 @@ import { projectRuntimeDependencyView } from '../../studioProjectDetailsView.js'
+ import { projectUsageBridge, projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from '../../studioProjectUsage.js';
+ import './media/studioStart.css';
+ 
++type StudioOverviewFolder = Pick<StudioProjectDetails, 'uri' | 'name' | 'path'>;
++
+ interface StudioOverviewProject {
+ 	uri: string;
+ 	projectId?: string;
+@@ -43,6 +45,7 @@ export interface StudioStartState {
+ 	workspaceRestoring?: boolean;
+ 	labels: Record<string, string>;
+ 	hasWorkspace: boolean;
++	workspaceFolders?: StudioOverviewFolder[];
+ 	recommendations?: { title: string; openLabel: string; browseLabel: string; message?: string; items: { id: string; name: string; description?: string; projectType?: string; version?: string; avatarUrl?: string }[] };
+ 	projects: StudioOverviewProject[];
+ 	recent: { uri: string; label: string; kind: string; lastOpened: number; current?: boolean; projectId?: string; projectType?: string; version?: string; avatarUrl?: string;
+@@ -84,6 +87,7 @@ class StudioStartService extends Disposable implements IStudioStartService {
+ 		super();
+ 		this._register(CommandsRegistry.registerCommand('studio.internalUpdateStartState', (_accessor, state: StudioStartState) => {
+ 			if (state?.version !== 1 || !state.labels || typeof state.hasWorkspace !== 'boolean' || !Array.isArray(state.projects)
++				|| (state.workspaceFolders !== undefined && !Array.isArray(state.workspaceFolders))
+ 				|| !Array.isArray(state.recent) || !Array.isArray(state.pending)) {
+ 				return;
+ 			}
+@@ -131,9 +135,10 @@ export class StudioStartView extends Disposable {
+ 	private readonly content: HTMLElement;
+ 	private readonly contentDisposables = this._register(new DisposableStore());
+ 	private readonly zh = getNLSLanguage()?.toLowerCase().startsWith('zh');
++	private readonly t = (en: string, zh: string) => this.zh ? zh : en;
+ 	private readonly usageBridge: ProjectUsageBridge;
+ 	private readonly readRuntimeDependencies: StudioRuntimeDependencyReader;
+-	private readonly projectViews = new Map<string, { usage: StudioProjectUsage; runtimeDependencies: ReturnType<typeof projectRuntimeDependencyView> }>();
++	private readonly projectViews = new Map<string, { usage: StudioProjectUsage; runtimeDependencies?: ReturnType<typeof projectRuntimeDependencyView> }>();
+ 	private readonly setupLogViews = new Map<string, HTMLPreElement>();
+ 	private usageOwner?: string;
+ 	private renderKey = '';
+@@ -174,7 +179,7 @@ export class StudioStartView extends Disposable {
+ 		this.service.setVisible(this.id, visible);
+ 		for (const { usage, runtimeDependencies } of this.projectViews.values()) {
+ 			usage.setVisible(visible);
+-			if (visible && !this.visible) { runtimeDependencies.refresh(); }
++			if (visible && !this.visible) { runtimeDependencies?.refresh(); }
+ 		}
+ 		this.visible = visible;
+ 	}
+@@ -264,13 +269,16 @@ export class StudioStartView extends Disposable {
+ 			this.usageOwner = state.workspaceOwner;
+ 			this.pruneUsage(new Set());
+ 		}
+-		const { hasWorkspace, projects, pending, platform, installing, busy, labels } = state;
++		const { workspaceFolders = [], projects, pending, platform, installing, busy, labels } = state;
+ 		const lastOpened = new Map(state.recent.map(row => [row.uri, row.lastOpened]));
+ 		const details = projects.map(project => ({ ...project, lastOpened: lastOpened.get(project.uri) }));
+-		const key = JSON.stringify({ hasWorkspace, details, pending, platform, installing, busy: pending.length ? busy : undefined, labels, workspaceOwner: this.usageOwner });
++		const projectUris = new Set(projects.map(project => project.uri));
++		const folders = workspaceFolders.filter(folder => !projectUris.has(folder.uri)).map(folder => ({ ...folder, lastOpened: lastOpened.get(folder.uri) }));
++		const hasDetails = details.length > 0 || folders.length > 0;
++		const key = JSON.stringify({ details, folders, pending, platform, installing, busy: pending.length ? busy : undefined, labels, workspaceOwner: this.usageOwner });
+ 		if (key === this.renderKey) { return; }
+ 		this.renderKey = key;
+-		this.pruneUsage(new Set(details.map(projectUsageKey)));
++		this.pruneUsage(new Set([...details, ...folders].map(projectUsageKey)));
+ 		const active = this.element.ownerDocument.activeElement;
+ 		const focusKey = this.content.contains(active) ? (active as HTMLElement | null)?.dataset.key : undefined;
+ 		const setupIds = new Set(pending.map(project => project.id));
+@@ -283,7 +291,7 @@ export class StudioStartView extends Disposable {
+ 		clearNode(this.content);
+ 		const text = (key: string): string => labels[key] ?? key;
+ 		this.element.setAttribute('aria-label', text('overview'));
+-		if (!projects.length) { append(this.content, $('h1.studio-start-heading', undefined, text('overview'))); }
++		if (!hasDetails) { append(this.content, $('h1.studio-start-heading', undefined, text('overview'))); }
+ 		for (const project of pending) {
+ 			const setup = append(this.content, $('.studio-start-setup'));
+ 			const active = installing === project.id;
+@@ -305,20 +313,24 @@ export class StudioStartView extends Disposable {
+ 			}
+ 			this.renderSetupLog(setup, project.id, text, logPositions.get(project.id));
+ 		}
+-		if (!projects.length && !pending.length) {
++		if (!hasDetails && !pending.length) {
+ 			const empty = append(this.content, $('.studio-start-empty'));
+ 			append(empty, $('span.codicon.codicon-folder', { 'aria-hidden': 'true' }));
+-			append(empty, $('p', undefined, text(hasWorkspace ? 'noCurrent' : 'noWorkspace')));
++			append(empty, $('p', undefined, text('noWorkspace')));
+ 			return;
+ 		}
+ 		const root = append(this.content, $('.studio-start-current'));
+ 		for (const project of details) { this.renderProject(root, project, !!platform, text); }
++		for (const folder of folders) {
++			const { usage } = this.projectView(folder);
++			append(root, projectDetails({ ...folder, kind: 'folder' }, this.t, { actions: [], currentWindow: true, usage: usage.element }));
++		}
+ 		this.publishVisibility();
+ 		if (focusKey) { Array.from(this.content.querySelectorAll<HTMLElement>('[data-key]')).find(node => node.dataset.key === focusKey)?.focus({ preventScroll: true }); }
+ 	}
+ 
+ 	private renderProject(root: HTMLElement, project: StudioOverviewProject & { lastOpened?: number }, platform: boolean, text: (key: string) => string): void {
+-		const t = (en: string, zh: string) => this.zh ? zh : en;
++		const t = this.t;
+ 		const { uri, entries, defaultEntry, update, folderPath, distribution = 'source' } = project;
+ 		const actions: HTMLButtonElement[] = [];
+ 		const action = (label: string, icon: string, command: string, entryId?: string, css = 'lp-outline') => {
+@@ -342,17 +354,22 @@ export class StudioStartView extends Disposable {
+ 		const status = update?.status === 'upgrade' ? 'updateAvailable' : update?.status === 'current' ? 'upToDate' : update?.status === 'ahead' ? 'localNewer' : undefined;
+ 		const extraFacts: [string, string | undefined][] = [[text('serverVersion'), update?.status !== 'unavailable' ? update?.serverVersion : undefined],
+ 			[t('Update status', '更新状态'), status ? text(status) : undefined]];
++		const view = this.projectView(project);
++		append(root, projectDetails({ ...project, kind: 'folder', path: folderPath, distribution,
++			entries: entries.map(entry => ({ ...entry, type: entry.projectType, primary: entry.entryId === defaultEntry })),
++		}, t, { actions, extraFacts, currentWindow: true, usage: view.usage.element, runtimeDependencies: view.runtimeDependencies?.element,
++			openEntry: entryId => { void this.commands.executeCommand('studio.internalRunProjectEntry', { uri, entryId }).catch(() => undefined); } }));
++	}
++
++	private projectView(project: StudioOverviewProject | StudioOverviewFolder) {
+ 		const key = projectUsageKey(project);
+ 		let view = this.projectViews.get(key);
+ 		if (!view) {
+-			view = { usage: new StudioProjectUsage(project, t, this.usageBridge),
+-				runtimeDependencies: projectRuntimeDependencyView(document, t, () => this.readRuntimeDependencies(project)) };
++			view = { usage: new StudioProjectUsage(project, this.t, this.usageBridge),
++				runtimeDependencies: 'entries' in project ? projectRuntimeDependencyView(document, this.t, () => this.readRuntimeDependencies(project)) : undefined };
+ 			this.projectViews.set(key, view);
+ 		}
+-		append(root, projectDetails({ ...project, kind: 'folder', path: folderPath, distribution,
+-			entries: entries.map(entry => ({ ...entry, type: entry.projectType, primary: entry.entryId === defaultEntry })),
+-		}, t, { actions, extraFacts, currentWindow: true, usage: view.usage.element, runtimeDependencies: view.runtimeDependencies.element,
+-			openEntry: entryId => { void this.commands.executeCommand('studio.internalRunProjectEntry', { uri, entryId }).catch(() => undefined); } }));
++		return view;
+ 	}
+ 
+ 	override dispose(): void {
