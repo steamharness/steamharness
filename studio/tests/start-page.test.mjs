@@ -67,7 +67,7 @@ function fixture(t, options = {}) {
     createProject: async input => { f.created = (f.created ?? 0) + 1; await f.create?.(); return { id: f.projectId, idAllocationError: f.idAllocationError, name: input.name, directory: path.join(input.parentDirectory, input.name), projectType: options.projectType ?? 'workflow', entryFile: options.templates?.find(template => template.id === input.templateId)?.entryFile ?? (options.projectType === 'kanban' ? 'index.html' : 'index.ts') }; },
     registerProject: async directory => { f.registrations = (f.registrations ?? 0) + 1; await f.register?.(directory); f.manifestId = id; return id; },
     validateProjectCreation: async input => { await f.validate?.(input); },
-    installDependencies: async (directory, signal, log) => { f.installs.push(directory); log('install log'); await f.install?.(signal); },
+    installDependencies: async (directory, signal, log) => { f.installs.push(directory); log('install log'); await f.install?.(signal, log); },
     hasProjectDependencies: async () => f.dependenciesPresent !== false,
     prepareProjectTemplate: async () => { f.prepares = (f.prepares ?? 0) + 1; return false; },
     inspect: async () => { await f.inspect?.(); return { projects: [{ id: f.inspectedId }], errors: f.inspectionErrors ?? [] }; },
@@ -177,8 +177,9 @@ test('recent projects identify current folders and workspace files by URI and re
 });
 
 test('creation opens the project before installation and hands progress, logs and retry to the new window', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const f = fixture(t); await f.execute('studio.refreshStart');
-  let finishCreate, failInstall;
+  let finishCreate, failInstall, append;
   f.create = () => new Promise(resolve => { finishCreate = resolve; });
   const creating = f.execute('studio.createProject', 'workflow');
   await until(() => finishCreate, 'Source generation did not begin');
@@ -189,7 +190,7 @@ test('creation opens the project before installation and hands progress, logs an
   assert.equal(f.savedSetups()[0].installOnOpen, true);
   assert.deepEqual((await f.state()).pending, []);
   const target = fixture(t, { storage: f.storage, folders: [opened[1].fsPath], typescriptActive: true,
-    install: () => new Promise((_resolve, reject) => { failInstall = () => reject(new Error('offline registry')); }) });
+    install: (_signal, log) => new Promise((_resolve, reject) => { append = log; failInstall = () => reject(new Error('offline registry')); }) });
   await until(() => failInstall, 'The new project window did not start installation');
   assert.equal(target.calls.some(([name]) => name === 'typescript.reloadProjects'), false);
   assert.equal((await target.state()).installing, id); assert.equal(target.savedSetups()[0].installOnOpen, false);
@@ -197,10 +198,19 @@ test('creation opens the project before installation and hands progress, logs an
   assert.equal(target.dependencyTasks[0].options.directory, opened[1].fsPath);
   assert.deepEqual(target.dependencyTasks[0].stages, ['Installing Dependencies']);
   assert.deepEqual(f.installs, []); assert.equal(f.progress.length, 1); assert.equal(f.progress[0].title, 'Creating Project');
+  const logUpdates = () => target.calls.filter(([name, setupId]) => name === 'studio.internalUpdateProjectSetupLog' && setupId === id);
+  const statusUpdates = target.calls.filter(([name]) => name === 'studio.internalUpdateStartState').length;
+  for (let chunk = 0; chunk < 4; chunk++) { append(`\nchunk ${chunk}`); t.mock.timers.tick(40); }
+  assert.match(logUpdates().at(-1)?.[2] ?? '', /install log[\s\S]*chunk 3/);
+  assert.equal((await target.state()).installing, id, 'Output reaches the overview before installation finishes');
+  assert.equal(target.calls.filter(([name]) => name === 'studio.internalUpdateStartState').length, statusUpdates);
+  assert.equal(f.calls.some(([name]) => name === 'studio.internalUpdateProjectSetupLog'), false);
+  assert.equal(target.logDocument, undefined);
   failInstall(); await until(async () => !(await target.state()).busy, 'Installation did not finish');
   assert.equal((await target.state()).pending[0].status, 'failed');
   assert.deepEqual(target.warnings, []);
   assert.match(target.dependencyTasks[0].log, /install log[\s\S]*offline registry/);
+  assert.match(logUpdates().at(-1)?.[2] ?? '', /offline registry/);
   assert.equal(target.calls.some(([name]) => name === 'typescript.reloadProjects'), false);
   await target.execute('studio.showProjectSetupLog', id); assert.match(target.logDocument.getText(), /install log/);
   assert.equal(target.logDocument.uri.scheme, 'file'); assert.equal(path.basename(target.logDocument.uri.fsPath), 'installation.log');
@@ -228,11 +238,16 @@ test('validation errors remain separate from dependency installation and retries
   await until(async () => !(await target.state()).busy, 'Validation did not settle');
   const pending = target.savedSetups()[0];
   assert.equal(pending.stage, 'validation'); assert.equal(pending.dependenciesInstalled, true);
+  assert.equal((await target.state()).pending[0].dependenciesInstalled, true);
   assert.equal(f.created, 1);
   await target.execute('studio.showProjectSetupLog');
   assert.match(target.logDocument.getText(), /Dependencies installed successfully[\s\S]*specific script violation/);
   target.controller.dispose();
   const restored = fixture(t, { storage: f.storage, folders: [path.join(f.parent, f.name)] });
+  const restoredLog = () => restored.calls.find(([name, setupId]) => name === 'studio.internalUpdateProjectSetupLog' && setupId === id)?.[2];
+  await until(() => restoredLog(), 'The persisted log did not reappear in the overview');
+  assert.match(restoredLog(), /specific script violation/);
+  assert.equal(restored.logDocument, undefined);
   await restored.execute('studio.showProjectSetupLog'); assert.match(restored.logDocument.getText(), /specific script violation/);
   await restored.execute('studio.retryProjectSetup', id);
   assert.deepEqual(restored.installs, []); assert.equal(restored.created, undefined);

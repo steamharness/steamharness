@@ -16,6 +16,7 @@ export { registerStartRecommendationsProvider } from './start-page-recommendatio
 
 const PENDING_KEY = 'studio.pendingProjectSetups';
 const LAST_SETUP_KEY = 'studio.lastProjectSetupId';
+const INSTALL_LOG_LIMIT = 200_000;
 
 export function startPageLabels(): Record<string, string> {
   return {
@@ -29,7 +30,7 @@ export function startPageLabels(): Record<string, string> {
     installFailed: t('Dependency installation failed'), cancelled: t('Project setup cancelled'), installing: t('Installing Dependencies'),
     validating: t('Validating Project'), registering: t('Registering Project'),
     validationFailed: t('Project validation failed'), registrationFailed: t('Server registration needs attention'), details: t('Details'),
-    installationLog: t('Show Installation Log'),
+    installationLog: t('Installation Log'), noInstallationOutput: t('No installation output yet.'),
     projectType: t('Project Type'), template: t('Project Template'), starter: t('Minimal Project'),
     projectName: t('Project Name'), parentDirectory: t('Project Parent Folder'), browse: t('Choose Folder'),
     confirmCreate: t('Create'), cancel: t('Cancel'), requiredName: t('Enter a project name.'),
@@ -97,8 +98,8 @@ export class StudioStartController implements vscode.Disposable {
   private timer?: ReturnType<typeof setTimeout>;
   private versionTimer?: ReturnType<typeof setTimeout>;
   private readonly creation = new AbortController();
-  private installationLog = '';
-  private logUri?: vscode.Uri;
+  private installationLog?: { id: string; uri: vscode.Uri; text: string };
+  private readonly setupLogReads = new Map<string, Promise<string> | undefined>();
   private logDirty = false;
   private logWrites: Promise<void> = Promise.resolve();
   private logTimer?: ReturnType<typeof setTimeout>;
@@ -160,8 +161,7 @@ export class StudioStartController implements vscode.Disposable {
         ? this.pending().find(project => this.isProjectWindow(project))?.id ?? this.context.globalState.get<string>(LAST_SETUP_KEY)
         : this.state.pending.find(project => project.id === setupId)?.id;
       if (!id || !/^[a-f0-9-]{36}$/i.test(id)) { throw new Error(t('No project setup log is available yet.')); }
-      const uri = vscode.Uri.joinPath(this.context.globalStorageUri, 'project-setup', id, 'installation.log');
-      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { preview: true, preserveFocus: true });
+      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(this.installationLogUri(id)), { preview: true, preserveFocus: true });
     });
     register('studio.retryProjectSetup', (id?: string) => this.runCreation(async () => {
       const project = this.pending().find(entry => entry.id === id);
@@ -250,8 +250,9 @@ export class StudioStartController implements vscode.Disposable {
     this.state.projects = summarizeProjects(this.projects, roots, new Map(this.state.recent.map(project => [project.uri, project])));
     const projectUris = new Set([...roots, ...this.state.projects.map(project => project.uri)]);
     this.state.pending = this.pending().filter(project => projectUris.has(vscode.Uri.file(project.directory).toString()))
-      .map(({ id, name, directory, status, stage, error }) => ({ id, name, directory, status, stage, error }));
+      .map(({ id, name, directory, status, stage, error, dependenciesInstalled }) => ({ id, name, directory, status, stage, error, dependenciesInstalled }));
     void vscode.commands.executeCommand('studio.internalUpdateStartState', structuredClone(this.state)).then(undefined, error => this.output.appendLine(`Start page: ${String(error)}`));
+    this.syncInstallationLogs(new Set(this.state.pending.map(project => project.id)));
   }
 
   private setLaunchpadVisible(visible: boolean): void {
@@ -351,6 +352,7 @@ export class StudioStartController implements vscode.Disposable {
     let stage: NonNullable<PendingProjectSetup['stage']> = project.dependenciesInstalled ? 'validation' : 'dependencies';
     this.state.installing = project.id;
     this.publish();
+    let completed = false;
     try {
       await this.dependencyProgress.run({ title: t('Preparing Project: {0}', project.name), directory: project.directory,
         signal: this.creation.signal, describeError: error => this.errorMessage(error),
@@ -366,7 +368,7 @@ export class StudioStartController implements vscode.Disposable {
           await this.updatePending({ ...project, stage });
           await this.beginInstallationLog(project.id);
           logReady = true;
-          this.appendInstallationLog(`\nProject: ${project.name} (${project.directory})\n`);
+          log(`\nProject: ${project.name} (${project.directory})\n`);
           signal.throwIfAborted();
           if (!project.dependenciesInstalled) {
             report(t('Installing Dependencies'));
@@ -420,12 +422,13 @@ export class StudioStartController implements vscode.Disposable {
           throw error;
         } finally { await this.flushInstallationLog(); }
       });
+      completed = true;
     } catch {
       // The details tab and Project Overview expose the failure and retry action.
       return;
     } finally {
       this.state.installing = undefined;
-      this.publish();
+      if (!completed) this.publish();
     }
     await this.updatePending(undefined, project.id);
   }
@@ -436,28 +439,64 @@ export class StudioStartController implements vscode.Disposable {
   }
 
   private appendInstallationLog(message: string): void {
+    if (!this.installationLog) return;
     this.output.append(message);
-    this.installationLog = (this.installationLog + message).slice(-200_000);
+    this.installationLog.text = (this.installationLog.text + message).slice(-INSTALL_LOG_LIMIT);
     this.logDirty = true;
-    clearTimeout(this.logTimer);
-    this.logTimer = setTimeout(() => { void this.flushInstallationLog(); }, 150);
+    this.logTimer ??= setTimeout(() => { void this.flushInstallationLog(); }, 150);
+  }
+
+  private installationLogUri(id: string): vscode.Uri {
+    return vscode.Uri.joinPath(this.context.globalStorageUri, 'project-setup', id, 'installation.log');
+  }
+
+  private async readInstallationLog(uri: vscode.Uri): Promise<string> {
+    try { return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)).slice(-INSTALL_LOG_LIMIT); }
+    catch (error) { if ((error as { code?: string }).code !== 'FileNotFound') throw error; return ''; }
+  }
+
+  private syncInstallationLogs(ids: Set<string>): void {
+    for (const id of this.setupLogReads.keys()) if (!ids.has(id)) this.setupLogReads.delete(id);
+    for (const id of ids) {
+      if (this.setupLogReads.has(id)) continue;
+      if (this.installationLog?.id === id) {
+        this.setupLogReads.set(id, undefined);
+        this.publishInstallationLog(id, this.installationLog.text);
+        continue;
+      }
+      const read = this.readInstallationLog(this.installationLogUri(id));
+      this.setupLogReads.set(id, read);
+      void read.then(log => {
+        if (this.setupLogReads.get(id) === read) this.publishInstallationLog(id, log);
+      }, error => {
+        if (!this.disposed && this.setupLogReads.get(id) === read) this.output.appendLine(`Project setup log: ${String(error)}`);
+      });
+    }
+  }
+
+  private publishInstallationLog(id: string, log: string): void {
+    if (this.disposed || !this.setupLogReads.has(id)) return;
+    // A slow disk read must not replace newer output from the active setup.
+    this.setupLogReads.set(id, undefined);
+    void vscode.commands.executeCommand('studio.internalUpdateProjectSetupLog', id, log).then(undefined, () => undefined);
   }
 
   private async beginInstallationLog(id: string): Promise<void> {
     await this.flushInstallationLog();
     const directory = vscode.Uri.joinPath(this.context.globalStorageUri, 'project-setup', id);
     await vscode.workspace.fs.createDirectory(directory);
-    this.logUri = vscode.Uri.joinPath(directory, 'installation.log');
-    try { this.installationLog = new TextDecoder().decode(await vscode.workspace.fs.readFile(this.logUri)).slice(-200_000); }
-    catch (error) { if ((error as { code?: string }).code !== 'FileNotFound') { throw error; } this.installationLog = ''; }
+    const uri = this.installationLogUri(id);
+    this.installationLog = { id, uri, text: await this.readInstallationLog(uri) };
     await this.context.globalState.update(LAST_SETUP_KEY, id);
   }
 
   private flushInstallationLog(): Promise<void> {
-    clearTimeout(this.logTimer);
-    if (this.logDirty && this.logUri) {
-      const uri = this.logUri, content = new TextEncoder().encode(this.installationLog);
+    clearTimeout(this.logTimer); this.logTimer = undefined;
+    if (this.logDirty && this.installationLog) {
+      const { id, uri, text } = this.installationLog;
+      const content = new TextEncoder().encode(text);
       this.logDirty = false;
+      this.publishInstallationLog(id, text);
       this.logWrites = this.logWrites.then(() => vscode.workspace.fs.writeFile(uri, content))
         .catch(error => { this.output.appendLine(`Project setup log: ${String(error)}`); });
     }
@@ -480,6 +519,7 @@ export class StudioStartController implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true; ++this.revision; this.creation.abort();
+    this.setupLogReads.clear();
     this.recommendationsAbort?.abort();
     clearTimeout(this.timer); clearTimeout(this.versionTimer); clearTimeout(this.logTimer); clearInterval(this.interval);
     void this.flushInstallationLog();

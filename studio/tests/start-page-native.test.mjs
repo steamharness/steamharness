@@ -19,7 +19,8 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   const bundle = JSON.parse(await readFile(path.join(ROOT, `extensions/studio-workstation/l10n/bundle.l10n${language === 'en' ? '' : '.zh-cn'}.json`), 'utf8'));
   const zh = language === 'zh-cn';
   const labels = Object.fromEntries(Object.entries({ overview: 'Project Overview', source: 'Open Project Source', upload: 'Upload Project',
-    noWorkspace: 'No project is open.', noCurrent: 'No SteamHarness projects in this workspace.', retry: 'Retry Project Setup', installationLog: 'Show Installation Log',
+    noWorkspace: 'No project is open.', noCurrent: 'No SteamHarness projects in this workspace.', retry: 'Retry Project Setup',
+    installationLog: 'Installation Log', noInstallationOutput: 'No installation output yet.',
     unavailable: 'Unavailable', details: 'Details', installFailed: 'Dependency installation failed', validationFailed: 'Project validation failed', cancelled: 'Project setup cancelled',
     registrationFailed: 'Server registration needs attention', registering: 'Registering Project', 'type.aggregate': 'Aggregate Project',
     'type.bot': 'Bot', 'type.workflow': 'Workflow', 'type.kanban': 'Kanban' }).map(([key, message]) => [key, bundle[message]]));
@@ -29,7 +30,9 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   window._VSCODE_NLS_LANGUAGE = language;
   window.IntersectionObserver = class { observe() {} disconnect() {} };
   const { StudioStartView } = window.eval(`${compiled.outputFiles[0].text}\nstudioStart;`);
-  const calls = [], service = { state: undefined, onDidChange: callback => { service.change = callback; return { dispose() {} }; }, setVisible() {} };
+  const calls = [], service = { state: undefined, setupLogs: new Map(),
+    onDidChange: callback => { service.change = callback; return { dispose() {} }; },
+    onDidChangeSetupLog: callback => { service.changeLog = callback; return { dispose() {} }; }, setVisible() {} };
   const view = new StudioStartView(document.getElementById('host'), service, { executeCommand: async (...args) => {
     calls.push(JSON.parse(JSON.stringify(args)));
     if (args[0] === 'studio.internalProjectRuntimeDependencies') return [
@@ -103,19 +106,41 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   const details = element.querySelector('details'); details.open = true;
   assert.equal(details.querySelector('pre').textContent, '<specific error>');
   service.change(); assert.equal(element.querySelector('details'), details); assert.equal(details.open, true);
-  const log = [...element.querySelectorAll('[data-action="studio.showProjectSetupLog"]')].at(-1); log.click();
-  assert.deepEqual(calls.at(-1), ['studio.showProjectSetupLog', 'registration']);
+  assert.equal(element.querySelector('[data-action="studio.showProjectSetupLog"]'), null);
+  const log = element.querySelector('[data-key="setup-log:registration"]');
+  const heading = document.getElementById(log.getAttribute('aria-labelledby'));
+  assert.equal(heading.textContent, labels.installationLog);
+  assert.equal(log.dataset.empty, labels.noInstallationOutput);
+  assert.equal(log.tabIndex, 0);
+  Object.defineProperties(log, { scrollHeight: { get: () => 500 }, clientHeight: { get: () => 100 } });
+  log.scrollTop = 400;
+  const firstOutput = 'npm: <img src=invalid>\n';
+  service.setupLogs.set('registration', firstOutput); service.changeLog('registration');
+  assert.equal(log.scrollTop, 500, 'New content follows the tail while the log is at the bottom');
+  assert.equal(log.firstChild.textContent, firstOutput);
+  const outputNode = log.firstChild;
+  log.scrollTop = 50; log.focus();
+  service.setupLogs.set('registration', `${firstOutput}Registry offline\n`); service.changeLog('registration');
+  assert.equal(log.firstChild, outputNode, 'Streaming preserves text selection in earlier output');
+  assert.equal(log.innerHTML, 'npm: &lt;img src=invalid&gt;\nRegistry offline\n');
+  assert.equal(log.scrollTop, 50, 'Live output does not force readers back to the bottom');
+  assert.equal(details.open, true);
+  const retry = [...element.querySelectorAll('[data-action="studio.retryProjectSetup"]')].at(-1); retry.click();
+  assert.deepEqual(calls.at(-1), ['studio.retryProjectSetup', 'registration']);
   state.installing = 'registration'; service.change();
   assert.equal(statusLines().at(-1), `Aggregate · ${labels.registering}`);
   assert.equal(element.querySelectorAll('details').length, 2);
+  assert.equal(document.activeElement, log);
+  assert.equal(log.scrollTop, 50);
   state.installing = undefined;
   state.pending = [{ id: 'stale-validation', name: 'Aggregate', stage: 'validation', status: 'cancelled', dependenciesInstalled: false }];
   service.change();
   assert.deepEqual(statusLines(), [`Aggregate · ${labels.cancelled}`]);
+  assert.equal(element.contains(log), false);
   view.dispose();
 });
 
-for (const patchName of ['0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
+for (const patchName of ['0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
   '0061-studio-project-setup-stages.patch', '0065-studio-start-entry-targets.patch', '0067-studio-start-recent-projects.patch']) {
 test(`${patchName} replays against its original files and preserves the index`, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-setup-patch-')); t.after(() => rm(directory, { recursive: true, force: true }));
