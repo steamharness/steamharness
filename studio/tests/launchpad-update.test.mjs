@@ -10,19 +10,19 @@ const { outputFiles } = await build({
 });
 
 const idle = { type: 'idle' };
-const update = { version: 'build', productVersion: '0.1.1' };
+const disabled = { type: 'disabled', reason: 6 };
+const update = { version: 'build', productVersion: '0.1.4' };
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(t, zh, withUpdates = true, version = '0.1.0') {
+function fixture(t, zh, { withUpdates = true, version = '0.1.3', initialState = idle } = {}) {
   const { window } = new JSDOM('', { runScripts: 'outside-only' });
   const { StudioLaunchpadUpdate } = window.eval(`${outputFiles[0].text}\nstudio;`);
   const calls = [];
-  let listener, failed = false;
+  let listener, download = () => {};
   const updater = {
-    state: idle,
+    state: initialState,
     onStateChange(fn) { listener = fn; return { dispose() { listener = undefined; } }; },
-    async checkForUpdates(explicit) { calls.push(['check', explicit]); if (failed) throw new Error('private detail'); },
-    async downloadUpdate(explicit) { calls.push(['download', explicit]); },
+    async downloadUpdate(explicit) { calls.push(['download', explicit]); await download(); },
     async applyUpdate() { calls.push(['apply']); },
     async quitAndInstall() { calls.push(['restart']); },
   };
@@ -30,50 +30,73 @@ function fixture(t, zh, withUpdates = true, version = '0.1.0') {
     openAbout: () => calls.push(['about']), updater: withUpdates ? updater : undefined });
   window.document.body.append(view.element);
   t.after(() => { view.dispose(); window.close(); });
-  return { view, calls, select: selector => view.element.querySelector(selector), fail: () => { failed = true; },
+  return { calls, select: selector => view.element.querySelector(selector), stubDownload: fn => { download = fn; },
+    visibleLabels: () => [...view.element.children].filter(node => !node.hidden).map(node => node.textContent),
     setState: state => { updater.state = state; listener?.(state); } };
 }
 
 for (const [lang, zh] of [['en', false], ['zh-cn', true]]) {
+  test(`Studio Launchpad shows only the current version outside an update in ${lang}`, t => {
+    const f = fixture(t, zh, { initialState: disabled });
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3']);
+    for (const state of [{ type: 'uninitialized' }, idle, { type: 'checking for updates' },
+      { ...idle, notAvailable: true }, { ...idle, error: 'private detail' }, { type: 'cancelling' }, disabled]) {
+      f.setState({ type: 'ready', update });
+      f.setState(state);
+      assert.deepEqual(f.visibleLabels(), ['v0.1.3'], state.type);
+    }
+    assert.deepEqual(f.calls, []);
+  });
+
   test(`Studio Launchpad follows native update actions and retry in ${lang}`, async t => {
     const f = fixture(t, zh), tLabel = (en, cn) => zh ? cn : en;
     const action = f.select('.lp-update-action'), status = f.select('[role=status]'), progress = f.select('progress');
     const version = f.select('.lp-release-version');
-    assert.equal(version.textContent, 'v0.1.0');
-    assert.equal(version.getAttribute('aria-label'), tLabel('About SteamHarness Studio (v0.1.0)', '关于 SteamHarness Studio (v0.1.0)'));
-    assert.equal(action.textContent, tLabel('Check for updates', '检查更新'));
-    action.click(); action.click(); await flush();
-    assert.deepEqual(f.calls, [['check', true]]);
+    assert.equal(version.getAttribute('aria-label'), tLabel('About SteamHarness Studio (v0.1.3)', '关于 SteamHarness Studio (v0.1.3)'));
 
-    f.setState({ type: 'checking for updates' });
-    assert.ok(action.hidden);
-    assert.equal(status.textContent, tLabel('Checking for updates…', '正在检查更新…'));
-    f.setState({ type: 'downloading', update, totalBytes: 100, downloadedBytes: 42 });
-    assert.equal(status.textContent, tLabel('Downloading update…', '正在下载更新…'));
-    assert.equal(progress.value, 42);
-    f.setState({ type: 'downloaded', update });
-    assert.equal(action.textContent, tLabel('Install update', '安装更新'));
-    action.click(); await flush();
-    f.setState({ type: 'ready', update });
-    assert.equal(action.textContent, tLabel('Restart to install', '重启并安装'));
-    assert.equal(status.textContent, 'v0.1.1');
+    f.setState({ type: 'available for download', update, canInstall: false });
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Open download (v0.1.4)', '打开下载页 (v0.1.4)')]);
     action.click(); await flush();
 
     f.setState({ type: 'available for download', update });
-    action.click(); await flush();
-    assert.deepEqual(f.calls.slice(1), [['apply'], ['restart'], ['download', true]]);
-    f.setState({ ...idle, notAvailable: true });
-    assert.equal(status.textContent, tLabel('Up to date', '已是最新版本'));
-    f.fail(); action.click(); await flush();
-    assert.ok(!action.disabled);
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Download update (v0.1.4)', '下载更新 (v0.1.4)')]);
+    f.stubDownload(() => { throw new Error('private detail'); });
+    action.click(); action.click(); await flush();
+    assert.deepEqual(f.calls, [['download', true], ['download', true]]);
+    assert.ok(!action.disabled && !action.hidden && !status.hidden);
     assert.equal(status.textContent, tLabel('Update failed. Try again.', '更新失败，请重试'));
+    f.stubDownload(() => {});
+    action.click(); await flush();
+    assert.ok(status.hidden);
+
+    f.setState({ type: 'downloading', update, totalBytes: 100, downloadedBytes: 42 });
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Downloading update…', '正在下载更新…'), '']);
+    assert.deepEqual([progress.value, progress.hidden], [42, false]);
+    f.setState({ type: 'downloaded', update });
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Install update (v0.1.4)', '安装更新 (v0.1.4)')]);
+    action.click(); await flush();
+    f.setState({ type: 'ready', update });
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Restart to install (v0.1.4)', '重启并安装 (v0.1.4)')]);
+    action.click(); await flush();
+    assert.deepEqual(f.calls.slice(2), [['download', true], ['apply'], ['restart']]);
   });
 }
 
+test('an old action rejection cannot replace the status of a newer updater state', async t => {
+  const f = fixture(t, false);
+  let rejectDownload;
+  f.stubDownload(() => new Promise((_, reject) => { rejectDownload = reject; }));
+  f.setState({ type: 'available for download', update });
+  f.select('.lp-update-action').click();
+  f.setState({ type: 'ready', update });
+  rejectDownload(new Error('private detail'));
+  await flush();
+  assert.deepEqual(f.visibleLabels(), ['v0.1.3', 'Restart to install (v0.1.4)']);
+});
+
 test('a deployment without a native updater still shows the Studio version', t => {
-  const f = fixture(t, false, false);
-  assert.equal(f.select('.lp-release-version').textContent, 'v0.1.0');
-  assert.ok(f.select('.lp-update-action').hidden);
+  const f = fixture(t, false, { withUpdates: false });
+  assert.deepEqual(f.visibleLabels(), ['v0.1.3']);
 });
 
 test('the version button opens About instead of checking for an update', t => {
@@ -83,7 +106,7 @@ test('the version button opens About instead of checking for an update', t => {
 });
 
 test('missing product metadata shows a link to About, not a kernel version', t => {
-  const f = fixture(t, false, false, null);
+  const f = fixture(t, false, { withUpdates: false, version: null });
   const button = f.select('.lp-release-version');
   assert.equal(button.textContent, 'About');
   button.click();
