@@ -1,0 +1,152 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index a5a128eea9c87543d422e19ba23572705ae71a35..7f7679a4d6f32fd6896ab790a7697433e88d77b3 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -137,10 +137,18 @@
+ .lp-card-tags small { font-size: 10px; } .lp-card-tags .lp-state { color: var(--lp-accent); }
+ .studio-launchpad .lp-card-more { position: absolute; top: 5px; right: 5px; width: 25px; height: 24px; background: var(--lp-panel); opacity: 0; }
+ .lp-library-item:is(:hover,:focus-within) .lp-card-more { opacity: 1; }
+-.lp-artwork { --ink: #5483b6; display: grid; place-items: center; position: relative; isolation: isolate; overflow: hidden; width: 100%; aspect-ratio: 16/9; background-color: color-mix(in srgb,var(--ink) 30%,var(--lp-side)); background-image: repeating-linear-gradient(128deg,transparent 0 30px,color-mix(in srgb,var(--ink) 12%,transparent) 30px 31px); }
+-.lp-artwork[data-ink="1"] { --ink: #9f657e; } .lp-artwork[data-ink="2"] { --ink: #a78251; } .lp-artwork[data-ink="3"] { --ink: #8778ae; } .lp-artwork[data-ink="4"] { --ink: #66829b; }
++.lp-artwork {
++	/* Keep the tile's hue even for near-white or near-black tiles; let the theme supply the lightness of the cover. */
++	--ink: hsl(from var(--lp-art-accent,gray) h min(s,55) 48);
++	--lp-art-surface: color-mix(in srgb,var(--ink) 22%,var(--lp-side));
++	--lp-art-outline: color-mix(in srgb,var(--lp-strong) 60%,var(--lp-art-surface));
++	display: grid; place-items: center; position: relative; isolation: isolate; overflow: hidden; width: 100%; aspect-ratio: 16/9;
++	background-color: var(--lp-art-surface); background-image: repeating-linear-gradient(128deg,transparent 0 30px,color-mix(in srgb,var(--ink) 8%,transparent) 30px 31px);
++}
++:is(.hc-black,.hc-light) .lp-artwork { --lp-art-surface: color-mix(in srgb,var(--ink) 12%,var(--lp-bg)); --lp-art-outline: var(--vscode-contrastBorder,var(--lp-strong)); background-image: none; }
+ .lp-art-stack { width: 43%; height: 58%; position: relative; display: grid; place-items: center; container-type: size; }
+ .lp-art-stack > * { grid-area: 1/1; width: min(54cqw,78cqh); height: min(54cqw,78cqh); border-radius: 12%; object-fit: contain; box-shadow: 0 2px 6px #0003; }
++.lp-art-stack > :is(img,.lp-art-file) { outline: var(--vscode-strokeThickness,1px) solid var(--lp-art-outline); }
+ .lp-art-stack > .codicon { display: grid; place-items: center; box-shadow: none; font-size: min(50cqw,64cqh); color: color-mix(in srgb,var(--lp-strong) 78%,var(--ink)); }
+ .lp-art-stack:has(>:nth-child(2)) > :first-child { transform: translate(-32%,-8%) rotate(-12deg); }
+ .lp-art-stack:has(>:nth-child(2)) > :last-child { transform: translate(32%,7%) rotate(9deg); }
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 3fe867bf42ac8018a935d13977d398188e2719a6..3bb8e82db003af34e3ab0d1d648e23f5ca56c79f 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -51,7 +51,7 @@ export interface StudioStartState {
+ 	recent: { uri: string; label: string; kind: string; lastOpened: number; current?: boolean; projectId?: string; projectType?: string; version?: string; avatarUrl?: string;
+ 		projectName?: string; description?: string;
+ 		entries?: { entryId: string; name: string; type: string; primary: boolean }[];
+-		distribution?: 'source' | 'release' | 'download'; artwork?: { cover?: { name: string; mtime: number }; entries?: string[]; files?: string[] } }[];
++		distribution?: 'source' | 'release' | 'download'; artwork?: { cover?: { name: string; mtime: number }; accentColor?: string; entries?: string[]; files?: string[] } }[];
+ 	pending: { id: string; name: string; directory: string; status: string; stage?: string; error?: string; dependenciesInstalled?: boolean }[];
+ 	busy: boolean;
+ 	installing?: string;
+diff --git a/src/vs/workbench/browser/studioLaunchpadCards.ts b/src/vs/workbench/browser/studioLaunchpadCards.ts
+index e1d19f34251639d51a4f55da3f10ebd4b6936124..968b4e38b0d78dc391dcf4ceb7babf29e56701c8 100644
+--- a/src/vs/workbench/browser/studioLaunchpadCards.ts
++++ b/src/vs/workbench/browser/studioLaunchpadCards.ts
+@@ -6,7 +6,8 @@
+ import { encodeBase64 } from '../../base/common/buffer.js';
+ import { URI } from '../../base/common/uri.js';
+ import type { IFileService } from '../../platform/files/common/files.js';
+-import { projectTypeMark, type StudioProjectDetails } from '../browser/studioProjectDetails.js';
++import { studioProjectCardBackground } from '../common/studioProjectIcons.js';
++import { projectMark, projectTypeMark, type StudioProjectDetails } from '../browser/studioProjectDetails.js';
+ import { element, icon, picture, type StudioLabel } from '../browser/studioUiElements.js';
+ 
+ export { edition, glyph, projectMark, typeLabel } from '../browser/studioProjectDetails.js';
+@@ -14,6 +15,7 @@ export { picture } from '../browser/studioUiElements.js';
+ 
+ export interface LibraryArtwork {
+ 	cover?: { name: string; mtime: number };
++	accentColor?: string;
+ 	entries?: string[];
+ 	files?: string[];
+ 	entryTypes?: string[];
+@@ -56,7 +58,7 @@ export function projectCoverReader(files: IFileService, allowed: (uri: URI) => b
+ }
+ 
+ export interface StoreListing {
+-	id: string; name: string; description?: string; version?: string; projectType?: string; avatarUrl?: string; images?: string[]; entries?: string[]; entryTypes?: string[];
++	id: string; name: string; description?: string; version?: string; projectType?: string; avatarUrl?: string; accentColor?: string; images?: string[]; entries?: string[]; entryTypes?: string[];
+ }
+ 
+ export interface StoreListingDetails extends StoreListing {
+@@ -64,7 +66,11 @@ export interface StoreListingDetails extends StoreListing {
+ }
+ 
+ export function storeArtwork(p: StoreListing, cover?: string | Promise<string | undefined>): HTMLElement {
+-	return artwork(p.id, { entries: p.entries?.length ? p.entries : p.avatarUrl ? [p.avatarUrl] : [], entryTypes: p.entryTypes }, projectTypeMark(p.projectType, icon('extensions')), cover);
++	return artwork({ accentColor: p.accentColor, entries: p.entries?.length ? p.entries : p.avatarUrl ? [p.avatarUrl] : [], entryTypes: p.entryTypes }, projectTypeMark(p.projectType, icon('extensions')), p.projectType, cover);
++}
++
++export function libraryArtwork(p: LaunchpadProject, cover?: Promise<string | undefined>): HTMLElement {
++	return artwork(p.artwork, projectMark(p), p.avatarUrl?.startsWith('data:image/') ? undefined : p.projectType, cover);
+ }
+ 
+ export function openProjectLabel(p: LaunchpadProject, t: StudioLabel): string {
+@@ -79,20 +85,25 @@ export function openProjectLabel(p: LaunchpadProject, t: StudioLabel): string {
+ }
+ 
+ /** Use real entry identities or file names; never fetch a URL supplied by a local manifest. */
+-export function artwork(key: string, art: LibraryArtwork | undefined, fallback: HTMLElement, cover?: string | Promise<string | undefined>): HTMLElement {
++function artwork(art: LibraryArtwork | undefined, fallback: HTMLElement, fallbackType: string | undefined, cover?: string | Promise<string | undefined>): HTMLElement {
+ 	const surface = element('span', 'lp-artwork'); surface.setAttribute('aria-hidden', 'true');
+-	let hash = 0; for (const ch of key) { hash = (31 * hash + ch.charCodeAt(0)) | 0; }
+-	surface.dataset.ink = String(Math.abs(hash) % 5);
+ 	const stack = element('span', 'lp-art-stack');
+ 	const marks = art?.entries?.filter(src => src.startsWith('data:image/')).slice(0, 3).map(src => picture(src));
++	let accent = art?.accentColor;
+ 	if (marks?.length) { stack.append(...marks); }
+-	else if (art?.entryTypes?.length) { stack.append(...art.entryTypes.slice(0, 3).map(type => projectTypeMark(type, icon('extensions')))); }
+-	else if (art?.files?.length) {
++	else if (art?.entryTypes?.length) {
++		accent ??= studioProjectCardBackground(art.entryTypes[0]);
++		stack.append(...art.entryTypes.slice(0, 3).map(type => projectTypeMark(type, icon('extensions'))));
++	} else if (art?.files?.length) {
+ 		for (const filename of art.files.slice(0, 3)) {
+ 			const sheet = element('span', 'lp-art-file'); sheet.title = filename;
+ 			sheet.append(icon('file'), element('small', '', (filename.split('.').pop() || filename).slice(0, 6)), element('span', 'lp-file-lines')); stack.append(sheet);
+ 		}
+-	} else { stack.append(fallback); }
++	} else {
++		accent ??= studioProjectCardBackground(fallbackType);
++		stack.append(fallback);
++	}
++	if (typeof accent === 'string' && /^#[\da-f]{6}$/i.test(accent)) { surface.style.setProperty('--lp-art-accent', accent); }
+ 	surface.append(stack);
+ 	if (cover) {
+ 		void Promise.resolve(cover).then(src => {
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index b02db6c85a3ead586756f3cfb9e35bfbfdbb20fd..b1c83ed8830de2e24b01d43eed90fc13eddd9a8f 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -15,7 +15,7 @@ import { studioBotIcon } from '../common/studioProjectIcons.js';
+ import { projectDetails, type StudioRuntimeDependencyReader } from './studioProjectDetails.js';
+ import { projectBotAction, projectBotManagementLabel, projectDetailActionGroup, projectRuntimeDependencyView, type ProjectBotAction } from './studioProjectDetailsView.js';
+ import { projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from './studioProjectUsage.js';
+-import { artwork, edition, LaunchpadProject, openProjectLabel, projectMark, typeLabel } from './studioLaunchpadCards.js';
++import { edition, LaunchpadProject, libraryArtwork, openProjectLabel, projectMark, typeLabel } from './studioLaunchpadCards.js';
+ import { button, element, icon, LaunchpadLabel } from './studioLaunchpadPicker.js';
+ 
+ export interface LibraryProjectCategory {
+@@ -547,7 +547,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			for (const p of projects) {
+ 				const item = element('article', 'lp-library-item');
+ 				const b = button('', '', () => this.show(p.uri), 'lp-library-card'); b.dataset.key = group + ':' + p.uri; b.title = p.path;
+-				const art = artwork(p.uri, p.artwork, projectMark(p), p.artwork?.cover && this.actions.cover(p));
++				const art = libraryArtwork(p, p.artwork?.cover && this.actions.cover(p));
+ 				const meta = element('span', 'lp-caption'); meta.append(element('strong', 'lp-ellipsis', p.name));
+ 				const tags = element('span', 'lp-card-tags'); tags.append(element('span', 'lp-edition', edition(p, t)));
+ 				if (p.projectType) { tags.append(element('small', '', typeLabel(p.projectType, t))); }
+diff --git a/src/vs/workbench/common/studioProjectIcons.ts b/src/vs/workbench/common/studioProjectIcons.ts
+index bf0abf96591c45e838b4686b1744a7cd8eae3667..b7611ddd902513dd72ecceeca6386ccf106e126a 100644
+--- a/src/vs/workbench/common/studioProjectIcons.ts
++++ b/src/vs/workbench/common/studioProjectIcons.ts
+@@ -33,6 +33,11 @@ const projectCardGlyphs: Record<string, { background: string; paths: readonly st
+ 	] },
+ });
+ 
++/** Tile color when the workbench supplies a type's built-in avatar. */
++export function studioProjectCardBackground(projectType: string | undefined): string | undefined {
++	return projectType ? projectCardGlyphs[projectType]?.background : undefined;
++}
++
+ /** Self-contained Lucide project glyph as a data URI, shared by native image surfaces. */
+ export function studioProjectCardIcon(projectType: string | undefined): string | undefined {
+ 	const glyph = projectType ? projectCardGlyphs[projectType] : undefined;
