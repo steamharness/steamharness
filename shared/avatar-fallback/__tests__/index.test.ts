@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { toSvg } from "jdenticon/browser";
 import { generatedAvatarUrl, getAvatarFallbackText, resolvePrincipalAvatarUrl } from "@steamharness/avatar-fallback";
 
 describe("avatar-fallback package", () => {
@@ -99,12 +98,20 @@ describe("generated account avatars", () => {
     }
   });
 
-  it("preserves geometric identity and transparency when balancing colors", () => {
-    const userId = "account-with-an-existing-geometric-avatar";
-    const original = toSvg(userId, 96, { padding: 0.08 });
-    const shapes = (svg: string) => svg.replace(/fill="#[a-f\d]{6}"/gi, 'fill="color"');
-    expect(shapes(svgFor(userId))).toBe(shapes(original));
-    expect(svgFor(userId)).not.toMatch(/<rect|<style|prefers-color-scheme|currentColor/i);
+  it("uses one continuous silhouette on a transparent field, with variation across similar account IDs", () => {
+    const shapes = new Set<string>(), colors = new Set<string>();
+    for (let index = 0; index < 128; index++) {
+      const svg = new DOMParser().parseFromString(svgFor(`user-${index}`), "image/svg+xml").documentElement;
+      expect(svg.tagName).toBe("svg");
+      expect([...svg.children].map(node => node.tagName)).toEqual(["path"]);
+      const mark = svg.children[0]!;
+      const d = mark.getAttribute("d")!;
+      expect(d.match(/[Mm]/g)).toHaveLength(1);
+      expect(d).toMatch(/Z$/i);
+      shapes.add(d); colors.add(mark.getAttribute("fill")!);
+    }
+    expect(shapes.size).toBeGreaterThanOrEqual(6);
+    expect(colors.size).toBeGreaterThanOrEqual(8);
   });
 
   it("keeps the same SVG across theme changes and cache eviction", () => {

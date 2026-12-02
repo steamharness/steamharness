@@ -1,23 +1,26 @@
-import { toSvg } from "jdenticon/browser";
 const avatarCache = new Map<string, string>();
 
-// Keep every solid shape visible on both light panels and dark navigation rails.
-// A fixed SVG also survives theme changes when stored by another application.
-function balanceAvatarColor(hex: string): string {
-  const channels = [1, 3, 5].map((offset) => {
-    const value = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  });
-  const luminance = channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
-  const target = Math.max(0.245, Math.min(0.26, luminance));
-  if (target === luminance) return hex;
-  const endpoint = luminance < target ? 1 : 0;
-  const amount = (target - luminance) / (endpoint - luminance);
-  return "#" + channels.map((channel) => {
-    const value = channel + (endpoint - channel) * amount;
-    const encoded = value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055;
-    return Math.round(encoded * 255).toString(16).padStart(2, "0");
-  }).join("");
+// One solid contour per mark; leave room around it for the activity bar's circular crop.
+const contours = [
+  "M12 40C12 22 28 10 51 11C54 34 42 52 25 52C17 52 12 48 12 40Z", // leaf
+  "M10 44V33A22 22 0 0 1 54 33V44Q54 52 46 52H18Q10 52 10 44Z", // arch
+  "M32 8Q35 8 39 12L52 25Q59 32 52 39L39 52Q32 59 25 52L12 39Q5 32 12 25L25 12Q29 8 32 8Z", // soft diamond
+  "M48 17A23 23 0 1 0 50 47C34 49 24 38 27 26C29 19 38 14 48 17Z", // crescent
+  "M32 7C36 7 37 19 42 23C47 27 56 28 56 32C56 36 47 37 42 41C37 45 36 57 32 57C28 57 27 45 22 41C17 37 8 36 8 32C8 28 17 27 22 23C27 19 28 7 32 7Z", // four-point star
+  "M32 8C38 8 52 27 52 36A20 20 0 0 1 12 36C12 27 26 8 32 8Z", // drop
+  "M11 38C11 23 25 11 40 11C49 11 54 16 54 24C54 32 47 35 41 39C34 44 33 53 24 53C16 53 11 47 11 38Z", // pebble
+  "M12 27C12 15 23 9 32 15C41 9 52 15 52 27C58 38 51 49 40 49C35 56 24 55 20 48C10 47 6 36 12 27Z", // blossom
+] as const;
+
+// Relative luminance near 0.25 keeps the same ink legible on light panels and dark rails.
+const inks = ["#2d9981", "#1797a8", "#3e8ddc", "#777ef1", "#a66deb", "#da59ac",
+  "#de6168", "#d26e35", "#b57f1d", "#7f9145", "#519866", "#718ca6"] as const;
+
+function avatarSeed(id: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619);
+  hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
+  return (hash ^ (hash >>> 13)) >>> 0;
 }
 export interface AvatarFallbackIdentity {
   displayName?: string | null;
@@ -50,10 +53,11 @@ export function generatedAvatarUrl(userId?: string | null): string | undefined {
   if (!userId) return undefined;
   const cached = avatarCache.get(userId);
   if (cached) return cached;
-  const svg = toSvg(userId, 96, { padding: 0.08 }).replace(
-    /fill="(#[a-f\d]{6})"/gi,
-    (_attribute, color: string) => `fill="${balanceAvatarColor(color)}"`,
-  );
+  const seed = avatarSeed(userId);
+  const contour = contours[seed % contours.length];
+  const ink = inks[(seed >>> 8) % inks.length];
+  const rotation = ((seed >>> 16) % 8) * 45;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 64 64"><path fill="${ink}" transform="rotate(${rotation} 32 32)" d="${contour}"/></svg>`;
   const value = `data:image/svg+xml,${encodeURIComponent(svg)}`;
   if (avatarCache.size >= 256) avatarCache.delete(avatarCache.keys().next().value!);
   avatarCache.set(userId, value);
