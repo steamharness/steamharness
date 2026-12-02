@@ -1,4 +1,10 @@
 {
+  "You can run this release as it is. To publish under your own ID, import the editable source project.": "You can run this release as it is. To publish under your own ID, import the editable source project.",
+  "Project created without a server ID. You can run it locally and request an ID later in steamharness.json. {0}": "Project created without a server ID. You can run it locally and request an ID later in steamharness.json. {0}",
+  "Request my own project ID": "Request my own project ID",
+  "Only this local copy will use the new ID. The original server project and its versions will not change.": "Only this local copy will use the new ID. The original server project and its versions will not change.",
+  "Imported {0}. You can run it as is or request a separate project ID for this copy.": "Imported {0}. You can run it as is or request a separate project ID for this copy.",
+  "Imported projects can run as they are. To publish a separate copy, request your own project ID.": "Imported projects can run as they are. To publish a separate copy, request your own project ID.",
   "This project ID is not registered on this server. Open the source steamharness.json to request a server ID.": "This project ID is not registered on this server. Open the source steamharness.json to request a server ID.",
   "A valid project ID is required to upload. Request a server ID in the source steamharness.json.": "A valid project ID is required to upload. Request a server ID in the source steamharness.json.",
   "Set a version in x.y.z format in steamharness.json before uploading.": "Set a version in x.y.z format in steamharness.json before uploading.",

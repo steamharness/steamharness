@@ -168,19 +168,15 @@ test('the shipped template runtime uses the host locale and exact bundled versio
   const card = manifest.projectCard;
   assert.equal(card.icon, 'workflow');
   assert.ok(getProjectCardColorContrastRatio(card.iconColor, card.iconBackgroundColor) >= 4.5);
-  const deferred = await runtime.create({ ...input, name: 'Deferred' }, undefined,
-    async () => { throw new Error('Source-window allocation must be skipped'); }, true);
-  assert.equal(deferred.id, '');
-  const filename = path.join(deferred.directory, 'index.ts');
-  await writeFile(filename, '// Edits made in the opened project window\n');
+  assert.equal(created.id, ''); assert.equal(manifest.id, '');
   const assignedId = '78648759-bcde-4fd5-b3bd-9a2dd46a7192';
-  const deferredManifest = path.join(deferred.directory, 'steamharness.json');
-  const savedCard = JSON.parse(await readFile(deferredManifest, 'utf8')).projectCard;
-  assert.equal(await runtime.register(deferred.directory, new AbortController().signal, async () => assignedId), assignedId);
-  const registered = JSON.parse(await readFile(deferredManifest, 'utf8'));
-  assert.equal(registered.id, assignedId);
-  assert.deepEqual(registered.projectCard, savedCard);
-  assert.equal(await readFile(filename, 'utf8'), '// Edits made in the opened project window\n');
+  const records = [];
+  const online = await runtime.create({ ...input, name: 'Connected' }, undefined, async record => { records.push(record); return assignedId; });
+  assert.equal(records.length, 1); assert.equal(online.id, assignedId);
+  const registered = JSON.parse(await readFile(path.join(online.directory, 'steamharness.json'), 'utf8'));
+  assert.equal(registered.id, assignedId); assert.deepEqual(registered.projectCard, records[0].projectCard);
+  const failed = await runtime.create({ ...input, name: 'Disconnected' }, undefined, async () => { throw new Error('offline'); });
+  assert.equal(failed.id, ''); assert.equal(failed.idAllocationError, 'offline'); assert.ok((await readFile(path.join(failed.directory, 'index.ts'))).length);
 
   const bundled = path.join(directory, 'local bundle');
   const local = projectTemplatesRuntime(extension, 'en', bundled);

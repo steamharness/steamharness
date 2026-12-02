@@ -345,7 +345,7 @@ export class StudioStartController implements vscode.Disposable {
 
   private async validateCreated(project: CreatedProject & { projectId?: string }): Promise<void> {
     const manifest = JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(vscode.Uri.file(project.directory), 'steamharness.json'))));
-    if (manifest.id !== (project.projectId ?? project.id)) { throw new Error(t('Project identity changed. Open the project folder to review it.')); }
+    if ((manifest.id ?? '') !== (project.projectId ?? project.id)) { throw new Error(t('Project identity changed. Open the project folder to review it.')); }
   }
 
   private async install(input: PendingProjectSetup): Promise<void> {
@@ -374,6 +374,10 @@ export class StudioStartController implements vscode.Disposable {
           await this.beginInstallationLog(project.id);
           logReady = true;
           log(`\nProject: ${project.name} (${project.directory})\n`);
+          if (project.idAllocationError) {
+            const message = t('Project created without a server ID. You can run it locally and request an ID later in steamharness.json. {0}', project.idAllocationError);
+            log(`${message}\n`); void vscode.window.showWarningMessage(message);
+          }
           signal.throwIfAborted();
           if (!project.dependenciesInstalled) {
             report(t('Installing Dependencies'));
@@ -387,18 +391,6 @@ export class StudioStartController implements vscode.Disposable {
               void vscode.commands.executeCommand('typescript.reloadProjects').then(undefined, () => undefined);
             }
           }
-          if (project.projectId === '') {
-            stage = 'registration';
-            await this.updatePending({ ...project, stage });
-            report(t('Generating a local project ID'));
-            if (!this.launcher.registerProject) {
-              throw new Error(t('Project created without an ID. Retry Project Setup after selecting a local Node runtime.'));
-            }
-            await this.validateCreated(project);
-            const projectId = await this.launcher.registerProject(project.directory, signal);
-            project = { ...project, projectId };
-            await this.updatePending({ ...project, stage });
-          }
           stage = 'validation';
           await this.updatePending({ ...project, stage });
           report(t('Validating Project'));
@@ -410,19 +402,21 @@ export class StudioStartController implements vscode.Disposable {
           await this.validateCreated(project);
           const inspected = await this.launcher.inspect([project.directory], { validationDetails: true });
           signal.throwIfAborted();
-          const projectId = project.projectId ?? project.id;
-          if (!inspected.projects.some(entry => entry.id === projectId) || inspected.errors.length) { throw new Error(inspected.errors.join('\n') || t('Project validation failed')); }
+          const authoredId = project.projectId ?? project.id;
+          // The inspector returns the directory-derived runtime identity for unregistered sources. Never persist it to the manifest.
+          const local = inspected.projects.find(entry => entry.folderPath === project.directory && (!authoredId || entry.id === authoredId));
+          if (!local || inspected.errors.length) { throw new Error(inspected.errors.join('\n') || t('Project validation failed')); }
           log(`${t('Project validation succeeded.')}\n`);
           const uri = vscode.Uri.file(project.directory).toString();
           await updateProjectHistory(this.context, history => ({ ...history,
-            imported: rememberImportedProjects(history.imported, [{ id: projectId, name: project.name, uri }]) }));
-          await this.remember({ ...project, id: projectId });
+            imported: rememberImportedProjects(history.imported, [{ id: local.id, name: project.name, uri }]) }));
+          await this.remember({ ...project, id: authoredId });
           await vscode.commands.executeCommand('studio.refreshProjects');
           // Refresh the runnable entries before replacing the setup log with project details.
           await vscode.commands.executeCommand('studio.refreshProjectView');
         } catch (error) {
           const cancelled = this.creation.signal.aborted || error instanceof Error && error.name === 'AbortError';
-          const label = stage === 'dependencies' ? t('Installing Dependencies') : stage === 'validation' ? t('Validating Project') : t('Registering Project');
+          const label = stage === 'dependencies' ? t('Installing Dependencies') : t('Validating Project');
           const detail = this.errorMessage(error);
           log(`\n${t('Project setup failed at {0}: {1}', label, detail)}\n`);
           await this.updatePending({ ...project, stage, status: cancelled ? 'cancelled' : 'failed', installOnOpen: false, error: detail });

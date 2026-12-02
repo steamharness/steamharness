@@ -13,7 +13,7 @@ import { createAssistantDependencyFixture } from './assistant-dependency-fixture
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-runtime-node.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const require = createRequire(import.meta.url);
 
-test('creation defers local ID allocation to the project window regardless of account', async t => {
+test('new projects and Workflow drafts register once with the connected project account, not offline', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-allocation-account-')); t.after(() => rm(directory, { recursive: true, force: true }));
   const allocationRuntime = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-runtime-node.ts'], bundle: true,
     platform: 'node', format: 'cjs', external: ['vscode'], write: false,
@@ -21,15 +21,15 @@ test('creation defers local ID allocation to the project window regardless of ac
       build.onLoad({ filter: /project-create-node\.ts$/ }, () => ({ contents: `
         export const defaultProjectParentDirectory = () => '/projects';
         export const installProjectDependencies = async () => {};
-        export const projectTemplatesRuntime = () => ({ create: async (input, signal, allocate, deferProjectId) => {
-          if (allocate || deferProjectId !== true) throw new Error('Creation must defer registration');
-          signal.throwIfAborted(); return { ...input, id: '', projectType: 'workflow', directory: input.parentDirectory };
-        }, register: async (_directory, signal, allocate) => {
-          const id = await allocate({ name: 'Created', entries:[{entryId:'main',type:'workflow',name:'Created',root:'.',entry:'index.ts'}],defaultEntry:'main',projectInfo:{platformSupport:{mode:'agnostic'}} });
-          signal.throwIfAborted(); return id;
-        } });` }));
+        const create = async (input, signal, allocate) => {
+          signal.throwIfAborted(); const project = { ...input, id: '', projectType: 'workflow', directory: input.parentDirectory };
+          if (allocate) try { project.id = await allocate({ name: 'Created', entries:[{entryId:'main',type:'workflow',name:'Created',root:'.',entry:'index.ts'}],defaultEntry:'main',projectInfo:{platformSupport:{mode:'agnostic'}} }); }
+          catch (error) { project.idAllocationError = error.message; }
+          return project;
+        }; export const projectTemplatesRuntime = () => ({ create, createRunDraft: create });` }));
     } }] });
-  const account = { platform: true, getConnection: () => assert.fail('ID allocation does not read the account') };
+  const assigned = '784af2d9-240a-45d1-a659-452a21867934', requests = []; let connection, afterPost;
+  const account = { platform: true, getConnection: () => connection, onDidChange: () => ({ dispose() {} }), connect: () => assert.fail('Do not initiate login on creation') };
   const module = { exports: {} };
   const disposable = { dispose() {} };
   const vscode = { env: { language: 'en', uiKind: 1 }, UIKind: { Desktop: 1 },
@@ -37,14 +37,21 @@ test('creation defers local ID allocation to the project window regardless of ac
     workspace: { onDidChangeConfiguration: () => disposable, isTrusted: true, getConfiguration: () => ({ get: () => '', inspect: () => ({ defaultValue: 'auto' }) }) } };
   runInNewContext(allocationRuntime.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
     process, AbortController, AbortSignal, URL, Buffer, setTimeout, clearTimeout, queueMicrotask,
-    fetch: () => assert.fail('ID allocation does not contact the platform'),
+    fetch: async (url, init) => { const body = JSON.parse(init.body); requests.push({ url, body, method: init.method }); afterPost?.();
+      return Response.json({ errCode: 0, data: { projectId: assigned, defaultEntry: body.defaultEntry, entries: body.entries } }); },
   });
   const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: directory }, subscriptions: [] }, account); t.after(() => runtime.dispose());
   const input = { name: 'Created', templateId: 'workflow-starter', parentDirectory: directory };
   assert.equal((await runtime.createProject(input)).id, '');
-  assert.match(await runtime.registerProject(directory, new AbortController().signal), /^[a-f0-9-]{36}$/);
+  assert.equal((await runtime.createRunDraft(input)).id, ''); assert.deepEqual(requests, []);
+  connection = { serverUrl: 'http://127.0.0.1:7126', accessToken: 'test' };
+  assert.equal((await runtime.createProject(input)).id, assigned); assert.equal((await runtime.createRunDraft(input)).id, assigned);
+  assert.equal(requests.length, 2); assert.ok(requests.every(r => r.method === 'POST' && r.url.endsWith('/api/projects') && r.body.visibility === 'private' && !('projectId' in r.body)));
+  afterPost = () => { connection = undefined; };
+  const changed = await runtime.createProject(input); assert.equal(changed.id, ''); assert.match(changed.idAllocationError, /was not written/);
+  assert.equal(requests.length, 3);
   const cancelled = new AbortController(); cancelled.abort();
-  await assert.rejects(runtime.registerProject(directory, cancelled.signal), /abort/i);
+  await assert.rejects(runtime.createProject(input, cancelled.signal), /abort/i);
 });
 
 // The built-in projects live in the monorepo, so the extension resolves the

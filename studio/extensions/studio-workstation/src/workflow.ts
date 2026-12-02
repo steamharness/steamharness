@@ -10,7 +10,7 @@ import { AssistantViewProvider, type AssistantConversation, type BotManagementPa
 import { ToolInstances } from './tool-instances';
 import { TraceView } from './workflow-trace-view';
 import { InfoView } from './workflow-info-view';
-import { resourceProjectDirectories, rememberDownloadedProjects } from './project-catalog';
+import { resourceProjectDirectories, rememberDownloadedProjects, rememberSourceProject } from './project-catalog';
 import { VersionsView } from './workflow-versions-view';
 import type { ProjectVersionStatus } from './steamharness-server-projects';
 import { assistantWorkspaceAvailable } from './assistant-workspace';
@@ -32,7 +32,7 @@ import { SideResourcePreview } from './workflow-resource-preview';
 import type { ProjectSidebar } from './project-sidebar';
 import { findProjectCandidates, ignoredProjectDirectories } from './project-candidates';
 import { registerRuntimeDependencyIndicators } from './project-runtime-dependency-lenses';
-import { registerProjectIdentityIndicators } from './project-identity-lenses';
+import { registerProjectIdentityIndicators, type ProjectIdentityIndicators } from './project-identity-lenses';
 import type { ProjectDependencyProgress } from './project-dependency-progress';
 
 class ProjectCatalog {
@@ -52,6 +52,7 @@ class ProjectCatalog {
 export async function activateProject(context: vscode.ExtensionContext, launcher: Launcher, output: vscode.OutputChannel, account: AccountController, _projectIcons: ProjectIcons,
   sidebar: ProjectSidebar, dependencyProgress: ProjectDependencyProgress): Promise<{
   getProjects(): Project[]; onDidChangeProjects: vscode.Event<void>;
+  identities?: ProjectIdentityIndicators;
   getVersionStatus(project: Project): ProjectVersionStatus; onDidChangeVersions: vscode.Event<void>;
 }> {
   const provider = new ProjectCatalog();
@@ -216,7 +217,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       controller.signal.throwIfAborted();
       const scope = account.workspace?.();
       scopeListener = account.onDidChange?.(() => { if (account.workspace?.() !== scope) controller.abort(); });
-      const resourceProjects = [...new Set([...provider.projects.map(project => project.folderPath), ...await waitForStartup(resourceProjectDirectories(context))])];
+      const resourceProjects = [...new Set([...provider.projects.map(project => project.folderPath), ...await waitForStartup(resourceProjectDirectories(context, launcher.readLocalProjectId))])];
       controller.signal.throwIfAborted();
       sources = [project.folderPath, ...resourceProjects];
       assertNotUpgrading(sources);
@@ -626,7 +627,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     if (lockedWindow) return false;
     const project = provider.projects.find(project => project.uri === root);
     return project ? !project.assistant && !project.builtin && !project.releasePreview : !!vscode.workspace.workspaceFolders?.some(folder => folder.uri.toString() === root);
-  }, provider.onDidChange, (root, signal) => prepareProjectReplacement(root, signal, false)) : undefined;
+  }, provider.onDidChange, (root, signal) => prepareProjectReplacement(root, signal, false),
+  (uri, id, name) => rememberSourceProject(context, { uri, id, name })) : undefined;
   const versions = new VersionsView(context, launcher, account, output, prepareUpgrade,
     (projects, replacedRoot) => rememberDownloadedProjects(context, projects, replacedRoot), account.platform, context.subscriptions, undefined, identities);
   const info = new InfoView(context, versions);
@@ -642,7 +644,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     }
     const instance = kind === 'info' ? new InfoView(context, versions, false, subscriptions)
       : new VersionsView(context, launcher, account, output, prepareUpgrade,
-        (projects, replacedRoot) => rememberDownloadedProjects(context, projects, replacedRoot), false, subscriptions, versions);
+        (projects, replacedRoot) => rememberDownloadedProjects(context, projects, replacedRoot), false, subscriptions, versions, identities);
     return { update: (projects, preferred) => instance.update(projects, preferred), resolve: view => instance.resolveWebviewView(view),
       selectProject: () => instance.selectProject() };
   }, account.platform);
@@ -922,6 +924,6 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   lockedWindow = locked === true;
   projectScanReady = true;
   updateEntry();
-  return { getProjects: () => [...provider.projects], onDidChangeProjects: provider.onDidChange,
+  return { identities, getProjects: () => [...provider.projects], onDidChangeProjects: provider.onDidChange,
     getVersionStatus: project => versions.getVersionStatus(project), onDidChangeVersions: versions.onDidChangeVersions };
 }

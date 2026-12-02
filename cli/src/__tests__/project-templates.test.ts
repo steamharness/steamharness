@@ -34,14 +34,14 @@ describe('project templates', () => {
     expect(templates.every(template => template.name.en && template.name['zh-CN'] && template.description.en && template.description['zh-CN'])).toBe(true);
   });
 
-  it('generates every template with unique identity, portable dependencies and runnable local entrypoints', async () => {
+  it('runs every offline template with its own stable local identity and no authored ID', async () => {
     const connection = await runtimeStorageService().start();
     const model = await offlineModel();
     try {
     const parentDirectory = await parent(), ids = new Set<string>();
     for (const template of await listProjectTemplates()) {
       const created = await createProjectFromTemplate({ templateId: template.id, name: template.id, parentDirectory, versions });
-      ids.add(created.id);
+      expect(created.id).toBe('');
       const manifest = JSON.parse(await readFile(path.join(created.directory, 'steamharness.json'), 'utf8'));
       const npm = JSON.parse(await readFile(path.join(created.directory, 'package.json'), 'utf8'));
       expect(npm).toMatchObject({private:true, devDependencies:{steamharness:versions.harness,'@steamharness/cli':versions.cli}});
@@ -65,6 +65,9 @@ describe('project templates', () => {
       try {
         const inspected = await runtime.inspect([created.directory]); expect(inspected.errors).toEqual([]);
         const project = { ...inspected.projects[0], uri: pathToFileURL(created.directory).href }; expect(project.projectType).toBe(template.projectType);
+        ids.add(project.id);
+        expect((await runtime.inspect([created.directory])).projects[0].id).toBe(project.id);
+        expect(JSON.parse(await readFile(path.join(created.directory, 'steamharness.json'), 'utf8')).id).toBe('');
         expect(project.entries.find(entry => entry.entryId === project.defaultEntry)?.folderContext).toBe(folderContext);
         expect(project.aggregateProjectCard).toMatchObject(card);
         if (template.projectType === 'kanban') { continue; }

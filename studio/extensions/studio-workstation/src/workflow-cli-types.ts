@@ -78,8 +78,7 @@ export interface Launcher {
   createProject?(input: { templateId: string; name: string; parentDirectory: string }, signal?: AbortSignal): Promise<CreatedProject>;
   createRunDraft?(input: { name: string; parentDirectory: string; options: unknown }, signal?: AbortSignal): Promise<CreatedProject>;
   openProjectSchedules?(project: Project, openRun: (id: string, liveUrl?: string) => Promise<void>): Promise<void>;
-  registerProject?(directory: string, signal: AbortSignal): Promise<string>;
-  requestServerProjectId?(directory: string, source: string, groupId: string | undefined, connection: Connection, signal: AbortSignal, assertCurrent: () => void): Promise<string>;
+  requestServerProjectId?(directory: string, source: string, groupId: string | undefined, connection: Connection, signal: AbortSignal, assertCurrent: () => void, mode?: 'register' | 'independent'): Promise<string>;
   installDependencies?(directory: string, signal: AbortSignal, log: (message: string) => void): Promise<void>;
   hasProjectDependencies?(directory: string): Promise<boolean>;
   prepareProjectTemplate?(directory: string, signal: AbortSignal): Promise<boolean>;
@@ -91,6 +90,7 @@ export interface Launcher {
   nodeRuntime?(): Promise<{ nodePath: string; env: Record<string, string | null | undefined>; electron: boolean }>;
   analyzeProjectType?(sources: Array<{ name: string; text: string }>): Promise<ProjectType | undefined>;
   inspect(paths: string[], options?: { validationDetails?: boolean; signal?: AbortSignal }): Promise<{ projects: Omit<Project, 'uri'>[]; errors: string[] }>;
+  readLocalProjectId?(directory: string): Promise<string>;
   readSidebarEntries?(directory: string): Promise<SidebarProjectEntry[]>;
   readLibraryActivity?(projects: unknown): Promise<string[]>;
   openBotCredentials?(target: unknown, owner: unknown): Promise<void>;

@@ -5,17 +5,14 @@ description: "Create a project from a template or open a local folder."
 
 # Create and import projects
 
-Create a project from the start page or open existing source. A project can register several Workflow, Bot, and Kanban entries.
-
-
-Select the Hello workflow template and enter its name and parent directory.
+Create a project from the start page or open existing source. You can run it locally without a server account or a project ID in `steamharness.json`.
 
 ## Create from a template
 
 1. Select **New Project**, then choose a project type and template.
-2. Fix the dependency or project declaration reported in the setup log.
+2. Enter a project name and select the parent directory.
 3. Select **Create** and choose the current window or a new window. Canceling this choice creates no files.
-4. In the destination window, wait for dependencies, registration, and validation.
+4. In the destination window, wait for dependency installation and validation, then run the project.
 
 Studio creates the source, installs dependencies in the project window, and checks the project structure. It uses pnpm when available and npm otherwise. Templates pin compatible Core and CLI versions.
 
@@ -27,13 +24,11 @@ Studio creates the source, installs dependencies in the project window, and chec
 
 ## Resume failed setup
 
-Dependency installation, registration, and validation have separate statuses. A failure or cancellation keeps the source. Reloading the window does not retry setup automatically.
+If installation or validation fails, Studio keeps the source. Reloading the window does not retry setup automatically. An empty project ID does not prevent validation.
 
 1. Select **View installation log** to open the persistent `installation.log`.
 2. Fix the dependency or project declaration reported in the setup log.
 3. Select **Retry project setup**. Installed dependencies and an already allocated project ID are reused.
-
-Registration requires sign-in; sign in and retry if it failed. If the registration account changed, follow the prompt to use the appropriate account.
 
 ## Open existing source
 

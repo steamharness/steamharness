@@ -13,6 +13,7 @@ import { openProjectFolder } from './project-window';
 import { bindProjectHistory, isMissingProject, pruneMissingProjectHistory, readProjectHistory, updateProjectHistory } from './project-history';
 import { ProjectSidebar } from './project-sidebar';
 import { ProjectDependencyProgress } from './project-dependency-progress';
+import type { ProjectIdentityIndicators } from './project-identity-lenses';
 
 class RecentProjectsProvider {
   private readonly change = new vscode.EventEmitter<void>();
@@ -115,6 +116,7 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
     if (holder && holder.owner === owner) return holder.inbox(input);
     return undefined;
   }));
+  let identities: ProjectIdentityIndicators | undefined;
   register('studio.internalEditWorkspaceHistory', async (owner: string, action: 'import' | 'remove', uris: string[]) => {
     const holder = account.workspace();
     if (!holder || holder.owner !== owner || !Array.isArray(uris) || !['import', 'remove'].includes(action)) return false;
@@ -136,6 +138,10 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
       ? { ...history, recent: rememberProjects(history.recent, rows, 50) }
       : { recent: history.recent.filter(row => !selected.has(row.uri)), imported: history.imported.filter(row => !selected.has(row.uri)) });
     recent.refresh();
+    if (action === 'import' && identities && account.workspace() === holder) {
+      void identities.offerImported(rows.map(row => vscode.Uri.parse(row.uri)), () => account.workspace() === holder)
+        .catch(error => { output.appendLine(`Project ID: ${String(error)}`); void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)); });
+    }
     return account.workspace() === holder;
   });
 
@@ -300,6 +306,7 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
   const dependencyProgress = new ProjectDependencyProgress();
   context.subscriptions.push(dependencyProgress);
   const workflows = await activateProject(context, launcher, output, account, icons, sidebar, dependencyProgress);
+  identities = workflows.identities;
   context.subscriptions.push(new StudioStartController(context, launcher, account, workflows, recent,
     project => saveRecent(previous => rememberProjects(previous, [{ uri: vscode.Uri.file(project.directory).toString(), label: project.name, kind: 'folder', lastOpened: Date.now() }],
       recentLimit())), output, dependencyProgress));

@@ -15,8 +15,7 @@ interface TemplateModule {
   validateProjectName(value: string): string;
   listProjectTemplates(): Promise<Array<Omit<StartTemplate, 'name' | 'description'> & { name: Record<string, string>; description: Record<string, string> }>>;
   createProjectFromTemplate(input: CreateProjectFromTemplateRequest): Promise<CreatedProject>;
-  createJsonSummaryDraft(input: Omit<CreateProjectFromTemplateRequest, 'templateId' | 'allocateProjectId' | 'deferProjectId'> & { options: unknown }): Promise<CreatedProject>;
-  registerTemplateProject(input: { directory: string; signal?: AbortSignal; allocateProjectId: (project: TemplateProjectRegistration) => Promise<string> }): Promise<string>;
+  createJsonSummaryDraft(input: Omit<CreateProjectFromTemplateRequest, 'templateId' | 'allocateProjectId' | 'deferProjectId'> & { options: unknown }, allocate?: CreateProjectFromTemplateRequest['allocateProjectId']): Promise<CreatedProject>;
 }
 
 export function defaultProjectParentDirectory(): string { return path.join(userHomeDirectory(), 'Documents', 'steamharness-projects'); }
@@ -51,18 +50,16 @@ export function projectTemplatesRuntime(extensionDirectory: string, locale: stri
         name: template.name[language] || template.name.en, description: template.description[language] || template.description.en }));
     },
     create: async (input: { templateId: string; name: string; parentDirectory: string }, signal?: AbortSignal,
-      allocateProjectId?: (project: TemplateProjectRegistration) => Promise<string>, deferProjectId = false): Promise<CreatedProject> => {
+      allocateProjectId?: (project: TemplateProjectRegistration) => Promise<string>): Promise<CreatedProject> => {
       await validate(input);
       signal?.throwIfAborted();
       const dependencySource = await dependencies();
       if (input.parentDirectory === defaultProjectParentDirectory()) { await mkdir(input.parentDirectory, { recursive: true }); }
-      return (await module()).createProjectFromTemplate({ ...input, ...dependencySource, signal, allocateProjectId, deferProjectId });
+      return (await module()).createProjectFromTemplate({ ...input, ...dependencySource, signal, allocateProjectId, deferProjectId: !allocateProjectId });
     },
-    createRunDraft: async (input: { name: string; parentDirectory: string; options: unknown }, signal?: AbortSignal): Promise<CreatedProject> => {
-      return (await module()).createJsonSummaryDraft({ ...input, ...await dependencies(), signal });
+    createRunDraft: async (input: { name: string; parentDirectory: string; options: unknown }, signal?: AbortSignal, allocate?: CreateProjectFromTemplateRequest['allocateProjectId']): Promise<CreatedProject> => {
+      return (await module()).createJsonSummaryDraft({ ...input, ...await dependencies(), signal }, allocate);
     },
-    register: async (directory: string, signal: AbortSignal, allocateProjectId: (project: TemplateProjectRegistration) => Promise<string>): Promise<string> =>
-      (await module()).registerTemplateProject({ directory, signal, allocateProjectId }),
     prepare: async (projectDirectory: string, nodePath: string, signal: AbortSignal, runtime?: NodeRuntime): Promise<boolean> => {
       // Use a fresh process so a long-lived extension host cannot retain an SDK from before a reinstall.
       const script = 'const templates = await import(process.argv[1]); const changed = await templates.prepareProjectTemplateRuntime(process.argv[2]); process.stdout.write(JSON.stringify(changed));';

@@ -1,4 +1,10 @@
 {
+  "You can run this release as it is. To publish under your own ID, import the editable source project.": "发行版可以直接运行。要用自己的 ID 发布，请导入可编辑的源码项目。",
+  "Project created without a server ID. You can run it locally and request an ID later in steamharness.json. {0}": "项目已创建，暂未取得服务器 ID。可以直接在本地运行，稍后在 steamharness.json 中申请 ID。原因：{0}",
+  "Request my own project ID": "申请自己的项目 ID",
+  "Only this local copy will use the new ID. The original server project and its versions will not change.": "只有当前本地副本会使用新 ID，原服务器项目及其版本不会改变。",
+  "Imported {0}. You can run it as is or request a separate project ID for this copy.": "已导入「{0}」，可以直接运行。要独立发布这份副本，可以申请自己的项目 ID。",
+  "Imported projects can run as they are. To publish a separate copy, request your own project ID.": "导入的项目可以直接运行。要独立发布某份副本，可以为它申请自己的项目 ID。",
   "This project ID is not registered on this server. Open the source steamharness.json to request a server ID.": "当前服务器未登记这个项目 ID。请在源码项目的 steamharness.json 中申请服务器 ID。",
   "A valid project ID is required to upload. Request a server ID in the source steamharness.json.": "上传需要有效的项目 ID。请在源码项目的 steamharness.json 中申请服务器 ID。",
   "Set a version in x.y.z format in steamharness.json before uploading.": "请先在 steamharness.json 中将版本设为 x.y.z 格式，再上传。",

@@ -25,7 +25,8 @@ import { createRuntimeNpmLatest } from './project-runtime-npm-node';
 import { configuredNodeRuntime } from './node-runtime-configuration';
 import { nodeRuntimeEnvironment, type NodeRuntime } from './node-runtime';
 import type { ProjectType } from './projects';
-import { uploadServerProject, downloadServerProject } from './steamharness-server-projects-node';
+import { allocateServerProjectId, uploadServerProject, downloadServerProject } from './steamharness-server-projects-node';
+import type { TemplateProjectRegistration } from '../../../vendor/project-templates/project-templates';
 import { ProjectServerClient } from './steamharness-server-projects';
 import { registerSourceProjectId } from './project-registration-node';
 import { readStudioKanbanDiagnostics, type StudioKanbanHost } from './studio-kanban';
@@ -81,6 +82,20 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const localDesktop = !vscode.env.remoteName && typeof vscode.env.uiKind === 'number' && vscode.env.uiKind === vscode.UIKind.Desktop;
   const localProjectHost = localDesktop || browser;
   const desktop = !browser && localDesktop;
+  const creationAllocator = (signal: AbortSignal) => {
+    const connection = account.platform ? account.getConnection() : undefined;
+    if (!connection) return undefined;
+    return async (project: TemplateProjectRegistration) => {
+      const changed = new AbortController();
+      const assertCurrent = () => {
+        const active = account.getConnection();
+        if (active?.serverUrl !== connection.serverUrl || active.accessToken !== connection.accessToken) throw new Error(t('Account changed. Try again.'));
+      };
+      const subscription = account.onDidChange(() => { try { assertCurrent(); } catch (error) { changed.abort(error); } });
+      try { return await allocateServerProjectId({ project, connection, signal: AbortSignal.any([signal, changed.signal]), assertCurrent }); }
+      finally { subscription.dispose(); }
+    };
+  };
   const botCredentials = createBotCredentialInteraction(context, undefined, () => currentData());
   const startSchedules = (scope: RuntimeScope) => new WorkflowScheduleRuntime(path.join(scope.data, 'schedules'), scope.data,
     directory => Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust', vscode.Uri.file(directory).toString(), false)).catch(() => false),
@@ -343,11 +358,12 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     createProject: async (input, signal = controller.signal) => {
       assertAvailable(false);
       const combined = AbortSignal.any([signal, controller.signal]);
-      return templates.create(input, combined, undefined, true);
+      return templates.create(input, combined, creationAllocator(combined));
     },
     createRunDraft: !desktop ? undefined : (input, signal = controller.signal) => {
       assertAvailable();
-      return templates.createRunDraft(input, AbortSignal.any([signal, controller.signal]));
+      const combined = AbortSignal.any([signal, controller.signal]);
+      return templates.createRunDraft(input, combined, creationAllocator(combined));
     },
     openProjectSchedules: !desktop ? undefined : async (project, openRun) => {
       const scope = await captureScope();
@@ -360,12 +376,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       scope.lifetime.signal.throwIfAborted();
       openProjectSchedules(context, workflowSchedules, project, target, openRun, scope.lifetime.signal);
     },
-    registerProject: async (directory, signal) => {
-      assertAvailable();
-      const combined = AbortSignal.any([signal, controller.signal]);
-      return templates.register(directory, combined, async () => randomUUID());
-    },
     requestServerProjectId: account.platform ? registerSourceProjectId : undefined,
+    readLocalProjectId: async directory => (await readProjectDeclarationFromDirectory(directory)).projectId,
     installDependencies: async (directory, signal, log) => installProjectDependencies({ directory, signal: AbortSignal.any([signal, controller.signal]), log, runtime: await selectedRuntime() }),
     hasProjectDependencies: async directory => {
       try {

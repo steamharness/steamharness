@@ -7,14 +7,19 @@ import type { AccountController } from './workflow-auth';
 import type { Connection } from './workflow-auth-client';
 import type { Launcher } from './workflow-cli-types';
 
-const check = 'studio.internalCheckProjectId', request = 'studio.internalRequestProjectId';
+const check = 'studio.internalCheckProjectId', request = 'studio.internalRequestProjectId', independent = 'studio.internalRequestOwnProjectId';
 type Result = ProjectRegistration | { state: 'failed'; message: string };
-export interface ProjectIdentityIndicators { record(root: string, id: string, connection: Connection, result: Result): void }
+type OpenImported = { message: string; label: string; open(): Promise<void> };
+export interface ProjectIdentityIndicators {
+  record(root: string, id: string, connection: Connection, result: Result): void;
+  offerImported(roots: vscode.Uri[], current: () => boolean, open?: OpenImported): Promise<void>;
+}
 
 /** Opening/editing a manifest is local. Only a check, upload or confirmed registration contacts the server. */
 export function registerProjectIdentityIndicators(context: vscode.ExtensionContext, account: AccountController,
   register: NonNullable<Launcher['requestServerProjectId']>, eligible: (root: string) => boolean,
-  projectsChanged: vscode.Event<void>, beforeChange: (root: string, signal: AbortSignal) => Promise<vscode.Disposable>): ProjectIdentityIndicators {
+  projectsChanged: vscode.Event<void>, beforeChange: (root: string, signal: AbortSignal) => Promise<vscode.Disposable>,
+  remember?: (root: string, id: string, name: string) => Promise<void>): ProjectIdentityIndicators {
   const changed = new vscode.EventEmitter<void>(), lifetime = new AbortController();
   const results = new Map<string, { id: string; result: Result }>(), busy = new Set<string>();
   let connection = account.getConnection(), epoch = new AbortController(), timer: ReturnType<typeof setTimeout> | undefined;
@@ -29,14 +34,16 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
   const record: ProjectIdentityIndicators['record'] = (root, id, target, result) => {
     if (!lifetime.signal.aborted && same(target, account.getConnection())) { results.set(root, { id, result }); refresh(); }
   };
-  const run = async (action: typeof check | typeof request, address: string) => {
-    const uri = vscode.Uri.parse(address, true), root = rootOf(uri), document = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === address);
+  const run = async (action: typeof check | typeof request | typeof independent, address: string, imported?: { root: vscode.Uri; current(): boolean }) => {
+    const uri = vscode.Uri.parse(address, true), root = imported?.root ?? rootOf(uri);
+    if (!root || busy.has(address) || imported && (!imported.current() || !await vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust', root.toString(), true))) return;
+    const document = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === address) ?? (imported ? await vscode.workspace.openTextDocument(uri) : undefined);
     if (!root || !document || busy.has(address)) return;
     if (document.isDirty) throw new Error(t('Save steamharness.json before checking or requesting a project ID.'));
     const source = document.getText(), manifest = JSON.parse(source), version = document.version;
     if (!Array.isArray(manifest?.entries) || !manifest.defaultEntry) return;
     const id = typeof manifest.id === 'string' && PROJECT_UUID_PATTERN.test(manifest.id) ? manifest.id.toLowerCase() : undefined;
-    if (action === request && (manifest.distribution || manifest.builtinRelease) || action === check && !id) return;
+    if (action !== check && (manifest.distribution || manifest.builtinRelease) || action === check && !id) return;
     busy.add(address); refresh();
     try {
       const target = await account.connect();
@@ -45,11 +52,11 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
       const assertCurrent = () => {
         signal.throwIfAborted();
         if (!same(target, account.getConnection())) throw new Error(t('Account changed. Try again.'));
-        if (!rootOf(uri) || document.isClosed || document.isDirty || document.version !== version) throw new Error(t('The project manifest changed. Check the project ID again.'));
+        if (!(imported ? imported.current() : rootOf(uri)) || document.isClosed || document.isDirty || document.version !== version) throw new Error(t('The project manifest changed. Check the project ID again.'));
       };
       assertCurrent();
       const client = new ProjectServerClient(target);
-      if (id) {
+      if (id && action !== independent) {
         let result: ProjectRegistration;
         try { result = await client.registration(id, signal); }
         catch (error) { assertCurrent(); record(root.toString(), id, target, { state: 'failed', message: String(error instanceof Error ? error.message : error) }); throw error; }
@@ -62,33 +69,37 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
       const owner = groups.length ? await vscode.window.showQuickPick([personal, ...groups.map(group => ({ label: group.name, id: group.id }))], { title: t('Choose the owner of the new server project') }) : personal;
       if (!owner) return;
       assertCurrent();
-      const confirm = t('Request server ID');
+      const confirm = action === independent ? t('Request my own project ID') : t('Request server ID');
       const detail = [target.serverUrl, t('Owner: {0}', owner.label), root.fsPath,
         ...(id ? [t('Current project ID: {0}', id)] : []), '',
+        ...(action === independent ? [t('Only this local copy will use the new ID. The original server project and its versions will not change.')] : []),
         t('This creates a private project and writes its new ID to this source manifest. No files are uploaded. Open project sessions will close; existing conversations and settings stay under the old identity.')].join('\n');
       if (await vscode.window.showWarningMessage(t('Request a new server ID for {0}?', manifest.name), { modal: true, detail }, confirm) !== confirm) return;
+      assertCurrent();
+      if (imported && !await vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust', root.toString(), false)) return;
       assertCurrent();
       const hold = await beforeChange(root.toString(), signal);
       try {
         assertCurrent();
-        const newId = await register(root.fsPath, source, owner.id, target, signal, assertCurrent);
+        const newId = await register(root.fsPath, source, owner.id, target, signal, assertCurrent, action === independent ? 'independent' : 'register');
         // Report the actual registration, but let the next preflight verify permissions and version again.
         if (same(target, account.getConnection())) {
           results.delete(root.toString());
           void vscode.window.showInformationMessage(t('Server ID {0} was written to steamharness.json. No files were uploaded.', newId));
+          await remember?.(root.toString(), newId, manifest.name);
           const result = await client.registration(newId, signal).catch(() => undefined);
           if (result) record(root.toString(), newId, target, result);
         }
       } finally { hold.dispose(); }
     } finally { busy.delete(address); refresh(); }
   };
-  const command = (name: typeof check | typeof request) => vscode.commands.registerCommand(name, async (address: unknown) => {
+  const command = (name: typeof check | typeof request | typeof independent) => vscode.commands.registerCommand(name, async (address: unknown) => {
     if (typeof address !== 'string') return;
     try { await run(name, address); } catch (error) {
       if (!lifetime.signal.aborted && !(error instanceof Error && error.name === 'AbortError')) void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
     }
   });
-  context.subscriptions.push(command(check), command(request), projectsChanged(refresh), vscode.workspace.onDidSaveTextDocument(doc => { if (rootOf(doc.uri)) refresh(); }),
+  context.subscriptions.push(command(check), command(request), command(independent), projectsChanged(refresh), vscode.workspace.onDidSaveTextDocument(doc => { if (rootOf(doc.uri)) refresh(); }),
     account.onDidChange(state => {
       if (state.status === 'checking' || same(connection, account.getConnection())) return;
       connection = account.getConnection(); epoch.abort(); epoch = new AbortController(); results.clear(); refresh();
@@ -111,8 +122,35 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
         const lenses = [lens(label, '', result?.state === 'failed' ? result.message : account.getConnection()?.serverUrl)];
         if ((!valid || result?.state === 'unregistered') && !manifest.distribution && !manifest.builtinRelease) lenses.push(lens(t('Request server ID'), request));
         if (valid) lenses.push(lens(t('Check server registration'), check));
+        if (valid && result?.state !== 'unregistered' && !manifest.distribution && !manifest.builtinRelease) lenses.push(lens(t('Request my own project ID'), independent));
         return lenses;
       },
     }), { dispose() { lifetime.abort(); clearTimeout(timer); changed.dispose(); } });
-  return { record };
+  return { record, async offerImported(roots, current, open) {
+    const available = () => !lifetime.signal.aborted && current();
+    if (!available()) return;
+    const projects = (await Promise.all(roots.map(async root => {
+      if (root.scheme !== 'file' || root.authority || root.query || root.fragment) return;
+      const uri = vscode.Uri.joinPath(root, 'steamharness.json');
+      try {
+        if ((await vscode.workspace.fs.stat(uri)).size > 2_000_000) return;
+        const m = JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)));
+        if (typeof m?.name === 'string' && Array.isArray(m.entries) && m.defaultEntry && !m.builtinRelease) return { label: m.name, description: root.fsPath, root, uri, release: !!m.distribution };
+      } catch { /* Ordinary folders do not need a project registration prompt. */ }
+    }))).filter(item => item !== undefined);
+    if (!available()) return;
+    const own = t('Request my own project ID');
+    if (!projects.length && !open) return;
+    const sources = projects.filter(item => !item.release);
+    const hint = !projects.length ? undefined : !sources.length ? t('You can run this release as it is. To publish under your own ID, import the editable source project.')
+      : sources.length === 1 ? t('Imported {0}. You can run it as is or request a separate project ID for this copy.', sources[0].label)
+      : t('Imported projects can run as they are. To publish a separate copy, request your own project ID.');
+    const answer = await vscode.window.showInformationMessage([open?.message, hint].filter(Boolean).join(' '),
+      ...[...(open ? [open.label] : []), ...(sources.length ? [own] : [])]);
+    if (!available()) return;
+    if (open && answer === open.label) { await open.open(); return; }
+    if (answer !== own) return;
+    const selected = sources.length === 1 ? sources[0] : await vscode.window.showQuickPick(sources, { title: t('Select Project') });
+    if (selected && available()) await run(independent, selected.uri.toString(), { root: selected.root, current: available });
+  } };
 }

@@ -473,12 +473,16 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
   private async downloadAndOpen(project: { id: string; name: string }, version: string): Promise<void> {
     this.busy = true; this.publish();
     try {
+      const connection = this.connectionKey;
       const downloaded = await this.progress(t('Download {0} version {1}', project.name, version), (signal, report) => this.launcher.downloadProject!(project.id, version, signal, report));
       if (this.disposed) { return; }
       const root = downloaded[0];
       if (!root) { throw new Error(t('The server returned an invalid response.')); }
       await this.rememberDownload(downloaded);
-      void this.offerOpenFolder(t('Downloaded {0} version {1} to {2}.', root.name, root.version, root.directory), t('Open Project'), root.directory);
+      const message = t('Downloaded {0} version {1} to {2}.', root.name, root.version, root.directory), label = t('Open Project');
+      const uri = vscode.Uri.file(root.directory), current = () => !this.disposed && this.connectionKey === connection;
+      if (this.identities) void this.identities.offerImported([uri], current, { message, label, open: () => openProjectFolder(uri, current) }).catch(error => this.report(error));
+      else void this.offerOpenFolder(message, label, root.directory);
     } finally { this.busy = false; this.publish(); }
   }
 

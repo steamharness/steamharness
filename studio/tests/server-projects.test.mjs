@@ -184,6 +184,15 @@ test('a stale, registered, unauthorized or sealed manifest never creates a remot
   const requests = remote.requests.length; await assert.rejects(attempt(source), /not in a release/); assert.equal(remote.requests.length, requests);
 });
 
+test('an explicitly independent copy creates a new private record without reading or updating the original', async t => {
+  const { directory } = await fixture(t), file = path.join(directory, 'steamharness.json'), source = await fs.readFile(file, 'utf8');
+  const remote = await server(t, () => ({ data: { projectId: dependencyId, entries: entriesFor(), defaultEntry: 'main' } }));
+  const newId = await registerSourceProjectId(directory, source, undefined, { serverUrl: remote.url, accessToken: 'test' }, signal(), () => {}, 'independent');
+  assert.equal(newId, dependencyId); assert.deepEqual(remote.requests.map(r => [r.method, r.url]), [['POST', '/api/projects']]);
+  assert.equal(JSON.parse(remote.requests[0].body).visibility, 'private'); assert.ok(!remote.requests[0].body.includes(id));
+  assert.equal(await fs.readFile(file, 'utf8'), source.replace(id, dependencyId));
+});
+
 test('concurrent registration allocates once and reports the allocated ID without overwriting new edits', async t => {
   const { directory } = await fixture(t), file = path.join(directory, 'steamharness.json'), source = await fs.readFile(file, 'utf8');
   const received = Promise.withResolvers(), finish = Promise.withResolvers();

@@ -16,7 +16,7 @@ import { t } from './localization';
 
 /** Only an explicitly confirmed request reaches here. Serialize allocation as well as the local edit across windows. */
 export async function registerSourceProjectId(directory: string, source: string, groupId: string | undefined, connection: Connection,
-  signal: AbortSignal, assertCurrent: () => void): Promise<string> {
+  signal: AbortSignal, assertCurrent: () => void, mode: 'register' | 'independent' = 'register'): Promise<string> {
   const root = await realpath(directory), file = path.join(root, 'steamharness.json');
   const current = async () => {
     signal.throwIfAborted(); assertCurrent();
@@ -39,7 +39,8 @@ export async function registerSourceProjectId(directory: string, source: string,
     }
     await current();
     const declaration = await readProjectDeclarationFromDirectory(root);
-    if (typeof manifest.id === 'string' && PROJECT_UUID_PATTERN.test(manifest.id)) {
+    // An independent copy creates a new record from local metadata. It never reads or modifies the original server project.
+    if (mode === 'register' && typeof manifest.id === 'string' && PROJECT_UUID_PATTERN.test(manifest.id)) {
       const existing = await new ProjectServerClient(connection).registration(manifest.id, signal);
       if (existing.state !== 'unregistered') throw new Error(t('This project ID is already registered on this server.'));
     }

@@ -25,7 +25,7 @@ function fixture(t, options = {}) {
   const files = storage.get('test.files') ?? new Map(); storage.set('test.files', files);
   const f = { calls, storage, intervals, projectsChanged, accountChanged, projects: [], recent: [], warnings: [], errors: [], installs: [], progress: [], dependencyTasks: [],
     name: 'New project', parent: path.resolve('/projects'), newWindow: true, inspectedId: id, manifestId: options.manifestId ?? id,
-    files, install: options.install, inspect: options.inspect, create: options.create, register: options.register,
+    files, install: options.install, inspect: options.inspect, create: options.create,
     projectId: options.projectId ?? id, idAllocationError: options.idAllocationError,
     account: options.account ?? { status: 'signed-out', serverUrl: 'http://localhost:7126' } };
   const vscode = {
@@ -67,12 +67,11 @@ function fixture(t, options = {}) {
     templates: async () => options.templates ?? [ { id: 'workflow-starter', projectType: 'workflow', kind: 'starter', name: 'Workflow', description: 'Minimal' },
       { id: 'workflow-hello', projectType: 'workflow', kind: 'example', name: 'Hello', description: 'Offline' } ],
     createProject: async input => { f.created = (f.created ?? 0) + 1; await f.create?.(); return { id: f.projectId, idAllocationError: f.idAllocationError, name: input.name, directory: path.join(input.parentDirectory, input.name), projectType: options.projectType ?? 'workflow', entryFile: options.templates?.find(template => template.id === input.templateId)?.entryFile ?? (options.projectType === 'kanban' ? 'index.html' : 'index.ts') }; },
-    registerProject: async directory => { f.registrations = (f.registrations ?? 0) + 1; await f.register?.(directory); f.manifestId = id; return id; },
     validateProjectCreation: async input => { await f.validate?.(input); },
     installDependencies: async (directory, signal, log) => { f.installs.push(directory); log('install log'); await f.install?.(signal, log); },
     hasProjectDependencies: async () => f.dependenciesPresent !== false,
     prepareProjectTemplate: async () => { f.prepares = (f.prepares ?? 0) + 1; return false; },
-    inspect: async () => { await f.inspect?.(); return { projects: [{ id: f.inspectedId }], errors: f.inspectionErrors ?? [] }; },
+    inspect: async ([folderPath]) => { await f.inspect?.(); return { projects: [{ id: f.inspectedId, folderPath }], errors: f.inspectionErrors ?? [] }; },
   };
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
@@ -307,18 +306,18 @@ test('source generation failure reports the error before a project window is ope
   assert.match(f.errors[0], /not writable/);
 });
 
-for (const newWindow of [true, false]) test(`creation opens the ${newWindow ? 'new' : 'current'} window before registration or dependency installation`, async t => {
+for (const newWindow of [true, false]) test(`offline creation validates without registration in the ${newWindow ? 'new' : 'current'} window`, async t => {
   const f = fixture(t, { projectId: '', manifestId: '' }); f.newWindow = newWindow;
   await f.execute('studio.createProject', 'workflow');
   const opened = f.calls.find(([name]) => name === 'vscode.openFolder');
   assert.ok(opened); assert.equal(opened[2].forceNewWindow, newWindow);
-  assert.deepEqual(f.installs, []); assert.equal(f.registrations, undefined);
+  assert.deepEqual(f.installs, []);
   assert.equal(f.savedSetups()[0].projectId, '');
   f.controller.dispose();
   const target = fixture(t, { storage: f.storage, folders: [opened[1].fsPath], manifestId: '' });
   await until(() => target.remembered, 'Setup did not complete in the selected window');
-  assert.deepEqual(target.installs, [opened[1].fsPath]); assert.equal(target.registrations, 1);
-  assert.equal(target.remembered.id, id); assert.equal(target.created, undefined);
+  assert.deepEqual(target.installs, [opened[1].fsPath]); assert.equal(target.manifestId, '');
+  assert.equal(target.remembered.id, ''); assert.equal(target.created, undefined);
   assert.equal((await target.state()).pending.length, 0);
 });
 
@@ -330,36 +329,32 @@ for (const template of templateCatalog) for (const newWindow of [true, false]) {
     await f.execute(template.kind === 'example' ? 'studio.createExample' : 'studio.createProject', template.kind === 'example' ? template.id : template.projectType);
     const opened = f.calls.find(([name]) => name === 'vscode.openFolder');
     assert.ok(opened); assert.equal(opened[2].forceNewWindow, newWindow);
-    assert.equal(f.registrations, undefined); assert.deepEqual(f.installs, []);
+    assert.deepEqual(f.installs, []);
     assert.equal(f.savedSetups()[0].entryFile, template.entryFile);
     f.controller.dispose();
     const target = fixture(t, { templates, projectType: template.projectType, storage: f.storage, folders: [opened[1].fsPath], manifestId: '', typescriptActive: true });
     await until(() => target.remembered, 'Template setup did not complete in its project window');
-    assert.equal(target.created, undefined); assert.equal(target.registrations, 1);
+    assert.equal(target.created, undefined); assert.equal(target.manifestId, '');
     assert.deepEqual(target.installs, [opened[1].fsPath]); assert.deepEqual(target.errors, []);
     assert.equal(target.calls.filter(([name]) => name === 'typescript.reloadProjects').length, template.entryFile.endsWith('.ts') ? 1 : 0);
     assert.equal((await target.state()).pending.length, 0);
   });
 }
 
-test('ID allocation errors in the opened project window retain its files and can be retried', async t => {
-  const f = fixture(t, { projectId: '', manifestId: '' });
+test('failed registration warns once and does not block installation or validation', async t => {
+  const f = fixture(t, { projectId: '', manifestId: '', idAllocationError: 'Server offline' });
   await f.execute('studio.createProject');
   const pending = f.savedSetups()[0];
-  const target = fixture(t, { storage: f.storage, folders: [pending.directory], manifestId: '', register: async () => { throw new Error('Server offline'); } });
+  const target = fixture(t, { storage: f.storage, folders: [pending.directory], manifestId: '' });
   await until(async () => !(await target.state()).busy, 'Registration failure did not settle');
-  assert.equal(target.registrations, 1); assert.equal(target.savedSetups()[0].projectId, '');
-  assert.equal((await target.state()).pending[0].stage, 'registration');
-  assert.deepEqual(target.warnings, []);
-  assert.match(target.dependencyTasks[0].error, /Server offline/);
-  target.register = undefined;
-  await target.execute('studio.retryProjectSetup', pending.id);
-  assert.equal(target.registrations, 2); assert.equal(target.installs.length, 1);
-  assert.equal((await target.state()).pending.length, 0); assert.equal(target.remembered.id, id);
+  assert.equal(target.manifestId, ''); assert.equal(target.installs.length, 1);
+  assert.equal(target.warnings.length, 1); assert.match(target.warnings[0], /run it locally.*Server offline/);
+  assert.match(target.dependencyTasks[0].log, /Project validation succeeded/);
+  assert.equal((await target.state()).pending.length, 0); assert.equal(target.remembered.id, '');
 });
 
-test('an empty-ID project installs dependencies and generates a local ID in place', async t => {
-  const f = fixture(t, { projectId: '', manifestId: '', idAllocationError: 'Local Node runtime unavailable' });
+test('the setup key and inspected local ID never become authored project IDs', async t => {
+  const f = fixture(t, { projectId: '', manifestId: '' });
   await f.execute('studio.createProject', 'workflow');
   const opened = f.calls.find(([name]) => name === 'vscode.openFolder');
   assert.ok(opened); assert.equal(f.remembered.id, ''); assert.deepEqual(f.errors, []);
@@ -367,18 +362,18 @@ test('an empty-ID project installs dependencies and generates a local ID in plac
   assert.equal(pending.projectId, ''); assert.match(pending.id, /^[a-f0-9-]{36}$/i);
   const target = fixture(t, { storage: f.storage, folders: [opened[1].fsPath], manifestId: '' });
   await until(async () => !(await target.state()).busy, 'Unregistered setup did not settle');
-  assert.deepEqual(target.installs, [opened[1].fsPath]); assert.equal(target.registrations, 1);
+  assert.deepEqual(target.installs, [opened[1].fsPath]); assert.equal(target.manifestId, '');
   assert.equal(target.created, undefined);
-  assert.equal((await target.state()).pending.length, 0); assert.equal(target.remembered.id, id);
+  assert.equal((await target.state()).pending.length, 0); assert.equal(target.remembered.id, '');
   assert.equal(target.storage.get('studio.importedProjects')[0].id, id);
 });
 
 test('multiple projects without IDs keep separate setup records and logs across reloads', async t => {
-  const f = fixture(t, { projectId: '', manifestId: '', idAllocationError: 'Local Node runtime unavailable' });
+  const f = fixture(t, { projectId: '', manifestId: '' });
   await f.execute('studio.createProject'); f.name = 'Second project'; await f.execute('studio.createProject');
   const pending = f.savedSetups();
   assert.equal(pending.length, 2); assert.notEqual(pending[0].id, pending[1].id);
-  const targets = pending.map(project => fixture(t, { storage: f.storage, folders: [project.directory], manifestId: '', register: async () => { throw new Error('Local Node runtime unavailable'); } }));
+  const targets = pending.map(project => fixture(t, { storage: f.storage, folders: [project.directory], manifestId: '', install: async () => { throw new Error('Local Node runtime unavailable'); } }));
   for (const target of targets) await until(async () => !(await target.state()).busy, 'Setup did not settle');
   const logPaths = [];
   for (const [index, target] of targets.entries()) {

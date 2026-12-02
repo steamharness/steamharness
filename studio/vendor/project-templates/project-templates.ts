@@ -88,15 +88,15 @@ export async function createProjectFromTemplate(request: CreateProjectFromTempla
 }
 
 /** The draft is a fixed Workflow, not a template that can supply arbitrary project source. */
-export async function createJsonSummaryDraft(request: Omit<CreateProjectFromTemplateRequest, 'templateId' | 'allocateProjectId' | 'deferProjectId'> & { options: unknown }): Promise<CreatedTemplateProject> {
+export async function createJsonSummaryDraft(request: Omit<CreateProjectFromTemplateRequest, 'templateId' | 'allocateProjectId' | 'deferProjectId'> & { options: unknown }, allocateProjectId?: CreateProjectFromTemplateRequest['allocateProjectId']): Promise<CreatedTemplateProject> {
   const options = parseJsonSummaryOptions(request.options);
   const template: ProjectTemplateDefinition = {
     id: 'workflow-draft', projectType: 'workflow', kind: 'starter', name: { en: 'JSON summary', 'zh-CN': 'JSON 汇总' },
     description: { en: '', 'zh-CN': '' }, entryFile: 'index.ts', files: ['index.ts', 'json-summary.ts'],
   };
-  // Pick the allowed inputs explicitly; a draft always has a new local identity.
+  // Only the host can supply an allocator; never copy identity or credentials from the original run.
   const { name, parentDirectory, signal, versions, runtimePackageDirectory } = request;
-  return createProject({ name, parentDirectory, signal, ...(runtimePackageDirectory === undefined ? { versions: versions! } : { runtimePackageDirectory }) }, template,
+  return createProject({ name, parentDirectory, signal, allocateProjectId, ...(runtimePackageDirectory === undefined ? { versions: versions! } : { runtimePackageDirectory }) }, template,
     { filename: 'draft-options.json', content: JSON.stringify(options, null, 2) + '\n' });
 }
 
@@ -151,9 +151,7 @@ async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'te
   let idAllocationError: string | undefined;
   try {
     if (archives) await copyProjectRuntimeArchives(directory, archives, request.signal);
-    if (request.deferProjectId) {
-      projectManifest.id = '';
-    } else if (request.allocateProjectId) {
+    if (!request.deferProjectId && request.allocateProjectId) {
       try {
         projectManifest.id = await request.allocateProjectId({ name, entries: projectManifest.entries, defaultEntry: projectManifest.defaultEntry, projectInfo, projectCard });
         if (!isProjectUuid(projectManifest.id)) { throw new ProjectTemplateError('invalid-id', 'The Server returned an invalid project ID.'); }
@@ -162,7 +160,7 @@ async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'te
         projectManifest.id = '';
         idAllocationError = error instanceof Error ? error.message : String(error);
       }
-    } else { projectManifest.id = randomUUID(); }
+    }
     request.signal?.throwIfAborted();
     await writeFile(path.join(directory, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' });
     await writeFile(path.join(directory, 'steamharness.json'), `${JSON.stringify(projectManifest, null, 2)}\n`, { flag: 'wx' });

@@ -61,6 +61,7 @@ export function bindDraftSave(options: { webview: vscode.Webview; project: Proje
       await verify();
       const created = await create({ name, parentDirectory: parents[0].fsPath, options: request.options }, lifetime.signal);
       reply('saved', created.directory);
+      if (created.idAllocationError) void vscode.window.showWarningMessage(t('Project created without a server ID. You can run it locally and request an ID later in steamharness.json. {0}', created.idAllocationError));
       const label = t('Open Folder');
       void vscode.window.showInformationMessage(t('Workflow draft saved to {0}.', created.directory), label).then(async action => {
         if (action === label) await open(created.directory);
