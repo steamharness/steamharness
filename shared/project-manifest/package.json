@@ -8,6 +8,7 @@
   "exports": {
     ".": "./index.ts",
     "./node": "./node.ts",
+    "./filesystem": { "types": "./filesystem.d.mts", "default": "./filesystem.mjs" },
     "./release": "./release.ts",
     "./release-node": "./release-node.ts"
   },

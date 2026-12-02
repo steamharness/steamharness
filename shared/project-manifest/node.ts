@@ -2,12 +2,12 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import os from "node:os";
+import { userHomeDirectory } from './filesystem.mjs';
 import { PROJECT_UUID_PATTERN } from "./identity";
 import { projectEntryFilePath } from "./artifacts";
 import { PROJECT_MANIFEST_FILE, projectEntryConfigRoots, projectEntryKey, readProjectDeclaration, selectProjectEntry, type ProjectDeclaration, type ProjectEntryDeclaration, type ProjectEntry, type ProjectManifest } from "./index";
 
-export function localDataHome(): string { return path.join(os.homedir(), '.steamharness'); }
+export function localDataHome(): string { return path.join(userHomeDirectory(), '.steamharness'); }
 export function localAccountsDirectory(): string { return path.join(localDataHome(), 'accounts'); }
 export function localAccountDirectory(owner = 'local', accounts = localAccountsDirectory()): string {
   if (owner !== 'local' && !/^[a-f0-9]{64}$/.test(owner)) throw new Error('Invalid local account identity.');
