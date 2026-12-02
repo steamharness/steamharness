@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "0a223f82a9b55825c78e63f9ed3ed4d77e021948",
+  "commit": "ed459a9c00ed9e29ed75d4cef247372689cd7e21",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -200,6 +200,7 @@
     "0203-studio-folder-overview.patch": "962c4b6f1cd3a7660719d4e61faa6432e2da6b7f87235eda2e13ba4ecff55922",
     "0204-studio-library-icon-palette.patch": "8bad128063334d301cdf183b2a64cce6467ecb84d71ba39b327f481c1528a310",
     "0205-studio-setup-detail-transition.patch": "ac35a9c7187e3bdb8df1c5da0ff9831978b36cace2f937c207c99e63354dacef",
-    "0206-studio-launchpad-library-preview.patch": "fe25fb627c853ecf92d0fb2fbdd474a7ad79ced1b04491def004275c0b353732"
+    "0206-studio-launchpad-library-preview.patch": "fe25fb627c853ecf92d0fb2fbdd474a7ad79ced1b04491def004275c0b353732",
+    "0207-studio-library-folder-cover-size.patch": "7c54b86fdcafe3ec3e3aafb5adabeec215e498d77454b62881d4706ff5a01358"
   }
 }

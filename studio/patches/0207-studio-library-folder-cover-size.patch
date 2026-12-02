@@ -1,0 +1,16 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 7f7679a4d6f32fd6896ab790a7697433e88d77b3..cd5f85cccfffa08dd11d86fa16f234c5f0617381 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -147,9 +147,10 @@
+ }
+ :is(.hc-black,.hc-light) .lp-artwork { --lp-art-surface: color-mix(in srgb,var(--ink) 12%,var(--lp-bg)); --lp-art-outline: var(--vscode-contrastBorder,var(--lp-strong)); background-image: none; }
+ .lp-art-stack { width: 43%; height: 58%; position: relative; display: grid; place-items: center; container-type: size; }
+-.lp-art-stack > * { grid-area: 1/1; width: min(54cqw,78cqh); height: min(54cqw,78cqh); border-radius: 12%; object-fit: contain; box-shadow: 0 2px 6px #0003; }
++.lp-art-stack > * { --lp-art-mark-size: min(54cqw,78cqh); grid-area: 1/1; width: var(--lp-art-mark-size); height: var(--lp-art-mark-size); border-radius: 12%; object-fit: contain; box-shadow: 0 2px 6px #0003; }
+ .lp-art-stack > :is(img,.lp-art-file) { outline: var(--vscode-strokeThickness,1px) solid var(--lp-art-outline); }
+ .lp-art-stack > .codicon { display: grid; place-items: center; box-shadow: none; font-size: min(50cqw,64cqh); color: color-mix(in srgb,var(--lp-strong) 78%,var(--ink)); }
++.studio-launchpad .lp-library-card .lp-art-stack > .codicon-folder { font-size: var(--lp-art-mark-size); }
+ .lp-art-stack:has(>:nth-child(2)) > :first-child { transform: translate(-32%,-8%) rotate(-12deg); }
+ .lp-art-stack:has(>:nth-child(2)) > :last-child { transform: translate(32%,7%) rotate(9deg); }
+ .lp-art-stack:has(>:nth-child(3)) > :nth-child(2) { transform: translateY(-5%); }

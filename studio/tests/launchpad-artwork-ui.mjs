@@ -7,12 +7,44 @@ import { settingsThemeCss } from './settings-ui-fixture.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const kernel = './upstream/vscode/src/vs/workbench/browser';
 
+async function checkFolderCoverSize(page) {
+  await page.evaluate(async () => {
+    const main = document.querySelector('main');
+    main.className = 'monaco-workbench studio-launchpad-window';
+    main.innerHTML = '<div class="studio-launchpad"><div class="lp-panels" style="grid-row:3"></div></div>';
+    const library = new window.cards.LaunchpadLibrary(en => en, { hoverService: { setupDelayedHover: () => ({ dispose() {} }) } });
+    main.querySelector('.lp-panels').append(library.element);
+    const folder = { uri: 'file:///image', path: '/image', name: 'image', kind: 'folder', artwork: { files: [] } };
+    library.update([folder, { ...folder, name: 'Bot', uri: 'file:///bot', projectType: 'bot' },
+      { ...folder, name: 'files', uri: 'file:///files', artwork: { files: ['report.pdf'] } }], [], true, '');
+    await document.fonts.load('16px codicon');
+  });
+  for (const width of [1100, 390]) {
+    await page.setViewportSize({ width, height: 700 });
+    for (const group of ['recent', 'all']) {
+      const sizes = await page.locator(`.lp-${group} .lp-library-grid`).evaluate(grid => {
+        const glyphSize = node => parseFloat(getComputedStyle(node, '::before').fontSize);
+        return { folder: glyphSize(grid.querySelector('.lp-art-stack > .codicon-folder')),
+          tile: grid.querySelector('.lp-art-stack > img').getBoundingClientRect().width,
+          sheetIcon: glyphSize(grid.querySelector('.lp-art-file .codicon-file')) };
+      });
+      assert.ok(sizes.tile > 24 && Math.abs(sizes.folder - sizes.tile) < 1,
+        `${group} at ${width}px: folder glyph ${sizes.folder}px should fill the ${sizes.tile}px project tile`);
+      assert.equal(sizes.sheetIcon, 16, 'icons printed on document thumbnails keep their normal size');
+    }
+    assert.equal(await page.locator('.lp-index-row > .codicon-folder').first().evaluate(node => getComputedStyle(node, '::before').fontSize), '16px');
+  }
+}
+
 export async function checkLibraryPalette(browser) {
   const bundle = await build({ stdin: { resolveDir: root, contents: `
     import '${kernel}/media/studioLaunchpad.css';
+    import '${kernel}/media/style.css';
+    import '@vscode/codicons/dist/codicon.css';
+    export { LaunchpadLibrary } from '${kernel}/studioLaunchpadLibrary.ts';
     export { libraryArtwork, storeArtwork } from '${kernel}/studioLaunchpadCards.ts';
     export { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';` },
-    bundle: true, outdir: 'out', globalName: 'cards', write: false });
+    bundle: true, outdir: 'out', globalName: 'cards', loader: { '.ttf': 'dataurl' }, write: false });
   const page = await browser.newPage();
   try {
     await page.setContent('<main class="studio-launchpad-window"><div id="gallery"></div></main>');
@@ -74,6 +106,7 @@ export async function checkLibraryPalette(browser) {
       await style.evaluate(el => el.remove());
     }
     assert.notDeepEqual(backgrounds[0], backgrounds[1], 'changing theme updates the same mounted cards');
+    await checkFolderCoverSize(page);
   } finally { await page.close(); }
 }
 
