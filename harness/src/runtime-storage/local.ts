@@ -1,12 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { rename, rm } from "node:fs/promises";
+import { mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { SqliteStorage, type SqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite";
-import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { NodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { sqliteFilename } from "@steamharness/project-manifest/filesystem";
 import type { StorageWrite, Id } from "@earendil-works/pi-durable";
 import { RuntimeStorageError, type AgentSessionSnapshot, type RuntimeHistoryRecord } from "./contract";
 import { agentRuntimeSessionKey, type RuntimeHistoryLease, type RuntimePersistence } from "./history";
@@ -33,8 +34,7 @@ const revisionConflict = () => new RuntimeStorageError("RUNTIME_STORAGE_REVISION
 
 /** Local checkpoints are authoritative. Network access is never part of this backend. */
 export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOptions): RuntimePersistence {
-  const root = path.resolve(options.directory);
-  const directory = path.toNamespacedPath(root);
+  const directory = path.resolve(options.directory);
   let database: DatabaseSync | undefined;
   let closed = false;
   const leases = new Map<string, RuntimeHistoryLease>();
@@ -46,7 +46,7 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
     assertOpen();
     if (!database) {
       mkdirSync(directory, { recursive: true });
-      database = new DatabaseSync(path.join(directory, "history.sqlite"), { timeout: 5_000 });
+      database = new DatabaseSync(sqliteFilename(path.join(directory, "history.sqlite")), { timeout: 5_000 });
       database.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
         CREATE TABLE IF NOT EXISTS history(kind TEXT NOT NULL,key TEXT NOT NULL,scope TEXT NOT NULL,revision INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,record TEXT NOT NULL,PRIMARY KEY(kind,key));
         CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,conversation_id TEXT,record TEXT NOT NULL);
@@ -68,7 +68,7 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
   const own = (key: string) => {
     assertOpen();
     const owners = path.join(directory, "owners"); mkdirSync(owners, { recursive: true });
-    const owner = new DatabaseSync(path.join(owners, `${digest(key)}.sqlite`));
+    const owner = new DatabaseSync(sqliteFilename(path.join(owners, `${digest(key)}.sqlite`)));
     try { owner.exec("PRAGMA busy_timeout=0; BEGIN EXCLUSIVE"); }
     catch (cause) {
       owner.close();
@@ -88,12 +88,12 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
     botSettings(scope, conversationId) { return openBotSettings(settingsDatabase, botKey(scope.projectId, scope.entryId), conversationId); },
     botFiles({ projectId, entryId }) {
       assertOpen();
-      return createBotFileWorkspace(root, botKey(projectId, entryId));
+      return createBotFileWorkspace(directory, botKey(projectId, entryId));
     },
     botArtifacts({ projectId, entryId }) {
       assertOpen();
       const key = botKey(projectId, entryId);
-      return createBotArtifactStore(path.join(directory, "bot-deliveries", `${key}.sqlite`), createBotFileWorkspace(root, key), assertOpen);
+      return createBotArtifactStore(path.join(directory, "bot-deliveries", `${key}.sqlite`), createBotFileWorkspace(directory, key), assertOpen);
     },
     botMemory(scope) {
       assertOpen();
@@ -188,7 +188,7 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
     },
     async exportSession(key) {
       const row = session(key); if (!row || row.deleted) throw missing();
-      const database = new DatabaseSync(row.file, { readOnly: true, timeout: 5_000 });
+      const database = new DatabaseSync(sqliteFilename(row.file), { readOnly: true, timeout: 5_000 });
       try {
         database.exec("BEGIN");
         const metadata = database.prepare("SELECT next_id,next_seq FROM durable_metadata WHERE singleton=1").get()!;
@@ -231,10 +231,11 @@ export function createLocalRuntimePersistence(options: LocalRuntimePersistenceOp
 
 /** Log exportable commits in the same SQLite transaction as Pi's native tables. */
 async function openLoggedAgentStorage(file: string) {
-  const database = await openNodeSqliteDatabase(file);
+  await mkdir(path.dirname(file), { recursive: true });
+  const database = new NodeSqliteDatabase(new DatabaseSync(sqliteFilename(file), { timeout: 5_000 }));
   const committing = new AsyncLocalStorage<readonly StorageWrite[]>();
   try {
-    await database.exec("PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS runtime_commits(seq INTEGER PRIMARY KEY,writes TEXT NOT NULL)");
+    await database.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS runtime_commits(seq INTEGER PRIMARY KEY,writes TEXT NOT NULL)");
     const adapter: SqliteDatabase = {
       exec: sql => database.exec(sql), run: (sql, ...params) => database.run(sql, ...params),
       get: (sql, ...params) => database.get(sql, ...params), all: (sql, ...params) => database.all(sql, ...params), close: () => database.close(),

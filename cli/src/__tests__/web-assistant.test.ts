@@ -13,6 +13,7 @@ import { createServer } from 'node:http';
 import { inspectWebProject } from '../web/assistant-project';
 import { parseHostConfiguration } from '../web/host-config';
 import { createWebRuntime } from '../web/runtime';
+import { runtimeDataDirectory } from '../web/project-data-directory';
 import { startEntryWebServer as startWebServer } from './web-test-storage';
 import type { Project, Runtime } from '../web/workflow-types';
 import { resolveHarnessRoot } from './harness-source';
@@ -125,11 +126,12 @@ it('runs assistant skills locally, isolates workspaces and preserves independent
       const listed = await skill.execute('list', { action: 'list' });
       const read = await skill.execute('read', { action: 'read', skill: 'fixture-skill' });
       const workdir = process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_WORKDIR;
-      const workspace = JSON.parse(await readFile(process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_WORKSPACE_MANIFEST, 'utf8'));
+      const manifestPath = process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_WORKSPACE_MANIFEST;
+      const workspace = JSON.parse(await readFile(manifestPath, 'utf8'));
       const text = await readFile(path.join(workdir, 'user.txt'), 'utf8');
       return { errCode: 0, errMessage: '', host: process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_HOST,
         listed: JSON.parse(listed.content[0].text), read: JSON.parse(read.content[0].text),
-        text, workspace,
+        text, workspace, manifestPath,
         projectAccount: process.env.STEAMHARNESS_SERVER_ADMIN_KEY === 'assistant-project-fixture',
         aiAccount: process.env.STEAMHARNESS_AI_API_KEY === 'assistant-ai-fixture' };
     } });
@@ -144,7 +146,10 @@ it('runs assistant skills locally, isolates workspaces and preserves independent
   const connection = { serverUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}`, accessToken: 'assistant-project-fixture',
     aiServerUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}`, aiAccessToken: 'assistant-ai-fixture' };
   const model = await offlineModel(body => String(body.messages.filter((message: any) => message.role === "user").at(-1)?.content ?? ""));
-  const runtime = createWebRuntime(runtimeProjectDir, path.join(testDataDirectory(directory)), () => connection, { userSettings: () => model.settings });
+  const account = 'a'.repeat(64);
+  const storageDir = path.join(directory, '.steamharness', 'accounts', account);
+  vi.stubEnv('HOME', directory); vi.stubEnv('USERPROFILE', directory);
+  const runtime = createWebRuntime(runtimeProjectDir, storageDir, () => connection, { accountKey: account, userSettings: () => model.settings });
   try {
     const inspection = await runtime.inspect([assistantProjectDir]);
     expect(inspection.errors).toEqual([]);
@@ -152,7 +157,10 @@ it('runs assistant skills locally, isolates workspaces and preserves independent
     const project: Project = { ...inspection.projects[0], conversation: undefined, uri: '', assistant: { standalone: true, workdir, roots: [{ uri: 'file:///workspace', folderPath: workdir, name: 'Assistant' }] } };
     const report = await runtime.run({ project, conversationId: 'assistant-test', runId: 'assistant-test', args: [] }, () => {});
     expect(report.status, JSON.stringify(report)).toBe('success');
-    expect(JSON.parse(String(report.output?.items?.find(item => item.id === 'agent-answer')?.content))).toMatchObject({ host: 'vscode', text: 'Independent workspace contents',
+    const answer = JSON.parse(String(report.output?.items?.find(item => item.id === 'agent-answer')?.content));
+    expect(path.dirname(path.dirname(answer.manifestPath))).toBe(runtimeDataDirectory(storageDir, project));
+    await expect(readFile(answer.manifestPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(answer).toMatchObject({ host: 'vscode', text: 'Independent workspace contents',
       projectAccount: true, aiAccount: true,
       listed: { skills: [expect.objectContaining({ name: 'fixture-skill' })] },
       read: { skill: 'fixture-skill', content: expect.stringContaining('Read the independent workspace.') },

@@ -8,6 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
+import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import path from "node:path";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import ts from "typescript";
@@ -389,7 +390,7 @@ async function createProjectConfigurationStoreForIdentity(projectDir: string, op
     await mkdir(root, { recursive: true, mode: 0o700 });
     // SQLite releases this cross-process guard on crash; stale PID-file recovery cannot remove a new owner's lock.
     // SQLite opens files outside Node's fs layer, so long Windows paths need an explicit prefix.
-    const guard = new DatabaseSync(path.toNamespacedPath(lock));
+    const guard = new DatabaseSync(sqliteFilename(lock));
     const started = Date.now();
     try {
       guard.exec("PRAGMA busy_timeout = 0");

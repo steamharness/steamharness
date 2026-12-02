@@ -10,10 +10,12 @@ import { createStorageConformance } from "@earendil-works/pi-durable/testing";
 import { createLocalRuntimePersistence, createMemoryRuntimePersistence, copyRuntimePersistence, emptyRuntimeRecord, agentRuntimeSessionKey, SnapshotMemoryStorage } from "../runtime-storage";
 import { forkStoredAgentConversation, isolateStoredAgentConversation } from "../agent/stored-session";
 
-async function fixture() {
-  const directory = await mkdtemp(path.join(tmpdir(), "local-runtime-"));
+async function fixture(deep = false) {
+  const root = await mkdtemp(path.join(tmpdir(), "local-runtime-"));
+  let directory = root;
+  if (deep) while (directory.length < (process.platform === 'win32' ? 1_024 : 300)) directory = path.join(directory, 'workspace %23-'.repeat(5));
   const persistence = createLocalRuntimePersistence({ directory });
-  return { directory, persistence, async close() { await persistence.close(); await rm(directory, { recursive: true, force: true }); } };
+  return { directory, persistence, async close() { await persistence.close(); await rm(root, { recursive: true, force: true }); } };
 }
 const assertions = {
   ok: (value: unknown, message?: string) => assert.ok(value, message),
@@ -47,8 +49,8 @@ test("local history survives restart, fences stale revisions and permits indepen
   } finally { await other.close(); await f.close(); }
 });
 
-test("snapshots are consistent while active, preserve reserved IDs, and reopen without cloud access", async () => {
-  const f = await fixture();
+test("snapshots under long paths are consistent while active, preserve reserved IDs, and reopen without cloud access", async () => {
+  const f = await fixture(true);
   try {
     const opened = await f.persistence.agentStorage("source", "main").open();
     await opened.storage.commit([

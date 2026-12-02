@@ -4,6 +4,7 @@ import { createReadStream, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { sqliteFilename } from "@steamharness/project-manifest/filesystem";
 import { createRequire } from "node:module";
 import { resolve as resolveModule } from "import-meta-resolve";
 import { createHash, randomUUID } from "node:crypto";
@@ -149,7 +150,7 @@ export async function buildProjectRelease(directory: string, options: ReleaseOpt
   await regularDirectories(root, PROJECT_RELEASE_BASE_DIRECTORY);
   const output = path.join(root, PROJECT_RELEASE_DIRECTORY);
   if (await exists(path.join(root, `${PROJECT_RELEASE_BASE_DIRECTORY}/build.lock.sqlite`))) releaseRegularFile(root, `${PROJECT_RELEASE_BASE_DIRECTORY}/build.lock.sqlite`);
-  const lock = new DatabaseSync(path.join(root, `${PROJECT_RELEASE_BASE_DIRECTORY}/build.lock.sqlite`));
+  const lock = new DatabaseSync(sqliteFilename(path.join(root, `${PROJECT_RELEASE_BASE_DIRECTORY}/build.lock.sqlite`)));
   const started = Date.now();
   try { for (;;) {
     options.signal?.throwIfAborted();

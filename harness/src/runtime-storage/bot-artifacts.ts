@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import type { BotFileWorkspace } from "./bot-files";
 
 const MAX_BYTES = 50 * 1024 * 1024;
@@ -55,7 +56,7 @@ export function createBotArtifactStore(file: string, files: BotFileWorkspace, as
     const stat = lstatSync(file, { throwIfNoEntry: false });
     if (!stat && !write) return;
     if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error("The Bot artifact database is unavailable.");
-    const db = new DatabaseSync(file, { timeout: 5_000, readOnly: !write });
+    const db = new DatabaseSync(sqliteFilename(file), { timeout: 5_000, readOnly: !write });
     try {
       if (write) db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS bot_artifacts(

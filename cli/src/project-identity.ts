@@ -3,6 +3,7 @@ import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { isProjectUuid } from '@steamharness/workflow-ids';
 import { i18n } from '@steamharness/i18n';
 
@@ -18,7 +19,7 @@ export async function writeProjectIdentity(directory: string, source: string, pr
   await mkdir(lockDirectory, { recursive: true, mode: 0o700 });
   const canonicalDirectory = await realpath(directory);
   const lockKey = process.platform === 'win32' ? canonicalDirectory.toLowerCase() : canonicalDirectory;
-  const lock = new DatabaseSync(path.join(lockDirectory, `${createHash('sha256').update(lockKey).digest('hex')}.sqlite`));
+  const lock = new DatabaseSync(sqliteFilename(path.join(lockDirectory, `${createHash('sha256').update(lockKey).digest('hex')}.sqlite`)));
   try {
     lock.exec('PRAGMA busy_timeout = 0');
     lock.exec('BEGIN EXCLUSIVE');

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { readFile, writeFile, readdir, rm, stat, mkdir, link, mkdtemp, copyFile, rename } from 'node:fs/promises';
+import { readFile, writeFile, readdir, rm, stat, mkdir, link, copyFile, rename } from 'node:fs/promises';
+import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -234,7 +235,7 @@ try {
       const primary = assistant.roots.find(root => root.folderPath === assistant.workdir);
       if (!primary) { throw new Error('Assistant working directory is not an opened workspace folder.'); }
       await mkdir(dataDir, { recursive: true });
-      assistantScopeDirectory = await mkdtemp(path.join(dataDir, 'scope-'));
+      assistantScopeDirectory = await createTempDirectory(dataDir, 'scope-');
       const manifestPath = path.join(assistantScopeDirectory, 'workspace.json');
       await writeFile(manifestPath, JSON.stringify({ schemaVersion: 2, primaryTarget: { kind: 'folder', folderId: primary.uri }, warnings: [],
         roots: assistant.roots.map(root => ({ target: { kind: 'folder', folderId: root.uri }, name: root.name, rootPath: root.folderPath, role: root === primary ? 'primary' : 'linked', depth: root === primary ? 0 : 1 })) }));

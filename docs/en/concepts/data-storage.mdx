@@ -9,6 +9,8 @@ Local projects store their data in `~/.steamharness/accounts/<account-key>/proje
 
 The project ID directory is also the default working directory. Scripts and plans written there survive a rebuild or a switch between development and release clients. An explicit working directory or folder Bot binding changes where code runs, not where its history and memory live. Existing source trees stay in place. The new layout does not import old records.
 
+On Windows, assistant workspace manifests and runtime databases support local paths longer than 260 characters. If you see `ENAMETOOLONG`, check that Studio and the project's CLI and Core include the long-path fix. Do not rename or delete account or project directories. Third-party programs called by your scripts may have their own path limits.
+
 When source has no valid UUID, the host derives a stable local storage key from its canonical project directory without changing the manifest. Different directories keep separate records, and reopening the same directory reuses its history. Release builds still validate the authored project UUID.
 
 | Content | Location |

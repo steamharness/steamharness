@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { fail, validateBotMemoryProperties, validateBotMemoryRequest } from "./bot-memory-request";
 import type { BotMemoryEntry, BotMemoryProperties, BotMemoryRequest, BotMemorySummary } from "./bot-memory-request";
 import { createBotMemoryJournal, initializeBotMemoryJournal, memoryFieldDelta, type BotMemoryChangeSource, type BotMemoryDelta, type BotMemoryFields } from "./bot-memory-journal";
@@ -96,7 +97,7 @@ export function createSqliteBotMemoryStore(options: BotMemoryScope & { file: str
     if (closed) throw new Error("Bot memory storage is closed.");
     if (database) return database;
     if (options.file !== ":memory:") mkdirSync(path.dirname(options.file), { recursive: true, mode: 0o700 });
-    const opened = new DatabaseSync(options.file, { timeout: 5_000, enableForeignKeyConstraints: true });
+    const opened = new DatabaseSync(sqliteFilename(options.file), { timeout: 5_000, enableForeignKeyConstraints: true });
     try { initializeSchema(opened); }
     catch (error) { opened.close(); throw error; }
     return database = opened;
