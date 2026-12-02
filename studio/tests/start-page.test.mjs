@@ -41,6 +41,7 @@ function fixture(t, options = {}) {
           return f.name === undefined ? undefined : { name: f.name, parentDirectory: f.parent, templateId: f.dialog.templateId ?? f.dialog.templates[0].id };
         }
         if (name === 'typescript.reloadProjects') { return options.reloadTypeScript?.(); }
+        if (name === 'studio.refreshProjectView') { return f.refreshProjectView?.(); }
         return name === 'vscode.openFolder' ? f.open?.(...args) : commands.get(name)?.(...args);
       } },
     workspace: { isTrusted: options.trusted ?? true, workspaceFolders: (options.folders ?? []).map(directory => ({ uri: uri(directory) })),
@@ -220,6 +221,32 @@ test('creation opens the project before installation and hands progress, logs an
   assert.equal(target.calls.some(([name]) => name === 'vscode.openFolder'), false);
   assert.equal(target.calls.filter(([name]) => name === 'typescript.reloadProjects').length, 1);
   assert.ok(target.calls.some(([name]) => name === 'studio.refreshProjects'));
+});
+
+test('setup keeps the log until a project refresh supplies the details for the same directory', async t => {
+  const source = fixture(t);
+  await source.execute('studio.createProject', 'workflow');
+  const directory = path.join(source.parent, source.name);
+  const projectUri = uri(directory).toString();
+  const installing = Promise.withResolvers(), scanned = Promise.withResolvers();
+  const target = fixture(t, { storage: source.storage, folders: [directory], install: () => installing.promise });
+  target.refreshProjectView = async () => {
+    await scanned.promise;
+    target.projects = [{ id, uri: projectUri, folderPath: directory, name: source.name, projectType: 'workflow',
+      entryId: 'main', defaultEntry: 'main', entries: [{ entryId: 'main', type: 'workflow', name: 'Main' }] }];
+    target.projectsChanged.fire();
+  };
+  installing.resolve();
+  await until(() => target.calls.some(([name]) => name === 'studio.refreshProjectView'), 'Setup never requested a project scan');
+  const validating = await target.state();
+  assert.deepEqual(validating.pending.map(project => [project.uri, project.stage]), [[projectUri, 'validation']]);
+  assert.equal(validating.installing, id);
+  assert.deepEqual(validating.projects, []);
+  scanned.resolve();
+  await until(async () => !(await target.state()).busy, 'Setup did not settle after the scan');
+  const after = target.calls.filter(([name, state]) => name === 'studio.internalUpdateStartState' && state.pending.length === 0);
+  assert.ok(after.length);
+  assert.ok(after.every(([, state]) => !state.installing && state.projects.some(project => project.uri === projectUri)));
 });
 
 test('a rejected TypeScript reload does not fail an otherwise successful project setup', async t => {

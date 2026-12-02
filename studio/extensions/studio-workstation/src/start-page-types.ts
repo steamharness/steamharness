@@ -65,7 +65,7 @@ export interface StudioStartState {
   projects: StartProject[];
   recommendations?: StartRecommendationsState;
   recent: Array<RecentProject & { current: boolean }>;
-  pending: Array<Pick<PendingProjectSetup, 'id' | 'name' | 'directory' | 'status' | 'stage' | 'error' | 'dependenciesInstalled'>>;
+  pending: Array<Pick<PendingProjectSetup, 'id' | 'name' | 'directory' | 'status' | 'stage' | 'error' | 'dependenciesInstalled'> & { uri: string }>;
   busy: boolean;
   installing?: string;
   canCreate: boolean;

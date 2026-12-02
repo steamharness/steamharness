@@ -251,8 +251,10 @@ export class StudioStartController implements vscode.Disposable {
     this.state.recent = this.state.workspaceRestoring ? [] : this.recent.getChildren().map(project => ({ ...project, current: currentUris.has(project.uri) }));
     this.state.projects = summarizeProjects(this.projects, roots, new Map(this.state.recent.map(project => [project.uri, project])));
     const projectUris = new Set([...roots, ...this.state.projects.map(project => project.uri)]);
-    this.state.pending = this.pending().filter(project => projectUris.has(vscode.Uri.file(project.directory).toString()))
-      .map(({ id, name, directory, status, stage, error, dependenciesInstalled }) => ({ id, name, directory, status, stage, error, dependenciesInstalled }));
+    this.state.pending = this.pending().flatMap(({ id, name, directory, status, stage, error, dependenciesInstalled }) => {
+      const uri = vscode.Uri.file(directory).toString();
+      return projectUris.has(uri) ? [{ id, name, directory, uri, status, stage, error, dependenciesInstalled }] : [];
+    });
     void vscode.commands.executeCommand('studio.internalUpdateStartState', structuredClone(this.state)).then(undefined, error => this.output.appendLine(`Start page: ${String(error)}`));
     this.syncInstallationLogs(new Set(this.state.pending.map(project => project.id)));
   }
@@ -415,6 +417,8 @@ export class StudioStartController implements vscode.Disposable {
             imported: rememberImportedProjects(history.imported, [{ id: projectId, name: project.name, uri }]) }));
           await this.remember({ ...project, id: projectId });
           await vscode.commands.executeCommand('studio.refreshProjects');
+          // Refresh the runnable entries before replacing the setup log with project details.
+          await vscode.commands.executeCommand('studio.refreshProjectView');
         } catch (error) {
           const cancelled = this.creation.signal.aborted || error instanceof Error && error.name === 'AbortError';
           const label = stage === 'dependencies' ? t('Installing Dependencies') : stage === 'validation' ? t('Validating Project') : t('Registering Project');

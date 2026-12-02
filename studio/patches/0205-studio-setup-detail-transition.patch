@@ -1,0 +1,31 @@
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 3bb8e82db003af34e3ab0d1d648e23f5ca56c79f..2a60a24031174b2c46bec5376de98819a10300ea 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -52,7 +52,7 @@ export interface StudioStartState {
+ 		projectName?: string; description?: string;
+ 		entries?: { entryId: string; name: string; type: string; primary: boolean }[];
+ 		distribution?: 'source' | 'release' | 'download'; artwork?: { cover?: { name: string; mtime: number }; accentColor?: string; entries?: string[]; files?: string[] } }[];
+-	pending: { id: string; name: string; directory: string; status: string; stage?: string; error?: string; dependenciesInstalled?: boolean }[];
++	pending: { id: string; name: string; directory: string; uri?: string; status: string; stage?: string; error?: string; dependenciesInstalled?: boolean }[];
+ 	busy: boolean;
+ 	installing?: string;
+ 	canCreate: boolean;
+@@ -271,9 +271,15 @@ export class StudioStartView extends Disposable {
+ 		}
+ 		const { workspaceFolders = [], projects, pending, platform, installing, busy, labels } = state;
+ 		const lastOpened = new Map(state.recent.map(row => [row.uri, row.lastOpened]));
+-		const details = projects.map(project => ({ ...project, lastOpened: lastOpened.get(project.uri) }));
++		// Discovery may finish before setup does. Until the setup record is cleared, its log owns this spot.
++		const setupUris = new Set(pending.map(project => project.uri));
++		const setupDirectories = new Set(pending.filter(project => !project.uri).map(project => project.directory));
++		const isSettingUp = (uri: string, directory: string) => setupUris.has(uri) || setupDirectories.has(directory);
++		const details = projects.filter(project => !isSettingUp(project.uri, project.folderPath))
++			.map(project => ({ ...project, lastOpened: lastOpened.get(project.uri) }));
+ 		const projectUris = new Set(projects.map(project => project.uri));
+-		const folders = workspaceFolders.filter(folder => !projectUris.has(folder.uri)).map(folder => ({ ...folder, lastOpened: lastOpened.get(folder.uri) }));
++		const folders = workspaceFolders.filter(folder => !projectUris.has(folder.uri) && !isSettingUp(folder.uri, folder.path))
++			.map(folder => ({ ...folder, lastOpened: lastOpened.get(folder.uri) }));
+ 		const hasDetails = details.length > 0 || folders.length > 0;
+ 		const key = JSON.stringify({ details, folders, pending, platform, installing, busy: pending.length ? busy : undefined, labels, workspaceOwner: this.usageOwner });
+ 		if (key === this.renderKey) { return; }

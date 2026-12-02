@@ -137,6 +137,27 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders only curre
   service.change();
   assert.deepEqual(statusLines(), [`Aggregate · ${labels.cancelled}`]);
   assert.equal(element.contains(log), false);
+
+  const project = { uri, name: 'New project', folderPath: '/aggregate', projectType: 'bot', defaultEntry: 'main',
+    entries: [{ entryId: 'main', name: 'Main', projectType: 'bot', available: true }] };
+  const setup = { id: 'new-setup', uri, name: project.name, directory: '/differently-cased-path', stage: 'dependencies', status: 'failed' };
+  state.workspaceFolders = [{ uri, name: 'New project folder', path: project.folderPath }];
+  state.pending = [setup]; state.installing = setup.id;
+  service.change();
+  assert.equal(element.querySelector('.lp-project-details'), null, 'Do not show folder details during setup');
+  const liveLog = element.querySelector('.studio-start-setup-log');
+  assert.ok(liveLog);
+  state.projects = [project, { ...project, uri: 'file:///aggregate-other', folderPath: '/aggregate-other', name: 'Other project' }];
+  setup.stage = 'validation'; setup.dependenciesInstalled = true;
+  service.change();
+  assert.deepEqual([...element.querySelectorAll('.lp-project-details h1')].map(heading => heading.textContent), ['Other project']);
+  assert.equal(element.querySelector('.studio-start-setup-log'), liveLog, 'Discovery and validation keep the live log in place');
+  state.installing = undefined; service.change();
+  assert.equal(element.querySelectorAll('.lp-project-details').length, 1, 'A failed validation must not expose run actions for this project');
+  assert.equal(element.querySelectorAll('[data-action="studio.retryProjectSetup"]').length, 1);
+  state.pending = []; service.change();
+  assert.equal(element.querySelector('.studio-start-setup'), null);
+  assert.deepEqual([...element.querySelectorAll('.lp-project-details h1')].map(heading => heading.textContent), ['New project', 'Other project']);
   view.dispose();
 });
 
