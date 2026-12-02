@@ -5,7 +5,8 @@ import { localDataHome } from '@steamharness/project-manifest/node';
 import * as vscode from 'vscode';
 import { activate as activateWorkstation } from './extension';
 import { createProjectRuntime } from './workflow-runtime-node';
-import { activateProjectAccount } from './workflow-auth';
+import { activateProjectAccount, studioAuthChannel } from './workflow-auth';
+import { nodeDeviceIdentity } from '../../../../shared/server-auth/node';
 import { withUserModelWriteLock } from './user-models-node';
 import { activateNodeRuntime } from './node-runtime-host';
 import { prepareInternalLayer } from './internal-layer';
@@ -23,6 +24,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   if (desktopSessions) context.subscriptions.push(desktopSessions);
   const account = await activateProjectAccount(context, run => withUserModelWriteLock(context.globalStorageUri.fsPath, run), platform,
     platform ? process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL : undefined, value => createHash('sha256').update(value).digest('hex'), remoteAccessHandler(), desktopSessions,
-    !vscode.env.remoteName && vscode.env.uiKind === vscode.UIKind.Desktop || usingStudioWeb() ? owner => new NodeAccountWorkspace(owner) : undefined);
+    !vscode.env.remoteName && vscode.env.uiKind === vscode.UIKind.Desktop || usingStudioWeb() ? owner => new NodeAccountWorkspace(owner) : undefined,
+    desktopSessions ? server=>nodeDeviceIdentity(join(localDataHome(),'studio','device-identities'),server,'studio',studioAuthChannel) : undefined);
   return activateWorkstation(context, createProjectRuntime(context, account), account);
 }

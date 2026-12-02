@@ -185,12 +185,9 @@ export class ServerClient {
   }
 
   async revoke(session: LoginSession): Promise<void> {
-    const auth = session.sessionCookie ? { sessionCookie: session.sessionCookie } : { accessToken: session.accessToken };
-    // API keys cannot manage keys; revoke with the password-login session.
-    if (session.sessionCookie) {
-      await this.request(`/api/auth/api-keys/${encodeURIComponent(session.apiKeyId)}`, { ...auth, method: 'DELETE' });
-    }
-    await this.request('/api/auth/logout', { ...auth, method: 'POST' });
+    // Legacy password logins could carry two independently valid credentials.
+    await Promise.all([this.request('/api/auth/logout', {accessToken:session.accessToken,method:'POST'}),
+      ...(session.sessionCookie ? [this.request('/api/auth/logout',{sessionCookie:session.sessionCookie,method:'POST'})] : [])]);
   }
 }
 

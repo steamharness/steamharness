@@ -6,6 +6,7 @@ import { readProjectManifestFromDirectory, readProjectDeclarationFromDirectory }
 import { readProjectDeclaration, projectManifestForDistribution, type ProjectEntry, type ProjectManifest } from "@steamharness/project-manifest";
 import { configurationTemplatePath } from "@steamharness/project-configuration";
 import { defaultServerUrl, serviceChannel } from "./service-url";
+import { cliLoginDevice } from './auth-config';
 import { normalizeAuthServer, ServerAuthClient, ServerAuthError } from "@steamharness/server-auth";
 
 import type {ProjectConfigurationState} from '@steamharness/project-configuration';
@@ -200,6 +201,7 @@ async function commandLogin(parsed: ParsedArgs): Promise<void> {
   let deviceCode: string | undefined, saved = false;
   try {
     const started = await client.start({ clientName: parsed.options.ai ? 'SteamHarness System AI CLI' : DEFAULT_DEVICE_FLOW_CLIENT_NAME, source: "cli",
+      device: await cliLoginDevice(client.serverUrl,'cli'),
       context: { clientKind: "cli", channel: serviceChannel(), state: randomBytes(32).toString("base64url") } }, abort.signal);
     deviceCode = started.deviceCode;
     if (parsed.options.openBrowser !== false) void openExternalBrowser(started.verificationUriComplete);
@@ -224,7 +226,10 @@ async function commandLogin(parsed: ParsedArgs): Promise<void> {
 }
 
 async function commandLogout(parsed: ParsedArgs): Promise<void> {
-  await clearCliAuthConfig(process.env, undefined, parsed.options.ai ? 'ai' : 'project', parsed.effective.serverSource === 'flag' ? parsed.options.server : undefined);
+  const purpose = parsed.options.ai ? 'ai' : 'project', server = parsed.effective.serverSource === 'flag' ? parsed.options.server : undefined;
+  const saved = await readCliAuthConfig(process.env,server,purpose);
+  await clearCliAuthConfig(process.env,saved.apiKey,purpose,server);
+  if (saved.apiKey && saved.source !== 'manual') await fetch(`${saved.serverUrl}/api/auth/logout`,{method:'POST',redirect:'error',headers:{Authorization:`Bearer ${saved.apiKey}`},signal:AbortSignal.timeout(5000)}).catch(()=>undefined);
   printApiResponse({ errCode: 0, errMessage: "", data: { loggedIn: false } });
 }
 
@@ -369,7 +374,7 @@ async function commandFileDownload(parsed: ParsedArgs): Promise<void> {
   if (!parsed.options.output) throw new Error(i18n.t("fileDownloadRequiresOutput", { ns: "cli" }));
   const response = await fetch(
     `${trimTrailingSlash(parsed.options.server)}/api/projects/files/${encodeURIComponent(fileId)}`,
-    { headers: { Authorization: `Bearer ${parsed.options.token}` }, redirect: "error" },
+    { headers: { Authorization: `Bearer ${parsed.options.token}`, 'X-SteamHarness-Client-Entry':'cli' }, redirect: "error" },
   );
   if (!response.ok) {
     const result = await response.json() as ApiResponse;
@@ -691,6 +696,7 @@ async function uploadPackage(options: {
       redirect: "error",
       headers: {
         authorization: `Bearer ${options.token}`,
+        'X-SteamHarness-Client-Entry':'cli',
         "content-type": "application/octet-stream",
         "x-steamharness-package-name": archiveName,
         "x-steamharness-locale": getCurrentLocale(),
@@ -772,6 +778,7 @@ async function fetchApi<T = unknown>(options: {
 
   if (options.auth !== false) {
     headers.authorization = `Bearer ${options.token}`;
+    headers['X-SteamHarness-Client-Entry'] = 'cli';
   }
 
   if (options.body !== undefined) {

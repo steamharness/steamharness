@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { ServerAuthClient, type DeviceStart } from '@steamharness/server-auth';
-import { readCliAuthConfig, writeCliAuthConfig, clearCliAuthConfig } from '../auth-config';
+import { readCliAuthConfig, writeCliAuthConfig, clearCliAuthConfig, cliLoginDevice } from '../auth-config';
 import { serviceChannel } from '../service-url';
 import { locale, t } from './localization';
 import type { BrowserSignIn } from './workflow-auth-client';
@@ -26,7 +26,7 @@ export class WebAccountLogin {
     this.emit();
     try {
       const client = new ServerAuthClient(serverUrl, fetch, locale()), state = randomBytes(32).toString('base64url');
-      const started = await client.start({ clientName: 'SteamHarness CLI Web', source: 'cli', context: { clientKind: 'cli-web', channel: serviceChannel(), state, ...(returnUrl ? { returnUrl } : {}) } }, abort.signal);
+      const started = await client.start({ clientName: 'SteamHarness CLI Web', source: 'cli', device:await cliLoginDevice(client.serverUrl,'cli-web'), context: { clientKind: 'cli-web', channel: serviceChannel(), state, ...(returnUrl ? { returnUrl } : {}) } }, abort.signal);
       if (epoch !== this.epoch || abort.signal.aborted) { await client.cancel(started.deviceCode); return; }
       this.pending = { client, started, abort, state, returnUrl }; this.starting = undefined;
       void this.finish(epoch, this.pending);
