@@ -10,22 +10,41 @@ const module = { exports: {} };
 runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
   { module, exports: module.exports, URL, crypto: webcrypto });
 
-function fixture(entryId = 'agent', saved, conversationView, selection) {
+function fixture(entryId = 'agent', saved, conversationView, selection, features) {
   const origin = 'http://127.0.0.1:4567', received = [], posted = [], handlers = new Map(), frameHandlers = new Map();
   let state;
+  const loading = { hidden: false };
   const frame = { contentWindow: { postMessage: (message, target) => received.push({ message, target }) },
     addEventListener: (name, callback) => frameHandlers.set(name, callback), dispatchEvent() {},
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 1200, height: 900 }), setAttribute() {} };
-  const html = module.exports.projectFrameHtml(`${origin}/entries/${entryId}/#session=token`, 'Aggregate / Entry', 'file:///aggregate', 'dark', 'nonce', 'en', undefined, conversationView, false, false, true, selection);
+  const html = module.exports.projectFrameHtml(`${origin}/entries/${entryId}/#session=token`, 'Aggregate / Entry', 'file:///aggregate', 'dark', 'nonce', 'en', undefined, conversationView, false, false, true, selection, features);
   const code = html.match(/<script nonce="nonce">([\s\S]*?)<\/script>/)[1];
-  runInNewContext(code, { URL, document: { getElementById: () => frame, documentElement: { dataset: {} }, activeElement: frame },
+  runInNewContext(code, { URL, document: { getElementById: id => id === 'workflow-opening' ? loading : frame, documentElement: { dataset: {} }, activeElement: frame },
     acquireVsCodeApi: () => ({ getState: () => saved, setState: value => { state = JSON.parse(JSON.stringify(value)); }, postMessage: message => posted.push(message) }),
     addEventListener: (type, callback) => handlers.set(type, callback) });
-  return { received, posted, state: () => state, url: new URL(frame.src), load: () => frameHandlers.get('load')(),
+  return { received, posted, html, loading, frame, state: () => state, url: new URL(frame.src), load: () => frameHandlers.get('load')(),
     send: (message, extra = {}) => handlers.get('message')({ source: frame.contentWindow, origin, data: message, ...extra }),
     host: message => handlers.get('message')({ source: {}, data: message }),
     edit: command => handlers.get('vscode-webview-exec-command')({ detail: command, preventDefault() {} }) };
 }
+
+test('the project tab keeps its loading state until the frame loads', () => {
+  const label = 'Loading project <pending>';
+  const start = module.exports.projectOpeningHtml(label, 'en', 'nonce');
+  const next = fixture('agent', undefined, undefined, undefined, { loadingLabel: label });
+  for (const html of [start, next.html]) {
+    assert.match(html, /role="status"/);
+    assert.match(html, /Loading project &lt;pending&gt;/);
+    assert.match(html, /prefers-reduced-motion:reduce/);
+  }
+  assert.doesNotMatch(start, /<(?:iframe|script)\b/);
+  assert.match(next.html, /<iframe[^>]+ inert\b/);
+  assert.equal(next.loading.hidden, false);
+  assert.equal(next.posted.some(message => message.type === 'workflow-frame-ready'), false);
+  next.load();
+  assert.deepEqual([next.loading.hidden, next.frame.inert, next.posted.at(-1).type], [true, false, 'workflow-frame-ready']);
+  assert.doesNotMatch(fixture().html, /role="status"/);
+});
 
 for (const entryId of ['agent', 'workflow', 'board']) {
   test(`${entryId} tabs get independent view identities and restore without collapsing into another tab`, () => {

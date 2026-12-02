@@ -4,7 +4,7 @@ import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar
 import { projectDisplayName, projectWindowKey, type Project } from './workflow-types';
 import type { AccountController } from './workflow-auth';
 import type { Launcher, WebSession } from './workflow-cli-types';
-import { projectFrameHtml, projectConversationId, type ProjectWindowChrome } from './workflow-webview';
+import { projectFrameHtml, projectOpeningHtml, projectConversationId, type ProjectWindowChrome } from './workflow-webview';
 import { bindDraftSave } from './workflow-draft-host';
 import { AssistantViewProvider, type AssistantConversation, type BotManagementPanel } from './assistant-view';
 import { ToolInstances } from './tool-instances';
@@ -68,7 +68,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const candidates = [...workspaces.values()].filter(entry => projectWindowKey(entry.project) === projectWindowKey(project) && (!primary || entry.panel.viewType === 'studio.project'));
     return candidates.find(entry => entry.panel.active) ?? candidates.find(entry => entry.running) ?? candidates[0];
   };
-  const opening = new Map<string, Promise<AssistantConversation>>();
+  const opening = new Map<string, { panel: vscode.WebviewPanel; ready: Promise<AssistantConversation> }>();
   const starting = new Map<AbortController, Project>();
   const startingSources = new Map<AbortController, string[]>();
   const startingDone = new Map<AbortController, Promise<void>>();
@@ -167,42 +167,72 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     clearTimeout(entryTimer);
     entryTimer = setTimeout(updateEntry, 150);
   };
-  const createWorkspace = async (project: Project, restored?: vscode.WebviewPanel, sidebar?: vscode.WebviewView, viewColumn = vscode.ViewColumn.Active, signal?: AbortSignal, toolTab = false, conversationView?: 'new' | 'restore', conversationId?: string): Promise<AssistantConversation> => {
-    await settling.get(projectWindowKey(project));
+  const createProjectPanel = (project: Project, viewColumn = vscode.ViewColumn.Active, toolTab = false): vscode.WebviewPanel =>
+    vscode.window.createWebviewPanel(toolTab ? 'studio.projectTool' : 'studio.project', projectDisplayName(project), { viewColumn, preserveFocus: false }, { enableScripts: true, retainContextWhenHidden: true });
+  const trackProjectOpening = (key: string, panel: vscode.WebviewPanel, ready: Promise<AssistantConversation>): Promise<AssistantConversation> => {
+    const pending = { panel, ready };
+    opening.set(key, pending);
+    const clear = () => { if (opening.get(key) === pending) opening.delete(key); };
+    const listener = panel.onDidDispose(clear);
+    return ready.finally(() => { listener.dispose(); clear(); });
+  };
+  const createWorkspace = async (project: Project, restored?: vscode.WebviewPanel, sidebar?: vscode.WebviewView, viewColumn = vscode.ViewColumn.Active, signal?: AbortSignal, toolTab = false, conversationView?: 'new' | 'restore', conversationId?: string, previous?: Promise<void>): Promise<AssistantConversation> => {
     signal?.throwIfAborted();
     if (!projectAvailable(project)) { restored?.dispose(); throw new Error('Workflow workspace is unavailable.'); }
+    const panel = sidebar ?? restored ?? createProjectPanel(project, viewColumn, toolTab);
+    const loadingLabel = sidebar ? undefined : t('Loading project...');
     const controller = new AbortController();
     const abort = (): void => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
     let finishStarting!: () => void;
     startingDone.set(controller, new Promise<void>(resolve => { finishStarting = resolve; }));
     starting.set(controller, project);
-    const disposedPanel = (sidebar ?? restored)?.onDidDispose(() => controller.abort());
+    let panelClosed = false;
+    const panelDisposed = () => { panelClosed = true; controller.abort(); };
+    const disposedPanel = panel.onDidDispose(panelDisposed);
+    // Shared account restoration and catalog reads can continue after this tab is closed.
+    const waitForStartup = async <T>(value: T | PromiseLike<T>): Promise<T> => {
+      controller.signal.throwIfAborted();
+      let cancel!: () => void;
+      const cancelled = new Promise<never>((_resolve, reject) => {
+        cancel = () => reject(controller.signal.reason);
+        controller.signal.addEventListener('abort', cancel, { once: true });
+      });
+      try { return await Promise.race([value, cancelled]); }
+      finally { controller.signal.removeEventListener('abort', cancel); }
+    };
     let scopeListener: vscode.Disposable | undefined;
     let session: WebSession;
     let sources: string[] = [];
     try {
-      await account.waitForWorkspaceAccount?.();
+      if ('reveal' in panel && loadingLabel) {
+        panel.title = projectDisplayName(project);
+        panel.iconPath = vscode.Uri.parse(projectAvatarDataUrl(project.projectCard, project.projectType));
+        panel.webview.html = projectOpeningHtml(loadingLabel, vscode.env.language, globalThis.crypto.randomUUID());
+      }
+      await waitForStartup(previous ?? settling.get(projectWindowKey(project)));
+      await waitForStartup(account.waitForWorkspaceAccount?.());
       controller.signal.throwIfAborted();
       const scope = account.workspace?.();
       scopeListener = account.onDidChange?.(() => { if (account.workspace?.() !== scope) controller.abort(); });
-      const resourceProjects = [...new Set([...provider.projects.map(project => project.folderPath), ...await resourceProjectDirectories(context)])];
+      const resourceProjects = [...new Set([...provider.projects.map(project => project.folderPath), ...await waitForStartup(resourceProjectDirectories(context))])];
       controller.signal.throwIfAborted();
       sources = [project.folderPath, ...resourceProjects];
       assertNotUpgrading(sources);
       startingSources.set(controller, sources);
       // Assistant protocol and host sharing follow the project scope, including editor tabs.
-      session = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: t("Starting SteamHarness Web") }, async () =>
-        launcher.start(project, project.assistant ? 'assistant' : 'editor', controller.signal, { resourceProjects, embedded: true }));
+      const start = () => launcher.start(project, project.assistant ? 'assistant' : 'editor', controller.signal, { resourceProjects, embedded: true });
+      session = await (sidebar ? vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: t("Starting SteamHarness Web") }, start) : start());
       if (controller.signal.aborted || !projectAvailable(project)) {
         await session.close(); controller.signal.throwIfAborted(); throw new Error('Workflow workspace has closed.');
       }
     } catch (error) {
-      restored?.dispose(); controller.signal.throwIfAborted(); throw error;
-    } finally { scopeListener?.dispose(); signal?.removeEventListener('abort', abort); starting.delete(controller); startingSources.delete(controller); startingDone.delete(controller); finishStarting(); disposedPanel?.dispose(); }
+      const failure = controller.signal.aborted ? controller.signal.reason : error;
+      if ('reveal' in panel && !panelClosed) panel.dispose();
+      throw failure;
+    } finally { scopeListener?.dispose(); signal?.removeEventListener('abort', abort); starting.delete(controller); startingSources.delete(controller); startingDone.delete(controller); finishStarting(); disposedPanel.dispose(); }
     sessions.add(session);
     sessionSources.set(session, sources);
-    const panel = sidebar ?? restored ?? vscode.window.createWebviewPanel(toolTab ? 'studio.projectTool' : 'studio.project', projectDisplayName(project), { viewColumn, preserveFocus: false }, { enableScripts: true, retainContextWhenHidden: true });
     const listeners: vscode.Disposable[] = [];
     let frameReady!: () => void;
     const ready = new Promise<void>(resolve => { frameReady = resolve; });
@@ -233,7 +263,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       settling.set(projectWindowKey(project), settled); updateEntry(); return settled;
     };
     sessionStops.set(session, async () => { await close(); if ('reveal' in panel) { panel.dispose(); } });
-    listeners.push(panel.onDidDispose(() => void close()));
+    listeners.push(panel.onDidDispose(() => { panelDisposed(); void close().catch(error => output.appendLine(`Closing project: ${String(error)}`)); }));
     // Explicit host retirement (e.g. sign-out) is not a recoverable CLI exit.
     void session.closed.then(() => {
       if (closed) return;
@@ -340,6 +370,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         }
         if (message?.type === 'workflow-open-entry' && message.version === 1 && message.projectId === project.id && typeof message.entryId === 'string') {
           void openHostedEntry(message.entryId).catch(error => {
+            if (error instanceof Error && error.name === 'AbortError') return;
             output.appendLine(`Project window: ${String(error)}`);
             if (!closed) void vscode.window.showErrorMessage(t('Unable to open the project window: {0}', error instanceof Error ? error.message : String(error)));
           });
@@ -382,7 +413,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       };
       const renderFrame = () => {
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, 'viewType' in panel && panel.viewType === 'studio.project'), conversationView, !project.assistant && !!launcher.uploadProject, account.platform, !launcher.previewWeb, selection, { workflowDraft: !!draft, projectDetails: usageBinding.frame(), localFilePaths, attachmentPreview: true });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, 'viewType' in panel && panel.viewType === 'studio.project'), conversationView, !project.assistant && !!launcher.uploadProject, account.platform, !launcher.previewWeb, selection, { workflowDraft: !!draft, projectDetails: usageBinding.frame(), localFilePaths, attachmentPreview: true, loadingLabel });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;
@@ -391,7 +422,6 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       };
       renderFrame();
       if ('reveal' in panel) {
-        panel.title = projectDisplayName(project); panel.iconPath = vscode.Uri.parse(projectAvatarDataUrl(project.projectCard, project.projectType));
         workspaces.set(panel, { panel, project, session, running: true, loaded: false, ready, close, openConversation, openBotPanel });
         listeners.push(panel.onDidChangeViewState(scheduleEntry));
       }
@@ -421,7 +451,12 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         }));
       output.appendLine(`SteamHarness Web: ${projectDisplayName(project)}${session.ready.runtime ? `; Core ${session.ready.runtime.harnessVersion}; ${session.ready.runtime.harnessPath}` : ''}`);
       updateEntry(); return { dispose: close, closed: session.closed, openConversation, openBotPanel };
-    } catch (error) { await close(); if ('reveal' in panel) { panel.dispose(); } throw error; }
+    } catch (error) {
+      const failure = controller.signal.aborted ? controller.signal.reason : error;
+      await close().catch(error => output.appendLine(`Closing project: ${String(error)}`));
+      if ('reveal' in panel && !panelClosed) panel.dispose();
+      throw failure;
+    }
   };
   const revealProject = (panel: vscode.WebviewPanel, viewColumn?: vscode.ViewColumn, signal?: AbortSignal, reveal = true): Promise<void> => {
     if (!signal) { if (reveal) { panel.reveal(viewColumn); } return Promise.resolve(); }
@@ -448,15 +483,18 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const selected = target?.releasePreview ? target : target?.builtin === 'analysis' ? target : target?.uri ? findProject(target.uri, target.entryId) : currentProject();
     if (!selected) { return; }
     assertNotUpgrading([selected.folderPath]);
-    await settling.get(projectWindowKey(selected));
-    signal?.throwIfAborted();
-    const pending = opening.get(projectWindowKey(selected));
+    const key = projectWindowKey(selected);
+    const pending = opening.get(key);
     if (pending) {
-      try { await pending; }
+      if ((!primary || pending.panel.viewType === 'studio.project') && (!pending.panel.active || viewColumn !== undefined && pending.panel.viewColumn !== viewColumn)) {
+        pending.panel.reveal(viewColumn);
+      }
+      try { await pending.ready; }
       catch (error) {
         signal?.throwIfAborted();
+        if (!signal) return; // The original request owns startup errors.
         // A new mode request may arrive while its canceled startup is still settling.
-        if (!signal || !(error instanceof Error) || error.name !== 'AbortError') { throw error; }
+        if (!(error instanceof Error) || error.name !== 'AbortError') { throw error; }
       }
       signal?.throwIfAborted();
     }
@@ -464,21 +502,30 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     if (existing?.running) {
       if (conversationId) existing.openConversation(conversationId);
       if (botPanel) existing.openBotPanel(botPanel);
-      await revealProject(existing.panel, viewColumn, signal); return;
+      if (signal || pending?.panel !== existing.panel) await revealProject(existing.panel, viewColumn, signal);
+      return;
     }
-    const created = (async () => { await existing?.close(); return createWorkspace(selected, existing?.panel, undefined, viewColumn, signal, toolTab, undefined, conversationId); })(); opening.set(projectWindowKey(selected), created);
+    if (pending && !signal) return;
+    if (!projectAvailable(selected)) throw new Error(t('The project entry has changed or is no longer available.'));
+    const panel = existing?.panel ?? createProjectPanel(selected, viewColumn, toolTab);
+    const previous = existing?.close();
+    if (existing && (!panel.active || viewColumn !== undefined && panel.viewColumn !== viewColumn)) panel.reveal(viewColumn);
     try {
-      const workspace = await created; signal?.throwIfAborted();
+      const workspace = await trackProjectOpening(key, panel, createWorkspace(selected, panel, undefined, viewColumn, signal, toolTab, undefined, conversationId, previous));
+      signal?.throwIfAborted();
       if (botPanel) workspace.openBotPanel?.(botPanel);
-      const panel = findWorkspace(selected, primary)?.panel;
-      if (panel && (signal || existing && viewColumn !== undefined)) { await revealProject(panel, viewColumn, signal, !!existing); }
-    } finally { opening.delete(projectWindowKey(selected)); }
+      if (signal) await revealProject(panel, viewColumn, signal, false);
+    } catch (error) {
+      if (!signal && error instanceof Error && error.name === 'AbortError') return;
+      throw error;
+    }
   };
   const openProjectWindow = async (target?: Project): Promise<void> => {
     if (!vscode.workspace.isTrusted) { throw new Error(t('Trust the current workspace first.')); }
     const project = provider.projects.find(project => project.uri === target?.uri && project.id === target.id && project.entryId === target.entryId);
     if (!project) { throw new Error(t('This project entry is no longer available. Refresh the project windows and try again.')); }
-    await createWorkspace(project, undefined, undefined, undefined, undefined, true, project.projectType === 'bot' ? 'new' : undefined);
+    try { await createWorkspace(project, undefined, undefined, undefined, undefined, true, project.projectType === 'bot' ? 'new' : undefined); }
+    catch (error) { if (!(error instanceof Error) || error.name !== 'AbortError') throw error; }
   };
   const openCard = async (result: ResourceCardResult, owner: Project, session: WebSession, origin: URL, sourceColumn?: vscode.ViewColumn, mount?: string): Promise<void> => {
     const { card, project } = result;
@@ -671,11 +718,9 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     }
     const key = projectWindowKey(project);
     const pending = opening.get(key);
-    if (pending) { await pending; }
+    if (pending) { await pending.ready; }
     if (findWorkspace(project, true)?.running) { panel.dispose(); return; }
-    const restored = createWorkspace(project, panel, undefined, vscode.ViewColumn.One, undefined, false, project.projectType === 'bot' ? 'restore' : undefined);
-    opening.set(key, restored);
-    try { await restored; } finally { if (opening.get(key) === restored) { opening.delete(key); } }
+    await trackProjectOpening(key, panel, createWorkspace(project, panel, undefined, vscode.ViewColumn.One, undefined, false, project.projectType === 'bot' ? 'restore' : undefined));
   } };
   context.subscriptions.push(launcher, provider, projectWindows, versionStatus, versions.onDidChangeVersions(updateVersionEntry),
     vscode.window.registerTreeDataProvider('studio.projects', projectWindows),

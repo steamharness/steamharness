@@ -6,15 +6,16 @@ import ts from 'typescript';
 import { register } from 'tsx/esm/api';
 
 register();
-const [{ parseHostConfiguration }, { configureLocalization, t: localize }] = await Promise.all([
+const [{ parseHostConfiguration }, { configureLocalization, t: localize }, { projectOpeningHtml }] = await Promise.all([
   import('../../cli/src/web/host-config.ts'), import('../extensions/studio-workstation/src/localization.ts'),
+  import('../extensions/studio-workstation/src/workflow-webview.ts'),
 ]);
 const chinese = JSON.parse(await readFile(new URL('../extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json', import.meta.url), 'utf8'));
 
 const source = ts.createSourceFile('workflow.ts', await readFile(new URL('../extensions/studio-workstation/src/workflow.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
 const initializers = new Map();
 function visit(node) {
-  if (ts.isVariableDeclaration(node) && ['findProject', 'findWorkspace', 'projectSerializer', 'revealProject', 'createWorkspace', 'openProject', 'openProjectWindow', 'openCard'].includes(node.name.getText(source))) {
+  if (ts.isVariableDeclaration(node) && ['findProject', 'findWorkspace', 'projectSerializer', 'revealProject', 'createProjectPanel', 'trackProjectOpening', 'createWorkspace', 'openProject', 'openProjectWindow', 'openCard'].includes(node.name.getText(source))) {
     initializers.set(node.name.getText(source), node.initializer.getText(source));
   }
   ts.forEachChild(node, visit);
@@ -97,7 +98,9 @@ for (const canceled of [true, false]) {
       settling: new Map(), starting, startingDone, startingSources,
       projectAvailable: () => true, assertNotUpgrading() {},
       provider: {projects:[]},
-      vscode: { ViewColumn: { Active: -1 }, ProgressLocation: { Window: 10 }, window: { withProgress: (_options, task) => task() } },
+      createProjectPanel: () => { const f = panelFixture(); return { ...f.panel, webview: {}, dispose: f.close }; },
+      projectDisplayName: () => 'Project', projectAvatarDataUrl: () => 'icon', projectOpeningHtml,
+      vscode: { ViewColumn: { Active: -1 }, Uri: { parse: value => value }, env: { language: 'en' } },
       launcher: { start: async () => { if (canceled) { controller.abort(); } throw failure; } },
     });
     await assert.rejects(createWorkspace({ uri: 'file:///project', folderPath: '/project' }, undefined, undefined, 1, controller.signal),
@@ -109,12 +112,13 @@ for (const canceled of [true, false]) {
 test('an immediate Steam retry waits for canceled startup cleanup and then opens the project', async () => {
   const project = { uri: 'file:///project',entryId:'main' }, opening = new Map(), workspaces = new Map();
   const controller = new AbortController(); controller.abort();
-  opening.set(`${project.uri}#entry=${project.entryId}`, Promise.reject(controller.signal.reason));
   const { panel } = panelFixture(); panel.active = true; panel.viewColumn = 1;
+  opening.set(`${project.uri}#entry=${project.entryId}`, { panel, ready: Promise.reject(controller.signal.reason) });
   let starts = 0;
   const openProject = load('openProject', {
     provider: { projects: [project] }, configurationProjects: new Map(), settling: new Map(), opening, workspaces,
     findProject:()=>project, findWorkspace: load('findWorkspace', { workspaces }), assertNotUpgrading() {}, revealProject,
+    createProjectPanel: () => panel, trackProjectOpening: load('trackProjectOpening', { opening }), projectAvailable: () => true,
     createWorkspace: async () => { starts++; workspaces.set(panel, { panel, project, running: true }); },
   });
   await openProject(project, 1, new AbortController().signal);
@@ -129,9 +133,10 @@ test('Start targets open distinct aggregate entries and reuse only the matching 
   const findProject = load('findProject', { provider, externalProjects: new Map() });
   const openProject = load('openProject', {
     provider, findProject, findWorkspace: load('findWorkspace', { workspaces }), workspaces, opening, settling: new Map(), assertNotUpgrading() {}, revealProject,
-    createWorkspace: async project => {
+    createProjectPanel: () => Object.assign(panelFixture().panel, { active: true, viewColumn: 1 }),
+    trackProjectOpening: load('trackProjectOpening', { opening }), projectAvailable: () => true,
+    createWorkspace: async (project, panel) => {
       starts.push(project.entryId);
-      const { panel } = panelFixture(); panel.active = true; panel.viewColumn = 1;
       workspaces.set(panel, { panel, project, running: true });
     },
   });
@@ -152,16 +157,16 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
   const workspaces = new Map(), sessions = new Set(), leases = [], panels = [], frames = [], deliveries = [];
   const launches = [], errors = [], logs = [], pathBases = [], browserRequests = [], externalProjects = new Map();
   const provider = { projects: assistant ? [] : projects };
-  const disposable = { dispose() {} }, settling = new Map();
+  const disposable = { dispose() {} }, settling = new Map(), opening = new Map();
   const makePanel = (viewType = 'studio.projectTool', _title, showOptions) => {
     const f = panelFixture();
-    const panel = Object.assign(f.panel, { viewType, showOptions, webview: {
+    const panel = Object.assign(f.panel, { viewType, showOptions, disposed: false, webview: {
       options: {}, postMessage: async () => true, onDidReceiveMessage: callback => { panel.receive = callback; return disposable; },
-    }, dispose: f.close });
+    }, dispose() { if (!panel.disposed) { panel.disposed = true; f.close(); } } });
     panels.push(panel); return panel;
   };
   const asUri = value => ({ fsPath: value, toString: () => value });
-  const vscode = { ViewColumn: { Active: -1 }, ProgressLocation: { Window: 10 }, Uri: { parse: asUri, file: asUri }, UIKind: { Desktop: 1, Web: 2 },
+  const vscode = { ViewColumn: { Active: -1, One: 1 }, ProgressLocation: { Window: 10 }, Uri: { parse: asUri, file: asUri }, UIKind: { Desktop: 1, Web: 2 },
     env: { language, uiKind: 1, asExternalUri: async uri => uri }, commands: { executeCommand: async () => undefined },
     workspace: { isTrusted: true }, window: { withProgress: (_options, task) => task(), createWebviewPanel: makePanel,
       onDidChangeActiveColorTheme: () => disposable, showErrorMessage: async message => { errors.push(message); } } };
@@ -179,7 +184,7 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
     leases.push(lease); return lease;
   } };
   const bindings = {
-    vscode, launcher, workspaces, sessions, settling, t: localize, starting: new Map(), startingDone: new Map(), startingSources: new Map(),
+    vscode, launcher, workspaces, sessions, settling, opening, t: localize, account: { platform: false }, starting: new Map(), startingDone: new Map(), startingSources: new Map(),
     sessionSources: new Map(), sessionStops: new Map(), provider, externalProjects, projectAvailable: () => true,
     assertNotUpgrading() {}, projectDisplayName: project => project.name, theme: () => 'dark',
     trace: { bind: adapter }, fileIcons: { bind: adapter }, bindProjectClipboard: adapter,
@@ -193,6 +198,8 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
     } }), bindProjectResourceCards: adapter, bindProjectDownload: adapter,
     bindProjectUsage: () => ({ ...adapter(), clear() {}, frame() { return { version: 1, revision: 'fixture', localUsage: false }; } }),
     projectAvatarDataUrl: () => 'data:image/svg+xml,icon', chromeFor: () => ({ active: false }),
+    projectOpeningHtml, revealProject, trackProjectOpening: load('trackProjectOpening', { opening }), findWorkspace: load('findWorkspace', { workspaces }),
+    createProjectPanel: load('createProjectPanel', { vscode, projectDisplayName: project => project.name }),
     projectFrameHtml: (...args) => { frames.push(args); return args[0]; }, output: { appendLine: line => logs.push(line) },
     createWorkspace: (...args) => createWorkspace(...args),
     resolveProjectTab: async (_uri, entryId) => projects.find(project => project.entryId === entryId),
@@ -200,8 +207,78 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
     updateEntry() {}, scheduleEntry() {}, windowChrome: { revision: 0 },
   };
   createWorkspace = load('createWorkspace', bindings);
-  return { projects, workspaces, leases, panels, frames, deliveries, launches, errors, logs, pathBases, browserRequests, makePanel, bindings, createWorkspace };
+  return { projects, workspaces, leases, panels, frames, deliveries, launches, errors, logs, pathBases, browserRequests, makePanel, bindings, createWorkspace, openProject: load('openProject', bindings) };
 }
+
+test('Run Project creates one loading tab before account or CLI startup and mounts the frame in place', async () => {
+  const f = workspaceFixture();
+  const account = Promise.withResolvers(), cli = Promise.withResolvers();
+  const start = f.bindings.launcher.start;
+  f.bindings.account.waitForWorkspaceAccount = () => account.promise;
+  f.bindings.launcher.start = async (...args) => { await cli.promise; return start(...args); };
+  const opening = f.openProject(f.projects[0]);
+  assert.equal(f.panels.length, 1, 'The editor tab is created synchronously, even while the account is restoring.');
+  const panel = f.panels[0];
+  assert.match(panel.webview.html, /Loading project/);
+  assert.deepEqual([f.launches.length, f.frames.length], [0, 0]);
+  const repeated = f.openProject(f.projects[0]);
+  assert.deepEqual(panel.reveals, [undefined], 'Another click immediately reveals the existing loading tab.');
+  account.resolve(); cli.resolve(); await Promise.all([opening, repeated]);
+  assert.equal(f.panels.length, 1);
+  assert.equal(f.frames.length, 1);
+  assert.equal(f.workspaces.get(panel).project, f.projects[0]);
+  assert.match(panel.webview.html, /\/entries\/agent\//);
+  assert.equal(f.frames[0][12].loadingLabel, 'Loading project...');
+  assert.deepEqual(panel.reveals, [undefined], 'Finishing startup must not move editor focus again.');
+  panel.dispose();
+});
+
+test('closing a loading tab releases its reservation immediately, even during account restoration', async () => {
+  const f = workspaceFixture({ language: 'zh-cn' }), project = f.projects[0];
+  const account = Promise.withResolvers();
+  f.bindings.account.waitForWorkspaceAccount = () => account.promise;
+  const canceled = f.openProject(project);
+  const first = f.panels[0];
+  assert.match(first.webview.html, /正在加载项目/);
+  first.dispose();
+  assert.equal(f.bindings.opening.size, 0);
+  const reopened = f.openProject(project);
+  assert.equal(f.panels.length, 2);
+  await canceled;
+  account.resolve(); await reopened;
+  assert.deepEqual([f.launches.length, f.workspaces.size, f.frames.length], [1, 1, 1]);
+  assert.equal(f.workspaces.has(first), false);
+  f.panels[1].dispose();
+});
+
+test('closing after CLI launch discards a late lease without mounting a frame', async () => {
+  const f = workspaceFixture(), project = f.projects[0];
+  const cli = Promise.withResolvers(), called = Promise.withResolvers();
+  const start = f.bindings.launcher.start;
+  f.bindings.launcher.start = async (...args) => { called.resolve(args[2]); await cli.promise; return start(...args); };
+  const canceled = f.openProject(project);
+  const signal = await called.promise;
+  f.panels[0].dispose();
+  assert.equal(signal.aborted, true);
+  cli.resolve(); await canceled;
+  assert.deepEqual([f.leases[0].closes, f.workspaces.size, f.frames.length], [1, 0, 0]);
+});
+
+test('restarting a stopped project shows loading in the same tab while the old session closes', async () => {
+  const f = workspaceFixture(), project = f.projects[0];
+  await f.openProject(project);
+  const [panel] = f.panels, [first] = f.leases;
+  first.exit({ code: 1 });
+  const retired = Promise.withResolvers(), close = first.close;
+  first.close = async () => { await retired.promise; return close(); };
+  const restarted = f.openProject(project);
+  assert.match(panel.webview.html, /Loading project/);
+  assert.deepEqual([f.panels.length, f.launches.length, f.frames.length], [1, 1, 1]);
+  retired.resolve(); await restarted;
+  assert.equal(f.workspaces.get(panel).session, f.leases[1]);
+  assert.deepEqual([f.panels.length, f.frames.length, first.closes], [1, 2, 1]);
+  panel.dispose();
+});
 
 test('website links use a browser adapter for project entries and Assistant workspaces', async () => {
   for (const assistant of [false, true]) {
@@ -310,7 +387,7 @@ for (const language of ['en', 'zh-cn']) {
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(f.errors, [language === 'en' ? 'Unable to open the project window: CLI unavailable' : '无法打开项目窗口：CLI unavailable']);
     assert.ok(f.logs.some(line => line.includes('CLI unavailable')));
-    assert.equal(f.panels.length, 1);
+    assert.deepEqual(f.panels.map(panel => panel.disposed), [false, true]);
     assert.equal(f.leases[0].closes, 0);
     sidebar.dispose();
   });
@@ -359,8 +436,9 @@ test('restoring multiple native panels for the same entry keeps every panel and 
 test('concurrent primary panel restoration shares one startup instead of creating a second runtime', async () => {
   const project = { uri: 'file:///project', entryId: 'agent', projectType: 'bot' }, workspaces = new Map(), opening = new Map();
   let release, starts = 0;
-  const panels = [0, 1].map(() => ({ viewType: 'studio.project', disposed: false, dispose() { this.disposed = true; } }));
+  const panels = [0, 1].map(() => ({ viewType: 'studio.project', disposed: false, onDidDispose: () => ({ dispose() {} }), dispose() { this.disposed = true; } }));
   const serializer = load('projectSerializer', { initialScan: Promise.resolve(), findProject: () => project, opening,
+    trackProjectOpening: load('trackProjectOpening', { opening }),
     findWorkspace: load('findWorkspace', { workspaces }), createWorkspace: async (_project, panel) => {
       starts++;
       await new Promise(resolve => { release = resolve; });
