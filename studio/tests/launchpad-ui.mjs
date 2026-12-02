@@ -7,7 +7,7 @@ import { settingsFixture, settingsThemeCss } from './settings-ui-fixture.mjs';
 import { checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
 import { checkProfileRowInteractions } from './launchpad-profile-ui.mjs';
 import { checkStudioNoticeAcknowledgement, checkTrayClearRead } from './launchpad-profile-ui.mjs';
-import { storeFixture } from './launchpad-store-ui.mjs';
+import { checkStoreExperience, storeFixture } from './launchpad-store-ui.mjs';
 
 // Render the desktop controller, creation dialog and Settings UI with isolated host services.
 const kernel = fileURLToPath(new URL('../upstream/vscode/', import.meta.url));
@@ -67,7 +67,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { HoverService } from './src/vs/platform/hover/browser/hoverService.ts';
   import { hostedSidebarHtml } from '../../extensions/studio-workstation/src/project-sidebar-html.ts';
   import { applyRecentMetadata, RECENT_PROJECTS_KEY } from '../../extensions/studio-workstation/src/projects.ts';
-  const state = { canCreate: true, platform: window.enhanced, recent: [], recommendations: window.enhanced ? { items:window.storeFixture.recommendations } : undefined };
+  const state = { canCreate: true, platform: window.enhanced, recent: [] };
   const root = document.querySelector('.monaco-workbench');
   const [outer, inner] = root.querySelectorAll('.sash-container');
   const sashes = [new Sash(outer, {getHorizontalSashTop:()=>365}, {orientation:Orientation.HORIZONTAL}),
@@ -175,14 +175,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return {label:zh?'已关联项目':'Linked projects',emptyLabel:zh?'没有已关联的项目。':'No linked projects.',projectUris};
     }
     if (id === 'studio.internalGetAccountMenuState') return account;
-    if (id === 'studio.getStoreCatalog' || id === 'studio.getLocalCatalog') {
+    if (id === 'studio.getLocalCatalog') {
       const {page,query,type}=args[0], pageSize=2, rows=window.storeFixture.items.filter(p=>p.name.toLowerCase().includes(query.toLowerCase()) && (!type || type===p.projectType));
-      return {items:rows.slice((page-1)*pageSize,page*pageSize).map(p=>window.enhanced?{id:p.id,name:p.name,description:p.summary,version:p.version,projectType:p.projectType,images:p.images}:p),total:rows.length,pageSize};
-    }
-    if (id === 'studio.getStoreListingDetails') {
-      if (window.storePending) await window.storePending;
-      if (window.storeFailure) throw new Error('Unavailable');
-      return window.storeFixture.items.find(p=>p.id===args[0]);
+      return {items:rows.slice((page-1)*pageSize,page*pageSize),total:rows.length,pageSize};
     }
     if (id === 'studio.getSocialSnapshot') {
       if (args[1] === 'notices' && args[2] !== account.scopeKey) throw new Error('Wrong notice account');
@@ -378,11 +373,16 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     let owner=window;
     return { onMessage:messages.event, onFatalError:Event.None, onDidFocus:Event.None, onDidBlur:Event.None, onDidClickLink:Event.None,
       onMissingCsp:Event.None, onDidWheel:Event.None, onDidScroll:Event.None, onDidUpdateState:Event.None,
-      intrinsicContentSize:observableValue('fixture',undefined), setContextKeyService(){},
+      intrinsicContentSize:observableValue('fixture',undefined), setContextKeyService(){}, hideFind(){},
       mountTo:parent=>{owner=parent.ownerDocument.defaultView;owner.addEventListener('message',receive);parent.append(frame);}, setHtml:html=>{window.actions.push(['setHtml',title]);frame.srcdoc=html;},
       async postMessage(msg){frame.contentWindow.postMessage(msg,window.origin);return true;}, focus:()=>frame.focus(), dispose:()=>{owner.removeEventListener('message',receive);messages.dispose();frame.remove();} };
   } };
   const webviewViews = new WebviewViewService();
+  webviewViews.register('studio.launchpadStore', { async resolve({webview}) {
+    if (!window.enhanced) throw new Error('The public edition cannot mount the online Store');
+    if (window.storeFailure) throw new Error('Store fixture unavailable');
+    webview.setHtml('<h1>' + (zh ? 'Agent 商店' : 'Agent Store') + '</h1><input aria-label="' + (zh ? '搜索项目' : 'Search projects') + '"><script>window.parent.postMessage({fixtureHost:{type:"store-ready"}}, "*");</script>');
+  } });
   const settingsResolver = webviewViews.register('studio.launchpadSettings', { async resolve({webview}) {
     if (window.settingsError) throw new Error('Settings fixture failure');
     const ready = webview.onMessage(({message}) => {
@@ -867,6 +867,7 @@ const profileRowsOnly = process.argv.includes('--profile-rows-only');
 const notificationsOnly = process.argv.includes('--notifications-only');
 const builtinProjectsOnly = process.argv.includes('--builtin-projects-only');
 const accountProjectLoadingOnly = process.argv.includes('--account-project-loading-only');
+const storeOnly = process.argv.includes('--store-only');
 try {
   const project = await browser.newPage();
   await project.route('http://127.0.0.1:4321/', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
@@ -968,6 +969,16 @@ try {
     }
     await page.evaluate(() => { window.showHome(); window.resumeHistory(); });
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'revealing the resident launchpad does not replay startup');
+    if (storeOnly) {
+      const t = (en, zh) => language === 'zh-cn' ? zh : en;
+      await page.evaluate(() => window.activateProjects());
+      await checkStoreExperience({ page, t, enhanced });
+      await page.evaluate(() => window.cleanup());
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(`${stem}: ${enhanced ? 'shared Store tab, retry and retained navigation' : 'offline catalog and example creation'} passed`);
+      continue;
+    }
     if (searchOnly) {
       page.setDefaultTimeout(6000);
       await page.evaluate(() => window.activateProjects());

@@ -23,11 +23,12 @@ export async function checkLaunchpadContrast({ page, t, enhanced }) {
   assert.ok(await contrast(create) >= 3, 'the primary action icon remains legible against its button');
   for (const icon of await home.locator('.lp-titlebar .lp-tool > .codicon').all()) assert.ok(await contrast(icon) >= 3, 'toolbar icons remain legible');
   for (const icon of await home.locator('.lp-search-field > .codicon').all()) assert.ok(await contrast(icon) >= 3, 'search icons remain legible');
-  const store = home.locator('#lp-page-store'), storeTab = home.locator('#lp-tab-store');
-  await storeTab.click(); await store.locator('.lp-store-grid button').first().waitFor();
-  const controls = store.locator('.lp-feature-controls').first();
-  for (const icon of await controls.locator('.codicon').all()) assert.ok(await contrast(icon) >= 3, 'Store actions and pagination remain legible');
-  if (enhanced) {
+  // The shared online Store is checked in its owning site; this fixture only checks native content.
+  if (!enhanced) {
+    const store = home.locator('#lp-page-store');
+    await home.locator('#lp-tab-store').click();
+    await store.locator('.lp-store-grid button').first().waitFor();
+    for (const icon of await store.locator('.lp-feature-controls .codicon').all()) assert.ok(await contrast(icon) >= 3, 'catalog controls remain legible');
     await store.locator('.lp-store-grid button').first().click();
     await store.locator('article .lp-primary .codicon').waitFor();
     assert.ok(await contrast(store.locator('article .lp-primary .codicon')) >= 3, 'the acquire action remains legible');

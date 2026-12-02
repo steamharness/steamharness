@@ -1,0 +1,521 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index e0d540ec5cf..cc0e571b3e0 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -75,6 +75,9 @@
+ .studio-launchpad .lp-tabs [aria-selected=true] { color: var(--lp-accent); border-color: currentColor; }
+ .lp-panels { position: relative; min-height: 0; min-width: 0; background: var(--lp-bg); overflow: hidden; }
+ .lp-panels > * { height: 100%; min-width: 0; }
++.lp-builtin-catalog, .lp-store-frame, .lp-store-frame-anchor { height: 100%; }
++.lp-store-frame { position: relative; }
++.lp-store-frame-status { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: center; align-items: center; justify-content: center; gap: 8px; padding: var(--lp-pad); color: var(--lp-muted); }
+ .lp-scroll { overflow: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+ .lp-scroll:hover,.lp-scroll:focus-within { scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
+ .lp-library { display: grid; grid-template-columns: clamp(168px,21%,270px) minmax(0,1fr); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadStore.ts b/src/vs/workbench/browser/studioLaunchpadStore.ts
+index 04a228a13ff..26d79f94b28 100644
+--- a/src/vs/workbench/browser/studioLaunchpadStore.ts
++++ b/src/vs/workbench/browser/studioLaunchpadStore.ts
+@@ -5,21 +5,19 @@
+ 
+ import { RunOnceScheduler } from '../../base/common/async.js';
+ import { Disposable, MutableDisposable } from '../../base/common/lifecycle.js';
+-import { storeArtwork, StoreListing, StoreListingDetails, typeLabel } from './studioLaunchpadCards.js';
++import { storeArtwork, StoreListing, typeLabel } from './studioLaunchpadCards.js';
+ import { button, element, icon, LaunchpadLabel } from './studioLaunchpadPicker.js';
+ import { LaunchpadStoreDetails } from './studioLaunchpadStoreDetails.js';
+ 
+ export interface CatalogRequest { query: string; type: string; page: number }
+ export interface CatalogPage { items: StoreListing[]; total: number; pageSize: number }
+ export interface StoreActions {
+-	catalog(request: CatalogRequest, platform: boolean): Promise<CatalogPage>;
+-	listingDetails(id: string): Promise<StoreListingDetails>;
+-	storeImage(src: string): Promise<string | undefined>;
+-	getListing(id: string, platform: boolean): void;
++	catalog(request: CatalogRequest): Promise<CatalogPage>;
++	createExample(id: string): void;
+ }
+ 
+ export class LaunchpadStore extends Disposable {
+-	readonly element = element('div', 'lp-store-page');
++	readonly element = element('div', 'lp-builtin-catalog');
+ 	private readonly catalog = element('div', 'lp-store-content lp-scroll');
+ 	private readonly details = this._register(new MutableDisposable<LaunchpadStoreDetails>());
+ 	private origin?: HTMLButtonElement;
+@@ -34,12 +32,9 @@ export class LaunchpadStore extends Disposable {
+ 	private type = '';
+ 	private page = 1;
+ 	private generation = 0;
+-	private scope?: string;
+-	private platform = false;
+ 	private loaded = false;
+ 	private featured = 0;
+ 	private data?: CatalogPage;
+-	private recommendations: StoreListing[] = [];
+ 
+ 	constructor(private readonly t: LaunchpadLabel, private readonly actions: StoreActions) {
+ 		super();
+@@ -54,25 +49,18 @@ export class LaunchpadStore extends Disposable {
+ 		this.catalog.append(bar, this.heading, this.gallery, this.status, this.results, this.pager); this.element.append(this.catalog);
+ 	}
+ 
+-	update(visible: boolean, platform: boolean, server: string | undefined, recommendations: StoreListing[]): void {
+-		const key = `${platform}:${server ?? ''}`;
+-		if (this.scope !== key) {
+-			this.showCatalog(false); this.debounce.cancel();
+-			++this.generation; this.scope = key; this.platform = platform; this.loaded = false; this.data = undefined; this.page = 1; this.featured = 0;
+-			this.results.replaceChildren(); this.gallery.replaceChildren(); this.pager.replaceChildren();
+-		}
+-		if (JSON.stringify(recommendations) !== JSON.stringify(this.recommendations)) { this.recommendations = recommendations; this.renderFeature(); }
++	update(visible: boolean): void {
+ 		if (visible && !this.loaded) { void this.load(); }
+ 	}
+ 
+ 	private async load(): Promise<void> {
+ 		this.debounce.cancel(); const generation = ++this.generation; this.loaded = true;
+ 		const t = this.t;
+-		this.heading.textContent = this.platform ? t('Agent Store', 'Agent 商店') : t('Built-in catalog', '内置目录');
++		this.heading.textContent = t('Built-in catalog', '内置目录');
+ 		for (const b of this.categories.querySelectorAll('button')) { b.setAttribute('aria-pressed', String(b.dataset.id === this.type)); }
+ 		this.catalog.setAttribute('aria-busy', 'true'); this.status.textContent = this.data ? '' : t('Loading catalog…', '正在读取目录…');
+ 		try {
+-			const data = await this.actions.catalog({ query: this.search.value.trim(), type: this.type, page: this.page }, this.platform);
++			const data = await this.actions.catalog({ query: this.search.value.trim(), type: this.type, page: this.page });
+ 			if (generation !== this.generation) { return; }
+ 			if (!data || !Array.isArray(data.items) || !(data.pageSize > 0)) { throw new Error(); }
+ 			this.data = data; this.render();
+@@ -83,7 +71,7 @@ export class LaunchpadStore extends Disposable {
+ 	}
+ 
+ 	private showDetails(p: StoreListing, origin: HTMLButtonElement): void {
+-		const view = new LaunchpadStoreDetails(this.t, p, this.platform, this.actions, () => this.showCatalog(true));
++		const view = new LaunchpadStoreDetails(this.t, p, this.actions, () => this.showCatalog(true));
+ 		this.details.value = view; this.origin = origin; this.catalog.hidden = true; this.element.append(view.element); view.title.focus({ preventScroll: true });
+ 	}
+ 
+@@ -98,13 +86,12 @@ export class LaunchpadStore extends Disposable {
+ 	}
+ 
+ 	private cover(p: StoreListing): HTMLElement {
+-		const src = p.images?.[0];
+-		return storeArtwork(p, src && this.platform ? this.actions.storeImage(src) : src);
++		return storeArtwork(p, p.images?.[0]);
+ 	}
+ 
+ 	private renderFeature(): void {
+ 		const t = this.t;
+-		const offers = this.recommendations.length ? this.recommendations.map(item => this.data?.items.find(p => p.id === item.id) ?? item) : this.data?.items ?? [];
++		const offers = this.data?.items ?? [];
+ 		const p = offers[this.featured % (offers.length || 1)];
+ 		this.gallery.hidden = !p || !!this.search.value || !!this.type || this.page !== 1;
+ 		if (!p || this.gallery.hidden) { this.gallery.onclick = null; this.gallery.replaceChildren(); return; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadStoreDetails.ts b/src/vs/workbench/browser/studioLaunchpadStoreDetails.ts
+index e4728ea410e..f1b345995fa 100644
+--- a/src/vs/workbench/browser/studioLaunchpadStoreDetails.ts
++++ b/src/vs/workbench/browser/studioLaunchpadStoreDetails.ts
+@@ -16,37 +16,19 @@ export class LaunchpadStoreDetails extends Disposable {
+ 	private readonly mark = element('div', 'lp-listing-mark');
+ 	private readonly summary = element('p', 'lp-listing-summary');
+ 	private readonly content = element('div', 'lp-listing-body');
+-	private readonly status = element('div', 'lp-listing-status');
+-	private readonly acquire: HTMLButtonElement;
+ 
+-	constructor(private readonly t: LaunchpadLabel, private readonly listing: StoreListing, private readonly platform: boolean, private readonly actions: StoreActions, back: () => void) {
++	constructor(private readonly t: LaunchpadLabel, listing: StoreListing, actions: StoreActions, back: () => void) {
+ 		super();
+ 		const trail = element('div', 'lp-listing-trail');
+-		trail.append(button(platform ? t('Back to Store', '返回商店') : t('Back to catalog', '返回目录'), 'arrow-left', back), icon('chevron-right'), element('span', '', t('Project details', '项目详情')));
++		trail.append(button(t('Back to catalog', '返回目录'), 'arrow-left', back), icon('chevron-right'), element('span', '', t('Project details', '项目详情')));
+ 		this.title.tabIndex = -1; this.title.textContent = listing.name;
+ 		this.mark.append(storeArtwork(listing));
+ 		const identity = element('div', 'lp-listing-identity'); identity.append(this.title, this.summary);
+-		this.summary.hidden = !platform || !listing.description; this.summary.textContent = listing.description ?? '';
+-		this.acquire = button(platform ? t('Get agent', '获取 Agent') : t('Create from example', '从示例创建'), platform ? 'cloud-download' : 'add', () => actions.getListing(listing.id, platform), 'lp-primary');
+-		const head = element('header', 'lp-listing-head'); head.append(this.mark, identity, this.acquire);
+-		this.status.setAttribute('role', 'status'); this.element.append(trail, head, this.status, this.content);
++		const acquire = button(t('Create from example', '从示例创建'), 'add', () => actions.createExample(listing.id), 'lp-primary');
++		const head = element('header', 'lp-listing-head'); head.append(this.mark, identity, acquire);
++		this.element.append(trail, head, this.content);
+ 		this.element.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); back(); } });
+-		void this.load();
+-	}
+-
+-	private async load(): Promise<void> {
+-		this.acquire.disabled = true;
+-		this.status.textContent = this.t('Loading project details…', '正在加载项目详情…');
+-		this.content.setAttribute('aria-busy', 'true');
+-		try {
+-			const p = this.platform ? await this.actions.listingDetails(this.listing.id) : this.listing;
+-			if (this._store.isDisposed) { return; }
+-			if (p?.id !== this.listing.id) { throw new Error(); }
+-			this.render(p); this.status.textContent = ''; this.acquire.disabled = false;
+-		} catch {
+-			if (this._store.isDisposed) { return; }
+-			this.status.replaceChildren(this.t('Project details unavailable.', '暂时无法读取项目详情。'), button(this.t('Retry', '重试'), 'refresh', () => { this.title.focus(); void this.load(); }, 'lp-link'));
+-		} finally { this.content.setAttribute('aria-busy', 'false'); }
++		this.render(listing);
+ 	}
+ 
+ 	private render(p: StoreListingDetails): void {
+@@ -75,22 +57,21 @@ export class LaunchpadStoreDetails extends Disposable {
+ 	private screenshots(name: string, images: string[]): HTMLElement {
+ 		const t = this.t, section = element('section', 'lp-listing-screens'), bar = element('header');
+ 		bar.append(element('h2', '', t('Screenshots', '项目截图')));
+-		const frame = element('div', 'lp-listing-frame'), count = element('span'); let index = 0, revision = 0;
+-		const show = async () => {
+-			const current = ++revision; count.textContent = `${index + 1} / ${images.length}`;
++		const frame = element('div', 'lp-listing-frame'), count = element('span'); let index = 0;
++		const show = () => {
++			count.textContent = `${index + 1} / ${images.length}`;
+ 			const unavailable = () => element('span', '', t('Screenshot unavailable.', '截图暂时无法显示。'));
+-			frame.replaceChildren(); const src = this.platform ? await this.actions.storeImage(images[index]).catch(() => undefined) : images[index];
+-			if (current !== revision || this._store.isDisposed) { return; }
++			const src = images[index];
+ 			if (!src) { frame.replaceChildren(unavailable()); return; }
+ 			const img = picture(src); img.alt = t(`${name}, screenshot ${index + 1}`, `${name}，截图 ${index + 1}`);
+ 			img.addEventListener('error', () => img.replaceWith(unavailable()), { once: true }); frame.replaceChildren(img);
+ 		};
+ 		if (images.length > 1) {
+ 			const controls = element('div', 'lp-screen-controls');
+-			const step = (n: number, glyph: string, label: string) => { const b = button('', glyph, () => { index = (index + n + images.length) % images.length; void show(); }); b.title = label; b.setAttribute('aria-label', label); return b; };
++			const step = (n: number, glyph: string, label: string) => { const b = button('', glyph, () => { index = (index + n + images.length) % images.length; show(); }); b.title = label; b.setAttribute('aria-label', label); return b; };
+ 			count.setAttribute('aria-live', 'polite'); controls.append(step(-1, 'chevron-left', t('Previous screenshot', '上一张截图')), count, step(1, 'chevron-right', t('Next screenshot', '下一张截图'))); bar.append(controls);
+ 		}
+-		void show(); section.append(bar, frame); return section;
++		show(); section.append(bar, frame); return section;
+ 	}
+ 
+ 	override dispose(): void { this.element.remove(); super.dispose(); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadStoreFrame.ts b/src/vs/workbench/browser/studioLaunchpadStoreFrame.ts
+new file mode 100644
+index 00000000000..e765d59e1b8
+--- /dev/null
++++ b/src/vs/workbench/browser/studioLaunchpadStoreFrame.ts
+@@ -0,0 +1,104 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { addDisposableListener } from '../../base/browser/dom.js';
++import { mainWindow } from '../../base/browser/window.js';
++import { RunOnceScheduler } from '../../base/common/async.js';
++import { CancellationTokenSource } from '../../base/common/cancellation.js';
++import { Emitter } from '../../base/common/event.js';
++import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
++import { IOverlayWebview, IWebviewService } from '../contrib/webview/browser/webview.js';
++import { IWebviewViewService } from '../contrib/webviewView/browser/webviewViewService.js';
++import { button, element, LaunchpadLabel } from './studioLaunchpadPicker.js';
++
++const viewType = 'studio.launchpadStore';
++
++/** The launchpad owns the tab and its lifetime. The extension provider owns the online content. */
++export class StudioLaunchpadStoreFrame extends Disposable {
++
++	readonly element = element('div', 'lp-store-frame');
++	private readonly status = element('div', 'lp-store-frame-status');
++	private readonly anchor = element('div', 'lp-store-frame-anchor');
++	private readonly current = this._register(new MutableDisposable<{ webview: IOverlayWebview; visibility: Emitter<boolean>; ready: boolean; dispose(): void }>());
++	private visible = false;
++	private failed = false;
++
++	constructor(private readonly t: LaunchpadLabel, private readonly openExternal: () => void, private readonly webviews: IWebviewService, private readonly webviewViews: IWebviewViewService) {
++		super();
++		this.status.setAttribute('role', 'status');
++		this.anchor.tabIndex = -1;
++		this.element.append(this.status, this.anchor);
++	}
++
++	setVisible(visible: boolean): void {
++		if (visible === this.visible) { return; }
++		this.visible = visible;
++		const state = this.current.value;
++		if (state) {
++			if (visible) { state.webview.claim(this, mainWindow, undefined); }
++			else { state.webview.release(this); }
++			state.visibility.fire(visible);
++		} else if (visible && !this.failed) {
++			void this.load();
++		}
++	}
++
++	private async load(): Promise<void> {
++		this.failed = false;
++		const { t } = this;
++		const title = t('Agent Store', 'Agent 商店');
++		const focused = this.status.contains(this.status.ownerDocument.activeElement);
++		this.status.hidden = false;
++		this.status.textContent = t('Loading Store…', '正在加载商店…');
++		const lifetime = new DisposableStore();
++		const source = new CancellationTokenSource();
++		const fail = () => {
++			if (lifetime.isDisposed) { return; }
++			this.failed = true;
++			this.current.clear();
++			lifetime.dispose();
++			this.anchor.tabIndex = -1;
++			this.status.hidden = false;
++			const retry = button(t('Retry', '重试'), 'refresh', () => void this.load(), 'lp-outline');
++			this.status.replaceChildren(element('span', '', t('Store is temporarily unavailable.', '商店暂时无法加载。')), retry,
++				button(t('Open Store in Browser', '在浏览器打开商店'), 'link-external', this.openExternal, 'lp-outline'));
++			if (focused && this.visible) { retry.focus(); }
++		};
++		lifetime.add(toDisposable(() => source.dispose(true)));
++		try {
++			const webview = lifetime.add(this.webviews.createWebviewOverlay({ providedViewType: viewType, title, options: { retainContextWhenHidden: true }, contentOptions: {}, extension: undefined }));
++			const visibility = lifetime.add(new Emitter<boolean>());
++			const state = { webview, visibility, ready: false, dispose: () => lifetime.dispose() };
++			this.current.value = state;
++			// Do not cover the loading/retry controls with a blank frame or focus its contents before it responds.
++			const container = webview.container;
++			container.style.opacity = '0';
++			container.inert = true;
++			const deadline = lifetime.add(new RunOnceScheduler(fail, 15_000));
++			lifetime.add(webview.onMessage(({ message }) => {
++				if (message?.type !== 'store-ready' || state.ready) { return; }
++				state.ready = true;
++				deadline.cancel();
++				this.status.hidden = true;
++				container.style.opacity = '';
++				container.inert = false;
++				this.anchor.tabIndex = 0;
++			}));
++			lifetime.add(webview.onFatalError(fail));
++			lifetime.add(addDisposableListener(this.anchor, 'focus', () => { if (state.ready && this.visible) { webview.focus(); } }));
++			this.anchor.setAttribute('aria-label', title);
++			webview.claim(this, mainWindow, undefined);
++			webview.setAnchorElement(this.anchor, this.element);
++			deadline.schedule();
++			await this.webviewViews.resolve(viewType, {
++				title, webview, onDidChangeVisibility: visibility.event, onDispose: webview.onDidDispose,
++				dispose: () => { if (!lifetime.isDisposed) { fail(); } },
++				show: preserveFocus => { if (!preserveFocus && this.visible && state.ready && !lifetime.isDisposed) { webview.focus(); } },
++			}, source.token);
++		} catch {
++			fail();
++		}
++	}
++}
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index a4384c61c3c..42b1c4dcaaa 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -7,11 +7,12 @@ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { Disposable } from '../../base/common/lifecycle.js';
+ import type { IQuickInputService } from '../../platform/quickinput/common/quickInput.js';
+ import { STEAMHARNESS_ICON_DATA_URI } from '../common/studioBranding.js';
+-import { glyph, LaunchpadProject, picture, StoreListing } from './studioLaunchpadCards.js';
++import { glyph, LaunchpadProject, picture } from './studioLaunchpadCards.js';
+ import { LaunchpadLibrary, LibraryActions, LibraryProjectCategory } from './studioLaunchpadLibrary.js';
+ import { button, element, icon, LaunchpadLabel, LaunchpadOption, LaunchpadPicker, LaunchpadSearch } from './studioLaunchpadPicker.js';
+ import { avatar, InboxAction, LaunchpadAccount, LaunchpadInbox, LaunchpadProfile, ProfileActions, StudioNotice } from './studioLaunchpadProfile.js';
+ import { LaunchpadStore, StoreActions } from './studioLaunchpadStore.js';
++import { StudioLaunchpadStoreFrame } from './studioLaunchpadStoreFrame.js';
+ import { StudioLaunchpadUpdate, type LaunchpadVersion } from './studioLaunchpadUpdate.js';
+ import { projectAvatarSource } from './studioProjectDetails.js';
+ 
+@@ -19,7 +20,7 @@ export type { LaunchpadProject, LaunchpadAccount, LaunchpadInbox };
+ export interface LaunchpadState {
+ 	windows: LaunchpadProject[]; recent: LaunchpadProject[]; platform: boolean; canCreate: boolean;
+ 	builtinProjects?: LaunchpadProject[];
+-	account?: LaunchpadAccount; inbox?: LaunchpadInbox; store?: { items: StoreListing[] }; notices: StudioNotice[]; notificationUnread: boolean;
++	account?: LaunchpadAccount; inbox?: LaunchpadInbox; notices: StudioNotice[]; notificationUnread: boolean;
+ 	dismissedSocialNoticeIds?: ReadonlySet<string>;
+ 	libraryCategory?: LibraryProjectCategory;
+ 	libraryLoading?: boolean;
+@@ -29,7 +30,6 @@ interface LaunchpadActions extends LibraryActions, StoreActions {
+ 	account?(): void;
+ 	profile?: ProfileActions & { readNotice(id: string): void };
+ 	resource(id: 'docs' | 'github' | 'server'): void;
+-	openStore(): void;
+ }
+ type Tab = 'store' | 'library' | 'community' | 'profile';
+ 
+@@ -48,13 +48,14 @@ export class StudioLaunchpadView extends Disposable {
+ 	private readonly picker: LaunchpadPicker;
+ 	private readonly search: LaunchpadSearch;
+ 	private readonly store: LaunchpadStore;
++	private readonly storePage = element('div', 'lp-store-page');
+ 	private readonly library: LaunchpadLibrary;
+ 	private readonly profile?: LaunchpadProfile;
+ 	private readonly t: LaunchpadLabel;
+ 	private active: Tab = 'library';
+ 	private state?: LaunchpadState;
+ 
+-	constructor(language: string, private readonly actions: LaunchpadActions, quickInput: IQuickInputService, release?: LaunchpadVersion) {
++	constructor(language: string, private readonly actions: LaunchpadActions, quickInput: IQuickInputService, private readonly onlineStore?: StudioLaunchpadStoreFrame, release?: LaunchpadVersion) {
+ 		super();
+ 		const zh = language.toLowerCase().startsWith('zh'), t = this.t = (en, cn) => zh ? cn : en;
+ 		this.picker = new LaunchpadPicker(t);
+@@ -93,20 +94,26 @@ export class StudioLaunchpadView extends Disposable {
+ 		const navigation = element('div', 'lp-navigation'); this.tabs.setAttribute('role', 'tablist'); this.tabs.setAttribute('aria-label', t('Launchpad navigation', '启动台导航'));
+ 		for (const [id, name] of [['store', t('Store', '商店')], ['library', t('Library', '仓库')], ['community', t('Community', '社区')], ['profile', t('My Studio', '我的')]] as const) {
+ 			if (id === 'profile' && !actions.profile) { continue; }
+-			const b = button(name, '', () => id === 'store' ? actions.openStore() : this.select(id)); b.id = `lp-tab-${id}`; b.dataset.tab = id; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', `lp-page-${id}`); this.tabs.append(b);
++			const b = button(name, '', () => this.select(id)); b.id = `lp-tab-${id}`; b.dataset.tab = id; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', `lp-page-${id}`); this.tabs.append(b);
+ 		}
+ 		this.tabs.addEventListener('keydown', e => {
+ 			const buttons = Array.from(this.tabs.querySelectorAll('button')), i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+ 			if (i < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { return; }
+-			e.preventDefault(); const next = buttons[e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (i + (e.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length]; next.focus(); if (next.dataset.tab === 'store') actions.openStore(); else this.select(next.dataset.tab as Tab);
++			e.preventDefault(); const next = buttons[e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (i + (e.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length]; next.focus(); this.select(next.dataset.tab as Tab);
+ 		});
+ 		navigation.append(this.tabs);
+ 		this.library = this._register(new LaunchpadLibrary(t, actions));
+ 		this._register(addDisposableListener(this.element.ownerDocument, 'visibilitychange', () => this.updateLibraryVisibility()));
+ 		this.store = this._register(new LaunchpadStore(t, actions));
++		this.storePage.append(this.store.element);
++		if (onlineStore) {
++			this._register(onlineStore);
++			onlineStore.element.hidden = true;
++			this.storePage.append(onlineStore.element);
++		}
+ 		if (actions.profile) { this.profile = this._register(new LaunchpadProfile(t, actions.profile, actions.profile.readNotice, this.picker)); }
+ 		const community = element('div', 'lp-community'); community.append(icon('organization'), element('h1', '', t('Community', '社区')), element('p', '', t('Coming soon', '暂未开放')));
+-		for (const [id, page] of [['store', this.store.element], ['library', this.library.element], ['community', community], ['profile', this.profile?.element]] as const) {
++		for (const [id, page] of [['store', this.storePage], ['library', this.library.element], ['community', community], ['profile', this.profile?.element]] as const) {
+ 			if (!page) { continue; }
+ 			page.id = `lp-page-${id}`; page.setAttribute('role', 'tabpanel'); page.setAttribute('aria-labelledby', `lp-tab-${id}`); this.panels.append(page);
+ 		}
+@@ -154,10 +161,21 @@ export class StudioLaunchpadView extends Disposable {
+ 		this.element.hidden = !visible;
+ 		this.drop.hidden = true;
+ 		this.updateLibraryVisibility();
++		this.updateStoreVisibility();
+ 	}
+ 	private updateLibraryVisibility(): void {
+ 		this.library.setVisible(this.active === 'library' && !this.element.hidden && !this.element.ownerDocument.hidden);
+ 	}
++	private updateStoreVisibility(): void {
++		const online = !!this.state?.platform;
++		const visible = this.active === 'store' && !this.element.hidden && !!this.state;
++		this.store.element.hidden = online;
++		if (this.onlineStore) {
++			this.onlineStore.element.hidden = !online;
++			this.onlineStore.setVisible(visible && online);
++		}
++		this.store.update(visible && !online);
++	}
+ 	setInboxActionBusy(action: InboxAction, busy: boolean): void { this.profile?.setInboxActionBusy(action, busy); }
+ 	focusSettings(): void { this.settingsButton.focus({ preventScroll: true }); }
+ 	closePicker(): void { this.search.close(); this.picker.close(); }
+@@ -182,7 +200,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		if (this.noticeContent.textContent !== preview) { this.noticeContent.textContent = this.latestNotice.title = preview; }
+ 		this.bell.classList.toggle('lp-has-unread', state.notificationUnread);
+ 		this.library.update(state.recent, state.windows, state.canCreate, state.platform && state.account?.signedIn ? state.account.scopeKey ?? 'signed-in' : '', state.libraryCategory, state.builtinProjects, state.libraryLoading);
+-		this.store.update(this.active === 'store', state.platform, state.account?.scopeKey ?? state.account?.storeScopeKey, state.store?.items ?? []);
++		this.updateStoreVisibility();
+ 		this.profile?.update(this.active === 'profile', state.platform, state.account, state.inbox, state.notices, state.notificationUnread, state.dismissedSocialNoticeIds);
+ 		this.picker.update();
+ 		this.search.update();
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 8f266c619b6..945d0be962a 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -40,7 +40,8 @@ import { StudioLaunchpadSettings } from './studioLaunchpadSettings.js';
+ import { projectUsageBridge } from './studioProjectUsage.js';
+ import { projectRuntimeDependencyReader } from './studioProjectDetails.js';
+ import { CatalogPage } from './studioLaunchpadStore.js';
+-import { LaunchpadProjectMetadata, StoreListingDetails, projectCoverReader } from './studioLaunchpadCards.js';
++import { StudioLaunchpadStoreFrame } from './studioLaunchpadStoreFrame.js';
++import { LaunchpadProjectMetadata, projectCoverReader } from './studioLaunchpadCards.js';
+ import type { LibraryDetailAction } from './studioLaunchpadLibrary.js';
+ import { StudioNotificationInbox } from './studioNotificationInbox.js';
+ import { openStudioWebIm } from './studioWebLaunchpadApp.js';
+@@ -127,6 +128,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 	) {
+ 		super();
+ 		const run = (operation: Promise<unknown>) => { void operation.catch(error => notifications.error(error)); };
++		const storeFrame = new StudioLaunchpadStoreFrame(studioLabel, () => run(commands.executeCommand('studio.openStoreInBrowser')), webviews, webviewViews);
+ 		this.view = this._register(new StudioLaunchpadView(getNLSLanguage() ?? 'en', {
+ 			open: () => run(this.pickAndOpen('folder')),
+ 			workspace: () => run(this.pickAndOpen('workspace')),
+@@ -196,20 +198,13 @@ export class StudioWebLaunchpad extends Disposable {
+ 				},
+ 			},
+ 			resource: id => run(id === 'github' ? opener.open(URI.parse('https://github.com/steamharness/steamharness'), { openExternal: true }) : commands.executeCommand('studio.openLaunchpadResource', id)),
+-			openStore: () => this.view.select('store'),
+-			catalog: async (request, platform) => {
+-				const page = await commands.executeCommand<CatalogPage>(platform ? 'studio.getStoreCatalog' : 'studio.getLocalCatalog', request);
++			catalog: async request => {
++				const page = await commands.executeCommand<CatalogPage>('studio.getLocalCatalog', request);
+ 				if (!page) { throw new Error('Catalog unavailable'); }
+ 				return page;
+ 			},
+-			listingDetails: async id => {
+-				const item = await commands.executeCommand<StoreListingDetails>('studio.getStoreListingDetails', id);
+-				if (!item) { throw new Error('Project details unavailable'); }
+-				return item;
+-			},
+-			storeImage: async src => src.startsWith('http:') ? commands.executeCommand<string | undefined>('studio.readLocalStoreImage', src) : src,
+-			getListing: (id, platform) => run(commands.executeCommand(platform ? 'studio.getStoreListing' : 'studio.createExample', id)),
+-		}, quickInput, {
++			createExample: id => run(commands.executeCommand('studio.createExample', id)),
++		}, quickInput, storeFrame, {
+ 			version: product.studioVersion,
+ 			openAbout: () => run(commands.executeCommand('studio.openSettings', { section: 'about', target: 'user' })),
+ 		}));
+@@ -478,7 +473,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 		this.view.update({ windows: [], recent: recent?.filter(project => !builtins.has(project.uri)).map(project =>
+ 			this.missingProjects.has(project.uri) ? { ...project, missing: true } : project) ?? [], builtinProjects: this.builtinProjects,
+ 			libraryLoading: recent === undefined,
+-			platform: !!state?.platform, account: this.account, inbox: this.inbox, store: state?.recommendations, canCreate: !!state?.canCreate && !state.busy,
++			platform: !!state?.platform, account: this.account, inbox: this.inbox, canCreate: !!state?.canCreate && !state.busy,
+ 			notices: this.notices.list(), notificationUnread: this.socialUnread || this.notices.hasUnread(), dismissedSocialNoticeIds: this.notices.dismissedSocialNoticeIds });
+ 	}
+ 
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 535ef6fe48c..8eee1a0212f 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -54,7 +54,8 @@ import { LaunchpadInbox, LaunchpadProject, LaunchpadState, StudioLaunchpadView }
+ import { LaunchpadApp, LaunchpadAppView, StudioChatWindow } from './studioChatWindow.js';
+ import { InboxAction, LaunchpadDirectory, LaunchpadMenuAccount, SocialResult, StudioNotice, studioNoticeTitle } from '../browser/studioLaunchpadProfile.js';
+ import { CatalogPage } from '../browser/studioLaunchpadStore.js';
+-import { LaunchpadProjectMetadata, StoreListingDetails, projectCoverReader } from '../browser/studioLaunchpadCards.js';
++import { StudioLaunchpadStoreFrame } from '../browser/studioLaunchpadStoreFrame.js';
++import { LaunchpadProjectMetadata, projectCoverReader } from '../browser/studioLaunchpadCards.js';
+ import type { LibraryDetailAction, LibraryProjectCategory } from '../browser/studioLaunchpadLibrary.js';
+ import { StudioLaunchpadSettings } from '../browser/studioLaunchpadSettings.js';
+ import '../browser/media/studioLaunchpad.css';
+@@ -147,6 +148,8 @@ export class StudioLaunchpad extends Disposable {
+ 			}
+ 		}
+ 		const run = (action: Promise<unknown>) => { void action.catch(error => notifications.error(error)); };
++		const storeFrame = new StudioLaunchpadStoreFrame((en, zh) => this.language.startsWith('zh') ? zh : en,
++			() => run(commands.executeCommand('studio.openStoreInBrowser')), webviews, webviewViews);
+ 		this.view = this._register(new StudioLaunchpadView(this.language, {
+ 			open: () => run(dialogs.pickFolderAndOpen({ forceNewWindow: true })),
+ 			workspace: () => run(dialogs.pickWorkspaceAndOpen({ forceNewWindow: true })),
+@@ -182,10 +185,8 @@ export class StudioLaunchpad extends Disposable {
+ 					if (result?.chatUser) { await this.openInbox(undefined, result.chatUser, undefined, project.name); }
+ 				} catch (error) { notifications.error(error); }
+ 			},
+-			catalog: async (request, platform) => { const page = await commands.executeCommand<CatalogPage>(platform ? 'studio.getStoreCatalog' : 'studio.getLocalCatalog', request); if (!page) { throw new Error('Catalog unavailable'); } return page; },
+-			listingDetails: async id => { const item = await commands.executeCommand<StoreListingDetails>('studio.getStoreListingDetails', id); if (!item) { throw new Error('Project details unavailable'); } return item; },
+-			storeImage: async src => src.startsWith('http:') ? commands.executeCommand<string | undefined>('studio.readLocalStoreImage', src) : src,
+-			getListing: (id, platform) => run(commands.executeCommand(platform ? 'studio.getStoreListing' : 'studio.createExample', id)),
++			catalog: async request => { const page = await commands.executeCommand<CatalogPage>('studio.getLocalCatalog', request); if (!page) { throw new Error('Catalog unavailable'); } return page; },
++			createExample: id => run(commands.executeCommand('studio.createExample', id)),
+ 			profile: {
+ 				contextMenu,
+ 				signIn: () => run(commands.executeCommand('studio.launchpadSignIn')),
+@@ -217,8 +218,7 @@ export class StudioLaunchpad extends Disposable {
+ 				readAllNotices: () => this.markAllNoticesRead(),
+ 			},
+ 			resource: id => run(id === 'github' ? opener.open(URI.parse('https://github.com/steamharness/steamharness'), { openExternal: true }) : commands.executeCommand('studio.openLaunchpadResource', id)),
+-			openStore: () => run(commands.executeCommand('studio.openStore')),
+-		}, quickInput, {
++		}, quickInput, storeFrame, {
+ 			version: product.studioVersion,
+ 			openAbout: () => run(commands.executeCommand('studio.openSettings', { section: 'about', target: 'user' })),
+ 			updater: product.updateUrl ? updates : undefined,
+@@ -871,7 +871,7 @@ export class StudioLaunchpad extends Disposable {
+ 		const builtinProjects = this.builtinProjects?.map(row => ({ ...row, windowId: live.get(row.uri)?.windowId }));
+ 		this.view.update({ windows: windows.filter(visible).map(row => enrich(row)), recent: [...history.values()].map(row => enrich(row, live.get(row.uri))), canCreate: !!state?.canCreate && !state.busy,
+ 			libraryLoading: loading,
+-			platform: !!state?.platform, account: this.account, store: state?.recommendations, inbox: this.inbox, notices: this.notices.list(), notificationUnread: this.socialUnread || this.notices.hasUnread(),
++			platform: !!state?.platform, account: this.account, inbox: this.inbox, notices: this.notices.list(), notificationUnread: this.socialUnread || this.notices.hasUnread(),
+ 			dismissedSocialNoticeIds: this.notices.dismissedSocialNoticeIds,
+ 			libraryCategory: this.libraryCategory, builtinProjects });
+ 	}

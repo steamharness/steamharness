@@ -42,42 +42,41 @@ export function storeFixture(zh) {
     },
     checklist,
   ];
-  return {
-    items,
-    recommendations: [checklist, items[1]].map(({ id, name, summary }) => ({
-      id,
-      name,
-      description: summary,
-    })),
-  };
+  return { items };
 }
 
 import assert from "node:assert/strict";
 
-export async function checkStoreExperience({ page, t }) {
+export async function checkStoreExperience({ page, t, enhanced }) {
   const tab = page.locator("#lp-tab-store"),
     home = page.locator(".studio-launchpad");
-  const before = () =>
-    page.evaluate(
-      () => window.actions.filter(([id]) => id === "studio.openStore").length,
-    );
-  const count = await before();
+  const title = t('Agent Store', 'Agent 商店');
+  if (enhanced) await page.evaluate(() => { window.storeFailure = true; });
   await tab.click();
-  assert.equal(
-    await before(),
-    count + 1,
-    "the Store tab opens the shared Store surface",
-  );
-  assert.equal(
-    await tab.getAttribute("aria-selected"),
-    "false",
-    "the shared Store opens without switching the native catalog tab",
-  );
-  assert.equal(
-    await home.locator("#lp-page-store").isVisible(),
-    false,
-    "the native Store page remains a fallback, not the primary surface",
-  );
-  const labels = await tab.textContent();
-  assert.ok(labels?.includes(t("Store", "商店")));
+  assert.equal(await tab.getAttribute('aria-selected'), 'true');
+  const panel = home.locator('#lp-page-store');
+  if (!enhanced) {
+    await panel.getByRole('heading', { name: t('Built-in catalog', '内置目录') }).waitFor();
+    await panel.locator('.lp-store-grid .lp-library-card').first().click();
+    await panel.getByRole('button', { name: t('Create from example', '从示例创建') }).waitFor();
+    assert.equal(await page.locator(`iframe[title="${title}"]`).count(), 0);
+    return;
+  }
+  const retry = panel.getByRole('button', { name: t('Retry', '重试') });
+  await retry.waitFor();
+  await panel.getByRole('button', { name: t('Open Store in Browser', '在浏览器打开商店') }).click();
+  assert.deepEqual(await page.evaluate(() => window.actions.at(-1)), ['studio.openStoreInBrowser']);
+  await page.evaluate(() => { window.storeFailure = false; });
+  await retry.click();
+  const selector = `iframe[title="${title}"]`;
+  const frame = page.frameLocator(selector);
+  await frame.getByRole('heading', { name: title }).waitFor();
+  assert.equal(await panel.getByRole('heading', { name: t('Built-in catalog', '内置目录') }).count(), 0);
+  const search = frame.getByRole('textbox', { name: t('Search projects', '搜索项目') });
+  await search.fill('retained search');
+  await page.locator('#lp-tab-library').click();
+  await page.locator(selector).waitFor({ state: 'hidden' });
+  await tab.click();
+  assert.equal(await search.inputValue(), 'retained search');
+  assert.equal(await page.evaluate(() => window.actions.some(([name]) => name === 'studio.getLocalCatalog')), false);
 }
