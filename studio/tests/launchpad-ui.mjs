@@ -381,7 +381,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   webviewViews.register('studio.launchpadStore', { async resolve({webview}) {
     if (!window.enhanced) throw new Error('The public edition cannot mount the online Store');
     if (window.storeFailure) throw new Error('Store fixture unavailable');
-    webview.setHtml('<h1>' + (zh ? 'Agent 商店' : 'Agent Store') + '</h1><input aria-label="' + (zh ? '搜索项目' : 'Search projects') + '"><script>window.parent.postMessage({fixtureHost:{type:"store-ready"}}, "*");</script>');
+    const ready = window.pauseStoreReady ? '' : '<script>window.parent.postMessage({fixtureHost:{type:"store-ready"}}, "*");</script>';
+    webview.setHtml('<h1>' + (zh ? 'Agent 商店' : 'Agent Store') + '</h1><input aria-label="' + (zh ? '搜索项目' : 'Search projects') + '">' + ready);
   } });
   const settingsResolver = webviewViews.register('studio.launchpadSettings', { async resolve({webview}) {
     if (window.settingsError) throw new Error('Settings fixture failure');

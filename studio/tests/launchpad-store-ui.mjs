@@ -66,13 +66,21 @@ export async function checkStoreExperience({ page, t, enhanced }) {
   await retry.waitFor();
   await panel.getByRole('button', { name: t('Open Store in Browser', '在浏览器打开商店') }).click();
   assert.deepEqual(await page.evaluate(() => window.actions.at(-1)), ['studio.openStoreInBrowser']);
-  await page.evaluate(() => { window.storeFailure = false; });
+  await page.evaluate(() => { window.storeFailure = false; window.pauseStoreReady = true; });
   await retry.click();
   const selector = `iframe[title="${title}"]`;
   const frame = page.frameLocator(selector);
+  await panel.getByText(t('Loading Store…', '正在加载商店…')).waitFor();
+  assert.deepEqual(await page.locator(selector).evaluate(iframe => ({
+    inert: iframe.parentElement.inert,
+    opacity: getComputedStyle(iframe.parentElement).opacity,
+  })), { inert: true, opacity: '0' });
+  await frame.locator('body').evaluate(() => window.parent.postMessage({ fixtureHost: { type: 'store-ready' } }, '*'));
   await frame.getByRole('heading', { name: title }).waitFor();
   assert.equal(await panel.getByRole('heading', { name: t('Built-in catalog', '内置目录') }).count(), 0);
   const search = frame.getByRole('textbox', { name: t('Search projects', '搜索项目') });
+  await search.click({ timeout: 4500 });
+  assert.equal(await search.evaluate(input => input.ownerDocument.activeElement === input), true);
   await search.fill('retained search');
   await page.locator('#lp-tab-library').click();
   await page.locator(selector).waitFor({ state: 'hidden' });

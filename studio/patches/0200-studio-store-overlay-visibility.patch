@@ -1,0 +1,23 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadStoreFrame.ts b/src/vs/workbench/browser/studioLaunchpadStoreFrame.ts
+index e765d59e1b8..6c21da74c23 100644
+--- a/src/vs/workbench/browser/studioLaunchpadStoreFrame.ts
++++ b/src/vs/workbench/browser/studioLaunchpadStoreFrame.ts
+@@ -72,6 +72,7 @@ export class StudioLaunchpadStoreFrame extends Disposable {
+ 			const visibility = lifetime.add(new Emitter<boolean>());
+ 			const state = { webview, visibility, ready: false, dispose: () => lifetime.dispose() };
+ 			this.current.value = state;
++			webview.claim(this, mainWindow, undefined);
+ 			// Do not cover the loading/retry controls with a blank frame or focus its contents before it responds.
+ 			const container = webview.container;
+ 			container.style.opacity = '0';
+@@ -89,8 +90,8 @@ export class StudioLaunchpadStoreFrame extends Disposable {
+ 			lifetime.add(webview.onFatalError(fail));
+ 			lifetime.add(addDisposableListener(this.anchor, 'focus', () => { if (state.ready && this.visible) { webview.focus(); } }));
+ 			this.anchor.setAttribute('aria-label', title);
+-			webview.claim(this, mainWindow, undefined);
+-			webview.setAnchorElement(this.anchor, this.element);
++			// The anchor already fills the fixed Store panel. Clipping its wrapper would create a separate stacking context below the launchpad.
++			webview.setAnchorElement(this.anchor);
+ 			deadline.schedule();
+ 			await this.webviewViews.resolve(viewType, {
+ 				title, webview, onDidChangeVisibility: visibility.event, onDispose: webview.onDidDispose,
