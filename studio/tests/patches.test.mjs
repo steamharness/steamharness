@@ -20,6 +20,7 @@ async function fixture(t) {
   const upstream = path.join(root, 'vscode');
   for (const name of ['vscode', 'patches', 'config']) { await fs.mkdir(path.join(root, name)); }
   git(upstream, ['init', '-q']);
+  git(upstream, ['config', 'core.autocrlf', 'false']);
   await fs.writeFile(path.join(upstream, 'core.txt'), original);
   git(upstream, ['add', '.']); commit(upstream);
   const index = path.join(upstream, git(upstream, ['rev-parse', '--git-path', 'index']).trim());

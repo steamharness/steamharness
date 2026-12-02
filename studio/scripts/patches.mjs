@@ -4,11 +4,15 @@ import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
-function git(upstream, args, env = {}) {
+function git(upstream, args, env = {}, input) {
   return execFileSync('git', args, {
     cwd: upstream, env: { ...process.env, ...env }, encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024,
+    input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024,
   });
+}
+
+function apply(upstream, patch, flags, env) {
+  return git(upstream, ['apply', ...flags, '-'], env, patch.content);
 }
 
 async function integratedPatches(root, upstream, head, patches) {
@@ -33,7 +37,7 @@ async function integratedPatches(root, upstream, head, patches) {
 function patchPaths(upstream, patches) {
   const paths = new Set();
   for (const patch of patches) {
-    const records = git(upstream, ['apply', '--numstat', '-z', patch.file]).split('\0');
+    const records = apply(upstream, patch, ['--numstat', '-z']).split('\0');
     for (let index = 0; index < records.length; index++) {
       if (!records[index]) { continue; }
       const filename = records[index].split('\t').slice(2).join('\t');
@@ -49,7 +53,7 @@ function patchPaths(upstream, patches) {
 function recognizePatches(upstream, patches, env, applied) {
   for (const patch of [...patches].reverse()) {
     try {
-      git(upstream, ['apply', '--cached', '--reverse', patch.file], env);
+      apply(upstream, patch, ['--cached', '--reverse'], env);
       applied.add(patch.name);
     } catch {
       // Missing patches are validated against the complete worktree below.
@@ -60,8 +64,8 @@ function recognizePatches(upstream, patches, env, applied) {
 export async function applyPatches(root, upstream) {
   const directory = path.join(root, 'patches');
   const patches = await Promise.all((await fs.readdir(directory)).filter(name => name.endsWith('.patch')).sort().map(async name => {
-    const file = path.join(directory, name);
-    return { name, file, sha256: createHash('sha256').update(await fs.readFile(file)).digest('hex') };
+    const content = (await fs.readFile(path.join(directory, name), 'utf8')).replaceAll('\r\n', '\n');
+    return { name, content, sha256: createHash('sha256').update(content).digest('hex') };
   }));
   if (!patches.length) { return; }
   const head = git(upstream, ['rev-parse', 'HEAD']).trim();
@@ -95,15 +99,15 @@ export async function applyPatches(root, upstream) {
       if (applied.has(patch.name)) { continue; }
       try {
         try {
-          git(upstream, ['apply', '--cached', '--check', patch.file], env);
+          apply(upstream, patch, ['--cached', '--check'], env);
         } catch {
           // Git uses the patch's blob IDs as the merge base. Conflicts remain
           // confined to this temporary index, including add/add conflicts.
-          git(upstream, ['apply', '--cached', '--3way', patch.file], env);
+          apply(upstream, patch, ['--cached', '--3way'], env);
           merged.push(patch.name);
           continue;
         }
-        git(upstream, ['apply', '--cached', patch.file], env);
+        apply(upstream, patch, ['--cached'], env);
       } catch (error) {
         throw new Error(`Patch ${patch.name} conflicts with the current source after automatic merge. Local files and the index were not changed.\n${error.stderr ?? error.message}`);
       }

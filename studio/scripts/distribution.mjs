@@ -184,8 +184,9 @@ export async function prepareDistribution(root = ROOT, { linkBuiltinExtension = 
   const upstream = await assertUpstream(root);
   const productFile = path.join(upstream.directory, 'product.json');
   const stateFile = path.join(root, '.studio/product-state.json');
-  const base = git(['show', `${upstream.commit}:product.json`], upstream.directory);
-  const current = (await fs.readFile(productFile, 'utf8')).trim();
+  const normalize = text => text.replaceAll('\r\n', '\n').trim();
+  const base = normalize(git(['show', `${upstream.commit}:product.json`], upstream.directory));
+  const current = normalize(await fs.readFile(productFile, 'utf8'));
   const overrides = await readJSON(path.join(root, 'config/product.json'));
   const channel = checkoutServiceChannel({root});
   const identity = channelProductIdentity(channel, overrides);
@@ -220,7 +221,7 @@ export async function prepareDistribution(root = ROOT, { linkBuiltinExtension = 
   const webProduct = { ...product, version: packageJSON.version };
   delete webProduct.workspaceTrustEnabledByDefault;
   const webGenerated = JSON.stringify(webProduct, null, 2);
-  const webCurrent = await exists(webOverridesFile) ? (await fs.readFile(webOverridesFile, 'utf8')).trim() : undefined;
+  const webCurrent = await exists(webOverridesFile) ? normalize(await fs.readFile(webOverridesFile, 'utf8')) : undefined;
 
   if (current !== base && current !== generated && digest(current) !== state?.sha256) {
     throw new Error('upstream/vscode/product.json has local edits. Move your branding changes to config/product.json before preparing Studio.');
