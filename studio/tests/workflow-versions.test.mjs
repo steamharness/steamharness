@@ -37,6 +37,7 @@ function fixture(t, options = {}) {
       executeCommand: async (name, ...args) => {
         if (name === 'vscode.openFolder') { f.opens.push(args); }
         if (name === 'vscode.open') { f.openedManifests.push(args[0].toString()); }
+        if (name === 'studio.refreshProjectView') await f.rescan?.();
         if (name === 'studio.internalShowProjectUpload') {
           f.uploadDialog = args[0];
           f.uploadResult = undefined;
@@ -50,6 +51,7 @@ function fixture(t, options = {}) {
         return commands.get(name)?.(...args);
       } },
     window: { state: { focused: true }, registerWebviewViewProvider: () => ({ dispose() {} }), onDidChangeWindowState: new Emitter().event,
+      showWarningMessage: async (message, options, proceed) => { f.registrationWarning = { message, modal: options.modal }; return f.proceed ? proceed : undefined; },
       showErrorMessage: async message => f.errors.push(message), showInformationMessage: async (message, action, newWindow, currentWindow) => {
         f.infos.push(message);
         if (typeof action === 'object' && action.modal) { return f.windowChoice === 'new' ? newWindow : f.windowChoice === 'current' ? currentWindow : undefined; }
@@ -82,9 +84,10 @@ function fixture(t, options = {}) {
   if (options.noTransfers) { delete launcher.uploadProject; delete launcher.downloadProject; }
   const provider = new module.exports.VersionsView(context, launcher, {
     platform: true, getConnection: () => f.connection, connect: async () => f.connection,
+    connectForAction: async (message, signal) => { f.loginReason = message; return f.loginForUpload ? f.loginForUpload(signal) : f.connection; },
     onDidChange: accountChanged.event, open: () => { f.signIn = true; },
   },
-    { appendLine() {} }, async () => ({ dispose() {} }), async projects => { f.remembered = projects; });
+    { appendLine() {} }, async () => ({ dispose() {} }), async projects => { f.remembered = projects; }, true, context.subscriptions, undefined, options.identities);
   provider.update(options.noLocal ? [] : [local], options.noLocal ? undefined : local);
   provider.resolveWebviewView(view);
   t.after(() => { for (const disposable of context.subscriptions) { disposable.dispose(); } });
@@ -377,8 +380,46 @@ for (const value of [undefined, '', 'bad-uuid']) test(`preflight never looks up 
 test('a signed-out project without an ID opens the source manifest without a login prompt', async t => {
   const f = fixture(t, { signedOut: true }); delete f.manifest.id;
   await f.command('studio.uploadProject');
-  assert.equal(f.signIn, undefined); assert.deepEqual(f.openedManifests, ['file:///demo/steamharness.json']);
+  assert.equal(f.signIn, undefined); assert.equal(f.loginReason, undefined); assert.deepEqual(f.openedManifests, ['file:///demo/steamharness.json']);
   assert.equal(f.uploadDialog, undefined); assert.deepEqual(f.requests, []);
+});
+
+test('sign-in resumes the saved project preflight, but never submits the review dialog', async t => {
+  const f = fixture(t, { signedOut: true }); f.notes = undefined;
+  f.loginForUpload = async () => { f.accountChange({ serverUrl: 'https://steamharness.test', accessToken: 'current-account' }); return f.connection; };
+  await f.command('studio.uploadProject'); assert.match(f.loginReason, /upload check for Demo/);
+  assert.ok(f.uploadDialog); assert.deepEqual(f.uploads, []); assert.equal(f.signIn, undefined);
+});
+
+test('cancelling sign-in requires no retries and performs no remote preflight or build', async t => {
+  const f = fixture(t, { signedOut: true }); await f.command('studio.uploadProject');
+  assert.ok(f.loginReason); assert.equal(f.uploadDialog, undefined); assert.deepEqual(f.requests, []); assert.deepEqual(f.prepared, []);
+  assert.equal(f.state().busy, false);
+});
+
+test('registration recovery rescans the same source before offering upload and never auto-submits', async t => {
+  let registrations = 0;
+  const f = fixture(t, { source: true, identities: { record() {}, requestForUpload: async uri => {
+    assert.equal(uri.toString(), 'file:///demo/steamharness.json'); registrations++;
+    f.manifest.id = otherId; f.projects.push({ id: otherId, access: { capabilities: ['upload', 'publish'] } }); return otherId;
+  } } });
+  f.projects = []; f.notes = undefined;
+  await f.command('studio.uploadProject'); assert.equal(registrations, 0); assert.equal(f.uploadDialog, undefined);
+  assert.equal(f.registrationWarning.modal, true); assert.deepEqual(f.prepared, []);
+  f.proceed = true; f.rescan = () => { const next = { ...f.local, id: otherId }; f.provider.update([next], next); };
+  await f.command('studio.uploadProject'); assert.equal(registrations, 1); assert.equal(f.uploadDialog.folderPath, f.local.folderPath);
+  assert.deepEqual(f.uploads, []); assert.deepEqual(f.prepared, [f.local.uri]);
+});
+
+test('an ID change that has not been discovered never uploads the old ID or loops registration', async t => {
+  const f = fixture(t, { source: true, identities: { record() {}, requestForUpload: async () => otherId } });
+  f.projects = []; f.proceed = true; await f.command('studio.uploadProject');
+  assert.match(f.errors.at(-1), /Reopen the project folder/); assert.equal(f.uploadDialog, undefined); assert.deepEqual(f.uploads, []);
+});
+
+test('upload without an open project explains the missing prerequisite', async t => {
+  const f = fixture(t, { noLocal: true }); await f.command('studio.uploadProject');
+  assert.match(f.errors.at(-1), /Open the SteamHarness project folder/); assert.deepEqual(f.requests, []);
 });
 
 test('duplicate version stops before distribution and upload provider preparation', async t => {

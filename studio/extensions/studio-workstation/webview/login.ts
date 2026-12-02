@@ -8,6 +8,7 @@ const host = acquireVsCodeApi(); host.setState({});
 const app = document.querySelector<HTMLElement>('#login-app')!;
 app.innerHTML = `<div class="login-shell"><header class="login-header"><p class="muted">SteamHarness Studio</p><h1>${t('Sign in to SteamHarness')}</h1><p class="muted">${t('Continue in your browser to sign in, register or recover your account.')}</p></header>
 <section class="login-card"><form id="login-form">
+<p id="login-action" role="status" hidden></p>
 <p id="login-error" role="alert" hidden></p><p id="login-status" class="muted" role="status"></p><a id="login-link" hidden target="_blank" rel="noopener noreferrer">${t('Open sign-in page')}</a>
 <button id="login-submit" type="submit" class="primary">${t('Browser sign-in')}</button><button id="login-cancel" type="button" hidden>${t('Cancel sign-in')}</button></form>
 <div id="login-success" hidden><h2>${t('Signed in; account verified')}</h2><p id="login-account"></p><button id="open-account" type="button">${t('View account')}</button></div></section></div>`;
@@ -28,6 +29,8 @@ window.addEventListener('message', event => {
   submit.disabled = pending;
   cancel.hidden = !pending;
   form.hidden = signedIn;
+  const action = document.querySelector<HTMLElement>('#login-action')!;
+  action.textContent = typeof event.data.actionMessage === 'string' ? event.data.actionMessage : ''; action.hidden = !action.textContent;
   document.querySelector<HTMLElement>('#login-success')!.hidden = !signedIn;
   document.querySelector('#login-account')!.textContent = state.user?.displayName || state.user?.email || '';
   document.querySelector('#login-status')!.textContent = pending ? t('Waiting for browser sign-in...') : '';

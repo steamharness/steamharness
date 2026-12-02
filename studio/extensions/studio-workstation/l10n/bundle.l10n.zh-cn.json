@@ -1,4 +1,10 @@
 {
+  "Request ID and continue checking": "申请 ID 并继续预检",
+  "Open the SteamHarness project folder you want to upload, then choose Upload Project again.": "请先打开要上传的 SteamHarness 项目文件夹，再选择「上传项目」。",
+  "The project ID was saved. Reopen the project folder and choose Upload Project to continue.": "项目 ID 已保存。请重新打开项目文件夹，再选择「上传项目」继续。",
+  "Sign in to continue the upload check for {0}. No files will be uploaded until you confirm.": "登录后会继续检查「{0}」能否上传。确认上传前不会发送项目文件。",
+  "Sign in to check the project ID for {0}.": "登录后会继续检查「{0}」的项目 ID。",
+  "Sign in to request a project ID for {0}. You will review the new registration before it is created.": "登录后可为「{0}」申请项目 ID。核对并确认后才会在服务器创建记录。",
   "You can run this release as it is. To publish under your own ID, import the editable source project.": "发行版可以直接运行。要用自己的 ID 发布，请导入可编辑的源码项目。",
   "Project created without a server ID. You can run it locally and request an ID later in steamharness.json. {0}": "项目已创建，暂未取得服务器 ID。可以直接在本地运行，稍后在 steamharness.json 中申请 ID。原因：{0}",
   "Request my own project ID": "申请自己的项目 ID",

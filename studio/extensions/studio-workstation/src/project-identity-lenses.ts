@@ -12,6 +12,7 @@ type Result = ProjectRegistration | { state: 'failed'; message: string };
 type OpenImported = { message: string; label: string; open(): Promise<void> };
 export interface ProjectIdentityIndicators {
   record(root: string, id: string, connection: Connection, result: Result): void;
+  requestForUpload(uri: vscode.Uri): Promise<string | undefined>;
   offerImported(roots: vscode.Uri[], current: () => boolean, open?: OpenImported): Promise<void>;
 }
 
@@ -46,8 +47,9 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
     if (action !== check && (manifest.distribution || manifest.builtinRelease) || action === check && !id) return;
     busy.add(address); refresh();
     try {
-      const target = await account.connect();
-      if (!target) { account.open(); return; }
+      const target = await account.connectForAction(action === check ? t('Sign in to check the project ID for {0}.', manifest.name)
+        : t('Sign in to request a project ID for {0}. You will review the new registration before it is created.', manifest.name), lifetime.signal);
+      if (!target) return;
       const signal = AbortSignal.any([lifetime.signal, epoch.signal]);
       const assertCurrent = () => {
         signal.throwIfAborted();
@@ -89,6 +91,7 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
           await remember?.(root.toString(), newId, manifest.name);
           const result = await client.registration(newId, signal).catch(() => undefined);
           if (result) record(root.toString(), newId, target, result);
+          return newId;
         }
       } finally { hold.dispose(); }
     } finally { busy.delete(address); refresh(); }
@@ -126,7 +129,7 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
         return lenses;
       },
     }), { dispose() { lifetime.abort(); clearTimeout(timer); changed.dispose(); } });
-  return { record, async offerImported(roots, current, open) {
+  return { record, requestForUpload: uri => run(request, uri.toString()), async offerImported(roots, current, open) {
     const available = () => !lifetime.signal.aborted && current();
     if (!available()) return;
     const projects = (await Promise.all(roots.map(async root => {

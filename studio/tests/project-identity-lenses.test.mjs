@@ -44,7 +44,7 @@ function fixture(t, language = 'en') {
   const entry = { exports: {} }, require = createRequire(import.meta.url);
   compileFunction(compiled.outputFiles[0].text, ['module', 'exports', 'require', 'fetch'])(entry, entry.exports, name => name === 'vscode' ? vscode : require(name), fetcher);
   entry.exports.configureLocalization(language === 'en' ? {} : zh, language);
-  const api = entry.exports.registerProjectIdentityIndicators({ subscriptions }, { getConnection: () => f.connection, connect: async () => f.connection, onDidChange: change.event, open() { f.opened = true; } },
+  const api = entry.exports.registerProjectIdentityIndicators({ subscriptions }, { getConnection: () => f.connection, connectForAction: async reason => { f.loginReason = reason; return f.connection; }, onDidChange: change.event, open() { f.opened = true; } },
     async (directory, source, groupId, connection, _signal, current, mode) => { current(); f.calls.push({ directory, source, groupId, connection, mode }); f.manifest.id = assigned; doc.version++; return assigned; },
     address => address === root, new Emitter().event, async () => ({ dispose() {} }), async (uri, id) => { f.remembered = [uri, id]; });
   t.after(() => subscriptions.forEach(item => item.dispose()));

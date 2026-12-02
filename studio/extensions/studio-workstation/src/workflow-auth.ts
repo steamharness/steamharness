@@ -43,6 +43,7 @@ export class AccountController implements vscode.Disposable {
   private panel?: SettingsSurface;
   private launchpad = false;
   private loginPanel?: vscode.WebviewPanel;
+  private loginAction?: { message: string; finish(connection?: Connection): void };
   private loginBusy = false;
   private loginAbort?: AbortController;
   private pendingLogin?: { state?: string; client: ServerAuthClient; started: DeviceStart };
@@ -283,6 +284,34 @@ export class AccountController implements vscode.Disposable {
       .finally(() => { this.pendingRestore = undefined; });
     await this.pendingRestore;
     return this.account.getState().status === 'authenticated' ? this.account.getConnection() : undefined;
+  }
+
+  /** Resume only the explicitly requested action, on the same server, while its window is still open. */
+  async connectForAction(message: string, signal: AbortSignal): Promise<Connection | undefined> {
+    const target = normalizeProjectServerUrl(this.configuredServer()), connection = await this.connect();
+    signal.throwIfAborted();
+    if (connection || !this.platform) return connection;
+    this.loginAction?.finish();
+    this.openLogin();
+    const panel = this.loginPanel;
+    if (!panel) return;
+    const lifetime = AbortSignal.any([signal, this.lifetime.signal]);
+    return new Promise(resolve => {
+      const finish = (answer?: Connection) => {
+        if (this.loginAction?.finish !== finish) return;
+        this.loginAction = undefined; lifetime.removeEventListener('abort', cancel); listener.dispose();
+        this.publishLogin(); resolve(answer);
+      };
+      const cancel = () => finish();
+      const listener = this.onDidChange(state => {
+        if (state.serverUrl !== target) { finish(); return; }
+        const active = this.getConnection();
+        if (state.status === 'authenticated' && active?.serverUrl === target) finish(active);
+      });
+      this.loginAction = { message, finish };
+      lifetime.addEventListener('abort', cancel, { once: true });
+      if (lifetime.aborted) cancel(); else this.publishLogin();
+    });
   }
   getState(): AccountState {
     const state = this.account.getState();
@@ -543,13 +572,14 @@ export class AccountController implements vscode.Disposable {
   }
 
   private cancelLogin(): void {
+    this.loginAction?.finish();
     this.loginAbort?.abort(); this.loginAbort = undefined;
     const pending = this.pendingLogin; this.pendingLogin = undefined;
     if (pending) void pending.client.cancel(pending.started.deviceCode).catch(() => undefined);
   }
 
   private publishLogin(): void {
-    void this.loginPanel?.webview.postMessage({ type: 'account', state: this.getState(), busy: this.loginBusy, loginUrl: this.pendingLogin?.started.verificationUriComplete });
+    void this.loginPanel?.webview.postMessage({ type: 'account', state: this.getState(), busy: this.loginBusy, actionMessage: this.loginAction?.message, loginUrl: this.pendingLogin?.started.verificationUriComplete });
   }
 
   private attachLoginPanel(panel: vscode.WebviewPanel): void {
@@ -561,7 +591,7 @@ export class AccountController implements vscode.Disposable {
     let pageGeneration = 0;
     const listeners: vscode.Disposable[] = [];
     listeners.push(panel.onDidDispose(() => {
-      if (this.loginPanel === panel) { this.cancelLogin(); this.loginPanel = undefined; }
+      if (this.loginPanel === panel) { this.loginPanel = undefined; this.cancelLogin(); }
       for (const listener of listeners) { listener.dispose(); }
     }), panel.webview.onDidReceiveMessage(async message => {
       if (this.loginPanel !== panel || !message || typeof message !== 'object') { return; }
@@ -570,6 +600,7 @@ export class AccountController implements vscode.Disposable {
       if (message.type === 'cancel-login') { this.cancelLogin(); return; }
       if (message.type !== 'login' || this.loginBusy) return;
       const generation = pageGeneration;
+      const returningToAction = !!this.loginAction;
       const current = (): boolean => this.loginPanel === panel && generation === pageGeneration;
       this.loginBusy = true;
       this.publishLogin();
@@ -579,14 +610,14 @@ export class AccountController implements vscode.Disposable {
         await this.signInWithBrowser(this.configuredServer(), abort.signal);
         this.pendingLogin = undefined;
         if (this.getState().status === 'authenticated') {
-          if (current()) { this.open({ section: 'account' }, false); panel.dispose(); }
+          if (current()) { if (!returningToAction) this.open({ section: 'account' }, false); panel.dispose(); }
         }
       } catch (error) {
         failure = abort.signal.aborted ? t('Sign-in cancelled.') : error instanceof Error ? error.message === 'expired_token' ? t('Sign-in request expired. Start again.') : error.message === 'access_denied' ? t('Sign-in request was denied.') : error.message : t('Sign-in failed.');
       } finally {
         this.loginBusy = false; this.loginAbort = undefined; this.pendingLogin = undefined;
         if (current()) {
-          await panel.webview.postMessage({ type: 'login-result', state: this.getState(), message: failure });
+          await panel.webview.postMessage({ type: 'login-result', state: this.getState(), message: failure, actionMessage: this.loginAction?.message });
         } else { this.publishLogin(); }
       }
     }));

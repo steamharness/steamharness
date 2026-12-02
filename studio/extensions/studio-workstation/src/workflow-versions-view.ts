@@ -25,7 +25,9 @@ interface ProjectUploadSession {
   extension?: ProjectUploadExtension;
 }
 
-class UploadManifestError extends Error {}
+class UploadManifestError extends Error {
+  constructor(message: string, readonly needsRegistration = false) { super(message); }
+}
 
 export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposable {
   private readonly changes = new vscode.EventEmitter<void>();
@@ -261,18 +263,18 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     }
   }
 
-  private async prepareUpload(target?: { uri?: string }): Promise<void> {
+  private async prepareUpload(target?: { uri?: string }, offerRegistration = true): Promise<void> {
     if (!vscode.workspace.isTrusted) { throw new Error(t('Trust the current workspace first.')); }
     const project = this.localProjects.find(project => project.uri === target?.uri) ?? (!target?.uri ? this.preferred : undefined);
-    if (!project) { return; }
+    if (!project) throw new Error(t('Open the SteamHarness project folder you want to upload, then choose Upload Project again.'));
     const previous = JSON.stringify(this.account.getConnection());
     await this.saveUploadDocuments(project);
     let connection: Connection | undefined, version: string, distribution: NonNullable<ProjectUploadSession['distribution']>;
     try {
       version = await this.readUploadVersion(project);
       if (JSON.stringify(this.account.getConnection()) !== previous) throw new Error(t('Account changed. Try again.'));
-      connection = await this.account.connect();
-      if (!connection) { this.account.open(); return; }
+      connection = await this.account.connectForAction(t('Sign in to continue the upload check for {0}. No files will be uploaded until you confirm.', project.aggregateName || project.name), this.lifetime.signal);
+      if (!connection) return;
       const targetConnection = connection;
       distribution = await this.progress(t('Preparing upload...'), async (signal, report) => {
         await this.checkUpload(project, targetConnection, signal, version);
@@ -282,7 +284,22 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
         return prepared;
       });
     } catch (error) {
-      if (error instanceof UploadManifestError) await vscode.commands.executeCommand('vscode.open', vscode.Uri.joinPath(vscode.Uri.parse(project.uri), 'steamharness.json'));
+      if (error instanceof UploadManifestError) {
+        const uri = vscode.Uri.joinPath(vscode.Uri.parse(project.uri), 'steamharness.json');
+        await vscode.commands.executeCommand('vscode.open', uri);
+        if (offerRegistration && error.needsRegistration && this.identities && project.distribution !== 'release' && !project.releasePreview) {
+          const proceed = t('Request ID and continue checking');
+          if (await vscode.window.showWarningMessage(error.message, { modal: true }, proceed) !== proceed) return;
+          this.lifetime.signal.throwIfAborted();
+          if (connection) this.assertUploadAvailable(project, connection, this.lifetime.signal);
+          const id = await this.identities.requestForUpload(uri);
+          if (!id) return;
+          this.lifetime.signal.throwIfAborted();
+          await vscode.commands.executeCommand('studio.refreshProjectView');
+          if (!this.localProjects.some(item => item.uri === project.uri && item.id === id)) throw new Error(t('The project ID was saved. Reopen the project folder and choose Upload Project to continue.'));
+          return this.prepareUpload({ uri: project.uri }, false);
+        }
+      }
       throw error;
     }
     this.uploadSession = { id: globalThis.crypto.randomUUID(), project, version, connection, distribution };
@@ -316,7 +333,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     let manifest;
     try { manifest = JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(vscode.Uri.parse(project.uri), 'steamharness.json')))); }
     catch { throw new UploadManifestError(t('Declare a valid project UUID and version in steamharness.json first.')); }
-    if (typeof manifest?.id !== 'string' || !PROJECT_UUID_PATTERN.test(manifest.id)) throw new UploadManifestError(t('A valid project ID is required to upload. Request a server ID in the source steamharness.json.'));
+    if (typeof manifest?.id !== 'string' || !PROJECT_UUID_PATTERN.test(manifest.id)) throw new UploadManifestError(t('A valid project ID is required to upload. Request a server ID in the source steamharness.json.'), true);
     if (manifest.id.toLowerCase() !== project.id.toLowerCase()) throw new UploadManifestError(t('The project manifest changed. Check the project ID again.'));
     if (typeof manifest.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(manifest.version)) throw new UploadManifestError(t('Set a version in x.y.z format in steamharness.json before uploading.'));
     if (expected !== undefined && manifest.version !== expected) throw new UploadManifestError(t('Project version changed. Try uploading again.'));
@@ -338,7 +355,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     }
     this.assertUploadAvailable(project, connection, signal);
     this.identities?.record(project.uri, id, connection, result);
-    if (result.state === 'unregistered') throw new UploadManifestError(t('This project ID is not registered on this server. Open the source steamharness.json to request a server ID.'));
+    if (result.state === 'unregistered') throw new UploadManifestError(t('This project ID is not registered on this server. Open the source steamharness.json to request a server ID.'), true);
     if (!result.canUpload) throw new Error(t('Your project or group role does not allow this operation.'));
     const detail = await client.versions(id, signal);
     this.assertUploadAvailable(project, connection, signal);

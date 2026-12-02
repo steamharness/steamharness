@@ -353,6 +353,24 @@ test('successful login updates the shared session and returns to the existing ac
   await f.commands.get('studio.openLogin')(); assert.equal(f.panel, settings); assert.equal(f.panels.length, 2);
 });
 
+test('a pending project action explains sign-in and resumes on the same server without opening Settings', async t => {
+  const f = await fixture(t, { signedIn: false });
+  const intent = 'Review upload for Demo';
+  const waiting = f.controller.connectForAction(intent, new AbortController().signal);
+  await until(() => f.panel?.type === 'studio.login'); const login = f.panel;
+  await login.message({ type: 'ready' }); assert.equal(login.webview.messages.at(-1).actionMessage, intent);
+  await login.message({ type: 'login' });
+  assert.equal((await waiting).serverUrl, 'http://127.0.0.1:7126'); assert.equal(login.disposed, true);
+  assert.ok(!f.panels.some(panel => panel.type === 'studio.settings'));
+});
+
+for (const cancel of ['close', 'cancel', 'abort']) test(`a ${cancel} ends the pending sign-in action`, async t => {
+  const f = await fixture(t, { signedIn: false }); const controller = new AbortController();
+  const waiting = f.controller.connectForAction('Upload Demo', controller.signal); await until(() => f.panel?.type === 'studio.login');
+  if (cancel === 'close') f.panel.dispose(); else if (cancel === 'cancel') await f.panel.message({ type: 'cancel-login' }); else controller.abort();
+  assert.equal(await waiting, undefined); assert.equal(f.controller.getConnection(), undefined);
+});
+
 test('desktop launchpad signs in, restores, and signs out across windows without using the keychain', async t => {
   const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-account-'));
   try {
