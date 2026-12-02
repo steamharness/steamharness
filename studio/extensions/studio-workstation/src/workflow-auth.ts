@@ -1,4 +1,5 @@
 import { ServerAuthClient, studioProtocols, type DeviceStart, type DeviceIdentity } from '../../../../shared/server-auth/index';
+import { resolvePrincipalAvatarUrl } from '../../../../shared/avatar-fallback/index';
 import type { ServiceChannel } from '../../../../shared/service-urls/index';
 declare const __STEAMHARNESS_SERVICE_CHANNEL__: ServiceChannel;
 export const studioAuthChannel: ServiceChannel = typeof __STEAMHARNESS_SERVICE_CHANNEL__ === 'undefined' ? 'dev' : __STEAMHARNESS_SERVICE_CHANNEL__;
@@ -220,10 +221,11 @@ export class AccountController implements vscode.Disposable {
   private authenticationSession(): vscode.AuthenticationSession | undefined {
     const session = this.account.getSession();
     if (!session) { return; }
+    const avatarUrl = resolvePrincipalAvatarUrl(session.user);
     const account: vscode.AuthenticationSessionAccountInformation & { icon?: vscode.Uri } = {
       id: session.user.userId,
       label: session.user.displayName || session.user.email || session.user.userId,
-      icon: session.user.avatarUrl ? vscode.Uri.parse(session.user.avatarUrl) : undefined,
+      icon: avatarUrl ? vscode.Uri.parse(avatarUrl) : undefined,
     };
     return { id: session.apiKeyId, accessToken: session.accessToken, account, scopes: ['workflow'] };
   }

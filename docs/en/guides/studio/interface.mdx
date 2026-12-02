@@ -49,4 +49,6 @@ Each editor group has a close button when several groups exist, with save protec
 
 Project icons come from root `steamharness.json.projectCard`; entry icons use `entries[].projectCard`. Icon, foreground, and background can be set independently, with type defaults for missing fields. Reading icons needs neither execution nor installed dependencies.
 
+When you sign in with a SteamHarness account, the account button at the lower left of the project window shows the same avatar as its menu. If you haven't uploaded a photo, you'll see a geometric mark specific to your account. Removing a photo restores that mark.
+
 System status shows Studio, VS Code, the actual Node runtime, Core/CLI, account, connection, and local task counts. It refreshes every five seconds while visible. Partial failures preserve other counts; whole-read failures retain prior results and show an error. See [local analysis](/en/guides/studio/analysis).

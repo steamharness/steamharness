@@ -627,6 +627,30 @@ test('explicit verification refreshes the native authentication avatar', async t
   assert.equal(JSON.stringify(f.controller.getConnection()), connection);
 });
 
+test('project account button, menu and session changes share the uploaded or generated avatar', async t => {
+  const f = await fixture(t, { connect: false });
+  const readMenu = f.commands.get('studio.internalGetAccountMenuState');
+  const refresh = f.commands.get('studio.refreshAccount');
+  const avatar = async () => {
+    const [session] = await f.provider.getSessions([], {});
+    const uri = session.account.icon?.toString();
+    assert.equal(uri, readMenu().avatarUrl);
+    assert.equal(uri, (f.sessions.at(-1).added[0] ?? f.sessions.at(-1).changed[0]).account.icon.toString());
+    return uri;
+  };
+  const upload = f.profile.avatarUrl;
+  f.profile.avatarUrl = undefined;
+  await refresh();
+  const generated = await avatar();
+  assert.match(generated, /^data:image\/svg\+xml,/);
+  assert.equal(f.controller.getState().user.avatarUrl, undefined, 'the display fallback is not saved as an upload');
+  f.profile.avatarUrl = upload; await refresh(); assert.equal(await avatar(), upload);
+  f.profile.avatarUrl = undefined; await refresh(); assert.equal(await avatar(), generated);
+  await f.commands.get('studio.logout')();
+  assert.equal((await f.provider.getSessions([], {})).length, 0);
+  assert.equal(readMenu().avatarUrl, undefined);
+});
+
 test('both editions leave saved project credentials unread during local startup and settings', async t => {
   for (const platform of [false, true]) {
     const f = await fixture(t, { platform, connect: false });

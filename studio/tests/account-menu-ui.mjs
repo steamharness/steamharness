@@ -14,7 +14,10 @@ const output = path.join(root, '.studio/account-menu-ui');
 await mkdir(output, { recursive: true });
 const bundle = await build({
   stdin: { contents: `
+    import { AccountController } from './extensions/studio-workstation/src/workflow-auth.ts';
+    import { AccountsActivityActionViewItem } from './upstream/vscode/src/vs/workbench/browser/parts/globalCompositeBar.ts';
     import { StudioAccountMenu } from './upstream/vscode/src/vs/workbench/browser/parts/studioAccountMenu.ts';
+    import { URI } from './upstream/vscode/src/vs/base/common/uri.ts';
     import { ContextView, ContextViewDOMPosition, AnchorAlignment, AnchorAxisAlignment } from './upstream/vscode/src/vs/base/browser/ui/contextview/contextview.ts';
     import { CommandsRegistry } from './upstream/vscode/src/vs/platform/commands/common/commands.ts';
     const anchor = document.querySelector('#avatar');
@@ -32,6 +35,13 @@ const bundle = await build({
     }, { error: error => errors.push(String(error)) });
     window.fixture = {
       commands, errors,
+      nativeAvatar(user) {
+        const session = AccountController.prototype.authenticationSession.call({ account: { getSession: () => user && { user } } });
+        const icon = URI.revive(session?.account.icon?.toJSON());
+        AccountsActivityActionViewItem.prototype.updateAvatar.call({ label: anchor, avatarImg: anchor.querySelector('img'),
+          configurationService: { getValue: () => true }, getDefaultAccountAvatarIcon: () => undefined,
+          groupedAccounts: new Map([['steamharness', icon ? [{ icon }] : []]]) });
+      },
       open: side => menu.toggle(anchor, { anchorAlignment: side === 'right' ? AnchorAlignment.LEFT : AnchorAlignment.RIGHT, anchorAxisAlignment: AnchorAxisAlignment.HORIZONTAL }),
       push: value => { state = value; CommandsRegistry.getCommand('studio.internalUpdateAccountMenuState').handler(undefined, value); },
       finishRefresh: () => { refreshDone(); },
@@ -42,6 +52,11 @@ const bundle = await build({
   `, loader: 'ts', resolveDir: root },
   outfile: 'account-menu.js', bundle: true, platform: 'browser', format: 'iife', write: false,
   tsconfig: path.join(root, 'upstream/vscode/src/tsconfig.json'), logLevel: 'silent',
+  plugins: [{ name: 'native-avatar-uri', setup(b) {
+    b.onResolve({ filter: /^vscode$/ }, () => ({ path: 'vscode', namespace: 'fixture' }));
+    b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ resolveDir: root,
+      contents: `module.exports = { Uri: require('./upstream/vscode/src/vs/base/common/uri.ts').URI };` }));
+  } }],
 });
 const javascript = bundle.outputFiles.find(file => file.path.endsWith('.js')).text;
 const stylesheet = bundle.outputFiles.find(file => file.path.endsWith('.css')).text;
@@ -86,9 +101,9 @@ try {
           --vscode-errorForeground:${dark ? '#f48771' : '#a1260d'}; --vscode-editorWarning-foreground:#b58800; --vscode-progressBar-background:#0078d4;
           --vscode-scrollbarSlider-background:#79797966; }
           body { margin:0; height:100vh; background:${dark ? '#1f1f1f' : '#f6f6f6'}; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
-          #avatar { position:fixed; left:8px; bottom:34px; width:32px; height:32px; }
+          #avatar { position:fixed; left:8px; bottom:34px; width:32px; height:32px; padding:0; border:0; background:transparent; color:inherit; font-size:24px; }
           ${workbenchStyles}\n${icons}\n${stylesheet}
-        </style></head><body class="monaco-workbench mac"><button id="avatar" aria-label="Account">A</button></body></html>`);
+        </style></head><body class="monaco-workbench mac"><div class="monaco-action-bar"><button class="action-label codicon codicon-account" id="avatar" aria-label="Account"><img class="accounts-avatar" alt=""></button></div></body></html>`);
         await page.addScriptTag({ content: javascript });
         await push(initial);
         await page.evaluate(() => window.fixture.open());
@@ -102,7 +117,18 @@ try {
         assert.doesNotMatch(await menu.textContent(), /Manage Trusted|Manage Extension|Manage Language|AI|余额|套餐|用量/);
         assert.equal(await menu.locator('.studio-account-server').count(), 0);
         assert.ok(!(await menu.innerText()).includes(account.serverUrl));
-        assert.equal(await menu.locator('img').evaluate(image => image.complete && image.naturalWidth > 0), true);
+        const withoutPhoto = { ...account.user, avatarUrl: undefined };
+        for (const user of [withoutPhoto, account.user]) {
+          await push(accountMenuState({ ...account, user }));
+          await page.evaluate(user => window.fixture.nativeAvatar(user), user);
+          const rail = page.locator('#avatar img');
+          for (const img of [rail, menu.locator('img')]) {
+            await img.evaluate(image => image.decode());
+            assert.ok(await img.isVisible());
+          }
+          assert.equal(await rail.getAttribute('src'), await menu.locator('img').getAttribute('src'));
+          assert.equal(await page.locator('#avatar').evaluate(button => getComputedStyle(button,'::before').display), 'none');
+        }
         await page.screenshot({ path: path.join(output, `menu-${language}-${theme}-${width}.png`) });
         await page.keyboard.press('Tab');
         assert.equal(await page.locator('.studio-account-close').evaluate(node => document.activeElement === node && node.matches(':focus-visible')), true);
@@ -151,6 +177,8 @@ try {
         assert.equal(await command('studio.logout').isVisible(), false);
         assert.equal(await command('studio.openAccount').textContent(), language === 'en' ? 'Sign In' : '登录');
         assert.equal(await menu.locator('img').getAttribute('src'), null);
+        await page.evaluate(() => window.fixture.nativeAvatar());
+        assert.equal(await page.locator('#avatar img').getAttribute('src'), null);
         assert.equal(await menu.evaluate(node => document.activeElement === node), true, 'Account updates must preserve the neutral initial focus');
         await fits();
         await page.evaluate(() => window.fixture.dispose());
