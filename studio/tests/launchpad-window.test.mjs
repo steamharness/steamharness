@@ -17,6 +17,7 @@ const { outputFiles } = await build({ stdin: { contents: `
   export { Event } from './src/vs/base/common/event.ts';
   export { WindowsMainService } from './src/vs/platform/windows/electron-main/windowsMainService.ts';
   export { LaunchMainService } from './src/vs/platform/launch/electron-main/launchMainService.ts';
+  export { ElectronURLListener } from './src/vs/platform/url/electron-main/electronUrlListener.ts';
   export { LifecycleMainService } from './src/vs/platform/lifecycle/electron-main/lifecycleMainService.ts';
   export { AuxiliaryWindowsMainService } from './src/vs/platform/auxiliaryWindow/electron-main/auxiliaryWindowsMainService.ts';
   export { chatTitlebarDragRegions } from './src/vs/workbench/electron-browser/studioChatTitlebarDrag.ts';
@@ -30,6 +31,19 @@ const loadKernel = platform => {
   return { electron, ...module.exports };
 };
 const { electron, CodeWindow, WindowMode, URI, Event, WindowsMainService, LaunchMainService, LifecycleMainService, chatTitlebarDragRegions, createStudioTray } = loadKernel(process.platform);
+
+test('the Windows dev protocol passes the app path unquoted to Electron', t => {
+  const { electron, ElectronURLListener, Event } = loadKernel('win32');
+  const calls = [];
+  electron.app = Object.assign(new EventEmitter(), { setAsDefaultProtocolClient: (...args) => calls.push(args) });
+  const appRoot = 'C:\\Studio Workspace\\vscode';
+  const protocol = 'steamharness-studio-dev';
+  const listener = new ElectronURLListener(undefined, {}, { getWindows: () => [], onDidSignalReadyWindow: Event.None },
+    { appRoot, isBuilt: false, isPortable: false }, { urlProtocol: protocol }, { trace() {} });
+  t.after(() => listener.dispose());
+
+  assert.deepEqual(calls, [[protocol, process.execPath, [appRoot, '--open-url', '--']]]);
+});
 
 function createAuxiliaryService(t, platform) {
   const { electron, AuxiliaryWindowsMainService } = loadKernel(platform);
