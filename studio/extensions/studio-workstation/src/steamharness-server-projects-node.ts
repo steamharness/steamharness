@@ -1,6 +1,7 @@
 import { readProjectManifestFromDirectory } from '@steamharness/project-manifest/node';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { t, locale } from './localization';
@@ -84,7 +85,7 @@ export function runWorkspaceTransfer(options: TransferOptions, args: string[], p
 
 export async function uploadServerProject(options: TransferOptions & { projectId: string; version: string; directory: string; releaseLog: string }): Promise<void> {
   if (!/^\d+\.\d+\.\d+$/.test(options.version)) { throw new Error(t('Declare a valid project UUID and version in steamharness.json first.')); }
-  const temporary = await mkdtemp(path.join(tmpdir(), 'studio-upload-'));
+  const temporary = await createTempDirectory(tmpdir(), 'studio-upload-');
   try {
     const client = new ProjectServerClient(options.connection);
     try { await client.versions(options.projectId, options.signal); }
@@ -131,7 +132,7 @@ function portableDirectoryPart(value: string): string {
 
 export async function downloadServerProject(options: TransferOptions & { projectId: string; version: string; parentDirectory: string }): Promise<DownloadedServerProject[]> {
   await mkdir(options.parentDirectory, { recursive: true });
-  const staging = await mkdtemp(path.join(options.parentDirectory, '.studio-download-'));
+  const staging = await createTempDirectory(options.parentDirectory, '.studio-download-');
   const reserved: string[] = [];
   try {
     options.progress({ message: t('Downloading project version') });

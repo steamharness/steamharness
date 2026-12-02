@@ -3,7 +3,8 @@ import { lstat, opendir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import type { Dirent, Stats } from 'node:fs';
 import { isProjectEntryId, parseProjectReleaseManifest, PROJECT_MANIFEST_FILE, PROJECT_RELEASE_FILE, PROJECT_UUID_PATTERN, projectEntryFilePath, type ProjectDeclaration, type ProjectEntry } from '@steamharness/project-manifest';
 import { readProjectDeclarationFromDirectory } from '@steamharness/project-manifest/node';
@@ -175,9 +176,7 @@ async function readDatabase<T>(base: string, file: string, missing: T, query: (d
   // database, immutable mode avoids creating WAL files just to read it.
   const key = !wal && info.nlink > 1 && info.ino > 0 ? `${info.dev}:${info.ino}` : undefined;
   if (key && counted?.has(key)) return missing;
-  const filename = pathToFileURL(file);
-  if (!wal) filename.searchParams.set('immutable', '1');
-  const db = new DatabaseSync(filename.href, { readOnly: true, timeout: 150 });
+  const db = new DatabaseSync(sqliteFilename(file, { immutable: !wal }), { readOnly: true, timeout: 150 });
   let result: T;
   try { result = query(db); } finally { db.close(); }
   if (!wal) {

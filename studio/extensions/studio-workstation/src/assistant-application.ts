@@ -1,6 +1,7 @@
 import { t } from './localization';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
 import { resolveProjectCli } from './workflow-cli-process';
@@ -65,7 +66,7 @@ export async function prepareBuiltinApplication(options: BuiltinApplicationOptio
   try { await verify(); return projectDirectory; } catch { /* Create this immutable template version once. */ }
   if (path.dirname(options.storageDir) === localAccountsDirectory()) prepareLocalDirectory(path.dirname(directory));
   else await mkdir(path.dirname(directory), { recursive: true, mode: 0o700 });
-  const staging = await mkdtemp(path.join(path.dirname(directory), 'prepare-'));
+  const staging = await createTempDirectory(path.dirname(directory), 'prepare-');
   try {
     await cp(template, staging, { recursive: true });
     const root = hasNestedRelease ? path.join(staging, 'project') : staging;

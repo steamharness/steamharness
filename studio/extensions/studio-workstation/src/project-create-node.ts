@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdir, readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { userHomeDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -19,7 +19,7 @@ interface TemplateModule {
   registerTemplateProject(input: { directory: string; signal?: AbortSignal; allocateProjectId: (project: TemplateProjectRegistration) => Promise<string> }): Promise<string>;
 }
 
-export function defaultProjectParentDirectory(): string { return path.join(homedir(), 'Documents', 'steamharness-projects'); }
+export function defaultProjectParentDirectory(): string { return path.join(userHomeDirectory(), 'Documents', 'steamharness-projects'); }
 
 export function projectTemplatesRuntime(extensionDirectory: string, locale: string, runtimePackageDirectory?: string) {
   const directory = path.join(extensionDirectory, 'dist');

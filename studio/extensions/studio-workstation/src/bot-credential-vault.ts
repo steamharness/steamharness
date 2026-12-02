@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { mkdir, open, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { setTimeout as wait } from 'node:timers/promises';
 import { isBotCredentialFieldName, parseBotCredentialSlot, type BotCredentialCaptureReceipt, type BotCredentialStructure } from '../../../../harness/src/types/bot-credential';
 import { describeStudioCredentialShape } from '../../../upstream/vscode/src/vs/workbench/common/studioBotCredentialShape';
@@ -186,7 +187,7 @@ export function createBotCredentialVault(store: SecretStore, profile: string, pr
     signal?.throwIfAborted();
     await mkdir(profile, { recursive: true });
     // The lock has no data or credential names. It fences add versus replace across Studio windows.
-    const database = new DatabaseSync(path.join(profile, 'bot-credentials-lock.sqlite'));
+    const database = new DatabaseSync(sqliteFilename(path.join(profile, 'bot-credentials-lock.sqlite')));
     try {
       database.exec('PRAGMA busy_timeout=0');
       const deadline = performance.now() + 2_000;

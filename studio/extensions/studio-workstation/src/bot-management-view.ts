@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import path from 'node:path';
-import { homedir } from 'node:os';
+import { userHomeDirectory } from '@steamharness/project-manifest/filesystem';
 import { Worker } from 'node:worker_threads';
 import type { BotArtifactResult } from '../../../../cli/src/web/bot-artifacts';
 import { botArtifactId, botArtifactRoute, type BotPanelKind, type BotPanelRequest, type BotPanelResponse } from '../../../../cli/src/web/bot-management-protocol';
@@ -114,7 +114,7 @@ export function registerBotManagementView(context: vscode.ExtensionContext, opti
           const name = 'json' in meta ? (meta.json as { name?: string })?.name : undefined;
           if (!name) return { status: meta.status };
           const filename = path.win32.basename(name).replace(/[\u0000-\u001f<>:"|?*]/gu, '_');
-          const destination = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(homedir(), 'Downloads', !filename || filename === '.' || filename === '..' ? request.id : filename)) });
+          const destination = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(userHomeDirectory(), 'Downloads', !filename || filename === '.' || filename === '..' ? request.id : filename)) });
           if (!destination) return { status: 204 };
           if (destination.scheme !== 'file' || !await authorized(selected, signal)) return { status: 403 };
           const result = await run({ kind: 'artifacts', route: `/${request.id}/content`, method: 'GET' });

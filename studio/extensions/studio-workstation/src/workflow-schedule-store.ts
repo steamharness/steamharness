@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { getNextProjectScheduleOccurrence, listNextProjectScheduleOccurrences, parseProjectScheduleInput, type ScheduleInput,
   type ScheduleFireStatus } from '../../../../shared/workflow-schedules/index';
 import type { LocalFire, LocalSchedule, ScheduleTarget } from './workflow-schedule-contract';
@@ -18,7 +19,7 @@ export class WorkflowScheduleStore {
   private owner?: DatabaseSync;
   constructor(private readonly directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    this.db = new DatabaseSync(path.join(directory, 'schedules.sqlite'), { timeout: 250, enableForeignKeyConstraints: true });
+    this.db = new DatabaseSync(sqliteFilename(path.join(directory, 'schedules.sqlite')), { timeout: 250, enableForeignKeyConstraints: true });
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, target TEXT NOT NULL, spec TEXT NOT NULL, next INTEGER);
       CREATE INDEX IF NOT EXISTS plans_due ON plans(next);
@@ -31,7 +32,7 @@ export class WorkflowScheduleStore {
   /** SQLite drops this independent lock on process exit, without relying on a renewable clock lease. */
   lead(): boolean {
     if (this.owner) return true;
-    const connection = new DatabaseSync(path.join(this.directory, 'leader.sqlite'));
+    const connection = new DatabaseSync(sqliteFilename(path.join(this.directory, 'leader.sqlite')));
     try { connection.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE'); }
     catch (error) { connection.close(); if (busy(error)) return false; throw error; }
     this.owner = connection;

@@ -6,6 +6,7 @@ import { createServer, type AddressInfo, type Socket } from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
+import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { isNonce, matches, maxFrame, overlaps, processProtocol, proof, readFrames, send, type ProcessLaunch } from './workflow-process-ipc';
 import { startStudioControlBridge, type StudioControlBridge } from './studio-control-bridge';
 
@@ -224,7 +225,7 @@ async function serve(directory: string) {
   const lockFile = path.join(directory, 'owner.sqlite');
   const existing = lstatSync(lockFile, { throwIfNoEntry: false });
   if (existing && !existing.isFile()) throw new Error('Invalid Studio process lock.');
-  const lock = new DatabaseSync(lockFile, { timeout: 0 });
+  const lock = new DatabaseSync(sqliteFilename(lockFile), { timeout: 0 });
   try { lock.exec('BEGIN IMMEDIATE'); }
   catch (error) { lock.close(); if ((error as { errcode?: number }).errcode === 5) return; throw error; }
   const key = nonce(), file = path.join(directory, 'endpoint.json'), temporary = path.join(directory, `${key}.partial`);

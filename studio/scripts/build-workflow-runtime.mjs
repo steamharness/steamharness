@@ -36,7 +36,8 @@ export async function buildProjectRuntime(directory) {
   }, null, 2) + '\n');
   await fs.writeFile(path.join(cliHarness, 'index.mjs'), 'export * from "../../../harness.mjs";\n');
   await fs.writeFile(path.join(cliHarness, 'runtime-storage.mjs'), 'export * from "../../../runtime-storage.mjs";\n');
-  await fs.copyFile(path.join(directory, 'runtime/worker.mjs'), path.join(runtime, 'worker.mjs'));
+  await esbuild.build({ ...options, entryPoints: [path.join(directory, 'runtime/worker.mjs')], outfile: path.join(runtime, 'worker.mjs'),
+    external: [...options.external, './assistant-workspace.mjs', './harness.mjs', './runtime-storage.mjs'] });
   await esbuild.build({ ...options, entryPoints: [path.join(directory, 'src/assistant-workspace.ts')], outfile: path.join(runtime, 'assistant-workspace.mjs') });
   const assistantSource = await builtinProjectDirectory('developer-assistant');
   const assistant = path.join(runtime, 'developer-assistant');

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { readProjectManifestFromDirectory } from '@steamharness/project-manifest/node';
 import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
 import { isProjectUuid } from '@steamharness/workflow-ids';
@@ -162,7 +163,7 @@ export class WorkflowScheduleRuntime {
     const info = await lstat(filename).catch(error => { if (error.code !== 'ENOENT') throw error; });
     let stored: { state?: { status?: string; pendingInput?: unknown; schedule?: { scheduleId?: string; fireId?: string } } } | undefined;
     if (info?.isFile()) {
-      const db = new DatabaseSync(filename, { readOnly: true, timeout: 100 });
+      const db = new DatabaseSync(sqliteFilename(filename), { readOnly: true, timeout: 100 });
       try {
         const row = db.prepare("SELECT record FROM history WHERE kind='run' AND key=? AND deleted=0").get(fire.id);
         if (typeof row?.record === 'string') stored = JSON.parse(row.record);

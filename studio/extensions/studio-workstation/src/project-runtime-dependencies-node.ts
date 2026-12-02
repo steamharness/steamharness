@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
-import { copyFile, lstat, mkdtemp, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { applyEdits, modify } from 'jsonc-parser/lib/esm/main.js';
@@ -230,7 +231,7 @@ export async function replaceRuntimeDependencies(options: {
     if (!state || state.root !== root || state.inspection.revision !== revision || !state.inspection.manager || !state.archives) throw changed();
     if (state.inspection.matches) return state.inspection.bundleVersion!;
     const targetVersion = state.archives[0].version;
-    const stage = backup = await mkdtemp(path.join(root, '.studio-runtime-update-'));
+    const stage = backup = await createTempDirectory(root, '.studio-runtime-update-');
     const stagedArchives: string[] = [];
     if (state.packages.some(item => !item.sameArchive)) {
       for (const [index, archive] of state.archives.entries()) {

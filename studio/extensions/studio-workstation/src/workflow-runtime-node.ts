@@ -4,7 +4,7 @@ import { AggregateWebHostPool } from './workflow-host-pool';
 import { upgradeServerProject } from './workflow-project-update-node';
 import * as vscode from 'vscode';
 import * as path from 'node:path';
-import { homedir } from 'node:os';
+import { userHomeDirectory } from '@steamharness/project-manifest/filesystem';
 import { realpath, stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -318,7 +318,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       },
     },
     startLegacyLocalFrame,
-    downloadDirectory: path.join(homedir(), 'Downloads'),
+    downloadDirectory: path.join(userHomeDirectory(), 'Downloads'),
     nodeRuntime: async () => {
       const runtime = await selectedRuntime();
       const base = nodeRuntimeEnvironment(runtime);

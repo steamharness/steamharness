@@ -1,5 +1,6 @@
 import { readProjectReleaseSync } from "@steamharness/project-manifest/release-node";
-import { chmod, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises';
+import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { t } from './localization';
 import { downloadServerProject } from './steamharness-server-projects-node';
@@ -82,7 +83,7 @@ export async function upgradeServerProject(options: Parameters<typeof downloadSe
     downloaded = await downloadServerProject({ ...options, parentDirectory: contains(root, path.resolve(options.parentDirectory)) ? parent : options.parentDirectory });
     const source = downloaded[0]!;
     options.signal.throwIfAborted();
-    staging = await mkdtemp(path.join(parent, '.studio-upgrade-'));
+    staging = await createTempDirectory(parent, '.studio-upgrade-');
     const replacement = path.join(staging, 'source');
     await cp(source.directory, replacement, { recursive: true, errorOnExist: true, force: false,
       filter: () => { options.signal.throwIfAborted(); return true; } });
@@ -102,7 +103,7 @@ export async function upgradeServerProject(options: Parameters<typeof downloadSe
       if (!await absent(destination)) { await rm(destination, { recursive: true, force: true }); }
       await mkdir(path.dirname(destination), { recursive: true });
     }
-    backup = await mkdtemp(path.join(parent, `.${path.basename(root)}-backup-${options.expectedVersion}-`));
+    backup = await createTempDirectory(parent, `.${path.basename(root)}-backup-${options.expectedVersion}-`);
     await rmdir(backup);
     await lock.writeFile(JSON.stringify({ directory: root, staging, backup, version: options.version, pid: process.pid }));
     await lock.sync();

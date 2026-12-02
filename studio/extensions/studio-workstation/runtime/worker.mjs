@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { readFile, writeFile, readdir, rm, stat, mkdir, mkdtemp, link } from 'node:fs/promises';
+import { readFile, writeFile, readdir, rm, stat, mkdir, link } from 'node:fs/promises';
+import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { register } from 'tsx/esm/api';
@@ -18,7 +20,7 @@ console.log = console.error;
 const controller = new AbortController();
 process.on('SIGTERM', () => controller.abort(new Error('Stopped.')));
 process.on('SIGINT', () => controller.abort(new Error('Stopped.')));
-register({ tsconfig: new URL('./tsconfig.json', import.meta.url).pathname });
+register({ tsconfig: fileURLToPath(new URL('./tsconfig.json', import.meta.url)) });
 let assistantScopeDirectory;
 let runtimePersistence;
 
@@ -91,7 +93,7 @@ try {
     if (request.project.assistant) {
       const manifest = assistantWorkspaceManifest(request.project.assistant);
       await mkdir(dataDir, { recursive: true });
-      assistantScopeDirectory = await mkdtemp(path.join(dataDir, 'scope-'));
+      assistantScopeDirectory = await createTempDirectory(dataDir, 'scope-');
       const manifestPath = path.join(assistantScopeDirectory, 'workspace.json');
       await writeFile(manifestPath, JSON.stringify(manifest));
       process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_HOST = 'vscode';

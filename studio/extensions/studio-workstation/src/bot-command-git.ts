@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, rm, writeFile } from 'node:fs/promises';
+import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import { constants } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -104,7 +105,7 @@ export async function pushWithBoundIdentity(target: GitPushTarget, refspec: stri
     const [source, destination] = refspec.split(':');
     const objects = await git(['rev-parse', '--path-format=absolute', '--git-path', 'objects'], cwd, signal);
     if (!path.isAbsolute(objects) || objects.includes(path.delimiter)) throw rejected();
-    transport = await mkdtemp(path.join(tmpdir(), 'steamharness-push-'));
+    transport = await createTempDirectory(tmpdir(), 'steamharness-push-');
     const env = { ...gitEnv(), GIT_CONFIG_NOSYSTEM: '1', NETRC: devNull,
       GIT_CONFIG_GLOBAL: devNull, GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'https' };
     const branch = source === 'HEAD' ? 'push-source' : source.slice('refs/heads/'.length);

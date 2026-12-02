@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync } from 'node:fs';
 import { localAccountsDirectory, prepareLocalDirectory } from '@steamharness/project-manifest/node';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { isWorkspaceOwner, type AccountWorkspace, type ProjectHistory } from './account-workspace-data';
 import { readImportedProjects, readRecentProjects } from './projects';
 
@@ -57,7 +58,7 @@ export class NodeAccountWorkspace implements AccountWorkspace {
     const file = path.join(this.directory, 'workspace.sqlite');
     const existing = lstatSync(file, { throwIfNoEntry: false });
     if (existing && !existing.isFile()) throw new Error('Invalid Studio account workspace database.');
-    const db = new DatabaseSync(file, { timeout: 300 });
+    const db = new DatabaseSync(sqliteFilename(file), { timeout: 300 });
     try {
       db.exec('CREATE TABLE IF NOT EXISTS workspace (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
       return run(db);
