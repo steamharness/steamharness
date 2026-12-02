@@ -179,6 +179,8 @@
     "0182-studio-finder-clipboard-files.patch": "928be2a5131ca9e630edb667a9a6196710e840120c020c1182bef56f76fef407",
     "0183-studio-assistant-finder-paths.patch": "f5a6769a0ad437602f906054a12155158c6b9f59518318ff693e217d739764f9",
     "0184-studio-local-file-path-bridge.patch": "8e8edc4d7c84c7d2271431278769a3e7c1ff36b6f9aa709f25df6fb86db56e90",
+    "0185-studio-unified-local-storage.patch": "a75deb187e73bf07718e7846de0b7612d8447f4f50d7cef2bf28eb8c70a93535",
+    "0186-studio-fixed-desktop-data-root.patch": "a6009325f587da3d602f30df6465e7ce6de6cb9d4c666f24abe20b49cba14eb4",
     "0187-studio-project-runtime-dependencies.patch": "3e581a9cde320764c9be170f00874c64280e6837e79ba15513097a4d4036230a",
     "0188-studio-linked-runtime-dependencies.patch": "561a14cd1e8ce38bfd22a1dd2e23f6e2ab02d43d3ce3a0cd18580ad7636510c6",
     "0189-studio-web-builtin-projects.patch": "014a04451432f7c5bba1c8d32cc6dd95aecd4e878bb61cb0753f3736800a5af8",
