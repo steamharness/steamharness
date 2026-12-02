@@ -79,6 +79,35 @@ test('closing the source window during a native dialog cancels the project open'
   assert.deepEqual(f.opens, []);
 });
 
+test('switching projects only selects a ready native window for the same account and URI', () => {
+  const { URI, findStudioProjectWindow } = fixture();
+  const uri = URI.file('/projects/report');
+  const botUri = URI.file('/profile/report.code-workspace');
+  const owner = 'a'.repeat(64), otherOwner = 'b'.repeat(64);
+  const owners = new WeakMap();
+  const window = (id, workspace, owner, options = {}) => {
+    const window = { id, openedWorkspace: workspace, isReady: true, ...options };
+    if (owner !== undefined) owners.set(window, owner);
+    return window;
+  };
+  const project = { id: 'source', uri };
+  const first = window(1, project, owner), second = window(2, project, owner);
+  const other = window(3, project, otherOwner), restoring = window(4, project, null);
+  const reloading = window(5, project, owner, { isReady: false });
+  const sameName = window(6, { id: 'another', uri: URI.file('/another/report') }, owner);
+  const bot = window(7, { id: 'bot', configPath: botUri }, owner);
+  const local = window(8, project, undefined), launchpad = window(9, project, owner, { isStudioLaunchpad: true });
+  const windows = [other, restoring, reloading, sameName, first, second, bot, local, launchpad];
+  assert.deepEqual([
+    findStudioProjectWindow(windows, owners, uri, owner, 3)?.id,
+    findStudioProjectWindow(windows, owners, uri, owner, 2)?.id,
+    findStudioProjectWindow(windows, owners, uri, undefined)?.id,
+    findStudioProjectWindow(windows, owners, botUri, owner)?.id,
+    findStudioProjectWindow(windows, owners, botUri, otherOwner)?.id,
+    findStudioProjectWindow(windows.filter(w => w !== first && w !== second), owners, uri, owner)?.id,
+  ], [1, 2, 8, 7, undefined, undefined]);
+});
+
 test('the native launch request is scoped to the single project folder rather than another window', () => {
   const f = fixture();
   const folder = f.URI.parse('vscode-remote://ssh-remote+host/projects/aggregate');

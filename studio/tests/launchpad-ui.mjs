@@ -257,12 +257,15 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const profileStorage = URI.file('/var/studio/User/globalStorage');
   const workstationStorage = URI.joinPath(profileStorage, 'studio.studio-workstation');
   const canonicalWorkstationStorage = workstationStorage.with({ path: '/private' + workstationStorage.path });
-  const builtinUri = URI.joinPath(canonicalWorkstationStorage, 'workflow', 'builtin-apps', 'a'.repeat(24), 'project');
+  const userHome = URI.file('/home/studio-test');
+  const builtinProjectId = 'a3aca697-b086-459b-84e4-d357ad2d9fb2';
+  const builtinBuilds = URI.joinPath(userHome, '.steamharness', 'accounts', 'local', 'projects', builtinProjectId, 'builds');
+  const builtinUri = URI.joinPath(builtinBuilds, 'a'.repeat(24), 'project');
   const builtin = { uri: builtinUri.toString(), path: builtinUri.fsPath, kind: 'folder', distribution: 'release', projectType: 'bot',
-    projectId: 'a3aca697-b086-459b-84e4-d357ad2d9fb2', name: zh ? '小助手' : 'Project Assistant' };
+    projectId: builtinProjectId, name: zh ? '小助手' : 'Project Assistant' };
   window.seedBuiltinHistory = () => {
     window.builtinErrors = [];
-    recent.workspaces.unshift({ folderUri: builtinUri }, { folderUri: URI.joinPath(workstationStorage, 'workflow', 'builtin-apps', 'b'.repeat(24)) });
+    recent.workspaces.unshift({ folderUri: builtinUri }, { folderUri: URI.joinPath(builtinBuilds, 'b'.repeat(24)) });
     historyChange.fire();
     return builtin.path;
   };
@@ -313,19 +316,36 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     start.state=state; startEvent.fire();
   };
   window.delayProjects = () => {start.state=undefined; startEvent.fire();};
-  window.publishProjectScope = (restoring, owner) => {
+  window.publishProjectScope = (restoring, owner, paths = ['/projects/account-project']) => {
     start.state = { ...state, workspaceRestoring: restoring, workspaceOwner: owner,
-      recent: owner ? [{ uri: URI.file('/projects/account-project').toString(), kind: 'folder', label: 'Account project', lastOpened: 1 }] : [] };
+      recent: owner ? paths.map(path => ({ uri: URI.file(path).toString(), kind: 'folder', label: 'Account project', distribution: 'source', lastOpened: 1 })) : [] };
     startEvent.fire();
   };
   const windows = [{ id:23, dirty:false, workspace:{id:'folder',uri:folders[0]} },{id:24,dirty:true,workspace:{id:'bot',uri:folders[2]}},{id:25,dirty:false,workspace:{id:'third',uri:folders[3]}}];
+  window.setScopedProjectWindow = (id, owner, opened, path = '/projects/account-project', notify = true) => {
+    const i = windows.findIndex(row => row.id === id);
+    if (i >= 0) { windows.splice(i, 1); }
+    const workspace = { id:path, [path.endsWith('.code-workspace') ? 'configPath' : 'uri']:URI.file(path) };
+    if (opened) { windows.push({ id, studioWorkspaceOwner: owner, dirty:false, workspace }); }
+    if (notify) { changed(); }
+  };
   const folderBots = [], removedFolderBots = [];
+  window.seedScopedFolderBot = (path, parent) => {
+    folderBots.push({uri:URI.file(path).toString(),name:'Scoped Folder Bot',kind:'workspace',managed:true,parentUri:URI.file(parent).toString(),path:parent,projectType:'bot'});
+    kernelCommand('LibraryProjectCategoryChanged');
+  };
   const edits = new Emitter();
   window.projectReads = { windows:0, history:0, stats:0 };
   window.openRequests = [];
   window.trayAction = (id, action, scope = window.trayState.scope) => window.events['vscode:studioTrayNotificationAction']({}, id, scope, action);
   window.editProject = (id, dirty) => { windows.find(w=>w.id===id).dirty=dirty; edits.fire({windowId:id,dirty}); };
   const native = {onDidChangeWindowDirty:edits.event, getWindows:async()=>{window.projectReads.windows++; return windows.map(w=>({...w}));}, focusWindow:async o=>window.actions.push(['focus',o.targetWindowId]),
+    focusStudioProjectWindow:async (uri,owner,preferred)=>{
+      const matches = windows.filter(w=>w.studioWorkspaceOwner===owner && (w.workspace.configPath ?? w.workspace.uri)?.toString()===uri.toString());
+      const live = matches.find(w=>w.id===preferred) ?? matches[0];
+      if (live) window.actions.push(['focus',live.id]);
+      return !!live;
+    },
     setStudioTrayNotifications:async (notices,scope)=>{ window.trayState={...notices,scope}; },
     finishStudioTrayNotificationAction:async (id,success)=>{ window.trayActionResult={id,success}; },
     showItemInFolder:async path=>window.actions.push(['reveal',path]),
@@ -470,7 +490,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     };
     root.addEventListener('keydown', dispatchQuickInputKey);
     const trust = {onDidChangeTrustedFolders:Event.None,onDidChangeTrust:Event.None};
-    const controller = new StudioLaunchpad(notices,start,native,{userHome:URI.file('/home/studio-test')},{getRecentlyOpened:async()=>{
+    const controller = new StudioLaunchpad(notices,start,native,{userHome},{getRecentlyOpened:async()=>{
       window.projectReads.history++;
       if (window.delayHistory) {
         window.delayHistory=false;
@@ -779,6 +799,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
 }
 
 async function checkAccountProjectLoading(page, language, enhanced) {
+  const t = (en, zh) => language === 'zh-cn' ? zh : en;
   const loading = page.locator('.lp-library-loading');
   const projects = page.locator('.lp-library-card[data-key^="all:"]');
   const local = projects.filter({ hasText: 'Sample.code-workspace' });
@@ -805,6 +826,56 @@ async function checkAccountProjectLoading(page, language, enhanced) {
     await projects.filter({ hasText: 'Account project' }).waitFor();
     assert.equal(await projects.count(), 1);
     assert.equal(await local.count(), 0);
+    const row = page.locator('.lp-index-row[data-key="index:file:///projects/account-project"]');
+    const dot = row.locator('.lp-index-dot-open');
+    const sameName = page.locator('.lp-index-row[data-key="index:file:///projects/another/account-project"]');
+    const switched = page.getByRole('button', { name: t('Switch to window', '切换到项目窗口'), exact: true });
+    await row.click();
+    await page.evaluate(() => {
+      window.publishProjectScope(false, 'a'.repeat(64), ['/projects/account-project', '/projects/another/account-project']);
+      window.setScopedProjectWindow(70, 'b'.repeat(64), true);
+      window.setScopedProjectWindow(71, 'b'.repeat(64), true, '/projects/other-owner');
+      window.setScopedProjectWindow(72, null, true);
+      window.setScopedProjectWindow(73, 'a'.repeat(64), true);
+    });
+    await dot.waitFor();
+    assert.equal(await row.getAttribute('aria-description'), t('Open', '已打开'));
+    assert.equal(await sameName.textContent(), 'Account project');
+    assert.equal(await sameName.locator('.lp-index-dot-open').count(), 0, 'a same-name project at a different path is not open');
+    assert.equal(await page.locator('.lp-index-row[data-key="index:file:///projects/other-owner"]').count(), 0);
+    await switched.click();
+    await page.waitForFunction(() => window.actions.some(([action, id]) => action === 'focus' && id === 73));
+    const count = await page.evaluate(() => window.openRequests.length);
+    await page.getByRole('button', { name: t('Run project', '运行项目'), exact: true }).click();
+    await page.waitForFunction(count => window.openRequests.length === count + 1, count);
+    const focused = await page.evaluate(() => window.actions.filter(([action]) => action === 'focus').length);
+    await page.evaluate(() => window.setScopedProjectWindow(73, 'a'.repeat(64), false, undefined, false));
+    await switched.click();
+    await dot.waitFor({ state: 'detached' });
+    assert.equal(await switched.count(), 0, 'another account’s window must not keep the same project marked open');
+    assert.equal(await page.evaluate(() => window.actions.filter(([action]) => action === 'focus').length), focused);
+    assert.equal(await page.evaluate(() => window.openRequests.length), count + 1, 'a stale switch must not turn into an open request');
+    await page.evaluate(() => {
+      window.updateAccount({ scopeKey: 'b'.repeat(64), workspaceOwner: 'b'.repeat(64) });
+      window.publishProjectScope(false, 'b'.repeat(64));
+    });
+    await dot.waitFor();
+    await switched.click();
+    await page.waitForFunction(() => window.actions.some(([action, id]) => action === 'focus' && id === 70));
+    await page.evaluate(() => {
+      const path = '/profile/scoped-bot.code-workspace';
+      window.seedScopedFolderBot(path, '/projects/account-project');
+      window.setScopedProjectWindow(74, 'a'.repeat(64), true, path);
+      window.setScopedProjectWindow(75, 'b'.repeat(64), true, path);
+    });
+    const bot = page.getByRole('button', { name: 'Scoped Folder Bot', exact: true });
+    const botDot = bot.locator('.lp-index-dot-open');
+    await botDot.waitFor();
+    await bot.click();
+    await switched.click();
+    await page.waitForFunction(() => window.actions.some(([action, id]) => action === 'focus' && id === 75));
+    await page.evaluate(() => window.setScopedProjectWindow(75, 'b'.repeat(64), false));
+    await botDot.waitFor({ state: 'detached' });
     await page.evaluate(() => { window.signOut(); window.activateProjects(); });
   } else {
     // When activation returns without a Studio state, a local-only profile can still open its history.

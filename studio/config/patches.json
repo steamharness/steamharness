@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "26473b219df0c27d654df143deca87a6b04fb4d0",
+  "commit": "555f490e7949203f80b3fede60d304531481b892",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -193,6 +193,7 @@
     "0198-studio-windows-installer-copy.patch": "a98dd0112c9d6f997b218e9fcba7241ea65bf9a8bd573c3c61e5c5e752835258",
     "0199-studio-launchpad-update-availability.patch": "4d5e154068af1233633d72957a9705e9ccb44600b3b452c53f13c4c484352429",
     "0200-studio-store-overlay-visibility.patch": "72aba0310a2e23a87642fd62a6162e410d0e68d26a323cec0101e1d5310089d8",
-    "0201-studio-inline-project-setup-log.patch": "61a907d64a3af0147aeb1dc44541fea15983dd4455de7814827d7d786a901e56"
+    "0201-studio-inline-project-setup-log.patch": "61a907d64a3af0147aeb1dc44541fea15983dd4455de7814827d7d786a901e56",
+    "0202-studio-account-project-window-status.patch": "38ae5476645dfdc01463d0637f577b21c37cb18f7a1ef84edc03ad2d2c6e338c"
   }
 }
