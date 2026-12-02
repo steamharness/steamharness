@@ -1,4 +1,4 @@
-import { ServerAuthClient, studioProtocols, type DeviceStart } from '../../../../shared/server-auth/index';
+import { ServerAuthClient, studioProtocols, type DeviceStart, type DeviceIdentity } from '../../../../shared/server-auth/index';
 import type { ServiceChannel } from '../../../../shared/service-urls/index';
 declare const __STEAMHARNESS_SERVICE_CHANNEL__: ServiceChannel;
 export const studioAuthChannel: ServiceChannel = typeof __STEAMHARNESS_SERVICE_CHANNEL__ === 'undefined' ? 'dev' : __STEAMHARNESS_SERVICE_CHANNEL__;
@@ -76,7 +76,8 @@ export class AccountController implements vscode.Disposable {
   constructor(private readonly context: vscode.ExtensionContext, modelWriteLock?: UserModelWriteLock, readonly platform = false,
     private readonly serverUrl = DEFAULT_STEAMHARNESS_SERVER_URL, private readonly digest?: (value: string) => string,
     private readonly remoteAccess?: RemoteAccessHandler, private readonly sessions: AccountSessions = context.secrets,
-    private readonly workspaceFactory?: (owner: string) => AccountWorkspace) {
+    private readonly workspaceFactory?: (owner: string) => AccountWorkspace,
+    private readonly nativeDevice?: (server: string) => Promise<DeviceIdentity>) {
     this.userModels = new UserModels(context.secrets, () => { this.modelChanges.fire(); this.publishSettings(); },
       modelWriteLock);
     this.account = new Account(this.configuredServer(), {
@@ -403,7 +404,7 @@ export class AccountController implements vscode.Disposable {
         signal.throwIfAborted();
         const existing = this.getAiConnection();
         if (existing) return existing;
-        started = await client.start({ clientName: 'SteamHarness Studio (System AI)', source: 'desktop' }, signal);
+        started = await client.start({ clientName: 'SteamHarness Studio (System AI)', source: 'desktop',device:await this.loginDevice(client.serverUrl) }, signal);
         if (!await vscode.env.openExternal(vscode.Uri.parse(started.verificationUriComplete))) throw new Error(t('Sign-in cancelled.'));
         const receipt = await client.poll(started, signal);
         const session = await new ServerClient(client.serverUrl).verify({ serverUrl: client.serverUrl, accessToken: receipt.accessToken }, signal);
@@ -589,6 +590,15 @@ export class AccountController implements vscode.Disposable {
     }));
   }
 
+  async loginDevice(issuer: string): Promise<DeviceIdentity> {
+    if (this.nativeDevice) return this.nativeDevice(issuer);
+    const key = `studio.login-device.${studioAuthChannel}.${issuer}`;
+    let instanceId = this.context.globalState?.get<string>(key);
+    if (!instanceId) { instanceId = crypto.randomUUID(); await this.context.globalState?.update(key,instanceId); }
+    const desktop = vscode.env.uiKind === vscode.UIKind.Desktop;
+    return { instanceId, client:desktop?'studio':'studio-web', name: desktop?'SteamHarness Studio':'SteamHarness Studio Web' };
+  }
+
   private async signInWithBrowser(serverUrl: string, signal: AbortSignal): Promise<void> {
     const client = new ServerAuthClient(serverUrl, fetch, locale());
     const desktop = vscode.env.uiKind === vscode.UIKind.Desktop;
@@ -596,6 +606,7 @@ export class AccountController implements vscode.Disposable {
     await this.account.login(serverUrl, async () => {
       const started = await client.start({
         clientName: desktop ? 'SteamHarness Studio' : 'SteamHarness Studio Web',
+        device:await this.loginDevice(client.serverUrl),
         source: 'desktop',
         // A Studio device context requests a native app link. Web only needs polling.
         context: state ? { clientKind: 'studio', channel: studioAuthChannel, state } : undefined,
@@ -910,8 +921,8 @@ export class AccountController implements vscode.Disposable {
 
 export async function activateProjectAccount(context: vscode.ExtensionContext, modelWriteLock?: UserModelWriteLock, platform = false,
   serverUrl?: string, digest?: (value: string) => string, remoteAccess?: RemoteAccessHandler, sessions?: AccountSessions,
-  workspaceFactory?: (owner: string) => AccountWorkspace): Promise<AccountController> {
-  const account = new AccountController(context, modelWriteLock, platform, serverUrl, digest, remoteAccess, sessions, workspaceFactory);
+  workspaceFactory?: (owner: string) => AccountWorkspace, nativeDevice?: (server:string)=>Promise<DeviceIdentity>): Promise<AccountController> {
+  const account = new AccountController(context, modelWriteLock, platform, serverUrl, digest, remoteAccess, sessions, workspaceFactory,nativeDevice);
   context.subscriptions.push(account);
   await account.initialize();
   return account;

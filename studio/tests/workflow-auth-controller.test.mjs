@@ -408,7 +408,8 @@ test('Studio Web polls for approval and signs in without requesting a desktop ca
   await login.message({ type: 'ready' });
   await login.message({ type: 'login' });
 
-  assert.deepEqual(deviceRequest, { clientName: 'SteamHarness Studio Web', source: 'desktop' });
+  assert.equal(deviceRequest.clientName,'SteamHarness Studio Web'); assert.equal(deviceRequest.device.client,'studio-web');
+  assert.match(deviceRequest.device.instanceId,/^[\da-f-]{36}$/); assert.equal(deviceRequest.context,undefined);
   assert.deepEqual(f.opened, ['http://127.0.0.1:7126/login/device?user_code=ABCD-1234']);
   assert.ok(f.requestUrls.some(url => url.endsWith('/device/token')));
   assert.equal(f.controller.getState().status, 'authenticated');

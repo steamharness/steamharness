@@ -28,7 +28,7 @@ async function fixture(t, source, env = { uiKind: 1 }) {
     './localization-host': '',
     './extension': 'export function activate() { return process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME; }',
     './workflow-runtime-node': 'export function createProjectRuntime() { return {}; }',
-    './workflow-auth': 'export async function activateProjectAccount(context, ...options) { context.usesLocalSessions = !!options.at(-1); return {}; }',
+    './workflow-auth': 'export const studioAuthChannel="dev"; export async function activateProjectAccount(context, ...options) { context.usesLocalSessions = !!options[5]; return {}; }',
     './user-models-node': 'export function withUserModelWriteLock() {}',
     './node-runtime-host': `export async function activateNodeRuntime() {
       if (process.env.STEAMHARNESS_STUDIO_INTERNAL === '1' && process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME !== 'prepared') throw new Error('Runtime resolved before preparation');

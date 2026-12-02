@@ -7,6 +7,15 @@ export interface DeviceContext {
   returnUrl?: string;
 }
 
+/** Display and grouping metadata only; never proof of identity. */
+export interface DeviceIdentity {
+  instanceId: string;
+  client: 'studio' | 'studio-web' | 'cli';
+  name?: string;
+  os?: string;
+  entry?: 'cli' | 'cli-web';
+}
+
 export const studioProtocols: Record<ServiceChannel, string> = {
   dev: "steamharness-studio-dev", main: "steamharness-studio",
 };
@@ -101,7 +110,7 @@ export class ServerAuthClient {
     if (typeof result.errCode !== "number") throw new ServerAuthError("Invalid server response.", response.status);
     return result;
   }
-  async start(input: { clientName: string; source: "desktop" | "cli"; context?: DeviceContext }, signal?: AbortSignal): Promise<DeviceStart> {
+  async start(input: { clientName: string; source: "desktop" | "cli"; context?: DeviceContext; device?: DeviceIdentity }, signal?: AbortSignal): Promise<DeviceStart> {
     const result = await this.request<DeviceStart>("/device/start", input, signal);
     if (result.errCode !== 0 || !result.data) throw new ServerAuthError(result.errMessage || "Sign-in failed.", result.errCode);
     const data = result.data;

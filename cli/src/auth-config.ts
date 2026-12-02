@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { normalizeAuthServer } from "@steamharness/server-auth";
+import { nodeDeviceIdentity } from '@steamharness/server-auth/node';
+import { serviceChannel } from './service-url';
 import { readFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import {
@@ -12,6 +14,9 @@ function sameServer(left: string, right: string): boolean {
   try { return normalizeAuthServer(left) === normalizeAuthServer(right); } catch { return false; }
 }
 export type AuthPurpose = 'project' | 'ai';
+export function cliLoginDevice(issuer: string, entry: 'cli' | 'cli-web') {
+  return nodeDeviceIdentity(resolveProjectCliAuthDir(process.env), issuer, 'cli', serviceChannel(), entry);
+}
 export function cliAuthIsUsable(config: AuthConfig): boolean {
   return !!config.serverUrl && !!config.apiKey && (!config.expiresAt || Date.parse(config.expiresAt) > Date.now());
 }

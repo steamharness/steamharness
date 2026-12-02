@@ -628,7 +628,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (candidate) {
       let unauthorized = false;
       try {
-        const response = await fetch(`${candidate.serverUrl}/api/auth/me`, { headers: { Authorization: `Bearer ${candidate.accessToken}` }, signal: AbortSignal.any([check.signal, AbortSignal.timeout(10_000)]), redirect: 'error' });
+        const response = await fetch(`${candidate.serverUrl}/api/auth/me`, { headers: { Authorization: `Bearer ${candidate.accessToken}`, 'X-SteamHarness-Client-Entry':'cli-web' }, signal: AbortSignal.any([check.signal, AbortSignal.timeout(10_000)]), redirect: 'error' });
         unauthorized = response.status === 401;
         const result = await response.json();
         if (epoch !== authEpoch) { return; }

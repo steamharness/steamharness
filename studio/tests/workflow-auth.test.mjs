@@ -247,12 +247,12 @@ test('logout wins over an unfinished login and revokes only this Studio session'
   await pending;
   assert.equal(f.account.getState().status, 'signed-out');
   assert.equal(f.stored, undefined);
-  assert.ok(f.requests.some((request) => request.method === 'DELETE'));
+  assert.ok(f.requests.some((request) => request.url.endsWith('/api/auth/logout')));
   f.gate = undefined;
   await f.account.login(serverUrl, f.authorize);
   await f.account.logout();
-  const revoke = f.requests.find((request) => request.method === 'DELETE');
-  assert.equal(revoke.url, `${serverUrl}/api/auth/api-keys/key-${token}`);
+  const revoke = f.requests.find((request) => request.url.endsWith('/api/auth/logout') && request.headers.Cookie);
+  assert.ok(f.requests.some(request=>request.url.endsWith('/api/auth/logout')&&request.headers.Authorization===`Bearer ${token}`));
   assert.equal(revoke.headers.Cookie, 'wf_session=test-cookie');
   assert.equal(revoke.headers.Authorization, undefined);
   assert.equal(f.requests.at(-1).url, `${serverUrl}/api/auth/logout`);
@@ -263,7 +263,7 @@ test('verification and restore preserve the cookie required to revoke the issued
   assert.equal(JSON.parse(f.stored).sessionCookie, 'wf_session=test-cookie');
   const restored = new Account(serverUrl, f.secrets, () => undefined, (url) => new ServerClient(url, f.fetcher));
   await restored.restore(); await restored.logout();
-  assert.ok(f.requests.some((request) => request.method === 'DELETE' && request.headers.Cookie === 'wf_session=test-cookie'));
+  assert.ok(f.requests.some((request) => request.url.endsWith('/api/auth/logout') && request.headers.Cookie === 'wf_session=test-cookie'));
 });
 
 test('concurrent verification keeps the verified account available and shares one server request', async () => {
