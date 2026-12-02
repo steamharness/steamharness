@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { openProjectFolder } from './project-window';
-import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
+import { pickProjectDownload } from './project-download-picker';
 import { PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
 import type { ProjectIdentityIndicators } from './project-identity-lenses';
 import { t } from './localization';
@@ -39,6 +39,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
   private preferred?: Project;
   private preferredUri?: string;
   private operationBusy = false;
+  private downloadProgress?: string;
   private serverProject?: ServerProject;
   private serverProjects = new Map<string, ServerProject>();
   private checked = false;
@@ -86,6 +87,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
         const key = JSON.stringify(account.getConnection());
         if (key === this.connectionKey) { return; }
         this.connectionKey = key;
+        if (this.downloadProgress) { this.downloadProgress = undefined; this.operations.fire(); }
         this.serverProject = undefined; this.serverProjects.clear(); this.checked = false; this.versions = []; this.error = undefined;
         this.reading?.abort(); ++this.generation; this.loading = false;
         this.publish();
@@ -116,7 +118,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
 
   async reload(connect = false): Promise<void> {
     if (!this.account.platform || this.disposed) return;
-    if (connect && !await this.account.connect()) { this.account.open(); return; }
+    if (connect && !await this.account.connectForAction(t('Sign in to see published project versions.'), this.lifetime.signal)) return;
     this.reading?.abort();
     const generation = ++this.generation, connection = this.account.getConnection(), project = this.preferred;
     if (this.disposed || !connection || !project || project.releasePreview) { this.loading = false; this.versions = []; this.serverProject = undefined; this.error = undefined; this.publish(); return; }
@@ -174,7 +176,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
       loading: this.loading, busy: operationBusy || !!this.transferHost?.operationBusy, project: local && { id: local.id, name: local.name, uri: local.uri },
       localVersion: local && projectVersion(local), update: local && this.getVersionStatus(local), versions: this.versions,
       canDownload: !this.error && !!remote?.sourceDownload?.allowed && !!this.launcher.downloadProject,
-      transfersAvailable: !!this.launcher.downloadProject, error: this.error };
+      transfersAvailable: !!this.launcher.downloadProject, error: this.error, downloadProgress: this.downloadProgress ?? this.transferHost?.downloadProgress };
     this.view.description = local?.aggregateName;
     this.view.badge = state.update?.status === 'upgrade' ? { value: 1, tooltip: t('Update Available') } : undefined;
     void this.view.webview.postMessage(state);
@@ -414,44 +416,38 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
   }
 
   private async chooseDownload(): Promise<void> {
-    if (this.busy || this.choosing) { return; }
-    this.choosing = true;
+    if (this.busy || this.choosing || this.disposed) return;
+    this.choosing = true; this.publish();
     try { await this.prepareDownload(); }
-    finally { this.choosing = false; }
+    finally { this.choosing = false; this.publish(); }
   }
 
   private async prepareDownload(): Promise<void> {
-    const credentials = await this.account.connect();
-    if (!credentials) { this.account.open(); return; }
     if (!this.launcher.downloadProject) { throw new Error(t('Project transfers are unavailable in this extension host.')); }
-    const connection = JSON.stringify(credentials);
-    const assertAccount = (): void => {
-      if (JSON.stringify(this.account.getConnection()) !== connection) { throw new Error(t('Account changed. Try again.')); }
-    };
-    const client = new ProjectServerClient(credentials);
-    const projects = await this.progress(t('Download Project'), signal => client.projects(signal));
-    assertAccount();
-    const picked = await vscode.window.showQuickPick(projects.map(project => ({
-      label: project.name, description: project.latest ?? '',
-      iconPath: vscode.Uri.parse(projectAvatarDataUrl(project.projectCard, project.entries[0]?.type ?? 'workflow')), project,
-    })), { title: t('Download Project') });
-    if (!picked) { return; }
-    assertAccount();
-    const versions = await this.progress(t('Download Project'), signal => client.versions(picked.project.id, signal));
-    assertAccount();
-    const selected = await vscode.window.showQuickPick(versions.versions.map(version => ({ label: version.version, description: version.latest ? t('Latest') : '', version })), { title: t('Select Version') });
-    assertAccount();
-    if (selected) {
-      if (!picked.project.sourceDownload?.allowed) { throw new Error(t('Project source download is not granted.')); }
-      await this.downloadAndOpen(picked.project, selected.version.version);
+    for (;;) {
+      const credentials = await this.account.connectForAction(t('Sign in to choose a project and version to download. Your current folder will not change.'), this.lifetime.signal);
+      if (!credentials) return;
+      const connection = JSON.stringify(credentials), current = () => JSON.stringify(this.account.getConnection()) === connection;
+      const controller = new AbortController(), listener = this.account.onDidChange(state => {
+        if (state.status !== 'checking' && !current()) controller.abort(new Error(t('Account changed. Try again.')));
+      });
+      try {
+        if (!current()) throw new Error(t('Account changed. Try again.'));
+        const picked = await pickProjectDownload(new ProjectServerClient(credentials), this.launcher.projectCreationDirectory, AbortSignal.any([controller.signal, this.lifetime.signal]));
+        if (!picked) return;
+        if (!current()) throw new Error(t('Account changed. Try again.'));
+        if (picked === 'sign-in') continue;
+        await this.downloadAndOpen(picked.project, picked.version);
+        return;
+      } finally { listener.dispose(); }
     }
   }
 
   private async download(version: string): Promise<void> {
     const project = this.serverProject;
-    if (this.busy || !project || !this.launcher.downloadProject || !this.versions.some(entry => entry.version === version)) { return; }
+    if (this.busy || this.transferHost?.operationBusy || !project || !this.launcher.downloadProject || !this.versions.some(entry => entry.version === version)) { return; }
     if (!project.sourceDownload?.allowed) { throw new Error(t('Project source download is not granted.')); }
-    await this.downloadAndOpen(project, version);
+    await (this.transferHost ?? this).downloadAndOpen(project, version);
   }
 
   private async importFromLink(value?: string): Promise<void> {
@@ -468,12 +464,9 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
         } });
       if (link === undefined || this.disposed) { return; }
       const share = parseServerProjectShareLink(link);
-      const connection = await this.account.connect();
-      if (!connection) {
-        this.account.open();
-        void vscode.window.showInformationMessage(t('Sign in to {0} to import this project.', share.serverUrl));
-        return;
-      }
+      if (normalizeProjectServerUrl(this.account.getState().serverUrl) !== share.serverUrl) throw new Error(t('This link belongs to {0}. Sign in to that server before importing.', share.serverUrl));
+      const connection = await this.account.connectForAction(t('Sign in to {0} to continue downloading this shared project.', share.serverUrl), this.lifetime.signal);
+      if (!connection) return;
       if (normalizeProjectServerUrl(connection.serverUrl) !== share.serverUrl) {
         throw new Error(t('This link belongs to {0}. Sign in to that server before importing.', share.serverUrl));
       }
@@ -489,24 +482,43 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
 
   private async downloadAndOpen(project: { id: string; name: string }, version: string): Promise<void> {
     this.busy = true; this.publish();
+    const connection = this.connectionKey, current = () => !this.disposed && this.connectionKey === connection;
+    const status = (message?: string) => {
+      if (this.downloadProgress === message) return;
+      this.downloadProgress = message; this.operations.fire(); this.publish();
+    };
     try {
-      const connection = this.connectionKey;
-      const downloaded = await this.progress(t('Download {0} version {1}', project.name, version), (signal, report) => this.launcher.downloadProject!(project.id, version, signal, report));
-      if (this.disposed) { return; }
-      const root = downloaded[0];
-      if (!root) { throw new Error(t('The server returned an invalid response.')); }
-      await this.rememberDownload(downloaded);
-      const message = t('Downloaded {0} version {1} to {2}.', root.name, root.version, root.directory), label = t('Open Project');
-      const uri = vscode.Uri.file(root.directory), current = () => !this.disposed && this.connectionKey === connection;
-      if (this.identities) void this.identities.offerImported([uri], current, { message, label, open: () => openProjectFolder(uri, current) }).catch(error => this.report(error));
-      else void this.offerOpenFolder(message, label, root.directory);
-    } finally { this.busy = false; this.publish(); }
+      const title = t('Download {0} version {1}', project.name, version);
+      const result = await this.progress(title, async (signal, notify) => {
+        const progress = ({ message }: { message: string }) => { if (current() && !signal.aborted) { notify({ message }); status(`${title}: ${message}`); } };
+        progress({ message: t('Preparing the download...') });
+        const downloaded = await this.launcher.downloadProject!(project.id, version, signal, progress);
+        if (!current()) return;
+        const root = downloaded[0];
+        if (!root || root.id !== project.id || root.version !== version || !root.directory) throw new Error(t('The server returned an invalid response.'));
+        // The transfer has committed the copy. A history error must not turn it into a failed download.
+        progress({ message: t('Adding the downloaded folder to the library') });
+        try { await this.rememberDownload(downloaded); }
+        catch (error) {
+          this.output.appendLine(`Download history: ${String(error)}`);
+          return { root, recorded: false, message: t('The files were saved to {0}, but the folder could not be added to the library. Open the folder directly or import it later.', root.directory) };
+        }
+        return { root, recorded: true, message: t('Downloaded {0} version {1} to {2}.', root.name, root.version, root.directory) };
+      });
+      if (!result || !current()) return;
+      const { root, message } = result, label = t('Open Project'), uri = vscode.Uri.file(root.directory);
+      if (result.recorded && this.identities) void this.identities.offerImported([uri], current, { message, label, open: () => openProjectFolder(uri, current) }).catch(error => this.report(error));
+      else void this.offerOpenFolder(message, label, root.directory, current);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') { if (current()) void vscode.window.showInformationMessage(t('Download cancelled.')); return; }
+      throw error;
+    } finally { status(undefined); this.busy = false; this.publish(); }
   }
 
-  private async offerOpenFolder(message: string, label: string, directory: string): Promise<void> {
+  private async offerOpenFolder(message: string, label: string, directory: string, current = () => !this.disposed): Promise<void> {
     try {
       const answer = await vscode.window.showInformationMessage(message, label);
-      if (answer === label && !this.disposed) { await openProjectFolder(vscode.Uri.file(directory), () => !this.disposed); }
+      if (answer === label && current()) { await openProjectFolder(vscode.Uri.file(directory), current); }
     } catch (error) { this.report(error); }
   }
 
@@ -535,7 +547,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     view.webview.html = `<!DOCTYPE html><html lang="${vscode.env.language}"><head>${webviewContextMenu(this.context, view)}<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${view.webview.cspSource}; font-src ${view.webview.cspSource}; script-src 'nonce-${nonce}';">
       <link rel="stylesheet" href="${asset('codicons/codicon.css')}"><link rel="stylesheet" href="${asset('versions-ui.css')}"></head>
-      <body><main id="versions-app"></main>${localizationHtml(nonce)}<script nonce="${nonce}" src="${asset('versions-ui.js')}"></script></body></html>`;
+      <body><div id="versions-progress" class="transfer-status" role="status" aria-live="polite" aria-atomic="true" hidden><span class="codicon codicon-loading" aria-hidden="true"></span><span></span></div><main id="versions-app"></main>${localizationHtml(nonce)}<script nonce="${nonce}" src="${asset('versions-ui.js')}"></script></body></html>`;
     this.listeners.push(view.webview.onDidReceiveMessage(message => { void this.receive(message).catch(error => this.report(error)); }),
       view.onDidDispose(() => { if (this.view === view) { this.view = undefined; for (const listener of this.listeners.splice(0)) { listener.dispose(); } } }));
     this.publish();
@@ -543,8 +555,9 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
 
   private async receive(message: { type?: string; generation?: number; projectId?: string; version?: string }): Promise<void> {
     if (message.type === 'ready') { this.publish(); return; }
-    if (message.type === 'sign-in') { this.account.open(); return; }
+    if (message.type === 'sign-in') { await this.reload(true); return; }
     if (message.generation !== this.generation || this.busy || this.transferHost?.operationBusy) { return; }
+    if (message.type === 'choose-download' && this.launcher.downloadProject) { await (this.transferHost ?? this).chooseDownload(); return; }
     if (message.type === 'refresh') { await this.reload(true); return; }
     if (message.projectId !== this.preferred?.id) { return; }
     if (message.type === 'upgrade') { await (this.transferHost ?? this).upgrade(this.preferred); return; }

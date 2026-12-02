@@ -134,14 +134,29 @@ function portableDirectoryPart(value: string): string {
   return !normalized || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(normalized) ? `project-${normalized || 'source'}` : normalized;
 }
 
-export async function downloadServerProject(options: TransferOptions & { projectId: string; version: string; parentDirectory: string }): Promise<DownloadedServerProject[]> {
+type DownloadOptions = TransferOptions & { projectId: string; version: string; parentDirectory: string };
+
+export async function downloadServerProject(options: DownloadOptions): Promise<DownloadedServerProject[]> {
+  try { return await downloadToNewFolder(options); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOSPC' || code === 'EDQUOT') throw new Error(t('Not enough space to download to {0}. Free some space and retry.', options.parentDirectory), { cause: error });
+    if (code === 'EACCES' || code === 'EPERM' || code === 'ENOTDIR' || code === 'EEXIST') throw new Error(t('Cannot save the download under {0}. Check that it is a writable folder and retry.', options.parentDirectory), { cause: error });
+    throw error;
+  }
+}
+
+async function downloadToNewFolder(options: DownloadOptions): Promise<DownloadedServerProject[]> {
+  options.signal.throwIfAborted();
   await mkdir(options.parentDirectory, { recursive: true });
   const staging = await createTempDirectory(options.parentDirectory, '.studio-download-');
   const reserved: string[] = [];
   try {
     options.progress({ message: t('Downloading project version') });
     const result = await runWorkspaceTransfer(options, ['download', options.projectId, '--target', options.version, '--path', path.join(staging, 'root')], path.join(staging, '.packs')) as { projectId: string; path: string };
-    if (result.projectId !== options.projectId || path.resolve(result.path) !== path.join(staging,'root')) throw new Error(t('The server returned an invalid response.'));
+    options.signal.throwIfAborted();
+    options.progress({ message: t('Verifying downloaded project files') });
+    if (result?.projectId !== options.projectId || typeof result.path !== 'string' || path.resolve(result.path) !== path.join(staging,'root')) throw new Error(t('The server returned an invalid response.'));
     const pkg = JSON.parse(await readFile(path.join(result.path,'steamharness.json'),'utf8'));
     const aggregate = await readProjectManifestFromDirectory(result.path);
     if (aggregate.projectId !== options.projectId || pkg.version !== options.version) throw new Error(t('The server returned an invalid response.'));
@@ -162,6 +177,7 @@ export async function downloadServerProject(options: TransferOptions & { project
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { throw error; } }
       }
       reserved.push(directory);
+      options.progress({ message: t('Saving files to {0}', directory) });
       for (const entry of await readdir(project.path)) {
         options.signal.throwIfAborted();
         await rename(path.join(project.path, entry), path.join(directory, entry));

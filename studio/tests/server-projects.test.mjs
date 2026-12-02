@@ -5,6 +5,8 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { compileFunction } from 'node:vm';
 import { buildStudioNode } from '../scripts/node-extension-build.mjs';
@@ -243,6 +245,41 @@ test('downloads preserve bytes and source without executing it, and every repeat
   assert.ok(request.args.includes('--target'));
 });
 
+test('the built CLI fetches a published snapshot over HTTP, verifies its bytes and saves a separate versioned copy', async t => {
+  const cli = fileURLToPath(new URL('../../cli/dist/index.js', import.meta.url));
+  try { await fs.access(cli); } catch { t.skip('Build the CLI to exercise its packaged transfer entrypoint.'); return; }
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'studio-download-with-cli-')); t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const project = { id, name: 'Download sample', version: '1.2.3', entries: entriesFor(), defaultEntry: 'main' };
+  const bytes = Buffer.from([0, 127, 193, 0, 254]);
+  const files = [{ path: 'asset.bin', content: bytes.toString('base64'), encoding: 'base64' },
+    { path: 'index.ts', content: 'throw new Error("downloads must never run project code");\n' },
+    { path: 'package.json', content: '{"name":"download-sample","private":true}' }, { path: 'steamharness.json', content: JSON.stringify(project) }];
+  const hash = createHash('sha256'); for (const f of files) hash.update(f.path).update('\0').update(Buffer.from(f.content, f.encoding ?? 'utf8')).update('\0');
+  const sourceHash = hash.digest('hex'); let corrupt = false;
+  const remote = await server(t, req => { const url = new URL(req.url, 'http://localhost');
+    if (req.method !== 'GET' || url.pathname !== `/api/projects/${id}/source-files` || url.searchParams.get('target') !== project.version || req.headers.authorization !== 'Bearer fixture-user') return { status: 403, payload: { errCode: 403 } };
+    return { data: { projectId: id, resolvedTarget: project.version, files, sourceHash: corrupt ? '0'.repeat(64) : sourceHash } };
+  });
+  const progress = [], parentDirectory = path.join(root, 'projects');
+  const opts = { cliEntry: cli, nodePath: process.execPath, runtimeDirectory: root, parentDirectory, projectId: id, version: project.version,
+    connection: { serverUrl: remote.url, accessToken: 'fixture-user' }, signal: signal(), progress: p => progress.push(p.message) };
+  await fs.mkdir(path.join(parentDirectory, 'Download sample-1.2.3'), { recursive: true });
+  await fs.writeFile(path.join(parentDirectory, 'Download sample-1.2.3', 'keep'), 'original');
+  const [download] = await downloadServerProject(opts);
+  assert.equal(path.basename(download.directory), 'Download sample-1.2.3-2'); assert.deepEqual(await fs.readFile(path.join(download.directory, 'asset.bin')), bytes);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(download.directory, '.steamharness/download.json'), 'utf8')), { kind: 'steamharness.download', version: 1, projectId: id, projectVersion: project.version });
+  assert.deepEqual(progress, ['Downloading project version', 'Verifying downloaded project files', `Saving files to ${download.directory}`]);
+  corrupt = true; await assert.rejects(downloadServerProject(opts), /hash mismatch/i);
+  assert.deepEqual((await fs.readdir(parentDirectory)).sort(), ['Download sample-1.2.3', 'Download sample-1.2.3-2']);
+  assert.equal(await fs.readFile(path.join(parentDirectory, 'Download sample-1.2.3', 'keep'), 'utf8'), 'original');
+});
+
+test('an unusable download destination identifies the folder without replacing existing files', async t => {
+  const f = await fixture(t); await fs.writeFile(f.options.parentDirectory, 'keep');
+  await assert.rejects(downloadServerProject(f.options), error => error.message.includes(f.options.parentDirectory) && /writable folder/.test(error.message));
+  assert.equal(await fs.readFile(f.options.parentDirectory, 'utf8'), 'keep');
+});
+
 test('version downloads reserve directories atomically and do not reuse another version by UUID', async t => {
   const f = await fixture(t);
   await fs.mkdir(path.join(f.options.parentDirectory, 'demo-1.2.3'), { recursive: true });
@@ -345,8 +382,8 @@ test('Chinese transfer progress follows Studio language', async t => {
   const f = await fixture(t);
   const chinese = JSON.parse(await fs.readFile(new URL('../extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json', import.meta.url), 'utf8'));
   configureLocalization(chinese, 'zh-cn'); t.after(() => configureLocalization({}, 'en'));
-  await downloadServerProject(f.options);
-  assert.deepEqual(f.progress, ['正在下载项目版本']);
+  const [download] = await downloadServerProject(f.options);
+  assert.deepEqual(f.progress, ['正在下载项目版本', '正在核对下载的项目和版本', `正在保存文件到 ${download.directory}`]);
   const request = JSON.parse(await fs.readFile(path.join(f.directory, 'request.json'), 'utf8'));
   assert.equal(request.args[request.args.indexOf('--locale') + 1], 'zh-CN');
 });

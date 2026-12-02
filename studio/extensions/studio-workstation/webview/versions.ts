@@ -36,7 +36,13 @@ function render(next: VersionsState): void {
   const changed = state?.project?.uri !== next.project?.uri;
   state = next;
   if (next.project) { host.setState({ projectUri: next.project.uri }); }
-  const key = JSON.stringify(next);
+  const { downloadProgress, ...content } = next;
+  const activity = document.querySelector<HTMLElement>('#versions-progress');
+  const message = downloadProgress || (next.loading ? t('Loading published versions...') : '');
+  if (activity?.lastElementChild && activity.lastElementChild.textContent !== message) {
+    activity.lastElementChild.textContent = message; activity.hidden = !message;
+  }
+  const key = JSON.stringify(content);
   if (key === signature) { return; }
   signature = key;
   const scroll = changed ? 0 : window.scrollY;
@@ -44,18 +50,18 @@ function render(next: VersionsState): void {
   const focus = { action: focused?.dataset.action, version: focused?.dataset.version };
   const expanded = changed ? [] : [...app.querySelectorAll<HTMLDetailsElement>('article.version details[open]')].map(details => details.closest<HTMLElement>('article')!.dataset.version);
   app.setAttribute('aria-busy', String(next.loading || next.busy));
+  const chooseDownload = next.transfersAvailable ? `<button type="button" data-action="choose-download"${next.busy ? ' disabled' : ''}>${iconHtml('cloud-download')} ${text(t('Download Project'))}</button>` : '';
   if (!next.project) {
-    app.innerHTML = `<p class="empty">${text(t('Open a project to view its versions.'))}</p>`;
+    app.innerHTML = `<p class="empty">${text(t('Open a project to view its versions.'))}</p>${chooseDownload}`;
   } else if (next.update?.status === 'source') {
-    app.innerHTML = `<div class="current-project"><strong>${text(next.project.name)}</strong></div>${projectVersionHtml(next.update)}`;
+    app.innerHTML = `<div class="current-project"><strong>${text(next.project.name)}</strong></div>${projectVersionHtml(next.update)}${chooseDownload}`;
   } else if (!next.signedIn) {
     app.innerHTML = `<div class="empty"><p>${text(t('Sign in to SteamHarness Server first.'))}</p><button type="button" data-action="sign-in">${text(t('Sign In'))}</button></div>`;
   } else {
     app.innerHTML = `<div class="current-project"><strong>${text(next.project.name)}</strong></div>
       ${next.update ? projectVersionHtml(next.update, next.busy) : ''}
-      ${next.error ? `<div class="error" role="alert">${text(next.error)}</div>` : ''}
-      ${next.loading && !next.versions.length ? `<p class="empty" role="status">${text(t('Loading...'))}</p>` : ''}
-      ${!next.loading && !next.versions.length ? `<p class="empty">${text(t('No published versions.'))}</p>` : ''}
+      ${next.error ? `<div class="error" role="alert">${text(next.error)} ${iconButton('refresh', 'refresh', t('Refresh list'), next.loading || next.busy)}</div>` : ''}
+      ${!next.error && !next.loading && !next.versions.length ? `<p class="empty">${text(t('No published versions.'))}</p>` : ''}
       ${next.versions.length && !next.canDownload ? `<p class="notice">${text(next.transfersAvailable ? t('Project source download is not granted.') : t('Project transfers are unavailable in this extension host.'))}</p>` : ''}
       ${next.versions.length ? `<h2 class="history-heading">${text(t('Version History'))}</h2>` : ''}
       <div class="versions">${next.versions.map(version => `<article class="version" data-version="${text(version.version)}">

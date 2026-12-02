@@ -23,7 +23,7 @@ export interface VersionsState {
   project?: { id: string; name: string; uri: string };
   localVersion?: string; versions: ServerProjectVersion[];
   update?: ProjectVersionStatus;
-  canDownload: boolean; transfersAvailable: boolean; error?: string;
+  canDownload: boolean; transfersAvailable: boolean; error?: string; downloadProgress?: string;
 }
 export interface ProjectVersionStatus {
   status: 'source' | 'checking' | 'signed-out' | 'unavailable' | 'unpublished' | 'current' | 'upgrade' | 'ahead' | 'different';

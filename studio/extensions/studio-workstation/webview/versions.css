@@ -29,4 +29,9 @@ dd { margin: 2px 0 8px; overflow-wrap: anywhere; }
 .empty, .notice, .error { margin: 12px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .empty p { margin-top: 0; }
 .error { color: var(--vscode-errorForeground); }
+.transfer-status { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; overflow-wrap: anywhere; color: var(--vscode-descriptionForeground); }
+.transfer-status[hidden] { display: none; }
+.transfer-status .codicon-loading { flex: none; animation: version-transfer-spin 1s linear infinite; }
+@keyframes version-transfer-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .transfer-status .codicon-loading { animation: none; } }
 @media (max-width: 250px) { body { padding-left: 10px; padding-right: 10px; } header { flex-wrap: wrap; } header .icon-button { margin-left: auto; } }

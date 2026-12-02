@@ -40,3 +40,17 @@ test('source versions hide sign-in, server comparisons and upgrade controls', as
   assert.match(app.innerHTML, /1.2.3/);
   assert.doesNotMatch(app.innerHTML, /sign-in|upgrade|Server Version|No published versions/);
 });
+
+test('version progress is readable without motion, retains the version list, and load errors offer retry instead of an empty result', () => {
+  const events = new Map(), activity = { hidden: true, lastElementChild: { textContent: '' } }; let html = '', writes = 0;
+  const app = { get innerHTML() { return html; }, set innerHTML(value) { html = value; writes++; }, setAttribute() {}, querySelectorAll: () => [] };
+  runInNewContext(code, { acquireVsCodeApi: () => ({ postMessage() {}, setState() {} }), document: { documentElement: { lang: 'en' }, activeElement: null,
+    querySelector: selector => selector === '#versions-progress' ? activity : app, getElementById: () => ({ textContent: '{}' }) }, window: { scrollY: 0, scrollTo() {} }, addEventListener: (name, listener) => events.set(name, listener) });
+  const state = { type: 'versions-state', generation: 1, signedIn: true, loading: false, busy: true, project: { id: 'project', name: 'Demo', uri: 'file:///project' }, versions: [], transfersAvailable: true };
+  const send = extra => events.get('message')({ data: { ...state, ...extra } });
+  send({ downloadProgress: 'Receiving files' }); assert.equal(activity.hidden, false); assert.equal(activity.lastElementChild.textContent, 'Receiving files');
+  const renders = writes; send({ downloadProgress: 'Saving files' }); assert.equal(writes, renders); assert.equal(activity.lastElementChild.textContent, 'Saving files');
+  send({ error: 'Connection failed', busy: false }); assert.equal(activity.hidden, true); assert.match(html, /data-action="refresh"/); assert.doesNotMatch(html, /No published versions/);
+  send({ project: undefined, busy: false }); assert.match(html, /data-action="choose-download"/);
+  const css = compiled.outputFiles.find(file => file.path.endsWith('.css')).text; assert.match(css, /version-transfer-spin/); assert.match(css, /prefers-reduced-motion: reduce/);
+});

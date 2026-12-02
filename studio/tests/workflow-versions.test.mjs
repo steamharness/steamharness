@@ -17,6 +17,21 @@ class Emitter {
 }
 const uri = value => ({ fsPath: value.startsWith('file:') ? fileURLToPath(value) : value, toString: () => /^[\w-]+:/.test(value) ? value : pathToFileURL(value).href });
 const plain = value => JSON.parse(JSON.stringify(value));
+const until = async condition => { const end = Date.now() + 2000; while (!condition()) { if (Date.now() >= end) assert.fail('Picker did not reach the expected state'); await new Promise(resolve => setTimeout(resolve, 1)); } };
+function downloadPicker(f) {
+  const accept = new Emitter(), hide = new Emitter(), back = new Emitter();
+  return { items: [], selectedItems: [], onDidAccept: accept.event, onDidHide: hide.event, onDidTriggerButton: back.event,
+    show() { this.visible = true; }, dispose() { this.disposed = true; }, cancel() { hide.fire(); }, back() { back.fire(f.back); },
+    select(item) { this.selectedItems = [item]; accept.fire(); },
+    get busy() { return this.loading; }, set busy(value) { this.loading = value;
+      if (!value && !f.manualPicker) queueMicrotask(async () => {
+        if (this.disposed) return;
+        const item = await f.pick?.(this.items) ?? this.items[0];
+        if (!this.disposed && item && !item.retry) this.select(item);
+      });
+    },
+  };
+}
 function fixture(t, options = {}) {
   const commands = new Map(), storage = new Map(), accountChanged = new Emitter(), visibility = new Emitter(), messages = [], requests = [];
   const local = { distribution: options.source ? 'source' : 'release', uri: 'file:///demo', folderPath: path.resolve('/demo'), id, name: 'Demo', projectType: 'workflow', fields: [], entrypoints: [], manifest: { version: '1.0.0' } };
@@ -25,14 +40,14 @@ function fixture(t, options = {}) {
     projects: [{ id, name: 'Demo', latest: '0.9.0',entries:[{entryId:'main',type:'workflow',name:'Main'}],defaultEntry:'main', access: { effectiveRole: 'developer', capabilities: ['read', 'downloadSource', 'readDraft', 'upload', 'publish', 'writeData'], sources: [] }, sourceDownload: { allowed: true, available: true } },
       { id: otherId, name: 'Other', latest: '2.0.0',entries:[{entryId:'main',type:'workflow',name:'Main'}],defaultEntry:'main', access: { effectiveRole: null, capabilities: [], sources: [] }, sourceDownload: { allowed: false, available: true } }],
     groups: [], versions: new Map([[id, [{ version: '0.9.0', latest: true, releaseLog: '<script>project notes</script>', dependencies: [] }]], [otherId, [{ version: '2.0.0', latest: true, dependencies: [] }]]]),
-    manifest: { id, version: '1.0.0' }, documents: [], prepared: [], openedManifests: [], openDownload: false, windowChoice: 'new' };
+    manifest: { id, version: '1.0.0' }, documents: [], prepared: [], progress: [], back: {}, openedManifests: [], openDownload: false, windowChoice: 'new' };
   const context = { subscriptions: [], extensionUri: uri(path.resolve('/extension')), globalState: { get: key => storage.get(key), update: async (key, value) => storage.set(key, value) } };
   const view = { visible: true, webview: { cspSource: 'vscode-resource:', asWebviewUri: value => value, postMessage: value => { messages.push(plain(value)); return Promise.resolve(true); }, onDidReceiveMessage: new Emitter().event },
     onDidChangeVisibility: visibility.event, onDidDispose: new Emitter().event };
   const vscode = {
     EventEmitter: Emitter, env: { language: 'en' }, Uri: { file: uri, joinPath: (root, ...parts) => uri(path.join(root.fsPath, ...parts)), parse: uri },
     workspace: { isTrusted: true, get textDocuments() { return f.documents; }, fs: { readFile: async () => Buffer.from(JSON.stringify(f.manifest)) } },
-    ProgressLocation: { Notification: 15 },
+    ProgressLocation: { Notification: 15 }, QuickInputButtons: { Back: f.back }, ThemeIcon: class { constructor(id) { this.id = id; } },
     commands: { registerCommand: (name, action) => { commands.set(name, action); return { dispose: () => commands.delete(name) }; },
       executeCommand: async (name, ...args) => {
         if (name === 'vscode.openFolder') { f.opens.push(args); }
@@ -51,6 +66,7 @@ function fixture(t, options = {}) {
         return commands.get(name)?.(...args);
       } },
     window: { state: { focused: true }, registerWebviewViewProvider: () => ({ dispose() {} }), onDidChangeWindowState: new Emitter().event,
+      createQuickPick: () => f.picker = downloadPicker(f),
       showWarningMessage: async (message, options, proceed) => { f.registrationWarning = { message, modal: options.modal }; return f.proceed ? proceed : undefined; },
       showErrorMessage: async message => f.errors.push(message), showInformationMessage: async (message, action, newWindow, currentWindow) => {
         f.infos.push(message);
@@ -58,7 +74,7 @@ function fixture(t, options = {}) {
         return f.openDownload ? action : undefined;
       },
       showQuickPick: async items => { return await f.pick?.(items) ?? items[0]; }, showInputBox: async () => { await f.input?.(); return f.notes; },
-      withProgress: async (_options, action) => { await f.beforeProgress?.(); const changed = new Emitter(); f.cancel = () => changed.fire(); return action({ report() {} }, { onCancellationRequested: changed.event, isCancellationRequested: false }); } },
+      withProgress: async (_options, action) => { await f.beforeProgress?.(); const changed = new Emitter(); f.cancel = () => changed.fire(); return action({ report: ({ message }) => f.progress.push(message) }, { onCancellationRequested: changed.event, isCancellationRequested: false }); } },
   };
   const fetcher = async (url, init) => {
     requests.push({ url, init });
@@ -77,17 +93,18 @@ function fixture(t, options = {}) {
     setInterval: () => ({}), clearInterval() {}, crypto: globalThis.crypto, Error, DOMException });
   if (options.uploadProvider) { context.subscriptions.push(module.exports.registerProjectUploadProvider(options.uploadProvider)); }
   const launcher = {
+    projectCreationDirectory: '/defaults',
     prepareDistribution: async project => { f.prepared.push(project.uri); return { directory: project.folderPath, mode: 'release' }; },
     uploadProject: async (project, notes, signal, _progress, groupId) => { f.uploads.push({ project, notes, groupId }); await f.upload?.(signal); f.versions.set(project.id, [...f.versions.get(project.id), { version: project.manifest.version, latest: true, dependencies: [] }]); },
-    downloadProject: async (projectId, version, signal) => { f.downloads.push({ projectId, version }); await f.download?.(signal); return [{ id: projectId, name: 'Demo', version, directory: path.resolve('/defaults/demo-0.9.0'), role: 'root' }]; },
+    downloadProject: async (projectId, version, signal, progress) => { f.downloads.push({ projectId, version }); await f.download?.(signal, progress); return [{ id: projectId, name: 'Demo', version, directory: path.resolve('/defaults/demo-0.9.0'), role: 'root' }]; },
   };
   if (options.noTransfers) { delete launcher.uploadProject; delete launcher.downloadProject; }
   const provider = new module.exports.VersionsView(context, launcher, {
-    platform: true, getConnection: () => f.connection, connect: async () => f.connection,
+    platform: true, getConnection: () => f.connection, getState: () => ({ serverUrl: f.connection?.serverUrl ?? 'https://steamharness.test' }), connect: async () => f.connection,
     connectForAction: async (message, signal) => { f.loginReason = message; return f.loginForUpload ? f.loginForUpload(signal) : f.connection; },
     onDidChange: accountChanged.event, open: () => { f.signIn = true; },
   },
-    { appendLine() {} }, async () => ({ dispose() {} }), async projects => { f.remembered = projects; }, true, context.subscriptions, undefined, options.identities);
+    { appendLine() {} }, async () => ({ dispose() {} }), async projects => { await f.remember?.(projects); f.remembered = projects; }, true, context.subscriptions, undefined, options.identities);
   provider.update(options.noLocal ? [] : [local], options.noLocal ? undefined : local);
   provider.resolveWebviewView(view);
   t.after(() => { for (const disposable of context.subscriptions) { disposable.dispose(); } });
@@ -113,7 +130,7 @@ test('without a local project the version tab stays empty and signed-out users c
   assert.equal(f.state().project, undefined); assert.equal(f.state().canDownload, false); assert.equal(f.state().versions.length, 0);
   assert.equal(f.requests.length, 0);
   f.accountChange(undefined); assert.equal(f.state().signedIn, false); assert.deepEqual(f.state().versions, []);
-  await f.message({ type: 'sign-in' }); assert.equal(f.signIn, true);
+  await f.message({ type: 'sign-in' }); assert.match(f.loginReason, /published project versions/); assert.equal(f.signIn, undefined);
 });
 
 test('manual version project selection stays independent across repeated updates with the same preferred project', async t => {
@@ -272,6 +289,70 @@ test('the download picker displays the server project avatar', async t => {
   assert.match(svg, /stroke="#123456"/);
   assert.match(svg, /fill="#f0f4f8"/);
   assert.equal(f.downloads.length, 1);
+});
+
+test('signed-out download resumes the two-step picker; loading, going back and cancelling never write files', async t => {
+  const f = fixture(t, { signedOut: true, noLocal: true }); f.manualPicker = true;
+  const list = Promise.withResolvers(), history = Promise.withResolvers(); let first = true, versionSignal;
+  f.loginForUpload = async () => { f.accountChange({ serverUrl: 'https://steamharness.test', accessToken: 'active-account' }); return f.connection; };
+  f.read = (url, init) => {
+    if (first && url.includes('/projects?')) { first = false; return list.promise; }
+    if (url.endsWith('/versions')) { versionSignal = init.signal; return history.promise; }
+  };
+  const task = f.message({ type: 'choose-download' }); await until(() => f.picker?.visible);
+  assert.match(f.loginReason, /choose a project and version/); assert.equal(f.picker.step, 1); assert.equal(f.picker.totalSteps, 2);
+  assert.ok(f.picker.busy); assert.match(f.picker.placeholder, /Loading downloadable/);
+  list.resolve(Response.json({ errCode: 0, data: { items: f.projects, total: 2 } })); await until(() => !f.picker.busy);
+  assert.equal(f.picker.items.length, 1, 'No pick for an inaccessible project'); f.picker.select(f.picker.items[0]);
+  assert.equal(f.picker.step, 2); assert.ok(f.picker.busy); assert.match(f.picker.placeholder, /Loading published/);
+  f.picker.back(); assert.ok(versionSignal.aborted); await until(() => !f.picker.busy);
+  history.resolve(Response.json({ errCode: 0, data: { id, versions: [{ version: '9.9.9' }] } })); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.picker.step, 1); assert.equal(f.picker.items[0].project.id, id);
+  f.picker.cancel(); await task; assert.deepEqual(f.downloads, []); assert.equal(f.state().busy, false);
+});
+
+test('the picker distinguishes empty, unpublished, denied and failed lists and retries on demand', async t => {
+  const f = fixture(t); const [project] = f.projects; f.projects = []; f.manualPicker = true;
+  const task = f.command('studio.downloadProject'); await until(() => f.picker?.items[0]?.retry);
+  assert.match(f.picker.items[0].detail, /No projects are visible/);
+  f.projects = [{ ...project, latest: null, sourceDownload: { allowed: true, available: false } }]; f.picker.select(f.picker.items[0]); await until(() => !f.picker.busy);
+  assert.match(f.picker.items[0].detail, /No projects have a published version/);
+  f.projects = [{ ...project, sourceDownload: { allowed: false, available: true } }]; f.picker.select(f.picker.items[0]); await until(() => !f.picker.busy);
+  assert.match(f.picker.items[0].detail, /download access/);
+  f.read = () => { throw new Error('offline'); }; f.picker.select(f.picker.items[0]); await until(() => !f.picker.busy);
+  assert.match(f.picker.items[0].detail, /Could not load/);
+  f.read = undefined; f.projects = [project]; f.picker.select(f.picker.items[0]); await until(() => !f.picker.busy);
+  f.versions.set(id, []); f.picker.select(f.picker.items[0]); await until(() => !f.picker.busy);
+  assert.match(f.picker.items[0].detail, /Go back or refresh/);
+  f.versions.set(id, [{ version: '0.9.0', latest: true }]); f.picker.select(f.picker.items[0]); await until(() => !f.picker.busy);
+  assert.match(f.picker.placeholder, /new folder.*\/defaults/); f.picker.select(f.picker.items[0]); await task;
+  assert.deepEqual(f.downloads, [{ projectId: id, version: '0.9.0' }]); assert.equal(f.remembered.length, 1);
+});
+
+test('cancelling a slow transfer clears progress; a failure after files are saved offers their actual folder', async t => {
+  const f = fixture(t, { identities: { offerImported: () => assert.fail('A copy missing from the library must not be announced as imported') } }); await f.command('studio.refreshVersions');
+  f.download = (signal, progress) => new Promise((_resolve, reject) => { progress({ message: 'Receiving project files' }); signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')), { once: true }); });
+  const download = f.message({ type: 'download', version: '0.9.0' }); await until(() => f.state().downloadProgress?.includes('Receiving project files'));
+  f.cancel(); await download; assert.equal(f.state().downloadProgress, undefined); assert.match(f.infos.at(-1), /cancelled/);
+  f.download = undefined; f.remember = () => { throw new Error('read-only history'); }; f.openDownload = true;
+  await f.message({ type: 'download', version: '0.9.0' }); await new Promise(resolve => setImmediate(resolve));
+  assert.ok(f.infos.some(message => /files were saved.*demo-0.9.0.*library/i.test(message))); assert.equal(f.opens[0][0].fsPath, path.resolve('/defaults/demo-0.9.0'));
+  assert.deepEqual(f.errors, []);
+});
+
+test('a 401 offers sign-in, not endless refreshes, and never replays a prior account selection', async t => {
+  const f = fixture(t); f.manualPicker = true; let expired = true, signIns = 0;
+  f.loginForUpload = () => { signIns++; return f.connection; };
+  f.read = url => expired && url.includes('/projects?') ? Response.json({ errCode: 401 }, { status: 401 }) : undefined;
+  const choosing = f.command('studio.downloadProject'); await until(() => f.picker?.items[0]?.signIn);
+  assert.equal(signIns, 1); const first = f.picker; expired = false; first.select(first.items[0]);
+  await until(() => f.picker !== first && !f.picker.busy); assert.equal(signIns, 2); assert.equal(f.picker.step, 1);
+  f.picker.cancel(); await choosing; assert.deepEqual(f.downloads, []);
+});
+
+test('a share link for another server does not start sign-in or fetch the project', async t => {
+  const f = fixture(t, { signedOut: true }); await f.command('studio.importProjectFromLink', `https://other.test/share/projects/${id}/1.0.0`);
+  assert.match(f.errors.at(-1), /link belongs to/); assert.equal(f.loginReason, undefined); assert.deepEqual(f.requests, []);
 });
 
 test('an account change before the progress action starts cannot download a prior selection', async t => {
