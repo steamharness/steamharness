@@ -99,7 +99,7 @@ export class ProjectIcons implements vscode.Disposable {
     }, 100);
   }
 
-  private async inspect(root: vscode.Uri): Promise<RecentMetadata> {
+  async inspect(root: vscode.Uri): Promise<RecentMetadata> {
     const empty: RecentMetadata = { projectType: undefined, avatarUrl: undefined, version: undefined, projectId: undefined, distribution: undefined,
       artwork: undefined, entries: undefined, projectName: undefined, description: undefined };
     if (!['file', 'vscode-remote'].includes(root.scheme)) { return empty; }

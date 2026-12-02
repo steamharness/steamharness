@@ -26,6 +26,7 @@
     "onWebviewPanel:studio.project",
     "onWebviewPanel:studio.projectTool",
     "onCommand:studio.internalStartPageVisibility",
+    "onCommand:studio.internalGetLibraryPreviewScope",
     "onCommand:studio.internalRunProjectEntry",
     "onCommand:studio.internalProjectUsage",
     "onCommand:studio.internalOpenBotCredentials"

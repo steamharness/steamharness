@@ -22,6 +22,7 @@ const workbenchPath = `${origin}/out/vs/code/electron-browser/workbench`;
 const workbenchMain = `${origin}/out/vs/workbench/workbench.desktop.main.js`;
 const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { StudioLaunchpad } from './src/vs/workbench/electron-browser/studioLaunchpad.ts';
+  import { StudioLibrarySnapshot } from './src/vs/workbench/electron-browser/studioLibrarySnapshot.ts';
   import { StudioProjectCreateDialog } from './src/vs/workbench/contrib/studioStart/browser/studioProjectCreateDialog.ts';
   import { URI } from './src/vs/base/common/uri.ts';
   import { decodeBase64, VSBuffer } from './src/vs/base/common/buffer.ts';
@@ -129,6 +130,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   };
   const commands = { onDidExecuteCommand:commandEvent.event, async executeCommand(id, ...args) {
     window.actions.push([id,...args]);
+    if (id === 'studio.internalGetLibraryPreviewScope') return window.previewHint;
+    if (id === 'studio.internalResolveLibraryPreviewProject') {
+      if (window.holdPreviewOpen) await new Promise(resolve => { window.finishPreviewOpen = resolve; });
+      if (args[1].endsWith('/removed')) return null;
+      return { uri:args[1], kind:'folder', path:URI.parse(args[1]).fsPath, name:'Verified folder', artwork:{} };
+    }
     if (id === 'studio.internalListBuiltinProjects') return { projects: window.builtinErrors ? [builtin] : [] };
     if (id === 'studio.listLibraryExtraProjects') {
       if (startupBot && window.holdFolderBotStartup) {
@@ -340,7 +347,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.openRequests = [];
   window.trayAction = (id, action, scope = window.trayState.scope) => window.events['vscode:studioTrayNotificationAction']({}, id, scope, action);
   window.editProject = (id, dirty) => { windows.find(w=>w.id===id).dirty=dirty; edits.fire({windowId:id,dirty}); };
-  const native = {onDidChangeWindowDirty:edits.event, getWindows:async()=>{window.projectReads.windows++; return windows.map(w=>({...w}));}, focusWindow:async o=>window.actions.push(['focus',o.targetWindowId]),
+  const native = {onDidChangeWindowDirty:edits.event, getWindows:async()=>{window.projectReads.windows++; if(window.previewScan) await window.previewScan; return windows.map(w=>({...w}));}, focusWindow:async o=>window.actions.push(['focus',o.targetWindowId]),
     focusStudioProjectWindow:async (uri,owner,preferred)=>{
       const matches = windows.filter(w=>w.studioWorkspaceOwner===owner && (w.workspace.configPath ?? w.workspace.uri)?.toString()===uri.toString());
       const live = matches.find(w=>w.id===preferred) ?? matches[0];
@@ -422,6 +429,17 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     root.classList.add('studio-launchpad-window');
     const auxiliary = new BrowserAuxiliaryWindowService(layout, dialogs, {getValue:()=>undefined}, {publicLog2(){}}, {onDidChangeFullScreen:Event.None,focus(){}}, {}, {});
     const noticeStorage = new InMemoryStorageService();
+    if (window.testLibraryPreview) {
+      const owner = window.enhanced ? 'a'.repeat(64) : 'local';
+      window.previewHint = { key:'c'.repeat(64), owner };
+      window.previewScan = new Promise(resolve => { window.releasePreviewScan = resolve; });
+      const rows = ['account-project','removed','switch'].map(name => ({ uri:URI.file('/projects/'+name).toString(), path:'/projects/'+name,
+        name:'Cached '+name, kind:'folder', distribution:'source', projectType:'bot', windowId:42, dirty:true }));
+      const snapshot = new StudioLibrarySnapshot(noticeStorage);
+      snapshot.write(window.previewHint,rows,[]);
+      window.readLibraryCache = () => snapshot.read(window.previewHint);
+      window.changePreview = next => kernelCommand('SetLibraryPreviewScope',next);
+    }
     const launchpadNotifications = new NotificationService(noticeStorage), projectNotifications = new NotificationService(noticeStorage);
     const notices = new StudioNotificationInbox(noticeStorage, launchpadNotifications, commands);
     const projectNotices = new StudioNotificationInbox(noticeStorage, projectNotifications, commands);
@@ -940,6 +958,7 @@ const profileRowsOnly = process.argv.includes('--profile-rows-only');
 const notificationsOnly = process.argv.includes('--notifications-only');
 const builtinProjectsOnly = process.argv.includes('--builtin-projects-only');
 const accountProjectLoadingOnly = process.argv.includes('--account-project-loading-only');
+const previewOnly = process.argv.includes('--library-preview-only');
 const storeOnly = process.argv.includes('--store-only');
 try {
   await checkLibraryPalette(browser);
@@ -1009,7 +1028,7 @@ try {
       await page.evaluate(({html,snapshot})=>{window.settingsHtml=html;window.settingsSnapshot=snapshot;},{html,snapshot});
     }
     await page.addStyleTag({content:hostFocusCss}); await page.addStyleTag({content:css+'\n'+iconCss}); await page.addScriptTag({content:js});
-    if (accountProjectLoadingOnly) { await page.evaluate(() => { window.holdStartVisibility = true; }); }
+    if (accountProjectLoadingOnly || previewOnly) { await page.evaluate(preview => { window.holdStartVisibility = true; window.testLibraryPreview = preview; }, previewOnly); }
     await checkEditorSashes(page, true);
     for (const [x,y] of sashPoints) { await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x+10,y+10); await page.mouse.up(); }
     assert.equal(await page.evaluate(()=>new Set(window.sashDrags).size),2,'both resize directions still work in a project window');
@@ -1034,6 +1053,36 @@ try {
     await page.locator('.studio-launchpad').waitFor({timeout:5000}).catch(error=>{throw new Error(errors.join('\n') || error.message);});
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'the splash leaves as soon as the launchpad renders');
     assert.equal(await page.evaluate(() => typeof window.resumeHistory), 'function', 'history has not returned at handoff');
+    if (previewOnly) {
+      const row = name => page.locator('.lp-index-row').getByText(name,{exact:true});
+      await row('Cached account-project').waitFor();
+      assert.equal(await page.locator('.lp-library-loading').isVisible(),false);
+      assert.equal(await page.locator('.lp-index-dot-open, .lp-index-dot-running').count(),0);
+      await page.locator('.lp-library .lp-query').fill('Cached');
+      await row('Cached account-project').click();
+      const open = page.locator('.lp-project-details button[data-key^="open:"]');
+      await open.evaluate(b => { b.click(); b.click(); });
+      assert.equal(await page.evaluate(() => window.openRequests.length),0);
+      await page.evaluate(() => {
+        const { owner } = window.previewHint;
+        window.updateAccount({status:window.enhanced?'authenticated':'signed-out',scopeKey:window.enhanced?owner:undefined,workspaceOwner:owner});
+        window.publishProjectScope(false,owner); window.resumeStartVisibility();
+      });
+      await page.waitForFunction(() => window.openRequests.length === 1);
+      assert.deepEqual(await page.evaluate(() => window.openRequests[0]), {openables:[{kind:'folderUri',path:'/projects/account-project'}],forceNewWindow:true,noRecentEntry:true});
+      assert.equal(await page.evaluate(() => window.actions.filter(([id])=>id==='studio.internalResolveLibraryPreviewProject').length),1);
+      await row('Cached removed').click(); await open.click(); await row('Cached removed').waitFor({state:'detached'});
+      assert.equal(await page.evaluate(() => window.readLibraryCache().recent.some(p=>p.name==='Cached removed')),false);
+      await row('Cached switch').click();
+      await page.evaluate(() => { window.holdPreviewOpen=true; }); await open.click();
+      await page.waitForFunction(() => typeof window.finishPreviewOpen==='function');
+      await page.evaluate(() => { window.changePreview({key:'e'.repeat(64),owner:'b'.repeat(64)}); window.finishPreviewOpen(); window.resumeHistory(); window.releasePreviewScan(); });
+      await row('Cached switch').waitFor({state:'detached'});
+      assert.equal(await page.evaluate(() => window.openRequests.length),1);
+      assert.equal(await page.locator('.lp-library .lp-query').inputValue(),'Cached');
+      await page.evaluate(() => window.cleanup()); assert.deepEqual(errors,[]); await page.close();
+      console.log(`${stem}: preview before full scan, deduplicated verified open, removed item and account switch passed`); continue;
+    }
     if (folderBotsOnly) {
       await page.evaluate(() => {
         window.seedFolderBotStartup();

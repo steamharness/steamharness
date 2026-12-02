@@ -200,6 +200,40 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
   });
   register('studio.internalDetectProjectTypes', (uris: string[]) => icons.resolveMany(Array.isArray(uris) ? uris.filter(uri => typeof uri === 'string').slice(0, 500) : []));
   const listBuiltinProjectDirectories = launcher.listBuiltinProjectDirectories;
+  register('studio.internalResolveLibraryPreviewProject', async (owner: string, raw: string, builtin: boolean) => {
+    await account.waitForWorkspaceAccount();
+    const holder = account.workspace();
+    if (!holder || holder.owner !== owner || typeof raw !== 'string') return;
+    const uri = vscode.Uri.parse(raw, true);
+    if (uri.scheme !== 'file' || uri.query || uri.fragment) return;
+    if (builtin) {
+      const library = await listBuiltinProjectDirectories?.();
+      if (account.workspace() !== holder || !library) return;
+      return library.directories.some(directory => vscode.Uri.file(directory).toString() === raw)
+        ? { uri: raw, path: uri.fsPath, kind: 'folder', name: '', builtin: true } : library.pending ? undefined : null;
+    }
+    const member = () => {
+      const history = holder.readHistory();
+      const recent = history.recent.find(row => row.uri === raw);
+      if (recent) return recent;
+      const imported = history.imported.find(row => row.uri === raw);
+      return imported && { kind: 'folder' as const, label: imported.name };
+    };
+    const row = member();
+    if (!row) return null;
+    const project = { uri: raw, kind: row.kind, path: uri.fsPath, name: row.label };
+    if (row.kind !== 'folder') return project;
+    // A preview click must use today's declaration, not a cached distribution or another project's scan.
+    try {
+      const metadata = await icons.inspect(uri);
+      if (account.workspace() !== holder) return;
+      return member() ? { ...project, ...metadata, name: metadata.projectName || row.label } : null;
+    } catch (error) {
+      if (account.workspace() !== holder) return;
+      if (!isMissingProject(error)) throw error;
+      return member() ? project : null; // Let the normal open flow offer Locate.
+    }
+  });
   if (listBuiltinProjectDirectories) context.subscriptions.push(vscode.commands.registerCommand('studio.internalListBuiltinProjects', async () => {
     const { directories, pending } = await listBuiltinProjectDirectories();
     const uris = directories.map(directory => vscode.Uri.file(directory));
