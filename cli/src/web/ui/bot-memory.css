@@ -36,3 +36,10 @@
   .bot-memory-grid > aside { border: 0; border-bottom: 1px solid var(--border); padding: 0 0 8px; }
   .bot-memory-list { max-height: 24vh; overflow-y: auto; }
 }
+.bot-memory-list li { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.bot-memory-list .bot-memory-result { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bot-memory-dialog[data-page=editor] .dialog-body > :is(.bot-memory-directories,.bot-memory-filters),
+.bot-memory-dialog[data-page=editor] .bot-memory-grid > aside { display: none; }
+.bot-memory-dialog[data-page=editor] .dialog-body .bot-memory-grid { display: flex; margin: 0; }
+.bot-memory-dialog[data-page=editor] .bot-memory-editor { gap: 14px; }
+.bot-memory-dialog[data-page=editor] .bot-memory-editor textarea { min-height: 68px; }

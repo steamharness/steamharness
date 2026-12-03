@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { installBotPanelPopovers, removeBotPanelPopovers } from './bot-panel-popover-fixture';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BotArtifactLibrary } from '../web/ui/bot-artifacts';
 
 const record = { id: 'ba_0123456789abcdef0123456789abcdef', title: 'Release report', name: 'report.md', size: 10, createdAt: '2026-11-24T01:02:00Z', preview: 'text', conversationId: 'source' };
 
+beforeEach(installBotPanelPopovers);
+afterEach(removeBotPanelPopovers);
 beforeEach(() => {
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); } });
@@ -44,8 +47,12 @@ it('pages only delivered files, previews text without rendering markup, and can 
   const modal = document.querySelector<HTMLDialogElement>('.bot-artifact-library')!;
   await expect.poll(() => modal.querySelector('.bot-artifact-list')?.textContent).toContain('Release report');
   expect(modal.textContent).toContain('Bot instance: Copy');
-  modal.querySelector<HTMLButtonElement>('.bot-artifact-more')!.click();
-  await expect.poll(() => modal.querySelectorAll('.bot-artifact-row').length).toBe(2);
+  modal.querySelector<HTMLButtonElement>('[aria-label="Next page"]')!.click();
+  await expect.poll(() => modal.querySelector('.bot-artifact-list')?.textContent).toContain('Older');
+  expect(modal.querySelectorAll('.bot-artifact-row')).toHaveLength(1);
+  expect(modal.querySelector<HTMLButtonElement>('[aria-label="Open source conversation"]')?.disabled).toBe(true);
+  modal.querySelector<HTMLButtonElement>('[aria-label="Previous page"]')!.click();
+  await expect.poll(() => modal.querySelector('.bot-artifact-list')?.textContent).toContain('Release report');
   modal.querySelector<HTMLButtonElement>('.bot-artifact-row button[aria-label="Download"]')!.click();
   await expect.poll(() => download.mock.calls.length).toBe(1);
   const [downloadUrl, init] = fetch.mock.calls.find(([url]) => url.endsWith(`/${record.id}/content`))!;
@@ -55,7 +62,6 @@ it('pages only delivered files, previews text without rendering markup, and can 
   modal.querySelector<HTMLButtonElement>('.bot-artifact-row button[aria-label="Open artifact"]')!.click();
   await expect.poll(() => modal.querySelector('.bot-artifact-preview pre')?.textContent).toBe('<script>not a page</script>');
   expect(modal.querySelector('.bot-artifact-preview script')).toBeNull();
-  expect(modal.querySelectorAll<HTMLButtonElement>('button[aria-label="Open source conversation"]')[1]?.disabled).toBe(true);
   modal.querySelector<HTMLButtonElement>('button[aria-label="Open source conversation"]')!.click();
   expect(navigate).toHaveBeenCalledWith(record.conversationId, record.id);
   expect(modal.open).toBe(false);
@@ -75,7 +81,8 @@ it('confirms removal and changes the existing conversation card to removed', asy
   document.body.append(card);
   library.open();
   await expect.poll(() => document.querySelector('.bot-artifact-row')?.textContent).toContain(record.title);
-  document.querySelector<HTMLButtonElement>('.bot-artifact-row button[aria-label="Remove delivery"]')!.click();
+  document.querySelector<HTMLButtonElement>('.bot-artifact-row [aria-haspopup=menu]')!.click();
+  document.querySelector<HTMLButtonElement>('.bot-artifact-row [role=menuitem]')!.click();
   expect(removed).toBe(false);
   document.querySelector<HTMLFormElement>('.action-dialog form')!.dispatchEvent(new Event('submit', { cancelable: true }));
   await expect.poll(() => card.textContent).toContain('Artifact removed');

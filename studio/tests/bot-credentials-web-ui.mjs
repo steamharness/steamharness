@@ -130,7 +130,7 @@ try {
   });
   const capture = page.getByRole('dialog', { name: 'Save credential', exact: true });
   await capture.locator('input[type=password]').fill(JSON.stringify({ Token: secret, extra: 'arbitrary fixture' }));
-  await capture.getByRole('button', { name: 'Save', exact: true }).click();
+  await capture.getByRole('button', { name: 'Save credential', exact: true }).click();
   await frame.getByText('Fixture: saved:Token,extra', { exact: true }).waitFor();
   const cards = frame.locator('.result-card[aria-label="Credential saved securely"]');
   assert.equal(await cards.count(), 1);

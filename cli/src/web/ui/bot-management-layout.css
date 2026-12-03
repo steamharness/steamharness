@@ -9,3 +9,17 @@ body:not(.studio-embedded-bot-panel) .conversation-dialog.bot-memory-dialog { --
 body:not(.studio-embedded-bot-panel) .conversation-dialog:is(.bot-artifact-library,.bot-memory-dialog,.bot-settings-dialog)[open] { display: grid; grid-template-rows: auto minmax(0,1fr); }
 body:not(.studio-embedded-bot-panel) :is(.bot-artifact-library,.bot-memory-dialog,.bot-settings-dialog) > header { padding: 14px clamp(16px,3vw,26px); }
 body:not(.studio-embedded-bot-panel) :is(.bot-artifact-library,.bot-memory-dialog,.bot-settings-dialog) > .dialog-body { min-height: 0; max-height: none; padding: 18px clamp(16px,3vw,26px) 24px; scrollbar-gutter: stable; }
+.bot-list-pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; padding-block: 6px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; color: var(--vscode-descriptionForeground); }
+.bot-list-pager[hidden], .bot-settings-dialog [hidden], .bot-memory-dialog [hidden] { display: none !important; }
+.bot-list-pager button:disabled { opacity: .45; }
+.bot-editor-heading { display: grid; justify-items: start; gap: 10px; margin-bottom: 16px; }
+.bot-editor-heading .icon-button { display: inline-flex; width: auto; gap: 6px; color: var(--vscode-descriptionForeground); }
+.bot-editor-heading h3 { margin: 0; font-size: 16px; }
+.bot-editor-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; padding-block: 12px; border-top: 1px solid var(--border); }
+.bot-editor-footer .primary, .bot-settings-controls .primary, .bot-memory-filters .primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border-color: var(--vscode-button-border,transparent); }
+.bot-editor-footer .primary:hover, .bot-settings-controls .primary:hover, .bot-memory-filters .primary:hover { background: var(--vscode-button-hoverBackground); }
+.conversation-dialog[data-page=editor] > .dialog-body { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.conversation-dialog[data-page=editor] :is(.bot-settings-editor,.bot-memory-grid,.bot-memory-detail,form:not(.bot-memory-filters,.bot-memory-directory-form)) { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+.bot-editor-heading, .bot-editor-footer { flex: none; }
+.bot-editor-fields { min-height: 0; flex: 1; overflow: auto; display: grid; align-content: start; gap: 12px; padding: 2px 4px 8px 2px; scrollbar-gutter: stable; scrollbar-color: transparent transparent; }
+.bot-editor-fields:hover { scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }

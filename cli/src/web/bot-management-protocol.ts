@@ -1,3 +1,5 @@
+export const botListPageSize = 6;
+
 export type BotPanelKind = 'artifacts' | 'memory' | 'settings';
 
 export type BotPanelRequest = { kind: 'artifacts'; route: string; method: string }

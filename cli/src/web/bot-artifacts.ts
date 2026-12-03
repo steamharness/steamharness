@@ -1,3 +1,4 @@
+import { botListPageSize } from './bot-management-protocol';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { BotArtifact, BotArtifactStore } from 'steamharness/runtime-storage';
 
@@ -27,7 +28,7 @@ export function readBotArtifactResult(url: URL, method: string | undefined, stor
     const raw = url.searchParams.get('before');
     const before = raw === null ? undefined : Number(raw);
     if (before !== undefined && (!/^\d+$/u.test(raw!) || !Number.isSafeInteger(before) || before < 1)) return error(400, 'INVALID_CURSOR');
-    const page = store.list(before);
+    const page = store.list(before, botListPageSize);
     return { status: 200, json: { artifacts: page.artifacts.map(artifact => publicArtifact(artifact, hasSource)), nextBefore: page.nextBefore } };
   }
   if (!match) return error(404, 'BOT_ARTIFACT_NOT_FOUND');

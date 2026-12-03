@@ -161,7 +161,7 @@ try {
   }
   await panel.getByLabel('Project folder path').fill(nested);
   await panel.getByRole('button', { name: 'Switch memory directory' }).click();
-  await panel.getByRole('button', { name: /Nested project memory/ }).click();
+  await panel.getByRole('button', { name: /^Nested project memory/ }).click();
   await detail.getByRole('heading', { name: 'Nested project memory' }).waitFor();
   assert.equal(await row(a.id).count(), 0);
   await panel.getByLabel('Project folder path').fill(aRoot);
@@ -228,14 +228,14 @@ try {
   await frame.getByText('Fixture turn complete').waitFor();
   await openPanel(); await panel.getByText('No memories match.').waitFor();
   await panel.getByLabel('Memory project directory').selectOption(bRoot);
-  await panel.getByRole('button', { name: /B from assistant A/ }).click();
+  await panel.getByRole('button', { name: /^B from assistant A/ }).click();
   await detail.getByRole('heading', { name: 'B from assistant A' }).waitFor();
   await detail.getByRole('button', { name: 'Open source conversation' }).waitFor();
   await page.goto('about:blank'); await assistantA.close();
 
   const assistantB = await launch(undefined, 'en', true, { workdir: bRoot, roots: opened.slice(1) });
   await bringUp(assistantB); await openPanel();
-  await panel.getByRole('button', { name: /B from assistant A/ }).click();
+  await panel.getByRole('button', { name: /^B from assistant A/ }).click();
   await detail.getByRole('heading', { name: 'B from assistant A' }).waitFor();
   await detail.getByText('Memory changes').waitFor();
   assert.equal(await detail.getByRole('button', { name: 'Open source conversation' }).count(), 0);

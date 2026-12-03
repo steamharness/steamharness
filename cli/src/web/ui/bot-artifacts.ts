@@ -1,5 +1,6 @@
 import { t, locale } from '../localization';
 import { requestAction } from './action-dialog';
+import { BotListPager, botRowMenu } from './bot-management-controls';
 import { botPanelStatus } from './bot-panel-status';
 import { requestBotArtifact } from './connection';
 import { iconButton, iconHtml } from './ui';
@@ -25,11 +26,10 @@ export class BotArtifactLibrary {
   private readonly status = document.createElement('p');
   private readonly preview = document.createElement('div');
   private readonly refresh: HTMLButtonElement;
-  private readonly more = document.createElement('button');
+  private readonly pager = new BotListPager(index => { this.closePreview(); void this.page(index); });
   private request?: AbortController;
   private previewRequest?: AbortController;
   private previewUrl?: string;
-  private next?: number;
   private opener?: HTMLElement;
   private lifetime?: AbortController;
   private readonly fetchArtifact: typeof requestBotArtifact;
@@ -47,8 +47,7 @@ export class BotArtifactLibrary {
     this.rows.className = 'bot-artifact-list';
     this.status.setAttribute('role', 'status'); this.status.className = 'bot-artifact-status';
     this.preview.className = 'bot-artifact-preview'; this.preview.hidden = true;
-    this.more.type = 'button'; this.more.className = 'bot-artifact-more'; this.more.addEventListener('click', () => { if (this.next) void this.page(this.next); });
-    body.append(this.identity, this.preview, this.rows, this.status, this.more);
+    body.append(this.identity, this.preview, this.rows, this.status, this.pager.element);
     this.dialog.append(header, body);
     this.dialog.addEventListener('close', () => {
       if (this.dialog.open) return;
@@ -72,11 +71,10 @@ export class BotArtifactLibrary {
 
   open(focusId?: string): void {
     this.title.textContent = t('Bot artifact library');
-    this.more.textContent = t('Load more');
     this.closePreview();
-    this.rows.replaceChildren(); this.next = undefined;
+    this.rows.replaceChildren(); this.pager.reset();
     this.status.textContent = this.availability === 'ready' ? t('Loading artifacts…') : t('Update the project runtime to open its Bot artifact library.');
-    this.refresh.disabled = this.availability !== 'ready'; this.more.hidden = true;
+    this.refresh.disabled = this.availability !== 'ready';
     if (!this.dialog.open) {
       this.lifetime = new AbortController();
       if (document.activeElement instanceof HTMLElement) this.opener = document.activeElement;
@@ -133,26 +131,27 @@ export class BotArtifactLibrary {
     return button;
   }
 
-  private async page(before?: number): Promise<void> {
+  private async page(index = this.pager.index): Promise<void> {
     if (this.availability !== 'ready') return;
     this.request?.abort();
     const request = this.request = new AbortController();
-    this.refresh.disabled = this.more.disabled = true;
-    this.status.dataset.state = 'loading'; this.status.textContent = t('Loading artifacts…');
+    this.refresh.disabled = this.pager.element.inert = true;
+    const before = this.pager.cursor(index);
+    if (!this.rows.childElementCount) { this.status.dataset.state = 'loading'; this.status.textContent = t('Loading artifacts…'); }
     try {
       const response = await this.fetchArtifact(before ? `?before=${before}` : '', { signal: request.signal });
       if (!response.ok) throw new Error();
       const page = await response.json() as { artifacts: Artifact[]; nextBefore?: number };
       if (request.signal.aborted) return;
       const rows = page.artifacts.filter(item => validId(item.id)).map(item => this.row(item));
-      if (before) this.rows.append(...rows); else this.rows.replaceChildren(...rows);
-      this.next = page.nextBefore; this.more.hidden = this.next === undefined;
+      if (!rows.length && index > 0) { await this.page(index - 1); return; }
+      this.rows.replaceChildren(...rows); this.pager.show(index, page.nextBefore);
       if (!this.rows.children.length) botPanelStatus(this.status, t('No artifacts delivered yet.'), 'archive');
       else { this.status.dataset.state = 'ready'; this.status.textContent = ''; }
     } catch {
       if (!request.signal.aborted) { this.status.dataset.state = 'error'; this.status.textContent = t('Could not load Bot artifacts.'); }
     } finally {
-      if (this.request === request) { this.refresh.disabled = this.more.disabled = false; }
+      if (this.request === request) { this.refresh.disabled = this.pager.element.inert = false; }
     }
   }
 
@@ -172,7 +171,7 @@ export class BotArtifactLibrary {
     if (!item.conversationId) { source.disabled = true; source.title = t('Source conversation unavailable'); }
     actions.append(iconButton('preview', t('Open artifact'), () => { void this.showPreview(item.id); }), this.download(item.id, item.name));
     if (this.options.navigate) actions.append(source);
-    actions.append(iconButton('trash', t('Remove delivery'), () => { void this.remove(item); }));
+    actions.append(botRowMenu(row, item.title, [{ label: t('Remove delivery'), icon: 'trash', danger: true, run: () => { void this.remove(item); } }]));
     row.append(label, actions); return row;
   }
 

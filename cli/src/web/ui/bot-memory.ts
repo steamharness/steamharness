@@ -1,7 +1,9 @@
+import { botListPageSize } from '../bot-management-protocol';
 import type { BotMemoryChange, BotMemoryEntry, BotMemoryProperties, BotMemorySummary } from 'steamharness/runtime-storage';
 import { locale, t } from '../localization';
 import type { WebBotMemoryDirectoryScope } from '../project-data-directory';
 import { requestAction } from './action-dialog';
+import { BotListPager, finishBotForm, botEditorHeading, botRowMenu } from './bot-management-controls';
 import { botPanelStatus } from './bot-panel-status';
 import { requestBotMemory } from './connection';
 import { iconButton } from './ui';
@@ -42,7 +44,7 @@ export class BotMemoryPanel {
   private readonly body = document.createElement('div');
   private readonly list = document.createElement('ul');
   private readonly detail = document.createElement('section');
-  private readonly more: HTMLButtonElement;
+  private readonly pager = new BotListPager(index => { void this.page(index); });
   private readonly reload: HTMLButtonElement;
   private readonly directoryControls = document.createElement('fieldset');
   private availability?: MemoryAvailability;
@@ -53,7 +55,6 @@ export class BotMemoryPanel {
   private listing?: AbortController;
   private reading?: AbortController;
   private selected?: string;
-  private moreOffset?: number;
   private filters: object = {};
   private writing = false;
 
@@ -61,12 +62,11 @@ export class BotMemoryPanel {
     this.dialog.className = 'conversation-dialog bot-memory-dialog';
     const title = text('h2', t('Memory management')); title.id = 'bot-memory-title'; this.dialog.setAttribute('aria-labelledby', title.id);
     const header = document.createElement('header');
-    this.reload = iconButton('refresh', t('Refresh'), () => { void this.page(); if (this.selected) void this.openEntry(this.selected); });
+    this.reload = iconButton('refresh', t('Refresh'), () => { this.leaveEditor(); void this.page(); if (this.selected) void this.openEntry(this.selected); });
     header.append(title, this.reload, iconButton('close', t('Close'), () => this.dialog.close()));
     this.body.className = 'dialog-body'; this.status.setAttribute('role', 'status');
     this.directoryControls.className = 'bot-memory-directories';
     this.list.className = 'bot-memory-list'; this.detail.className = 'bot-memory-detail';
-    this.more = command(t('Load more'), () => { if (this.moreOffset !== undefined) void this.page(this.moreOffset); }); this.more.hidden = true;
     this.dialog.append(header, this.body);
     this.dialog.addEventListener('close', () => { if (!this.dialog.open) { this.stop(); this.options.onClose?.(); } });
     window.addEventListener('pagehide', () => this.stop());
@@ -80,7 +80,7 @@ export class BotMemoryPanel {
   }
 
   open() {
-    this.stop(); this.selected = undefined;
+    this.stop(); this.leaveEditor(); this.selected = undefined;
     this.body.replaceChildren(this.identity, this.status); this.status.textContent = ''; this.reload.disabled = this.availability !== 'ready';
     if (!this.dialog.open) { if (this.options.embedded) this.dialog.show(); else this.dialog.showModal(); }
     if (this.availability !== 'ready') {
@@ -92,23 +92,24 @@ export class BotMemoryPanel {
     const category = document.createElement('input'); category.maxLength = 100; category.setAttribute('list', 'bot-memory-categories');
     const categories = document.createElement('datalist'); categories.id = 'bot-memory-categories';
     const where = document.createElement('input'); where.placeholder = '{"status":"active"}'; where.maxLength = 4000;
-    const newMemory = this.newMemory = command(t('New memory'), () => this.editor());
+    const newMemory = this.newMemory = command(t('New memory'), () => this.editor()); newMemory.classList.add('primary');
     filters.append(grouped(t('Search memories'), query), grouped(t('Memory category'), category), grouped(t('Exact properties (JSON)'), where), categories,
       command(t('Filter memories'), () => {}, 'submit'), newMemory);
     filters.onsubmit = event => {
       event.preventDefault();
       try { this.filters = { query: query.value.trim() || undefined, category: category.value.trim() || undefined, where: where.value.trim() ? JSON.parse(where.value) : undefined }; }
       catch { this.status.textContent = t('Enter a JSON object for properties.'); return; }
+      this.reading?.abort(); this.selected = undefined; this.detail.replaceChildren(); this.list.replaceChildren(); this.pager.reset();
       void this.page();
     };
     const grid = document.createElement('div'); grid.className = 'bot-memory-grid';
-    const index = document.createElement('aside'); index.append(this.list, this.more); grid.append(index, this.detail);
+    const index = document.createElement('aside'); index.append(this.list, this.pager.element); grid.append(index, this.detail);
     const activate = (directory?: string) => {
       if (this.writing) return;
       this.stop();
       const { signal } = this.lifetime = new AbortController();
       this.projectPath = directory;
-      this.selected = undefined; this.moreOffset = undefined; this.more.hidden = true; newMemory.disabled = true;
+      this.selected = undefined; this.pager.reset(); newMemory.disabled = true;
       this.filters = {}; filters.reset(); categories.replaceChildren();
       this.list.replaceChildren(); this.detail.replaceChildren(text('p', t('Select a memory.'), 'bot-memory-selection-hint'));
       void this.api<{ categories: { category: string }[] }>({ action: 'get', limit: 20 }, signal)
@@ -163,40 +164,46 @@ export class BotMemoryPanel {
     return result as T;
   }
 
-  private async page(offset?: number) {
+  private async page(index = this.pager.index) {
     if (!this.dialog.open || this.availability !== 'ready') return;
     this.listing?.abort(); const signal = (this.listing = new AbortController()).signal;
-    this.more.disabled = true; this.status.dataset.state = 'loading'; this.status.textContent = t('Loading memories…');
+    this.pager.element.inert = true;
+    if (!this.list.childElementCount) { this.status.dataset.state = 'loading'; this.status.textContent = t('Loading memories…'); }
     try {
-      const result = await this.api<{ memories: BotMemorySummary[]; nextOffset?: number }>({ action: 'list', ...this.filters, offset, limit: 20 }, signal);
+      const result = await this.api<{ memories: BotMemorySummary[]; nextOffset?: number }>({ action: 'list', ...this.filters, offset: this.pager.cursor(index), limit: botListPageSize }, signal);
       if (signal.aborted) return;
-      if (offset === undefined) this.list.replaceChildren();
-      for (const memory of result.memories) {
+      if (index > 0 && !result.memories.length) { await this.page(index - 1); return; }
+      const rows = result.memories.map(memory => {
         const row = document.createElement('li');
         const button = text('button', displayName(memory), 'bot-memory-result'); button.type = 'button'; button.dataset.memoryId = memory.id;
         button.append(text('small', `${memory.category} / ${memory.key}`)); button.onclick = () => { void this.openEntry(memory.id); };
-        row.append(button); this.list.append(row);
-      }
-      this.markSelected(); this.moreOffset = result.nextOffset; this.more.hidden = result.nextOffset === undefined;
-      if (!this.list.children.length) botPanelStatus(this.status, t('No memories match.'), 'database');
+        const more = botRowMenu(row, displayName(memory), [
+          { label: t('Edit memory'), icon: 'edit', run: () => { void this.openEntry(memory.id, 'edit'); } },
+          { label: t('Forget memory'), icon: 'trash', danger: true, run: () => { void this.openEntry(memory.id, 'forget'); } },
+        ]);
+        row.append(button, more); return row;
+      });
+      this.list.replaceChildren(...rows); this.markSelected(); this.pager.show(index, result.nextOffset);
+      if (!rows.length) botPanelStatus(this.status, t('No memories match.'), 'database');
       else { this.status.dataset.state = 'ready'; this.status.textContent = ''; }
       if (this.newMemory) this.newMemory.disabled = false;
     } catch (error) { if (!signal.aborted) this.error(error); }
-    finally { if (!signal.aborted) this.more.disabled = false; }
+    finally { if (!signal.aborted) this.pager.element.inert = false; }
   }
 
-  private markSelected() { this.list.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.memoryId === this.selected))); }
+  private markSelected() { this.list.querySelectorAll<HTMLButtonElement>('[data-memory-id]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.memoryId === this.selected))); }
   private error(error: unknown) { this.status.dataset.state = 'error'; this.status.textContent = error instanceof Error ? error.message : t('Could not load or change Bot memory.'); }
 
-  private async openEntry(id: string) {
+  private async openEntry(id: string, action?: 'edit' | 'forget') {
     if (!this.dialog.open) return;
     this.reading?.abort(); const signal = (this.reading = new AbortController()).signal;
-    this.selected = id; this.markSelected(); this.detail.replaceChildren(text('p', t('Loading memories…')));
+    this.leaveEditor(); this.selected = id; this.markSelected(); this.detail.replaceChildren(text('p', t('Loading memories…')));
     try {
       const result = await this.api<{ memory: BotMemoryEntry | null }>({ action: 'get', id }, signal);
       if (signal.aborted) return;
       const memory = result.memory;
       if (!memory) { this.detail.replaceChildren(text('p', t('This memory no longer exists.'))); return; }
+      if (action === 'edit') { this.editor(memory); return; }
       const header = document.createElement('header');
       header.append(text('h3', displayName(memory)), iconButton('edit', t('Edit memory'), () => this.editor(memory)),
         iconButton('trash', t('Forget memory'), () => { void this.forget(memory); }));
@@ -205,6 +212,7 @@ export class BotMemoryPanel {
       if (memory.summary) this.detail.append(text('p', memory.summary));
       const content = document.createElement('section'); content.append(text('h4', t('Memory body')), text('pre', memory.content || t('No memory body.')));
       this.detail.append(content, this.properties(memory.properties), this.relations(memory, 'outgoing', signal), this.relations(memory, 'incoming', signal), this.history(memory, signal));
+      if (action === 'forget') void this.forget(memory);
     } catch (error) { if (!signal.aborted) { this.detail.replaceChildren(); this.error(error); } }
   }
 
@@ -218,22 +226,15 @@ export class BotMemoryPanel {
   private relations(memory: BotMemoryEntry, direction: 'incoming' | 'outgoing', signal: AbortSignal) {
     const section = document.createElement('section'); const list = document.createElement('ul');
     section.append(text('h4', t(direction === 'incoming' ? 'Incoming links' : 'Outgoing links')), list);
-    let offset: number | undefined;
-    const more = command(t('Load more'), () => { void load(offset); }); more.hidden = true;
-    if (direction === 'outgoing') {
-      const form = document.createElement('form'); form.className = 'bot-memory-link-form';
-      const target = document.createElement('input'); target.required = true; target.pattern = '[a-f0-9]{32}'; target.maxLength = 32;
-      const label = document.createElement('input'); label.required = true; label.maxLength = 64;
-      form.append(grouped(t('Target memory ID'), target), grouped(t('Link type'), label), command(t('Add link'), () => {}, 'submit'));
-      form.onsubmit = event => { event.preventDefault(); void this.mutate({ action: 'link', sourceId: memory.id, targetId: target.value.trim(), relation: label.value.trim(), expectedRevision: memory.revision }, memory.id); };
-      section.append(form);
-    }
-    section.append(more);
-    const load = async (start?: number) => {
-      more.disabled = true;
+    const pager = new BotListPager(index => { void load(index); });
+    if (direction === 'outgoing') section.append(command(t('Add link'), () => this.linkEditor(memory)));
+    section.append(pager.element);
+    const load = async (index = 0) => {
+      pager.element.inert = true;
       try {
-        const page = await this.api<{ relations: Relation[]; nextOffset?: number }>({ action: 'get', id: memory.id, relations: direction, limit: 5, offset: start }, signal);
+        const page = await this.api<{ relations: Relation[]; nextOffset?: number }>({ action: 'get', id: memory.id, relations: direction, limit: 5, offset: pager.cursor(index) }, signal);
         if (signal.aborted) return;
+        list.replaceChildren();
         for (const item of page.relations ?? []) {
           const row = document.createElement('li'); const linked = item.memory;
           const actions = document.createElement('div'); actions.className = 'bot-memory-inline';
@@ -247,9 +248,9 @@ export class BotMemoryPanel {
           list.append(row);
         }
         if (!list.children.length) list.append(text('li', t('No links.'), 'bot-memory-muted'));
-        offset = page.nextOffset; more.hidden = offset === undefined;
+        pager.show(index, page.nextOffset);
       } catch (error) { if (!signal.aborted) this.error(error); }
-      finally { more.disabled = false; }
+      finally { pager.element.inert = false; }
     };
     void load(); return section;
   }
@@ -257,18 +258,18 @@ export class BotMemoryPanel {
   private history(memory: BotMemoryEntry, signal: AbortSignal) {
     const section = document.createElement('section'), list = document.createElement('ul'); list.className = 'bot-memory-history';
     section.append(text('h4', t('Memory changes')), list);
-    let cursor: number | undefined;
-    const more = command(t('Load more'), () => { void load(cursor); }); more.hidden = true; section.append(more);
-    const load = async (before?: number) => {
-      more.disabled = true;
+    const pager = new BotListPager(index => { void load(index); }); section.append(pager.element);
+    const load = async (index = 0) => {
+      pager.element.inert = true;
       try {
-        const page = await this.api<{ changes: Change[]; nextBefore?: number }>({ action: 'history', id: memory.id, before }, signal);
+        const page = await this.api<{ changes: Change[]; nextBefore?: number }>({ action: 'history', id: memory.id, before: pager.cursor(index) }, signal);
         if (signal.aborted) return;
+        list.replaceChildren();
         for (const change of page.changes) list.append(this.change(memory, change));
         if (!list.children.length) list.append(text('li', t('No recorded changes.'), 'bot-memory-muted'));
-        cursor = page.nextBefore; more.hidden = cursor === undefined;
+        pager.show(index, page.nextBefore);
       } catch (error) { if (!signal.aborted) this.error(error); }
-      finally { more.disabled = false; }
+      finally { pager.element.inert = false; }
     };
     void load(); return section;
   }
@@ -302,8 +303,33 @@ export class BotMemoryPanel {
     return row;
   }
 
+  private leaveEditor() { delete this.dialog.dataset.page; }
+
+  private editPage(title: string, form: HTMLFormElement, memory?: BotMemoryEntry) {
+    this.reading?.abort(); this.listing?.abort(); this.pager.element.inert = false;
+    this.selected = memory?.id; this.markSelected(); this.status.textContent = ''; this.dialog.dataset.page = 'editor';
+    const back = () => {
+      if (this.writing) return;
+      this.leaveEditor(); this.status.textContent = '';
+      if (memory) void this.openEntry(memory.id);
+      else this.detail.replaceChildren(text('p', t('Select a memory.'), 'bot-memory-selection-hint'));
+      void this.page();
+      (this.list.querySelector<HTMLButtonElement>('[aria-pressed=true]') ?? this.newMemory)?.focus({ preventScroll: true });
+    };
+    finishBotForm(form, back); this.detail.replaceChildren(botEditorHeading(title, back), form);
+    this.body.scrollTop = 0; form.querySelector<HTMLElement>('input,textarea')?.focus();
+  }
+
+  private linkEditor(memory: BotMemoryEntry) {
+    const form = document.createElement('form'); form.className = 'bot-memory-editor';
+    const target = document.createElement('input'); target.required = true; target.pattern = '[a-f0-9]{32}'; target.maxLength = 32;
+    const relation = document.createElement('input'); relation.required = true; relation.maxLength = 64;
+    form.append(grouped(t('Target memory ID'), target), grouped(t('Link type'), relation));
+    form.onsubmit = event => { event.preventDefault(); void this.mutate({ action: 'link', sourceId: memory.id, targetId: target.value.trim(), relation: relation.value.trim(), expectedRevision: memory.revision }, memory.id); };
+    this.editPage(t('Add link'), form, memory);
+  }
+
   private editor(memory?: BotMemoryEntry) {
-    this.reading?.abort(); this.selected = memory?.id; this.markSelected(); this.status.textContent = '';
     const form = document.createElement('form'); form.className = 'bot-memory-editor';
     const field = (value: string, length: number, area = false) => { const input = document.createElement(area ? 'textarea' : 'input'); input.value = value; input.maxLength = length; return input; };
     const category = field('', 100), key = field('', 200); category.required = key.required = true;
@@ -311,13 +337,6 @@ export class BotMemoryPanel {
     const properties = field(JSON.stringify(memory?.properties ?? {}, null, 2), 32_000, true);
     if (!memory) form.append(grouped(t('Memory category'), category), grouped(t('Key'), key));
     form.append(grouped(t('Title'), title), grouped(t('Memory summary'), summary), grouped(t('Memory body'), body), grouped(t('Structured properties (JSON)'), properties));
-    const buttons = document.createElement('div'); buttons.className = 'bot-memory-inline';
-    buttons.append(command(t('Save'), () => {}, 'submit'), command(t('Cancel'), () => {
-      if (memory) { void this.openEntry(memory.id); return; }
-      this.detail.replaceChildren(text('p', t('Select a memory.'), 'bot-memory-selection-hint'));
-      if (!this.list.children.length) botPanelStatus(this.status, t('No memories match.'), 'database');
-    }));
-    form.append(buttons);
     form.onsubmit = event => {
       event.preventDefault(); let parsed: BotMemoryProperties;
       try {
@@ -335,7 +354,7 @@ export class BotMemoryPanel {
       if (!Object.keys(fields).length) { void this.openEntry(memory.id); return; }
       void this.mutate({ action: 'update', id: memory.id, expectedRevision: memory.revision, ...fields }, memory.id);
     };
-    this.detail.replaceChildren(text('h3', t(memory ? 'Edit memory' : 'New memory')), form);
+    this.editPage(t(memory ? 'Edit memory' : 'New memory'), form, memory);
   }
 
   private async forget(memory: BotMemoryEntry) {
@@ -359,7 +378,7 @@ export class BotMemoryPanel {
       this.status.textContent = '';
       void this.page();
       if (this.selected !== editing) return;
-      if (result.deleted) { this.reading?.abort(); this.selected = undefined; this.detail.replaceChildren(text('p', t('Memory forgotten.'))); }
+      if (result.deleted) { this.leaveEditor(); this.reading?.abort(); this.selected = undefined; this.detail.replaceChildren(text('p', t('Memory forgotten.'))); }
       else if (selected || result.memory?.id) void this.openEntry(selected ?? result.memory!.id);
     } catch (error) { if (!signal.aborted) this.error(error); }
     finally { if (!signal.aborted) { this.writing = false; this.directoryControls.disabled = false; } }

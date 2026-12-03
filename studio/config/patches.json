@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "009b2aeb6038c8ce66370123d45df2bf90e87666",
+  "commit": "bc4e31a596067f4c8ae774cef84dc25dd0d160e1",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -206,6 +206,7 @@
     "0209-studio-bot-management-dialogs.patch": "4c25f66138ba0d60c9164443b8c9a5d739055485250badeafe4c3cbc73675e40",
     "0210-studio-library-pins.patch": "679253e83797c10503f8c344ace8a9dcf66c2dab14d22f16aad785bd76911d5d",
     "0211-studio-library-pin-overlay.patch": "abf804d77b003324b53251e8efc5e4e44d6ebe8617486b2d049c101d404e9e3d",
-    "0212-studio-library-variant-groups.patch": "4704cb988060362f87bdbbc869a7eabe7a65442be0f80faa8210c9b6cab03afe"
+    "0212-studio-library-variant-groups.patch": "4704cb988060362f87bdbbc869a7eabe7a65442be0f80faa8210c9b6cab03afe",
+    "0213-studio-bot-credential-pages.patch": "374e61c93902acc185fe5a2d803248ce67cf642940472eda9db8fc083a9a11d6"
   }
 }

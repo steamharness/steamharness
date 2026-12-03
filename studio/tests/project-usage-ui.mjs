@@ -145,7 +145,7 @@ try {
               if (message.type === 'close') modal.close();
               if (message.type === 'request') {
                 const artifact = { id: 'ba_' + 'a'.repeat(32), name: 'Summary.txt', title: 'Summary', size: 4, createdAt: '2026-11-26T00:00:00Z' };
-                const json = kind === 'settings' ? { entries: [{ name: 'report.columns', scope: 'bot', revision: 'v1' }] } : kind === 'artifacts' ? { artifacts: [artifact] } : { memories: [], categories: [] };
+                const json = kind === 'settings' ? message.request.input.action === 'get' ? { entry: { name: 'report.columns', scope: 'bot', revision: 'v1', definition: { value: 1 } } } : { entries: [{ name: 'report.columns', scope: 'bot', revision: 'v1' }] } : kind === 'artifacts' ? { artifacts: [artifact] } : { memories: [], categories: [] };
                 post({ type: 'response', id: message.id, result: { status: 200, json } });
               }
             };
@@ -176,13 +176,15 @@ try {
         const vault = new StudioWebSecretStorageProvider('/credential-fixture');
         window.credentialActions = [];
         window.readFixtureCredential = alias => vault.get(`${prefix}structured:${alias}`);
-        const desktopRows = [];
+        const desktopRows = Array.from({ length: 5 }, (_, index) => ({ name: `desktop-${index}`, kind: 'api-key' }));
         new window.usageFixture.StudioDesktopBotCredentials({ mainContainer: document.querySelector('.monaco-workbench') }, { async executeCommand(command, id, input) {
           if (command !== 'studio.internalDesktopBotCredentialAction' || !id) throw Error('Desktop manager invoked an unexpected command');
           if (input.action === 'open') {
             const pair = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1,0,1]), hash: 'SHA-256' }, true, ['wrapKey','unwrapKey']);
             return { name: 'Project Assistant', outlet: window.desktopOutlet, publicKey: await crypto.subtle.exportKey('jwk', pair.publicKey) };
           }
+          if (input.action === 'prepare') return { status: 'ready' };
+          if (input.action === 'delete') desktopRows.splice(desktopRows.findIndex(slot => slot.name === input.name && slot.kind === input.kind), 1);
           if (input.action === 'add') {
             if ('value' in input || input.envelope.status !== 'sealed') throw Error('Unsealed credential submission');
             desktopRows.push({ name: input.name, kind: input.kind });
@@ -328,13 +330,22 @@ try {
     assert.deepEqual(await page.evaluate(() => window.credentialRequests), [['file:///Assistant', 'main']]);
     await page.evaluate(() => { window.useDesktopCredentials = true; });
     await retry.click();
-    const credentialDialog = page.getByRole('dialog', { name: credentialTitle, exact: true });
+    const credentialDialog = shell;
+    const saveCredential = credentialDialog.getByRole('button', { name: zh ? '保存凭据' : 'Save credential', exact: true });
     const add = credentialDialog.getByRole('button', { name: zh ? '添加凭据' : 'Add credential' });
     await add.click();
     await credentialDialog.getByLabel(zh ? '别名' : 'Alias').fill('desktop-fixture');
     await credentialDialog.locator('input[type=password]').fill('fixture-only');
-    await credentialDialog.getByRole('button', { name: zh ? '保存' : 'Save', exact: true }).click();
-    await credentialDialog.getByRole('cell', { name: 'desktop-fixture', exact: true }).waitFor();
+    await saveCredential.click();
+    await credentialDialog.getByRole('button', { name: zh ? '下一页' : 'Next page' }).click();
+    const last = credentialDialog.getByText('desktop-fixture', { exact: true }); await last.waitFor();
+    assert.equal(await credentialDialog.getByRole('listitem').count(), 1);
+    await add.click(); await credentialDialog.getByRole('button', { name: zh ? '返回凭据管理' : 'Back to Credential management' }).click();
+    await last.click(); await credentialDialog.getByRole('button', { name: zh ? '取消' : 'Cancel', exact: true }).click();
+    await last.waitFor(); await credentialDialog.getByRole('button', { name: zh ? 'desktop-fixture 的操作' : 'Actions for desktop-fixture' }).click();
+    await credentialDialog.getByRole('menuitem', { name: zh ? '删除凭据' : 'Delete credential' }).click({ delay: 150 });
+    await credentialDialog.getByRole('button', { name: zh ? '删除凭据' : 'Delete credential', exact: true }).click();
+    await credentialDialog.getByText('desktop-0', { exact: true }).waitFor(); assert.equal(await credentialDialog.getByRole('listitem').count(), 5);
     assert.deepEqual(await shell.boundingBox(), bounds);
     assert.equal(await page.locator('.quick-input-widget:visible').count(), 0);
     await page.keyboard.press('Escape'); await credentialDialog.waitFor({ state: 'detached' });
@@ -349,22 +360,32 @@ try {
     await credentialDialog.getByLabel(zh ? '类型' : 'Type').selectOption('structured');
     const secret = credentialDialog.locator('input[type=password]');
     await secret.fill('x');
-    await credentialDialog.getByRole('button', { name: zh ? '保存' : 'Save', exact: true }).click();
-    await credentialDialog.getByRole('cell', { name: alias, exact: true }).waitFor();
+    const reveal = credentialDialog.getByRole('button', { name: zh ? '显示凭据值' : 'Show credential value' });
+    await reveal.click(); assert.equal(await credentialDialog.getByLabel(zh ? '凭据值' : 'Credential value', { exact: true }).inputValue(), 'x');
+    assert.equal(await secret.count(), 0); await reveal.click();
+    await saveCredential.click();
+    await credentialDialog.getByText(alias, { exact: true }).waitFor();
     assert.equal(await page.evaluate(alias => window.readFixtureCredential(alias), alias), 'x');
-    assert.deepEqual(await credentialDialog.getByRole('columnheader').allTextContents(), zh ? ['别名', '类型', '操作'] : ['Alias', 'Type', 'Actions']);
+    await credentialDialog.getByRole('heading', { name: zh ? '已保存的凭据' : 'Saved credentials' }).waitFor();
     await page.setViewportSize({ width: 410, height: 840 });
     assert.equal(await credentialDialog.locator('.studio-credentials-content').evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1), true);
-    await credentialDialog.getByRole('button', { name: `${zh ? '替换凭据' : 'Replace credential'}: ${alias}`, exact: true }).click();
+    const row = credentialDialog.getByRole('listitem').filter({ hasText: alias });
+    assert.equal(await row.evaluate(item => {
+      const alias = item.querySelector('strong').getBoundingClientRect(), type = item.querySelector('small').getBoundingClientRect();
+      return type.top >= alias.bottom && Math.abs(type.left - alias.left) < 2 && alias.left - item.getBoundingClientRect().left < 20;
+    }), true, 'aliases and types stack and align to the start inside the real launchpad styles');
+    await row.click({ button: 'right' });
+    await credentialDialog.getByRole('menuitem', { name: zh ? '编辑凭据' : 'Edit credential' }).click({ delay: 150 });
+    await credentialDialog.getByRole('heading', { name: zh ? '编辑凭据' : 'Edit credential' }).waitFor();
     assert.equal(await secret.inputValue(), '');
     const replacement = '{"accessKeyId" : " fixture-id", "AccessKeySecret" : "fixture-secret"}';
     await secret.fill(replacement);
-    await credentialDialog.getByRole('button', { name: zh ? '保存' : 'Save', exact: true }).click();
-    const removeCredential = credentialDialog.getByRole('button', { name: `${zh ? '删除凭据' : 'Delete credential'}: ${alias}`, exact: true });
-    await removeCredential.waitFor();
+    await saveCredential.click();
+    await row.waitFor();
     assert.equal(await page.evaluate(alias => window.readFixtureCredential(alias), alias), replacement);
     assert.doesNotMatch(await credentialDialog.innerText(), /fixture-secret|fixture-id/);
-    await removeCredential.click();
+    await row.getByRole('button').first().press('Shift+F10');
+    await credentialDialog.getByRole('menuitem', { name: zh ? '删除凭据' : 'Delete credential' }).click({ delay: 150 });
     await credentialDialog.getByRole('button', { name: zh ? '删除凭据' : 'Delete credential', exact: true }).click();
     await credentialDialog.getByText(zh ? '暂无已保存的凭据。' : 'No saved credentials.', { exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.credentialActions), [
@@ -385,6 +406,14 @@ try {
     await settings.getByText('report.columns', { exact: true }).waitFor();
     assert.deepEqual(await shell.boundingBox(), loadingBounds, 'data panel must not resize or recenter when ready');
     assert.equal(await settings.evaluate(d => d.matches(':modal')), false, 'the host is the single management modal');
+    await settings.getByRole('button', { name: zh ? '添加变量' : 'Add variable' }).click();
+    await settings.getByRole('heading', { name: zh ? '添加变量' : 'Add variable' }).waitFor();
+    assert.equal(await settings.getByText('report.columns', { exact: true }).isVisible(), false);
+    await settings.getByRole('button', { name: zh ? '取消' : 'Cancel', exact: true }).click();
+    await settings.getByText('report.columns', { exact: true }).click({ button: 'right' });
+    await settings.getByRole('menuitem', { name: zh ? '编辑' : 'Edit' }).click();
+    await settings.getByRole('heading', { name: zh ? '编辑变量' : 'Edit variable' }).waitFor();
+    await settings.getByRole('button', { name: zh ? '返回列表' : 'Back to list' }).click();
     await shell.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }).click();
     await page.locator('.lp-bot-modal').waitFor({ state: 'detached' });
     assert.equal(await settingsButton.evaluate(button => button === document.activeElement), true);
@@ -395,7 +424,8 @@ try {
     const artifacts = botPanel.locator('.bot-artifact-library[open]');
     await artifacts.getByText('Summary', { exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.managementTarget), ['artifacts', 'file:///Assistant', 'main']);
-    await artifacts.getByRole('button', { name: zh ? '移除交付件' : 'Remove delivery', exact: true }).click();
+    await artifacts.locator('.bot-artifact-row').click({ button: 'right' });
+    await artifacts.getByRole('menuitem', { name: zh ? '移除交付件' : 'Remove delivery', exact: true }).click();
     const confirm = botPanel.locator('.action-dialog[open]');
     await confirm.waitFor();
     await page.keyboard.press('Escape');
@@ -410,7 +440,15 @@ try {
     await memoryButton.click();
     const memory = botPanel.locator('.bot-memory-dialog[open]');
     await memory.getByRole('button', { name: zh ? '新建记忆' : 'New memory', exact: true }).waitFor();
-    assert.equal(await memory.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1), true);
+    await memory.getByRole('button', { name: zh ? '新建记忆' : 'New memory', exact: true }).click();
+    await memory.getByRole('heading', { name: zh ? '新建记忆' : 'New memory', exact: true }).waitFor();
+    assert.equal(await memory.locator('.bot-memory-filters').isVisible(), false);
+    assert.equal(await memory.evaluate(dialog => {
+      const box = dialog.getBoundingClientRect(), footer = dialog.querySelector('.bot-editor-footer').getBoundingClientRect();
+      return dialog.scrollWidth <= dialog.clientWidth + 1 && footer.bottom <= box.bottom + 1 && footer.top >= box.top;
+    }), true, 'save and cancel remain visible in the editor at 410px');
+    await memory.getByRole('button', { name: zh ? '取消' : 'Cancel', exact: true }).click();
+    await memory.getByRole('button', { name: zh ? '新建记忆' : 'New memory', exact: true }).waitFor();
     await shell.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }).click();
     await page.locator('.lp-bot-modal').waitFor({ state: 'detached' });
     assert.equal(await memoryButton.evaluate(button => button === document.activeElement), true);

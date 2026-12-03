@@ -8,3 +8,8 @@
 .bot-settings-dialog form { display: grid; gap: 8px; }
 .bot-settings-dialog textarea { resize: vertical; font-family: var(--vscode-editor-font-family, monospace); }
 .bot-settings-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.bot-settings-listing { min-width: 0; }
+.bot-settings-controls .primary { margin-inline-start: auto; }
+.bot-settings-dialog .bot-setting-row { flex: 1; min-width: 0; display: grid; gap: 3px; border: 0; padding: 6px; color: inherit; background: transparent; text-align: start; }
+.bot-settings-dialog li:hover { background: var(--vscode-list-hoverBackground); }
+.bot-settings-dialog form > label { gap: 6px; }

@@ -184,10 +184,12 @@ try {
   assert.equal(await card.getAttribute('data-bot-artifact'), id);
   await openLibrary();
   const confirm = frame.locator('.action-dialog'), remove = '\u79fb\u9664\u4ea4\u4ed8\u4ef6';
-  await row.getByRole('button', { name: remove }).click();
+  await row.getByRole('button', { name: /Fixture delivery/ }).click();
+  await row.getByRole('menuitem', { name: remove }).click();
   await confirm.getByRole('button', { name: '\u53d6\u6d88' }).click();
   await row.getByText('Fixture delivery', { exact: true }).waitFor();
-  await row.getByRole('button', { name: remove }).click();
+  await row.getByRole('button', { name: /Fixture delivery/ }).click();
+  await row.getByRole('menuitem', { name: remove }).click();
   await confirm.getByRole('button', { name: remove }).click();
   await modal.getByText('\u8fd8\u6ca1\u6709\u4ea4\u4ed8\u8fc7\u4ea7\u7269\u3002').waitFor();
   await modal.getByRole('button', { name: '\u5173\u95ed', exact: true }).click();
