@@ -25,7 +25,7 @@ import { ProjectFileIcons } from './workflow-file-icons';
 import { bindProjectResourceCards, type ResourceCardResult } from './workflow-resource-cards';
 import type { ProjectIcons } from './project-icons';
 import { openProjectFolder, openReleaseProjectWindow } from './project-window';
-import { StudioModeController } from './studio-mode';
+import { StudioModeController, type ReleaseStartupIssue } from './studio-mode';
 import { chooseProjectTab } from './project-tabs';
 import { ProjectWindowsProvider } from './project-windows-view';
 import { SideResourcePreview } from './workflow-resource-preview';
@@ -84,6 +84,9 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   let initialScan = Promise.resolve();
   let projectScanReady = false;
   let lockedWindow = false;
+  let releaseIssue: ReleaseStartupIssue | undefined, missingReleaseDependencies = false, installingRelease = false;
+  const releaseLifetime = new AbortController();
+  context.subscriptions.push({ dispose: () => releaseLifetime.abort() });
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let entryTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshing: Promise<void> | undefined;
@@ -152,7 +155,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const headerProject = releaseProject ?? target;
     const headerWorkspace = releaseProject ? findWorkspace(releaseProject) : workspace;
     if (projectScanReady) { mode.update(!!headerProject && vscode.workspace.isTrusted, headerProject?.uri, !!headerWorkspace?.running && headerWorkspace.loaded, !!releaseProject,
-      releaseProject ? { name: releaseProject.aggregateName, avatarUrl: projectAvatarDataUrl(releaseProject.aggregateProjectCard ?? releaseProject.projectCard, releaseProject.projectType) } : undefined); }
+      releaseProject ? { name: releaseProject.aggregateName, avatarUrl: projectAvatarDataUrl(releaseProject.aggregateProjectCard ?? releaseProject.projectCard, releaseProject.projectType) } : undefined,
+      lockedWindow && !releaseProject ? releaseIssue : undefined); }
   };
   const updateVersionEntry = (): void => {
     const project = currentProject();
@@ -650,12 +654,21 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   }, account.platform);
   const inspectProjects = async (epoch: number): Promise<void> => {
     if (upgrading.size) { return; }
-    if (!launcher.available || !vscode.workspace.isTrusted) { provider.projects = []; launcher.updateAnalysisProjects?.([]); provider.refresh(); updateEntry(); return; }
+    if (!launcher.available || !vscode.workspace.isTrusted) { releaseIssue = { message: vscode.workspace.isTrusted ? t('Project transfers are unavailable in this extension host.') : t('Trust the current workspace first.') }; missingReleaseDependencies = false; provider.projects = []; launcher.updateAnalysisProjects?.([]); provider.refresh(); updateEntry(); return; }
     const candidates = await findProjectCandidates((vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri), () => disposed || epoch !== scanEpoch);
     if (disposed || epoch !== scanEpoch || upgrading.size) { return; }
     const byPath = new Map(candidates.map(uri => [uri.fsPath, uri]));
     const result = await launcher.inspect([...byPath.keys()]);
     if (disposed || epoch !== scanEpoch || upgrading.size) { return; }
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+    if (lockedWindow && root && !result.projects.some(project => project.folderPath === root.fsPath && project.entryId === project.defaultEntry)) {
+      const missing = !!launcher.installReleaseDependencies && !!launcher.hasProjectDependencies && !await launcher.hasProjectDependencies(root.fsPath);
+      if (disposed || epoch !== scanEpoch || upgrading.size) return;
+      missingReleaseDependencies = missing;
+      if (!installingRelease) releaseIssue = missing
+        ? { message: t('Project downloaded. Install its dependencies to open this release.'), action: t('Install Project Dependencies') }
+        : { message: result.errors[0] || t('This is not a complete project release. Download it again.'), action: t('Retry') };
+    } else { releaseIssue = undefined; missingReleaseDependencies = false; }
     provider.projects = result.projects.filter(project => byPath.has(project.folderPath)).map(project => ({ ...project, uri: byPath.get(project.folderPath)!.toString() }));
     launcher.updateAnalysisProjects?.(provider.projects);
     const resourceDirectories = [...new Set(provider.projects.map(project => project.folderPath))];
@@ -700,6 +713,22 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     try { return await callback(...args); }
     catch (error) { output.appendLine(String(error)); await vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)); }
   });
+  context.subscriptions.push(register('studio.internalRecoverRelease', async () => {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+    if (!lockedWindow || !root || !releaseIssue || installingRelease || !vscode.workspace.isTrusted) return;
+    if (!missingReleaseDependencies || !launcher.installReleaseDependencies) { await refresh(); return; }
+    installingRelease = true;
+    releaseIssue = { message: t('Installing Dependencies'), installing: true }; updateEntry();
+    try {
+      await dependencyProgress.run({ title: t('Installing Dependencies'), directory: root.fsPath, signal: releaseLifetime.signal }, async ({ signal, append }) => {
+        await launcher.installReleaseDependencies!(root.fsPath, signal, append);
+      });
+    } catch (error) {
+      if (!disposed) { releaseIssue = { message: error instanceof Error ? error.message : String(error), action: t('Retry') }; updateEntry(); }
+      return;
+    } finally { installingRelease = false; }
+    if (!disposed) await refresh();
+  }));
   const updateRuntimeDependencyStatus = launcher.runtimeDependencies && registerRuntimeDependencyIndicators(context, launcher.runtimeDependencies,
     (directory, signal) => prepareProjectReplacement(vscode.Uri.file(directory).toString(), signal, false), output, dependencyProgress, () => {
       const project = currentProject();
@@ -919,9 +948,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     if (!findWorkspace(selected, true)) await openProject(selected);
     await findWorkspace(selected, true)?.session.connectPlatform?.(purpose, selected.entryId);
   }));
-  initialScan = refresh().catch(error => output.appendLine(`Workflow: ${String(error)}`));
-  const [, locked] = await Promise.all([initialScan, Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalIsReleaseWindow')).catch(() => false)]);
-  lockedWindow = locked === true;
+  initialScan = (async () => {
+    lockedWindow = await Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalIsReleaseWindow')).then(value => value === true, () => false);
+    await refresh();
+  })().catch(error => { output.appendLine(`Workflow: ${String(error)}`); releaseIssue = { message: error instanceof Error ? error.message : String(error), action: t('Retry') }; });
+  await initialScan;
   projectScanReady = true;
   updateEntry();
   return { identities, getProjects: () => [...provider.projects], onDidChangeProjects: provider.onDidChange,

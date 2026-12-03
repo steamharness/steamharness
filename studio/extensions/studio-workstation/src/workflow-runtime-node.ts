@@ -379,6 +379,12 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     requestServerProjectId: account.platform ? registerSourceProjectId : undefined,
     readLocalProjectId: async directory => (await readProjectDeclarationFromDirectory(directory)).projectId,
     installDependencies: async (directory, signal, log) => installProjectDependencies({ directory, signal: AbortSignal.any([signal, controller.signal]), log, runtime: await selectedRuntime() }),
+    installReleaseDependencies: async (directory, signal, log) => {
+      assertAvailable();
+      if (vscode.workspace.workspaceFolders?.[0]?.uri.fsPath !== directory) throw new Error(t('The project is no longer open.'));
+      const runtime = await selectedRuntime();
+      return installProjectDependencies({ directory, signal: AbortSignal.any([signal, controller.signal]), log, runtime, sealedRelease: true, env: createProjectCliEnvironment(process.env, undefined, runtime, authRoot) });
+    },
     hasProjectDependencies: async directory => {
       try {
         await resolveProjectCli(directory);

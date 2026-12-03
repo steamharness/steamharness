@@ -28,8 +28,9 @@ for (const projectType of ['workflow', 'bot', 'kanban']) {
     t.after(() => fs.rm(directory, { recursive: true, force: true }));
     const source = path.join(directory, 'source'); await fs.mkdir(source);
     const entries = [{entryId:'main',type:projectType,name:'Main',root:'.',entry:projectType==='kanban'?'index.html':'index.ts'}];
-    const manifest = { id:projectId,name:`${projectType}-sample`,version:'1.2.3',scripts:{postinstall:'node -e "throw new Error()"'},entries,defaultEntry:'main' };
-    const files = [{ path: 'package.json', content: JSON.stringify(manifest) },
+    const manifest = { id:projectId,name:`${projectType}-sample`,version:'1.2.3',entries,defaultEntry:'main' };
+    const pkg = { name: manifest.name, version: manifest.version, scripts:{postinstall:'node -e "throw new Error()"'} };
+    const files = [{ path: 'steamharness.json', content: JSON.stringify(manifest) }, { path: 'package.json', content: JSON.stringify(pkg) },
       { path: 'index.ts', content: "throw new Error('Source must not execute');\n" },
       { path: 'image.bin', content: 'AAH/', encoding: 'base64' }];
     if (projectType === 'kanban') { files.push({ path: 'index.html', content: '<!doctype html><title>Sample</title>' }); }
@@ -42,7 +43,7 @@ for (const projectType of ['workflow', 'bot', 'kanban']) {
       requests.push({ url: request.url, method: request.method, auth: request.headers.authorization, body: Buffer.concat(chunks) });
       const url = new URL(request.url, 'http://localhost');
       let data, status = 200;
-      if (url.pathname.endsWith('/versions')) { data = { versions: [] }; }
+      if (url.pathname === `/api/projects/${projectId}`) { data = { id: projectId, hasDraft: true }; }
       else if (url.pathname === `/api/projects/${projectId}/configurations` && url.searchParams.get('entryId') === 'main' && url.searchParams.get('target') === 'draft') { data = {publicationRevision:0}; }
       else if (url.pathname.endsWith('/package')) { data = { jobId: 'job-1' }; }
       else if (url.pathname.endsWith('/preparations/job-1')) { data = { status: 'success', stage: 'committing', result: { projectId: projectId, sourceHash: hash } }; }
@@ -63,7 +64,7 @@ for (const projectType of ['workflow', 'bot', 'kanban']) {
     assert.ok(upload.body.length > 0);
     const archive = path.join(directory, 'upload.tgz'); await fs.writeFile(archive, upload.body);
     const packed = await promisify(execFile)('tar', ['-xOf', archive, `./workspace/workflow/${projectId}/package.json`]);
-    assert.deepEqual(JSON.parse(packed.stdout), manifest);
+    assert.deepEqual(JSON.parse(packed.stdout), pkg);
     assert.deepEqual(JSON.parse(requests.find(request => request.url.endsWith('/publish')).body),
       { releaseLog: 'Version notes', expectedVersion: manifest.version, expectedSourceHash: hash, expectedConfigurationRevisions:{main:0} });
     const downloadOptions = { ...options, version: manifest.version, parentDirectory: path.join(directory, 'downloads') };
@@ -71,7 +72,7 @@ for (const projectType of ['workflow', 'bot', 'kanban']) {
     assert.equal(path.basename(first[0].directory), `${manifest.name}-${manifest.version}`);
     assert.equal(path.basename(second[0].directory), `${manifest.name}-${manifest.version}-2`);
     assert.deepEqual(await fs.readFile(path.join(first[0].directory, 'image.bin')), Buffer.from([0, 1, 255]));
-    assert.equal(await fs.readFile(path.join(first[0].directory, 'index.ts'), 'utf8'), files[1].content);
+    assert.equal(await fs.readFile(path.join(first[0].directory, 'index.ts'), 'utf8'), files.find(file => file.path === 'index.ts').content);
     assert.equal(first.length, 1);
     assert.ok(requests.every(request => request.auth === 'Bearer local-test-token'));
     assert.ok(requests.filter(request => request.url.includes('/source-files')).every(request => new URL(request.url, 'http://localhost').searchParams.get('target') === manifest.version));

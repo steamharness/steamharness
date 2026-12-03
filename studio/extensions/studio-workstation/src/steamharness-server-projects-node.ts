@@ -79,7 +79,9 @@ export function runWorkspaceTransfer(options: TransferOptions, args: string[], p
       try { result = JSON.parse(stdout); }
       catch { reject(new Error(redact(stderr.trim() || t('The server returned an invalid response.')))); return; }
       if (!result || code !== 0 || result.errCode !== 0 || result.data === undefined || result.data === null) {
-        reject(new Error(redact(result?.errMessage || stderr.trim() || t('Project transfer failed.')))); return;
+        const reason = redact(result?.errMessage || stderr.trim() || t('Project transfer failed.'));
+        reject(new Error(args[0] === 'download' && result?.errCode === 400
+          ? t('The server rejected this package: {0} Choose a different version or ask the publisher to rebuild from source and publish a new version.', reason) : reason)); return;
       }
       resolve(result.data);
     });
@@ -92,10 +94,14 @@ export async function uploadServerProject(options: TransferOptions & { projectId
   const temporary = await createTempDirectory(tmpdir(), 'studio-upload-');
   try {
     const client = new ProjectServerClient(options.connection);
-    try { await client.versions(options.projectId, options.signal); }
+    let summary: { id: string; hasDraft: boolean };
+    try { summary = await client.request(`/api/projects/${encodeURIComponent(options.projectId)}`, options.signal); }
     catch (error) { if (isUnregisteredProjectError(error)) throw new Error(t('This project ID is not registered on this server. Open the source steamharness.json to request a server ID.')); throw error; }
+    if (summary?.id !== options.projectId || typeof summary.hasDraft !== 'boolean') throw new Error(t('The server returned an invalid response.'));
     const manifest = await readProjectManifestFromDirectory(options.directory);
     const expectedConfigurationRevisions = Object.fromEntries(await Promise.all(manifest.entries.map(async entry => {
+      // Registration creates no source. A first upload must still pin revision zero at publish time.
+      if (!summary.hasDraft) return [entry.entryId, 0];
       const state = await client.configurations<{publicationRevision?:number}>(options.projectId, entry.entryId, 'draft', options.signal);
       return [entry.entryId,state.publicationRevision??0];
     })));

@@ -1,0 +1,89 @@
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index 41846fe54b6..cb0603fa804 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -274,6 +274,10 @@
+ }
+ 
+ .monaco-workbench .studio-mode-loading { opacity: 1; transition: opacity 160ms ease, display 160ms allow-discrete; }
++.monaco-workbench .studio-mode-loading > span:not(.codicon) { max-width: min(90%, 60ch); text-align: center; overflow-wrap: anywhere; }
++.monaco-workbench .studio-release-recovery { color: var(--vscode-button-foreground); background: var(--vscode-button-background); padding: 5px 12px; border-radius: 3px; cursor: pointer; }
++.monaco-workbench .studio-release-recovery:hover { background: var(--vscode-button-hoverBackground); }
++.monaco-workbench .studio-release-recovery:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+ .monaco-workbench .studio-mode-loading[hidden] { display: none; opacity: 0; pointer-events: none; }
+ /* Make the Steam mask opaque on entry and keep the fade when hiding it. */
+ .monaco-workbench.studio-steam-mode .studio-mode-loading:not([hidden]) { transition: none; }
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index 41bd80d999f..be5b3b0e628 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -55,6 +55,7 @@ export const studioSteamWorkspaceState = {
+ };
+ 
+ export interface StudioModeState {
++	releaseIssue?: { message: string; action?: string; installing?: boolean };
+ 	platform?: boolean;
+ 	project?: { name: string; avatarUrl: string };
+ 	releaseOnly?: boolean;
+@@ -256,22 +257,30 @@ export class StudioModeSwitcher extends Disposable {
+ export class StudioModeLoading extends Disposable {
+ 	private readonly element: HTMLElement;
+ 	private readonly label: HTMLElement;
++	private readonly indicator: HTMLElement;
++	private readonly action: HTMLButtonElement;
+ 
+-	constructor(private readonly parent: HTMLElement, private readonly editor: HTMLElement | undefined) {
++	constructor(private readonly parent: HTMLElement, private readonly editor: HTMLElement | undefined, recover: () => void) {
+ 		super();
+ 		this.element = append(parent, $('.studio-mode-loading', { role: 'status', 'aria-live': 'polite' }));
+ 		this.element.hidden = true;
+ 		append(this.element, $('.studio-mode-loading-drag', { 'aria-hidden': 'true' }));
+-		append(this.element, $('span.codicon.codicon-loading.codicon-modifier-spin', { 'aria-hidden': 'true' }));
++		this.indicator = append(this.element, $('span.codicon.codicon-loading.codicon-modifier-spin', { 'aria-hidden': 'true' }));
+ 		this.label = append(this.element, $('span'));
++		this.action = append(this.element, $<HTMLButtonElement>('button.studio-release-recovery', { type: 'button' }));
++		this.action.hidden = true;
++		this._register(addDisposableListener(this.action, 'click', recover));
+ 		const observer = new (getWindow(parent).ResizeObserver)(() => this.layout());
+ 		this._register(toDisposable(() => { observer.disconnect(); this.element.remove(); }));
+ 		observer.observe(parent);
+ 		if (editor) { observer.observe(editor); }
+ 	}
+ 
+-	show(): void {
+-		this.label.textContent = studioModeState.state.labels.loading ?? 'Loading project...';
++	show(issue?: StudioModeState['releaseIssue']): void {
++		this.indicator.className = issue && !issue.installing ? 'codicon codicon-info' : 'codicon codicon-loading codicon-modifier-spin';
++		this.label.textContent = issue?.message ?? studioModeState.state.labels.loading ?? 'Loading project...';
++		this.action.textContent = issue?.action ?? '';
++		this.action.hidden = !issue?.action;
+ 		this.element.hidden = false;
+ 		this.layout();
+ 		const frame = getWindow(this.element).requestAnimationFrame(() => this.layout());
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts b/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
+index f45d9d99719..db0f281abbb 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
+@@ -126,7 +126,9 @@ export class StudioModeContribution extends Disposable {
+ 
+ 	private initialize(editor: HTMLElement, tools: HTMLElement, notifications: INotificationService, instantiation: IInstantiationService): void {
+ 		const { layout, storage } = this;
+-		this.loading = this._register(new StudioModeLoading(layout.mainContainer, editor));
++		this.loading = this._register(new StudioModeLoading(layout.mainContainer, editor, () => {
++			void this.commands.executeCommand('studio.internalRecoverRelease').catch(error => notifications.error(error));
++		}));
+ 		this.workspace = this._register(instantiation.createInstance(StudioSteamWorkspace, tools));
+ 		toolsTitle.value = studioModeState.state.labels.tools ?? toolsTitle.original;
+ 		this.snapshot = studioModeState.state.releaseOnly ? undefined : storage.getObject<IdeLayout>(SNAPSHOT_KEY, StorageScope.WORKSPACE);
+@@ -194,7 +196,10 @@ export class StudioModeContribution extends Disposable {
+ 		}));
+ 		const updateMode = (state: typeof studioModeState.state) => {
+ 			toolsTitle.value = state.labels.tools ?? toolsTitle.original;
+-			if (state.releaseOnly && !state.available) { return; }
++			if (state.releaseOnly && !state.available) {
++				if (state.releaseIssue) { this.loading.show(state.releaseIssue); studioModeState.setMode(true, !!state.releaseIssue.installing, true); }
++				return;
++			}
+ 			if (pendingReleaseEntry || !this.initialized || !state.available || state.releaseOnly && !this.requested) {
+ 				this.initialized = true;
+ 				const entry = pendingReleaseEntry;

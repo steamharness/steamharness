@@ -70,6 +70,27 @@ test('explicit project package-manager settings remain available to Corepack', {
   assert.ok(f.output.includes('pnpm install'));
 });
 
+for (const manager of ['pnpm', 'npm']) test(`sealed ${manager} setup preserves the release and does not run lifecycle scripts`, { skip: process.platform === 'win32' }, async t => {
+  const f = await fixture(t, { [manager]: 'console.log(process.argv.slice(2).join(" "));' });
+  const directory = path.join(f.directory, 'release'), root = 'entries/main', entryId = 'main', id = '72e34bc3-7bbd-4d45-b38b-f941ff856424';
+  await mkdir(path.join(directory, root), { recursive: true });
+  for (const [file, value] of Object.entries({
+    'steamharness.json': { id, name: 'Example', version: '1.0.0', entries: [{ entryId, root }], defaultEntry: entryId },
+    'package.json': { name: 'example', packageManager: `${manager}@10.0.0`, scripts: { postinstall: 'exit 1' } },
+    [`${root}/steamharness.json`]: { name: 'Main', type: 'workflow', entry: 'index.mjs' },
+    [`${root}/structure.json`]: { version: 1, report: { projectId: id, entryId, projectType: 'workflow', entryName: 'Main', diagnostics: { violations: [] } }, scripts: { definedNodes: [], violations: [] } },
+  })) await writeFile(path.join(directory, file), JSON.stringify(value));
+  await writeFile(path.join(directory, root, 'index.mjs'), 'throw new Error("Must not execute");');
+  const { readProjectReleaseSync, sealProjectRelease } = await import('@steamharness/project-manifest/release-node');
+  const sealed = sealProjectRelease(directory, { kind: 'steamharness.project.release', version: 1, projectId: id, projectVersion: '1.0.0', buildId: '1'.repeat(64), inputHash: '2'.repeat(64), entries: [{ entryId, root, entry: 'index.mjs', structure: `${root}/structure.json` }] });
+  const options = { ...f, directory, sealedRelease: true, signal: new AbortController().signal };
+  await installProjectDependencies(options);
+  assert.match(f.output, /--ignore-scripts/); assert.ok(f.output.includes(manager === 'pnpm' ? '--lockfile=false' : '--package-lock=false'));
+  assert.deepEqual(readProjectReleaseSync(directory), sealed);
+  await writeFile(path.join(directory, root, 'index.mjs'), 'modified');
+  const before = f.output; await assert.rejects(installProjectDependencies(options), /integrity check failed/); assert.equal(f.output, before);
+});
+
 test('an explicit npm project uses npm even when pnpm is installed', { skip: process.platform === 'win32' }, async t => {
   const f = await fixture(t, { pnpm: 'process.exit(99);', npm: 'console.log(process.argv.slice(2).join(" "));' });
   await writeFile(path.join(f.directory, 'package.json'), JSON.stringify({ packageManager: 'npm@10.0.0' }));

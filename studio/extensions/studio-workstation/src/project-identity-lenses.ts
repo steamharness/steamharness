@@ -145,7 +145,7 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
     const own = t('Request my own project ID');
     if (!projects.length && !open) return;
     const sources = projects.filter(item => !item.release);
-    const hint = !projects.length ? undefined : !sources.length ? t('You can run this release as it is. To publish under your own ID, import the editable source project.')
+    const hint = !projects.length ? undefined : !sources.length ? t('Open this release to set up any missing dependencies. To publish under your own ID, import the editable source project.')
       : sources.length === 1 ? t('Imported {0}. You can run it as is or request a separate project ID for this copy.', sources[0].label)
       : t('Imported projects can run as they are. To publish a separate copy, request your own project ID.');
     const answer = await vscode.window.showInformationMessage([open?.message, hint].filter(Boolean).join(' '),

@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdir, readFile, stat } from 'node:fs/promises';
 import { userHomeDirectory } from '@steamharness/project-manifest/filesystem';
+import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -74,15 +75,16 @@ export function projectTemplatesRuntime(extensionDirectory: string, locale: stri
 }
 
 export async function installProjectDependencies(options: { directory: string; signal: AbortSignal; log: (message: string) => void; env?: NodeJS.ProcessEnv; runtime?: NodeRuntime;
-  runtimeReplacement?: RuntimeDependencyManager }): Promise<void> {
+  runtimeReplacement?: RuntimeDependencyManager; sealedRelease?: boolean }): Promise<void> {
   options.signal.throwIfAborted();
+  if (options.sealedRelease && !readProjectReleaseSync(options.directory)) throw new Error(t('This is not a complete project release. Download it again.'));
   const runtime = options.runtime;
   const env = { ...(runtime ? nodeRuntimeEnvironment(runtime, options.env) : options.env ?? process.env) };
   const manifest = JSON.parse(await readFile(path.join(options.directory, 'package.json'), 'utf8').catch(error => {
     if (error.code === 'ENOENT') return '{}';
     throw error;
   }));
-  if (!manifest.packageManager) {
+  if (!manifest.packageManager || options.sealedRelease) {
     // A new project's manager must not be selected by an unrelated ancestor (for example, ~/package.json).
     env.COREPACK_ENABLE_PROJECT_SPEC = '0';
     env.COREPACK_ENABLE_AUTO_PIN = '0';
@@ -154,6 +156,14 @@ export async function installProjectDependencies(options: { directory: string; s
     catch { options.signal.throwIfAborted(); throw Object.assign(new Error('Install pnpm or npm to prepare project dependencies.'), { code: 'package-manager-missing', cause: error }); }
   }
   options.log(`${manager} install\n`);
+  if (options.sealedRelease) {
+    // node_modules is host-owned. A newly generated lockfile would invalidate the sealed inventory.
+    await run(manager, manager === 'pnpm'
+      ? ['install', '--ignore-workspace', '--ignore-pnpmfile', '--ignore-scripts', '--lockfile=false', '--config.modules-dir=node_modules', '--prefer-offline', '--reporter=append-only']
+      : ['install', '--workspaces=false', '--ignore-scripts', '--package-lock=false', '--no-audit', '--no-fund']);
+    readProjectReleaseSync(options.directory);
+    return;
+  }
   // New projects often share cached registry metadata even before they have a lockfile.
   await run(manager, manager === 'pnpm' ? ['install', '--prefer-offline', '--reporter=append-only'] : ['install', '--no-audit', '--no-fund']);
 }

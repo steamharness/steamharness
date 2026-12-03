@@ -80,11 +80,23 @@ export class ProjectServerClient {
   constructor(private readonly connection: Connection, private readonly fetcher: typeof fetch = fetch) {}
 
   async request<T>(apiPath: string, signal: AbortSignal, body?: object): Promise<T> {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+    try { return await this.requestOnce<T>(apiPath, deadline, body); }
+    catch (error) {
+      if (!(error instanceof ProjectApiError) || error.status !== 503 || error.code !== 'connectionInterrupted') throw error;
+      deadline.throwIfAborted();
+      // A read can be repeated; a registration or publication may already have committed.
+      if (body) throw new ProjectApiError(t('The server connection was interrupted. Check the project on the server before trying again.'), error.status, error.apiErrorCode, error.code);
+      return this.requestOnce<T>(apiPath, deadline);
+    }
+  }
+
+  private async requestOnce<T>(apiPath: string, signal: AbortSignal, body?: object): Promise<T> {
     signal.throwIfAborted();
     let response: Response;
     try {
       response = await this.fetcher(`${normalizeProjectServerUrl(this.connection.serverUrl)}${apiPath}`, {
-        method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+        method: body ? 'POST' : 'GET', redirect: 'error', signal,
         headers: { Accept: 'application/json', 'Accept-Language': locale(), Authorization: `Bearer ${this.connection.accessToken}`,
           ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),

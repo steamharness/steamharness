@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { t } from './localization';
 export interface StudioProjectIdentity { name: string; avatarUrl: string }
+export interface ReleaseStartupIssue { message: string; action?: string; installing?: boolean }
 
 /** Publish inspected project availability and host-localized labels to the native workbench. */
 export class StudioModeController {
@@ -28,15 +29,15 @@ export class StudioModeController {
     }
   }
 
-  update(available: boolean, projectUri?: string, ready = false, releaseOnly = false, project?: StudioProjectIdentity): void {
-    const identity = JSON.stringify(project);
+  update(available: boolean, projectUri?: string, ready = false, releaseOnly = false, project?: StudioProjectIdentity, releaseIssue?: ReleaseStartupIssue): void {
+    const identity = JSON.stringify([project, releaseIssue]);
     if (available === this.available && projectUri === this.projectUri && ready === this.ready && releaseOnly === this.releaseOnly && identity === this.projectIdentity) { return; }
     this.available = available;
     this.projectUri = projectUri;
     this.ready = ready;
     this.releaseOnly = releaseOnly;
     this.projectIdentity = identity;
-    void Promise.resolve(vscode.commands.executeCommand('studio.internalUpdateModeState', { available, projectUri, ready, releaseOnly, project, platform: this.platform, labels: {
+    void Promise.resolve(vscode.commands.executeCommand('studio.internalUpdateModeState', { available, projectUri, ready, releaseOnly, project, releaseIssue, platform: this.platform, labels: {
       mode: t('Workspace Mode'), ide: 'IDE', steam: 'Steam',
       switchToIde: t('Switch to IDE Mode'), switchToSteam: t('Switch to Steam Mode'),
       loading: t('Loading project...'),

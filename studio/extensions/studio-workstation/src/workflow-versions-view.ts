@@ -511,7 +511,15 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
       else void this.offerOpenFolder(message, label, root.directory, current);
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') { if (current()) void vscode.window.showInformationMessage(t('Download cancelled.')); return; }
-      throw error;
+      if (this.disposed) return;
+      if (!current()) throw new Error(t('Account changed. Try again.'));
+      const message = t('Could not download {0} {1}: {2}', project.name, version, error instanceof Error ? error.message : String(error));
+      this.output.appendLine(`Project download: ${message}`);
+      const choose = t('Choose Another Version');
+      // A dismissed or ignored notification must not keep the transfer controls busy.
+      void vscode.window.showErrorMessage(message, choose).then(action => {
+        if (action === choose && current()) void this.chooseDownload().catch(error => this.report(error));
+      });
     } finally { status(undefined); this.busy = false; this.publish(); }
   }
 

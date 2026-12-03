@@ -157,6 +157,17 @@ test('API errors redact credentials and retain permission status', async () => {
   await assert.rejects(client.projects(signal()), error => error.status === 403 && error.message === 'Your project or group role does not allow this operation.' && !error.message.includes('private-token'));
 });
 
+test('only a read interrupted by the server is retried, once and within its original deadline', async () => {
+  let count = 0; const signals = [];
+  const interrupted = () => Response.json({ errCode: 503, errMessage: 'Network error.', data: { code: 'connectionInterrupted' } }, { status: 503 });
+  const client = new ProjectServerClient({ serverUrl: 'https://steamharness.test', accessToken: 'host-token' }, async (_url, request) => {
+    signals.push(request.signal); return ++count === 2 ? Response.json({ errCode: 0, data: { id } }) : interrupted();
+  });
+  assert.deepEqual(await client.request('/project', signal()), { id }); assert.equal(signals[0], signals[1]);
+  await assert.rejects(client.request('/project', signal(), { name: 'New' }), /Check the project on the server/); assert.equal(count, 3);
+  await assert.rejects(client.request('/project', signal()), /Network error/); assert.equal(count, 5);
+});
+
 for (const oldId of [undefined, '', id]) test(`registering a source with ${oldId || 'no ID'} only sends metadata and changes the ID`, async t => {
   const { directory } = await fixture(t), file = path.join(directory, 'steamharness.json');
   const manifest = { id: oldId, name: 'Demo', entries: entriesFor(), defaultEntry: 'main', version: '0.1.0' };
@@ -327,7 +338,7 @@ test('CLI failure messages cannot disclose the host token', async t => {
 test('upload waits for static preparation and only then publishes release notes', async t => {
   const f = await fixture(t);
   let polls = 0;
-  const remote = await server(t, request => request.url.endsWith('/versions') ? { data: { versions: [] } }
+  const remote = await server(t, request => request.url === `/api/projects/${id}` ? { data: { id, hasDraft: true } }
     : request.url === `/api/projects/${id}/configurations?entryId=main&target=draft` ? {data:{publicationRevision:4}}
     : request.method === 'POST' ? { data: { version: '1.2.3' } }
       : { data: { jobId: 'job-1', projectId: id, status: ++polls === 1 ? 'preparing' : 'success', stage: 'validating', result: { projectId: id, sourceHash: 'a'.repeat(64) } } });
@@ -342,6 +353,16 @@ test('upload waits for static preparation and only then publishes release notes'
   await assert.rejects(fs.stat(request.packs), { code: 'ENOENT' });
 });
 
+test('the first upload pins revision zero without reading a nonexistent draft', async t => {
+  const f = await fixture(t);
+  const remote = await server(t, request => request.url === `/api/projects/${id}` ? { data: { id, hasDraft: false } }
+    : request.url.endsWith('/preparations/job-1') ? { data: { status: 'success', result: { projectId: id, sourceHash: 'b'.repeat(64) } } }
+    : request.url.endsWith('/publish') ? { data: { version: f.options.version } } : { status: 404, payload: { errCode: 404, errMessage: 'No draft.' } });
+  await uploadServerProject({ ...f.options, directory: f.directory, releaseLog: 'First version', connection: { ...f.options.connection, serverUrl: remote.url } });
+  assert.deepEqual(remote.requests.map(r => r.url), [`/api/projects/${id}`, `/api/projects/${id}/preparations/job-1`, `/api/projects/${id}/publish`]);
+  assert.deepEqual(JSON.parse(remote.requests.at(-1).body).expectedConfigurationRevisions, {main:0});
+});
+
 test('uploading an unregistered ID guides reapplication without creating a project or uploading files', async t => {
   const f = await fixture(t);
   const remote = await server(t, () => ({ status: 404, payload: { errCode: 404 } }));
@@ -352,7 +373,7 @@ test('uploading an unregistered ID guides reapplication without creating a proje
 
 test('a failed source preparation never publishes a registered project', async t => {
   const f = await fixture(t);
-  const remote = await server(t, request => request.url.endsWith('/versions') ? { data: [] } : { data: { jobId: 'job-1', projectId: id, status: 'failed', failureReason: 'Invalid source metadata' } });
+  const remote = await server(t, request => request.url === `/api/projects/${id}` ? { data: { id, hasDraft: false } } : { data: { jobId: 'job-1', projectId: id, status: 'failed', failureReason: 'Invalid source metadata' } });
   await assert.rejects(uploadServerProject({ ...f.options, directory: f.directory, releaseLog: '', connection: { ...f.options.connection, serverUrl: remote.url } }), /Invalid source metadata/);
   assert.ok(remote.requests.every(request => request.method === 'GET'));
   const request = JSON.parse(await fs.readFile(path.join(f.directory, 'request.json'), 'utf8'));
@@ -362,7 +383,7 @@ test('a failed source preparation never publishes a registered project', async t
 
 test('a concurrent draft replacement rejects publication without retrying another snapshot', async t => {
   const f = await fixture(t);
-  const remote = await server(t, request => request.url.endsWith('/versions') ? { data: { versions: [] } }
+  const remote = await server(t, request => request.url === `/api/projects/${id}` ? { data: { id, hasDraft: false } }
     : request.method === 'POST' ? { status: 409, payload: { errCode: 409, errMessage: 'Project draft changed after preparation.' } }
       : { data: { status: 'success', result: { projectId: id, sourceHash: 'a'.repeat(64) } } });
   await assert.rejects(uploadServerProject({ ...f.options, directory: f.directory, releaseLog: '', connection: { ...f.options.connection, serverUrl: remote.url } }), /draft changed/);
@@ -372,7 +393,7 @@ test('a concurrent draft replacement rejects publication without retrying anothe
 
 test('a preparation without matching upload identity cannot publish', async t => {
   const f = await fixture(t);
-  const remote = await server(t, request => request.url.endsWith('/versions') ? { data: { versions: [] } }
+  const remote = await server(t, request => request.url === `/api/projects/${id}` ? { data: { id, hasDraft: false } }
     : { data: { status: 'success', result: { projectId: dependencyId, sourceHash: 'a'.repeat(64) } } });
   await assert.rejects(uploadServerProject({ ...f.options, directory: f.directory, releaseLog: '', connection: { ...f.options.connection, serverUrl: remote.url } }), /invalid response/);
   assert.ok(remote.requests.every(request => request.method === 'GET'));

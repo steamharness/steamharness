@@ -68,7 +68,7 @@ function fixture(t, options = {}) {
     window: { state: { focused: true }, registerWebviewViewProvider: () => ({ dispose() {} }), onDidChangeWindowState: new Emitter().event,
       createQuickPick: () => f.picker = downloadPicker(f),
       showWarningMessage: async (message, options, proceed) => { f.registrationWarning = { message, modal: options.modal }; return f.proceed ? proceed : undefined; },
-      showErrorMessage: async message => f.errors.push(message), showInformationMessage: async (message, action, newWindow, currentWindow) => {
+      showErrorMessage: async (message, ...actions) => { f.errors.push(message); return f.errorAction?.(...actions); }, showInformationMessage: async (message, action, newWindow, currentWindow) => {
         f.infos.push(message);
         if (typeof action === 'object' && action.modal) { return f.windowChoice === 'new' ? newWindow : f.windowChoice === 'current' ? currentWindow : undefined; }
         return f.openDownload ? action : undefined;
@@ -338,6 +338,19 @@ test('cancelling a slow transfer clears progress; a failure after files are save
   await f.message({ type: 'download', version: '0.9.0' }); await new Promise(resolve => setImmediate(resolve));
   assert.ok(f.infos.some(message => /files were saved.*demo-0.9.0.*library/i.test(message))); assert.equal(f.opens[0][0].fsPath, path.resolve('/defaults/demo-0.9.0'));
   assert.deepEqual(f.errors, []);
+});
+
+test('a failed download releases the controls and lets the user select a different version', async t => {
+  const f = fixture(t); const choice = Promise.withResolvers(); let label;
+  f.download = () => { throw new Error('Unsupported release structure'); };
+  f.errorAction = action => { label = action; return choice.promise; };
+  await f.command('studio.downloadProject');
+  assert.match(f.errors.at(-1), /Could not download Demo 0.9.0: Unsupported release structure/);
+  assert.equal(f.state().busy, false); assert.equal(f.remembered, undefined);
+  assert.equal(label, 'Choose Another Version'); f.manualPicker = true; const previous = f.picker;
+  choice.resolve(label); await until(() => f.picker !== previous && !f.picker.busy);
+  assert.equal(f.picker.step, 1); f.picker.cancel(); await until(() => !f.state().busy);
+  assert.equal(f.downloads.length, 1);
 });
 
 test('a 401 offers sign-in, not endless refreshes, and never replays a prior account selection', async t => {

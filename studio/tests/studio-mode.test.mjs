@@ -142,7 +142,7 @@ function fixture(t, saved = new Map(), initialState = {}, initiallyRendered = tr
     })).concat([{ id: 'browser', command: 'simpleBrowser.show' }, { id: 'project', command: 'studio.openProjectInTab' }]),
     StudioModeLoading: class {
       constructor(_parent, editor) { assert.ok(editor, 'Loading must bind to the rendered project editor'); }
-      show() { f.loading = true; calls.push('loading'); } hide() { f.loading = false; } layout() {} dispose() {}
+      show(issue) { f.loading = true; f.releaseIssue = issue; calls.push('loading'); } hide() { f.loading = false; } layout() {} dispose() {}
     },
     ViewPane: class {}, ViewPaneContainer: class {}, WorkbenchPhase: { BlockRestore: 2, AfterRestored: 3 }, registerWorkbenchContribution2() {},
     Extensions: {}, ViewContainerLocation: locations, GroupsArrangement: { MAXIMIZE: 0 }, GroupsOrder: { GRID_APPEARANCE: 2 }, Parts: parts,
@@ -196,6 +196,18 @@ for (const inspectedBeforeRender of [false, true]) {
     assert.deepEqual({ workspaces: f.workspaceCreations, starts: f.calls.filter(call => call === 'prepare').length }, { workspaces: 1, starts: 1 });
   });
 }
+
+test('a release without dependencies offers recovery and starts only after it is ready', async t => {
+  const f = fixture(t, new Map(), { releaseOnly: true, projectUri: 'file:///release', labels: { loading: 'Loading project...' } }, false);
+  f.render();
+  f.state.state.releaseIssue = { message: 'Missing dependencies', action: 'Install Project Dependencies' };
+  f.publish(false);
+  assert.equal(f.state.busy, false); assert.equal(f.releaseIssue.action, 'Install Project Dependencies'); assert.equal(f.projectOpen, false);
+  f.state.state.releaseIssue = { message: 'Installing', installing: true }; f.publish(false);
+  assert.equal(f.state.busy, true); assert.equal(f.projectOpen, false);
+  delete f.state.state.releaseIssue; f.publish(true);
+  await new Promise(resolve => setImmediate(resolve)); assert.equal(f.state.busy, false); assert.equal(f.projectOpen, true);
+});
 
 test('an explicit release entry is used at cold startup and a later click selects another entry without leaving Steam', async t => {
   const uri = 'file:///release';
