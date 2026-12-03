@@ -44,6 +44,15 @@ for (let i = 0; i < 10; i++) {
   assert.throws(() => new NodeAccountWorkspace('../invalid', root), /Invalid Studio workspace owner/);
 });
 
+test('desktop and Web share pins beyond the recent limit without leaking them to another account', async t => {
+  const root = await rootFor(t), desktop = new NodeAccountWorkspace(first, root);
+  const projects = Array.from({ length: 50 }, (_, i) => ({uri:`file:///${i}`, label:`Project ${i}`, kind:'folder', lastOpened:100-i}));
+  const pin = { uri:'file:///old', label:'Known folder', kind:'folder', lastOpened:1, pinnedAt:101 };
+  desktop.updateHistory(history => ({ ...history, recent: [...projects, pin] }));
+  assert.deepEqual(normalize(new NodeAccountWorkspace(first, root).readHistory().recent.at(-1)), pin);
+  assert.deepEqual(normalize(new NodeAccountWorkspace(second, root).readHistory().recent), []);
+});
+
 test('read state and dismissal are shared; importing legacy notifications cannot resurrect cleared entries', async t => {
   const root = await rootFor(t);
   const desktop = new NodeAccountWorkspace(first, root), web = new NodeAccountWorkspace(first, root), other = new NodeAccountWorkspace(second, root);

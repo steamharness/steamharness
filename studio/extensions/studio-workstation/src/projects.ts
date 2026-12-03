@@ -14,6 +14,8 @@ export interface RecentProject {
   label: string;
   kind: 'folder' | 'workspace';
   lastOpened: number;
+  pinnedAt?: number;
+  managed?: true;
   projectType?: ProjectType;
   projectName?: string;
   description?: string;
@@ -83,6 +85,10 @@ export function readRecentProjects(value: unknown): RecentProject[] {
     } catch {
       return false;
     }
+  }).map(row => {
+    if (row.pinnedAt === undefined || (Number.isSafeInteger(row.pinnedAt) && row.pinnedAt > 0)) return row;
+    const { pinnedAt: _invalid, ...project } = row;
+    return project;
   });
 }
 
@@ -98,5 +104,21 @@ export function rememberProjects(
       projects.set(project.uri, { ...known.get(project.uri), ...project });
     }
   }
-  return [...projects.values()].slice(0, Math.min(50, Math.max(1, limit)));
+  return limitRecentProjects([...projects.values()], limit);
+}
+
+/** Pins don't consume ordinary history slots. Reserve one slot when returning a former pin. */
+export function limitRecentProjects(rows: RecentProject[], limit: number, returning?: RecentProject): RecentProject[] {
+  let remaining = Math.min(50, Math.max(1, limit)) - (returning ? 1 : 0);
+  return rows.filter(row => !!row.pinnedAt || row === returning || remaining-- > 0);
+}
+
+export function setProjectPinned(rows: RecentProject[], record: Pick<RecentProject, 'uri' | 'kind' | 'label' | 'lastOpened' | 'managed'>,
+  pinned: boolean, now = Date.now(), limit = 50): RecentProject[] {
+  const prior = rows.find(p => p.uri === record.uri);
+  if (!!prior?.pinnedAt === pinned) return rows;
+  if (!prior) return [...rows, { ...record, pinnedAt: now }].sort((a, b) => b.lastOpened - a.lastOpened);
+  const { pinnedAt: _pinnedAt, ...rest } = prior;
+  const next = rows.map<RecentProject>(p => p !== prior ? p : pinned ? { ...p, ...(record.managed && { managed: true }), pinnedAt: now } : rest);
+  return pinned ? next : limitRecentProjects(next, limit, rest);
 }

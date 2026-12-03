@@ -1,7 +1,7 @@
 import './localization-host';
 import { t } from './localization';
 import * as vscode from 'vscode';
-import { applyRecentMetadata, projectTypeIcons, readRecentProjects, rememberProjects, type RecentProject } from './projects';
+import { applyRecentMetadata, projectTypeIcons, readRecentProjects, rememberProjects, setProjectPinned, type RecentProject } from './projects';
 import { ProjectIcons } from './project-icons';
 import { activateProject } from './workflow';
 import type { Launcher } from './workflow-cli-types';
@@ -117,14 +117,36 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
     return undefined;
   }));
   let identities: ProjectIdentityIndicators | undefined;
-  register('studio.internalEditWorkspaceHistory', async (owner: string, action: 'import' | 'remove', uris: string[]) => {
+  register('studio.internalSetLibraryPinned', async (expectedOwner: string | null, record: RecentProject, pinned: boolean, fromUri?: string) => {
     const holder = account.workspace();
-    if (!holder || holder.owner !== owner || !Array.isArray(uris) || !['import', 'remove'].includes(action)) return false;
+    if ((holder?.owner ?? null) !== expectedOwner || typeof pinned !== 'boolean' || !readRecentProjects([record]).length
+      || record.uri.length > 16_384 || record.label.length > 4096) return false;
+    const uri = vscode.Uri.parse(record.uri, true);
+    if (!uri.path.startsWith('/') || uri.query || uri.fragment || (holder && (uri.scheme !== 'file' || uri.authority))
+      || (uri.scheme === 'file' && launcher.isBuiltinProjectDirectory?.(uri.fsPath))) return false;
+    const input = { uri: uri.toString(), label: record.label, kind: record.kind, lastOpened: record.lastOpened,
+      ...(record.managed === true && { managed: true as const }) };
+    await updateProjectHistory(context, history => {
+      if (fromUri !== undefined) {
+        const old = history.recent.find(row => row.uri === fromUri);
+        if (!pinned || !old?.pinnedAt || old.uri === input.uri) return history;
+        const moved = setProjectPinned(history.recent, input, true, old.pinnedAt);
+        return { ...history, recent: moved.filter(row => row.uri !== old.uri) };
+      }
+      return { ...history, recent: setProjectPinned(history.recent, input, pinned, Date.now(), recentLimit()) };
+    });
+    if (holder !== account.workspace()) return false;
+    recent.refresh();
+    return true;
+  });
+  register('studio.internalEditWorkspaceHistory', async (owner: string | null, action: 'import' | 'remove', uris: string[]) => {
+    const holder = account.workspace();
+    if ((holder?.owner ?? null) !== owner || (!holder && action !== 'remove') || !Array.isArray(uris) || !['import', 'remove'].includes(action)) return false;
     const rows: RecentProject[] = [];
     for (const raw of uris.slice(0, 50)) {
       if (typeof raw !== 'string' || raw.length > 16384) continue;
       const uri = vscode.Uri.parse(raw);
-      if (uri.scheme !== 'file' || uri.authority || uri.query || uri.fragment) continue;
+      if ((holder ? uri.scheme !== 'file' || uri.authority : !['file', 'vscode-remote'].includes(uri.scheme)) || uri.query || uri.fragment) continue;
       if (action === 'import') {
         if (launcher.isBuiltinProjectDirectory?.(uri.fsPath)) continue;
         try { if (!((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory)) continue; }
@@ -171,7 +193,7 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
       await vscode.workspace.fs.stat(uri);
     } catch (error) {
       if (!isMissingProject(error)) { throw error; }
-      await saveRecent(previous => previous.filter(entry => entry.uri !== project.uri), true);
+      await saveRecent(previous => previous.filter(entry => entry.uri !== project.uri || entry.pinnedAt), true);
       return;
     }
     await openProjectFolder(uri);
@@ -200,8 +222,13 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
     const clear = t('Clear');
     const answer = await vscode.window.showWarningMessage(t('Clear recent projects?'), { modal: true }, clear);
     if (answer === clear && holder === account.workspace()) {
-      if (holder) { await updateProjectHistory(context, () => ({ recent: [], imported: [] })); recent.refresh(); }
-      else await saveRecent(() => [], true);
+      if (holder) {
+        await updateProjectHistory(context, history => {
+          const pins = history.recent.filter(row => row.pinnedAt), keep = new Set(pins.map(row => row.uri));
+          return { recent: pins, imported: history.imported.filter(row => keep.has(row.uri)) };
+        });
+        recent.refresh();
+      } else await saveRecent(rows => rows.filter(row => row.pinnedAt), true);
     }
   });
   register('studio.internalDetectProjectTypes', (uris: string[]) => icons.resolveMany(Array.isArray(uris) ? uris.filter(uri => typeof uri === 'string').slice(0, 500) : []));

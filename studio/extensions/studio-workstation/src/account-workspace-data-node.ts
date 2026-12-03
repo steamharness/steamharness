@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { isWorkspaceOwner, type AccountWorkspace, type ProjectHistory } from './account-workspace-data';
-import { readImportedProjects, readRecentProjects } from './projects';
+import { limitRecentProjects, readImportedProjects, readRecentProjects } from './projects';
 
 type Notice = { id: string; title: string; fingerprint?: string; read: boolean; source: 'studio' };
 type Inbox = { notices: Notice[]; dismissed: string[]; removed: string[] };
@@ -119,7 +119,7 @@ export class NodeAccountWorkspace implements AccountWorkspace {
 function history(value: unknown): ProjectHistory {
   const row = object(value);
   const local = (project: { uri: string }) => { const uri = new URL(project.uri); return uri.protocol === 'file:' && !uri.host && !uri.search && !uri.hash; };
-  return { recent: readRecentProjects(row.recent).filter(local).slice(0, 50), imported: readImportedProjects(row.imported).filter(local) };
+  return { recent: limitRecentProjects(readRecentProjects(row.recent).filter(local), 50), imported: readImportedProjects(row.imported).filter(local) };
 }
 
 function dismissals(previous: string[], value: unknown): string[] {

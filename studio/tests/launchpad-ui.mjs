@@ -68,7 +68,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { FileOperationError, FileOperationResult } from './src/vs/platform/files/common/files.ts';
   import { HoverService } from './src/vs/platform/hover/browser/hoverService.ts';
   import { hostedSidebarHtml } from '../../extensions/studio-workstation/src/project-sidebar-html.ts';
-  import { applyRecentMetadata, RECENT_PROJECTS_KEY } from '../../extensions/studio-workstation/src/projects.ts';
+  import { applyRecentMetadata, RECENT_PROJECTS_KEY, setProjectPinned } from '../../extensions/studio-workstation/src/projects.ts';
   const state = { canCreate: true, platform: window.enhanced, recent: [] };
   const root = document.querySelector('.monaco-workbench');
   const [outer, inner] = root.querySelectorAll('.sash-container');
@@ -131,6 +131,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const commands = { onDidExecuteCommand:commandEvent.event, async executeCommand(id, ...args) {
     window.actions.push([id,...args]);
     if (id === 'studio.internalGetLibraryPreviewScope') return window.previewHint;
+    if (id === 'studio.internalSetLibraryPinned') {
+      const [owner, record, pinned] = args;
+      if (owner !== (start.state?.workspaceOwner ?? null)) return false;
+      start.state.recent = setProjectPinned(start.state.recent, record, pinned);
+      startEvent.fire(); return true;
+    }
     if (id === 'studio.internalResolveLibraryPreviewProject') {
       if (window.holdPreviewOpen) await new Promise(resolve => { window.finishPreviewOpen = resolve; });
       if (args[1].endsWith('/removed')) return null;
@@ -743,6 +749,38 @@ async function checkProjectStatusGuide(page, language) {
   await page.setViewportSize(viewport);
 }
 
+async function checkIndexPinSlot(page, row) {
+  const name = row.locator('.lp-ellipsis'), pin = row.locator('..').locator('.lp-index-pin');
+  const appearance = () => row.evaluate(button => [
+    getComputedStyle(button.nextElementSibling).opacity,
+    getComputedStyle(button.querySelector('.lp-index-status')).visibility,
+  ]);
+  await name.hover();
+  assert.deepEqual(await appearance(), ['0', 'visible']);
+  const layout = await row.evaluate(button => {
+    const rect = button.getBoundingClientRect(), status = button.querySelector('.lp-index-status');
+    const centers = [...(status.children.length ? status.children : [status])].map(dot => {
+      const { left, width } = dot.getBoundingClientRect();
+      return left + width / 2;
+    });
+    return { centers, y: rect.top + rect.height / 2, right: rect.right, lineEnd: button.parentElement.getBoundingClientRect().right };
+  });
+  assert.equal(layout.right, layout.lineEnd, 'the project button fills the row through the status slot');
+  const nameBox = await name.boundingBox();
+  for (const x of layout.centers) {
+    await page.mouse.move(x, layout.y);
+    assert.deepEqual(await appearance(), ['1', 'hidden']);
+    assert.deepEqual(await name.boundingBox(), nameBox);
+  }
+  await name.hover();
+  assert.deepEqual(await appearance(), ['0', 'visible']);
+  await row.press('Tab');
+  assert.ok(await pin.evaluate(button => button.matches(':focus-visible')));
+  assert.deepEqual(await appearance(), ['1', 'hidden']);
+  await pin.press('Shift+Tab');
+  assert.deepEqual(await appearance(), ['0', 'visible']);
+}
+
 async function checkBuiltinProjects(page, language, screenshot) {
   const t = (en, zh) => language === 'zh-cn' ? zh : en;
   const name = t('Project Assistant', '小助手');
@@ -757,6 +795,31 @@ async function checkBuiltinProjects(page, language, screenshot) {
   assert.equal(await library.locator('.lp-rail .lp-index-row', { hasText: name }).count(), 1);
   assert.equal(await library.locator('.lp-index-row', { hasText: 'b'.repeat(24) }).count(), 0, 'Old built-in versions are not workspace history.');
   assert.equal(await library.locator('.lp-recent, .lp-all').getByText(name, { exact: true }).count(), 0);
+  const projectRow = name => library.locator('.lp-index-row').filter({ has: page.getByText(name, { exact: true }) });
+  const folder = projectRow('Project 5'), idle = projectRow('Project 1');
+  assert.equal(await idle.locator('.lp-index-dot').count(), 0);
+  await checkIndexPinSlot(page, idle);
+  await folder.locator('.lp-index-dot-open').waitFor();
+  await checkIndexPinSlot(page, folder);
+  if (await page.evaluate(() => window.enhanced)) {
+    const linked = projectRow('Project 6');
+    await linked.locator('.lp-index-dot-linked').waitFor();
+    assert.equal(await linked.locator('.lp-index-dot').count(), 2);
+    await checkIndexPinSlot(page, linked);
+  }
+  await folder.click();
+  await library.getByRole('button', {name:t('Pin: Project 5','固定: Project 5'),exact:true}).click();
+  const pins = library.getByRole('region', {name:t('Pinned','已固定'),exact:true});
+  await pins.getByRole('button', {name:'Project 5',exact:true}).waitFor();
+  assert.ok(await pins.evaluate(node => node.previousElementSibling?.classList.contains('lp-index-builtin')));
+  assert.equal(await folder.count(), 1);
+  assert.equal(await folder.getAttribute('aria-current'), 'page');
+  await checkIndexPinSlot(page, folder);
+  await library.getByRole('button', { name: t('Unpin: Project 5', '取消固定: Project 5'), exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', {name:t('Unpin','取消固定'),exact:true}).click({delay:150});
+  await pins.waitFor({state:'detached'});
+  await page.locator('#lp-tab-library').click();
+  await folder.waitFor();
   await screenshot();
 
   const search = library.getByRole('searchbox', { name: t('Find a project', '查找项目') });
@@ -861,6 +924,10 @@ async function checkAccountProjectLoading(page, language, enhanced) {
     assert.equal(await row.getAttribute('aria-description'), t('Open', '已打开'));
     assert.equal(await sameName.textContent(), 'Account project');
     assert.equal(await sameName.locator('.lp-index-dot-open').count(), 0, 'a same-name project at a different path is not open');
+    await sameName.locator('..').locator('.lp-index-pin').click();
+    await page.locator('.lp-index-pinned [data-key="index:file:///projects/another/account-project"]').waitFor();
+    assert.equal(await page.locator('.lp-index-pinned .lp-index-row').count(), 1);
+    assert.equal(await page.evaluate(() => window.actions.findLast(([id])=>id==='studio.internalSetLibraryPinned')[1]), 'a'.repeat(64));
     assert.equal(await page.locator('.lp-index-row[data-key="index:file:///projects/other-owner"]').count(), 0);
     await switched.click();
     await page.waitForFunction(() => window.actions.some(([action, id]) => action === 'focus' && id === 73));

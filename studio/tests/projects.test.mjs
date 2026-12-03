@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readImportedProjects, readRecentProjects, rememberImportedProjects, rememberProjects } from '../extensions/studio-workstation/src/projects.ts';
+import { readImportedProjects, readRecentProjects, rememberImportedProjects, rememberProjects, setProjectPinned } from '../extensions/studio-workstation/src/projects.ts';
 
 const project = (uri, lastOpened = 1, kind = 'folder') => ({ uri, label: 'Project', kind, lastOpened });
 
@@ -25,6 +25,20 @@ test('a saved workspace keeps priority over folders with the same timestamp', ()
   const workspace = project('file:///work.code-workspace', 3, 'workspace');
   const folder = project('file:///work', 3);
   assert.deepEqual(rememberProjects([], [workspace, folder], 1), [workspace]);
+});
+
+test('pins survive recency eviction and reopening without changing the order of ordinary projects', () => {
+  const a = project('file:///first/demo', 2), b = project('file:///second/demo', 1);
+  const pinned = setProjectPinned([a, b], b, true, 12);
+  assert.deepEqual(pinned, [a, { ...b, pinnedAt: 12 }]);
+  assert.equal(setProjectPinned(pinned, b, true, 34), pinned);
+  const newer = project('file:///new', 3);
+  const kept = rememberProjects(pinned, [newer], 1);
+  assert.deepEqual(kept, [newer, { ...b, pinnedAt: 12 }]);
+  assert.deepEqual(setProjectPinned(kept, b, false), [newer, b]);
+  assert.deepEqual(setProjectPinned(kept, b, false, 34, 1), [b], 'an old pin gets an ordinary slot when the history is full');
+  assert.deepEqual(rememberProjects(pinned, [{ ...b, lastOpened: 5 }], 1), [{ ...b, lastOpened: 5, pinnedAt: 12 }, a]);
+  assert.deepEqual(readRecentProjects([{ ...a, pinnedAt: 'corrupt' }]), [a]);
 });
 
 test('limits retain newest projects and cap the saved history', () => {

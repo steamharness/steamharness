@@ -34,6 +34,44 @@ function fixture(t, language = 'en', actions = {}) {
 }
 
 for (const language of ['en', 'zh-cn']) {
+  test(`pins move just the selected URI below built-ins without changing shelf order (${language})`, t => {
+    let rows, menu;
+    const f = fixture(t, language, { setPinned(project, pinned) {
+      rows = rows.map(p => p.uri === project.uri ? { ...p, pinnedAt: pinned ? 42 : undefined } : p);
+      update();
+    }, contextMenu: { showContextMenu(options) { menu = options.getActions(); } } });
+    const folder = f.project('docs'), source = f.project('other', { name: 'docs', projectType: 'bot', distribution: 'source' });
+    const instance = f.project('instance', { kind:'workspace', managed:true, parentUri:folder.uri, projectType:'bot' });
+    const builtin = f.project('starter', { builtin:true });
+    rows = [source, folder, instance];
+    const update = (scope = 'account', preview = false) => f.library.update(rows, [], true, scope, undefined, [builtin], false, preview);
+    const index = f.library.element.querySelector('.lp-index');
+    const pin = p => index.querySelector(`[data-key="pin:${p.uri}"]`);
+    const group = () => index.querySelector('.lp-index-pinned');
+    const shelf = () => [...f.library.element.querySelectorAll('.lp-library-card')].map(card => card.dataset.key);
+    const context = p => { f.row(p).dispatchEvent(new f.window.KeyboardEvent('keydown', {key:'F10', shiftKey:true, bubbles:true})); };
+    update(); const cards = shelf(); assert.equal(group(), null); assert.equal(pin(builtin), null);
+    f.library.show(folder.uri);
+    pin(folder).focus(); pin(folder).click();
+    assert.equal(group().previousElementSibling.className, 'lp-index-builtin');
+    assert.equal(group().querySelector('h3').textContent, language === 'zh-cn' ? '已固定' : 'Pinned');
+    assert.deepEqual([...group().querySelectorAll('.lp-index-row')], [f.row(folder)]);
+    assert.equal(f.row(folder).getAttribute('aria-current'), 'page');
+    assert.equal(f.window.document.activeElement, pin(folder));
+    assert.equal(index.querySelectorAll(`[data-key="index:${folder.uri}"]`).length, 1);
+    assert.ok(!group().contains(f.row(source)) && !group().contains(f.row(instance)));
+    context(folder); assert.equal(menu.find(action => action.id === 'studio.library.unpin').label, language === 'zh-cn' ? '取消固定' : 'Unpin');
+    f.library.show(); assert.deepEqual(shelf(), cards);
+    const search = f.library.element.querySelector('input'); search.value = 'other'; search.dispatchEvent(new f.window.Event('input'));
+    assert.equal(group(), null); assert.ok(f.row(source)); search.value = ''; search.dispatchEvent(new f.window.Event('input'));
+    context(folder); const stale = menu.find(action => action.id === 'studio.library.unpin');
+    update('other-account', true); assert.equal(pin(folder), null); stale.run(); assert.ok(group());
+    context(folder); assert.equal(menu.some(action => action.id === 'studio.library.unpin'), false);
+    update(); context(folder); menu.find(action => action.id === 'studio.library.unpin').run();
+    assert.equal(group(), null); assert.ok(f.row(folder)); assert.deepEqual(shelf(), cards);
+    assert.ok(f.row(instance).closest('.lp-index-children'), 'unpin restores the original parent branch');
+  });
+
   test(`schedules are a secondary action of each local Workflow entry (${language})`, t => {
     const calls = [], f = fixture(t, language, { openProjectSchedules: (project, entry) => calls.push([project.uri, entry]) });
     const entries = [{ type: 'workflow', entryId: 'build', name: 'Build' }, { type: 'workflow', entryId: 'review', name: 'Review' }, { type: 'bot', entryId: 'chat', name: 'Chat' }];

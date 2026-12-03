@@ -1,0 +1,60 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 8ec82bfdb1dba08f9c2abf7d532852e9249073fe..df13ae69bdb24015923b6d54236d823bc6c00a23 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -84,7 +84,7 @@
+ .lp-rail { display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 20px 12px; background: var(--lp-side); border-inline-end: 1px solid var(--lp-line); }
+ .lp-rail-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+ .studio-launchpad .lp-rail-help { flex: none; inline-size: 24px; block-size: 24px; padding: 0; }
+-.lp-index-status { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 6px; inline-size: 20px; margin-inline-start: auto; }
++.lp-index-status { display: flex; flex: none; align-items: center; justify-content: center; gap: 6px; inline-size: var(--lp-status-width); margin-inline-start: auto; }
+ .lp-index-dot { position: relative; flex: none; inline-size: 7px; block-size: 7px; border-radius: 50%; background: currentColor; }
+ .lp-index-dot-open { color: var(--vscode-charts-blue,#3b82f6); }
+ .lp-index-dot-linked { color: var(--vscode-charts-orange,#e77b27); }
+@@ -97,20 +97,23 @@
+ .lp-status-guide li { display: grid; grid-template-columns: 7px minmax(0,1fr); gap: 9px; }
+ .lp-status-guide .lp-index-dot { margin-block-start: .4em; }
+ .lp-status-guide p { margin: 2px 0 0; color: var(--vscode-descriptionForeground, currentColor); }
+-.lp-index { display: flex; flex-direction: column; gap: 2px; }
++.lp-index { --lp-status-width: 20px; --lp-row-inset: 7px; display: flex; flex-direction: column; gap: 2px; }
+ .lp-index-builtin,.lp-index-pinned { display: flex; flex-direction: column; gap: 2px; padding-block-end: 8px; margin-block-end: 6px; border-block-end: 1px solid var(--lp-line); }
+ .lp-index-section-title { margin: 0; padding: 0 7px 4px; font-size: 12px; font-weight: 600; color: var(--lp-muted); }
+-.studio-launchpad .lp-index-row { justify-content: start; width: 100%; min-height: 29px; gap: 8px; }
++.studio-launchpad .lp-index-row { justify-content: start; width: 100%; min-height: 29px; padding-inline: var(--lp-row-inset); gap: 8px; }
+ .lp-index-row img { width: 18px; height: 18px; border-radius: 3px; }
+ .studio-launchpad .lp-index-row[aria-current=page] { color: var(--lp-strong); background: var(--vscode-list-inactiveSelectionBackground,var(--lp-hover)); }
+-.lp-index-branch,.lp-index-line { display: flex; gap: 2px; }
+-.lp-index-branch,.lp-index-children { flex-direction: column; }
+-.lp-index-line > .lp-index-row { flex: 1; min-width: 0; }
+-.studio-launchpad .lp-index-pin { flex: 0 0 24px; padding: 0; opacity: 0; pointer-events: none; color: var(--lp-muted); }
+-.lp-index-line:is(:hover,:focus-within) > .lp-index-pin,.studio-launchpad .lp-index-pin.lp-is-pinned { opacity: 1; pointer-events: auto; }
+-@media (hover: none) { .studio-launchpad .lp-index-pin { opacity: 1; pointer-events: auto; } }
+-.studio-launchpad .lp-index-toggle { flex: 0 0 26px; padding: 0; }
+-.lp-index-children { display: flex; gap: 2px; margin-inline-start: 15px; padding-inline-start: 4px; border-inline-start: 1px solid var(--lp-line); }
++.lp-index-branch { display: flex; flex-direction: column; gap: 2px; }
++/* Both buttons share the first grid cell. Only a branch toggle gets its own column. */
++.lp-index-line { display: grid; grid-template-columns: minmax(0,1fr); grid-auto-columns: 26px; column-gap: 2px; }
++.lp-index-line > .lp-index-row,.lp-index-line > .lp-index-pin { grid-area: 1 / 1; min-width: 0; }
++.studio-launchpad .lp-index-pin { justify-self: end; inline-size: calc(var(--lp-status-width) + var(--lp-row-inset)); padding: 0; padding-inline-end: var(--lp-row-inset); opacity: 0; }
++.studio-launchpad button.lp-index-pin:is(:hover,:focus-visible) { opacity: 1; background: transparent; }
++.lp-index-row:has(+ .lp-index-pin:is(:hover,:focus-visible)) .lp-index-status { visibility: hidden; }
++.studio-launchpad .lp-index-row:has(+ .lp-index-pin:hover):not([aria-current]) { background: var(--lp-hover); }
++@media (any-hover: none) { .lp-index-pin:not(:focus-visible) { pointer-events: none; } }
++.studio-launchpad .lp-index-toggle { grid-area: 1 / 2; padding: 0; }
++.lp-index-children { display: flex; flex-direction: column; gap: 2px; margin-inline-start: 15px; padding-inline-start: 4px; border-inline-start: 1px solid var(--lp-line); }
+ .lp-index-children[hidden] { display: none; }
+ .lp-ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+ .lp-shelf,.lp-store-content { padding: 22px var(--lp-pad) 32px; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index a59c5b71a2c3828fd606d7abde553ca69e80282d..8a23c8ff3423b99cabb122138f98737e3236fa82 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -408,7 +408,7 @@ export class LaunchpadLibrary extends Disposable {
+ 				const pin = button('', p.pinnedAt ? 'pinned' : 'pin', () => this.actions.setPinned!(p, !p.pinnedAt), 'lp-index-pin');
+ 				pin.dataset.key = 'pin:' + p.uri;
+ 				pin.title = `${this.pinLabel(p)}: ${p.name}`; pin.setAttribute('aria-label', pin.title);
+-				pin.classList.toggle('lp-is-pinned', !!p.pinnedAt); line.append(pin);
++				this.bindMenu(pin, p); line.append(pin);
+ 			}
+ 			return line;
+ 		};

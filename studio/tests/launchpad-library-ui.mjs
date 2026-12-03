@@ -60,7 +60,14 @@ export async function checkFolderBotStartup({ page, enhanced }) {
     const bot = branch.locator('.lp-index-children').getByRole('button', { name: 'Project 2 · Local assistant', exact: true });
     await bot.waitFor();
     assert.equal(await bot.locator('img[src^="data:image/svg+xml,"]').count(), 1);
-    assert.equal(await branch.locator('.lp-index-toggle').getAttribute('aria-expanded'), 'true');
+    const toggle = branch.locator('.lp-index-toggle');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.ok(await bot.isHidden());
+    assert.equal(await branch.locator(':scope > .lp-index-line > .lp-index-pin').evaluate(pin => getComputedStyle(pin).opacity), '0');
+    await toggle.click();
+    await bot.waitFor();
     assert.equal(await ids.count(), 0, 'removed instances must not return as native history entries');
   } else {
     assert.equal(await page.evaluate(() => window.actions.some(([id]) => id === 'studio.listLibraryExtraProjects')), false);
@@ -111,7 +118,7 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
     await withBot.click();
     const instance = row(botName(number));
     await instance.waitFor();
-    assert.equal(await instance.locator('xpath=..').getAttribute('aria-labelledby'), await row(parent).getAttribute('id'));
+    assert.equal(await instance.locator('xpath=ancestor::*[@role="group"][1]').getAttribute('aria-labelledby'), await row(parent).getAttribute('id'));
     assert.ok((await instance.boundingBox()).x > (await row(parent).boundingBox()).x);
     assert.deepEqual(await page.evaluate(() => window.openRequests.at(-1)), {
       openables: [{ kind: 'workspaceUri', path: workspace(number) }], forceNewWindow: true,
@@ -137,7 +144,7 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false', 'unrelated updates preserve the collapsed branch');
   const find = library.getByRole('searchbox');
   await find.fill('Folder Bot 1');
-  assert.equal(await branch.locator('.lp-index-children').getByRole('button').count(), 1);
+  assert.equal(await branch.locator('.lp-index-children .lp-index-row').count(), 1);
   assert.ok(await row(botName(1)).isVisible());
   await find.fill('');
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false', 'clearing the query restores the previous collapse state');
@@ -188,7 +195,7 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   await choose('Remove from history…', '移除打开记录…');
   await page.locator('.native-message').getByRole('button', { name: t('Remove record', '移除记录'), exact: true }).click();
   await row('Project 2').waitFor({ state: 'detached' });
-  for (const number of [1, 2]) assert.ok(await index.locator(':scope > .lp-index-row').getByText(botName(number), { exact: true }).isVisible());
+  for (const number of [1, 2]) assert.ok(await index.locator(':scope > .lp-index-line > .lp-index-row').getByText(botName(number), { exact: true }).isVisible());
   for (const number of [1, 2, 3]) {
     await row(botName(number)).click({ button: 'right' });
     await choose('Remove folder Bot…', '移除分身…');

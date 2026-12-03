@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "e15f7f3079292f7c86f953696c9538a2209b3176",
+  "commit": "02d3cc9ae8d7d7fac1c48920a7d0d5b817bf52dc",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -203,6 +203,8 @@
     "0206-studio-launchpad-library-preview.patch": "fe25fb627c853ecf92d0fb2fbdd474a7ad79ced1b04491def004275c0b353732",
     "0207-studio-library-folder-cover-size.patch": "7c54b86fdcafe3ec3e3aafb5adabeec215e498d77454b62881d4706ff5a01358",
     "0208-studio-release-startup-recovery.patch": "72206fe9f7beae436ed5fbafdfa2f4a3c608b74487f2c140b460b2a48613acf0",
-    "0209-studio-bot-management-dialogs.patch": "4c25f66138ba0d60c9164443b8c9a5d739055485250badeafe4c3cbc73675e40"
+    "0209-studio-bot-management-dialogs.patch": "4c25f66138ba0d60c9164443b8c9a5d739055485250badeafe4c3cbc73675e40",
+    "0210-studio-library-pins.patch": "679253e83797c10503f8c344ace8a9dcf66c2dab14d22f16aad785bd76911d5d",
+    "0211-studio-library-pin-overlay.patch": "abf804d77b003324b53251e8efc5e4e44d6ebe8617486b2d049c101d404e9e3d"
   }
 }

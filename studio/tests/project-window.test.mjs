@@ -149,6 +149,29 @@ test('clearing recent projects also removes their imported registrations', async
   assert.deepEqual({ recent: [...f.storage.get('studio.recentProjects')], imported: [...f.storage.get('studio.importedProjects')] }, { recent: [], imported: [] });
 });
 
+test('the library pin command is scoped by owner and handles relocation, clearing and explicit removal', async t => {
+  const f = await fixture(t), key = 'studio.recentProjects';
+  const a = { uri: 'file:///one/demo', kind: 'folder', label: 'Demo', lastOpened: 1 }, b = { ...a, uri: 'file:///two/demo', lastOpened: 2 };
+  f.storage.set(key, [b, a]);
+  const pin = (row, next, owner = null, from) => f.execute('studio.internalSetLibraryPinned', owner, row, next, from);
+  assert.equal(await pin(a, true, 'other'), false);
+  assert.equal(await pin({ ...a, uri: 'command:unknown' }, true), false);
+  assert.equal(await pin(a, true), true);
+  const stamp = f.storage.get(key)[1].pinnedAt;
+  assert.ok(stamp > 0);
+  assert.equal(f.storage.get(key)[0].pinnedAt, undefined);
+  assert.equal(f.storage.get(key)[1].lastOpened, 1);
+  const moved = { ...a, uri: 'file:///moved' };
+  assert.equal(await pin(moved, true, null, a.uri), true);
+  assert.equal(f.storage.get(key).find(row => row.uri === moved.uri).pinnedAt, stamp);
+  assert.equal(f.storage.get(key).find(row => row.uri === a.uri), undefined);
+  f.warningChoice = buttons => buttons[0];
+  await f.execute('studio.clearRecentProjects');
+  assert.deepEqual([...f.storage.get(key)].map(({ uri }) => uri), [moved.uri]);
+  await f.execute('studio.removeRecentProject', moved);
+  assert.equal(f.storage.get(key).length, 0);
+});
+
 test('a disposed project view cannot open a window after the dialog resolves', async t => {
   const f = await fixture(t);
   const dialog = Promise.withResolvers(), selection = Promise.withResolvers();

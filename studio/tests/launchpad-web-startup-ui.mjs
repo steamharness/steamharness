@@ -19,8 +19,12 @@ const known = {uri:'file:///known',kind:'folder',label:'Known Bot',lastOpened:1,
 const start = {state:{platform:true,canCreate:true,recent:[known]},onDidChange:changes.event,setVisible(){}};
 window.otherState = () => { start.state.busy = !start.state.busy; changes.fire(); };
 const notices = {onDidChange:Event.None,list:()=>[],hasUnread:()=>false,refresh(){}};
-const commands = {onDidExecuteCommand:Event.None,async executeCommand(id,arg) {
+const commands = {onDidExecuteCommand:Event.None,async executeCommand(id,arg,record,pinned) {
   calls.push([id,arg]);
+  if(id==='studio.internalSetLibraryPinned') {
+    if(arg!==null || record.uri!==known.uri) throw Error('Pin was not addressed to the host history record');
+    known.pinnedAt=pinned?1:undefined; changes.fire(); return true;
+  }
   if(id==='studio.internalGetAccountMenuState') return {status:'signed-out',hasAccount:false};
   if(id==='studio.internalListBuiltinProjects') return {projects:[]};
   if(id==='studio.listLibraryExtraProjects') { await delay(60); return {projects:[],hiddenUris:['file:///hidden.code-workspace']}; }
@@ -59,7 +63,11 @@ try {
     assert.equal(metrics.opened,'/known'); assert.deepEqual(metrics.phases,[]);
     if(!previous){assert.ok(metrics.open<metrics.done,JSON.stringify(metrics));assert.deepEqual(metrics.inspected,[['file:///unknown']]);
       await page.evaluate(()=>{otherState();otherState();});await page.waitForTimeout(180);
-      assert.equal(await page.evaluate(()=>calls.filter(([id])=>id==='studio.internalDetectProjectTypes').length),1);}
+      assert.equal(await page.evaluate(()=>calls.filter(([id])=>id==='studio.internalDetectProjectTypes').length),1);
+      await page.locator('[data-key="pin:vscode-remote://fixture/known"]').click();
+      const pins=page.locator('.lp-index-pinned'); await pins.getByRole('button',{name:'Known Bot',exact:true}).waitFor();
+      await pins.getByRole('button',{name:'Unpin: Known Bot',exact:true}).click(); await pins.waitFor({state:'detached'});
+    }
     console.log(`${scenario}: first correct card ${metrics.first} ms; verified open ${metrics.open} ms; slow declaration finished ${metrics.done} ms`);
   }
   assert.deepEqual(errors,[]);

@@ -50,6 +50,7 @@ export async function pruneMissingProjectHistory(context: Context): Promise<bool
   const openedUris = (): Set<string> => new Set([vscode.workspace.workspaceFile, ...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri)]
     .flatMap(uri => uri ? [uri.toString()] : []));
   const current = openedUris();
+  for (const row of previous.recent) if (row.pinnedAt) current.add(row.uri);
   const candidates = new Map([...previous.recent, ...previous.imported].map(project => [project.uri, vscode.Uri.parse(project.uri)]));
   const missing = new Set((await Promise.all([...candidates].map(async ([uri, resource]) => {
     if (resource.scheme !== 'file' || current.has(uri)) { return; }

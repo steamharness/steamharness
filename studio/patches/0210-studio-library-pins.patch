@@ -1,0 +1,417 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index cd5f85cccfffa08dd11d86fa16f234c5f0617381..8ec82bfdb1dba08f9c2abf7d532852e9249073fe 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -98,14 +98,17 @@
+ .lp-status-guide .lp-index-dot { margin-block-start: .4em; }
+ .lp-status-guide p { margin: 2px 0 0; color: var(--vscode-descriptionForeground, currentColor); }
+ .lp-index { display: flex; flex-direction: column; gap: 2px; }
+-.lp-index-builtin { display: flex; flex-direction: column; gap: 2px; padding-block-end: 8px; margin-block-end: 6px; border-block-end: 1px solid var(--lp-line); }
+-.lp-index-builtin-title { margin: 0; padding: 0 7px 4px; font-size: 12px; font-weight: 600; color: var(--lp-muted); }
++.lp-index-builtin,.lp-index-pinned { display: flex; flex-direction: column; gap: 2px; padding-block-end: 8px; margin-block-end: 6px; border-block-end: 1px solid var(--lp-line); }
++.lp-index-section-title { margin: 0; padding: 0 7px 4px; font-size: 12px; font-weight: 600; color: var(--lp-muted); }
+ .studio-launchpad .lp-index-row { justify-content: start; width: 100%; min-height: 29px; gap: 8px; }
+ .lp-index-row img { width: 18px; height: 18px; border-radius: 3px; }
+ .studio-launchpad .lp-index-row[aria-current=page] { color: var(--lp-strong); background: var(--vscode-list-inactiveSelectionBackground,var(--lp-hover)); }
+ .lp-index-branch,.lp-index-line { display: flex; gap: 2px; }
+ .lp-index-branch,.lp-index-children { flex-direction: column; }
+ .lp-index-line > .lp-index-row { flex: 1; min-width: 0; }
++.studio-launchpad .lp-index-pin { flex: 0 0 24px; padding: 0; opacity: 0; pointer-events: none; color: var(--lp-muted); }
++.lp-index-line:is(:hover,:focus-within) > .lp-index-pin,.studio-launchpad .lp-index-pin.lp-is-pinned { opacity: 1; pointer-events: auto; }
++@media (hover: none) { .studio-launchpad .lp-index-pin { opacity: 1; pointer-events: auto; } }
+ .studio-launchpad .lp-index-toggle { flex: 0 0 26px; padding: 0; }
+ .lp-index-children { display: flex; gap: 2px; margin-inline-start: 15px; padding-inline-start: 4px; border-inline-start: 1px solid var(--lp-line); }
+ .lp-index-children[hidden] { display: none; }
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 2a60a24031174b2c46bec5376de98819a10300ea..13a5eddcb2366b195ff17338648b469170bf0113 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -48,7 +48,7 @@ export interface StudioStartState {
+ 	workspaceFolders?: StudioOverviewFolder[];
+ 	recommendations?: { title: string; openLabel: string; browseLabel: string; message?: string; items: { id: string; name: string; description?: string; projectType?: string; version?: string; avatarUrl?: string }[] };
+ 	projects: StudioOverviewProject[];
+-	recent: { uri: string; label: string; kind: string; lastOpened: number; current?: boolean; projectId?: string; projectType?: string; version?: string; avatarUrl?: string;
++	recent: { uri: string; label: string; kind: string; lastOpened: number; pinnedAt?: number; managed?: true; current?: boolean; projectId?: string; projectType?: string; version?: string; avatarUrl?: string;
+ 		projectName?: string; description?: string;
+ 		entries?: { entryId: string; name: string; type: string; primary: boolean }[];
+ 		distribution?: 'source' | 'release' | 'download'; artwork?: { cover?: { name: string; mtime: number }; accentColor?: string; entries?: string[]; files?: string[] } }[];
+diff --git a/src/vs/workbench/browser/studioLaunchpadCards.ts b/src/vs/workbench/browser/studioLaunchpadCards.ts
+index 968b4e38b0d78dc391dcf4ceb7babf29e56701c8..fc7e54857bf6a50f451aa8b791a67fb7236f0219 100644
+--- a/src/vs/workbench/browser/studioLaunchpadCards.ts
++++ b/src/vs/workbench/browser/studioLaunchpadCards.ts
+@@ -5,6 +5,7 @@
+ 
+ import { encodeBase64 } from '../../base/common/buffer.js';
+ import { URI } from '../../base/common/uri.js';
++import type { ICommandService } from '../../platform/commands/common/commands.js';
+ import type { IFileService } from '../../platform/files/common/files.js';
+ import { studioProjectCardBackground } from '../common/studioProjectIcons.js';
+ import { projectMark, projectTypeMark, type StudioProjectDetails } from '../browser/studioProjectDetails.js';
+@@ -22,6 +23,7 @@ export interface LibraryArtwork {
+ }
+ 
+ export interface LaunchpadProject extends StudioProjectDetails {
++	pinnedAt?: number;
+ 	artwork?: LibraryArtwork;
+ 	builtin?: true;
+ 	managed?: true;
+@@ -30,6 +32,10 @@ export interface LaunchpadProject extends StudioProjectDetails {
+ 
+ export type LaunchpadProjectMetadata = Pick<LaunchpadProject, 'projectId' | 'projectType' | 'avatarUrl' | 'distribution' | 'artwork' | 'version' | 'entries' | 'description'> & { projectName?: string };
+ 
++export function setLibraryPinned(commands: ICommandService, owner: string | undefined, project: LaunchpadProject, uri: string, pinned: boolean, fromUri?: string): Promise<boolean | undefined> {
++	return commands.executeCommand<boolean>('studio.internalSetLibraryPinned', owner ?? null, { uri, label: project.name, kind: project.kind, lastOpened: project.lastOpened ?? 0, managed: project.managed }, pinned, fromUri);
++}
++
+ export function projectCoverReader(files: IFileService, allowed: (uri: URI) => boolean = () => true): (project: LaunchpadProject) => Promise<string | undefined> {
+ 	const covers = new Map<string, Promise<string | undefined>>();
+ 	return async project => {
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 7eb902130170dc2eb80236d0315eb092acbcf5af..a59c5b71a2c3828fd606d7abde553ca69e80282d 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -39,6 +39,7 @@ export interface LibraryActions {
+ 	openBotCredentials?(p: LaunchpadProject, entryId: string | undefined, modal: LibraryBotModal): void;
+ 	canOpenBotCredentials?(p: LaunchpadProject): boolean;
+ 	remove(p: LaunchpadProject): void;
++	setPinned?(p: LaunchpadProject, pinned: boolean): void;
+ 	canRemove?(p: LaunchpadProject): boolean;
+ 	reveal?(p: LaunchpadProject): void;
+ 	copyPath(p: LaunchpadProject): void;
+@@ -76,6 +77,7 @@ export class LaunchpadLibrary extends Disposable {
+ 	private filter = 'all';
+ 	private signature?: string;
+ 	private actionScope = '';
++	private workspaceOwner?: string;
+ 	private actionRevision = 0;
+ 	private preview = false;
+ 	private readonly detailActionStates = new Map<DetailActionSource, DetailActionState>();
+@@ -139,11 +141,11 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.element.append(rail, this.shelf);
+ 	}
+ 
+-	update(recent: LaunchpadProject[], windows: LaunchpadProject[], canCreate: boolean, actionScope: string, category?: LibraryProjectCategory, builtinProjects: LaunchpadProject[] = [], loading = false, preview = false): void {
++	update(recent: LaunchpadProject[], windows: LaunchpadProject[], canCreate: boolean, actionScope: string, category?: LibraryProjectCategory, builtinProjects: LaunchpadProject[] = [], loading = false, preview = false, workspaceOwner?: string): void {
+ 		this.createButton.disabled = loading || preview || !canCreate;
+ 		this.importButton.disabled = loading || preview;
+ 		const wasLoading = !this.loading.hidden;
+-		if (preview !== this.preview || actionScope !== this.actionScope || loading && !wasLoading) {
++		if (preview !== this.preview || actionScope !== this.actionScope || workspaceOwner !== this.workspaceOwner || loading && !wasLoading) {
+ 			++this.actionRevision;
+ 			this.detailActionStates.clear();
+ 			this.updateDetailActions = undefined;
+@@ -151,6 +153,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			this.activeProjects.clear();
+ 		}
+ 		this.actionScope = actionScope;
++		this.workspaceOwner = workspaceOwner;
+ 		this.preview = preview;
+ 		if (wasLoading !== loading) {
+ 			this.loading.hidden = !loading;
+@@ -164,7 +167,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			} else { this.content.removeAttribute('aria-busy'); }
+ 		}
+ 		if (loading) { this.signature = ''; return; }
+-		const signature = JSON.stringify([recent, windows, actionScope, category, builtinProjects, preview]); if (signature === this.signature) { return; }
++		const signature = JSON.stringify([recent, windows, actionScope, workspaceOwner, category, builtinProjects, preview]); if (signature === this.signature) { return; }
+ 		this.signature = signature; this.history = new Set(recent.map(p => p.uri));
+ 		this.category = category;
+ 		this.linkedProjects = new Set(category?.projectUris);
+@@ -223,6 +226,10 @@ export class LaunchpadLibrary extends Disposable {
+ 			this.actions.contextMenu.showContextMenu({ getAnchor: () => point ?? origin, getActions: () => items, autoSelectFirstItem: !point });
+ 			return;
+ 		}
++		if (!p.builtin && this.actions.setPinned) {
++			const pinned = !!p.pinnedAt;
++			items.push(action(pinned ? 'unpin' : 'pin', this.pinLabel(p), () => this.actions.setPinned!(p, !pinned)));
++		}
+ 		items.push(new Separator());
+ 		if (this.actions.reveal && p.uri.startsWith('file:') && !p.missing) { items.push(action('reveal', t('Show in file manager', '在文件管理器中显示'), () => this.actions.reveal?.(p))); }
+ 		items.push(action('copyPath', t('Copy path', '复制路径'), () => this.actions.copyPath(p)));
+@@ -373,12 +380,17 @@ export class LaunchpadLibrary extends Disposable {
+ 		return parent && !parent.parentUri ? parent : undefined;
+ 	}
+ 
++	private pinLabel(project: LaunchpadProject): string {
++		return project.pinnedAt ? this.t('Unpin', '取消固定') : this.t('Pin', '固定');
++	}
++
+ 	private renderIndex(rows: LaunchpadProject[], builtins: LaunchpadProject[], collapsed: Set<string>): void {
+ 		const roots = new Set(rows.map(p => p.uri));
+ 		const branches = new Map<string, LaunchpadProject[]>();
+ 		for (const p of rows) {
+ 			const parent = this.parentProject(p);
+-			if (!parent) { continue; }
++			// Pins are individual shortcuts: neither a parent nor its instances are implicitly pinned.
++			if (!parent || p.pinnedAt || parent.pinnedAt) { continue; }
+ 			roots.delete(p.uri);
+ 			roots.add(parent.uri);
+ 			let children = branches.get(parent.uri);
+@@ -390,24 +402,31 @@ export class LaunchpadLibrary extends Disposable {
+ 			if (p.uri === this.selected) { b.setAttribute('aria-current', 'page'); }
+ 			this.bindMenu(b, p); return b;
+ 		};
+-		const items: HTMLElement[] = [];
+-		if (builtins.length) {
+-			const section = element('section', 'lp-index-builtin');
+-			const label = element('h3', 'lp-index-builtin-title', this.t('Built-in projects', '内置项目'));
+-			label.id = 'lp-index-builtin-title';
+-			section.setAttribute('aria-labelledby', label.id);
+-			section.append(label, ...builtins.map(row));
+-			items.push(section);
+-		}
+-		for (const p of this.projects.values()) {
+-			if (!roots.has(p.uri)) { continue; }
++		const lineFor = (p: LaunchpadProject, project = row(p)) => {
++			const line = element('div', 'lp-index-line'); line.append(project);
++			if (!this.preview && !p.builtin && this.actions.setPinned) {
++				const pin = button('', p.pinnedAt ? 'pinned' : 'pin', () => this.actions.setPinned!(p, !p.pinnedAt), 'lp-index-pin');
++				pin.dataset.key = 'pin:' + p.uri;
++				pin.title = `${this.pinLabel(p)}: ${p.name}`; pin.setAttribute('aria-label', pin.title);
++				pin.classList.toggle('lp-is-pinned', !!p.pinnedAt); line.append(pin);
++			}
++			return line;
++		};
++		const section = (group: 'builtin' | 'pinned', title: string, entries: HTMLElement[]) => {
++			const node = element('section', 'lp-index-' + group), label = element('h3', 'lp-index-section-title', title);
++			label.id = `lp-index-${group}-title`; node.setAttribute('aria-labelledby', label.id);
++			node.append(label, ...entries); return node;
++		};
++		let branchId = 0;
++		const branchFor = (p: LaunchpadProject) => {
+ 			const children = branches.get(p.uri);
+-			if (!children) { items.push(row(p)); continue; }
+-			const branch = element('div', 'lp-index-branch'), line = element('div', 'lp-index-line');
+-			const group = element('div', 'lp-index-children'); group.id = 'lp-index-children-' + items.length;
++			if (!children) { return lineFor(p); }
++			const branch = element('div', 'lp-index-branch');
++			const group = element('div', 'lp-index-children'); group.id = 'lp-index-children-' + branchId++;
+ 			const project = row(p); project.id = group.id + '-parent';
++			const line = lineFor(p, project);
+ 			group.setAttribute('role', 'group'); group.setAttribute('aria-labelledby', project.id);
+-			group.append(...children.map(row));
++			group.append(...children.map(child => lineFor(child)));
+ 			const toggle = button('', '', () => {
+ 				if (!collapsed.delete(p.uri)) { collapsed.add(p.uri); }
+ 				update();
+@@ -421,9 +440,13 @@ export class LaunchpadLibrary extends Disposable {
+ 			};
+ 			toggle.dataset.key = 'branch:' + p.uri;
+ 			toggle.setAttribute('aria-controls', group.id);
+-			update(); line.append(project, toggle); branch.append(line, group); items.push(branch);
+-		}
+-		this.index.replaceChildren(...items);
++			update(); line.append(toggle); branch.append(line, group); return branch;
++		};
++		const visibleRoots = [...this.projects.values()].filter(p => !p.builtin && roots.has(p.uri));
++		const pinned = visibleRoots.filter(p => p.pinnedAt).sort((a, b) => b.pinnedAt! - a.pinnedAt! || a.uri.localeCompare(b.uri));
++		this.index.replaceChildren(...(builtins.length ? [section('builtin', this.t('Built-in projects', '内置项目'), builtins.map(row))] : []),
++			...(pinned.length ? [section('pinned', this.t('Pinned', '已固定'), pinned.map(branchFor))] : []),
++			...visibleRoots.filter(p => !p.pinnedAt).map(branchFor));
+ 	}
+ 
+ 	private render(): void {
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 3f55310978d6ecdf08527aa2a5d52c1ab6407525..76bd65664ec7951f0b00d9c90a506a77f24b9ee3 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -200,7 +200,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		const preview = notice ? `${notice.title}${notice.detail ? `: ${notice.detail}` : ''}` : '';
+ 		if (this.noticeContent.textContent !== preview) { this.noticeContent.textContent = this.latestNotice.title = preview; }
+ 		this.bell.classList.toggle('lp-has-unread', state.notificationUnread);
+-		this.library.update(state.recent, state.windows, state.canCreate, state.platform && state.account?.signedIn ? state.account.scopeKey ?? 'signed-in' : '', state.libraryCategory, state.builtinProjects, state.libraryLoading, state.libraryPreview);
++		this.library.update(state.recent, state.windows, state.canCreate, state.platform && state.account?.signedIn ? state.account.scopeKey ?? 'signed-in' : '', state.libraryCategory, state.builtinProjects, state.libraryLoading, state.libraryPreview, state.account?.workspaceOwner);
+ 		this.updateStoreVisibility();
+ 		this.profile?.update(this.active === 'profile', state.platform, state.account, state.inbox, state.notices, state.notificationUnread, state.dismissedSocialNoticeIds);
+ 		this.picker.update();
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 3e89747d7d6c4c16a0ef9ae4b39c729b37692390..2bda444176d129290319aa76795dab76659cead5 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -42,7 +42,7 @@ import { projectUsageBridge } from './studioProjectUsage.js';
+ import { projectRuntimeDependencyReader } from './studioProjectDetails.js';
+ import { CatalogPage } from './studioLaunchpadStore.js';
+ import { StudioLaunchpadStoreFrame } from './studioLaunchpadStoreFrame.js';
+-import { LaunchpadProjectMetadata, projectCoverReader } from './studioLaunchpadCards.js';
++import { LaunchpadProjectMetadata, projectCoverReader, setLibraryPinned } from './studioLaunchpadCards.js';
+ import type { LibraryDetailAction } from './studioLaunchpadLibrary.js';
+ import { StudioNotificationInbox } from './studioNotificationInbox.js';
+ import { openStudioWebIm } from './studioWebLaunchpadApp.js';
+@@ -155,6 +155,11 @@ export class StudioWebLaunchpad extends Disposable {
+ 				mountStudioCredentials(modal, key => commands.executeCommand('studio.internalOpenBotCredentials', { uri: uri.toString(), projectId: project.projectId, entryId }, this.account?.workspaceOwner ?? null, key));
+ 			},
+ 			remove: project => run(this.removeProject(project)),
++			setPinned: (project, pinned) => {
++				const { owner, current } = this.projectScope();
++				const uri = this.pinUri(project.uri, owner);
++				if (current() && uri) { run(setLibraryPinned(commands, owner, project, uri, pinned)); }
++			},
+ 			canRemove: project => !project.managed,
+ 			copyPath: project => run(clipboard.writeText(project.path)),
+ 			detailActions: async (project, source) => {
+@@ -404,12 +409,13 @@ export class StudioWebLaunchpad extends Disposable {
+ 			const key = uri.toString();
+ 			if (!projects.has(key)) {
+ 				recent.set(key, row);
++				if (row.managed) { continue; } // Only the active Bot catalogue can supply a managed workspace.
+ 				projects.set(key, { ...row, uri: key, kind: row.kind, name: row.projectName ?? row.label, path: this.labels.getUriLabel(uri) });
+ 			}
+ 		}
+ 		for (const row of history?.workspaces ?? []) {
+ 			const folder = isRecentFolder(row), uri = folder ? row.folderUri : row.workspace.configPath;
+-			if (uri.scheme === Schemas.vscodeRemote && uri.authority === this.authority && !projects.has(uri.toString())) {
++			if (uri.scheme === Schemas.vscodeRemote && uri.authority === this.authority && !projects.has(uri.toString()) && !recent.get(uri.toString())?.managed) {
+ 				projects.set(uri.toString(), { uri: uri.toString(), kind: folder ? 'folder' : 'workspace', name: row.label ?? basenameOrAuthority(uri), path: this.labels.getUriLabel(uri) });
+ 			}
+ 		}
+@@ -446,7 +452,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 			if (!project.managed || project.kind !== 'workspace' || !project.parentUri) { continue; }
+ 			const uri = this.hostUri(URI.parse(project.uri)), parent = this.hostUri(URI.parse(project.parentUri));
+ 			if (uri && parent && !uri.query && !uri.fragment && uri.path.endsWith('.code-workspace')) {
+-				projects.set(uri.toString(), { ...project, uri: uri.toString(), parentUri: parent.toString() });
++				projects.set(uri.toString(), { ...project, pinnedAt: recent.get(uri.toString())?.pinnedAt, uri: uri.toString(), parentUri: parent.toString() });
+ 			}
+ 		}
+ 		const publish = (rows: LaunchpadProject[]) => {
+@@ -527,6 +533,11 @@ export class StudioWebLaunchpad extends Disposable {
+ 		return isStudioProjectScopeReady(this.start.state, this.account?.workspaceOwner, this.startVisibilitySettled);
+ 	}
+ 
++	private pinUri(value: string, owner: string | undefined): string | undefined {
++		const local = this.localUri(URI.parse(value));
++		return local && (owner ? local.toString() : this.recent.get(value)?.uri ?? value);
++	}
++
+ 	private projectScope() {
+ 		const revision = this.projectScopeRevision;
+ 		return { owner: this.account?.workspaceOwner,
+@@ -614,12 +625,13 @@ export class StudioWebLaunchpad extends Disposable {
+ 			if (this.missingProjects.delete(project.uri)) { this.paint(); }
+ 			return;
+ 		}
+-		if (owner) {
+-			const old = this.localUri(URI.parse(project.uri));
+-			if (old) { await this.commands.executeCommand('studio.internalEditWorkspaceHistory', owner, 'remove', [old.toString()]); }
+-		} else {
+-			await this.workspaces.removeRecentlyOpened([URI.parse(project.uri)]);
++		if (project.pinnedAt) {
++			const from = this.pinUri(project.uri, owner), to = this.pinUri(selected.toString(), owner);
++			if (!from || !to || !await setLibraryPinned(this.commands, owner, { ...project, name: basenameOrAuthority(selected) }, to, true, from) || !current()) { return; }
+ 		}
++		const old = this.pinUri(project.uri, owner);
++		if (old && (owner || this.recent.has(project.uri))) { await this.commands.executeCommand('studio.internalEditWorkspaceHistory', owner ?? null, 'remove', [old]); }
++		if (!owner && current()) { await this.workspaces.removeRecentlyOpened([URI.parse(project.uri)]); }
+ 	}
+ 
+ 	private async runFolderBotAction(project: LaunchpadProject, action: string): Promise<void> {
+@@ -640,10 +652,8 @@ export class StudioWebLaunchpad extends Disposable {
+ 	private async removeProject(project: LaunchpadProject): Promise<void> {
+ 		const { owner, current } = this.projectScope();
+ 		if (project.builtin || project.managed || !current()) { return; }
+-		const uri = URI.parse(project.uri);
+ 		const record = { ...(this.recent.get(project.uri) ?? { kind: project.kind, label: project.name, lastOpened: 0 }),
+-			uri: owner && uri.scheme === Schemas.vscodeRemote && uri.authority === this.authority
+-				? uri.with({ scheme: Schemas.file, authority: '' }).toString() : project.uri };
++			uri: this.pinUri(project.uri, owner) ?? project.uri };
+ 		if (await this.commands.executeCommand<boolean>('studio.removeRecentProject', record, owner ?? null) && !owner && current()) {
+ 			await this.workspaces.removeRecentlyOpened([URI.parse(project.uri)]);
+ 		}
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 7b8f77f61bf6f7a3004a74df07a46c8150976800..45b9bd8bbc8f3bd16aa0b971b0d350be52c1445f 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -57,7 +57,7 @@ import { LaunchpadApp, LaunchpadAppView, StudioChatWindow } from './studioChatWi
+ import { InboxAction, LaunchpadDirectory, LaunchpadMenuAccount, SocialResult, StudioNotice, studioNoticeTitle } from '../browser/studioLaunchpadProfile.js';
+ import { CatalogPage } from '../browser/studioLaunchpadStore.js';
+ import { StudioLaunchpadStoreFrame } from '../browser/studioLaunchpadStoreFrame.js';
+-import { LaunchpadProjectMetadata, projectCoverReader } from '../browser/studioLaunchpadCards.js';
++import { LaunchpadProjectMetadata, projectCoverReader, setLibraryPinned } from '../browser/studioLaunchpadCards.js';
+ import type { LibraryDetailAction, LibraryProjectCategory } from '../browser/studioLaunchpadLibrary.js';
+ import { StudioLaunchpadSettings } from '../browser/studioLaunchpadSettings.js';
+ import '../browser/media/studioLaunchpad.css';
+@@ -180,6 +180,9 @@ export class StudioLaunchpad extends Disposable {
+ 				mountStudioCredentials(modal, key => commands.executeCommand('studio.internalOpenBotCredentials', { uri: project.uri, projectId: project.projectId, entryId }, this.account?.workspaceOwner ?? null, key));
+ 			},
+ 			remove: project => run(this.removeProject(project)),
++			setPinned: (project, pinned) => {
++				if (this.projectScopeReady()) { run(setLibraryPinned(commands, this.account?.workspaceOwner, project, project.uri, pinned)); }
++			},
+ 			reveal: project => run(native.showItemInFolder(project.managed ? project.path : URI.parse(project.uri).fsPath)),
+ 			copyPath: project => run(clipboard.writeText(project.path)), contextMenu, hoverService,
+ 			usage: projectUsageBridge(commands, clipboard, storage, () => this.account?.workspaceOwner),
+@@ -695,8 +698,10 @@ export class StudioLaunchpad extends Disposable {
+ 	}
+ 
+ 	private async removeHistory(uri: string, owner: string | undefined): Promise<void> {
+-		if (owner) { await this.commands.executeCommand('studio.internalEditWorkspaceHistory', owner, 'remove', [uri]); }
+-		else { await this.workspaces.removeRecentlyOpened([URI.parse(uri)]); }
++		if (owner || this.start.state?.recent.some(row => row.uri === uri)) {
++			await this.commands.executeCommand('studio.internalEditWorkspaceHistory', owner ?? null, 'remove', [uri]);
++		}
++		if (!owner && owner === this.account?.workspaceOwner) { await this.workspaces.removeRecentlyOpened([URI.parse(uri)]); }
+ 	}
+ 
+ 	private async locateProject(project: LaunchpadProject, current = () => true): Promise<void> {
+@@ -714,7 +719,10 @@ export class StudioLaunchpad extends Disposable {
+ 		if (!current() || !uri || owner !== this.account?.workspaceOwner) { return; }
+ 		await this.native.openWindow([folder ? { folderUri: uri } : { workspaceUri: uri }], { forceNewWindow: true, noRecentEntry: !!owner });
+ 		this.missing.delete(project.uri);
+-		if (current() && owner === this.account?.workspaceOwner && uri.toString() !== project.uri) { await this.removeHistory(project.uri, owner); }
++		if (current() && owner === this.account?.workspaceOwner && uri.toString() !== project.uri) {
++			if (project.pinnedAt && !await setLibraryPinned(this.commands, owner, { ...project, name: basenameOrAuthority(uri) }, uri.toString(), true, project.uri)) { return; }
++			if (current() && owner === this.account?.workspaceOwner) { await this.removeHistory(project.uri, owner); }
++		}
+ 	}
+ 
+ 	private async readManagedWorkspaceRoots(): Promise<URI[]> {
+@@ -932,9 +940,11 @@ export class StudioLaunchpad extends Disposable {
+ 		const owner = this.account?.workspaceOwner;
+ 		const state = this.start.state;
+ 		if (!this.projectScopeReady()) { return []; }
+-		if (!owner) { return this.recent; }
+-		return (state?.recent ?? []).flatMap(row => row.kind === 'folder' || row.kind === 'workspace'
++		const records = (state?.recent ?? []).flatMap<LaunchpadProject>(row => row.kind === 'folder' || row.kind === 'workspace'
+ 			? [{ ...row, kind: row.kind, name: row.projectName || row.label, path: URI.parse(row.uri).fsPath }] : []);
++		if (owner) { return records; }
++		const native = new Set(this.recent.map(row => row.uri));
++		return [...this.recent, ...records.filter(row => row.pinnedAt && !native.has(row.uri))];
+ 	}
+ 
+ 	private paint(): void {
+@@ -950,20 +960,21 @@ export class StudioLaunchpad extends Disposable {
+ 		const hidden = new Set(this.libraryExtras?.hiddenUris);
+ 		const builtinUris = new Set(this.builtinProjects?.map(p => p.uri));
+ 		// Extension-owned workspaces need their library record, not a filename fallback.
+-		const visible = (row: LaunchpadProject) => !builtinUris.has(row.uri) && !this.builtinWorkspaceUris.has(row.uri) && !hidden.has(row.uri) && (extra.has(row.uri) || !this.managedWorkspaceUris.has(row.uri));
+ 		const metadata = new Map(state?.workspaceOwner === owner ? state?.recent.map(row => [row.uri, row]) : undefined);
++		const visible = (row: LaunchpadProject) => !builtinUris.has(row.uri) && !this.builtinWorkspaceUris.has(row.uri) && !hidden.has(row.uri)
++			&& (extra.has(row.uri) || !metadata.get(row.uri)?.managed && !this.managedWorkspaceUris.has(row.uri));
+ 		const live = new Map<string, LaunchpadProject>();
+ 		for (const window of windows) {
+ 			if (!live.has(window.uri) || window.dirty) { live.set(window.uri, window); }
+ 		}
+ 		const enrich = (row: LaunchpadProject, window?: LaunchpadProject): LaunchpadProject => {
+ 			const managed = extra.get(row.uri);
+-			if (managed) { return { ...managed, windowId: row.windowId ?? window?.windowId, dirty: row.dirty ?? window?.dirty }; }
+ 			const info = metadata.get(row.uri);
++			if (managed) { return { ...managed, pinnedAt: info?.pinnedAt, windowId: row.windowId ?? window?.windowId, dirty: row.dirty ?? window?.dirty }; }
+ 			const saved = this.savedProjects.get(row.uri);
+ 			// Once inspected, an absent field is authoritative (e.g. a plain folder replacing a release).
+ 			const details = info?.artwork ? info : { ...saved, ...info };
+-			return { ...row, projectId: details.projectId, projectType: details.projectType, distribution: details.distribution,
++			return { ...row, pinnedAt: info?.pinnedAt, projectId: details.projectId, projectType: details.projectType, distribution: details.distribution,
+ 				artwork: details.artwork, entries: details.entries, avatarUrl: details.avatarUrl, version: details.version, description: details.description,
+ 				name: details.projectName || info?.label || saved?.name || row.name, lastOpened: info?.lastOpened ?? saved?.lastOpened,
+ 				windowId: row.windowId ?? window?.windowId, dirty: row.dirty ?? window?.dirty, missing: !window && row.windowId === undefined && this.missing.has(row.uri) };
+diff --git a/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts b/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
+index 5c194fec94e9d68c9f28dc37b5cc20839a2fe906..27c66fea5708d968a105d3bcdcc67573c627121c 100644
+--- a/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
++++ b/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
+@@ -42,6 +42,7 @@ function cards(rows: LaunchpadProject[], budget: { left: number }, builtin: bool
+ 		if (typeof row.projectType === 'string') { card.projectType = row.projectType.slice(0, 64); }
+ 		if (typeof row.version === 'string') { card.version = row.version.slice(0, 128); }
+ 		if (Number.isFinite(row.lastOpened)) { card.lastOpened = row.lastOpened; }
++		if (!builtin && row.pinnedAt && Number.isSafeInteger(row.pinnedAt) && row.pinnedAt > 0) { card.pinnedAt = row.pinnedAt; }
+ 		if (row.artwork?.accentColor && /^#[\da-f]{6}$/i.test(row.artwork.accentColor)) { card.artwork = { accentColor: row.artwork.accentColor }; }
+ 		if (typeof row.avatarUrl === 'string' && row.avatarUrl.length < 8192 && row.avatarUrl.length < budget.left / 4 && row.avatarUrl.startsWith('data:image/')) { card.avatarUrl = row.avatarUrl; }
+ 		budget.left -= JSON.stringify(card).length + 1;
