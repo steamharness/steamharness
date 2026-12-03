@@ -262,8 +262,6 @@
   "Project management permission is required.": "需要项目管理权限。",
   "Project transfer timed out.": "项目传输超时。",
   "Project transfer failed.": "项目传输失败。",
-  "Project uploaded, but the follow-up action failed.": "项目已上传，后续操作失败。",
-  "Packing and uploading project": "正在打包并上传项目",
   "Waiting for file processing": "正在等待文件处理",
   "Extracting project files": "正在解包项目文件",
   "Validating project files": "正在校验项目文件",
@@ -1230,5 +1228,18 @@
   "The schedule changed in another window. Review it and try again.": "计划已在另一个窗口修改，请确认后重试。",
   "The local schedule limit has been reached.": "本地计划数量已达到上限。",
   "Check the schedule rule, time zone and parameters.": "请检查计划的规则、时区和参数。",
-  "Delete schedule “{0}” and its trigger receipts?": "删除计划「{0}」及其触发回执？"
+  "Delete schedule “{0}” and its trigger receipts?": "删除计划「{0}」及其触发回执？",
+  "Checking project before upload": "正在检查待上传的项目",
+  "Another project transfer is in progress.": "另一个项目传输正在进行，请稍后重试。",
+  "Project Upload": "项目上传",
+  "Show Project Upload": "查看项目上传",
+  "Project uploaded": "项目已上传",
+  "Project upload failed": "项目上传失败",
+  "Upload result unconfirmed": "上传结果待确认",
+  "Confirming the published version": "正在核对服务器上的版本",
+  "Version {0} exists on the server with different files or release notes.": "服务器上已有版本 {0}，但文件或发布说明与本次上传不一致。",
+  "Could not confirm version {0}. Check the server’s Versions page before trying again.": "未能确认版本 {0} 是否发布成功。请先到服务器的「版本」页面查看，再尝试重新上传。",
+  "Packing project files": "正在打包项目文件",
+  "Uploading project files": "正在上传项目文件",
+  "The CLI returned an unexpected project archive.": "CLI 返回的项目压缩包与预期不一致。"
 }

@@ -1,7 +1,6 @@
 import { registerWebAppProvider } from "./web-app-providers";
 import * as vscode from 'vscode';
 import type { AccountSectionProvider } from './account-section-types';
-import { registerProjectUploadProvider } from './project-upload-extension';
 import type { UserModelCatalogProvider } from './user-model-types';
 import { registerStartRecommendationsProvider } from './start-page-recommendations';
 import type { ProjectSidebar } from './project-sidebar';
@@ -35,7 +34,6 @@ interface InternalLayer {
     output: vscode.OutputChannel;
     projects?: LayerProjects;
     account?: LayerAccount;
-    uploads: { registerProvider: typeof registerProjectUploadProvider };
     webApps: { registerProvider: typeof registerWebAppProvider };
     startPage: { registerRecommendationsProvider: typeof registerStartRecommendationsProvider };
     sidebar: LayerSidebar;
@@ -79,7 +77,7 @@ export async function activateInternalLayer(
 ): Promise<void> {
   try {
     const layer = await loadInternalLayer();
-    await layer?.activate?.({ context, vscode, output, account, sidebar, projects, uploads: { registerProvider: registerProjectUploadProvider }, webApps: { registerProvider: registerWebAppProvider }, startPage: { registerRecommendationsProvider: registerStartRecommendationsProvider } });
+    await layer?.activate?.({ context, vscode, output, account, sidebar, projects, webApps: { registerProvider: registerWebAppProvider }, startPage: { registerRecommendationsProvider: registerStartRecommendationsProvider } });
   } catch (error) {
     output.appendLine(`[internal-layer] ${String(error)}`);
   }

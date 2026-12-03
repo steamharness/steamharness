@@ -262,8 +262,6 @@
   "Project management permission is required.": "Project management permission is required.",
   "Project transfer timed out.": "Project transfer timed out.",
   "Project transfer failed.": "Project transfer failed.",
-  "Project uploaded, but the follow-up action failed.": "Project uploaded, but the follow-up action failed.",
-  "Packing and uploading project": "Packing and uploading project",
   "Waiting for file processing": "Waiting for file processing",
   "Extracting project files": "Extracting project files",
   "Validating project files": "Validating project files",
@@ -1230,5 +1228,18 @@
   "The schedule changed in another window. Review it and try again.": "The schedule changed in another window. Review it and try again.",
   "The local schedule limit has been reached.": "The local schedule limit has been reached.",
   "Check the schedule rule, time zone and parameters.": "Check the schedule rule, time zone and parameters.",
-  "Delete schedule “{0}” and its trigger receipts?": "Delete schedule “{0}” and its trigger receipts?"
+  "Delete schedule “{0}” and its trigger receipts?": "Delete schedule “{0}” and its trigger receipts?",
+  "Checking project before upload": "Checking project before upload",
+  "Another project transfer is in progress.": "Another project transfer is in progress.",
+  "Project Upload": "Project Upload",
+  "Show Project Upload": "Show Project Upload",
+  "Project uploaded": "Project uploaded",
+  "Project upload failed": "Project upload failed",
+  "Upload result unconfirmed": "Upload result unconfirmed",
+  "Confirming the published version": "Confirming the published version",
+  "Version {0} exists on the server with different files or release notes.": "Version {0} exists on the server with different files or release notes.",
+  "Could not confirm version {0}. Check the server’s Versions page before trying again.": "Could not confirm version {0}. Check the server’s Versions page before trying again.",
+  "Packing project files": "Packing project files",
+  "Uploading project files": "Uploading project files",
+  "The CLI returned an unexpected project archive.": "The CLI returned an unexpected project archive."
 }

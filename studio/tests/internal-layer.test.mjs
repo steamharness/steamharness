@@ -40,11 +40,9 @@ async function fixture(t, source, env = { uiKind: 1 }) {
       builder.onResolve({ filter: /^vscode$/ }, () => ({ path: 'vscode', namespace: 'fixture' }));
       builder.onResolve({ filter: /^@vscode\/l10n$/ }, () => ({ path: 'l10n', namespace: 'fixture' }));
       builder.onResolve({ filter: /^\.\// }, args => {
-        if (args.path === './project-upload-extension') return { path: 'uploads', namespace: 'fixture' };
         if (args.importer === entry && args.path in stubs) return { path: args.path, namespace: 'fixture' };
       });
-      builder.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path === 'uploads'
-        ? 'export function registerProjectUploadProvider() {}' : args.path === 'l10n' ? 'export function config() {} export function t(value) { return value; }' : args.path === 'vscode'
+      builder.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path === 'l10n' ? 'export function config() {} export function t(value) { return value; }' : args.path === 'vscode'
           ? `export const env = ${JSON.stringify(env)}; export const UIKind = { Desktop: 1 }; export class EventEmitter {} export const commands = { async executeCommand() { return false; } };`
           : stubs[args.path] ?? '' }));
     },

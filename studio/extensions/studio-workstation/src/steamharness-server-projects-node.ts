@@ -75,9 +75,10 @@ export function runWorkspaceTransfer(options: TransferOptions, args: string[], p
       clean();
       if (options.signal.aborted) { reject(new DOMException('Project transfer cancelled.', 'AbortError')); return; }
       if (failure) { reject(failure); return; }
-      let result: { errCode?: number; errMessage?: string; data?: unknown };
+      let result: { errCode?: number; errMessage?: string; data?: unknown; archivePath?: string };
       try { result = JSON.parse(stdout); }
       catch { reject(new Error(redact(stderr.trim() || t('The server returned an invalid response.')))); return; }
+      if (args[0] === 'pack' && code === 0 && typeof result?.archivePath === 'string') { resolve(result.archivePath); return; }
       if (!result || code !== 0 || result.errCode !== 0 || result.data === undefined || result.data === null) {
         const reason = redact(result?.errMessage || stderr.trim() || t('Project transfer failed.'));
         reject(new Error(args[0] === 'download' && result?.errCode === 400
@@ -105,8 +106,13 @@ export async function uploadServerProject(options: TransferOptions & { projectId
       const state = await client.configurations<{publicationRevision?:number}>(options.projectId, entry.entryId, 'draft', options.signal);
       return [entry.entryId,state.publicationRevision??0];
     })));
-    options.progress({ message: t('Packing and uploading project') });
-    const job = await runWorkspaceTransfer(options, ['upload', options.projectId, '--path', options.directory, '--no-wait'], temporary) as { jobId: string };
+    const archive = path.join(temporary, 'project.tgz');
+    options.progress({ message: t('Packing project files') });
+    if (await runWorkspaceTransfer(options, ['pack', options.projectId, '--path', options.directory, '--output', archive], temporary) !== archive) {
+      throw new Error(t('The CLI returned an unexpected project archive.'));
+    }
+    options.progress({ message: t('Uploading project files') });
+    const job = await runWorkspaceTransfer(options, ['upload', options.projectId, '--path', options.directory, '--file', archive, '--no-wait'], temporary) as { jobId: string };
     if (typeof job?.jobId !== 'string') { throw new Error(t('The server returned an invalid response.')); }
     const signal = AbortSignal.any([options.signal, AbortSignal.timeout(10 * 60_000)]);
     const stages: Record<string, string> = { queued: t('Waiting for file processing'), extracting: t('Extracting project files'),
@@ -128,10 +134,9 @@ export async function uploadServerProject(options: TransferOptions & { projectId
         if (signal.aborted) { abort(); }
       });
     }
-    options.progress({ message: t('Publishing project version') });
-    const published = await client.request<{ version: string }>(`/api/projects/${encodeURIComponent(options.projectId)}/publish`, signal,
-      { releaseLog: options.releaseLog, expectedVersion: options.version, expectedSourceHash: sourceHash,expectedConfigurationRevisions });
-    if (published?.version !== options.version) { throw new Error(t('The server returned an invalid response.')); }
+    await client.publishVersion(options.projectId, {
+      releaseLog: options.releaseLog, expectedVersion: options.version, expectedSourceHash: sourceHash, expectedConfigurationRevisions,
+    }, options.signal, options.progress);
   } finally { await rm(temporary, { recursive: true, force: true }); }
 }
 

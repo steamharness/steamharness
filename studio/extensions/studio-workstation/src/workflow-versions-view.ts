@@ -10,19 +10,14 @@ import { projectVersion, type Project } from './workflow-types';
 import type { Launcher } from './workflow-cli-types';
 import type { AccountController } from './workflow-auth';
 import { normalizeProjectServerUrl, type Connection } from './workflow-auth-client';
-import { ProjectServerClient, compareProjectVersions, parseServerProjectShareLink, type DownloadedServerProject, type ProjectVersionStatus, type ServerProject, type ServerProjectVersion, type UpdatedServerProject, type VersionsState } from './steamharness-server-projects';
-import { getProjectUploadProvider, type ProjectUploadCompletion, type ProjectUploadExtension } from './project-upload-extension';
+import { ProjectServerClient, compareProjectVersions, parseServerProjectShareLink, type DownloadedServerProject, type ProjectTransferProgress, type ProjectVersionStatus, type ServerProject, type ServerProjectVersion, type UpdatedServerProject, type VersionsState } from './steamharness-server-projects';
+import { ProjectUploadPanel } from './project-upload-panel';
 
 interface ProjectUploadSession {
-  id: string;
   project: Project;
-  distribution?: { directory: string; mode: 'source' | 'release'; entries?: string[] };
+  distribution: { directory: string; mode: 'source' | 'release'; entries?: string[] };
   version: string;
   connection: Connection;
-  controller?: AbortController;
-  task?: Promise<ProjectUploadCompletion & { success?: boolean; error?: string }>;
-  uploaded?: boolean;
-  extension?: ProjectUploadExtension;
 }
 
 class UploadManifestError extends Error {
@@ -54,7 +49,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
   private reading?: AbortController;
   private readonly lifetime = new AbortController();
   private connectionKey: string;
-  private uploadSession?: ProjectUploadSession;
+  private uploadView?: { session: ProjectUploadSession; panel: ProjectUploadPanel };
 
   constructor(private readonly context: vscode.ExtensionContext, private readonly launcher: Launcher,
     private readonly account: AccountController, private readonly output: vscode.OutputChannel,
@@ -76,10 +71,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     command('studio.selectVersionsProject', () => this.selectProject());
     command('studio.downloadProject', () => this.chooseDownload());
     command('studio.importProjectFromLink', (link?: string) => this.importFromLink(link));
-    command('studio.internalUploadProject', (input: { id: string; releaseLog: string; options?: Record<string, boolean> }) => this.submitUpload(input));
-    command('studio.internalCancelProjectUpload', (id: string) => {
-      if (this.uploadSession?.id === id) { this.uploadSession.controller?.abort(); }
-    });
+    command('studio.internalRevealProjectUpload', () => this.uploadView?.panel.reveal());
     subscriptions.push(this, ...(register ? [vscode.window.registerWebviewViewProvider('studio.versions', this, { webviewOptions: { retainContextWhenHidden: true } })] : []),
       ...(transferHost ? [transferHost.operations.event(() => this.publish())] : []),
       account.onDidChange(state => {
@@ -254,15 +246,17 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
   }
 
   private async upload(target?: { uri?: string }): Promise<void> {
-    if (this.busy || this.choosing || !this.launcher.uploadProject) { return; }
+    const existing = this.uploadView;
+    const uri = target?.uri ?? this.preferred?.uri;
+    if (existing?.panel.running || (existing?.panel.hasTab && existing.panel.acceptsUpload
+      && uri === existing.session.project.uri && JSON.stringify(this.account.getConnection()) === JSON.stringify(existing.session.connection))) {
+      existing.panel.reveal();
+      return;
+    }
+    if (this.busy || this.choosing || !this.launcher.uploadProject) return;
     this.busy = true; this.publish();
     try { await this.prepareUpload(target); }
-    finally {
-      this.uploadSession?.controller?.abort();
-      await this.uploadSession?.task;
-      this.uploadSession = undefined;
-      this.busy = false; this.publish();
-    }
+    finally { this.busy = false; this.publish(); }
   }
 
   private async prepareUpload(target?: { uri?: string }, offerRegistration = true): Promise<void> {
@@ -271,7 +265,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     if (!project) throw new Error(t('Open the SteamHarness project folder you want to upload, then choose Upload Project again.'));
     const previous = JSON.stringify(this.account.getConnection());
     await this.saveUploadDocuments(project);
-    let connection: Connection | undefined, version: string, distribution: NonNullable<ProjectUploadSession['distribution']>;
+    let connection: Connection | undefined, version: string, distribution: ProjectUploadSession['distribution'];
     try {
       version = await this.readUploadVersion(project);
       if (JSON.stringify(this.account.getConnection()) !== previous) throw new Error(t('Account changed. Try again.'));
@@ -304,18 +298,14 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
       }
       throw error;
     }
-    this.uploadSession = { id: globalThis.crypto.randomUUID(), project, version, connection, distribution };
-    this.uploadSession.extension = await getProjectUploadProvider()?.prepare({ projectId: project.id, version, connection, signal: this.lifetime.signal });
-    await this.readUploadVersion(project, version);
-    this.assertUploadAvailable(project, connection, this.lifetime.signal);
-    await vscode.commands.executeCommand('studio.internalShowProjectUpload', {
-      id: this.uploadSession.id, name: project.name, version, serverUrl: connection.serverUrl, folderPath: distribution.directory, distributionMode: distribution.mode === 'release' ? t('Release') : t('Source'), entryNames: (distribution.entries ?? (project.entries ?? []).map(entry => entry.entryId)).join(', '),
-      options: this.uploadSession.extension?.options,
-      labels: { title: t('Upload Project'), project: t('Project'), version: t('Version'), server: t('Server'),
-        directory: t('Project Folder'), distributionMode: t('Distribution Mode'), entries: t('Entries'), releaseLog: t('Release Notes'), upload: t('Upload'), cancel: t('Cancel'), close: t('Close'), unavailable: t('Unavailable'),
-        preparing: t('Preparing upload...'), uploading: t('Uploading...'), cancelling: t('Cancelling...'), failed: t('Project transfer failed.'),
-        success: t('Uploaded {0} version {1}.', project.name, version) },
-    });
+    const session = { project, version, connection, distribution };
+    const panel = new ProjectUploadPanel({ name: project.name, version, serverUrl: connection.serverUrl, directory: distribution.directory,
+      distributionMode: distribution.mode === 'release' ? t('Release') : t('Source'),
+      entries: (distribution.entries ?? (project.entries ?? []).map(entry => entry.entryId)).join(', '),
+    }, (notes, signal, report) => this.submitUpload(session, notes, signal, report));
+    this.uploadView?.panel.dispose();
+    this.uploadView = { session, panel };
+    panel.reveal();
   }
 
   private async saveUploadDocuments(project: Project): Promise<void> {
@@ -367,52 +357,41 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     this.assertUploadAvailable(project, connection, signal);
   }
 
-  private async submitUpload(input: { id: string; releaseLog: string; options?: Record<string, boolean> }): Promise<ProjectUploadCompletion & { success?: boolean; error?: string }> {
-    const session = this.uploadSession;
-    if (!session || input?.id !== session.id || typeof input.releaseLog !== 'string' || session.uploaded || session.task) {
-      return { error: t('Project transfer failed.') };
-    }
-    const controller = session.controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, this.lifetime.signal]);
+  private async submitUpload(session: ProjectUploadSession, releaseLog: string, userSignal: AbortSignal,
+    progress: (value: ProjectTransferProgress) => void): Promise<void> {
+    if (this.busy || this.choosing || this.uploadView?.session !== session) throw new Error(t('Another project transfer is in progress.'));
+    const controller = new AbortController();
+    const signal = AbortSignal.any([userSignal, controller.signal, this.lifetime.signal]);
     const accountListener = this.account.onDidChange(state => {
-      if (state.status !== 'checking' && JSON.stringify(this.account.getConnection()) !== JSON.stringify(session.connection)) { controller.abort(); }
+      if (state.status !== 'checking' && JSON.stringify(this.account.getConnection()) !== JSON.stringify(session.connection)) {
+        controller.abort(new Error(t('Account changed. Try again.')));
+      }
     });
-    const values: Record<string, boolean> = {};
-    for (const option of session.extension?.options ?? []) {
-      values[option.id] = typeof input.options?.[option.id] === 'boolean' ? input.options[option.id] : option.checked;
+    this.busy = true; this.publish();
+    try {
+      await this.performUpload(session, releaseLog, signal, progress);
+    } catch (error) {
+      if (!userSignal.aborted) this.output.appendLine(`Project upload: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    } finally {
+      accountListener.dispose();
+      this.busy = false; this.publish();
     }
-    const task = this.performUpload(session, input.releaseLog, values, signal).then(result => {
-      return { success: true, ...result };
-    }, error => {
-      if (session.uploaded) { return { success: true, warning: true, message: t('Project uploaded, but the follow-up action failed.') }; }
-      const message = signal.aborted ? t('Upload cancelled.') : error instanceof Error ? error.message : String(error);
-      this.output.appendLine(`Project upload: ${message}`);
-      return { error: message };
-    });
-    session.task = task;
-    try { return await task; }
-    finally { session.task = undefined; accountListener.dispose(); }
+    // Updating the versions view is independent from the completed publication.
+    void this.reload().catch(error => this.report(error));
   }
 
-  private async performUpload(session: ProjectUploadSession, releaseLog: string, values: Record<string, boolean>, signal: AbortSignal): Promise<ProjectUploadCompletion | void> {
-    const project = session.project, assertAvailable = () => this.assertUploadAvailable(project, session.connection, signal);
-    assertAvailable();
+  private async performUpload(session: ProjectUploadSession, releaseLog: string, signal: AbortSignal,
+    progress: (value: ProjectTransferProgress) => void): Promise<void> {
+    const { project, connection, distribution, version } = session;
+    this.assertUploadAvailable(project, connection, signal);
     await this.saveUploadDocuments(project);
-    await this.checkUpload(project, session.connection, signal, session.version);
-    const prepared = this.launcher.prepareDistribution ? await this.launcher.prepareDistribution(project, false, signal, message => {
-      void vscode.commands.executeCommand('studio.internalUpdateProjectUpload', { id: session.id, message });
-    }) : session.distribution;
-    if (prepared && session.distribution && (prepared.mode !== session.distribution.mode || prepared.directory !== session.distribution.directory)) throw new Error(t('Distribution mode changed. Try uploading again.'));
-    await this.readUploadVersion(project, session.version);
-    assertAvailable();
-    await this.launcher.uploadProject!({ ...project, folderPath: prepared?.directory ?? project.folderPath, manifest: { ...project.manifest, version: session.version } }, releaseLog, signal, progress => {
-      void vscode.commands.executeCommand('studio.internalUpdateProjectUpload', { id: session.id, message: progress.message }).then(undefined, () => {});
-    });
-    session.uploaded = true;
-    try {
-      assertAvailable();
-      return await session.extension?.complete(values, signal);
-    } finally { await this.reload(); }
+    await this.checkUpload(project, connection, signal, version);
+    const prepared = await this.launcher.prepareDistribution?.(project, false, signal, message => progress({ message })) ?? distribution;
+    if (prepared.mode !== distribution.mode || prepared.directory !== distribution.directory) throw new Error(t('Distribution mode changed. Try uploading again.'));
+    await this.readUploadVersion(project, version);
+    this.assertUploadAvailable(project, connection, signal);
+    await this.launcher.uploadProject!({ ...project, folderPath: prepared.directory, manifest: { ...project.manifest, version } }, releaseLog, signal, progress);
   }
 
   private async chooseDownload(): Promise<void> {
@@ -584,7 +563,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
   }
 
   dispose(): void {
-    this.disposed = true; ++this.generation; this.reading?.abort(); this.lifetime.abort(); this.changes.dispose(); this.operations.dispose();
+    this.disposed = true; ++this.generation; this.reading?.abort(); this.lifetime.abort(); this.uploadView?.panel.dispose(); this.changes.dispose(); this.operations.dispose();
     for (const listener of this.listeners.splice(0)) { listener.dispose(); }
   }
 }

@@ -61,7 +61,14 @@ export function parseServerProjectShareLink(value: string): { serverUrl: string;
   } catch { /* Invalid URLs use the same credential-free error. */ }
   throw new Error(t('Enter a valid project share link.'));
 }
-export interface ProjectTransferProgress { message: string }
+export interface ProjectTransferProgress { message: string; committing?: boolean }
+export class ProjectPublishUnconfirmedError extends Error {}
+interface ProjectPublication {
+  releaseLog: string;
+  expectedVersion: string;
+  expectedSourceHash: string;
+  expectedConfigurationRevisions: Record<string, number>;
+}
 export type ProjectRegistration = { state: 'unregistered' } | { state: 'registered'; canUpload: boolean };
 class ProjectApiError extends AuthError {
   constructor(message: string, status: number, readonly apiErrorCode: number, readonly code?: string) { super(message, status); }
@@ -79,8 +86,8 @@ export interface ProjectPreparation {
 export class ProjectServerClient {
   constructor(private readonly connection: Connection, private readonly fetcher: typeof fetch = fetch) {}
 
-  async request<T>(apiPath: string, signal: AbortSignal, body?: object): Promise<T> {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+  async request<T>(apiPath: string, signal: AbortSignal, body?: object, timeoutMs = 30_000): Promise<T> {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     try { return await this.requestOnce<T>(apiPath, deadline, body); }
     catch (error) {
       if (!(error instanceof ProjectApiError) || error.status !== 503 || error.code !== 'connectionInterrupted') throw error;
@@ -145,6 +152,41 @@ export class ProjectServerClient {
   versions(id: string, signal: AbortSignal): Promise<ServerProjectVersions> {
     return this.request(`/api/projects/${encodeURIComponent(id)}/versions`, signal);
   }
+  async publishVersion(id: string, publication: ProjectPublication, signal: AbortSignal,
+    progress: (value: ProjectTransferProgress) => void): Promise<void> {
+    signal.throwIfAborted();
+    const unconfirmed = (cause: unknown) => new ProjectPublishUnconfirmedError(
+      t('Could not confirm version {0}. Check the server’s Versions page before trying again.', publication.expectedVersion), { cause });
+    progress({ message: t('Publishing project version'), committing: true });
+    let failure: unknown;
+    try {
+      const result = await this.request<{ version: string }>(`/api/projects/${encodeURIComponent(id)}/publish`, signal, publication, 120_000);
+      if (result?.version === publication.expectedVersion) return;
+      failure = new Error(t('The server returned an invalid response.'));
+    } catch (error) {
+      if (signal.aborted) throw unconfirmed(signal.reason);
+      const status = error instanceof AuthError ? error.status : undefined;
+      if (status && status >= 400 && status < 500 && status !== 408) throw error;
+      failure = error;
+    }
+
+    // A lost or late response can follow a successful write. Only repeat the read.
+    progress({ message: t('Confirming the published version'), committing: true });
+    const check = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+    while (!check.aborted) {
+      const detail = await this.versions(id, check).catch(() => undefined);
+      if (signal.aborted) throw unconfirmed(signal.reason);
+      const version = detail?.id === id && Array.isArray(detail.versions)
+        ? detail.versions.find(item => item?.version === publication.expectedVersion) : undefined;
+      if (version) {
+        if (version.sourceHash === publication.expectedSourceHash && (version.releaseLog ?? '') === publication.releaseLog.trim()) return;
+        throw new Error(t('Version {0} exists on the server with different files or release notes.', publication.expectedVersion));
+      }
+      if (!check.aborted) await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    throw unconfirmed(signal.aborted ? signal.reason : failure);
+  }
+
   configurations<T>(id: string, entryId: string, target: string, signal: AbortSignal, call: Record<string, unknown> = { action: 'get' }): Promise<T> {
     const address = `/api/projects/${encodeURIComponent(id)}/configurations`;
     if (call.action === 'get') {

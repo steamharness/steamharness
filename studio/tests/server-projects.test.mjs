@@ -36,7 +36,8 @@ async function fixture(t, configuration = {}) {
     const args = process.argv.slice(2), config = JSON.parse(await fs.readFile('transfer-fixture.json', 'utf8'));
     await fs.writeFile('request.json', JSON.stringify({ args, server: process.env.STEAMHARNESS_SERVER_URL, token: process.env.STEAMHARNESS_SERVER_ADMIN_KEY, nodeOptions: process.env.NODE_OPTIONS, packs: process.env.STEAMHARNESS_WORKSPACE_PACKS_DIR }));
     if (config.failure) { console.error(process.env.STEAMHARNESS_SERVER_ADMIN_KEY + ' denied'); process.exit(1); }
-    if (args.includes('upload')) { console.log(JSON.stringify({errCode: 0, data: { jobId: 'job-1' }})); }
+    if (args.includes('pack')) { console.log(JSON.stringify({archivePath: args[args.indexOf('--output') + 1]})); }
+    else if (args.includes('upload')) { console.log(JSON.stringify({errCode: 0, data: { jobId: 'job-1' }})); }
     else {
       const root = args[args.indexOf('--path') + 1];
       await fs.mkdir(root,{recursive:true});
@@ -352,6 +353,31 @@ test('upload waits for static preparation and only then publishes release notes'
   assert.equal(request.args.includes('--no-wait'), true);
   await assert.rejects(fs.stat(request.packs), { code: 'ENOENT' });
 });
+
+for (const differs of [false, true]) {
+  test(`publish response timeout checks the stored version ${differs ? 'and rejects a different archive' : 'and confirms a matching archive'}`, async t => {
+    const f = await fixture(t);
+    const sourceHash = 'b'.repeat(64);
+    let versionChecks = 0;
+    const remote = await server(t, request => {
+      if (request.url === `/api/projects/${id}`) return { data: { id, hasDraft: false } };
+      if (request.url.endsWith('/preparations/job-1')) return { data: { status: 'success', result: { projectId: id, sourceHash } } };
+      if (request.url.endsWith('/publish')) return { status: 504, payload: { errCode: 504, errMessage: 'Response timed out' } };
+      if (request.url.endsWith('/versions')) {
+        const versions = ++versionChecks === 1 ? [] : [{ version: f.options.version, sourceHash: differs ? 'c'.repeat(64) : sourceHash, releaseLog: 'First version' }];
+        return { data: { id, versions } };
+      }
+      assert.fail(request.url);
+    });
+    const uploading = uploadServerProject({ ...f.options, directory: f.directory, releaseLog: ' First version ',
+      connection: { ...f.options.connection, serverUrl: remote.url } });
+    if (differs) await assert.rejects(uploading, /different files or release notes/);
+    else await uploading;
+    assert.equal(versionChecks, 2);
+    assert.equal(remote.requests.filter(request => request.method === 'POST').length, 1);
+    assert.deepEqual(f.progress, ['Packing project files', 'Uploading project files', 'Publishing project version', 'Confirming the published version']);
+  });
+}
 
 test('the first upload pins revision zero without reading a nonexistent draft', async t => {
   const f = await fixture(t);
