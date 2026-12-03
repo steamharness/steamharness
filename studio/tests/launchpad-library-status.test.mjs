@@ -34,6 +34,51 @@ function fixture(t, language = 'en', actions = {}) {
 }
 
 for (const language of ['en', 'zh-cn']) {
+  test(`same-name copies share a collapsible heading and retain their version, location and URI (${language})`, t => {
+    const pinned = [], f = fixture(t, language, { setPinned: project => pinned.push(project.uri) });
+    const name = 'test-bot';
+    const copy = (path, version, distribution, more = {}) => f.project(path, { name, version, distribution, projectType: 'bot', ...more });
+    const source = copy('dev/test-bot', '0.1.0', 'source', { projectId: 'original' });
+    const release = copy('build/test-bot', '0.1.0', 'release', { projectId: 'original', windowId: 4 });
+    const imported = copy('test-bot-import', '0.1.0', 'source', { projectId: 'separate' });
+    const next = copy('download', '0.2.0', 'download');
+    const other = f.project('another-bot'), builtIn = f.project('built-in', { builtin: true });
+    const rows = [source, other, release, imported, next];
+    f.library.update(rows, [], true, '', undefined, [builtIn]);
+    const index = f.library.element.querySelector('.lp-index'), group = () => index.querySelector('.lp-variants-toggle');
+    const names = () => [...index.querySelectorAll('.lp-index-variants .lp-index-row')].map(row => row.getAttribute('aria-label'));
+    assert.equal(group().getAttribute('aria-expanded'), 'false');
+    assert.equal(group().querySelector('.lp-variant-count').textContent, '4');
+    assert.equal(index.firstElementChild.className, 'lp-index-builtin');
+    assert.equal(index.lastElementChild.querySelector('.lp-index-row'), f.row(other));
+    group().click();
+    assert.equal(new Set(names()).size, 4);
+    assert.ok(names().every(text => text.includes(name)));
+    assert.match(f.row(release).textContent, language === 'zh-cn' ? /发行版v0.1.0/ : /Releasev0.1.0/);
+    assert.match(f.row(imported).textContent, /test-bot-import/);
+    assert.notEqual(f.row(source).querySelector('small').textContent, f.row(release).querySelector('small').textContent);
+    assert.equal(f.row(release).querySelectorAll('.lp-index-dot-open').length, 1);
+    f.row(release).nextElementSibling.click(); assert.deepEqual(pinned, [release.uri]);
+    group().click();
+    f.library.element.querySelector(`[data-key="all:${release.uri}"]`).click();
+    assert.equal(group().getAttribute('aria-expanded'), 'true');
+    assert.equal(f.row(release).getAttribute('aria-current'), 'page');
+    group().click();
+    const query = f.library.element.querySelector('.lp-query');
+    const search = value => { query.value = value; query.dispatchEvent(new f.window.Event('input')); };
+    search('v0.1.0'); assert.equal(group().getAttribute('aria-expanded'), 'true'); assert.equal(names().length, 3);
+    search('v0.2.0'); assert.equal(group(), null); assert.ok(f.row(next).textContent.includes(name));
+    search(''); assert.equal(group().getAttribute('aria-expanded'), 'false');
+    const recent = [...f.library.element.querySelectorAll('.lp-recent .lp-library-card')];
+    assert.deepEqual(recent.map(card => card.dataset.key), rows.map(p => 'recent:' + p.uri));
+    assert.match(recent.find(card => card.dataset.key.endsWith(imported.uri)).textContent, /v0.1.0.*test-bot-import/);
+    const split = rows.map(p => p === next || p === release ? { ...p, pinnedAt: 1 } : p);
+    f.library.update(split, [], true, '', undefined, [builtIn]);
+    assert.equal(index.querySelectorAll('.lp-variants-toggle').length, 2);
+    assert.equal(index.querySelectorAll(`[data-key="index:${release.uri}"]`).length, 1);
+    assert.ok(f.row(release).closest('.lp-index-pinned'));
+  });
+
   test(`pins move just the selected URI below built-ins without changing shelf order (${language})`, t => {
     let rows, menu;
     const f = fixture(t, language, { setPinned(project, pinned) {

@@ -920,9 +920,16 @@ async function checkAccountProjectLoading(page, language, enhanced) {
       window.setScopedProjectWindow(72, null, true);
       window.setScopedProjectWindow(73, 'a'.repeat(64), true);
     });
+    const variants = page.locator('.lp-variants-toggle').filter({ hasText: 'Account project' });
+    await variants.waitFor();
+    assert.equal(await variants.getAttribute('aria-expanded'), 'true', 'an existing selection stays visible when a second copy appears');
+    await variants.click();
+    assert.ok(await row.isHidden());
+    await variants.press('Enter');
     await dot.waitFor();
     assert.equal(await row.getAttribute('aria-description'), t('Open', '已打开'));
-    assert.equal(await sameName.textContent(), 'Account project');
+    assert.notEqual(await sameName.getAttribute('aria-label'), await row.getAttribute('aria-label'));
+    assert.ok((await sameName.locator('.lp-variant-location').textContent()).includes('another'));
     assert.equal(await sameName.locator('.lp-index-dot-open').count(), 0, 'a same-name project at a different path is not open');
     await sameName.locator('..').locator('.lp-index-pin').click();
     await page.locator('.lp-index-pinned [data-key="index:file:///projects/another/account-project"]').waitFor();
