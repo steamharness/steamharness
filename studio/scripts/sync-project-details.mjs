@@ -5,6 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 const files = {
   'details.ts': 'studioProjectDetailsView.ts',
   'details.css': 'media/studioProjectDetailsView.css',
+  '../project-card-metadata/artwork.css': 'media/studioProjectArtwork.css',
   'local-usage.ts': 'studioProjectUsageView.ts',
 };
 const write = process.argv.includes('--write');

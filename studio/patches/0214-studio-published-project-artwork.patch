@@ -1,0 +1,363 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index d8af2764970503bd0eafc29ad16149cdef9f646a..a322fd15706ffbe52d8a040c82f282423041aa8c 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -152,13 +152,12 @@
+ .lp-library-item:is(:hover,:focus-within) .lp-card-more { opacity: 1; }
+ .lp-artwork {
+ 	/* Keep the tile's hue even for near-white or near-black tiles; let the theme supply the lightness of the cover. */
+-	--ink: hsl(from var(--lp-art-accent,gray) h min(s,55) 48);
++	--sh-art-accent: var(--lp-art-accent,gray); --sh-art-base: var(--lp-side); --ink: var(--sh-art-ink);
+ 	--lp-art-surface: color-mix(in srgb,var(--ink) 22%,var(--lp-side));
+ 	--lp-art-outline: color-mix(in srgb,var(--lp-strong) 60%,var(--lp-art-surface));
+ 	display: grid; place-items: center; position: relative; isolation: isolate; overflow: hidden; width: 100%; aspect-ratio: 16/9;
+-	background-color: var(--lp-art-surface); background-image: repeating-linear-gradient(128deg,transparent 0 30px,color-mix(in srgb,var(--ink) 8%,transparent) 30px 31px);
+ }
+-:is(.hc-black,.hc-light) .lp-artwork { --lp-art-surface: color-mix(in srgb,var(--ink) 12%,var(--lp-bg)); --lp-art-outline: var(--vscode-contrastBorder,var(--lp-strong)); background-image: none; }
++:is(.hc-black,.hc-light) .lp-artwork { --lp-art-surface: color-mix(in srgb,var(--ink) 12%,var(--lp-bg)); --lp-art-outline: var(--vscode-contrastBorder,var(--lp-strong)); background-image: none; background-color: var(--lp-art-surface); }
+ .lp-art-stack { width: 43%; height: 58%; position: relative; display: grid; place-items: center; container-type: size; }
+ .lp-art-stack > * { --lp-art-mark-size: min(54cqw,78cqh); grid-area: 1/1; width: var(--lp-art-mark-size); height: var(--lp-art-mark-size); border-radius: 12%; object-fit: contain; box-shadow: 0 2px 6px #0003; }
+ .lp-art-stack > :is(img,.lp-art-file) { outline: var(--vscode-strokeThickness,1px) solid var(--lp-art-outline); }
+diff --git a/src/vs/workbench/browser/media/studioProjectArtwork.css b/src/vs/workbench/browser/media/studioProjectArtwork.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..4fc16ea1ce2f3749901ba5b5b49f264c1f20d941
+--- /dev/null
++++ b/src/vs/workbench/browser/media/studioProjectArtwork.css
+@@ -0,0 +1,30 @@
++/* The tile supplies the hue; the host supplies the light or dark surface. */
++.sh-project-art {
++  --sh-art-ink: hsl(from var(--sh-art-accent, gray) h min(s,55) 48);
++  background-color: var(--sh-art-fill, color-mix(in srgb, var(--sh-art-ink) 22%, var(--sh-art-base, Canvas)));
++  background-image: repeating-linear-gradient(128deg, transparent 0 30px, color-mix(in srgb, var(--sh-art-ink) 8%, transparent) 30px 31px);
++  display: grid;
++  place-items: center;
++  overflow: hidden;
++  isolation: isolate;
++  position: relative;
++}
++.sh-project-art > .sh-project-art-avatar {
++  display: block;
++  width: 23%;
++  max-height: 64%;
++  aspect-ratio: 1;
++  object-fit: cover;
++  border-radius: 12%;
++  box-shadow: 0 2px 6px #0003;
++}
++.sh-project-art > .sh-project-art-background {
++  position: absolute;
++  inset: 0;
++  width: 100%;
++  height: 100%;
++  object-fit: cover;
++}
++@media (forced-colors: active) {
++  .sh-project-art { background-image: none; background-color: Canvas; }
++}
+diff --git a/src/vs/workbench/browser/media/studioProjectDetailsView.css b/src/vs/workbench/browser/media/studioProjectDetailsView.css
+index a9c911a9cb363c504591cccf2080e6908e2ba686..9b2bb34d20a08eafbee4597762e347c58b07ff44 100644
+--- a/src/vs/workbench/browser/media/studioProjectDetailsView.css
++++ b/src/vs/workbench/browser/media/studioProjectDetailsView.css
+@@ -99,3 +99,7 @@
+ .lp-project-details .studio-project-action.lp-primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground,#fff); padding-inline: 12px; }
+ .lp-project-details .studio-project-action.lp-primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground,var(--vscode-button-background)); }
+ .lp-project-details .studio-project-action.lp-primary > .codicon { color: inherit; }
++
++.lp-published-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--vscode-textLink-foreground); }
++
++.lp-store-glyph { width: 1.1em; height: 1.1em; display: inline-block; background-color: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10 5 4h14l2 6M3 10a3 3 0 0 0 5 2 3 3 0 0 0 4 0 3 3 0 0 0 4 0 3 3 0 0 0 5-2M5 13v7h14v-7M9 20v-5h5v5'/%3E%3C/svg%3E") center/contain no-repeat; }
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 13a5eddcb2366b195ff17338648b469170bf0113..6ecded3882c3fd5c380866b9a3e776fcb1b1beab 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -15,6 +15,7 @@ import { InstantiationType, registerSingleton } from '../../../../platform/insta
+ import { IProductService } from '../../../../platform/product/common/productService.js';
+ import { IStorageService } from '../../../../platform/storage/common/storage.js';
+ import { STEAMHARNESS_ICON_DATA_URI } from '../../../common/studioBranding.js';
++import { PublishedProjectLookup, type PublishedProjects } from '../../studioPublishedProjects.js';
+ import { projectDetails, projectRuntimeDependencyReader, type StudioProjectDetails, type StudioRuntimeDependencyReader } from '../../studioProjectDetails.js';
+ import { projectRuntimeDependencyView } from '../../studioProjectDetailsView.js';
+ import { projectUsageBridge, projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from '../../studioProjectUsage.js';
+@@ -23,6 +24,7 @@ import './media/studioStart.css';
+ type StudioOverviewFolder = Pick<StudioProjectDetails, 'uri' | 'name' | 'path'>;
+ 
+ interface StudioOverviewProject {
++	published?: boolean;
+ 	uri: string;
+ 	projectId?: string;
+ 	distribution?: StudioProjectDetails['distribution'];
+@@ -81,6 +83,8 @@ class StudioStartService extends Disposable implements IStudioStartService {
+ 	readonly onDidChangeSetupLog = this.setupLogChange.event;
+ 	readonly setupLogs = new Map<string, string>();
+ 	private readonly visible = new Set<string>();
++	private sourceState?: StudioStartState;
++	private readonly published = new PublishedProjectLookup();
+ 	state: StudioStartState | undefined;
+ 
+ 	constructor(@ICommandService private readonly commands: ICommandService) {
+@@ -91,7 +95,15 @@ class StudioStartService extends Disposable implements IStudioStartService {
+ 				|| !Array.isArray(state.recent) || !Array.isArray(state.pending)) {
+ 				return;
+ 			}
+-			this.state = state;
++			const present = () => ({...state, projects: state.projects.map(p => {
++				const info = this.published.get(p.projectId);
++				return info ? {...p, name:info.name, avatarUrl:info.avatarUrl, published:true} : p;
++			})});
++			this.published.update(state.platform ? state.projects.flatMap(p => p.projectId ? [p.projectId] : []) : [], state.workspaceOwner ?? '',
++				state.platform ? ids => this.commands.executeCommand<PublishedProjects>('studio.internalReadPublishedProjects', ids) : undefined,
++				() => { if (this.sourceState === state) { this.state = present(); this.change.fire(); } });
++			this.sourceState = state;
++			this.state = present();
+ 			const pending = new Set(state.pending.map(project => project.id));
+ 			for (const id of this.setupLogs.keys()) {
+ 				if (!pending.has(id)) { this.setupLogs.delete(id); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadCards.ts b/src/vs/workbench/browser/studioLaunchpadCards.ts
+index fc7e54857bf6a50f451aa8b791a67fb7236f0219..a6c39e5b69e5fe372e0ad42063c3e56b1782973b 100644
+--- a/src/vs/workbench/browser/studioLaunchpadCards.ts
++++ b/src/vs/workbench/browser/studioLaunchpadCards.ts
+@@ -3,6 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++import './media/studioProjectArtwork.css';
+ import { encodeBase64 } from '../../base/common/buffer.js';
+ import { URI } from '../../base/common/uri.js';
+ import type { ICommandService } from '../../platform/commands/common/commands.js';
+@@ -17,6 +18,7 @@ export { picture } from '../browser/studioUiElements.js';
+ export interface LibraryArtwork {
+ 	cover?: { name: string; mtime: number };
+ 	accentColor?: string;
++	backgroundColor?: string;
+ 	entries?: string[];
+ 	files?: string[];
+ 	entryTypes?: string[];
+@@ -24,6 +26,7 @@ export interface LibraryArtwork {
+ 
+ export interface LaunchpadProject extends StudioProjectDetails {
+ 	pinnedAt?: number;
++	publishedCoverKey?: string;
+ 	artwork?: LibraryArtwork;
+ 	builtin?: true;
+ 	managed?: true;
+@@ -92,7 +95,7 @@ export function openProjectLabel(p: LaunchpadProject, t: StudioLabel): string {
+ 
+ /** Use real entry identities or file names; never fetch a URL supplied by a local manifest. */
+ function artwork(art: LibraryArtwork | undefined, fallback: HTMLElement, fallbackType: string | undefined, cover?: string | Promise<string | undefined>): HTMLElement {
+-	const surface = element('span', 'lp-artwork'); surface.setAttribute('aria-hidden', 'true');
++	const surface = element('span', 'lp-artwork sh-project-art'); surface.setAttribute('aria-hidden', 'true');
+ 	const stack = element('span', 'lp-art-stack');
+ 	const marks = art?.entries?.filter(src => src.startsWith('data:image/')).slice(0, 3).map(src => picture(src));
+ 	let accent = art?.accentColor;
+@@ -110,6 +113,7 @@ function artwork(art: LibraryArtwork | undefined, fallback: HTMLElement, fallbac
+ 		stack.append(fallback);
+ 	}
+ 	if (typeof accent === 'string' && /^#[\da-f]{6}$/i.test(accent)) { surface.style.setProperty('--lp-art-accent', accent); }
++	if (art?.backgroundColor && /^#[\da-f]{6}$/i.test(art.backgroundColor)) { surface.style.setProperty('--sh-art-fill', art.backgroundColor); }
+ 	surface.append(stack);
+ 	if (cover) {
+ 		void Promise.resolve(cover).then(src => {
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index d940d8a03db40935dd5c182234d270e3bc512160..094e2b59f341c6c100a56353cc8355890b4475a0 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -14,7 +14,8 @@ import { IContextMenuService } from '../../platform/contextview/browser/contextV
+ import type { IHoverService } from '../../platform/hover/browser/hover.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+ import { projectDetails, type StudioRuntimeDependencyReader } from './studioProjectDetails.js';
+-import { projectBotAction, projectBotManagementLabel, projectDetailActionGroup, projectRuntimeDependencyView, type ProjectBotAction } from './studioProjectDetailsView.js';
++import { PublishedProjectLookup, type PublishedReader } from './studioPublishedProjects.js';
++import { publishedBadge, projectBotAction, projectBotManagementLabel, projectDetailActionGroup, projectRuntimeDependencyView, type ProjectBotAction } from './studioProjectDetailsView.js';
+ import { projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from './studioProjectUsage.js';
+ import { edition, LaunchpadProject, libraryArtwork, openProjectLabel, projectMark, typeLabel } from './studioLaunchpadCards.js';
+ import { libraryVariants, type LibraryVariant } from './studioLaunchpadVariants.js';
+@@ -31,6 +32,8 @@ type DetailActionSource = 'local' | 'account';
+ interface DetailActionState { key: string; items: LibraryDetailAction[]; loading?: boolean }
+ 
+ export interface LibraryActions {
++	readPublished?: PublishedReader;
++	publishedCover?(key: string): Promise<string | undefined>;
+ 	create(): void;
+ 	importProjects(): void;
+ 	project(p: LaunchpadProject, entryId?: string): void;
+@@ -88,6 +91,8 @@ export class LaunchpadLibrary extends Disposable {
+ 	private readonly runningActions = new Set<string>();
+ 	private updateDetailActions?: () => void;
+ 	private projects = new Map<string, LaunchpadProject>();
++	private originals = new Map<string, LaunchpadProject>();
++	private readonly published = new PublishedProjectLookup();
+ 	private history = new Set<string>();
+ 	private selected?: string;
+ 	private pendingSelection?: string;
+@@ -171,8 +176,8 @@ export class LaunchpadLibrary extends Disposable {
+ 				this.render();
+ 			} else { this.content.removeAttribute('aria-busy'); }
+ 		}
+-		if (loading) { this.signature = ''; return; }
+-		const signature = JSON.stringify([recent, windows, actionScope, workspaceOwner, category, builtinProjects, preview]); if (signature === this.signature) { return; }
++		if (loading) { this.published.update([], '', undefined, () => {}); this.originals.clear(); this.signature = ''; return; }
++		const signature = JSON.stringify([recent, windows, actionScope, workspaceOwner, category, builtinProjects, preview]); if (signature === this.signature) { this.readPublished(); return; }
+ 		this.signature = signature; this.history = new Set(recent.map(p => p.uri));
+ 		this.category = category;
+ 		this.linkedProjects = new Set(category?.projectUris);
+@@ -186,7 +191,9 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.projects = new Map(recent.map(p => [p.uri, p]));
+ 		for (const p of windows) { if (!this.projects.has(p.uri)) { this.projects.set(p.uri, p); } }
+ 		for (const p of builtinProjects) { this.projects.set(p.uri, p); }
+-		this.variants = libraryVariants([...this.projects.values()].filter(p => !p.builtin), this.t);
++		this.originals = new Map(this.projects);
++		this.readPublished();
++		this.applyPublished();
+ 		for (const uri of this.activeProjects) {
+ 			const current = this.projects.get(uri), prior = previously.get(uri);
+ 			if (!current || current.missing || current.projectId !== prior?.projectId || current.distribution !== prior?.distribution || current.managed !== prior?.managed) {
+@@ -201,6 +208,24 @@ export class LaunchpadLibrary extends Disposable {
+ 		}
+ 	}
+ 
++	private readPublished(): void {
++		this.published.update([...this.originals.values()].flatMap(p => !this.preview && !p.builtin && !p.managed && p.projectId ? [p.projectId] : []),
++			`${this.workspaceOwner ?? ''}/${this.actionScope}`, this.actions.readPublished, () => {
++				if (this._store.isDisposed) { return; }
++				this.applyPublished(); this.render();
++			});
++	}
++
++	private applyPublished(): void {
++		this.projects = new Map([...this.originals].map(([uri,p]) => {
++			const info = !p.builtin && !p.managed ? this.published.get(p.projectId) : undefined;
++			if (!info) { return [uri, p]; }
++			return [uri, { ...p, name: info.name, avatarUrl: info.avatarUrl, published: true, publishedCoverKey: info.coverKey,
++				artwork: { entries: [info.avatarUrl], accentColor: info.accentColor, backgroundColor: info.backgroundColor } }];
++		}));
++		this.variants = libraryVariants([...this.projects.values()].filter(p => !p.builtin), this.t);
++	}
++
+ 	resetFilters(): void {
+ 		this.homeScroll = this.shelf.scrollTop = 0;
+ 		this.searchCollapsed.clear();
+@@ -432,6 +457,7 @@ export class LaunchpadLibrary extends Disposable {
+ 				b.append(caption);
+ 				b.setAttribute('aria-label', [p.name, variant.edition, variant.version, variant.location].filter(Boolean).join(' · '));
+ 			} else { b.append(element('span', 'lp-ellipsis', p.name)); }
++			if (p.published) { b.append(publishedBadge(document, this.t)); }
+ 			b.title = p.path; b.dataset.key = 'index:' + p.uri;
+ 			if (p.uri === this.selected) { b.setAttribute('aria-current', 'page'); }
+ 			this.bindMenu(b, p); return b;
+@@ -660,9 +686,9 @@ export class LaunchpadLibrary extends Disposable {
+ 			for (const p of projects) {
+ 				const item = element('article', 'lp-library-item');
+ 				const b = button('', '', () => this.show(p.uri), 'lp-library-card'); b.dataset.key = group + ':' + p.uri; b.title = p.path;
+-				const art = libraryArtwork(p, p.artwork?.cover && this.actions.cover(p));
++				const art = libraryArtwork(p, p.publishedCoverKey ? this.actions.publishedCover?.(p.publishedCoverKey) : p.artwork?.cover && this.actions.cover(p));
+ 				const meta = element('span', 'lp-caption'); meta.append(element('strong', 'lp-ellipsis', p.name));
+-				const tags = element('span', 'lp-card-tags'); tags.append(element('span', 'lp-edition', edition(p, t)));
++				const tags = element('span', 'lp-card-tags'); if (p.published) { tags.append(publishedBadge(document, t)); } tags.append(element('span', 'lp-edition', edition(p, t)));
+ 				if (p.projectType) { tags.append(element('small', '', typeLabel(p.projectType, t))); }
+ 				if (p.windowId !== undefined || p.missing) { tags.append(element('small', 'lp-state', p.missing ? t('Not found', '路径失效') : p.dirty ? t('Unsaved', '未保存') : t('Open', '已打开'))); }
+ 				const variant = this.variants.get(p.uri);
+diff --git a/src/vs/workbench/browser/studioProjectDetailsView.ts b/src/vs/workbench/browser/studioProjectDetailsView.ts
+index afad1b82517c8eb0cb4b9f17ff482579551138ac..9df73809bb495c388eeb49438deadfaeebac249a 100644
+--- a/src/vs/workbench/browser/studioProjectDetailsView.ts
++++ b/src/vs/workbench/browser/studioProjectDetailsView.ts
+@@ -17,6 +17,7 @@ export interface ProjectDetailsEntry {
+ }
+ 
+ export interface ProjectDetailsData {
++	published?: boolean;
+ 	kind: 'folder' | 'workspace';
+ 	uri: string;
+ 	name: string;
+@@ -210,11 +211,20 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
+ }
+ 
+ /** The shared details layout has no actions or host-only status unless supplied by its caller. */
++export function publishedBadge(doc: Document, t: ProjectDetailsLabel): HTMLElement {
++	const badge = element(doc, 'span', 'lp-published-badge');
++	const mark = element(doc, 'span', 'lp-store-glyph');
++	mark.setAttribute('aria-hidden', 'true');
++	badge.append(mark, element(doc, 'span', '', t('Store', '商店')));
++	return badge;
++}
++
+ export function renderProjectDetails(doc: Document, project: ProjectDetailsData, t: ProjectDetailsLabel, options: ProjectDetailsOptions = {}): HTMLElement {
+ 	const page = element(doc, 'article', 'lp-project-details');
+ 	const head = element(doc, 'header', 'lp-detail-head'), mark = element(doc, 'span', 'lp-detail-mark');
+ 	mark.append(projectDetailMark(doc, project.avatarUrl, options.fallbackIcon ?? 'package'));
+ 	const identity = element(doc, 'div', 'lp-detail-identity'), title = element(doc, options.title ?? 'h1', 'lp-detail-title', project.name);
++	if (project.published) { identity.append(publishedBadge(doc, t)); }
+ 	title.tabIndex = -1; title.dataset.key = 'detail:' + project.uri;
+ 	identity.append(element(doc, 'span', 'lp-section-kicker', t('Project details', '项目详情')), title);
+ 	const heading = element(doc, 'div', 'lp-detail-project');
+diff --git a/src/vs/workbench/browser/studioPublishedProjects.ts b/src/vs/workbench/browser/studioPublishedProjects.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..fc83296479615b003a31c1e4524672c71b3ef017
+--- /dev/null
++++ b/src/vs/workbench/browser/studioPublishedProjects.ts
+@@ -0,0 +1,40 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++export interface PublishedProject {
++	name: string;
++	avatarUrl: string;
++	accentColor: string;
++	backgroundColor?: string;
++	coverKey?: string;
++}
++export type PublishedProjects = Record<string, PublishedProject>;
++export type PublishedReader = (ids: readonly string[]) => Promise<PublishedProjects | undefined>;
++
++/** A transient presentation overlay. Never persist remote names or artwork into the scanned library. */
++export class PublishedProjectLookup {
++	private key = '';
++	private validUntil = 0;
++	private items: PublishedProjects = {};
++	private request = 0;
++	private changed?: () => void;
++	get(id?: string): PublishedProject | undefined { return id && Object.hasOwn(this.items, id) ? this.items[id] : undefined; }
++	update(ids: readonly string[], scope: string, read: PublishedReader | undefined, changed: () => void): void {
++		this.changed = changed;
++		const projects = [...new Set(ids)].sort();
++		const key = JSON.stringify([scope, projects]);
++		if (this.key === key && Date.now() < this.validUntil) { return; }
++		const previous = this.key;
++		this.key = key; this.validUntil = Date.now() + 30_000;
++		const request = ++this.request;
++		if (previous !== key) { this.items = {}; }
++		if (!read || !projects.length) { return; }
++		void read(projects).catch(() => undefined).then(result => {
++			if (request !== this.request) { return; }
++			this.items = result ?? {};
++			this.changed?.();
++		});
++	}
++}
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 2bda444176d129290319aa76795dab76659cead5..069159521b298f9a9075f8c8fce54c7ce65feb08 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -170,6 +170,8 @@ export class StudioWebLaunchpad extends Disposable {
+ 			runDetailAction: (project, action) => this.runFolderBotAction(project, action),
+ 			usage: projectUsageBridge(commands, clipboard, storage, () => this.account?.workspaceOwner, value => this.localUri(URI.parse(value))?.toString() ?? value),
+ 			readRuntimeDependencies: projectRuntimeDependencyReader(commands, value => this.localUri(URI.parse(value))?.toString()),
++			readPublished: async ids => this.start.state?.platform ? commands.executeCommand('studio.internalReadPublishedProjects', ids) : undefined,
++			publishedCover: async key => this.start.state?.platform ? commands.executeCommand('studio.internalReadPublishedArtwork', key) : undefined,
+ 			readActivity: async projects => {
+ 				const local = new Map(projects.flatMap(row => {
+ 					const uri = this.localUri(URI.parse(row.uri));
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 45b9bd8bbc8f3bd16aa0b971b0d350be52c1445f..04a1ac8387bcb2b50b16fec54ebe0f474f884755 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -190,6 +190,8 @@ export class StudioLaunchpad extends Disposable {
+ 			openProjectSchedules: (project, entryId) => run(commands.executeCommand('studio.internalOpenProjectSchedules', { uri: project.uri, entryId })),
+ 			settings: () => run(commands.executeCommand('studio.openSettings', { section: 'account', target: 'user' })),
+ 			cover: projectCoverReader(files),
++			readPublished: async ids => this.start.state?.platform ? commands.executeCommand('studio.internalReadPublishedProjects', ids) : undefined,
++			publishedCover: async key => this.start.state?.platform ? commands.executeCommand('studio.internalReadPublishedArtwork', key) : undefined,
+ 			readActivity: projects => commands.executeCommand<string[] | undefined>('studio.internalReadLibraryActivity', projects),
+ 			detailActions: async (project, source) => {
+ 				if (!this.start.state?.platform || !project.uri.startsWith('file:') || (project.missing && !project.managed)) { return []; }

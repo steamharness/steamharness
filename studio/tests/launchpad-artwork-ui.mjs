@@ -36,6 +36,27 @@ async function checkFolderCoverSize(page) {
   }
 }
 
+async function checkPublishedIdentity(page) {
+  await page.evaluate(() => {
+    const main = document.querySelector('main');
+    main.innerHTML = '<div class="studio-launchpad"><div class="lp-panels"></div></div>';
+    const avatar = window.cards.projectAvatarDataUrl({ icon: 'database', iconBackgroundColor: '#336699' }, 'bot');
+    const row = { uri:'file:///demo', path:'/demo', kind:'folder', name:'Scanned bot', projectId:'demo', projectType:'bot', lastOpened:1 };
+    const library = new window.cards.LaunchpadLibrary(en => en, {hoverService:{setupDelayedHover:()=>({dispose(){}})},
+      readPublished: async ids => Object.fromEntries(ids.filter(id => id === 'demo').map(id => [id,{ name:'Published bot',avatarUrl:avatar,accentColor:'#336699',backgroundColor:'#f1e7dd' }])) });
+    main.querySelector('.lp-panels').append(library.element);
+    library.update([row], [], true, 'account');
+  });
+  await page.waitForFunction(() => document.querySelector('.lp-library-card .lp-caption strong')?.textContent === 'Published bot');
+  const card = page.locator('.lp-library-card').first();
+  assert.equal(await card.locator('.lp-published-badge').innerText(), 'Store');
+  assert.equal(await card.locator('.sh-project-art').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(241, 231, 221)');
+  await card.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator('.lp-project-details .lp-detail-title').innerText(), 'Published bot');
+  assert.equal(await page.locator('.lp-project-details .lp-published-badge').innerText(), 'Store');
+}
+
 export async function checkLibraryPalette(browser) {
   const bundle = await build({ stdin: { resolveDir: root, contents: `
     import '${kernel}/media/studioLaunchpad.css';
@@ -107,6 +128,7 @@ export async function checkLibraryPalette(browser) {
     }
     assert.notDeepEqual(backgrounds[0], backgrounds[1], 'changing theme updates the same mounted cards');
     await checkFolderCoverSize(page);
+    await checkPublishedIdentity(page);
   } finally { await page.close(); }
 }
 

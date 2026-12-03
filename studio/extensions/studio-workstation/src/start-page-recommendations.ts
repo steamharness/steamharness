@@ -30,7 +30,7 @@ export function normalizeStartRecommendations(items: StartRecommendation[]): Sta
       ...(typeof item.description === 'string' ? { description: item.description.slice(0, 500) } : {}),
       ...(typeof item.version === 'string' ? { version: item.version.slice(0, 64) } : {}),
       ...(typeof item.projectType === 'string' ? { projectType: item.projectType.slice(0, 32) } : {}),
-      avatarUrl: typeof item.avatarUrl === 'string' && item.avatarUrl.startsWith('data:image/svg+xml,') ? item.avatarUrl : (() => {
+      avatarUrl: typeof item.avatarUrl === 'string' && (item.avatarUrl.startsWith('data:image/svg+xml,') || (item.avatarUrl.length <= 7_000_000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(item.avatarUrl))) ? item.avatarUrl : (() => {
         const kind = item.projectType === 'bot' || item.projectType === 'kanban' ? item.projectType : 'workflow';
         return projectAvatarDataUrl({ ...normalizeProjectCardMetadata(item.projectCard, kind), iconUrl: undefined }, kind);
       })(),

@@ -1,3 +1,4 @@
+import { projectPresentation, type ProjectListingPresentation } from "@steamharness/project-card-metadata/presentation";
 import './localization-host';
 import { t } from './localization';
 import * as vscode from 'vscode';
@@ -230,6 +231,14 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
         recent.refresh();
       } else await saveRecent(rows => rows.filter(row => row.pinnedAt), true);
     }
+  });
+  register('studio.internalReadPublishedProjects', async (ids: string[]) => {
+    const records = await vscode.commands.executeCommand<Record<string, ProjectListingPresentation & {coverKey?: string}>>('studio.internalReadListingAppearance', ids);
+    return Object.fromEntries(Object.entries(records ?? {}).map(([id, listing]) => {
+      const display = projectPresentation('', listing.projectCard, 'workflow', listing);
+      return [id, {name:display.name, avatarUrl:display.avatarUrl, accentColor:display.projectCard.iconBackgroundColor,
+        backgroundColor:display.backgroundColor, coverKey:listing.coverKey}];
+    }));
   });
   register('studio.internalDetectProjectTypes', (uris: string[]) => icons.resolveMany(Array.isArray(uris) ? uris.filter(uri => typeof uri === 'string').slice(0, 500) : []));
   const listBuiltinProjectDirectories = launcher.listBuiltinProjectDirectories;

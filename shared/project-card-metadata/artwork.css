@@ -1,0 +1,30 @@
+/* The tile supplies the hue; the host supplies the light or dark surface. */
+.sh-project-art {
+  --sh-art-ink: hsl(from var(--sh-art-accent, gray) h min(s,55) 48);
+  background-color: var(--sh-art-fill, color-mix(in srgb, var(--sh-art-ink) 22%, var(--sh-art-base, Canvas)));
+  background-image: repeating-linear-gradient(128deg, transparent 0 30px, color-mix(in srgb, var(--sh-art-ink) 8%, transparent) 30px 31px);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  isolation: isolate;
+  position: relative;
+}
+.sh-project-art > .sh-project-art-avatar {
+  display: block;
+  width: 23%;
+  max-height: 64%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 12%;
+  box-shadow: 0 2px 6px #0003;
+}
+.sh-project-art > .sh-project-art-background {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+@media (forced-colors: active) {
+  .sh-project-art { background-image: none; background-color: Canvas; }
+}
