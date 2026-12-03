@@ -30,6 +30,21 @@ interface OutputEntry { key: string; item?: OutputItem; answer?: ResolvedInput; 
 interface ActivityGroup { root: HTMLDetailsElement; list: HTMLDivElement }
 type OutputBlock = OutputEntry | { key: string; entries: OutputEntry[] };
 
+const memoryWriteTools = new Set(['memory_save', 'memory_update', 'memory_delete', 'memory_link', 'memory_unlink']);
+
+function isMemoryMaintenance(block: OutputBlock): boolean {
+  if (!('entries' in block)) return false;
+  let hasWrite = false;
+  for (const { item, activity } of block.entries) {
+    if (activity?.kind === 'reasoning') continue;
+    const tool = activity?.toolName;
+    if (item?.metadata?.kind !== 'agent-part' || !tool) return false;
+    if (memoryWriteTools.has(tool)) hasWrite = true;
+    else if (tool !== 'memory_get' && tool !== 'memory_search') return false;
+  }
+  return hasWrite;
+}
+
 export class ConversationOutput {
   readonly processToggle: HTMLButtonElement;
   private readonly views = new Map<string, OutputView>();
@@ -166,6 +181,17 @@ export class ConversationOutput {
       if (isDelivery(block) || !('entries' in block) && (block.card || block.answer?.resultCard)) lastCardIndex = index;
     }
     if (finalIndex < 0) finalIndex = lastCardIndex;
+    const isAgentProse = (block: OutputBlock | undefined): boolean => !!block && !('entries' in block)
+      && block.item?.metadata?.kind === 'agent-part' && block.item.metadata.partType === 'text' && isFinal(block);
+    const finalIsAgentProse = isAgentProse(blocks[finalIndex]);
+    let firstFinalIndex = finalIndex;
+    // Late memory writes can split a reply into prose and a follow-up. Keep both
+    // visible without treating ordinary tool work or a recall-only lookup as part of the reply.
+    if (finalIsAgentProse) {
+      while (firstFinalIndex >= 2 && isMemoryMaintenance(blocks[firstFinalIndex - 1]) && isAgentProse(blocks[firstFinalIndex - 2])) {
+        firstFinalIndex -= 2;
+      }
+    }
     // A failed turn keeps its separate error message visible; all prior output
     // belongs to its process. Without an error, keep the available diagnostics.
     const failed = (message.status === 'failed' || message.status === 'timed_out') && !!message.error?.trim();
@@ -174,9 +200,10 @@ export class ConversationOutput {
       if (!('entries' in block) && block.answer?.resultCard) return false;
       if (failed) return true;
       if (!('entries' in block) && (block.card || block.item && ringOutputContent(block.item))) return false;
-      return index < finalIndex || 'entries' in block || !!block.answer || !!block.timer;
+      return index < firstFinalIndex || 'entries' in block || !!block.answer || !!block.timer;
     }));
-    const hasFinal = finalIndex >= 0 && !blocks.slice(finalIndex + 1).some(block => 'entries' in block);
+    const hasFinal = finalIndex >= 0 && !blocks.slice(finalIndex + 1).some(block => 'entries' in block
+      && !(finalIsAgentProse && isMemoryMaintenance(block) && block.entries.every(entry => entry.activity?.status === 'success')));
     const fold = collapseIntermediate && !message.pendingInput && !message.submittingInput && !message.cancelRequested
       && (failed || message.status === 'success' && !message.error && hasFinal) && intermediate.size > 0;
     if (fold && !this.process) {

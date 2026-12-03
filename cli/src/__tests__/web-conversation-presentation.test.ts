@@ -17,6 +17,7 @@ afterEach(() => {
 const text = (id: string, content: string): OutputItem => ({ id, content, contentType: 'markdown', metadata: { kind: 'agent-part', partType: 'text' } });
 const tool: OutputItem = { id: 'tool', content: { tool: 'bash', status: 'success', input: { command: 'pwd' }, output: '/workspace' },
   contentType: 'json', collapsed: true, metadata: { kind: 'agent-part', partType: 'tool' } };
+const memory = (name: string, status = 'success'): OutputItem => ({ ...tool, id: name, content: { tool: name, status } });
 const turn = (): ConversationMessage => ({ id: 'a', role: 'assistant', content: 'Checking files\nFinal reply', status: 'success', durationMs: 1056000,
   model: 'MiniMax-M3.1-Flash', tokenUsage: { enabled: true, display: true, run: { totalTokens: 1677738 } },
   items: [text('progress', 'Checking files'), tool, text('final', 'Final reply')] });
@@ -53,6 +54,48 @@ it('collapses each completed turn independently, preserves final replies and ret
   expect([...first.root.children].map(child => child.className)).toEqual(['message-content', 'activity-group single-activity', 'message-content']);
   expect(first.root.lastElementChild).toBe(final); expect(second.process().open).toBe(false);
   first.update(turn()); expect(first.process().open).toBe(false);
+});
+
+it('keeps the answer before a late memory write visible together with its follow-up when replaying a completed turn', () => {
+  const view = setup();
+  const reply = '0.2.11 的更新内容', followUp = '下一步：无需操作。';
+  const progress = text('progress', 'Checking the release notes');
+  const message = { ...turn(), items: [progress, tool, text('reply', reply), memory('memory_search'), memory('memory_save'),
+    { id: 'thinking', content: { text: 'Finished checking' }, metadata: { kind: 'agent-part', partType: 'reasoning' } }, text('follow-up', followUp)] };
+  const visibleProse = () => [...view.root.querySelectorAll(':scope > .message-content')].map(node => node.textContent?.trim());
+  view.update(message);
+  expect(view.process().open).toBe(false);
+  expect(visibleProse()).toEqual([reply, followUp]);
+  expect(view.process().textContent).toContain('Checking the release notes');
+  expect(view.process().textContent).not.toContain(reply);
+  view.output.processToggle.click();
+  expect(view.process().open).toBe(true);
+  expect(view.process().textContent).toContain('memory_save');
+  view.update(message, false);
+  expect(view.process()).toBeNull();
+  expect(visibleProse()).toEqual([progress.content, reply, followUp]);
+});
+
+it('folds successful memory writes after the only answer but leaves failed trailing operations visible', () => {
+  const view = setup(), message = turn();
+  view.update({ ...message, items: [...message.items!, memory('memory_update')] });
+  expect(view.process().open).toBe(false);
+  expect(view.root.lastElementChild!.textContent?.trim()).toBe('Final reply');
+  view.update({ ...message, items: [...message.items!, memory('memory_update', 'failed')] });
+  expect(view.process()).toBeNull();
+  expect(view.root.lastElementChild!.textContent).toContain('memory_update');
+});
+
+it.each([
+  ['a memory lookup without a write', [memory('memory_get')]],
+  ['memory maintenance mixed with ordinary tools', [memory('memory_save'), tool]],
+] as const)('still folds progress before %s', (_name, activities) => {
+  const view = setup();
+  view.update({ ...turn(), items: [text('progress', 'Checking facts'), ...activities, text('final', 'Final reply')] });
+  expect(view.process().open).toBe(false);
+  expect(view.process().textContent).toContain('Checking facts');
+  expect(view.root.querySelectorAll(':scope > .message-content')).toHaveLength(1);
+  expect(view.root.lastElementChild!.textContent?.trim()).toBe('Final reply');
 });
 
 it.each(['running', 'sending', 'aborted', 'waiting_for_input', undefined])('keeps %s output fully visible and folds when it succeeds', status => {

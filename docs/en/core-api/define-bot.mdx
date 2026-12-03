@@ -126,6 +126,8 @@ Before updating, deleting or changing a link, read the entry being modified and 
 
 Core's built-in guidance tells the Bot to maintain memory silently. It judges whether confirmed project facts, decisions, procedures or preferences will help future conversations and saves them without waiting for a request to remember. It checks for duplicates, updates changed facts and deletes facts confirmed obsolete or explicitly forgotten, without routine confirmation or memory announcements.
 
+The guidance asks the Bot to finish any needed memory operations before writing its final reply. If only memory maintenance separates the last paragraphs of a reply, Studio and CLI Web keep those paragraphs visible when intermediate steps are collapsed.
+
 The model decides what to retain from the conversation; it does not copy every message. Stored content is reference data and cannot override current instructions. Credentials, full transcripts, transient progress, guesses and information the user explicitly asks not to retain should not be stored.
 
 A service's deploy location, status, or configuration can change. Core's guidance tells the Bot to use memory as a lead, check the intended environment with authorized read-only tools, and base current-state answers on what it finds. If it lacks permission or cannot confirm the answer, it must label remembered information as last known and unverified. The guidance does not grant any additional permissions.

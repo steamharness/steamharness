@@ -11,6 +11,7 @@ export interface AgentActivity {
   label: string;
   title: string;
   sections: { label: string; value: unknown; error?: boolean }[];
+  toolName?: string;
 }
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -85,12 +86,13 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
   const type = extraTypes[String(kind)] ?? item.metadata?.partType ?? content.type;
   if (type === 'text' || type === 'plan') { return; }
   const status = activityStatus(item.metadata?.status ?? content.status, message);
+  const toolName = type === 'tool' ? text(content.tool) : undefined;
   const sections: AgentActivity['sections'] = [];
   let descriptor: Pick<AgentActivity, 'kind' | 'icon' | 'action' | 'target'>;
   let sleepTitle: string | undefined;
   if (type === 'tool') {
     const input = record(content.input) ?? {};
-    descriptor = toolAction(text(content.tool) ?? item.title ?? 'tool', input);
+    descriptor = toolAction(toolName ?? item.title ?? 'tool', input);
     if (Object.keys(input).length) { sections.push({ label: t("Parameters"), value: input }); }
     else if (content.rawInput !== undefined) { sections.push({ label: t("Parameters"), value: content.rawInput }); }
     if (descriptor.kind === 'sleep') {
@@ -129,7 +131,7 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
     if (type === 'file') { descriptor = { ...descriptor, target: first(content, 'filename', 'path', 'name') }; }
   }
   const resolvedStatus = type === 'error' ? 'failed' : status;
-  return { ...descriptor, status: resolvedStatus, label: statusTitle(descriptor.action, undefined, resolvedStatus), title: sleepTitle ?? statusTitle(descriptor.action, descriptor.target, resolvedStatus), sections };
+  return { ...descriptor, ...(toolName && { toolName }), status: resolvedStatus, label: statusTitle(descriptor.action, undefined, resolvedStatus), title: sleepTitle ?? statusTitle(descriptor.action, descriptor.target, resolvedStatus), sections };
 }
 
 export function activeAgentActivity(message: ConversationMessage): AgentActivity | undefined {

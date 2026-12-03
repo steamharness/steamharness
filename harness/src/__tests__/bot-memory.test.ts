@@ -366,8 +366,12 @@ for (const mode of ["enabled", "disabled", "source-disabled", "source-disabled-u
     const active = mode !== "disabled" && mode !== "source-disabled";
     const expected = !active ? [] : mode === "plan" || mode === "read-only" ? ["memory_get", "memory_search"] : BOT_MEMORY_TOOL_NAMES.filter(name => mode !== "host-disabled" || !disabledTools.has(name));
     assert.deepEqual(offered[0]!.filter(name => name.startsWith("memory_")), expected);
-    if (active) assert.match(requests[0]!, /Memories belong only to this Bot project and entry/);
-    else assert.doesNotMatch(requests[0]!, /Project memory is available/);
+    if (active) {
+      assert.match(requests[0]!, /Memories belong only to this Bot project and entry/);
+      assert.match(requests[0]!, /Complete any needed memory operations before writing the final reply/);
+      assert.match(requests[0]!, /Once you start the final reply, do not call memory tools again/);
+      assert.match(requests[0]!, /End with one self-contained answer to the current request/);
+    } else assert.doesNotMatch(requests[0]!, /Project memory is available/);
   });
 }
 
