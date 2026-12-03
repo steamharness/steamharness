@@ -50,7 +50,7 @@ import assert from "node:assert/strict";
 export async function checkStoreExperience({ page, t, enhanced }) {
   const tab = page.locator("#lp-tab-store"),
     home = page.locator(".studio-launchpad");
-  const title = t('Agent Store', 'Agent 商店');
+  const title = t('SteamHarness Store', 'SteamHarness 商店');
   if (enhanced) await page.evaluate(() => { window.storeFailure = true; });
   await tab.click();
   assert.equal(await tab.getAttribute('aria-selected'), 'true');
