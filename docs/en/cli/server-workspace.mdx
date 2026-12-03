@@ -27,6 +27,8 @@ pnpm exec steamharness workspace download <project-id> --target latest --path ./
 
 One archive contains every registered entry, dependency declaration, and Kanban artifact. It excludes Git, `node_modules`, runtime data, and credentials. After download, install dependencies and check resource grants and entry bindings.
 
+If a download fails, check `errMessage` first. See [workspace download](/en/cli/workspace/download) for permission errors and incompatible releases.
+
 ## Registration and ownership
 
 Client creation requests a Server identity. The CLI can explicitly create a project and replace the local aggregate identity with `upload --create`; `--group-id` selects its group. Confirm the intended identity and ownership first.

@@ -25,6 +25,8 @@ pnpm exec steamharness workspace download <project-id> --target latest --path ./
 
 入口文件和哈希全部通过检查后，才创建目标项目目录。缺失文件、损坏清单、运行数据或未登记的 `dist/` 文件会导致失败，并清理临时文件。
 
+如果 Server 拒绝下载，命令以非零状态退出，`errMessage` 保留服务器返回的原因。遇到不兼容的旧发行包时，选择其他版本，或请发布者用当前工具从源码重新构建并发布新版本；重新登录不会改变已有归档。
+
 下载完成后进入项目目录安装依赖。需要修改静态入口时重新构建，再运行 `steamharness check .`。
 
 ## 资源访问

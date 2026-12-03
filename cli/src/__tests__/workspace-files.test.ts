@@ -73,3 +73,13 @@ it("rejects oversized files before sending bytes to the server", async () => {
   await expect(main(["file-upload", projectId, "--file", source, ...connection])).rejects.toThrow(/50 MiB/);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it.each([undefined, { reason: "diagnostics, not a file list" }])("preserves the server's project download error without creating a directory", async data => {
+  const target = join(root, "project");
+  const errMessage = "This version uses an unsupported release format.";
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ errCode: 400, errMessage, data }, { status: 400 })));
+  await main(["download", projectId, "--target", "1.0.0", "--path", target, ...connection]);
+  expect(process.exitCode).toBe(1);
+  expect(JSON.parse(vi.mocked(console.log).mock.lastCall![0])).toEqual({ errCode: 400, errMessage });
+  await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+});

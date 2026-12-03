@@ -421,7 +421,12 @@ async function commandDownload(parsed: ParsedArgs): Promise<void> {
   const target = parsed.options.target ?? "latest";
   const result = await fetchApi<AggregateDownload>({ server: parsed.options.server, token: parsed.options.token,
     path: `/api/projects/${encodeURIComponent(projectId)}/${target === "draft" ? "files" : "source-files"}?target=${encodeURIComponent(target)}&includeBinary=true` });
-  assertApiOk(result); if (!result.data) throw new Error("Project download is unavailable.");
+  if (result.errCode !== 0) {
+    printApiResponse({ errCode: result.errCode, errMessage: result.errMessage });
+    assertApiOk(result);
+    return;
+  }
+  if (!result.data) throw new Error("Project download is unavailable.");
   const targetDir = parsed.options.path ? path.resolve(parsed.options.path) : path.join(resolveRepoRoot(), "workspace", "workflow", projectArg);
   await materializeAggregateDownload({ ...result.data, projectId }, targetDir);
   printApiResponse({ ...result, data: { projectId, path: targetDir, entries: (await readProjectManifestFromDirectory(targetDir)).entries } });

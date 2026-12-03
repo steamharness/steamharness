@@ -25,6 +25,8 @@ pnpm exec steamharness workspace download <project-id> --target latest --path ./
 
 The target project directory is created only after entry files and hashes pass validation. Missing files, damaged inventories, runtime data, or unregistered `dist/` files fail the download and trigger temporary-file cleanup.
 
+If the Server rejects a download, the command exits with a nonzero status and returns the Server's reason in `errMessage`. For an incompatible older release, choose another version or ask the publisher to rebuild from source with the current tools and publish a new version. Signing in again won't change the archive.
+
 Install dependencies in the downloaded directory. Rebuild modified static entries, then run `steamharness check .`.
 
 ## Resource access

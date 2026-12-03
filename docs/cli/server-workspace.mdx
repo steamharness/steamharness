@@ -25,6 +25,8 @@ pnpm exec steamharness workspace download <project-id> --target latest --path ./
 
 一个归档覆盖全部注册入口、依赖声明和 Kanban 产物，排除 Git、`node_modules`、运行数据与凭据。下载后安装依赖，再检查项目访问权限。
 
+下载失败时，先查看 `errMessage`。权限问题和旧发行包不兼容的处理方法见 [workspace download](/cli/workspace/download)。
+
 ## 注册与归属
 
 客户端创建流程会申请 Server 身份。CLI 的 `upload --create` 可显式创建项目并替换本地聚合身份，`--group-id` 选择归属组；操作前确认要使用的身份与归属。
