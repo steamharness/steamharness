@@ -158,6 +158,12 @@ test('API errors redact credentials and retain permission status', async () => {
   await assert.rejects(client.projects(signal()), error => error.status === 403 && error.message === 'Your project or group role does not allow this operation.' && !error.message.includes('private-token'));
 });
 
+test('a missing account upload grant shows the administrator instruction', async () => {
+  const client = new ProjectServerClient({ serverUrl:'https://steamharness.test', accessToken:'fixture' }, async () =>
+    Response.json({errCode:403,errMessage:'Permission denied.',data:{code:'projectUploadPermissionRequired'}}, {status:403}));
+  await assert.rejects(client.projects(signal()), error => error.status===403 && error.message === 'Ask a system administrator for project upload permission.');
+});
+
 test('only a read interrupted by the server is retried, once and within its original deadline', async () => {
   let count = 0; const signals = [];
   const interrupted = () => Response.json({ errCode: 503, errMessage: 'Network error.', data: { code: 'connectionInterrupted' } }, { status: 503 });

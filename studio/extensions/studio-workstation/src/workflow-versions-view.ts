@@ -348,7 +348,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     this.assertUploadAvailable(project, connection, signal);
     this.identities?.record(project.uri, id, connection, result);
     if (result.state === 'unregistered') throw new UploadManifestError(t('This project ID is not registered on this server. Open the source steamharness.json to request a server ID.'), true);
-    if (!result.canUpload) throw new Error(t('Your project or group role does not allow this operation.'));
+    if (!result.canUpload) throw new Error(t('Uploading requires account upload permission and a project or group role that can upload.'));
     const detail = await client.versions(id, signal);
     this.assertUploadAvailable(project, connection, signal);
     if (typeof detail?.id !== 'string' || detail.id.toLowerCase() !== id || !Array.isArray(detail.versions)) throw new Error(t('The server returned an invalid response.'));

@@ -120,9 +120,11 @@ export class ProjectServerClient {
       throw new AuthError(t('The server returned an invalid response.'), response.status);
     }
     if (!response.ok || payload.errCode !== 0 || payload.data === undefined) {
-      const message = response.status===403 ? t('Your project or group role does not allow this operation.') : response.status === 401 ? t('Sign-in expired. Sign in again.')
-        : payload.errMessage || t('SteamHarness Server request failed ({0}).', response.status);
       const details = payload.data as { code?: unknown } | undefined;
+      const message = response.status === 403 && details?.code === 'projectUploadPermissionRequired'
+        ? t('Ask a system administrator for project upload permission.')
+        : response.status === 403 ? t('Your project or group role does not allow this operation.') : response.status === 401 ? t('Sign-in expired. Sign in again.')
+        : payload.errMessage || t('SteamHarness Server request failed ({0}).', response.status);
       throw new ProjectApiError(message.replaceAll(this.connection.accessToken, '[redacted]'), response.status, payload.errCode,
         typeof details?.code === 'string' ? details.code : undefined);
     }

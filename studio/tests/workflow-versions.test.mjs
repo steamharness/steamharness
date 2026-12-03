@@ -271,7 +271,7 @@ test('guests can download published source but cannot upload', async t => {
   await f.command('studio.refreshVersions');
   await f.command('studio.uploadProject');
   assert.equal(f.state().canDownload, true);
-  assert.equal(f.uploads.length, 0); assert.match(f.errors.at(-1), /role does not allow/); assert.equal(f.uploadPanel, undefined);
+  assert.equal(f.uploads.length, 0); assert.match(f.errors.at(-1), /account upload permission and a project or group role/); assert.equal(f.uploadPanel, undefined);
 });
 
 test('downloads register exact version directories and open only the downloaded root in a new window', async t => {
@@ -549,7 +549,7 @@ test('duplicate version stops before distribution and opening the upload tab', a
 test('submit rechecks remote permission and version even after successful preflight', async t => {
   const f = fixture(t);
   f.input = () => { f.projects[0].access.capabilities = ['read', 'upload']; };
-  await f.command('studio.uploadProject'); await f.submit(); assert.match(f.uploadState.message, /role does not allow/);
+  await f.command('studio.uploadProject'); await f.submit(); assert.match(f.uploadState.message, /account upload permission and a project or group role/);
   f.projects[0].access.capabilities.push('publish');
   f.input = () => { f.versions.set(id, [{ version: f.manifest.version }]); };
   await f.submit(); assert.match(f.uploadState.message, /already exists/);
