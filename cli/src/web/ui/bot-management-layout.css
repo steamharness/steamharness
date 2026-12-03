@@ -1,0 +1,11 @@
+/* Project overview owns its dialog; the launchpad supplies this frame outside its webview. */
+.bot-panel-state-icon { margin-inline-end: 6px; vertical-align: middle; }
+.studio-embedded-bot-panel .bot-panel-state-icon { margin: 0; }
+body:not(.studio-embedded-bot-panel) .conversation-dialog:is(.bot-artifact-library,.bot-memory-dialog,.bot-settings-dialog) {
+  width: min(var(--bot-width,760px),calc(100% - 32px)); height: min(var(--bot-height,490px),calc(100dvh - 32px));
+  max-width: none; max-height: none; overflow: hidden; padding: 0; border-radius: 8px;
+}
+body:not(.studio-embedded-bot-panel) .conversation-dialog.bot-memory-dialog { --bot-width: 860px; --bot-height: 540px; }
+body:not(.studio-embedded-bot-panel) .conversation-dialog:is(.bot-artifact-library,.bot-memory-dialog,.bot-settings-dialog)[open] { display: grid; grid-template-rows: auto minmax(0,1fr); }
+body:not(.studio-embedded-bot-panel) :is(.bot-artifact-library,.bot-memory-dialog,.bot-settings-dialog) > header { padding: 14px clamp(16px,3vw,26px); }
+body:not(.studio-embedded-bot-panel) :is(.bot-artifact-library,.bot-memory-dialog,.bot-settings-dialog) > .dialog-body { min-height: 0; max-height: none; padding: 18px clamp(16px,3vw,26px) 24px; scrollbar-gutter: stable; }

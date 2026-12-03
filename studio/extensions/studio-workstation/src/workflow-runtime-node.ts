@@ -39,6 +39,7 @@ import { usingStudioWeb, studioPreview } from './remote-access-node';
 import { WorkflowScheduleRuntime } from './workflow-schedule-runtime';
 import { openProjectSchedules } from './workflow-schedule-view';
 import { createBotCredentialInteraction } from './bot-credentials';
+import { registerDesktopCredentialManager } from './desktop-bot-credential-manager';
 import { canAccessBotCredentialStorage } from './bot-credential-metadata';
 import { createBotCredentialTargetResolver } from './bot-credential-list';
 import { registerWebBotCredentialManagement } from './bot-credential-management';
@@ -96,7 +97,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       finally { subscription.dispose(); }
     };
   };
-  const botCredentials = createBotCredentialInteraction(context, undefined, () => currentData());
+  let desktopManager: ReturnType<typeof registerDesktopCredentialManager> | undefined;
+  const botCredentials = createBotCredentialInteraction(context, undefined, () => currentData(), desktop
+    ? (...args) => (desktopManager ??= registerDesktopCredentialManager(context))(...args) : undefined);
   const startSchedules = (scope: RuntimeScope) => new WorkflowScheduleRuntime(path.join(scope.data, 'schedules'), scope.data,
     directory => Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust', vscode.Uri.file(directory).toString(), false)).catch(() => false),
     async (target, workflowScheduleKey, signal) => {
@@ -276,20 +279,26 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return await credentialFolderTrusted(workdir) && await target.recheck();
     } } : target;
   };
-  const openCredentials = !desktop && !browser ? undefined : async (input: unknown, owner: unknown) => {
+  const openCredentials = !desktop && !browser ? undefined : async (input: unknown, owner: unknown, outlet?: string) => {
+    if (outlet !== undefined && (typeof outlet !== 'string' || !/^[a-f\d-]{36}$/iu.test(outlet))) return;
     const accountScope = await captureScope();
     const signal = AbortSignal.any([controller.signal, accountScope.lifetime.signal]);
     if (owner !== credentialOwner() || owner !== (accountScope.workspace?.owner ?? null)) return;
     const target = await resolveCredentialTarget(input);
-    if (target === 'untrusted') throw new Error(t('Trust the current workspace first.'));
+    if (target === 'untrusted') { if (outlet) return 'untrusted' as const; throw new Error(t('Trust the current workspace first.')); }
     if (!target || signal.aborted || owner !== credentialOwner()) return;
-    if (webCredentials) { await webCredentials.open(target, accountScope.workspace?.owner ?? null, signal); return; }
+    if (webCredentials) {
+      try { await webCredentials.open(target, accountScope.workspace?.owner ?? null, signal, outlet); }
+      catch (error) { if (outlet) return 'storage' as const; throw error; }
+      return;
+    }
     const { projectId, entryId, projectDirectory, instanceId, workdir } = target.scope;
     const result = await botCredentials({ id: projectId, folderPath: projectDirectory,
       folderBot: instanceId && workdir ? { id: instanceId, directory: workdir } : undefined,
       assistant: !instanceId && workdir ? { workdir } : undefined,
-    }, entryId, target.name, { action: 'manage' }, signal, undefined, async () => owner === credentialOwner() && await target.recheck());
-    if (result === 'busy') void vscode.window.showWarningMessage(t('A secure credential prompt is already open. Try again after closing it.'));
+    }, entryId, target.name, { action: 'manage' }, signal, undefined, async () => owner === credentialOwner() && await target.recheck(), undefined, outlet);
+    if (outlet && result === 'unavailable') return 'storage' as const;
+    if (result === 'busy') { if (outlet) return 'busy' as const; void vscode.window.showWarningMessage(t('A secure credential prompt is already open. Try again after closing it.')); }
   };
   const assertAvailable = (requiresWorkspaceTrust = true): void => {
     if (requiresWorkspaceTrust && !vscode.workspace.isTrusted) { throw new Error(t("Trust the current workspace first.")); }

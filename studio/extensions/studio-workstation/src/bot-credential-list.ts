@@ -20,7 +20,7 @@ export function createBotCredentialTargetResolver(options: {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return;
     const { uri, entryId, projectId } = input as Record<string, unknown>;
     if (typeof uri !== 'string' || uri.length > 16384 || entryId !== undefined && !isProjectEntryId(entryId)
-      || projectId !== undefined && (typeof projectId !== 'string' || !PROJECT_UUID_PATTERN.test(projectId))) return;
+      || projectId !== undefined && projectId !== '' && (typeof projectId !== 'string' || !PROJECT_UUID_PATTERN.test(projectId))) return;
     try {
       const resource = vscode.Uri.parse(uri, true);
       if (resource.scheme !== 'file' || resource.authority || resource.query || resource.fragment || !path.isAbsolute(resource.fsPath)) return;

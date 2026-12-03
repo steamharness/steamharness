@@ -107,7 +107,7 @@ for (const language of ['en', 'zh-cn']) {
     await new Promise(resolve => setImmediate(resolve));
   });
 
-  test(`credentials use the host manager for the chosen Bot entry, without a second library dialog (${language})`, t => {
+  test(`credentials share one modal and keep the chosen Bot entry (${language})`, t => {
     const calls = [];
     const f = fixture(t, language, { openBotCredentials: (p, entry) => calls.push([p.uri, entry]), project: () => assert.fail('Credentials opened a project') });
     const project = f.project('credential-aggregate', { entries: [
@@ -123,10 +123,15 @@ for (const language of ['en', 'zh-cn']) {
     assert.deepEqual(calls, []);
     controls()[0].click();
     assert.equal(controls()[0].getAttribute('aria-haspopup'), 'dialog');
+    assert.equal(f.library.element.querySelectorAll('dialog[open]').length, 1);
+    controls()[1].click();
+    assert.deepEqual(calls, [[project.uri, 'ops']]);
+    f.library.closeBotModal();
+    assert.equal(f.window.document.activeElement, controls()[0]);
     controls()[1].click();
     assert.deepEqual(calls, [[project.uri, 'ops'], [project.uri, 'qa']]);
-    assert.equal(f.library.element.querySelector('dialog'), null);
     f.library.show(other.uri);
+    assert.equal(f.library.element.querySelector('dialog'), null);
     assert.equal(controls().length, 0);
   });
 

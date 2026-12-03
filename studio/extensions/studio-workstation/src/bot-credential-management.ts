@@ -9,11 +9,11 @@ import { botCredentialKinds, MAX_BOT_CREDENTIAL_BYTES, parseStoredBotCredential,
   type BotCredentialResult, type BotCredentialSlot, type BotCredentialSummary } from './bot-credential-vault';
 
 const unavailable = () => new Error('Browser Bot credential storage is unavailable.');
-const keyPair = () => new Promise<{ publicKey: KeyObject; privateKey: KeyObject }>((resolve, reject) => {
+export const credentialKeyPair = () => new Promise<{ publicKey: KeyObject; privateKey: KeyObject }>((resolve, reject) => {
   generateKeyPair('rsa', { modulusLength: 2048 }, (error, publicKey, privateKey) => error ? reject(error) : resolve({ publicKey, privateKey }));
 });
 
-function openEnvelope(reply: unknown, privateKey: KeyObject, id: string): string | undefined | null {
+export function openCredentialEnvelope(reply: unknown, privateKey: KeyObject, id: string): string | undefined | null {
   if (!reply || typeof reply !== 'object') throw unavailable();
   const { status, iv, key, data } = reply as Record<string, unknown>;
   if (status === 'missing') return;
@@ -71,7 +71,7 @@ export function registerWebBotCredentialManagement(context: vscode.ExtensionCont
     if (active && await active.authorized() && requests.get(id) === active) return active.access;
   }));
 
-  async function open(target: BotCredentialTarget, owner: string | null, lifetime: AbortSignal): Promise<void> {
+  async function open(target: BotCredentialTarget, owner: string | null, lifetime: AbortSignal, outlet?: string): Promise<void> {
     const opening = ++generation;
     const controller = new AbortController(), signal = AbortSignal.any([lifetime, controller.signal]);
     const authorize = () => authorized(target, owner, signal);
@@ -91,7 +91,7 @@ export function registerWebBotCredentialManagement(context: vscode.ExtensionCont
     signal.addEventListener('abort', revoke, { once: true });
     session = { id, authorized: authorize, prefix, dispose() { signal.removeEventListener('abort', revoke); controller.abort(); } };
     try {
-      if (await vscode.commands.executeCommand('studio.internalShowWebBotCredentials', id, target.name) === false) throw unavailable();
+      if (await vscode.commands.executeCommand('studio.internalShowWebBotCredentials', id, target.name, ...(outlet ? [outlet] : [])) === false) throw unavailable();
     }
     catch (error) { close(id); throw error; }
   }
@@ -131,9 +131,9 @@ export function registerWebBotCredentialManagement(context: vscode.ExtensionCont
       async readForUse(slot, signal) {
         signal.throwIfAborted();
         const { name, kind } = slot;
-        const { publicKey, privateKey } = await keyPair();
+        const { publicKey, privateKey } = await credentialKeyPair();
         return invoke(signal, { action: 'read', slot: { name, kind }, publicKey: publicKey.export({ format: 'jwk' }) }, (value, id) => {
-          const secret = openEnvelope(value, privateKey, id);
+          const secret = openCredentialEnvelope(value, privateKey, id);
           return secret === null ? null : parseStoredBotCredential(slot, secret);
         });
       },

@@ -1,5 +1,6 @@
 import { t, locale } from '../localization';
 import { requestAction } from './action-dialog';
+import { botPanelStatus } from './bot-panel-status';
 import { requestBotArtifact } from './connection';
 import { iconButton, iconHtml } from './ui';
 import type { OutputItem } from '../workflow-types';
@@ -34,7 +35,7 @@ export class BotArtifactLibrary {
   private readonly fetchArtifact: typeof requestBotArtifact;
 
   constructor(private readonly options: { navigate?(id: string, artifact: string): void; request?: typeof requestBotArtifact;
-    save?(id: string, signal?: AbortSignal): Promise<Response>; onClose?(): void }) {
+    save?(id: string, signal?: AbortSignal): Promise<Response>; onClose?(): void; embedded?: boolean }) {
     this.fetchArtifact = options.request ?? requestBotArtifact;
     this.dialog.className = 'conversation-dialog bot-artifact-library';
     this.title.id = 'bot-artifact-title'; this.dialog.setAttribute('aria-labelledby', this.title.id);
@@ -79,7 +80,7 @@ export class BotArtifactLibrary {
     if (!this.dialog.open) {
       this.lifetime = new AbortController();
       if (document.activeElement instanceof HTMLElement) this.opener = document.activeElement;
-      this.dialog.showModal();
+      if (this.options.embedded) this.dialog.show(); else this.dialog.showModal();
     }
     if (this.availability !== 'ready') return;
     void this.page();
@@ -137,7 +138,7 @@ export class BotArtifactLibrary {
     this.request?.abort();
     const request = this.request = new AbortController();
     this.refresh.disabled = this.more.disabled = true;
-    this.status.textContent = t('Loading artifacts…');
+    this.status.dataset.state = 'loading'; this.status.textContent = t('Loading artifacts…');
     try {
       const response = await this.fetchArtifact(before ? `?before=${before}` : '', { signal: request.signal });
       if (!response.ok) throw new Error();
@@ -146,9 +147,10 @@ export class BotArtifactLibrary {
       const rows = page.artifacts.filter(item => validId(item.id)).map(item => this.row(item));
       if (before) this.rows.append(...rows); else this.rows.replaceChildren(...rows);
       this.next = page.nextBefore; this.more.hidden = this.next === undefined;
-      this.status.textContent = this.rows.children.length ? '' : t('No artifacts delivered yet.');
+      if (!this.rows.children.length) botPanelStatus(this.status, t('No artifacts delivered yet.'), 'archive');
+      else { this.status.dataset.state = 'ready'; this.status.textContent = ''; }
     } catch {
-      if (!request.signal.aborted) this.status.textContent = t('Could not load Bot artifacts.');
+      if (!request.signal.aborted) { this.status.dataset.state = 'error'; this.status.textContent = t('Could not load Bot artifacts.'); }
     } finally {
       if (this.request === request) { this.refresh.disabled = this.more.disabled = false; }
     }

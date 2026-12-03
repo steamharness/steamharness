@@ -1,0 +1,866 @@
+diff --git a/src/vs/workbench/browser/media/studioBotDialog.css b/src/vs/workbench/browser/media/studioBotDialog.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..8a0d7fa66d062d247193263066ea17460aa7c7b5
+--- /dev/null
++++ b/src/vs/workbench/browser/media/studioBotDialog.css
+@@ -0,0 +1,38 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++.studio-bot-dialog {
++	--bot-surface: var(--vscode-editorWidget-background,var(--vscode-editor-background));
++	--bot-line: var(--vscode-widget-border,var(--vscode-panel-border,color-mix(in srgb,currentColor 18%,transparent)));
++	--bot-inset: clamp(16px,3vw,26px);
++	box-sizing: border-box; position: fixed; inset: 0; margin: auto; padding: 0; min-width: 0; max-width: none; max-height: none;
++	width: min(var(--bot-width,760px),calc(100% - 32px)); height: min(var(--bot-height,490px),calc(100dvh - 32px));
++	background: var(--bot-surface); color: var(--vscode-editor-foreground,var(--vscode-foreground));
++	border: 1px solid var(--vscode-contrastBorder,var(--bot-line)); border-radius: 8px; overflow: hidden;
++	box-shadow: 0 16px 48px var(--vscode-widget-shadow,#0004); font: 13px/1.45 var(--vscode-font-family,system-ui); user-select: text; pointer-events: auto;
++}
++.studio-bot-dialog[data-kind=artifacts] { --bot-width: 720px; --bot-height: 410px; }
++.studio-bot-dialog[data-kind=settings] { --bot-width: 700px; --bot-height: 440px; }
++.studio-bot-dialog[data-kind=memory] { --bot-width: 840px; --bot-height: 500px; }
++.studio-bot-dialog[data-kind=credentials] { --bot-width: 590px; --bot-height: 440px; }
++.studio-bot-dialog[open] { display: grid; grid-template-rows: auto minmax(0,1fr); }
++.studio-bot-dialog::backdrop { background: rgb(0 0 0 / .36); }
++.studio-bot-dialog .studio-bot-dialog-head { display: flex; align-items: center; gap: 12px; padding: 14px var(--bot-inset); border-bottom: 1px solid var(--bot-line); }
++.studio-bot-dialog-mark { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 6px; color: var(--vscode-textLink-foreground); background: color-mix(in srgb,currentColor 9%,transparent); }
++.studio-bot-dialog .studio-bot-dialog-identity { flex: 1; min-width: 0; }
++.studio-bot-dialog .studio-bot-dialog-identity h2 { margin: 0; font-size: 16px; line-height: 1.35; font-weight: 600; }
++.studio-bot-dialog .studio-bot-dialog-identity p { margin: 2px 0 0; font-size: 12px; color: var(--vscode-descriptionForeground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
++.studio-bot-dialog button.studio-bot-dialog-dismiss { flex: none; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; color: inherit; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
++.studio-bot-dialog button.studio-bot-dialog-dismiss:hover { background: var(--vscode-toolbar-hoverBackground); }
++.studio-bot-dialog :is(button,input,select):focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
++.studio-bot-dialog-body { position: relative; min-height: 0; min-width: 0; }
++.studio-bot-dialog [hidden] { display: none !important; }
++.lp-bot-modal-frame { position: absolute; inset: 0; overflow: hidden; }
++.lp-bot-modal-frame > iframe:focus { outline: none; }
++.lp-bot-modal:not(.lp-bot-modal-ready) .lp-bot-modal-frame { visibility: hidden; }
++.lp-bot-modal-state { box-sizing: border-box; width: 100%; height: 100%; display: grid; align-content: center; justify-items: center; text-align: center; gap: 12px; padding: var(--bot-inset); color: var(--vscode-descriptionForeground); overflow: auto; }
++.lp-bot-modal-state p { margin: 0; max-width: 42ch; overflow-wrap: anywhere; }
++.studio-bot-dialog .lp-bot-modal-retry { border: 1px solid var(--bot-line); border-radius: 4px; padding: 5px 12px; color: var(--vscode-foreground); background: var(--vscode-button-secondaryBackground); }
++@media (max-width:480px), (max-height:400px) { .studio-bot-dialog { width: min(var(--bot-width,760px),calc(100% - 16px)); height: min(var(--bot-height,490px),calc(100dvh - 16px)); } .studio-bot-dialog .studio-bot-dialog-head { padding-block: 10px; } }
++@media (prefers-reduced-motion:reduce) { .lp-bot-modal-state .codicon { animation: none !important; } }
+diff --git a/src/vs/workbench/browser/media/studioProjectDetails.css b/src/vs/workbench/browser/media/studioProjectDetails.css
+index 2699916650a3ac4c15f78ffeba8f6549e2aedda6..390db4400207fa1d00c84e4f33c0c539cbe4ccee 100644
+--- a/src/vs/workbench/browser/media/studioProjectDetails.css
++++ b/src/vs/workbench/browser/media/studioProjectDetails.css
+@@ -5,14 +5,6 @@
+ 
+ .monaco-workbench .lp-project-details .lp-detail-title[tabindex="-1"]:focus { outline: none; }
+ .lp-detail-actions { --detail-action-size: 32px; }
+-.lp-dialog.lp-bot-modal { padding: 0; width: min(500px, calc(100vw - 24px)); overflow: hidden; }
+-.lp-bot-modal-header { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--lp-line); }
+-.lp-bot-modal-header h2 { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+-.lp-dialog.lp-bot-modal-ready { width: min(960px, calc(100vw - 24px)); height: min(680px, calc(100dvh - 24px)); }
+-.lp-bot-modal-ready .lp-bot-modal-header { position: absolute; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); overflow: hidden; }
+-.lp-bot-modal-frame { height: 1px; visibility: hidden; overflow: hidden; }
+-.lp-bot-modal-ready .lp-bot-modal-frame { height: 100%; visibility: visible; }
+-.lp-bot-modal-status { margin: 12px 16px; color: var(--lp-muted); user-select: text; }
+ .lp-project-details .lp-detail-actions > .studio-project-action {
+ 	box-sizing: border-box; min-block-size: var(--detail-action-size); padding: 4px 10px; text-align: center;
+ }
+diff --git a/src/vs/workbench/browser/media/studioWebBotCredentials.css b/src/vs/workbench/browser/media/studioWebBotCredentials.css
+index fc9f3bc97f78c530883e1f53290086b531517351..e5349a8a9bd6ee5979b88b63598e9135391ebd83 100644
+--- a/src/vs/workbench/browser/media/studioWebBotCredentials.css
++++ b/src/vs/workbench/browser/media/studioWebBotCredentials.css
+@@ -3,32 +3,24 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-.studio-web-bot-credentials {
+-	width: min(560px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px);
+-	padding: 0; box-sizing: border-box; margin: auto; overflow: hidden; border-radius: 6px;
+-	background: var(--vscode-editorWidget-background); color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+-	border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border)); box-shadow: 0 12px 38px var(--vscode-widget-shadow, #0005);
+-	user-select: text;
+-}
+-.studio-web-bot-credentials[open] { display: flex; flex-direction: column; }
+-.studio-web-bot-credentials::backdrop { background: #0006; }
+-.studio-web-bot-credentials > header { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--vscode-panel-border); }
+-.studio-web-bot-credentials h2 { margin: 0; flex: 1; min-width: 0; font-size: 14px; }
+-.studio-credentials-content { min-block-size: 0; overflow: auto; padding: 12px 16px; scrollbar-color: transparent transparent; }
++.studio-credentials-content { box-sizing: border-box; block-size: 100%; min-block-size: 0; overflow: auto; padding: 18px var(--bot-inset) 24px; scrollbar-gutter: stable; scrollbar-color: transparent transparent; }
+ .studio-credentials-content:hover { scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
+ .studio-credentials-content p { overflow-wrap: anywhere; }
+-.studio-credentials-project, .studio-credentials-status { margin: 0 0 10px; color: var(--vscode-descriptionForeground); }
++.studio-credentials-content .studio-credentials-status { margin: 0 0 12px; color: var(--vscode-descriptionForeground); }
++.studio-credentials-content .studio-credentials-empty { margin: 18px 0; padding: 28px 12px; text-align: center; border-block: 1px solid var(--bot-line); color: var(--vscode-descriptionForeground); }
+ .studio-credentials-status:empty { display: none; }
+ .studio-web-bot-credentials table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+ .studio-web-bot-credentials :is(th, td) { padding: 5px 6px; text-align: start; overflow-wrap: anywhere; border-bottom: 1px solid var(--vscode-panel-border); }
+ .studio-web-bot-credentials :is(th, td):last-child { width: 68px; white-space: nowrap; }
+-.studio-credentials-toolbar { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-block: 6px; }
++.studio-credentials-toolbar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-block: 0 14px; }
+ .studio-web-bot-credentials button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; font: inherit; letter-spacing: 0; cursor: pointer; }
+ .studio-credentials-icon { width: 28px; padding: 0; color: inherit; border: 0; background: transparent; border-radius: 4px; }
+ .studio-credentials-icon:hover { background: var(--vscode-toolbar-hoverBackground); }
+ .studio-credentials-button { border: 1px solid var(--vscode-button-border, transparent); padding: 4px 8px; border-radius: 4px; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+ .studio-credentials-button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+-.studio-web-bot-credentials form { display: grid; gap: 10px; }
++.studio-credentials-content .studio-credentials-button.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
++.studio-credentials-content .studio-credentials-button.primary:hover { background: var(--vscode-button-hoverBackground); }
++.studio-web-bot-credentials form { display: grid; gap: 14px; }
+ .studio-web-bot-credentials label { display: grid; gap: 4px; min-width: 0; }
+-.studio-web-bot-credentials :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 30px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; padding: 4px 6px; }
++.studio-web-bot-credentials :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 32px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--bot-line)); border-radius: 4px; padding: 5px 8px; }
+ .studio-web-bot-credentials :is(button, input, select):focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+diff --git a/src/vs/workbench/browser/studioBotCredentialDialog.ts b/src/vs/workbench/browser/studioBotCredentialDialog.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a6e6fd68b43252f7f8db44f01a8fcba34fd132d5
+--- /dev/null
++++ b/src/vs/workbench/browser/studioBotCredentialDialog.ts
+@@ -0,0 +1,180 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { addDisposableListener } from '../../base/browser/dom.js';
++import { DisposableStore, toDisposable } from '../../base/common/lifecycle.js';
++import type { WebBotCredentialCapture, WebBotCredentialKind } from '../common/studioBotCredentialShape.js';
++import { createStudioBotDialog, type StudioBotDialogOutlet } from './studioBotDialog.js';
++import { button, element, type StudioLabel } from './studioUiElements.js';
++import './media/studioWebBotCredentials.css';
++
++export type CredentialManagerKind = WebBotCredentialKind | 'access-key-pair';
++export interface CredentialManagerSlot { kind: CredentialManagerKind; name: string }
++export type CredentialManagerAction = { action: 'list' } | ({ action: 'add' | 'replace'; value: string } & CredentialManagerSlot) | ({ action: 'delete' } & CredentialManagerSlot);
++export type CredentialManagerResult = { status: 'ok'; rows: CredentialManagerSlot[] } | { status: 'invalid' | 'too-large' | 'existing' | 'missing' | 'changed' | 'unavailable' };
++
++export function showStudioCredentialDialog(options: {
++	container: HTMLElement; name: string; t: StudioLabel; store: DisposableStore; close(): void; capture?: WebBotCredentialCapture; outlet?: StudioBotDialogOutlet;
++	prepare?(slot: CredentialManagerSlot): Promise<boolean>;
++	apply(action: CredentialManagerAction): Promise<CredentialManagerResult | undefined>;
++}) {
++	const { container, name, t, store, close, capture, outlet } = options;
++	const origin = container.ownerDocument.activeElement;
++	const title = capture ? capture.replace ? t('Replace credential', '替换凭据') : t('Save credential', '保存凭据') : t('Credential management', '凭据管理');
++	const frame = outlet ? undefined : createStudioBotDialog(title, name, 'key', 'credentials', close, t);
++	const dialog = frame?.dialog ?? outlet!.surface.closest('dialog')!;
++	const body = frame?.body ?? element('div');
++	dialog.classList.add('studio-web-bot-credentials');
++	const status = element('p', 'studio-credentials-status'); status.setAttribute('role', 'status');
++	const panel = element('div'); body.classList.add('studio-credentials-content'); body.append(status, panel);
++	if (frame) { store.add(addDisposableListener(dialog, 'close', close)); }
++	else { outlet!.lifetime.add(toDisposable(close)); }
++	store.add(toDisposable(() => {
++		const field = dialog.querySelector<HTMLInputElement>('input:is([type=password], [type=file])');
++		if (field) { field.value = ''; }
++		if (outlet) { body.remove(); outlet.close(); }
++		else {
++			dialog.close(); dialog.remove();
++			if (origin instanceof HTMLElement && origin.isConnected) { origin.focus({ preventScroll: true }); }
++		}
++	}));
++	if (frame) { container.append(dialog); dialog.showModal(); frame.dismiss.focus({ preventScroll: true }); }
++	else { outlet!.surface.append(body); outlet!.ready(); }
++	let rows: CredentialManagerSlot[] = [];
++	const labels: Record<CredentialManagerKind, string> = {
++		'api-key': t('API key or token', 'API Key 或令牌'),
++		password: t('Password', '密码'),
++		'ssh-private-key': t('SSH private key', 'SSH 私钥'),
++		structured: t('Structured credential', '结构化凭据'),
++		'access-key-pair': t('Access key pair', '访问密钥对'),
++	};
++	let busy = false;
++	const control = (label: string, glyph: string, run: () => void, className = 'studio-credentials-button') => button(label, glyph, run, className);
++	const request = async (action: CredentialManagerAction, failure?: () => void) => {
++		if (busy || store.isDisposed) { return; }
++		busy = true;
++		panel.setAttribute('inert', '');
++		status.textContent = action.action === 'list' ? t('Loading credentials…', '正在加载凭据…') : '';
++		let result: CredentialManagerResult | undefined;
++		try {
++			result = await options.apply(action);
++		} catch { /* Do not render errors that could contain submitted input. */ }
++		finally {
++			if ('value' in action) { action.value = ''; }
++			busy = false;
++			panel.removeAttribute('inert');
++		}
++		if (store.isDisposed || !dialog.open) { return; }
++		if (result?.status === 'ok') {
++			rows = result.rows;
++			status.textContent = '';
++			list(action.action !== 'list');
++		} else {
++			status.textContent = result?.status === 'invalid' ? t('Check the credential alias or type.', '请检查凭据别名或类型。')
++				: result?.status === 'too-large' ? t('The credential is too large to save (maximum 64 KiB).', '凭据过大，无法保存（最大 64 KiB）。')
++				: result?.status === 'existing' ? t('This credential alias and type already exist.', '此凭据别名和类型已存在。')
++					: result?.status === 'changed' ? t('This credential changed. Refresh before editing again.', '凭据已变更，请刷新后再编辑。')
++					: result?.status === 'missing' ? t('This credential was removed. Reopen the list to refresh.', '该凭据已被删除，请重新打开列表刷新。')
++						: t('Credential storage is unavailable. Reopen this dialog to try again.', '凭据存储不可用，请重新打开弹窗后重试。');
++			if (action.action === 'list') { panel.replaceChildren(control(t('Try again', '重试'), 'refresh', () => void request({ action: 'list' }))); }
++			failure?.();
++		}
++	};
++	const list = (focus = false) => {
++		const add = control(t('Add credential', '添加凭据'), 'add', () => edit(), 'studio-credentials-button primary');
++		const toolbar = element('div', 'studio-credentials-toolbar');
++		const refresh = control('', 'refresh', () => void request({ action: 'list' }), 'studio-credentials-icon');
++		refresh.title = t('Refresh', '刷新'); refresh.setAttribute('aria-label', refresh.title); toolbar.append(refresh, add);
++		panel.replaceChildren(toolbar);
++		if (rows.length) {
++			const table = element('table'), head = element('thead'), headings = element('tr'), body = element('tbody');
++			for (const label of [t('Alias', '别名'), t('Type', '类型'), t('Actions', '操作')]) {
++				const cell = element('th', '', label); cell.scope = 'col'; headings.append(cell);
++			}
++			head.append(headings);
++			for (const row of rows) {
++				const tools = element('td');
++				for (const [label, glyph, callback] of [
++					[t('Replace credential', '替换凭据'), 'edit', () => void prepare(row, edit)],
++					[t('Delete credential', '删除凭据'), 'trash', () => void prepare(row, confirmRemove)],
++				] as const) {
++					const action = control('', glyph, callback, 'studio-credentials-icon');
++					action.title = `${label}: ${row.name}`; action.setAttribute('aria-label', action.title);
++					tools.append(action);
++				}
++				const tr = element('tr'); tr.append(element('td', '', row.name), element('td', '', labels[row.kind]), tools); body.append(tr);
++			}
++			table.append(head, body); panel.append(table);
++		} else { panel.append(element('p', 'studio-credentials-empty', t('No saved credentials.', '暂无已保存的凭据。'))); }
++		if (focus) { add.focus({ preventScroll: true }); }
++	};
++	const prepare = async (row: CredentialManagerSlot, next: (row: CredentialManagerSlot) => void) => {
++		if (busy || store.isDisposed) { return; }
++		if (!options.prepare) { next(row); return; }
++		busy = true; panel.setAttribute('inert', '');
++		let ready = false;
++		try {
++			ready = await options.prepare(row);
++			if (!ready && !store.isDisposed) { status.textContent = t('Credential unavailable. Refresh the list.', '凭据不可用，请刷新列表。'); }
++		} catch { if (!store.isDisposed) { status.textContent = t('Credential storage is unavailable.', '凭据存储不可用。'); } }
++		finally { busy = false; panel.removeAttribute('inert'); }
++		if (ready && !store.isDisposed) { next(row); }
++	};
++	const cancel = () => { if (capture) { close(); } else { status.textContent = ''; list(true); } };
++	const confirmRemove = (row: CredentialManagerSlot) => {
++		const cancelButton = control(t('Cancel', '取消'), '', cancel);
++		const remove = control(t('Delete credential', '删除凭据'), 'trash', () => void request({ action: 'delete', name: row.name, kind: row.kind }, () => cancelButton.focus()));
++		const actions = element('div', 'studio-credentials-toolbar'); actions.append(cancelButton, remove);
++		panel.replaceChildren(element('p', '', t(`Delete the saved credential “${row.name}”?`, `删除已保存的凭据「${row.name}」？`)), actions);
++		cancelButton.focus({ preventScroll: true });
++	};
++	const edit = (row?: CredentialManagerSlot) => {
++		status.textContent = '';
++		const form = element('form');
++		const alias = element('input'); alias.required = true; alias.pattern = '[a-z0-9][a-z0-9._\\-]{0,63}'; alias.maxLength = 64;
++		alias.value = row?.name ?? ''; alias.readOnly = !!row; alias.spellcheck = false; alias.autocomplete = 'off';
++		const kind = element('select');
++		const choices = row ? [[row.kind, labels[row.kind]]] : Object.entries(labels).filter(([key]) => key !== 'access-key-pair');
++		for (const [value, label] of choices) { const option = element('option', '', label); option.value = value; kind.append(option); }
++		kind.disabled = !!row;
++		const valueLabel = element('label');
++		let valueInput: HTMLInputElement;
++		const renderValue = () => {
++			const keyFile = kind.value === 'ssh-private-key';
++			const structured = kind.value === 'structured';
++			valueInput = element('input'); valueInput.type = keyFile ? 'file' : 'password';
++			valueInput.required = keyFile; valueInput.autocomplete = 'new-password';
++			if (structured) {
++				const fields = capture?.fields;
++				valueInput.placeholder = fields ? JSON.stringify(Object.fromEntries(fields.map(field => [field, '']))) : '{"field":""}';
++			}
++			valueLabel.replaceChildren(keyFile ? t('SSH private key file', 'SSH 私钥文件') : t('Credential value', '凭据值'), valueInput);
++		};
++		kind.addEventListener('change', renderValue); renderValue();
++		const aliasLabel = element('label', '', t('Alias', '别名')); aliasLabel.append(alias);
++		const typeLabel = element('label', '', t('Type', '类型')); typeLabel.append(kind);
++		const save = control(t('Save', '保存'), 'save', () => { }, 'studio-credentials-button primary'); save.type = 'submit';
++		const actions = element('div', 'studio-credentials-toolbar'); actions.append(control(t('Cancel', '取消'), '', cancel), save);
++		form.append(aliasLabel, typeLabel, valueLabel, actions);
++		form.addEventListener('submit', async event => {
++			event.preventDefault();
++			if (busy || save.disabled) { return; }
++			save.disabled = true;
++			const field = valueInput, file = field.files?.[0];
++			try {
++				if (file && file.size > 65_536) { throw new Error(); }
++				const value = file ? await file.text() : field.value;
++				if (!dialog.open || store.isDisposed || !form.isConnected || field !== valueInput) { return; }
++				field.value = '';
++				await request({ action: (capture ? capture.replace : row) ? 'replace' : 'add', name: alias.value, kind: kind.value as CredentialManagerKind, value }, () => field.focus());
++			} catch {
++				if (!store.isDisposed && form.isConnected) { status.textContent = t('Choose a private key file up to 64 KiB.', '请选择不超过 64 KiB 的私钥文件。'); }
++			} finally { save.disabled = false; }
++		});
++		panel.replaceChildren(form);
++		(row ? valueInput! : alias).focus({ preventScroll: true });
++	};
++	if (capture) { edit(capture); } else { void request({ action: 'list' }); }
++}
+diff --git a/src/vs/workbench/browser/studioBotDialog.ts b/src/vs/workbench/browser/studioBotDialog.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a2c4a308d2c968f3c5c6278ee43e30d5db41042
+--- /dev/null
++++ b/src/vs/workbench/browser/studioBotDialog.ts
+@@ -0,0 +1,54 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { generateUuid } from '../../base/common/uuid.js';
++import { RunOnceScheduler } from '../../base/common/async.js';
++import { DisposableStore, toDisposable } from '../../base/common/lifecycle.js';
++import { button, element, icon, type StudioLabel } from './studioUiElements.js';
++import './media/studioBotDialog.css';
++
++export interface StudioBotDialogOutlet {
++	readonly surface: HTMLElement;
++	readonly lifetime: DisposableStore;
++	ready(): void;
++	fail(reason?: 'untrusted' | 'busy' | 'storage'): void;
++	close(): void;
++}
++const credentialOutlets = new Map<string, StudioBotDialogOutlet>();
++
++/** Pair an async credential request with its own native frame, never the currently selected project. */
++export function mountStudioCredentials(outlet: StudioBotDialogOutlet, open: (key: string) => Promise<unknown>): void {
++	const key = generateUuid(); credentialOutlets.set(key, outlet);
++	outlet.lifetime.add(toDisposable(() => credentialOutlets.delete(key)));
++	const deadline = outlet.lifetime.add(new RunOnceScheduler(() => { if (credentialOutlets.has(key)) { outlet.fail(); } }, 15_000));
++	deadline.schedule();
++	void open(key).then(result => {
++		if (credentialOutlets.has(key)) { outlet.fail(result === 'untrusted' || result === 'busy' || result === 'storage' ? result : undefined); }
++	}, () => { if (!outlet.lifetime.isDisposed) { outlet.fail(); } });
++}
++
++export function takeStudioCredentialOutlet(key: string): StudioBotDialogOutlet | undefined {
++	const outlet = credentialOutlets.get(key); credentialOutlets.delete(key);
++	return outlet?.lifetime.isDisposed ? undefined : outlet;
++}
++
++/** The frame, title and dismiss control stay in place while a management view changes state. */
++export function createStudioBotDialog(title: string, subject: string, glyph: string, kind: string, close: () => void, t: StudioLabel) {
++	const dialog = element('dialog', 'studio-bot-dialog');
++	dialog.dataset.kind = kind;
++	const header = element('header', 'studio-bot-dialog-head'), mark = element('span', 'studio-bot-dialog-mark');
++	mark.append(icon(glyph));
++	const identity = element('div', 'studio-bot-dialog-identity'), heading = element('h2', '', title);
++	heading.id = `studio-bot-dialog-${generateUuid()}`;
++	dialog.setAttribute('aria-labelledby', heading.id);
++	identity.append(heading);
++	if (subject) { const sub = element('p', '', subject); sub.title = subject; identity.append(sub); }
++	const dismiss = button('', 'close', close, 'studio-bot-dialog-dismiss');
++	dismiss.title = t('Close', '关闭'); dismiss.setAttribute('aria-label', dismiss.title);
++	header.append(mark, identity, dismiss);
++	const body = element('div', 'studio-bot-dialog-body');
++	dialog.append(header, body);
++	return { dialog, body, dismiss };
++}
+diff --git a/src/vs/workbench/browser/studioBotManagementView.ts b/src/vs/workbench/browser/studioBotManagementView.ts
+index ae53d35e980f5eeab072180645abbc9ead55e094..f78049818c07b536ef9deb0d2afb39e5cbf99bc1 100644
+--- a/src/vs/workbench/browser/studioBotManagementView.ts
++++ b/src/vs/workbench/browser/studioBotManagementView.ts
+@@ -28,7 +28,7 @@ export function mountStudioBotManagement(kind: 'settings' | 'memory' | 'artifact
+ 	lifetime.add(webview.onMessage(({ message }) => {
+ 		if (lifetime.isDisposed) { return; }
+ 		if (message?.type === 'ready' && deadline.isScheduled()) {
+-			deadline.cancel(); modal.ready(); webview.focus();
++			deadline.cancel(); modal.ready();
+ 		} else if (message?.type === 'unavailable' && deadline.isScheduled()) {
+ 			fail(message.status === 'untrusted' ? 'untrusted' : undefined);
+ 		} else if (message?.type === 'close') { modal.close(); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index baec195b5937249ae089a0a9e9c690259bf0b0fd..7eb902130170dc2eb80236d0315eb092acbcf5af 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -8,7 +8,7 @@ import type { IDelayedHoverOptions } from '../../base/browser/ui/hover/hover.js'
+ import { HoverPosition } from '../../base/browser/ui/hover/hoverWidget.js';
+ import { IAction, Separator, toAction } from '../../base/common/actions.js';
+ import { Disposable, DisposableStore, MutableDisposable } from '../../base/common/lifecycle.js';
+-import { generateUuid } from '../../base/common/uuid.js';
++import { createStudioBotDialog, type StudioBotDialogOutlet } from './studioBotDialog.js';
+ import { IContextMenuService } from '../../platform/contextview/browser/contextView.js';
+ import type { IHoverService } from '../../platform/hover/browser/hover.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+@@ -36,7 +36,7 @@ export interface LibraryActions {
+ 	runProject?(p: LaunchpadProject, entryId?: string): void;
+ 	canMountBotManagement?(kind: Exclude<ProjectBotAction, 'credentials'>, project: LaunchpadProject): boolean;
+ 	mountBotManagement?(kind: Exclude<ProjectBotAction, 'credentials'>, project: LaunchpadProject, entryId: string | undefined, modal: LibraryBotModal): void;
+-	openBotCredentials?(p: LaunchpadProject, entryId?: string): void;
++	openBotCredentials?(p: LaunchpadProject, entryId: string | undefined, modal: LibraryBotModal): void;
+ 	canOpenBotCredentials?(p: LaunchpadProject): boolean;
+ 	remove(p: LaunchpadProject): void;
+ 	canRemove?(p: LaunchpadProject): boolean;
+@@ -54,13 +54,8 @@ export interface LibraryActions {
+ 	runDetailAction?(p: LaunchpadProject, id: string): Promise<void>;
+ }
+ 
+-export interface LibraryBotModal {
+-	readonly surface: HTMLElement;
+-	readonly lifetime: DisposableStore;
++export interface LibraryBotModal extends StudioBotDialogOutlet {
+ 	readonly title: string;
+-	ready(): void;
+-	fail(reason?: 'untrusted'): void;
+-	close(): void;
+ }
+ 
+ export class LaunchpadLibrary extends Disposable {
+@@ -513,8 +508,7 @@ export class LaunchpadLibrary extends Disposable {
+ 						const [title, icon] = projectBotAction(kind, t);
+ 						const label = botEntries.length > 1 ? `${title} · ${entry?.name ?? entry?.entryId}` : title;
+ 						const open = button(label, icon, () => {
+-							if (kind === 'credentials') { this.actions.openBotCredentials?.(selected, entry?.entryId); }
+-							else { this.openBotModal(kind, selected, entry?.entryId, label, open); }
++							this.openBotModal(kind, selected, entry?.entryId, label, open);
+ 						}, 'studio-project-action lp-outline');
+ 						open.dataset.key = `bot-${kind}:${selected.uri}:${entry?.entryId ?? ''}`;
+ 						open.setAttribute('aria-haspopup', 'dialog');
+@@ -623,23 +617,19 @@ export class LaunchpadLibrary extends Disposable {
+ 			project.entries?.filter(entry => entry.type === 'bot').map(entry => entry.entryId)]);
+ 	}
+ 
+-	private openBotModal(kind: Exclude<ProjectBotAction, 'credentials'>, project: LaunchpadProject, entryId: string | undefined, title: string, origin: HTMLButtonElement): void {
++	private openBotModal(kind: ProjectBotAction, project: LaunchpadProject, entryId: string | undefined, title: string, origin: HTMLButtonElement): void {
+ 		if (this.hasBotModal) { return; }
+ 		const t = this.t;
+ 		const lifetime = new DisposableStore();
+-		const dialog = element('dialog', 'lp-dialog lp-bot-modal');
+-		const header = element('header', 'lp-bot-modal-header');
+-		const heading = element('h2', '', title);
+-		heading.id = `studio-bot-modal-${generateUuid()}`;
+-		dialog.setAttribute('aria-labelledby', heading.id);
+ 		const close = () => { if (!lifetime.isDisposed) { this.closeBotModal(); } };
+-		const dismiss = button('', 'close', close, 'lp-tool');
+-		dismiss.title = t('Close', '关闭'); dismiss.setAttribute('aria-label', dismiss.title);
+-		header.append(heading, dismiss);
+-		const message = element('p', 'lp-bot-modal-status', t('Loading…', '正在加载…'));
++		const subject = `${project.managed ? t('Bot instance', 'Bot 分身') : t('Original Bot', 'Bot 本体')} · ${project.name}`;
++		const { dialog, body, dismiss } = createStudioBotDialog(title, subject, projectBotAction(kind, t)[1], kind, close, t);
++		dialog.classList.add('lp-bot-modal');
++		const state = element('div', 'lp-bot-modal-state'), symbol = icon('loading'), message = element('p', 'lp-bot-modal-status');
+ 		message.setAttribute('role', 'status');
+-		const surface = element('div', 'lp-bot-modal-frame');
+-		dialog.append(header, message, surface);
++		const retry = button(t('Try again', '重试'), 'refresh', () => mount(), 'lp-bot-modal-retry');
++		state.append(symbol, message, retry); body.append(state);
++		const active = lifetime.add(new MutableDisposable<DisposableStore>());
+ 		this.element.append(dialog);
+ 		lifetime.add(addDisposableListener(dialog, 'close', close));
+ 		this.botModal.value = { key: this.botProjectKey(project), dispose: () => {
+@@ -651,21 +641,34 @@ export class LaunchpadLibrary extends Disposable {
+ 			}
+ 		} };
+ 		dialog.showModal(); dismiss.focus({ preventScroll: true });
+-		const fail = (reason?: 'untrusted') => {
++		const mount = () => {
+ 			if (lifetime.isDisposed) { return; }
+-			dialog.classList.remove('lp-bot-modal-ready'); dismiss.hidden = message.hidden = false;
+-			surface.hidden = true;
+-			message.textContent = reason === 'untrusted' ? t('The project folder is not trusted.', '项目文件夹尚未受信任。')
+-				: t('Could not open Bot management.', '无法打开 Bot 管理。');
+-			dismiss.focus({ preventScroll: true });
++			const attempt = new DisposableStore(); active.value = attempt;
++			const surface = element('div', 'lp-bot-modal-frame'); surface.inert = true; body.append(surface);
++			attempt.add({ dispose: () => surface.remove() });
++			dialog.classList.remove('lp-bot-modal-ready'); state.hidden = false;
++			if (document.activeElement === retry) { dismiss.focus({ preventScroll: true }); }
++			retry.hidden = true;
++			symbol.className = 'codicon codicon-loading codicon-modifier-spin'; message.textContent = t('Loading…', '正在加载…');
++			const fail: LibraryBotModal['fail'] = reason => {
++				if (attempt.isDisposed) { return; }
++				active.clear(); dialog.classList.remove('lp-bot-modal-ready'); state.hidden = false;
++				symbol.className = `codicon codicon-${reason === 'untrusted' ? 'shield' : 'warning'}`;
++				message.textContent = reason === 'untrusted' ? t('The project folder is not trusted.', '项目文件夹尚未受信任。')
++					: reason === 'busy' ? t('Close the other credential prompt, then try again.', '请先关闭另一个凭据窗口，再重试。')
++						: reason === 'storage' ? t('Protected credential storage is unavailable. Nothing was saved.', '受保护的凭据存储不可用，未保存任何凭据。')
++							: t('Could not open this panel. Check that the project folder and Bot entry are available.', '无法打开此面板。请确认项目文件夹和 Bot 入口仍然可用。');
++				retry.hidden = false; dismiss.focus({ preventScroll: true });
++			};
++			const modal: LibraryBotModal = { surface, lifetime: attempt, title, close: () => { if (!attempt.isDisposed) { close(); } }, fail, ready: () => {
++				if (!attempt.isDisposed && dialog.open) { state.hidden = true; surface.inert = false; dialog.classList.add('lp-bot-modal-ready'); }
++			} };
++			try {
++				if (kind === 'credentials') { this.actions.openBotCredentials?.(project, entryId, modal); }
++				else { this.actions.mountBotManagement?.(kind, project, entryId, modal); }
++			} catch { fail(); }
+ 		};
+-		this.actions.mountBotManagement?.(kind, project, entryId, { surface, lifetime, title, close, fail, ready: () => {
+-			if (lifetime.isDisposed || !dialog.open) { return; }
+-			// The shared panel supplies its own header and close button.
+-			dismiss.hidden = true;
+-			message.hidden = true;
+-			dialog.classList.add('lp-bot-modal-ready');
+-		} });
++		mount();
+ 	}
+ 
+ 	override dispose(): void {
+diff --git a/src/vs/workbench/browser/studioWebBotCredentialVault.ts b/src/vs/workbench/browser/studioWebBotCredentialVault.ts
+index 66b6ec859066ce5c7fdfcf6c2e1dba2e64d4a6d8..eff4428945552813a56b413f46f53c9fec714591 100644
+--- a/src/vs/workbench/browser/studioWebBotCredentialVault.ts
++++ b/src/vs/workbench/browser/studioWebBotCredentialVault.ts
+@@ -65,17 +65,22 @@ export async function readWebBotCredential(secrets: ISecretStorageService, autho
+ 	if (!found) { return; }
+ 	if (found.value === undefined) { return { status: 'missing' as const }; }
+ 	const text = new TextEncoder().encode(found.value);
++	const sealed = await sealStudioCredential(text, request.publicKey, id);
++	return signal.aborted || !await authorize() || signal.aborted ? undefined : sealed;
++}
++
++/** Only ciphertext crosses a command boundary; bind each envelope to its intended request. */
++export async function sealStudioCredential(text: Uint8Array<ArrayBuffer>, publicKey: JsonWebKey, id: string) {
+ 	try {
+ 		if (text.length > maxBytes) { return { status: 'invalid' as const }; }
+ 		const nonce = new TextEncoder().encode(id);
+-		const wrappingKey = await crypto.subtle.importKey('jwk', request.publicKey, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['wrapKey']);
++		const wrappingKey = await crypto.subtle.importKey('jwk', publicKey, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['wrapKey']);
+ 		const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+ 		const iv = crypto.getRandomValues(new Uint8Array(12));
+ 		const [data, wrapped] = await Promise.all([
+ 			crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: nonce }, key, text),
+ 			crypto.subtle.wrapKey('raw', key, wrappingKey, { name: 'RSA-OAEP', label: nonce }),
+ 		]);
+-		if (signal.aborted || !await authorize() || signal.aborted) { return; }
+ 		const encode = (value: Uint8Array) => encodeBase64(VSBuffer.wrap(value));
+ 		return { status: 'sealed' as const, iv: encode(iv), key: encode(new Uint8Array(wrapped)), data: encode(new Uint8Array(data)) };
+ 	} finally { text.fill(0); }
+diff --git a/src/vs/workbench/browser/studioWebBotCredentials.ts b/src/vs/workbench/browser/studioWebBotCredentials.ts
+index 4e79dd2d4b9687bebf1453c50df81be6f249d68f..86fd2e1fa11ba6306b87f69594a4c79a985d02e5 100644
+--- a/src/vs/workbench/browser/studioWebBotCredentials.ts
++++ b/src/vs/workbench/browser/studioWebBotCredentials.ts
+@@ -3,7 +3,6 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import { addDisposableListener } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
+ import { Event } from '../../base/common/event.js';
+ import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
+@@ -13,12 +12,13 @@ import { CommandsRegistry, ICommandService } from '../../platform/commands/commo
+ import { ISecretStorageService } from '../../platform/secrets/common/secrets.js';
+ import { IWorkspaceTrustEnablementService, IWorkspaceTrustManagementService } from '../../platform/workspace/common/workspaceTrust.js';
+ import { getNLSLanguage } from '../../nls.js';
+-import type { WebBotCredentialAccess, WebBotCredentialCapture, WebBotCredentialKind, WebBotCredentialReceipt, WebBotCredentialSlot } from '../common/studioBotCredentialShape.js';
++import type { WebBotCredentialAccess, WebBotCredentialCapture, WebBotCredentialReceipt } from '../common/studioBotCredentialShape.js';
+ import { IWorkbenchLayoutService } from '../services/layout/browser/layoutService.js';
+-import { button, element, type LaunchpadLabel } from './studioLaunchpadPicker.js';
++import { type LaunchpadLabel } from './studioLaunchpadPicker.js';
++import { showStudioCredentialDialog } from './studioBotCredentialDialog.js';
++import { takeStudioCredentialOutlet } from './studioBotDialog.js';
+ import { applyWebBotCredentialAction, captureWebBotCredential, inspectWebBotCredential, readWebBotCredential, webBotCredentialReceipt,
+ 	type WebBotCredentialAction } from './studioWebBotCredentialVault.js';
+-import './media/studioWebBotCredentials.css';
+ 
+ interface CaptureDialog {
+ 	slot: WebBotCredentialCapture;
+@@ -54,7 +54,7 @@ export class StudioWebBotCredentials extends Disposable {
+ 			await trust.workspaceTrustInitialized;
+ 			return !enablement.isWorkspaceTrustEnabled() || (await trust.getUriTrustInfo(uri.with({ scheme: Schemas.vscodeRemote, authority }))).trusted;
+ 		}));
+-		this._register(CommandsRegistry.registerCommand('studio.internalShowWebBotCredentials', (_accessor, id: string, name: string) => this.show(id, name)));
++		this._register(CommandsRegistry.registerCommand('studio.internalShowWebBotCredentials', (_accessor, id: string, name: string, outlet?: string) => this.show(id, name, undefined, outlet)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalRunWebBotCredential', (_accessor, id: string) => this.run(id)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalDismissWebBotCredentials', (_accessor, id: string) => {
+ 			this.requests.get(id)?.abort();
+@@ -125,166 +125,29 @@ export class StudioWebBotCredentials extends Disposable {
+ 		finally { this.requests.delete(id); }
+ 	}
+ 
+-	private show(id: string, name: string, capture?: CaptureDialog): boolean {
++	private show(id: string, name: string, capture?: CaptureDialog, outletKey?: string): boolean {
+ 		if (typeof id !== 'string' || !/^[a-f\d-]{36}$/i.test(id) || typeof name !== 'string' || name.length > 1024) { return false; }
++		const outlet = outletKey ? takeStudioCredentialOutlet(outletKey) : undefined;
++		if (outletKey && !outlet) { return false; }
+ 		this.current.clear();
+ 		const store = new DisposableStore();
+ 		this.current.value = { id, dispose: () => store.dispose() };
+ 		const controller = new AbortController();
+ 		store.add(toDisposable(() => controller.abort()));
+-		const t = this.t;
+-		const dialog = element('dialog', 'studio-web-bot-credentials');
+-		const origin = this.layout.mainContainer.ownerDocument.activeElement;
+ 		const close = () => { if (this.current.value?.id === id) { this.current.clear(); } };
+-		const title = element('h2', '', capture ? capture.slot.replace ? t('Replace credential', '替换凭据') : t('Save credential', '保存凭据')
+-			: t('Credential management', '凭据管理'));
+-		title.id = 'studio-web-bot-credentials-heading';
+-		dialog.setAttribute('aria-labelledby', title.id);
+-		const dismiss = button('', 'close', close, 'studio-credentials-icon');
+-		dismiss.title = t('Close', '关闭');
+-		dismiss.setAttribute('aria-label', dismiss.title);
+-		const heading = element('header'); heading.append(title, dismiss);
+-		const content = element('div', 'studio-credentials-content');
+-		const status = element('p', 'studio-credentials-status'); status.setAttribute('role', 'status');
+-		const panel = element('div');
+-		content.append(element('p', 'studio-credentials-project', name), status, panel);
+-		dialog.append(heading, content);
+-		store.add(addDisposableListener(dialog, 'close', close));
+ 		store.add(toDisposable(() => {
+-			const secret = dialog.querySelector<HTMLInputElement>('input:is([type=password], [type=file])');
+-			if (secret) { secret.value = ''; }
+ 			capture?.finish('declined');
+-			dialog.close(); dialog.remove();
+ 			if (!capture) { void this.commands.executeCommand('studio.internalCloseWebBotCredentials', id).catch(() => undefined); }
+-			if (origin instanceof HTMLElement && origin.isConnected) { origin.focus({ preventScroll: true }); }
+ 		}));
+-		this.layout.mainContainer.append(dialog);
+-		dialog.showModal(); dismiss.focus({ preventScroll: true });
+-
+-		let rows: WebBotCredentialSlot[] = [];
+-		const labels: Record<WebBotCredentialKind, string> = {
+-			'api-key': t('API key or token', 'API Key 或令牌'),
+-			password: t('Password', '密码'),
+-			'ssh-private-key': t('SSH private key', 'SSH 私钥'),
+-			structured: t('Structured credential', '结构化凭据'),
+-		};
+-		let busy = false;
+-		const control = (label: string, glyph: string, run: () => void, className = 'studio-credentials-button') => button(label, glyph, run, className);
+-		const request = async (action: WebBotCredentialAction, failure?: () => void) => {
+-			if (busy || store.isDisposed) { return; }
+-			busy = true;
+-			panel.setAttribute('inert', '');
+-			status.textContent = action.action === 'list' ? t('Loading credentials…', '正在加载凭据…') : '';
+-			let result: Awaited<ReturnType<typeof applyWebBotCredentialAction>> | undefined;
+-			try {
+-				if (capture && 'value' in action) {
+-					const receipt = await captureWebBotCredential(this.secrets, capture.authorize, controller.signal, capture.slot, capture.before, action.value);
+-					if (receipt !== 'too-large') { capture.finish(receipt ?? 'unavailable'); close(); return; }
+-					result = { status: 'too-large' };
+-				} else {
+-					result = await applyWebBotCredentialAction(this.secrets, () => this.commands.executeCommand<string | undefined>('studio.internalWebBotCredentialScope', id), controller.signal, action);
+-				}
+-			} catch { /* Do not render errors that could contain submitted input. */ }
+-			finally {
+-				if ('value' in action) { action.value = ''; }
+-				busy = false;
+-				panel.removeAttribute('inert');
++		showStudioCredentialDialog({ container: this.layout.mainContainer, name, t: this.t, store, close, outlet, capture: capture?.slot, apply: async action => {
++			if (action.action !== 'list' && action.kind === 'access-key-pair') { return { status: 'invalid' }; }
++			if (capture && 'value' in action) {
++				const receipt = await captureWebBotCredential(this.secrets, capture.authorize, controller.signal, capture.slot, capture.before, action.value);
++				if (receipt === 'too-large') { return { status: 'too-large' }; }
++				capture.finish(receipt ?? 'unavailable'); close(); return;
+ 			}
+-			if (store.isDisposed || !dialog.open) { return; }
+-			if (result?.status === 'ok') {
+-				rows = result.rows;
+-				status.textContent = '';
+-				list(action.action !== 'list');
+-			} else {
+-				status.textContent = result?.status === 'invalid' ? t('Check the credential alias or type.', '请检查凭据别名或类型。')
+-					: result?.status === 'too-large' ? t('The credential is too large to save (maximum 64 KiB).', '凭据过大，无法保存（最大 64 KiB）。')
+-					: result?.status === 'existing' ? t('This credential alias and type already exist.', '此凭据别名和类型已存在。')
+-						: result?.status === 'missing' ? t('This credential was removed. Reopen the list to refresh.', '该凭据已被删除，请重新打开列表刷新。')
+-							: t('Credential storage is unavailable. Reopen this dialog to try again.', '凭据存储不可用，请重新打开弹窗后重试。');
+-				failure?.();
+-			}
+-		};
+-		const list = (focus = false) => {
+-			const add = control(t('Add credential', '添加凭据'), 'add', () => edit());
+-			const toolbar = element('div', 'studio-credentials-toolbar'); toolbar.append(add);
+-			panel.replaceChildren(toolbar);
+-			if (rows.length) {
+-				const table = element('table'), head = element('thead'), headings = element('tr'), body = element('tbody');
+-				for (const label of [t('Alias', '别名'), t('Type', '类型'), t('Actions', '操作')]) {
+-					const cell = element('th', '', label); cell.scope = 'col'; headings.append(cell);
+-				}
+-				head.append(headings);
+-				for (const row of rows) {
+-					const tools = element('td');
+-					for (const [label, glyph, callback] of [
+-						[t('Replace credential', '替换凭据'), 'edit', () => edit(row)],
+-						[t('Delete credential', '删除凭据'), 'trash', () => confirmRemove(row)],
+-					] as const) {
+-						const action = control('', glyph, callback, 'studio-credentials-icon');
+-						action.title = `${label}: ${row.name}`; action.setAttribute('aria-label', action.title);
+-						tools.append(action);
+-					}
+-					const tr = element('tr'); tr.append(element('td', '', row.name), element('td', '', labels[row.kind]), tools); body.append(tr);
+-				}
+-				table.append(head, body); panel.append(table);
+-			} else { panel.append(element('p', 'studio-credentials-status', t('No saved credentials.', '暂无已保存的凭据。'))); }
+-			if (focus) { add.focus({ preventScroll: true }); }
+-		};
+-		const cancel = () => { if (capture) { close(); } else { status.textContent = ''; list(true); } };
+-		const confirmRemove = (row: WebBotCredentialSlot) => {
+-			const cancelButton = control(t('Cancel', '取消'), '', cancel);
+-			const remove = control(t('Delete credential', '删除凭据'), 'trash', () => void request({ action: 'delete', name: row.name, kind: row.kind }, () => cancelButton.focus()));
+-			const actions = element('div', 'studio-credentials-toolbar'); actions.append(cancelButton, remove);
+-			panel.replaceChildren(element('p', '', t(`Delete the saved credential “${row.name}”?`, `删除已保存的凭据「${row.name}」？`)), actions);
+-			cancelButton.focus({ preventScroll: true });
+-		};
+-		const edit = (row?: WebBotCredentialSlot) => {
+-			status.textContent = '';
+-			const form = element('form');
+-			const alias = element('input'); alias.required = true; alias.pattern = '[a-z0-9][a-z0-9._\\-]{0,63}'; alias.maxLength = 64;
+-			alias.value = row?.name ?? ''; alias.readOnly = !!row; alias.spellcheck = false; alias.autocomplete = 'off';
+-			const kind = element('select');
+-			const choices = row ? [[row.kind, labels[row.kind]]] : Object.entries(labels);
+-			for (const [value, label] of choices) { const option = element('option', '', label); option.value = value; kind.append(option); }
+-			kind.disabled = !!row;
+-			const valueLabel = element('label');
+-			let valueInput: HTMLInputElement;
+-			const renderValue = () => {
+-				const keyFile = kind.value === 'ssh-private-key';
+-				const structured = kind.value === 'structured';
+-				valueInput = element('input'); valueInput.type = keyFile ? 'file' : 'password';
+-				valueInput.required = keyFile; valueInput.autocomplete = 'new-password';
+-				if (structured) {
+-					const fields = capture?.slot.fields;
+-					valueInput.placeholder = fields ? JSON.stringify(Object.fromEntries(fields.map(field => [field, '']))) : '{"field":""}';
+-				}
+-				valueLabel.replaceChildren(keyFile ? t('SSH private key file', 'SSH 私钥文件') : t('Credential value', '凭据值'), valueInput);
+-			};
+-			kind.addEventListener('change', renderValue); renderValue();
+-			const aliasLabel = element('label', '', t('Alias', '别名')); aliasLabel.append(alias);
+-			const typeLabel = element('label', '', t('Type', '类型')); typeLabel.append(kind);
+-			const save = control(t('Save', '保存'), 'save', () => { }); save.type = 'submit';
+-			const actions = element('div', 'studio-credentials-toolbar'); actions.append(control(t('Cancel', '取消'), '', cancel), save);
+-			form.append(aliasLabel, typeLabel, valueLabel, actions);
+-			form.addEventListener('submit', async event => {
+-				event.preventDefault();
+-				if (busy || save.disabled) { return; }
+-				save.disabled = true;
+-				const field = valueInput, file = field.files?.[0];
+-				try {
+-					if (file && file.size > 65_536) { throw new Error(); }
+-					const value = file ? await file.text() : field.value;
+-					if (!dialog.open || store.isDisposed || !form.isConnected || field !== valueInput) { return; }
+-					field.value = '';
+-					await request({ action: (capture ? capture.slot.replace : row) ? 'replace' : 'add', name: alias.value, kind: kind.value as WebBotCredentialKind, value }, () => field.focus());
+-				} catch {
+-					if (!store.isDisposed && form.isConnected) { status.textContent = t('Choose a private key file up to 64 KiB.', '请选择不超过 64 KiB 的私钥文件。'); }
+-				} finally { save.disabled = false; }
+-			});
+-			panel.replaceChildren(form);
+-			(row ? valueInput! : alias).focus({ preventScroll: true });
+-		};
+-		if (capture) { edit(capture.slot); } else { void request({ action: 'list' }); }
++			return applyWebBotCredentialAction(this.secrets, () => this.commands.executeCommand<string | undefined>('studio.internalWebBotCredentialScope', id), controller.signal, action as WebBotCredentialAction);
++		} });
+ 		return true;
+ 	}
+ }
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 1f0672a41aa0b9957a4af2c2a9f855bd91f03a31..3e89747d7d6c4c16a0ef9ae4b39c729b37692390 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -6,6 +6,7 @@
+ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
+ import { mountStudioBotManagement } from './studioBotManagementView.js';
++import { mountStudioCredentials } from './studioBotDialog.js';
+ import { IContextKeyService } from '../../platform/contextkey/common/contextkey.js';
+ import { RunOnceScheduler, Throttler } from '../../base/common/async.js';
+ import { Disposable, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
+@@ -148,9 +149,10 @@ export class StudioWebLaunchpad extends Disposable {
+ 				mountStudioBotManagement(kind, { uri: uri.toString(), projectId: project.projectId, entryId, owner: this.account?.workspaceOwner ?? null }, modal, webviews, webviewViews, contextKeys);
+ 			},
+ 			canOpenBotCredentials: project => !!this.localUri(URI.parse(project.uri)),
+-			openBotCredentials: (project, entryId) => {
++			openBotCredentials: (project, entryId, modal) => {
+ 				const uri = this.localUri(URI.parse(project.uri));
+-				if (uri) { run(commands.executeCommand('studio.internalOpenBotCredentials', { uri: uri.toString(), projectId: project.projectId, entryId }, this.account?.workspaceOwner ?? null)); }
++				if (!uri) { modal.fail(); return; }
++				mountStudioCredentials(modal, key => commands.executeCommand('studio.internalOpenBotCredentials', { uri: uri.toString(), projectId: project.projectId, entryId }, this.account?.workspaceOwner ?? null, key));
+ 			},
+ 			remove: project => run(this.removeProject(project)),
+ 			canRemove: project => !project.managed,
+diff --git a/src/vs/workbench/electron-browser/desktop.main.ts b/src/vs/workbench/electron-browser/desktop.main.ts
+index 32654e105b4b60977e44a0eda0ae510e60291e98..94027fde097ffd102fd5a96acf735f32f2473e78 100644
+--- a/src/vs/workbench/electron-browser/desktop.main.ts
++++ b/src/vs/workbench/electron-browser/desktop.main.ts
+@@ -12,6 +12,7 @@ import { downloadedStudioProject, hasStudioDownloadRecord, parseStudioReleasePro
+ import { joinPath } from '../../base/common/resources.js';
+ import { CommandsRegistry } from '../../platform/commands/common/commands.js';
+ import { StudioLaunchpad } from './studioLaunchpad.js';
++import { StudioDesktopBotCredentials } from './studioDesktopBotCredentials.js';
+ import { StudioNotificationInbox } from '../browser/studioNotificationInbox.js';
+ import { INativeHostService } from '../../platform/native/common/native.js';
+ import { NativeWindow } from './window.js';
+@@ -166,6 +167,7 @@ export class DesktopMain extends Disposable {
+ 
+ 		// Window
+ 		this._register(instantiationService.createInstance(NativeWindow));
++		this._register(instantiationService.createInstance(StudioDesktopBotCredentials));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalIsLaunchpad', () => !!this.configuration.isStudioLaunchpad));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalRevealStore', accessor => accessor.get(INativeHostService).openStudioLaunchpadStore()));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalRevealChat', accessor => accessor.get(INativeHostService).openStudioLaunchpadInbox()));
+diff --git a/src/vs/workbench/electron-browser/studioDesktopBotCredentials.ts b/src/vs/workbench/electron-browser/studioDesktopBotCredentials.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..abde09b1e4757e619ecfe364edb0911c51a605c2
+--- /dev/null
++++ b/src/vs/workbench/electron-browser/studioDesktopBotCredentials.ts
+@@ -0,0 +1,52 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
++import { Event } from '../../base/common/event.js';
++import { getNLSLanguage } from '../../nls.js';
++import { CommandsRegistry, ICommandService } from '../../platform/commands/common/commands.js';
++import { IWorkspaceTrustManagementService } from '../../platform/workspace/common/workspaceTrust.js';
++import { IWorkbenchLayoutService } from '../services/layout/browser/layoutService.js';
++import { showStudioCredentialDialog, type CredentialManagerResult } from '../browser/studioBotCredentialDialog.js';
++import { sealStudioCredential } from '../browser/studioWebBotCredentialVault.js';
++import { takeStudioCredentialOutlet } from '../browser/studioBotDialog.js';
++
++export class StudioDesktopBotCredentials extends Disposable {
++	private readonly current = this._register(new MutableDisposable<{ id: string; dispose(): void }>());
++
++	constructor(@IWorkbenchLayoutService layout: IWorkbenchLayoutService, @ICommandService commands: ICommandService, @IWorkspaceTrustManagementService trust: IWorkspaceTrustManagementService) {
++		super();
++		this._register(Event.any(trust.onDidChangeTrust, trust.onDidChangeTrustedFolders)(() => this.current.clear()));
++		this._register(CommandsRegistry.registerCommand('studio.internalDismissDesktopBotCredentials', (_a, id: string) => {
++			if (this.current.value?.id === id) { this.current.clear(); }
++		}));
++		this._register(CommandsRegistry.registerCommand('studio.internalShowDesktopBotCredentials', async (_a, id: string) => {
++			if (typeof id !== 'string' || !/^[\da-f-]{36}$/i.test(id) || this.current.value || !trust.isWorkspaceTrusted()) { return false; }
++			const store = new DisposableStore(); this.current.value = { id, dispose: () => store.dispose() };
++			const close = () => { if (this.current.value?.id === id) { this.current.clear(); } };
++			const invoke = <T>(action: object) => commands.executeCommand<T>('studio.internalDesktopBotCredentialAction', id, action);
++			try {
++				const session = await invoke<{ name: string; publicKey: JsonWebKey; outlet?: string } | undefined>({ action: 'open' });
++				if (!session || store.isDisposed || !trust.isWorkspaceTrusted()) { return false; }
++				const outlet = session.outlet ? takeStudioCredentialOutlet(session.outlet) : undefined;
++				if (session.outlet && !outlet) { return false; }
++				return await new Promise<boolean>(resolve => {
++					store.add(toDisposable(() => resolve(true)));
++					showStudioCredentialDialog({ container: layout.mainContainer, name: session.name, store, close, outlet,
++						t: (en, zh) => getNLSLanguage()?.startsWith('zh') ? zh : en,
++						prepare: async slot => (await invoke<{ status: string } | undefined>({ action: 'prepare', ...slot }))?.status === 'ready',
++						apply: async action => {
++							if (!('value' in action)) { return invoke<CredentialManagerResult>(action); }
++							const { name, kind } = action;
++							const envelope = await sealStudioCredential(new TextEncoder().encode(action.value), session.publicKey, JSON.stringify([id, action.action, kind, name]));
++							if (store.isDisposed) { return; }
++							if (envelope.status !== 'sealed') { return { status: 'too-large' }; }
++							return invoke<CredentialManagerResult>({ action: action.action, name, kind, envelope });
++						} });
++				});
++			} finally { close(); }
++		}));
++	}
++}
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 9752d22673400e8a61dd184524a3917f87768173..7b8f77f61bf6f7a3004a74df07a46c8150976800 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -8,6 +8,7 @@ import { addDisposableListener, DragAndDropObserver } from '../../base/browser/d
+ import { mainWindow } from '../../base/browser/window.js';
+ import { raceTimeout, RunOnceScheduler, Throttler } from '../../base/common/async.js';
+ import { mountStudioBotManagement } from '../browser/studioBotManagementView.js';
++import { mountStudioCredentials } from '../browser/studioBotDialog.js';
+ import { Emitter, Event } from '../../base/common/event.js';
+ import { Disposable, toDisposable } from '../../base/common/lifecycle.js';
+ import { ResourceSet } from '../../base/common/map.js';
+@@ -174,8 +175,9 @@ export class StudioLaunchpad extends Disposable {
+ 			openPreview: project => this.openPreviewProject(project).catch(error => { notifications.error(error); }),
+ 			runProject: (project, entryId) => { if (!this.previewOpens.has(`${this.previewEpoch}:${project.uri}`)) { run(this.openProject(project, entryId)); } },
+ 			mountBotManagement: (kind, project, entryId, modal) => mountStudioBotManagement(kind, { uri: project.uri, projectId: project.projectId, entryId, owner: this.account?.workspaceOwner ?? null }, modal, webviews, webviewViews, contextKeys),
+-			openBotCredentials: (project, entryId) => {
+-				if (project.uri.startsWith('file:')) { run(commands.executeCommand('studio.internalOpenBotCredentials', { uri: project.uri, projectId: project.projectId, entryId }, this.account?.workspaceOwner ?? null)); }
++			openBotCredentials: (project, entryId, modal) => {
++				if (!project.uri.startsWith('file:')) { modal.fail(); return; }
++				mountStudioCredentials(modal, key => commands.executeCommand('studio.internalOpenBotCredentials', { uri: project.uri, projectId: project.projectId, entryId }, this.account?.workspaceOwner ?? null, key));
+ 			},
+ 			remove: project => run(this.removeProject(project)),
+ 			reveal: project => run(native.showItemInFolder(project.managed ? project.path : URI.parse(project.uri).fsPath)),

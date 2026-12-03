@@ -7,6 +7,7 @@ import './bot-management-standalone.css';
 
 declare function acquireVsCodeApi(): { postMessage(message: object): void };
 const host = acquireVsCodeApi();
+document.body.classList.add('studio-embedded-bot-panel');
 const viewLifetime = new AbortController();
 const pending = new Map<number, (result: BotPanelResponse) => void>();
 let nextId = 0;
@@ -36,6 +37,11 @@ function request(input: BotPanelRequest, signal?: AbortSignal): Promise<Response
 
 window.addEventListener('pagehide', () => viewLifetime.abort(), { once: true });
 const close = () => { viewLifetime.abort(); host.postMessage({ type: 'close' }); };
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !document.querySelector('dialog:modal')) {
+    event.preventDefault(); close();
+  }
+});
 
 type PanelInit = { type: 'init'; kind: BotPanelKind; status: 'ready' | 'untrusted' | 'unavailable'; name?: string; instance?: boolean; upgrade?: boolean;
   directories?: Omit<MemoryDirectoryScope, 'selectable'> };
@@ -51,20 +57,28 @@ window.addEventListener('message', (event: MessageEvent<PanelInit | { type: 'res
     if (data.kind === 'artifacts') {
       const artifacts = new BotArtifactLibrary({
         request: (route, init) => request({ kind: 'artifacts', route, method: init?.method ?? 'GET' }, init?.signal ?? undefined),
-        save: (id, signal) => request({ kind: 'save', id }, signal), onClose: close,
+        save: (id, signal) => request({ kind: 'save', id }, signal), onClose: close, embedded: true,
       });
       artifacts.configure('ready', identity);
       artifacts.open();
     } else if (data.kind === 'settings') {
-      openBotSettings({ identity, upgrade: data.upgrade, onClose: close, request: async (collection, input) => {
+      openBotSettings({ identity, upgrade: data.upgrade, onClose: close, embedded: true, request: async (collection, input) => {
         const response = await request({ kind: 'settings', collection, input });
         if (!response.ok) throw new Error(t('Bot settings are unavailable.'));
         return response.json();
       } });
     } else {
-      const memory = new BotMemoryPanel({ request: (input, signal) => request({ kind: 'memory', input }, signal), onClose: close });
+      const memory = new BotMemoryPanel({ request: (input, signal) => request({ kind: 'memory', input }, signal), onClose: close, embedded: true });
       memory.configure('ready', identity, data.directories && { ...data.directories, selectable: true });
       memory.open();
+    }
+    // The workbench owns the title and close button. Keep the panel's refresh action in its toolbar.
+    const dialog = document.querySelector<HTMLDialogElement>('.conversation-dialog[open]');
+    const refresh = dialog?.querySelector<HTMLButtonElement>('header button:has(.codicon-refresh)');
+    if (refresh && dialog) {
+      const toolbar = dialog.querySelector('.bot-memory-filters') ?? document.createElement('div');
+      if (!toolbar.isConnected) { toolbar.className = 'bot-panel-toolbar'; dialog.querySelector('.dialog-body')?.prepend(toolbar); }
+      toolbar.append(refresh);
     }
     host.postMessage({ type: 'ready' });
   }

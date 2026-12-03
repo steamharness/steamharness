@@ -11,7 +11,9 @@ const source = new URL('../extensions/studio-workstation/src/', import.meta.url)
 const { outputFiles } = await build({ stdin: { contents: `
   export { createBotCredentialTargetResolver } from './bot-credential-list';
   export { registerWebBotCredentialManagement } from './bot-credential-management';
-  export { resolveBotCredentialNamespace } from './bot-credential-vault';
+  export { registerDesktopCredentialManager } from './desktop-bot-credential-manager';
+  export { sealStudioCredential } from '../../../upstream/vscode/src/vs/workbench/browser/studioWebBotCredentialVault';
+  export { createBotCredentialVault, resolveBotCredentialNamespace } from './bot-credential-vault';
 `, resolveDir: fileURLToPath(source), loader: 'ts' }, bundle: true, platform: 'node', format: 'esm', write: false,
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(process.cwd() + '/package.json');" },
   plugins: [{ name: 'credential-management-vscode', setup(builder) {
@@ -28,10 +30,48 @@ const { outputFiles } = await build({ stdin: { contents: `
         registerCommand: (...args) => globalThis.credentialManagementFixture.register(...args) };
     ` }));
   } }] });
-const { createBotCredentialTargetResolver, registerWebBotCredentialManagement, resolveBotCredentialNamespace } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
+const { createBotCredentialTargetResolver, registerWebBotCredentialManagement, registerDesktopCredentialManager,
+  createBotCredentialVault, sealStudioCredential, resolveBotCredentialNamespace } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
 
 const assistantId = 'a3aca697-b086-459b-84e4-d357ad2d9fb2';
 const uri = directory => pathToFileURL(directory).href;
+
+test('the desktop management dialog only lists metadata, seals user submissions and fences stale edits', async t => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-desktop-credential-dialog-')));
+  const subscriptions = [], commands = new Map(), shown = Promise.withResolvers(), closed = Promise.withResolvers();
+  const saved = new Map(), allowed = { value: true };
+  globalThis.credentialManagementFixture = { trustedWorkspace: true, register(name, callback) {
+    commands.set(name, callback); return { dispose: () => commands.delete(name) };
+  }, command: async (name, id) => {
+    if (name === 'studio.internalShowDesktopBotCredentials') { shown.resolve(id); return closed.promise; }
+    if (name === 'studio.internalDismissDesktopBotCredentials') { closed.resolve(true); return; }
+    assert.fail('Unexpected credential transport');
+  } };
+  t.after(async () => { subscriptions.forEach(x => x.dispose()); delete globalThis.credentialManagementFixture; await rm(root, { recursive: true, force: true }); });
+  const store = { keys: async () => [...saved.keys()], get: async key => saved.get(key), store: async (key, value) => saved.set(key, value), delete: async key => saved.delete(key) };
+  const vault = createBotCredentialVault(store, root, 'test:', async () => allowed.value);
+  const manager = registerDesktopCredentialManager({ subscriptions });
+  const controller = new AbortController(), outlet = randomUUID(), promise = manager(vault, 'Bot', controller.signal, async () => allowed.value, outlet);
+  const id = await shown.promise, action = commands.get('studio.internalDesktopBotCredentialAction');
+  const invoke = a => action(id, a), slot = { kind: 'password', name: 'fixture' };
+  assert.equal(await action('invalid', { action: 'open' }), undefined);
+  const session = await invoke({ action: 'open' }); assert.equal(session.outlet, outlet);
+  const submit = async (verb, value) => invoke({ ...slot, action: verb,
+    envelope: await sealStudioCredential(new TextEncoder().encode(value), session.publicKey, JSON.stringify([id, verb, slot.kind, slot.name])) });
+  assert.deepEqual(await submit('add', 'fixture-one'), { status: 'ok', rows: [slot] });
+  assert.deepEqual(await submit('add', 'no-overwrite'), { status: 'existing' });
+  assert.deepEqual(await invoke({ ...slot, action: 'delete' }), { status: 'changed' });
+  assert.deepEqual(await invoke({ ...slot, action: 'prepare' }), { status: 'ready' });
+  assert.deepEqual(await submit('replace', 'fixture-two'), { status: 'ok', rows: [slot] });
+  assert.deepEqual([...saved.values()], ['fixture-two']);
+  await invoke({ ...slot, action: 'prepare' }); await vault.write(slot, 'changed-in-another-window', (await vault.snapshot(slot)).revision);
+  assert.deepEqual(await invoke({ ...slot, action: 'delete' }), { status: 'changed' });
+  assert.deepEqual(await invoke({ ...slot, action: 'read' }), { status: 'invalid' });
+  await invoke({ ...slot, action: 'prepare' }); assert.deepEqual(await invoke({ ...slot, action: 'delete' }), { status: 'ok', rows: [] });
+  allowed.value = false; assert.equal(await invoke({ action: 'list' }), undefined);
+  controller.abort(); await promise;
+  assert.equal(await invoke({ action: 'open' }), undefined);
+});
 
 async function writeProject(directory, id, entries) {
   await mkdir(directory, { recursive: true });

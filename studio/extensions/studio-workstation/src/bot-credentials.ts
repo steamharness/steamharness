@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { createHmac, randomBytes } from 'node:crypto';
 import { parseBotCredentialUseResult } from '../../../../harness/src/types/bot-credential-use';
 import { t } from './localization';
-import { botCredentialKinds, resolveBotCredentialNamespaces, createBotCredentialVault, readPickedSshKey, structuredCredentialFields, validBotCredentialName,
+import { resolveBotCredentialNamespaces, createBotCredentialVault, readPickedSshKey, structuredCredentialFields,
   type BotCredentialAction, type BotCredentialResult, type BotCredentialSlot } from './bot-credential-vault';
 import type { Project } from './workflow-types';
 import { botCredentialTransports, prepareBotCredentialOperation } from './bot-credential-operations';
@@ -10,6 +10,7 @@ import { containsCredentialValue } from './bot-credential-network';
 import { botCredentialKindLabel, canAccessBotCredentialStorage } from './bot-credential-metadata';
 import { readUserSettings } from './user-settings';
 import type { BrowserBotCredentialVault } from './bot-credential-management';
+import type { DesktopCredentialManager } from './desktop-bot-credential-manager';
 
 type CredentialInputOptions = Pick<vscode.InputBoxOptions, 'title' | 'prompt' | 'placeHolder' | 'password' | 'ignoreFocusOut'> & {
   validateInput?(value: string): string | undefined;
@@ -50,13 +51,13 @@ function showCredentialInput(options: CredentialInputOptions, token: vscode.Canc
   });
 }
 
-export function createBotCredentialInteraction(context: vscode.ExtensionContext, transports = botCredentialTransports, accountDirectory = () => context.globalStorageUri.fsPath) {
+export function createBotCredentialInteraction(context: vscode.ExtensionContext, transports = botCredentialTransports, accountDirectory = () => context.globalStorageUri.fsPath, manage?: DesktopCredentialManager) {
   let opening = false;
   // Memory only, fenced by the Studio CLI host lease and the current vault contents.
   const approvals = new WeakMap<AbortSignal, Map<string, string>>();
   const fingerprintKey = randomBytes(32);
   return async (project: CredentialProject, entryId: string, label: string, request: BotCredentialAction, signal: AbortSignal, lifetime?: AbortSignal,
-    authorize?: () => Promise<boolean>, browserVault?: BrowserBotCredentialVault): Promise<BotCredentialResult> => {
+    authorize?: () => Promise<boolean>, browserVault?: BrowserBotCredentialVault, outlet?: string): Promise<BotCredentialResult> => {
     const canPersist = async () => await (browserVault?.available() ?? canAccessBotCredentialStorage(context)) && (!authorize || await authorize());
     const publicCommand = request.action === 'use' && request.use.operation === 'command.run' && request.use.name === undefined;
     const canExecute = publicCommand ? async () => vscode.workspace.isTrusted && !signal.aborted && !lifetime?.aborted
@@ -86,7 +87,7 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
       if (!await canExecute()) {
         if (reuse) return 'approval-required';
         if (auto || metadata) return { status: 'failed', reason: 'storage-unavailable' };
-        void vscode.window.showWarningMessage(request.action === 'use' ? t('System-protected credential storage is unavailable. No query was sent.')
+        if (!outlet) void vscode.window.showWarningMessage(request.action === 'use' ? t('System-protected credential storage is unavailable. No query was sent.')
           : t('System-protected credential storage is unavailable. No credential was saved.'));
         return 'unavailable';
       }
@@ -94,6 +95,7 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
       const namespaces = await resolveBotCredentialNamespaces(profile, { projectId: project.id, entryId, projectDirectory: project.folderPath,
         instanceId: project.folderBot?.id, workdir: project.folderBot?.directory ?? project.assistant?.workdir });
       const vault = createBotCredentialVault(context.secrets, profile, namespaces, canPersist);
+      if (request.action === 'manage') return manage && !browserVault ? await manage(vault, label, signal, canPersist, outlet) : 'unavailable';
       const reader = browserVault ?? vault;
       signal.throwIfAborted();
       const title = t('Bot credentials: {0}', label);
@@ -182,45 +184,14 @@ export function createBotCredentialInteraction(context: vscode.ExtensionContext,
           return await readPickedSshKey(files[0].fsPath);
         } catch { void vscode.window.showWarningMessage(t('Choose a readable local file (up to 64 KiB).')); return undefined; }
       };
-      if (request.action === 'capture') {
-        const { slot } = request;
-        if (browserVault) return await browserVault.capture(slot, signal);
-        const before = await vault.snapshot(slot, signal);
-        if (before && !slot.replace) return { status: 'existing', structure: before.structure };
-        if (!before && slot.replace) return 'declined';
-        const value = await valueFor(slot);
-        if (value === undefined) return 'declined';
-        return await vault.write(slot, value, before?.revision, signal);
-      }
-      const stored = await vault.list(signal);
-      const add = { label: t('Add credential'), slot: undefined };
-      const choice = await vscode.window.showQuickPick([add, ...stored.map(slot => ({ label: slot.name, description: botCredentialKindLabel(slot.kind), slot }))], { title, ignoreFocusOut: true }, cancellation.token);
-      if (!choice) return 'managed';
-      if (!choice.slot) {
-        const type = await vscode.window.showQuickPick(botCredentialKinds.map(kind => ({ label: botCredentialKindLabel(kind), credentialKind: kind })), { title }, cancellation.token);
-        if (!type) return 'managed';
-        const name = await showCredentialInput({ title, prompt: t('Credential alias'), validateInput: value => validBotCredentialName(value) ? undefined : t('Use 1–64 lowercase letters, digits, dots, hyphens or underscores. Start with a letter or digit.') }, cancellation.token);
-        if (!name) return 'managed';
-        const slot = { name, kind: type.credentialKind };
-        if (await vault.inspect(slot, signal) !== 'missing') { void vscode.window.showWarningMessage(t('This credential alias and type already exist.')); return 'managed'; }
-        const value = await valueFor(slot);
-        if (value !== undefined && (await vault.write(slot, value, undefined, signal)).status === 'existing') void vscode.window.showWarningMessage(t('This credential alias and type already exist.'));
-      } else {
-        const slot = choice.slot;
-        const action = await vscode.window.showQuickPick([{ label: t('Replace credential'), remove: false }, { label: t('Delete credential'), remove: true }], { title: t('{0}: {1}', title, slot.name) }, cancellation.token);
-        if (!action) return 'managed';
-        const before = await vault.snapshot(slot, signal);
-        if (!before) { void vscode.window.showWarningMessage(t('The credential changed or was removed. Reopen it before trying again.')); return 'managed'; }
-        if (action.remove) {
-          const remove = t('Delete credential');
-          const confirmed = await vscode.window.showWarningMessage(t('Delete the saved credential {0}?', slot.name), { modal: true }, remove);
-          if (confirmed === remove) await vault.remove(slot, signal, before.revision);
-        } else {
-          const value = await valueFor(slot);
-          if (value !== undefined) await vault.write(slot, value, before.revision, signal);
-        }
-      }
-      return 'managed';
+      const { slot } = request;
+      if (browserVault) return await browserVault.capture(slot, signal);
+      const before = await vault.snapshot(slot, signal);
+      if (before && !slot.replace) return { status: 'existing', structure: before.structure };
+      if (!before && slot.replace) return 'declined';
+      const value = await valueFor(slot);
+      if (value === undefined) return 'declined';
+      return await vault.write(slot, value, before?.revision, signal);
     } catch (error) {
       const code = (error as { code?: string })?.code;
       if (!signal.aborted && (code === 'BOT_CREDENTIAL_TOO_LARGE' || code === 'BOT_CREDENTIAL_CHANGED')) {

@@ -2,6 +2,7 @@ import type { BotMemoryChange, BotMemoryEntry, BotMemoryProperties, BotMemorySum
 import { locale, t } from '../localization';
 import type { WebBotMemoryDirectoryScope } from '../project-data-directory';
 import { requestAction } from './action-dialog';
+import { botPanelStatus } from './bot-panel-status';
 import { requestBotMemory } from './connection';
 import { iconButton } from './ui';
 import './bot-memory.css';
@@ -56,7 +57,7 @@ export class BotMemoryPanel {
   private filters: object = {};
   private writing = false;
 
-  constructor(private readonly options: { navigate?(id: string): void; request?: typeof requestBotMemory; onClose?(): void }) {
+  constructor(private readonly options: { navigate?(id: string): void; request?: typeof requestBotMemory; onClose?(): void; embedded?: boolean }) {
     this.dialog.className = 'conversation-dialog bot-memory-dialog';
     const title = text('h2', t('Memory management')); title.id = 'bot-memory-title'; this.dialog.setAttribute('aria-labelledby', title.id);
     const header = document.createElement('header');
@@ -81,7 +82,7 @@ export class BotMemoryPanel {
   open() {
     this.stop(); this.selected = undefined;
     this.body.replaceChildren(this.identity, this.status); this.status.textContent = ''; this.reload.disabled = this.availability !== 'ready';
-    if (!this.dialog.open) this.dialog.showModal();
+    if (!this.dialog.open) { if (this.options.embedded) this.dialog.show(); else this.dialog.showModal(); }
     if (this.availability !== 'ready') {
       this.status.textContent = this.availability === 'unsupported' ? t('Structured memory is available for Agent Bots.') : t('Update the project runtime to manage Bot memory.');
       return;
@@ -109,7 +110,7 @@ export class BotMemoryPanel {
       this.projectPath = directory;
       this.selected = undefined; this.moreOffset = undefined; this.more.hidden = true; newMemory.disabled = true;
       this.filters = {}; filters.reset(); categories.replaceChildren();
-      this.list.replaceChildren(); this.detail.replaceChildren(text('p', t('Select a memory.')));
+      this.list.replaceChildren(); this.detail.replaceChildren(text('p', t('Select a memory.'), 'bot-memory-selection-hint'));
       void this.api<{ categories: { category: string }[] }>({ action: 'get', limit: 20 }, signal)
         .then(page => {
           if (signal.aborted) return;
@@ -119,7 +120,9 @@ export class BotMemoryPanel {
     };
     const scope = this.directoryScope;
     if (scope) this.body.append(this.renderDirectories(scope, activate));
-    this.body.append(filters, grid);
+    this.body.append(filters);
+    if (this.options.embedded) this.body.append(this.status);
+    this.body.append(grid);
     activate(scope?.selectable ? scope.primary : undefined);
   }
 
@@ -163,7 +166,7 @@ export class BotMemoryPanel {
   private async page(offset?: number) {
     if (!this.dialog.open || this.availability !== 'ready') return;
     this.listing?.abort(); const signal = (this.listing = new AbortController()).signal;
-    this.more.disabled = true; this.status.textContent = t('Loading memories…');
+    this.more.disabled = true; this.status.dataset.state = 'loading'; this.status.textContent = t('Loading memories…');
     try {
       const result = await this.api<{ memories: BotMemorySummary[]; nextOffset?: number }>({ action: 'list', ...this.filters, offset, limit: 20 }, signal);
       if (signal.aborted) return;
@@ -175,14 +178,15 @@ export class BotMemoryPanel {
         row.append(button); this.list.append(row);
       }
       this.markSelected(); this.moreOffset = result.nextOffset; this.more.hidden = result.nextOffset === undefined;
-      this.status.textContent = this.list.children.length ? '' : t('No memories match.');
+      if (!this.list.children.length) botPanelStatus(this.status, t('No memories match.'), 'database');
+      else { this.status.dataset.state = 'ready'; this.status.textContent = ''; }
       if (this.newMemory) this.newMemory.disabled = false;
     } catch (error) { if (!signal.aborted) this.error(error); }
     finally { if (!signal.aborted) this.more.disabled = false; }
   }
 
   private markSelected() { this.list.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.memoryId === this.selected))); }
-  private error(error: unknown) { this.status.textContent = error instanceof Error ? error.message : t('Could not load or change Bot memory.'); }
+  private error(error: unknown) { this.status.dataset.state = 'error'; this.status.textContent = error instanceof Error ? error.message : t('Could not load or change Bot memory.'); }
 
   private async openEntry(id: string) {
     if (!this.dialog.open) return;
@@ -308,7 +312,11 @@ export class BotMemoryPanel {
     if (!memory) form.append(grouped(t('Memory category'), category), grouped(t('Key'), key));
     form.append(grouped(t('Title'), title), grouped(t('Memory summary'), summary), grouped(t('Memory body'), body), grouped(t('Structured properties (JSON)'), properties));
     const buttons = document.createElement('div'); buttons.className = 'bot-memory-inline';
-    buttons.append(command(t('Save'), () => {}, 'submit'), command(t('Cancel'), () => memory ? void this.openEntry(memory.id) : this.detail.replaceChildren(text('p', t('Select a memory.')))));
+    buttons.append(command(t('Save'), () => {}, 'submit'), command(t('Cancel'), () => {
+      if (memory) { void this.openEntry(memory.id); return; }
+      this.detail.replaceChildren(text('p', t('Select a memory.'), 'bot-memory-selection-hint'));
+      if (!this.list.children.length) botPanelStatus(this.status, t('No memories match.'), 'database');
+    }));
     form.append(buttons);
     form.onsubmit = event => {
       event.preventDefault(); let parsed: BotMemoryProperties;

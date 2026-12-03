@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID, webcrypto } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -26,7 +26,7 @@ async function eventually(predicate) {
   }
 }
 
-async function fixture(t, { managed = false, kind = 'artifacts', supportsSettings = false } = {}) {
+async function fixture(t, { managed = false, kind = 'artifacts', supportsSettings = false, unregistered = false } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-bot-management-view-')));
   let registration, dispose;
   t.after(async () => {
@@ -40,7 +40,7 @@ async function fixture(t, { managed = false, kind = 'artifacts', supportsSetting
     const directory = path.join(project, 'node_modules', name); await mkdir(directory, { recursive: true });
     await writeFile(path.join(directory, 'package.json'), JSON.stringify({ name, steamharnessBotSettingsVersion: 1 }));
   }
-  const projectId = randomUUID(), entryId = 'main';
+  const projectId = unregistered ? '' : randomUUID(), entryId = 'main';
   // No executable exists. The Launchpad must only read the declaration.
   await writeFile(path.join(project, 'steamharness.json'), JSON.stringify({ id: projectId, name: 'Fixture', version: '1.0.0', defaultEntry: entryId,
     entries: [{ entryId, type: 'bot', name: 'Main', root: '.', entry: 'index.ts', folderContext: true }] }));
@@ -70,7 +70,7 @@ async function fixture(t, { managed = false, kind = 'artifacts', supportsSetting
     },
   };
   const module = { exports: {} };
-  runInNewContext(bundle.text, { module, exports: module.exports, Buffer, URL, AbortSignal, AbortController, crypto: webcrypto,
+  runInNewContext(bundle.text, { module, exports: module.exports, Buffer, URL, AbortSignal, AbortController, crypto: webcrypto, process: { platform: process.platform },
     require: id => id === 'vscode' ? vscode : id === 'node:worker_threads' ? { Worker: FakeWorker } : require(id) });
   registration = module.exports.registerBotManagementView({ extensionUri: uri(root) }, {
     captureScope: async () => scope, currentOwner: () => owner,
@@ -93,6 +93,15 @@ async function fixture(t, { managed = false, kind = 'artifacts', supportsSetting
     newOwner: () => { owner = 'owner-b'; scope.lifetime.abort(); }, rebind: () => { instanceId = randomUUID(); },
     dispose, uri, run: (id, request = list) => { void receive({ type: 'request', id, request }); }, cancel: id => { void receive({ type: 'cancel', id }); } };
 }
+
+test('unregistered Bot source manages artifacts using its canonical local identity', async t => {
+  const f = await fixture(t, { unregistered: true });
+  f.run(1); await eventually(() => f.workers.length === 1);
+  assert.match(f.workers[0].data.target.bot.projectId, /^[a-f\d-]{36}$/);
+  f.workers[0].complete(empty); await eventually(() => f.responses.has(1));
+  assert.equal(f.responses.get(1).status, 200);
+  assert.equal(JSON.parse(await readFile(path.join(f.project, 'steamharness.json'), 'utf8')).id, '');
+});
 
 test('folder trust is still required after the panel opens and before returning a worker result', async t => {
   const f = await fixture(t, { managed: true });

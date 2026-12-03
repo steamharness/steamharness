@@ -9,6 +9,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, sourcefile: 'usage-fix
   export { StudioStartView } from './src/vs/workbench/browser/parts/editor/studioStart.ts';
   export { StudioLaunchpadView } from './src/vs/workbench/browser/studioLaunchpadView.ts';
   export { StudioWebBotCredentials } from './src/vs/workbench/browser/studioWebBotCredentials.ts';
+  export { StudioDesktopBotCredentials } from './src/vs/workbench/electron-browser/studioDesktopBotCredentials.ts';
+  export { mountStudioCredentials } from './src/vs/workbench/browser/studioBotDialog.ts';
   export { StudioWebSecretStorageProvider } from './src/vs/workbench/services/secrets/browser/studioWebSecretStorageProvider.ts';
   export { CommandsRegistry } from './src/vs/platform/commands/common/commands.ts';
   export { Event } from './src/vs/base/common/event.ts';
@@ -137,7 +139,9 @@ try {
               const message = event.data;
               const post = value => frame.contentWindow.postMessage(value, '*');
               if (message.type === 'init') post({ type: 'init', kind, status: 'ready', name: 'Project Assistant' });
-              if (message.type === 'ready') { modal.ready(); frame.focus(); }
+              if (message.type === 'ready') {
+                if (window.deferManagement) { window.releaseManagement = () => modal.ready(); } else { modal.ready(); }
+              }
               if (message.type === 'close') modal.close();
               if (message.type === 'request') {
                 const artifact = { id: 'ba_' + 'a'.repeat(32), name: 'Summary.txt', title: 'Summary', size: 4, createdAt: '2026-11-26T00:00:00Z' };
@@ -154,9 +158,15 @@ try {
             ['export', zh ? '导出模板…' : 'Export template…', 'export'], ['import', zh ? '导入模板…' : 'Import template…', 'cloud-upload'],
           ] : [['contact', zh ? '添加到 IM 通讯录' : 'Add to IM contacts', 'comment-discussion']])
             .map(([id, label, icon]) => ({ id, label, icon })) : undefined,
-          openBotCredentials: (project, entryId) => {
+          openBotCredentials: (project, entryId, modal) => {
             requests.push([project.uri, entryId]);
-            if (window.useWebCredentials) CommandsRegistry.getCommand('studio.internalShowWebBotCredentials').handler(undefined, crypto.randomUUID(), project.name);
+            window.usageFixture.mountStudioCredentials(modal, async key => {
+              if (window.useDesktopCredentials) {
+                window.desktopOutlet = key;
+                return CommandsRegistry.getCommand('studio.internalShowDesktopBotCredentials').handler(undefined, crypto.randomUUID());
+              }
+              if (window.useWebCredentials) return CommandsRegistry.getCommand('studio.internalShowWebBotCredentials').handler(undefined, crypto.randomUUID(), project.name, key);
+            });
           },
         }, unusedQuickInput);
         const parent = document.createElement('dialog'); parent.id = 'fixture-project-details'; parent.setAttribute('aria-label', 'Project details');
@@ -166,6 +176,19 @@ try {
         const vault = new StudioWebSecretStorageProvider('/credential-fixture');
         window.credentialActions = [];
         window.readFixtureCredential = alias => vault.get(`${prefix}structured:${alias}`);
+        const desktopRows = [];
+        new window.usageFixture.StudioDesktopBotCredentials({ mainContainer: document.querySelector('.monaco-workbench') }, { async executeCommand(command, id, input) {
+          if (command !== 'studio.internalDesktopBotCredentialAction' || !id) throw Error('Desktop manager invoked an unexpected command');
+          if (input.action === 'open') {
+            const pair = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1,0,1]), hash: 'SHA-256' }, true, ['wrapKey','unwrapKey']);
+            return { name: 'Project Assistant', outlet: window.desktopOutlet, publicKey: await crypto.subtle.exportKey('jwk', pair.publicKey) };
+          }
+          if (input.action === 'add') {
+            if ('value' in input || input.envelope.status !== 'sealed') throw Error('Unsealed credential submission');
+            desktopRows.push({ name: input.name, kind: input.kind });
+          }
+          return { status: 'ok', rows: desktopRows };
+        } }, { onDidChangeTrust: Event.None, onDidChangeTrustedFolders: Event.None, isWorkspaceTrusted: () => true });
         new StudioWebBotCredentials('fixture', { mainContainer: document.querySelector('.monaco-workbench') }, { async executeCommand(command, id, ...args) {
           if (args.length) throw new Error('Credential values or extra arguments crossed the command bridge');
           if (command === 'studio.internalCloseWebBotCredentials') return;
@@ -299,13 +322,29 @@ try {
     const credentialButton = management.getByRole('button', { name: credentialTitle, exact: true });
     assert.equal(await page.evaluate(() => window.credentialRequests.length), 0);
     await credentialButton.click();
-    assert.equal(await page.locator('.lp-bot-modal, .studio-web-bot-credentials').count(), 0);
+    const shell = page.locator('.lp-bot-modal[open]');
+    const retry = shell.getByRole('button', { name: zh ? '重试' : 'Try again' }); await retry.waitFor();
+    const bounds = await shell.boundingBox();
     assert.deepEqual(await page.evaluate(() => window.credentialRequests), [['file:///Assistant', 'main']]);
-    await page.evaluate(() => { window.useWebCredentials = true; });
-    await credentialButton.click();
+    await page.evaluate(() => { window.useDesktopCredentials = true; });
+    await retry.click();
     const credentialDialog = page.getByRole('dialog', { name: credentialTitle, exact: true });
+    const add = credentialDialog.getByRole('button', { name: zh ? '添加凭据' : 'Add credential' });
+    await add.click();
+    await credentialDialog.getByLabel(zh ? '别名' : 'Alias').fill('desktop-fixture');
+    await credentialDialog.locator('input[type=password]').fill('fixture-only');
+    await credentialDialog.getByRole('button', { name: zh ? '保存' : 'Save', exact: true }).click();
+    await credentialDialog.getByRole('cell', { name: 'desktop-fixture', exact: true }).waitFor();
+    assert.deepEqual(await shell.boundingBox(), bounds);
+    assert.equal(await page.locator('.quick-input-widget:visible').count(), 0);
+    await page.keyboard.press('Escape'); await credentialDialog.waitFor({ state: 'detached' });
+    assert.equal(await credentialButton.evaluate(button => button === document.activeElement), true);
+    await page.evaluate(() => { window.useDesktopCredentials = false; window.useWebCredentials = true; });
+    await credentialButton.click();
     const alias = 'fixture-credential-' + 'long-'.repeat(8);
     await credentialDialog.getByRole('button', { name: zh ? '添加凭据' : 'Add credential' }).click();
+    assert.deepEqual(await shell.boundingBox(), bounds, 'failure → retry → credential form keeps exactly the same frame');
+    assert.equal(await shell.locator('dialog').count(), 0);
     await credentialDialog.getByLabel(zh ? '别名' : 'Alias').fill(alias);
     await credentialDialog.getByLabel(zh ? '类型' : 'Type').selectOption('structured');
     const secret = credentialDialog.locator('input[type=password]');
@@ -337,10 +376,16 @@ try {
     assert.equal(await details.getByRole('heading', { name: 'Project Assistant' }).isVisible(), true);
 
     const settingsButton = management.getByRole('button', { name: zh ? '变量与绑定' : 'Variables and bindings', exact: true });
+    await page.evaluate(() => { window.deferManagement = true; });
     await settingsButton.click();
+    const loadingBounds = await shell.boundingBox();
+    await page.waitForFunction(() => typeof window.releaseManagement === 'function');
+    await page.evaluate(() => { window.releaseManagement(); window.deferManagement = false; });
     const settings = page.frameLocator('.lp-bot-modal iframe').locator('.bot-settings-dialog[open]');
     await settings.getByText('report.columns', { exact: true }).waitFor();
-    await settings.getByRole('button', { name: zh ? '关闭' : 'Close' }).click();
+    assert.deepEqual(await shell.boundingBox(), loadingBounds, 'data panel must not resize or recenter when ready');
+    assert.equal(await settings.evaluate(d => d.matches(':modal')), false, 'the host is the single management modal');
+    await shell.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }).click();
     await page.locator('.lp-bot-modal').waitFor({ state: 'detached' });
     assert.equal(await settingsButton.evaluate(button => button === document.activeElement), true);
 
@@ -366,7 +411,7 @@ try {
     const memory = botPanel.locator('.bot-memory-dialog[open]');
     await memory.getByRole('button', { name: zh ? '新建记忆' : 'New memory', exact: true }).waitFor();
     assert.equal(await memory.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1), true);
-    await memory.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }).click();
+    await shell.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }).click();
     await page.locator('.lp-bot-modal').waitFor({ state: 'detached' });
     assert.equal(await memoryButton.evaluate(button => button === document.activeElement), true);
 

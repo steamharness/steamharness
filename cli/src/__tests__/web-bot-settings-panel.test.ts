@@ -5,10 +5,27 @@ import { openBotSettings } from '../web/ui/bot-settings';
 
 beforeEach(() => {
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'show', { configurable: true, writable: true, value(this: HTMLDialogElement) { this.open = true; } });
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); } });
 });
 afterEach(() => {
-  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal'); Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal'); Reflect.deleteProperty(HTMLDialogElement.prototype, 'show'); Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+});
+
+it('lets Studio own the modal and keeps existing settings visible during refresh', async () => {
+  const open = vi.spyOn(HTMLDialogElement.prototype, 'show').mockImplementation(function (this: HTMLDialogElement) { this.open = true; });
+  const storage = createMemoryRuntimePersistence(), store = storage.botSettings!({ entryId: 'main', projectId: 'fixture' });
+  store.manage('variables', { action: 'set', name: 'report.columns', definition: { value: [1] } });
+  let hold: Promise<void> | undefined;
+  const close = openBotSettings({ embedded: true, identity: 'Bot', request: async (collection, input) => { await hold; return store.manage(collection, input); } });
+  try {
+    await vi.waitFor(() => expect(document.querySelector('.bot-settings-dialog li')?.textContent).toContain('report.columns'));
+    expect(open).toHaveBeenCalledOnce();
+    let release!: () => void; hold = new Promise<void>(resolve => { release = resolve; });
+    document.querySelector<HTMLButtonElement>('.bot-settings-controls .icon-button')!.click();
+    expect(document.querySelector('.bot-settings-dialog li')?.textContent).toContain('report.columns');
+    release();
+  } finally { close(); open.mockRestore(); await storage.close(); }
 });
 
 it('edits an inherited default from the conversation panel and restores it without changing the Bot', async () => {

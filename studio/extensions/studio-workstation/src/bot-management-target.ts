@@ -37,8 +37,9 @@ async function releaseStamp(directory: string): Promise<string | undefined> {
 
 async function readBinding(input: TargetInput, options: TargetOptions) {
   const { uri, projectId, entryId } = input;
+  // An unregistered source has an empty declared ID. The filesystem reader supplies its local identity.
   if (uri.length > 16_384 || entryId !== undefined && !isProjectEntryId(entryId)
-    || projectId !== undefined && !PROJECT_UUID_PATTERN.test(projectId)) return;
+    || projectId !== undefined && projectId !== '' && !PROJECT_UUID_PATTERN.test(projectId)) return;
   const resource = new URL(uri);
   if (resource.protocol !== 'file:' || resource.host || resource.search || resource.hash) return;
   const filename = fileURLToPath(resource);

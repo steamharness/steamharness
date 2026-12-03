@@ -7,9 +7,28 @@ body { background: var(--vscode-editorWidget-background, var(--vscode-editor-bac
   border: 0; border-radius: 0; box-shadow: none;
 }
 .conversation-dialog:not(.action-dialog)[open] { display: flex; flex-direction: column; overflow: hidden; }
-.conversation-dialog:not(.action-dialog) > header { flex: none; }
-.conversation-dialog:not(.action-dialog) > .dialog-body { flex: 1 1 auto; min-height: 0; max-height: none; }
+.conversation-dialog:not(.action-dialog) > header { display: none; }
+.conversation-dialog:not(.action-dialog):focus { outline: none; }
+.conversation-dialog:not(.action-dialog) > .dialog-body { box-sizing: border-box; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; max-height: none; padding: 18px clamp(16px,3vw,26px) 24px; scrollbar-gutter: stable; }
+.dialog-body > * { flex-shrink: 0; }
+.bot-panel-toolbar { display: flex; justify-content: flex-end; }
+.dialog-body > :is(.bot-artifact-identity,.bot-settings-identity,.bot-memory-muted) { display: none; }
+.dialog-body .bot-memory-filters, .dialog-body .bot-settings-controls { gap: 10px; margin-block: 12px 16px; }
+.dialog-body :is(.bot-settings-controls,.bot-memory-filters) label { min-width: 0; gap: 6px; font-size: 12px; }
+.dialog-body .bot-memory-grid { clear: both; margin-top: 16px; }
+.dialog-body .bot-memory-grid:has(.bot-memory-list:empty) > aside { display: none; }
+.dialog-body .bot-memory-grid:has(.bot-memory-list:empty) { grid-template-columns: minmax(0,1fr); }
+.dialog-body .bot-memory-grid:has(.bot-memory-list:empty) .bot-memory-selection-hint { display: none; }
+.dialog-body [role=status]:not(:empty) { padding-block: 12px; color: var(--vscode-descriptionForeground); }
+.dialog-body [role=status]:is([data-state=empty],[data-state=upgrade]):not(:empty) { flex: 1 0 auto; display: grid; justify-items: center; align-content: center; gap: 12px; min-block-size: 100px; margin: 0; padding: 12px 8px 24px; text-align: center; }
+.studio-embedded-bot-panel .bot-panel-state-icon.codicon { font-size: 26px; color: var(--vscode-descriptionForeground); }
+.bot-settings-dialog .dialog-body > ul:empty, .bot-settings-dialog .dialog-body [role=status]:empty { display: none; }
+.dialog-body :is(.prompt-button,.icon-button) { min-height: 32px; }
+.dialog-body .bot-settings-controls select { min-width: 120px; }
+.bot-settings-dialog .dialog-body form { gap: 12px; }
+.bot-settings-dialog .dialog-body form > button { justify-self: start; }
 .dialog-body input, .dialog-body select, .dialog-body textarea {
-  min-height: 28px; padding: 4px 7px; color: var(--vscode-input-foreground); background: var(--vscode-input-background);
+  box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 32px; padding: 5px 9px; color: var(--vscode-input-foreground); background: var(--vscode-input-background);
   border: 1px solid var(--vscode-input-border, var(--border)); border-radius: 4px;
 }
+@media (max-width: 560px) { .dialog-body .bot-memory-filters label { flex-basis: 100%; } }

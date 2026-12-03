@@ -1,3 +1,4 @@
+@import './bot-management-layout.css';
 :root { color-scheme: light dark; --border: var(--vscode-panel-border, #444); --muted: var(--vscode-descriptionForeground); --focus: var(--vscode-foreground, var(--vscode-editor-foreground)); --selection: color-mix(in srgb, var(--vscode-editor-foreground) 16%, transparent); }
 * { box-sizing: border-box; letter-spacing: 0; }
 body, button, summary { -webkit-user-select: text; user-select: text; }

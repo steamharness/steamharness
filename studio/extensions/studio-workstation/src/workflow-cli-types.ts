@@ -94,7 +94,7 @@ export interface Launcher {
   readLocalProjectId?(directory: string): Promise<string>;
   readSidebarEntries?(directory: string): Promise<SidebarProjectEntry[]>;
   readLibraryActivity?(projects: unknown): Promise<string[]>;
-  openBotCredentials?(target: unknown, owner: unknown): Promise<void>;
+  openBotCredentials?(target: unknown, owner: unknown, outlet?: string): Promise<void | 'untrusted' | 'busy' | 'storage'>;
   openWebProjectCredentials?(project: Project, signal: AbortSignal): Promise<void>;
   readProjectUsage?(input: unknown): Promise<ProjectUsageSnapshot | undefined> | undefined;
   readProjectRuntimeDependencies?(uri: unknown, projectId: unknown, managed: unknown): Promise<readonly import('@steamharness/project-info/details').ProjectRuntimeDependency[] | undefined>;
