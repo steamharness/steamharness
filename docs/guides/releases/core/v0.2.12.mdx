@@ -1,0 +1,24 @@
+---
+title: "Core v0.2.12"
+---
+
+# Core v0.2.12
+
+2026-12-03
+
+#### 新增
+
+- Agent 可通过只读工具 `runtime_info` 查询当前项目、启动宿主、实际运行版本和工作目录。 {/* note: agent-runtime-info */}
+- LLM Bot 支持内置和项目工具，复用「项目信息 → 工具」的启用与审批设置，默认只启用 `runtime_info`。 {/* note: llm-bot-tools */}
+
+#### 变更
+
+- 运行生成的文件默认保存在本机。远端文件、运行存储和系统 AI 需要显式连接。 {/* note: explicit-platform-connection */}
+- `defineBot` 必须显式声明 `engine: "agent"` 或 `engine: "llm"`。LLM Bot 使用现有模型配置及凭据，不启动 Agent；仅在模型调用工具时追加模型请求。 {/* note: bot-engine-explicit */}
+- Workflow LLM Provider 改用 pi-ai，移除 AI SDK 专用选项。`createLLMNode` 仍一次返回完整结果，但内置 Provider 要求端点支持 SSE。 {/* note: workflow-llm-pi-ai */}
+- Windows 下账号、Bot 存储、运行时暂存和锁文件改用完整长路径，深层目录不再受 260 字符限制。 {/* note: windows-long-paths */}
+
+#### 修复
+
+- 修复 Bot 调用同项目的 Workflow 时误报 Bot 引擎已变更的问题。 {/* note: bot-nested-workflow-engine-check */}
+- 修复 Agent 的推理作用域与持久数据库在中途切换目录时落到错误路径的问题。 {/* note: runtime-scope-paths */}

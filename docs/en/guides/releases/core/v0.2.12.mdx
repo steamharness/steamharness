@@ -1,0 +1,24 @@
+---
+title: "Core v0.2.12"
+---
+
+# Core v0.2.12
+
+2026-12-03
+
+#### Added
+
+- Agents can query the current project, host, running version, and working directory with the read-only `runtime_info` tool. {/* note: agent-runtime-info */}
+- LLM Bots support built-in and project tools through the same enablement and approval settings as Project Info → Tools, with only `runtime_info` enabled by default. {/* note: llm-bot-tools */}
+
+#### Changed
+
+- Files produced by runs stay local by default. Remote files, run storage, and System AI require an explicit connection. {/* note: explicit-platform-connection */}
+- `defineBot` must declare `engine: "agent"` or `engine: "llm"`. LLM Bots use the existing model configuration and credentials without starting an Agent, and append model requests only when a model calls a tool. {/* note: bot-engine-explicit */}
+- The Workflow LLM Provider uses pi-ai and no longer uses AI SDK-specific options. `createLLMNode` still returns one complete result, but the built-in Provider requires an endpoint with SSE support. {/* note: workflow-llm-pi-ai */}
+- On Windows, account and Bot storage, runtime staging, and lock files use full long paths, so deep directories are no longer limited to 260 characters. {/* note: windows-long-paths */}
+
+#### Fixed
+
+- Fixed a Bot calling a Workflow in the same project being reported incorrectly as an engine change. {/* note: bot-nested-workflow-engine-check */}
+- Fixed Agent reasoning scopes and durable databases landing in the wrong path after the working directory changes mid-run. {/* note: runtime-scope-paths */}

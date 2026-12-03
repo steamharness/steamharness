@@ -1,0 +1,40 @@
+---
+title: "Studio v0.1.4"
+---
+
+# Studio v0.1.4
+
+2026-12-03
+
+#### 新特性
+
+- 在「项目详情 → Bot 管理」可查看和编辑本体或分身的记忆，也可在产物库找回此前交付的文件。打开记忆管理时，先确认当前选择的 Bot 与记忆目录。 {/* note: bot-management-local-library */}
+- Workflow 支持保存表单草稿，并可在支持的本地宿主中创建定时任务。 {/* note: studio-local-workflow-drafts-and-schedules */}
+- 托管 Web 应用可按所选项目配置连接服务；切换配置会关闭旧连接并更新登录入口。需要支持此能力的 CLI 与服务提供器。 {/* note: web-app-selected-configuration */}
+- 模型节点依次显示 **输入**、**模型请求**、**输出** 和 **执行信息**，默认全部收起。展开 **模型请求** 可查看本轮发出的每次请求，包括系统提示词、消息和模型参数；这些详情不随对话导出。 {/* note: llm-bot-model-request-trace */}
+
+#### 变更
+
+- 运行按钮右侧提供上传入口，可将本地源码发布为服务器项目版本；左侧版本页展示历史版本、发布说明、上传者和关联版本，并支持下载。 {/* note: studio-project-publish-download */}
+- 点击运行后立即打开项目页签，安装日志持续显示到项目详情就绪，不再停在空白编辑器。 {/* note: studio-project-tab-immediate */}
+- 项目图标的主色贯穿左侧文件图标和文件夹 Bot 头像，不再统一使用默认色。 {/* note: studio-source-icon-palette */}
+- 普通本地项目不要求平台账号。打开受控项目配置、系统 AI 或托管 Web 应用时才连接对应服务，系统 AI 与项目会话分别登录。 {/* note: explicit-platform-connections */}
+- Studio 内置 Node 24.18.0、npm 和 pnpm 10.15.1。设置中可在内置 Node、本机自动发现和指定路径之间切换；已有会话保留原运行时。 {/* note: studio-toolchain-selection */}
+- 应用内更新使用源码提交识别新版本，下载后校验 SHA-256，再通过标准 Inno 安装流程更新并重启，保留用户数据和项目文件。 {/* note: studio-updater-flow */}
+
+#### 破坏性变更
+
+- 新建项目、项目识别与类型展示统一改为 Bot，模板直接使用 Core Agent；会话、Workflow 和 Kanban 继续使用各自原生界面。 {/* note: bot-first-projects */}
+  迁移：升级前按本条列出的新约定更新受影响的项目声明或客户端。
+- 项目身份、名称、版本和声明统一使用独立的 `steamharness.json`，移除 `package.json.id` 和 `steamHarness` 的读取与写回。聚合项目显式登记子入口，由子目录配置提供图标、声明与计划；未登记配置不生效，上传下载保留父子结构。 {/* note: project-manifest-migration */}
+  迁移：升级前按本条列出的新约定更新受影响的项目声明或客户端。
+- 项目树展示聚合入口，入口使用独立原生标签并共享项目宿主；关闭最后一个标签才释放宿主。上传和下载使用完整聚合项目。 {/* note: aggregate-entry-tabs */}
+  迁移：升级前按本条列出的新约定更新受影响的项目声明或客户端。
+- Conversation 固定展示标准主输入框，不再接受输入开关与自定义主字段，附件能力统一为 `conversation.attachments`。 {/* note: conversation-input-contract */}
+  迁移：删除项目清单中的输入开关与自定义主字段声明，并把附件能力声明为 `conversation.attachments`。
+
+#### 修复
+
+- 修复 Windows 深层目录下项目启动、模板部署和锁文件读写失败的问题，长路径不再需要额外配置。 {/* note: studio-windows-long-paths */}
+- 修复向导中首次发布项目时流程中断的问题：补全项目注册和上传预检，发布完成后可直接启动下载的发行版。 {/* note: studio-first-publish-flow */}
+- 修复免登录下载的额度与票据校验，额度耗尽时暂停下载并在次日恢复。 {/* note: studio-signed-out-downloads */}

@@ -1,0 +1,40 @@
+---
+title: "Studio v0.1.4"
+---
+
+# Studio v0.1.4
+
+2026-12-03
+
+#### New Features
+
+- Project Details → Bot Management shows and edits memories for the main Bot or an instance, and the artifact library restores files delivered earlier. Confirm the selected Bot and memory directory before opening memory management. {/* note: bot-management-local-library */}
+- Workflows support saving form drafts and creating scheduled tasks on supported local hosts. {/* note: studio-local-workflow-drafts-and-schedules */}
+- Hosted Web apps can connect a service through the selected project configuration; switching closes the old connection and updates the sign-in entry. Requires a CLI and service provider that support this capability. {/* note: web-app-selected-configuration */}
+- Model nodes show **Input**, **Model Request**, **Output**, and **Execution Info** in order, all collapsed by default. Expanding **Model Request** lists each request sent in the turn, including the system prompt, messages, and model parameters; these details are excluded from conversation exports. {/* note: llm-bot-model-request-trace */}
+
+#### Changed
+
+- An upload entry next to the Run button publishes local sources as a Server project version; the versions page lists history, release notes, uploaders, and related versions, and supports download. {/* note: studio-project-publish-download */}
+- Clicking Run opens the project tab immediately, and installation logs stay visible until Project Details is ready instead of leaving a blank editor. {/* note: studio-project-tab-immediate */}
+- A project icon's primary color now colors its file icons and folder Bot avatars instead of falling back to the default color. {/* note: studio-source-icon-palette */}
+- Ordinary local projects do not require a platform account. Protected project configuration, System AI, and hosted Web apps connect only when opened, and System AI and project sign-ins are separate. {/* note: explicit-platform-connections */}
+- Studio bundles Node 24.18.0, npm, and pnpm 10.15.1. Settings switch between the bundled runtime, local discovery, and a specified path; existing sessions keep their runtime. {/* note: studio-toolchain-selection */}
+- In-app updates identify releases by source commit, verify SHA-256 after download, then update and restart through the standard Inno flow while preserving user data and project files. {/* note: studio-updater-flow */}
+
+#### Breaking Changes
+
+- New projects, project recognition, and type display now use Bot, and templates use the Core Agent directly. Conversations, Workflows, and Kanban keep their native interfaces. {/* note: bot-first-projects */}
+  Migration: Update affected project declarations or clients to the conventions listed here before upgrading.
+- Project identity, name, version, and declarations use a standalone `steamharness.json`; reading and writing `package.json.id` and `steamHarness` is removed. Aggregate projects register entries explicitly, and each subdirectory provides icons, declarations, and schedules; unregistered configurations are ignored, and uploads and downloads keep the parent-child structure. {/* note: project-manifest-migration */}
+  Migration: Update affected project declarations or clients to the conventions listed here before upgrading.
+- The project tree shows aggregate entries with independent native tabs that share a project host; the host releases when the last tab closes. Uploads and downloads use the complete aggregate project. {/* note: aggregate-entry-tabs */}
+  Migration: Update affected project declarations or clients to the conventions listed here before upgrading.
+- Conversations always show the standard main input and no longer accept input toggles or custom main fields; attachment capability is declared as `conversation.attachments`. {/* note: conversation-input-contract */}
+  Migration: Remove input toggles and custom main fields from project manifests and declare attachment capability as `conversation.attachments`.
+
+#### Fixed
+
+- Fixed project startup, template deployment, and lock-file access failing in deep Windows directories; long paths no longer need extra configuration. {/* note: studio-windows-long-paths */}
+- Fixed the wizard interrupting a project's first publication. Project registration and upload preflight are now complete, and the downloaded release can start right after publishing. {/* note: studio-first-publish-flow */}
+- Fixed signed-out download quota and ticket validation; exhausted downloads pause and resume the next day. {/* note: studio-signed-out-downloads */}

@@ -1,0 +1,18 @@
+---
+title: "CLI v0.2.12"
+---
+
+# CLI v0.2.12
+
+2026-12-03
+
+#### Changed
+
+- Local development no longer creates a platform session. Pass `--online project` or `--online ai` when you need protected project configuration or System AI. {/* note: explicit-platform-connection */}
+- After starting CLI Web with `--online project`, use Browser sign-in to authorize in the same tab and return to the original link and Bot conversation. {/* note: cli-web-one-click-sign-in */}
+- CLI Web supports streaming answers, tool approvals, queues, stop, and manual retry for LLM Bots. Changing a project's engine starts a new conversation and keeps old ones. Bot templates declare the Agent engine explicitly. {/* note: cli-web-llm-bot */}
+
+#### Fixed
+
+- A failed Studio project entry can be retried from the recovery page. Cross-site API requests are still rejected. {/* note: hosted-entry-recovery-origin */}
+- Fixed project downloads dropping the server's rejection reason; failure messages now use the reason returned by the server. {/* note: cli-download-rejection-reason */}
