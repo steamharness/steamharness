@@ -1,0 +1,287 @@
+diff --git a/src/vs/code/electron-main/app.ts b/src/vs/code/electron-main/app.ts
+index 642a2e006a95f6c7f39abe9c1db4daa8c9f558e3..89afd4ee83f40a890823b854905ef385f27547ba 100644
+--- a/src/vs/code/electron-main/app.ts
++++ b/src/vs/code/electron-main/app.ts
+@@ -3,6 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { parseStudioStoreImport } from '../../platform/url/common/studioStoreImport.js';
+ import { StudioWebAppMicrophone } from './studioWebAppMicrophone.js';
+ import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, powerMonitor, protocol, screen as electronScreen, session, Session, systemPreferences, WebFrameMain } from 'electron';
+ import { addUNCHostToAllowlist, disableUNCAccessRestrictions } from '../../base/node/unc.js';
+@@ -1097,9 +1098,23 @@ export class CodeApplication extends Disposable {
+ 		return undefined;
+ 	}
+ 
++	private async openStudioStoreImport(windows: IWindowsMainService, target: { entryId: string; version: string }): Promise<ICodeWindow> {
++		const launchpad = await windows.openStudioLaunchpad();
++		launchpad.sendWhenReady('vscode:runAction', CancellationToken.None, {
++			id: 'studio.internalImportStoreVersion', args: [target.entryId, target.version], from: 'menu',
++		});
++		return launchpad;
++	}
++
+ 	private async handleProtocolUrl(windowsMainService: IWindowsMainService, dialogMainService: IDialogMainService, urlService: IURLService, uri: URI, options?: IOpenURLOptions): Promise<boolean> {
+ 		this.logService.trace('app#handleProtocolUrl():', uri.toString(true), options);
+ 
++		const storeImport = parseStudioStoreImport(uri, this.productService.urlProtocol);
++		if (storeImport && windowsMainService.hasStudioLaunchpad) {
++			await this.openStudioStoreImport(windowsMainService, storeImport);
++			return true;
++		}
++
+ 		const agentSessionLink = parseExternalOpenSessionLinkUri(uri, this.productService.urlProtocol);
+ 		if (agentSessionLink) {
+ 			const windows = await windowsMainService.openAgentsWindow({
+@@ -1573,6 +1588,13 @@ export class CodeApplication extends Disposable {
+ 
+ 		// Then check for windows from protocol links to open
+ 		if (initialProtocolUrls) {
++			const first = initialProtocolUrls.urls[0];
++			const storeImport = first && parseStudioStoreImport(first.uri, this.productService.urlProtocol);
++			if (storeImport && !initialProtocolUrls.openables.length && windowsMainService.hasStudioLaunchpad) {
++				initialProtocolUrls.urls.shift(); // The ready-window listener handles the remaining URLs.
++				return [await this.openStudioStoreImport(windowsMainService, storeImport)];
++			}
++
+ 			const agentsWindowProtocolUrlIndex = initialProtocolUrls.urls.findIndex(protocolUrl =>
+ 				parseExternalOpenSessionLinkUri(protocolUrl.uri, this.productService.urlProtocol)
+ 				|| parseExternalAgentsWindowNewSessionLinkUri(protocolUrl.uri, this.productService.urlProtocol));
+diff --git a/src/vs/platform/url/common/studioStoreImport.ts b/src/vs/platform/url/common/studioStoreImport.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f7bfbf46f0a644ce218a041f7ed8757263aba178
+--- /dev/null
++++ b/src/vs/platform/url/common/studioStoreImport.ts
+@@ -0,0 +1,13 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import type { URI } from '../../../base/common/uri.js';
++
++/** A website can identify a published version. The Studio account supplies the server and credentials. */
++export function parseStudioStoreImport(uri: URI, protocol: string): { entryId: string; version: string } | undefined {
++	if (uri.scheme !== protocol || uri.authority !== 'store' || uri.query || uri.fragment) { return undefined; }
++	const match = /^\/import\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/(\d+\.\d+\.\d+)$/i.exec(uri.path);
++	return match && match[2].length <= 64 ? { entryId: match[1], version: match[2] } : undefined;
++}
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index a322fd15706ffbe52d8a040c82f282423041aa8c..44ae9e043b54f5b66fee3f77dac46e4d4c408f06 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -351,3 +351,10 @@
+ 	.lp-store-feature > .lp-artwork { max-height: 165px; }
+ 	.lp-profile-nav { gap: 2px; } .lp-library-grid,.lp-store-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+ }
++
++.lp-transfers:not([hidden]) { display: grid; gap: 8px; margin-block: 8px 16px; }
++.lp-transfer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 12px; padding: 10px 12px; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 4px; }
++.lp-transfer strong { overflow-wrap: anywhere; }
++.lp-transfer-state { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
++.lp-transfer progress { grid-column: 1 / -1; width: 100%; height: 6px; accent-color: var(--vscode-progressBar-background); }
++.lp-transfer button { justify-self: start; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 094e2b59f341c6c100a56353cc8355890b4475a0..aa8bc514dca0b32fb94bd4613132b4b0f01ea8c6 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -3,6 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { LaunchpadTransfers } from './studioLaunchpadTransfers.js';
+ import { addDisposableListener } from '../../base/browser/dom.js';
+ import type { IDelayedHoverOptions } from '../../base/browser/ui/hover/hover.js';
+ import { HoverPosition } from '../../base/browser/ui/hover/hoverWidget.js';
+@@ -71,6 +72,7 @@ export class LaunchpadLibrary extends Disposable {
+ 	private readonly toolbar = element('header', 'lp-library-title');
+ 	private readonly content = element('div');
+ 	private readonly loading = element('div', 'lp-library-loading lp-collection');
++	readonly transfers: LaunchpadTransfers;
+ 	private readonly createButton: HTMLButtonElement;
+ 	private readonly importButton: HTMLButtonElement;
+ 	private readonly search = element('input', 'lp-query');
+@@ -146,7 +148,8 @@ export class LaunchpadLibrary extends Disposable {
+ 		caption.append(element('span', 'lp-library-skeleton-title'), element('span', 'lp-library-skeleton-meta'));
+ 		skeleton.append(element('div', 'lp-library-skeleton-cover'), caption);
+ 		this.loading.append(status, skeleton); this.loading.hidden = true;
+-		this.toolbar.append(heading, this.filters); this.shelf.append(this.toolbar, this.loading, this.content);
++		this.transfers = this._register(new LaunchpadTransfers(t));
++		this.toolbar.append(heading, this.filters); this.shelf.append(this.toolbar, this.transfers.element, this.loading, this.content);
+ 		this.element.append(rail, this.shelf);
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/studioLaunchpadTransfers.ts b/src/vs/workbench/browser/studioLaunchpadTransfers.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf85a6b1ceb4b7375d14536c764362cbb498d8e8
+--- /dev/null
++++ b/src/vs/workbench/browser/studioLaunchpadTransfers.ts
+@@ -0,0 +1,89 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { Disposable } from '../../base/common/lifecycle.js';
++import { element, type StudioLabel } from './studioUiElements.js';
++
++export interface ProjectTransfer {
++	id: string;
++	scope: string;
++	title: string;
++	version: string;
++	stage: 'downloading' | 'verifying' | 'extracting' | 'complete' | 'failed';
++	received: number;
++	total: number;
++}
++
++/** Transient transfers never enter the recent-project snapshot. */
++export class LaunchpadTransfers extends Disposable {
++	readonly element = element('section', 'lp-transfers');
++	private scope?: string;
++	private readonly rows = new Map<string, { scope: string; node: HTMLElement; status: HTMLElement; bar: HTMLProgressElement; remove: HTMLButtonElement; timer?: ReturnType<typeof setTimeout> }>();
++
++	constructor(private readonly t: StudioLabel) {
++		super();
++		this.element.setAttribute('aria-label', t('Project imports', '项目导入'));
++		this.element.hidden = true;
++	}
++
++	setScope(scope: string | undefined): void {
++		if (this.scope === scope) { return; }
++		this.scope = scope;
++		for (const [id, row] of this.rows) {
++			if (row.scope !== scope) { this.remove(id); }
++		}
++		this.element.hidden = !scope || !this.rows.size;
++	}
++
++	update(p: ProjectTransfer): void {
++		if (!p || !p.scope || (this.scope && p.scope !== this.scope) || typeof p.title !== 'string' || !Number.isSafeInteger(p.total) || p.total <= 0) { return; }
++		let row = this.rows.get(p.id);
++		if (!row) {
++			if (p.stage !== 'downloading') { return; }
++			const node = element('div', 'lp-transfer');
++			const title = element('strong', '', `${p.title} · v${p.version}`);
++			const status = element('span', 'lp-transfer-state');
++			const bar = element('progress');
++			bar.setAttribute('aria-label', p.title);
++			bar.max = p.total;
++			const remove = element('button', 'lp-outline', this.t('Dismiss', '关闭'));
++			remove.type = 'button';
++			remove.hidden = true;
++			remove.onclick = () => this.remove(p.id);
++			node.append(title, status, bar, remove);
++			this.element.append(node);
++			row = { scope: p.scope, node, status, bar, remove };
++			this.rows.set(p.id, row);
++		}
++		row.bar.value = Math.max(0, Math.min(p.received, p.total));
++		const percent = Math.floor(100 * row.bar.value / p.total);
++		switch (p.stage) {
++			case 'downloading': row.status.textContent = `${this.t('Downloading', '下载中')} ${percent}%`; break;
++			case 'verifying': row.status.textContent = this.t('Verifying package', '正在校验安装包'); break;
++			case 'extracting': row.status.textContent = this.t('Extracting project', '正在解包'); break;
++			case 'failed': row.status.textContent = this.t('Import failed', '导入失败'); row.remove.hidden = false; break;
++			case 'complete':
++				row.status.textContent = this.t('Imported', '已导入');
++				row.timer ??= setTimeout(() => this.remove(p.id), 3000);
++				break;
++		}
++		row.bar.setAttribute('aria-valuetext', row.status.textContent ?? '');
++		this.element.hidden = !this.scope;
++	}
++
++	private remove(id: string): void {
++		const row = this.rows.get(id);
++		if (!row) { return; }
++		clearTimeout(row.timer);
++		row.node.remove();
++		this.rows.delete(id);
++		this.element.hidden = !this.rows.size || !this.scope;
++	}
++
++	override dispose(): void {
++		for (const id of this.rows.keys()) { this.remove(id); }
++		super.dispose();
++	}
++}
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 76bd65664ec7951f0b00d9c90a506a77f24b9ee3..4a65344a56a43eeaa54e6887bc9434b6ff6836bc 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -3,6 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++import type { ProjectTransfer } from './studioLaunchpadTransfers.js';
+ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { Disposable } from '../../base/common/lifecycle.js';
+ import type { IQuickInputService } from '../../platform/quickinput/common/quickInput.js';
+@@ -181,6 +182,11 @@ export class StudioLaunchpadView extends Disposable {
+ 	focusSettings(): void { this.settingsButton.focus({ preventScroll: true }); }
+ 	closePicker(): void { this.search.close(); this.picker.close(); }
+ 	closeBotModal(): void { this.library.closeBotModal(); }
++	projectTransfer(p: ProjectTransfer, reveal: boolean): void {
++		if (this.state?.account?.scopeKey && p.scope !== this.state.account.scopeKey) { return; }
++		if (reveal) { this.showImportedProjects(); }
++		this.library.transfers.update(p);
++	}
+ 	refreshLibraryActivity(): void {
+ 		if (this.active === 'library' && !this.element.hidden && !document.hidden) { void this.library.refreshActivity(); }
+ 	}
+@@ -190,6 +196,7 @@ export class StudioLaunchpadView extends Disposable {
+ 	showImportedProjects(singleUri?: string): void { this.library.resetFilters(); this.select('library', singleUri); }
+ 	update(state: LaunchpadState): void {
+ 		const previous = this.state; this.state = state;
++		this.library.transfers.setScope(state.account?.signedIn ? state.account.scopeKey : undefined);
+ 		if (state.libraryLoading || state.libraryPreview) { this.setProjectDropActive(false); }
+ 		this.consoleButton.hidden = !state.platform;
+ 		this.accountButton.hidden = !this.profile && !(this.actions.account && state.platform);
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 069159521b298f9a9075f8c8fce54c7ce65feb08..9cb9ddfd350fbd4f83b114e688059df2be00cf3f 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -3,6 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++import type { ProjectTransfer } from './studioLaunchpadTransfers.js';
+ import { addDisposableListener } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
+ import { mountStudioBotManagement } from './studioBotManagementView.js';
+@@ -260,6 +261,10 @@ export class StudioWebLaunchpad extends Disposable {
+ 		this._register(CommandsRegistry.registerCommand('studio.internalShowLaunchpadSettings', (_accessor, title: string) =>
+ 			this.settings.show(title, this.view.element.classList.contains('lp-pointer'))));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalCloseLaunchpadSettings', () => { if (this.settings.isOpen) { showHome(); } }));
++		this._register(CommandsRegistry.registerCommand('studio.internalProjectTransfer', (_accessor, progress: ProjectTransfer, reveal?: boolean) => {
++			if (reveal) { showHome(); }
++			this.view.projectTransfer(progress, !!reveal);
++		}));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalRevealStore', () => {
+ 			showHome(); this.view.select('store'); return true;
+ 		}));
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 04a1ac8387bcb2b50b16fec54ebe0f474f884755..19de52d9ea67b70e8267ae5c95a19276d38a2b33 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -3,6 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++import type { ProjectTransfer } from '../browser/studioLaunchpadTransfers.js';
+ import { DataTransfers } from '../../base/browser/dnd.js';
+ import { addDisposableListener, DragAndDropObserver } from '../../base/browser/dom.js';
+ import { mainWindow } from '../../base/browser/window.js';
+@@ -301,6 +302,10 @@ export class StudioLaunchpad extends Disposable {
+ 		this._register(CommandsRegistry.registerCommand('studio.internalPrepareLaunchpadApp', (_accessor, key: string, app: LaunchpadApp) => this.chat.prepare(key, app)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalShowLaunchpadApp', (_accessor, key: string, requestId: string, view: LaunchpadAppView) => Array.from(this.appRequests.values()).includes(requestId) && this.chat.show(key, view)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalCloseLaunchpadApp', (_accessor, key: string) => this.chat.clear(key)));
++		this._register(CommandsRegistry.registerCommand('studio.internalProjectTransfer', (_accessor, progress: ProjectTransfer, reveal?: boolean) => {
++			if (reveal) { this.showHome(); }
++			this.view.projectTransfer(progress, !!reveal);
++		}));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalOpenStoreTab', () => { this.showHome(); this.view.select('store'); }));
+ 		const socialChanged = () => this.refreshSocialState();
+ 		ipcRenderer.on('vscode:studioSocialChanged', socialChanged);
