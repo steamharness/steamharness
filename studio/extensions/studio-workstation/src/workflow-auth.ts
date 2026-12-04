@@ -12,7 +12,7 @@ import { AccountSections } from './account-sections';
 import type { AccountSectionProvider } from './account-section-types';
 import { accountMenuState, accountScopeKey } from './account-menu-state';
 import { readStudioRuntimeVersions, settingsState, settingsViewState, updateSetting } from './settings';
-import type { SettingsOpenOptions, SettingsState, SettingsTarget, SettingsViewState, StudioProductInfo, StudioRuntimeVersions } from './settings-types';
+import type { SettingsOpenOptions, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState, StudioProductInfo, StudioRuntimeVersions } from './settings-types';
 import type { ProjectSidebar } from './project-sidebar';
 import { UserModels, USER_MODELS_SECRET } from './user-models';
 import type { UserModelCatalogProvider, UserModelWriteLock } from './user-model-types';
@@ -182,6 +182,9 @@ export class AccountController implements vscode.Disposable {
         }
       }),
       vscode.commands.registerCommand('studio.openSettings', (options?: SettingsOpenOptions) => this.open(settingsViewState(options))),
+      vscode.commands.registerCommand('studio.internalUpdateStateChanged', (state: SettingsStudioUpdate) => {
+        if (this.panel?.visible) void this.panel.webview.postMessage({ type: 'settings-update', state });
+      }),
       vscode.window.registerWebviewPanelSerializer('studio.settings', {
         deserializeWebviewPanel: async (panel, state) => {
           if (this.launchpad) { panel.dispose(); return; }
@@ -733,14 +736,25 @@ export class AccountController implements vscode.Disposable {
     let sidebarBusy = false;
     let pageGeneration = 0;
     let modelsAbort = new AbortController();
+    let wantsUpdates = false;
+    let watchingUpdates = false;
+    const watchUpdates = (refresh = false): void => {
+      const watch = wantsUpdates && this.panel === panel && panel.visible;
+      if (watch === watchingUpdates && !(watch && refresh)) return;
+      watchingUpdates = watch;
+      void vscode.commands.executeCommand('studio.internalWatchUpdateState', watch).then(undefined, () => undefined);
+    };
     const listeners: vscode.Disposable[] = [];
     const onVisible = (): void => {
+      watchUpdates();
       if (!panel.visible) return;
       this.loadSettingsAi(); this.publishSettings();
     };
     listeners.push('reveal' in panel ? panel.onDidChangeViewState(onVisible) : panel.onDidChangeVisibility(onVisible));
     listeners.push(panel.onDidDispose(() => {
       modelsAbort.abort();
+      wantsUpdates = false;
+      watchUpdates();
       if (this.panel === panel) { this.panel = undefined; }
       for (const listener of listeners) { listener.dispose(); }
     }), panel.webview.onDidReceiveMessage(async (message) => {
@@ -755,6 +769,20 @@ export class AccountController implements vscode.Disposable {
         await panel.webview.postMessage({ type: 'account', state: this.getState() });
         await panel.webview.postMessage({ type: 'account-sections', states: this.sections.getStates() });
         await panel.webview.postMessage({ type: 'settings-navigate', state: this.viewState });
+        return;
+      }
+      if (message.type === 'settings-update-watch') {
+        wantsUpdates = message.active === true;
+        watchUpdates(true);
+        return;
+      }
+      if (message.type === 'settings-update-action') {
+        if (!['check', 'download', 'apply', 'restart'].includes(message.action)) return;
+        const generation = pageGeneration;
+        const completed = watchingUpdates && await vscode.commands.executeCommand('studio.internalRunUpdateAction', message.action).then(() => true, () => false);
+        if (this.panel === panel && pageGeneration === generation) {
+          void panel.webview.postMessage({ type: 'settings-update-action-completed', completed });
+        }
         return;
       }
       if (message.type === 'settings-view-state') {

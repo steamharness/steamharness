@@ -105,6 +105,9 @@
 .settings-product-icon { display: block; width: 48px; height: 48px; object-fit: contain; margin-bottom: 16px; }
 .settings-product-icon[hidden] { display: none; }
 .settings-about > p { margin-top: 8px; }
+#settings-studio-update { border-top: 1px solid var(--vscode-panel-border); padding: 16px 0; margin-bottom: 8px; }
+.settings-studio-update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
+.settings-studio-update-actions progress { max-width: 100%; accent-color: var(--vscode-progressBar-background); }
 .settings-about dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 20px; margin: 24px 0; }
 .settings-empty { padding: 24px; color: var(--vscode-descriptionForeground); }
 .settings-empty p + p, .settings-empty button { margin-top: 12px; }

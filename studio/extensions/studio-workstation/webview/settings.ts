@@ -7,7 +7,7 @@ import { SettingsDropdown } from './settings-dropdown';
 import { bindAvatar } from './avatar';
 import type { AccountState } from '../src/workflow-auth-client';
 import type { AccountSectionState } from '../src/account-section-types';
-import type { SettingState, SettingsState, SettingsTarget, SettingsViewState } from '../src/settings-types';
+import type { SettingState, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState } from '../src/settings-types';
 import './settings.css';
 
 interface WebviewApi {
@@ -70,12 +70,34 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
           <dl><dt>${t('Studio version')}</dt><dd id="settings-studio-version"></dd>
             <dt>${t('Core version')}</dt><dd id="settings-core-version"></dd><dt>${t('CLI version')}</dt><dd id="settings-cli-version"></dd>
             <dt>${t('VS Code engine version')}</dt><dd id="settings-vscode-version"></dd></dl>
+          <section id="settings-studio-update" aria-labelledby="settings-studio-update-heading" hidden>
+            <h3 id="settings-studio-update-heading">${t('Studio updates')}</h3>
+            <div class="settings-studio-update-actions">
+              <button id="settings-studio-update-action" type="button" class="secondary" hidden></button>
+              <span id="settings-studio-update-status" class="muted" role="status"></span>
+              <progress id="settings-studio-update-progress" max="100" aria-label="${t('Update download progress')}" hidden></progress>
+            </div>
+          </section>
           <button type="button" class="secondary" data-settings-action="documentation">${t('Documentation')}</button>
         </div></section>
         <div id="settings-no-results" class="settings-empty" hidden><p>${t('No matching settings')}</p>${launchpad ? '' : `<p class="muted">${t('Other editor and extension settings are available in settings JSON.')}</p><button type="button" class="secondary" data-settings-action="json-current">${t('Open settings JSON')}</button>`}</div>
       </section>
     </div>`;
   const find = <T extends HTMLElement>(id: string): T => root.querySelector<T>(`#${id}`)!;
+  const updatePanel = find('settings-studio-update');
+  const updateButton = find<HTMLButtonElement>('settings-studio-update-action');
+  const updateStatus = find('settings-studio-update-status');
+  const updateProgress = find<HTMLProgressElement>('settings-studio-update-progress');
+  let updateState: SettingsStudioUpdate | undefined;
+  let updateActive: boolean | undefined;
+  let pendingUpdateState: SettingsStudioUpdate | undefined;
+  updateButton.addEventListener('click', () => {
+    if (!updateActive || !updateState?.action || updateButton.disabled) return;
+    pendingUpdateState = updateState;
+    updateButton.disabled = true;
+    updateStatus.textContent = updateState.status ?? '';
+    vscode.postMessage({ type: 'settings-update-action', action: updateState.action.id });
+  });
   const navigation = find<HTMLElement>('settings-navigation');
   const remoteAccess = new SettingsRemoteAccess(find('settings-remote-access'), message => vscode.postMessage(message));
   const search = find<HTMLInputElement>('settings-search');
@@ -427,6 +449,11 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       }
       pane.hidden = !visible;
       if (section === 'remote-access') remoteAccess.setActive(visible);
+      if (section === 'about' && updateActive !== visible) {
+        updateActive = visible;
+        updatePanel.hidden = true;
+        vscode.postMessage({ type: 'settings-update-watch', active: visible });
+      }
     }
     for (const node of [...sections.children] as HTMLElement[]) {
       node.hidden = searching ? !(snapshot?.providers.find(provider => provider.id === node.dataset.provider)?.title.toLocaleLowerCase().includes(query)) : `provider:${node.dataset.provider}` !== activeSection;
@@ -490,7 +517,24 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     const message = event.data;
     if (models.handle(message)) { return; }
     if (remoteAccess.handle(message)) { return; }
-    if (message.type === 'settings') {
+    if (message.type === 'settings-update') {
+      if (!updateActive) return;
+      updateState = message.state as SettingsStudioUpdate;
+      const action = updateState.action;
+      updatePanel.hidden = false;
+      updateButton.hidden = !action;
+      updateButton.textContent = action?.label ?? '';
+      updateStatus.textContent = updateState.status ?? '';
+      updateProgress.hidden = updateState.progress === undefined;
+      if (typeof updateState.progress === 'number') updateProgress.value = updateState.progress;
+      else updateProgress.removeAttribute('value');
+    } else if (message.type === 'settings-update-action-completed') {
+      updateButton.disabled = false;
+      if (message.completed === false && updateState === pendingUpdateState) {
+        updateStatus.textContent = t('Update failed. Try again.');
+      }
+      pendingUpdateState = undefined;
+    } else if (message.type === 'settings') {
       snapshot = message.state;
       view.target = snapshot?.target;
       sidebar.update(snapshot?.sidebar);
