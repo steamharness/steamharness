@@ -58,6 +58,7 @@ export async function buildExtension({ watch = false } = {}) {
     }
   }
   const webviews = Object.fromEntries(['account', 'login', 'trace', 'info', 'versions', 'welcome', 'schedules'].map(name => [name, `webview/${name}.ts`]));
+  webviews['project-appearance'] = path.join(monorepo, 'cli/src/web/ui/studio-project-appearance-standalone.ts');
   webviews['bot-management'] = path.join(monorepo, 'cli/src/web/ui/bot-management-standalone.ts');
   const modelIconDirectory = path.join(monorepo, 'shared/model-icons/resources/model-icons');
   for (const [name, entry] of Object.entries(webviews)) {

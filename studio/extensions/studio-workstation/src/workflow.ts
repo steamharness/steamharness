@@ -1,6 +1,7 @@
 import { t } from './localization';
 import * as vscode from 'vscode';
-import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
+import { projectWindowAppearance, entryAvatar, type WindowAppearance } from './project-window-appearance';
+import { PublishedProjectLookup, type PublishedProjects } from '../../../upstream/vscode/src/vs/workbench/browser/studioPublishedProjects';
 import { projectDisplayName, projectWindowKey, type Project } from './workflow-types';
 import type { AccountController } from './workflow-auth';
 import type { Launcher, WebSession } from './workflow-cli-types';
@@ -49,14 +50,21 @@ class ProjectCatalog {
   dispose(): void { this.change.dispose(); }
 }
 
-export async function activateProject(context: vscode.ExtensionContext, launcher: Launcher, output: vscode.OutputChannel, account: AccountController, _projectIcons: ProjectIcons,
+export async function activateProject(context: vscode.ExtensionContext, launcher: Launcher, output: vscode.OutputChannel, account: AccountController, projectIcons: ProjectIcons,
   sidebar: ProjectSidebar, dependencyProgress: ProjectDependencyProgress): Promise<{
-  getProjects(): Project[]; onDidChangeProjects: vscode.Event<void>;
+  getProjects(): Project[]; getAppearance(project: Project): WindowAppearance; onDidChangeProjects: vscode.Event<void>;
   identities?: ProjectIdentityIndicators;
   getVersionStatus(project: Project): ProjectVersionStatus; onDidChangeVersions: vscode.Event<void>;
 }> {
   const provider = new ProjectCatalog();
-  const projectWindows = new ProjectWindowsProvider();
+  const listings = new PublishedProjectLookup();
+  const appearanceChanges = new vscode.EventEmitter<void>();
+  context.subscriptions.push(appearanceChanges);
+  const usesProjectIdentity = (project: Project) => !project.assistant && !project.folderBot && !project.builtin;
+  const appearance = (project: Project) => usesProjectIdentity(project)
+    ? projectWindowAppearance(project, projectIcons.metadata(project.uri), listings.get(project.id))
+    : projectWindowAppearance(project);
+  const projectWindows = new ProjectWindowsProvider(appearance);
   const fileIcons = new ProjectFileIcons();
   const sideResourcePreview = new SideResourcePreview();
   const resourceBindings = new Map<vscode.WebviewPanel, vscode.Disposable[]>();
@@ -139,6 +147,13 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   const updateEntry = (): void => {
     clearTimeout(entryTimer); entryTimer = undefined;
     if (disposed) { return; }
+    if (account.platform) {
+      const projects = [...provider.projects, ...externalProjects.values(), ...starting.values(), ...[...workspaces.values()].map(view => view.project)];
+      const scope = account.getState();
+      listings.update(projects.filter(usesProjectIdentity).map(project => project.id), JSON.stringify([scope.serverUrl, scope.user?.userId]),
+        ids => Promise.resolve(vscode.commands.executeCommand<PublishedProjects>('studio.internalReadPublishedProjects', ids)), scheduleEntry);
+    }
+    appearanceChanges.fire();
     projectWindows.update(provider.projects, activeProject());
     const target = currentProject();
     trace.update(provider.projects, target);
@@ -155,7 +170,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const headerProject = releaseProject ?? target;
     const headerWorkspace = releaseProject ? findWorkspace(releaseProject) : workspace;
     if (projectScanReady) { mode.update(!!headerProject && vscode.workspace.isTrusted, headerProject?.uri, !!headerWorkspace?.running && headerWorkspace.loaded, !!releaseProject,
-      releaseProject ? { name: releaseProject.aggregateName, avatarUrl: projectAvatarDataUrl(releaseProject.aggregateProjectCard ?? releaseProject.projectCard, releaseProject.projectType) } : undefined,
+      releaseProject ? appearance(releaseProject) : undefined,
       lockedWindow && !releaseProject ? releaseIssue : undefined); }
   };
   const updateVersionEntry = (): void => {
@@ -213,7 +228,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     try {
       if ('reveal' in panel && loadingLabel) {
         panel.title = projectDisplayName(project);
-        panel.iconPath = vscode.Uri.parse(projectAvatarDataUrl(project.projectCard, project.projectType));
+        panel.iconPath = vscode.Uri.parse(entryAvatar(project, appearance(project)));
         panel.webview.html = projectOpeningHtml(loadingLabel, vscode.env.language, globalThis.crypto.randomUUID());
       }
       await waitForStartup(previous ?? settling.get(projectWindowKey(project)));
@@ -280,8 +295,10 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     try {
       const localAddress = new URL(session.ready.url);
       const initialPreview = await mountPreview();
-      if (!preview && !account.platform && session.ready.systemAiConnectionProtocolVersion !== 2 && launcher.startLegacyLocalFrame) {
-        const legacy = await launcher.startLegacyLocalFrame(localAddress);
+      const hideLegacyAccount = !account.platform && session.ready.systemAiConnectionProtocolVersion !== 2;
+      const legacyAppearance = usesProjectIdentity(project) && session.ready.projectAppearanceProtocolVersion !== 1;
+      if (!preview && launcher.startLegacyLocalFrame && (hideLegacyAccount || legacyAppearance)) {
+        const legacy = await launcher.startLegacyLocalFrame(localAddress, { hideAccount: hideLegacyAccount, projectAppearance: legacyAppearance });
         if (closed) { legacy.dispose(); throw new Error('Workflow workspace has closed.'); }
         listeners.push(legacy);
         localAddress.port = String(legacy.port);
@@ -417,9 +434,20 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         botPanelPending = frameLoaded ? undefined : target;
         if (frameLoaded) void panel.webview.postMessage({ type: 'workflow-host', ...(artifacts ? { openBotArtifacts: true } : { openBotMemory: true }) });
       };
+      let previousAppearance: WindowAppearance | undefined;
+      const readAppearance = () => usesProjectIdentity(project) ? appearance(project) : undefined;
+      listeners.push(appearanceChanges.event(() => {
+        const next = readAppearance();
+        if (!next || previousAppearance && next.name === previousAppearance.name && next.avatarUrl === previousAppearance.avatarUrl
+          && next.published === previousAppearance.published && next.distribution === previousAppearance.distribution) return;
+        previousAppearance = next;
+        if ('reveal' in panel) panel.iconPath = vscode.Uri.parse(entryAvatar(project, next));
+        void panel.webview.postMessage({ type: 'workflow-host', projectAppearance: next });
+      }));
       const renderFrame = () => {
+        previousAppearance = readAppearance();
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, 'viewType' in panel && panel.viewType === 'studio.project'), conversationView, !project.assistant && !!launcher.uploadProject, account.platform, !launcher.previewWeb, selection, { workflowDraft: !!draft, projectDetails: usageBinding.frame(), localFilePaths, attachmentPreview: true, loadingLabel });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, 'viewType' in panel && panel.viewType === 'studio.project'), conversationView, !project.assistant && !!launcher.uploadProject, account.platform, !launcher.previewWeb, selection, { workflowDraft: !!draft, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, localFilePaths, attachmentPreview: true, loadingLabel });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;
@@ -635,7 +663,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   (uri, id, name) => rememberSourceProject(context, { uri, id, name })) : undefined;
   const versions = new VersionsView(context, launcher, account, output, prepareUpgrade,
     (projects, replacedRoot) => rememberDownloadedProjects(context, projects, replacedRoot), account.platform, context.subscriptions, undefined, identities);
-  const info = new InfoView(context, versions);
+  const info = new InfoView(context, versions, true, context.subscriptions, appearance);
   const toolInstances = new ToolInstances(context, (kind, subscriptions, restored) => {
     if (kind === 'trace') {
       const instance = new TraceView(context, openProject, output, trace, subscriptions);
@@ -646,7 +674,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, restored ? 'restore' : 'new'), false, subscriptions);
       return { update() {}, resolve: view => instance.resolveWebviewView(view) };
     }
-    const instance = kind === 'info' ? new InfoView(context, versions, false, subscriptions)
+    const instance = kind === 'info' ? new InfoView(context, versions, false, subscriptions, appearance)
       : new VersionsView(context, launcher, account, output, prepareUpgrade,
         (projects, replacedRoot) => rememberDownloadedProjects(context, projects, replacedRoot), false, subscriptions, versions, identities);
     return { update: (projects, preferred) => instance.update(projects, preferred), resolve: view => instance.resolveWebviewView(view),
@@ -935,6 +963,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     vscode.window.onDidCloseTerminal(terminal => terminals.delete(terminal)),
     watcher, watcher.onDidChange(changedFile), watcher.onDidCreate(changedFile), watcher.onDidDelete(changedFile),
     { dispose: () => { disposed = true; steamPreparation?.abort(); ++scanEpoch; clearTimeout(refreshTimer); resumeRefresh?.(); resumeRefresh = undefined; clearTimeout(entryTimer); closeTerminals(); for (const controller of starting.keys()) { controller.abort(); } for (const entry of workspaces.values()) { entry.panel.dispose(); } for (const session of sessions) { void session.close(); } } });
+  context.subscriptions.push(projectIcons.onDidChange(scheduleEntry));
+  if (account.platform) context.subscriptions.push(account.onDidChange(scheduleEntry), vscode.window.onDidChangeWindowState(state => { if (state.focused) scheduleEntry(); }));
   if (account.platform) context.subscriptions.push(register('studio.internalConnectProjectPlatform', async (purpose: 'project' | 'ai' | 'web-app') => {
     if (!['project', 'ai', 'web-app'].includes(purpose)) return;
     const project = currentProject();
@@ -955,6 +985,6 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   await initialScan;
   projectScanReady = true;
   updateEntry();
-  return { identities, getProjects: () => [...provider.projects], onDidChangeProjects: provider.onDidChange,
+  return { identities, getProjects: () => [...provider.projects], getAppearance: appearance, onDidChangeProjects: provider.onDidChange,
     getVersionStatus: project => versions.getVersionStatus(project), onDidChangeVersions: versions.onDidChangeVersions };
 }

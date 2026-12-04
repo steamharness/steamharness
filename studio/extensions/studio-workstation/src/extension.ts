@@ -233,7 +233,7 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
     }
   });
   register('studio.internalReadPublishedProjects', async (ids: string[]) => {
-    const records = await vscode.commands.executeCommand<Record<string, ProjectListingPresentation & {coverKey?: string}>>('studio.internalReadListingAppearance', ids);
+    const records = await vscode.commands.executeCommand<Record<string, ProjectListingPresentation & {coverKey?: string}>>('studio.internalReadListingAppearance', ids).then(value => value, () => undefined);
     return Object.fromEntries(Object.entries(records ?? {}).map(([id, listing]) => {
       const display = projectPresentation('', listing.projectCard, 'workflow', listing);
       return [id, {name:display.name, avatarUrl:display.avatarUrl, accentColor:display.projectCard.iconBackgroundColor,

@@ -2,7 +2,7 @@ import { t } from './localization';
 import { localizationHtml } from './localization-host';
 import { webviewContextMenu } from './webview-context-menu';
 import * as vscode from 'vscode';
-import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
+import { projectWindowAppearance, entryAvatar } from './project-window-appearance';
 import { projectDisplayName, projectWindowKey, type Project } from './workflow-types';
 import { projectInfoItems, type InfoItem, type InfoState } from './workflow-info';
 import type { ProjectVersionStatus } from './steamharness-server-projects';
@@ -17,10 +17,11 @@ export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
   private loading = Promise.resolve();
   private generation = 0;
   private loadedUri?: string;
+  private display?: { name: string; avatarUrl: string };
 
   constructor(private readonly context: vscode.ExtensionContext, private readonly versions: {
     getVersionStatus(project: Project): ProjectVersionStatus; onDidChangeVersions: vscode.Event<void>;
-  }, register = true, subscriptions: vscode.Disposable[] = context.subscriptions) {
+  }, register = true, subscriptions: vscode.Disposable[] = context.subscriptions, private readonly appearance = projectWindowAppearance) {
     subscriptions.push(this,
       ...(register ? [
       vscode.window.registerWebviewViewProvider('studio.projectInfo', this, { webviewOptions: { retainContextWhenHidden: true } }),
@@ -40,6 +41,8 @@ export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
     void vscode.commands.executeCommand('setContext', 'studio.projectInfoAvailable', this.projects.length > 0);
     void vscode.commands.executeCommand('setContext', 'studio.projectInfoMultipleProjects', this.projects.length > 1);
     if (selected !== this.selected) { this.selected = selected; return this.reload(); }
+    const display = selected && this.appearance(selected);
+    if (display?.name !== this.display?.name || display?.avatarUrl !== this.display?.avatarUrl) this.publish();
     return this.loading;
   }
 
@@ -69,7 +72,7 @@ export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
 
   async selectProject(): Promise<void> {
     const picked = await vscode.window.showQuickPick(this.projects.map(project => ({
-      label: projectDisplayName(project), iconPath: vscode.Uri.parse(projectAvatarDataUrl(project.projectCard, project.projectType)), description: project.projectType, detail: project.folderPath, project,
+      label: projectDisplayName(project), iconPath: vscode.Uri.parse(entryAvatar(project, this.appearance(project))), description: project.projectType, detail: project.folderPath, project,
     })), { title: t("Select Project"), placeHolder: t("Project") });
     const selected = this.projects.find(project => projectWindowKey(project) === (picked && projectWindowKey(picked.project)));
     if (selected && selected !== this.selected) { this.selected = selected; await this.reload(); }
@@ -78,9 +81,9 @@ export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
   private publish(): void {
     if (!this.view) { return; }
     this.view.description = this.selected && projectDisplayName(this.selected);
+    this.display = this.selected && this.appearance(this.selected);
     const state: InfoState = { type: 'info-state', generation: this.generation,
-      project: this.selected && { uri: projectWindowKey(this.selected), name: this.selected.aggregateName,
-        avatarUrl: projectAvatarDataUrl(this.selected.aggregateProjectCard, this.selected.entries.find(entry => entry.entryId === this.selected!.defaultEntry)?.type ?? this.selected.projectType) }, items: this.items,
+      project: this.selected && this.display && { uri: projectWindowKey(this.selected), name: this.display.name, avatarUrl: this.display.avatarUrl }, items: this.items,
       update: this.selected && !this.selected.builtin ? this.versions.getVersionStatus(this.selected) : undefined };
     void this.view.webview.postMessage(state);
   }

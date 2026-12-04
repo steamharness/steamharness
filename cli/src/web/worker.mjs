@@ -175,7 +175,6 @@ try {
   const execute = async () => {
   const language = /^zh/i.test(process.env[core.STEAMHARNESS_RUNTIME_LOCALE_ENV] ?? process.env.STEAMHARNESS_LOCALE ?? 'en') ? 'zh-CN' : 'en';
   const { readProjectInfo, resolveProjectName } = await import('@steamharness/project-info');
-  const { readProjectCardMetadata } = await import('@steamharness/project-card-metadata');
   if (request.method === 'inspect') {
     const projects = [];
     const errors = [];
@@ -207,7 +206,7 @@ try {
           projectType: structure.projectType,
           distribution: structure.distribution ?? "source",
           projectCard: registration.projectCard,
-          aggregateProjectCard: readProjectCardMetadata(pkg, manifest.entries.find(entry => entry.entryId === manifest.defaultEntry).type),
+          aggregateProjectCard: manifest.projectCard ?? manifest.entries.find(entry => entry.entryId === manifest.defaultEntry)?.projectCard,
           ...parameters(structure),
           entrypoints: (structure.entrypoints ?? []).map((entry) => ({ id: entry.id, readOnly: entry.readOnly, title: entry.title, group: entry.group, description: entry.description, execution: entry.execution, ...parameters(entry) })),
           definitions: structure.definitions,

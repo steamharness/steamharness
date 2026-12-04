@@ -1,7 +1,7 @@
 import { generatedAvatarUrl } from '@steamharness/avatar-fallback';
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
 import type { AccountState } from '../workflow-auth-client';
-import type { Project } from '../workflow-types';
+import { hostedAppearance, type AvatarProject } from './studio-project-appearance';
 import { iconHtml } from './ui';
 
 const rendered = new WeakMap<HTMLElement, { src?: string }>();
@@ -40,8 +40,16 @@ export function updateUserAvatar(root: HTMLElement, account?: AccountState): voi
   updateAvatar(root, accountAvatarUrl(account));
 }
 
-export function updateProjectAvatar(root: HTMLElement, project: Pick<Project, 'projectType' | 'projectCard'>): void {
-  const key = JSON.stringify([project.projectType, project.projectCard]);
-  if (key !== projectKey) { projectKey = key; projectSource = projectAvatarDataUrl(project.projectCard, project.projectType); }
+export function updateProjectAvatar(root: HTMLElement, project: AvatarProject): void {
+  const view = hostedAppearance(project.id);
+  if (!project.projectCard && view) { updateAvatar(root, view.avatarUrl, 'package'); return; }
+  const primary = project.entries?.find(entry => entry.entryId === project.defaultEntry);
+  const kind = project.projectCard ? project.projectType : primary?.type ?? project.projectType;
+  const card = project.projectCard ?? project.aggregateProjectCard ?? primary?.projectCard;
+  const key = JSON.stringify([kind, card]);
+  if (key !== projectKey) {
+    projectKey = key;
+    projectSource = projectAvatarDataUrl(card, kind);
+  }
   updateAvatar(root, projectSource, 'package');
 }

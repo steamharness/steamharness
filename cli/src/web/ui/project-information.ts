@@ -1,3 +1,4 @@
+import { aggregateAvatar, hostedAppearance } from './studio-project-appearance';
 import { readProjectInfo, resolveProjectName } from '@steamharness/project-info';
 import { projectRuntimeDependencyView, renderProjectDetails, type ProjectDetailSection, type ProjectRuntimeDependency } from '@steamharness/project-info/details';
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
@@ -32,17 +33,19 @@ export function projectInformation(project: Project, { secondaryActions, usage, 
   }
 
   const primary = project.entries.find(entry => entry.entryId === project.defaultEntry);
+  const display = hostedAppearance(project.id);
+  const avatarUrl = aggregateAvatar(project);
   const defaultName = project.manifest?.name || project.name;
   return renderProjectDetails(document, {
-    kind: 'folder', uri: project.uri, name: project.aggregateName, projectId: project.id,
+    kind: 'folder', uri: project.uri, name: display?.name ?? project.aggregateName, published: display?.published, projectId: project.id,
     projectType: primary?.type ?? project.projectType, path: project.assistant?.workdir || project.folderPath,
     version: project.manifest?.version || t('Not declared'), description: project.manifest?.description,
-    distribution: project.distribution,
-    avatarUrl: projectAvatarDataUrl(project.aggregateProjectCard ?? primary?.projectCard, primary?.type ?? project.projectType),
+    distribution: display?.distribution ?? project.distribution,
+    avatarUrl,
     entries: project.entries.map(entry => ({
       entryId: entry.entryId, primary: entry.entryId === project.defaultEntry, type: entry.type,
       name: resolveProjectName(entry.name, readProjectInfo(entry), language),
-      avatarUrl: projectAvatarDataUrl(entry.projectCard, entry.type),
+      avatarUrl: entry.projectCard ? projectAvatarDataUrl(entry.projectCard, entry.type) : avatarUrl,
     })),
   }, label, {
     title: 'h3', sections, secondaryActions, usage, showWindowStatus: studio, currentWindow: studio,

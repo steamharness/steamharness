@@ -6,6 +6,7 @@ import { t } from './localization';
 import type { Launcher } from './workflow-cli-types';
 import type { AccountController } from './workflow-auth';
 import { projectVersion, type Project } from './workflow-types';
+import type { WindowAppearance } from './project-window-appearance';
 import type { CreatedProject, PendingProjectSetup, ProjectCreationDialog, ProjectCreationDialogResult, StartProject, StudioStartState } from './start-page-types';
 import { parseServerProjectShareLink, type ProjectVersionStatus } from './steamharness-server-projects';
 import { rememberImportedProjects, type RecentProject } from './projects';
@@ -51,6 +52,7 @@ export function readPendingProjectSetups(value: unknown): PendingProjectSetup[] 
 
 interface ProjectSource {
   getProjects(): Project[];
+  getAppearance?(project: Project): WindowAppearance;
   onDidChangeProjects: vscode.Event<void>;
   getVersionStatus(project: Project): ProjectVersionStatus;
   onDidChangeVersions: vscode.Event<void>;
@@ -70,16 +72,19 @@ function summarizeProjects(source: ProjectSource, roots: Set<string>, recent: Re
     const first = discovered.values().next().value!;
     const project = discovered.get(first.defaultEntry) ?? first;
     const defaultType = project.entries.find(entry => entry.entryId === project.defaultEntry)?.type ?? project.projectType;
+    const appearance = source.getAppearance?.(project);
+    const avatarUrl = appearance?.avatarUrl ?? recent.get(project.uri)?.avatarUrl ?? projectAvatarDataUrl(project.aggregateProjectCard, defaultType);
     const entries = project.entries.map(entry => {
       const resolved = discovered.get(entry.entryId);
       const projectType = resolved?.projectType ?? entry.type;
+      const card = resolved?.projectCard ?? entry.projectCard;
       return { entryId: entry.entryId, name: resolved?.name ?? resolveProjectName(entry.name, readProjectInfo(entry), vscode.env.language), projectType,
-        avatarUrl: projectAvatarDataUrl(resolved?.projectCard ?? entry.projectCard, projectType), available: !!resolved };
+        avatarUrl: card ? projectAvatarDataUrl(card, projectType) : avatarUrl, available: !!resolved };
     });
     return { uri: project.uri, projectId: project.id || undefined, distribution: project.distribution === 'release' ? 'release' : recent.get(project.uri)?.distribution === 'download' ? 'download' : 'source',
-      defaultEntry: project.defaultEntry, name: project.aggregateName, description: project.manifest?.description,
+      defaultEntry: project.defaultEntry, name: appearance?.name ?? project.aggregateName, description: project.manifest?.description,
       version: projectVersion(project), projectType: entries.length > 1 ? 'aggregate' : defaultType, folderPath: project.folderPath,
-      avatarUrl: recent.get(project.uri)?.avatarUrl ?? projectAvatarDataUrl(project.aggregateProjectCard, defaultType), entries, update: source.getVersionStatus(project) };
+      avatarUrl, entries, update: source.getVersionStatus(project) };
   });
 }
 

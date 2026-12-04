@@ -5,7 +5,7 @@ import { upgradeServerProject } from './workflow-project-update-node';
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { userHomeDirectory } from '@steamharness/project-manifest/filesystem';
-import { realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createHmac, randomUUID } from 'node:crypto';
 import { inspectProjectCli, resolveProjectCli, startProjectCli, requestProjectCliConfiguration, type StudioControlConfiguration } from './workflow-cli-process';
@@ -343,7 +343,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
           install: (directory, manager) => installProjectDependencies({ directory, signal: combined, log, runtime, runtimeReplacement: manager }) });
       },
     },
-    startLegacyLocalFrame,
+    startLegacyLocalFrame: async (origin, options) => startLegacyLocalFrame(origin, options.hideAccount, options.projectAppearance
+      ? await readFile(path.join(context.extensionUri.fsPath, 'dist', 'project-appearance-ui.js')) : undefined),
     downloadDirectory: path.join(userHomeDirectory(), 'Downloads'),
     nodeRuntime: async () => {
       const runtime = await selectedRuntime();

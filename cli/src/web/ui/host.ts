@@ -1,3 +1,4 @@
+import { bindStudioProjectAppearance } from './studio-project-appearance';
 import { t } from '../localization';
 import { AccountPanel } from './account';
 import { restoreSignInReturn } from './account-return';
@@ -44,6 +45,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
       },
     };
   }
+  bindStudioProjectAppearance();
   const returnTicket = restoreSignInReturn();
   const keyboard = acquireHostKeyboard();
   let windowChrome: ProjectWindowChrome | undefined;

@@ -20,6 +20,7 @@ export interface WebReady {
   webAppLoginProtocolVersion?: number;
   webAppConfigurations?: Record<string, import('./web-app-types').WebAppRequest['configuration']>;
   systemAiConnectionProtocolVersion?: number;
+  projectAppearanceProtocolVersion?: number;
   restrictedConfigurationEntries?: string[];
   entriesProtocolVersion: number;
   traceProtocolVersion?: number;
@@ -108,7 +109,7 @@ export interface Launcher {
   updateAnalysisProjects?(projects: Project[]): void;
   holdProjectReplacement?(directory: string, signal: AbortSignal): Promise<{ dispose(): void }>;
   start(project: Project, surface: 'editor' | 'assistant', signal?: AbortSignal, options?: { resourceProjects?: string[]; embedded?: boolean; backgroundBotCredentials?: BackgroundBotCredentialAccess }): Promise<WebSession>;
-  startLegacyLocalFrame?(origin: URL): Promise<{ port: number; dispose(): void }>;
+  startLegacyLocalFrame?(origin: URL, options: { hideAccount: boolean; projectAppearance: boolean }): Promise<{ port: number; dispose(): void }>;
   cliEntry(projectDir: string): Promise<string>;
   dispose(): void;
 }

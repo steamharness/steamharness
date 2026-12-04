@@ -1,14 +1,21 @@
 import { createServer, request, type OutgoingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-// Older CLIs do not understand the host's local-edition flag. Keep their
-// process, routes and capability checks; only adapt the entry HTML.
-export async function startLegacyLocalFrame(origin: URL): Promise<{ port: number; dispose(): void }> {
+// Keep the pinned project runtime and its checks. Adapt only the legacy entry page.
+const appearanceAsset = '/studio-project-appearance.js';
+export async function startLegacyLocalFrame(origin: URL, hideAccount = true, appearanceScript?: Buffer): Promise<{ port: number; dispose(): void }> {
   if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' || !origin.port) throw new Error('Invalid local CLI address.');
+  // The caller remaps its frame URL to this listener after startup.
+  const { hostname, port } = origin;
   const server = createServer((incoming, outgoing) => {
     const pathname = incoming.url?.split('?', 1)[0] ?? '';
+    if (appearanceScript && pathname === appearanceAsset && incoming.method === 'GET') {
+      outgoing.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
+      outgoing.end(appearanceScript);
+      return;
+    }
     const entryPage = incoming.method === 'GET' && /^\/entries\/[a-zA-Z0-9_-]+\/$/u.test(pathname);
-    const upstream = request({ hostname: origin.hostname, port: origin.port, path: incoming.url, method: incoming.method,
+    const upstream = request({ hostname, port, path: incoming.url, method: incoming.method,
       headers: { ...incoming.headers, ...(entryPage ? { 'accept-encoding': 'identity' } : {}) } }, response => {
       response.on('error', () => outgoing.destroy());
       if (!entryPage || response.statusCode !== 200 || !response.headers['content-type']?.startsWith('text/html') || response.headers['content-encoding']) {
@@ -25,7 +32,8 @@ export async function startLegacyLocalFrame(origin: URL): Promise<{ port: number
       });
       response.once('end', () => {
         const html = Buffer.concat(chunks).toString('utf8').replace('</head>',
-          '<style>#web-account,#account-dialog,#parameter-login{display:none!important}</style></head>');
+          (hideAccount ? '<style>#web-account,#account-dialog,#parameter-login{display:none!important}</style>' : '')
+          + (appearanceScript ? `<script src="${appearanceAsset}" defer></script>` : '') + '</head>');
         const headers: OutgoingHttpHeaders = { ...response.headers, 'content-length': Buffer.byteLength(html) };
         delete headers.etag;
         delete headers['transfer-encoding'];

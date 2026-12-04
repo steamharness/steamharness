@@ -1,3 +1,4 @@
+import { aggregateAvatar, hostedAppearance } from './studio-project-appearance';
 import type { ProjectCardMetadata } from '@steamharness/project-card-metadata';
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
 import { t } from '../localization';
@@ -27,7 +28,7 @@ export function mountEntryWindows(toolbar: Element) {
   dialog.innerHTML = `<header><span class="entry-windows-heading-icon">${iconHtml('layout')}</span><div class="entry-windows-heading"><h2>${t('Project windows')}</h2><p class="entry-windows-project"></p></div><button type="button" class="icon-button" aria-label="${t('Close')}" title="${t('Close')}">${iconHtml('close')}</button></header><div class="dialog-body"><div class="entry-windows-list"></div></div>`;
   document.body.append(dialog);
   const list = dialog.querySelector<HTMLElement>('.entry-windows-list')!;
-  let project: Pick<Project, 'id' | 'entryId'> | undefined, aggregate: AggregateWindows | undefined;
+  let project: Project | undefined, aggregate: AggregateWindows | undefined;
   let hosted = false, signature = '', scheduled = false;
   const closeDialog = () => { if (dialog.open) dialog.close(); };
   dialog.querySelector('header button')!.addEventListener('click', closeDialog);
@@ -48,15 +49,15 @@ export function mountEntryWindows(toolbar: Element) {
   const render = () => {
     if (disposed || !aggregate || !project) return;
     trigger.disabled = false;
-    dialog.querySelector('.entry-windows-project')!.textContent = aggregate.name;
-    const next = JSON.stringify([hosted, aggregate.defaultEntry, project.entryId, aggregate.entries.map(({ status, ...entry }) => entry)]);
+    dialog.querySelector('.entry-windows-project')!.textContent = hostedAppearance(project.id)?.name ?? aggregate.name;
+    const next = JSON.stringify([hosted, aggregate.defaultEntry, project.entryId, project.aggregateProjectCard, aggregate.entries.map(({ status, ...entry }) => entry)]);
     if (next !== signature) {
       signature = next; list.replaceChildren();
       for (const entry of aggregate.entries) {
         const row = document.createElement('section'); row.className = 'entry-window-row'; row.dataset.entryId = entry.entryId;
         const current = entry.entryId === project.entryId;
         row.classList.toggle('is-current', current);
-        const image = document.createElement('img'); image.className = 'entry-window-icon'; image.alt = ''; image.src = projectAvatarDataUrl(entry.projectCard, entry.type);
+        const image = document.createElement('img'); image.className = 'entry-window-icon'; image.alt = ''; image.src = entry.projectCard ? projectAvatarDataUrl(entry.projectCard, entry.type) : aggregateAvatar(project);
         const identity = document.createElement('div'); identity.className = 'entry-window-identity';
         const heading = document.createElement('div'); heading.className = 'entry-window-heading';
         const name = document.createElement('strong'); name.textContent = entry.name; heading.append(name);

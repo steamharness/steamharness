@@ -1,0 +1,43 @@
+// @vitest-environment jsdom
+import { expect, it, vi } from 'vitest';
+import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
+import { aggregateAvatar, bindStudioProjectAppearance, hostedAppearance } from '../web/ui/studio-project-appearance';
+import { updateProjectAvatar } from '../web/ui/avatar';
+import { projectInformation } from '../web/ui/project-information';
+import type { Project } from '../web/workflow-types';
+
+it('matches the open project, updates mounted and lazy legacy images, and preserves entry and user identities', async () => {
+  const parent = document.createElement('iframe'); document.body.append(parent);
+  const host = parent.contentWindow!;
+  vi.stubGlobal('parent', host);
+  try {
+    const card = { icon: 'bot' as const, iconBackgroundColor: '#4a1650' };
+    const entry = { entryId: 'main', root: '.', entry: 'index.ts', name: 'Local', type: 'bot' as const };
+    const separate = { ...entry, entryId: 'other', projectCard: { icon: 'boxes' as const, iconBackgroundColor: '#d41234' } };
+    const project: Project = { id: 'current', uri: 'file:///sample', folderPath: '/sample', aggregateName: 'Local', name: 'Local', projectType: 'bot',
+      entryId: entry.entryId, entryRoot: '/sample', defaultEntry: entry.entryId, entries: [entry, separate], distribution: 'source', aggregateProjectCard: card, entrypoints: [], fields: [] };
+    const button = document.createElement('button'); button.id = 'project-info'; document.body.append(button);
+    updateProjectAvatar(button, project);
+    const local = projectAvatarDataUrl(card, 'bot'); expect(aggregateAvatar(project)).toBe(local);
+    const page = projectInformation(project, { studio: true }); document.body.append(page);
+    const reply = document.createElement('span'); reply.className = 'message-avatar project-avatar'; reply.innerHTML = '<img>'; document.body.append(reply);
+    const user = document.createElement('span'); user.className = 'message-avatar user-avatar'; user.innerHTML = '<img src="user.png">'; document.body.append(user);
+    bindStudioProjectAppearance(true);
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', project } }));
+    const send = (id: string, avatarUrl: string, source: Window | null = host, published = true) => window.dispatchEvent(new MessageEvent('message', { source,
+      data: { type: 'workflow-host', projectAppearance: { projectId: id, name: published ? 'Store name' : 'Local', avatarUrl, published, distribution: 'download' } } }));
+    const uploaded = 'data:image/png;base64,YQ==';
+    send('different', uploaded); send(project.id, uploaded, null); send(project.id, 'https://example.test/pixel');
+    expect(button.querySelector('img')!.src).toBe(local); expect(hostedAppearance(project.id)).toBeUndefined();
+    send(project.id, uploaded);
+    for (const img of [button.querySelector('img'), reply.querySelector('img'), page.querySelector('.lp-detail-mark img'), page.querySelector('[data-entry-id="main"] img')]) {
+      expect(img?.getAttribute('src')).toBe(uploaded);
+    }
+    expect(page.querySelector('[data-entry-id="other"] img')?.getAttribute('src')).toBe(projectAvatarDataUrl(separate.projectCard, 'bot'));
+    expect(page.querySelector('.lp-detail-title')?.textContent).toBe('Store name'); expect(page.querySelector('.lp-published-badge')).not.toBeNull();
+    expect(page.querySelector('.lp-detail-facts')?.textContent).toContain('Downloaded source');
+    const late = new Image(); reply.replaceChildren(late); late.src = local; late.dispatchEvent(new Event('load'));
+    expect(late.src).toBe(uploaded); expect(user.querySelector('img')!.getAttribute('src')).toBe('user.png');
+    send(project.id, local, host, false); expect(late.src).toBe(local); expect(page.querySelector('.lp-published-badge')).toBeNull();
+  } finally { vi.unstubAllGlobals(); document.body.replaceChildren(); }
+});

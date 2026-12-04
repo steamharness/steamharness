@@ -15,6 +15,7 @@ export interface ProjectDetailsEntry {
 }
 
 export interface ProjectDetailsData {
+	published?: boolean;
 	kind: 'folder' | 'workspace';
 	uri: string;
 	name: string;
@@ -208,11 +209,20 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
 }
 
 /** The shared details layout has no actions or host-only status unless supplied by its caller. */
+export function publishedBadge(doc: Document, t: ProjectDetailsLabel): HTMLElement {
+	const badge = element(doc, 'span', 'lp-published-badge');
+	const mark = element(doc, 'span', 'lp-store-glyph');
+	mark.setAttribute('aria-hidden', 'true');
+	badge.append(mark, element(doc, 'span', '', t('Store', '商店')));
+	return badge;
+}
+
 export function renderProjectDetails(doc: Document, project: ProjectDetailsData, t: ProjectDetailsLabel, options: ProjectDetailsOptions = {}): HTMLElement {
 	const page = element(doc, 'article', 'lp-project-details');
 	const head = element(doc, 'header', 'lp-detail-head'), mark = element(doc, 'span', 'lp-detail-mark');
 	mark.append(projectDetailMark(doc, project.avatarUrl, options.fallbackIcon ?? 'package'));
 	const identity = element(doc, 'div', 'lp-detail-identity'), title = element(doc, options.title ?? 'h1', 'lp-detail-title', project.name);
+	if (project.published) { identity.append(publishedBadge(doc, t)); }
 	title.tabIndex = -1; title.dataset.key = 'detail:' + project.uri;
 	identity.append(element(doc, 'span', 'lp-section-kicker', t('Project details', '项目详情')), title);
 	const heading = element(doc, 'div', 'lp-detail-project');

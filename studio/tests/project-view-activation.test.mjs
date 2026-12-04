@@ -24,7 +24,8 @@ visit(source);
 function load(name, bindings = {}) {
   assert.ok(initializers.has(name));
   const compiled = ts.transpileModule(`(${initializers.get(name)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return runInNewContext(compiled, { setTimeout, clearTimeout, t: (text, ...args) => text.replace(/\{(\d+)\}/g, (_match, index) => String(args[index])), Error, Promise, AbortController, URL, URLSearchParams, crypto: globalThis.crypto, vscode: { ViewColumn: { One: 1 } }, projectWindowKey: p => `${p.uri}#entry=${p.entryId}`, provider:{projects:[]},resourceProjectDirectories:async()=>[],context:{}, account: { platform: false }, ...bindings });
+  return runInNewContext(compiled, { setTimeout, clearTimeout, t: (text, ...args) => text.replace(/\{(\d+)\}/g, (_match, index) => String(args[index])), Error, Promise, AbortController, URL, URLSearchParams, crypto: globalThis.crypto, vscode: { ViewColumn: { One: 1 } }, entryAvatar: (_project, view) => view.avatarUrl, appearance: p => ({ projectId: p.id, name: p.name, avatarUrl: 'data:image/svg+xml,icon' }),
+    usesProjectIdentity: p => !p.assistant && !p.folderBot && !p.builtin, appearanceChanges: { event: () => ({ dispose() {} }) }, projectWindowKey: p => `${p.uri}#entry=${p.entryId}`, provider:{projects:[]},resourceProjectDirectories:async()=>[],context:{}, account: { platform: false }, ...bindings });
 }
 const revealProject = load('revealProject');
 
@@ -99,7 +100,7 @@ for (const canceled of [true, false]) {
       projectAvailable: () => true, assertNotUpgrading() {},
       provider: {projects:[]},
       createProjectPanel: () => { const f = panelFixture(); return { ...f.panel, webview: {}, dispose: f.close }; },
-      projectDisplayName: () => 'Project', projectAvatarDataUrl: () => 'icon', projectOpeningHtml,
+      projectDisplayName: () => 'Project', projectOpeningHtml,
       vscode: { ViewColumn: { Active: -1 }, Uri: { parse: value => value }, env: { language: 'en' } },
       launcher: { start: async () => { if (canceled) { controller.abort(); } throw failure; } },
     });
@@ -197,7 +198,7 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
       browserRequests.push({ panel: panels.find(panel => panel.webview === webview), url: message.url }); return true;
     } }), bindProjectResourceCards: adapter, bindProjectDownload: adapter,
     bindProjectUsage: () => ({ ...adapter(), clear() {}, frame() { return { version: 1, revision: 'fixture', localUsage: false }; } }),
-    projectAvatarDataUrl: () => 'data:image/svg+xml,icon', chromeFor: () => ({ active: false }),
+    chromeFor: () => ({ active: false }),
     projectOpeningHtml, revealProject, trackProjectOpening: load('trackProjectOpening', { opening }), findWorkspace: load('findWorkspace', { workspaces }),
     createProjectPanel: load('createProjectPanel', { vscode, projectDisplayName: project => project.name }),
     projectFrameHtml: (...args) => { frames.push(args); return args[0]; }, output: { appendLine: line => logs.push(line) },

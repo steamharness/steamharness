@@ -1,3 +1,4 @@
+import { windowEntryName } from './studio-project-appearance';
 import { mountAggregateToolbar } from './aggregate';
 import { mountProjectConfigurations } from './project-configurations';
 import { t, locale } from '../localization';
@@ -1459,10 +1460,11 @@ function initialize(): void {
       paramsNeedInit = true;
       cancelParameterRequest();
     }
-    document.querySelector('#project-name')!.textContent = folderName ? `(${next.project.name})` : next.project.name;
+    const entryName = windowEntryName(next.project);
+    document.querySelector('#project-name')!.textContent = folderName ? `(${entryName})` : entryName;
     const identity = document.querySelector<HTMLElement>('#project-identity')!;
     identity.hidden = !session.messages.length && !folderName;
-    identity.title = folderName ? `${folderName}(${next.project.name})` : next.project.name;
+    identity.title = folderName ? `${folderName}(${entryName})` : entryName;
     const conversationTitle = document.querySelector<HTMLElement>('#conversation-title')!;
     conversationTitle.textContent = session.messages.length ? session.title : next.project.name;
     conversationTitle.title = conversationTitle.textContent;
