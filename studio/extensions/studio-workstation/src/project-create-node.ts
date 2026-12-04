@@ -1,7 +1,10 @@
 import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdir, readFile, stat } from 'node:fs/promises';
 import { defaultProjectParentDirectory } from '@steamharness/project-manifest/filesystem';
+import { PROJECT_RELEASE_FILE } from '@steamharness/project-manifest/release';
 import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
+import { downloadedStudioProject } from '../../../upstream/vscode/src/vs/platform/window/common/studioReleaseProject';
+import type { ImportedProject } from './projects';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -74,17 +77,48 @@ export function projectTemplatesRuntime(extensionDirectory: string, locale: stri
   };
 }
 
+interface InstalledProject {
+  uri: string;
+  imported: readonly ImportedProject[];
+}
+
+async function fileInfo(file: string) {
+  return lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+}
+
+async function installedProjectFormat(directory: string, installed: InstalledProject, signal: AbortSignal): Promise<'release' | 'download'> {
+  const incomplete = () => new Error(t('The downloaded project is incomplete. Download it again.'));
+  if (await fileInfo(path.join(directory, PROJECT_RELEASE_FILE))) {
+    // A damaged release must fail its inventory check even if a download receipt is present.
+    if (!readProjectReleaseSync(directory)) throw incomplete();
+    return 'release';
+  }
+  const readMetadata = async (file: string, limit: number) => {
+    const info = await fileInfo(file);
+    return info?.isFile() && info.size <= limit ? readFile(file, { encoding: 'utf8', signal }) : undefined;
+  };
+  const [declaration, receipt] = await Promise.all([
+    readMetadata(path.join(directory, 'steamharness.json'), 2_000_000),
+    readMetadata(path.join(directory, '.steamharness', 'download.json'), 2048),
+  ]);
+  if (!declaration || !downloadedStudioProject(installed.uri, declaration, installed.imported, receipt)) throw incomplete();
+  return 'download';
+}
+
 export async function installProjectDependencies(options: { directory: string; signal: AbortSignal; log: (message: string) => void; env?: NodeJS.ProcessEnv; runtime?: NodeRuntime;
-  runtimeReplacement?: RuntimeDependencyManager; sealedRelease?: boolean }): Promise<void> {
+  runtimeReplacement?: RuntimeDependencyManager; installedProject?: InstalledProject }): Promise<void> {
   options.signal.throwIfAborted();
-  if (options.sealedRelease && !readProjectReleaseSync(options.directory)) throw new Error(t('This is not a complete project release. Download it again.'));
+  const installed = options.installedProject && await installedProjectFormat(options.directory, options.installedProject, options.signal);
   const runtime = options.runtime;
   const env = { ...(runtime ? nodeRuntimeEnvironment(runtime, options.env) : options.env ?? process.env) };
   const manifest = JSON.parse(await readFile(path.join(options.directory, 'package.json'), 'utf8').catch(error => {
     if (error.code === 'ENOENT') return '{}';
     throw error;
   }));
-  if (!manifest.packageManager || options.sealedRelease) {
+  if (!manifest.packageManager || installed) {
     // A new project's manager must not be selected by an unrelated ancestor (for example, ~/package.json).
     env.COREPACK_ENABLE_PROJECT_SPEC = '0';
     env.COREPACK_ENABLE_AUTO_PIN = '0';
@@ -145,8 +179,12 @@ export async function installProjectDependencies(options: { directory: string; s
       : ['update', 'steamharness', '@steamharness/cli', '--ignore-scripts', '--workspaces=false', '--package-lock=true', '--no-audit', '--no-fund']);
     return;
   }
+  const downloadedSource = installed === 'download';
+  const pnpmLock = downloadedSource && (await fileInfo(path.join(options.directory, 'pnpm-lock.yaml')))?.isFile();
+  const npmLock = downloadedSource && ((await fileInfo(path.join(options.directory, 'npm-shrinkwrap.json')))?.isFile()
+    || (await fileInfo(path.join(options.directory, 'package-lock.json')))?.isFile());
   let manager: 'pnpm' | 'npm' = 'pnpm';
-  if (manifest.packageManager?.startsWith('npm@') || runtime?.npmCli && !runtime.pnpmCli) manager = 'npm';
+  if (manifest.packageManager?.startsWith('npm@') || (!manifest.packageManager && npmLock && !pnpmLock) || (runtime?.npmCli && !runtime.pnpmCli)) manager = 'npm';
   try { await run(manager, ['--version'], true); }
   catch (error) {
     options.signal.throwIfAborted();
@@ -156,12 +194,16 @@ export async function installProjectDependencies(options: { directory: string; s
     catch { options.signal.throwIfAborted(); throw Object.assign(new Error('Install pnpm or npm to prepare project dependencies.'), { code: 'package-manager-missing', cause: error }); }
   }
   options.log(`${manager} install\n`);
-  if (options.sealedRelease) {
-    // node_modules is host-owned. A newly generated lockfile would invalidate the sealed inventory.
-    await run(manager, manager === 'pnpm'
-      ? ['install', '--ignore-workspace', '--ignore-pnpmfile', '--ignore-scripts', '--lockfile=false', '--config.modules-dir=node_modules', '--prefer-offline', '--reporter=append-only']
-      : ['install', '--workspaces=false', '--ignore-scripts', '--package-lock=false', '--no-audit', '--no-fund']);
-    readProjectReleaseSync(options.directory);
+  if (installed) {
+    // Use a downloaded source's lockfile when present. Only node_modules belongs to the host.
+    if (manager === 'pnpm') {
+      await run(manager, ['install', '--ignore-workspace', '--ignore-pnpmfile', '--ignore-scripts', '--prod=false',
+        ...(pnpmLock ? ['--frozen-lockfile', '--config.lockfile-dir=.'] : ['--lockfile=false']),
+        '--config.modules-dir=node_modules', '--prefer-offline', '--reporter=append-only']);
+    } else {
+      await run(manager, [...(npmLock ? ['ci'] : ['install', '--package-lock=false']), '--workspaces=false', '--ignore-scripts', '--include=dev', '--no-audit', '--no-fund']);
+    }
+    if (installed === 'release' && !readProjectReleaseSync(options.directory)) throw new Error(t('The downloaded project is incomplete. Download it again.'));
     return;
   }
   // New projects often share cached registry metadata even before they have a lockfile.

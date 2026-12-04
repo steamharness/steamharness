@@ -80,7 +80,7 @@ export interface Launcher {
   openProjectSchedules?(project: Project, openRun: (id: string, liveUrl?: string) => Promise<void>): Promise<void>;
   requestServerProjectId?(directory: string, source: string, groupId: string | undefined, connection: Connection, signal: AbortSignal, assertCurrent: () => void, mode?: 'register' | 'independent'): Promise<string>;
   installDependencies?(directory: string, signal: AbortSignal, log: (message: string) => void): Promise<void>;
-  installReleaseDependencies?(directory: string, signal: AbortSignal, log: (message: string) => void): Promise<void>;
+  installDownloadedDependencies?(directory: string, signal: AbortSignal, log: (message: string) => void): Promise<void>;
   hasProjectDependencies?(directory: string): Promise<boolean>;
   prepareProjectTemplate?(directory: string, signal: AbortSignal): Promise<boolean>;
   prepareDistribution?(project: Project, snapshot: boolean, signal: AbortSignal, progress: (message: string) => void): Promise<{ directory: string; mode: 'source' | 'release'; entries?: string[] }>;

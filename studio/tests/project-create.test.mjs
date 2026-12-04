@@ -5,6 +5,7 @@ import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/prom
 import { build } from 'esbuild';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { register } from 'tsx/esm/api';
 import { resolveMonorepoRoot, readJSON } from '../scripts/distribution.mjs';
 
@@ -83,12 +84,72 @@ for (const manager of ['pnpm', 'npm']) test(`sealed ${manager} setup preserves t
   await writeFile(path.join(directory, root, 'index.mjs'), 'throw new Error("Must not execute");');
   const { readProjectReleaseSync, sealProjectRelease } = await import('@steamharness/project-manifest/release-node');
   const sealed = sealProjectRelease(directory, { kind: 'steamharness.project.release', version: 1, projectId: id, projectVersion: '1.0.0', buildId: '1'.repeat(64), inputHash: '2'.repeat(64), entries: [{ entryId, root, entry: 'index.mjs', structure: `${root}/structure.json` }] });
-  const options = { ...f, directory, sealedRelease: true, signal: new AbortController().signal };
+  const options = { ...f, directory, installedProject: { uri: pathToFileURL(directory).href, imported: [] }, signal: new AbortController().signal };
   await installProjectDependencies(options);
   assert.match(f.output, /--ignore-scripts/); assert.ok(f.output.includes(manager === 'pnpm' ? '--lockfile=false' : '--package-lock=false'));
   assert.deepEqual(readProjectReleaseSync(directory), sealed);
   await writeFile(path.join(directory, root, 'index.mjs'), 'modified');
   const before = f.output; await assert.rejects(installProjectDependencies(options), /integrity check failed/); assert.equal(f.output, before);
+});
+
+const sourceId = 'cf82d82c-7941-4294-b549-5dcccd0ae431';
+const sourceReceipt = { kind: 'steamharness.download', version: 1, projectId: sourceId, projectVersion: '0.1.3' };
+async function downloadedSource(t) {
+  const f = await fixture(t, {});
+  const { directory } = f;
+  const managerCli = path.join(directory, 'bin', 'manager.cjs');
+  await writeFile(managerCli, 'console.log(process.argv.slice(2).join(" "));');
+  const runtime = { source: 'bundled', nodePath: process.execPath, npmCli: managerCli, pnpmCli: managerCli, pathEntries: [] };
+  const uri = pathToFileURL(directory).href;
+  const project = { id: sourceId, version: '0.1.3', name: 'Source Bot', entries: [{ entryId: 'main', name: 'Bot', type: 'bot', root: '.', entry: 'index.ts' }], defaultEntry: 'main' };
+  await writeFile(path.join(directory, 'steamharness.json'), JSON.stringify(project));
+  await writeFile(path.join(directory, 'package.json'), JSON.stringify({ name: 'bot', private: true }));
+  await mkdir(path.join(directory, '.steamharness'));
+  return { f, project, uri, receipt: path.join(directory, '.steamharness', 'download.json'),
+    install: (imported = []) => installProjectDependencies({ ...f, installedProject: { uri, imported }, runtime, signal: new AbortController().signal }) };
+}
+
+test('a Store source download opens with its own pnpm lock and no project install hooks', async t => {
+  const { f, receipt, install } = await downloadedSource(t);
+  await writeFile(receipt, JSON.stringify(sourceReceipt));
+  const lock = path.join(f.directory, 'pnpm-lock.yaml');
+  await writeFile(lock, 'lockfileVersion: "9.0"');
+  await install();
+  assert.match(f.output, /pnpm install/);
+  for (const flag of ['--frozen-lockfile', '--ignore-scripts', '--ignore-pnpmfile', '--ignore-workspace']) assert.ok(f.output.includes(flag));
+  assert.equal(await readFile(lock, 'utf8'), 'lockfileVersion: "9.0"');
+  await rm(lock);
+  await install();
+  assert.match(f.output, /--lockfile=false/);
+});
+
+test('a legacy source download can recover from matching account history and use npm ci', async t => {
+  const { f, uri, project, install } = await downloadedSource(t);
+  const history = [{ uri, id: project.id, name: project.name, version: project.version }];
+  await writeFile(path.join(f.directory, 'package-lock.json'), '{}');
+  for (const patch of [{ uri: `${uri}-other` }, { id: 'other' }, { version: '0.1.2' }]) {
+    await assert.rejects(install([{ ...history[0], ...patch }]), /downloaded project is incomplete/i);
+  }
+  assert.equal(f.output, '');
+  await install(history);
+  assert.match(f.output, /npm install\nci /);
+  assert.match(f.output, /--ignore-scripts/);
+});
+
+test('invalid download markers and damaged releases cannot select source recovery', async t => {
+  const { f, project, receipt, install } = await downloadedSource(t);
+  for (const marker of [null, { ...sourceReceipt, kind: 'unknown' }, { ...sourceReceipt, version: 2 },
+    { ...sourceReceipt, projectId: 'wrong' }, { ...sourceReceipt, projectVersion: '0.1.2' }]) {
+    await writeFile(receipt, JSON.stringify(marker));
+    await assert.rejects(install(), /downloaded project is incomplete/i);
+  }
+  await writeFile(receipt, JSON.stringify(sourceReceipt));
+  await writeFile(path.join(f.directory, 'steamharness.release.json'), '{');
+  await assert.rejects(install(), SyntaxError);
+  await rm(path.join(f.directory, 'steamharness.release.json'));
+  await writeFile(path.join(f.directory, 'steamharness.json'), JSON.stringify({ ...project, distribution: { kind: 'release', version: 1 } }));
+  await assert.rejects(install(), /downloaded project is incomplete/i);
+  assert.equal(f.output, '');
 });
 
 test('an explicit npm project uses npm even when pnpm is installed', { skip: process.platform === 'win32' }, async t => {

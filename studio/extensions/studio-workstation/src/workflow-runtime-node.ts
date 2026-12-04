@@ -47,6 +47,7 @@ import { registerBotManagementView } from './bot-management-view';
 import { localAccountDirectory, localDataHome, localProjectDirectory, prepareLocalDirectory, readProjectDeclarationFromDirectory } from '@steamharness/project-manifest/node';
 import { PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
 import type { AccountWorkspace } from './account-workspace-data';
+import { readProjectHistory } from './project-history';
 import { ProjectProcessManager } from './workflow-process-client';
 
 interface RuntimeScope {
@@ -388,11 +389,13 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     requestServerProjectId: account.platform ? registerSourceProjectId : undefined,
     readLocalProjectId: async directory => (await readProjectDeclarationFromDirectory(directory)).projectId,
     installDependencies: async (directory, signal, log) => installProjectDependencies({ directory, signal: AbortSignal.any([signal, controller.signal]), log, runtime: await selectedRuntime() }),
-    installReleaseDependencies: async (directory, signal, log) => {
-      assertAvailable();
-      if (vscode.workspace.workspaceFolders?.[0]?.uri.fsPath !== directory) throw new Error(t('The project is no longer open.'));
+    installDownloadedDependencies: async (directory, signal, log) => {
       const runtime = await selectedRuntime();
-      return installProjectDependencies({ directory, signal: AbortSignal.any([signal, controller.signal]), log, runtime, sealedRelease: true, env: createProjectCliEnvironment(process.env, undefined, runtime, authRoot) });
+      assertAvailable();
+      const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+      if (root?.fsPath !== directory) throw new Error(t('The project is no longer open.'));
+      return installProjectDependencies({ directory, signal: AbortSignal.any([signal, controller.signal]), log, runtime,
+        installedProject: { uri: root.toString(), imported: readProjectHistory(context).imported }, env: createProjectCliEnvironment(process.env, undefined, runtime, authRoot) });
     },
     hasProjectDependencies: async directory => {
       try {
