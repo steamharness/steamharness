@@ -14,6 +14,10 @@ export function userHomeDirectory() {
   }
 }
 
+export function defaultProjectParentDirectory() {
+  return path.join(userHomeDirectory(), 'Documents', 'steamharness-projects');
+}
+
 /** Keep the native namespace at the I/O boundary, not in manifests, keys or child environments. */
 export async function createTempDirectory(parent, prefix) {
   if (!prefix || prefix === '.' || prefix === '..' || /[\\/\0]/u.test(prefix)) throw new Error('Invalid temporary directory prefix.');

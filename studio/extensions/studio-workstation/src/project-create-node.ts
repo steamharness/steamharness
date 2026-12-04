@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdir, readFile, stat } from 'node:fs/promises';
-import { userHomeDirectory } from '@steamharness/project-manifest/filesystem';
+import { defaultProjectParentDirectory } from '@steamharness/project-manifest/filesystem';
 import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -19,7 +19,7 @@ interface TemplateModule {
   createJsonSummaryDraft(input: Omit<CreateProjectFromTemplateRequest, 'templateId' | 'allocateProjectId' | 'deferProjectId'> & { options: unknown }, allocate?: CreateProjectFromTemplateRequest['allocateProjectId']): Promise<CreatedProject>;
 }
 
-export function defaultProjectParentDirectory(): string { return path.join(userHomeDirectory(), 'Documents', 'steamharness-projects'); }
+export { defaultProjectParentDirectory };
 
 export function projectTemplatesRuntime(extensionDirectory: string, locale: string, runtimePackageDirectory?: string) {
   const directory = path.join(extensionDirectory, 'dist');

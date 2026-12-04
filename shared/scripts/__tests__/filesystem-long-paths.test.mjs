@@ -4,12 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { createTempDirectory, sqliteFilename, userHomeDirectory } from '../../project-manifest/filesystem.mjs';
+import { createTempDirectory, defaultProjectParentDirectory, sqliteFilename, userHomeDirectory } from '../../project-manifest/filesystem.mjs';
 
 test('a long Windows user profile selects the same home even if uv_os_homedir runs out of space', { skip: process.platform !== 'win32' }, () => {
   const original = process.env.USERPROFILE;
   const profile = path.join(os.tmpdir(), ...Array(15).fill('profile-'.repeat(10)));
-  try { process.env.USERPROFILE = profile; assert.equal(userHomeDirectory(), profile); }
+  try {
+    process.env.USERPROFILE = profile;
+    assert.equal(userHomeDirectory(), profile);
+    assert.equal(defaultProjectParentDirectory(), path.join(profile, 'Documents', 'steamharness-projects'));
+  }
   finally { if (original === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = original; }
 });
 
