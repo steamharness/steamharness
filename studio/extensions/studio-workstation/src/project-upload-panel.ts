@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { t } from './localization';
 import { projectUploadHtml } from './project-upload-html';
-import { ProjectPublishUnconfirmedError, type ProjectTransferProgress } from './steamharness-server-projects';
+import { isTransientProjectRead, ProjectPublishUnconfirmedError, type ProjectTransferProgress } from './steamharness-server-projects';
 
 export interface ProjectUploadDetails {
   name: string;
@@ -86,7 +86,8 @@ export class ProjectUploadPanel implements vscode.Disposable {
         this.message = t('Upload cancelled.');
       } else {
         this.state = error instanceof ProjectPublishUnconfirmedError ? 'unconfirmed' : 'failed';
-        this.message = error instanceof Error ? error.message : String(error);
+        const reason = error instanceof Error ? error.message : String(error);
+        this.message = isTransientProjectRead(error) ? `${this.message} — ${reason}` : reason;
       }
     } finally {
       this.controller = undefined;

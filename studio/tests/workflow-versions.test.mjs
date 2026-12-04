@@ -89,6 +89,14 @@ function fixture(t, options = {}) {
   const fetcher = async (url, init) => {
     requests.push({ url, init });
     if (f.read) { const result = await f.read(url, init); if (result) { return result; } }
+    const check = /\/projects\/([^/]+)\/upload-check\?version=([^&]+)$/.exec(url);
+    if (check) {
+      const [, id, version] = check;
+      const project = f.projects.find(p => p.id === id);
+      if (!project) return Response.json({ errCode: 404 }, { status: 404 });
+      return Response.json({ errCode: 0, data: { id, version, canUpload: ['upload', 'publish'].every(cap => project.access?.capabilities.includes(cap)),
+        versionExists: (f.versions.get(id) ?? []).some(entry => entry.version === version), publicationRevisions: f.revisions ?? {} } });
+    }
     const projectId = /\/projects\/([^/]+)$/.exec(url)?.[1];
     if (projectId) {
       const project = f.projects.find(p => p.id === projectId);
@@ -113,7 +121,7 @@ function fixture(t, options = {}) {
   const launcher = {
     projectCreationDirectory: '/defaults',
     prepareDistribution: async project => { f.prepared.push(project.uri); return { directory: project.folderPath, mode: 'release' }; },
-    uploadProject: async (project, notes, signal, progress) => { f.uploads.push({ project, notes }); await f.upload?.(signal, progress); f.versions.set(project.id, [...f.versions.get(project.id), { version: project.manifest.version, latest: true, dependencies: [] }]); },
+    uploadProject: async (project, notes, signal, progress, revisions) => { f.uploads.push({ project, notes, revisions }); await f.upload?.(signal, progress); f.versions.set(project.id, [...f.versions.get(project.id), { version: project.manifest.version, latest: true, dependencies: [] }]); },
     downloadProject: async (projectId, version, signal, progress) => { f.downloads.push({ projectId, version }); await f.download?.(signal, progress); return [{ id: projectId, name: 'Demo', version, directory: path.resolve('/defaults/demo-0.9.0'), role: 'root' }]; },
   };
   if (options.noTransfers) { delete launcher.uploadProject; delete launcher.downloadProject; }
@@ -192,8 +200,9 @@ test('hosts without file transfers retain history and report the host limitation
 
 test('upload publishes the saved package version with release notes and refreshes history', async t => {
   const f = fixture(t); await f.command('studio.refreshVersions');
-  await f.command('studio.uploadProject'); await f.submit();
+  await f.command('studio.uploadProject'); f.revisions = { main: 7 }; await f.submit();
   assert.equal(f.uploadState.state, 'completed');
+  assert.deepEqual({ ...f.uploads[0].revisions }, { main: 7 });
   assert.equal(f.errors.length, 0); assert.equal(f.uploads.length, 1);
   assert.equal(f.uploads[0].project.manifest.version, '1.0.0'); assert.equal(f.uploads[0].notes, 'New version');
   await new Promise(resolve => setImmediate(resolve));
@@ -237,7 +246,7 @@ for (const phase of ['open tab', 'save', 'version check']) {
         return true;
       } }];
     } else {
-      f.read = url => { if (url.endsWith('/versions')) { f.read = undefined; changeAccount(); } };
+      f.read = url => { if (url.includes('/upload-check?')) { f.read = undefined; changeAccount(); } };
     }
     await f.command('studio.uploadProject');
     if (phase === 'open tab') await f.submit();
@@ -484,7 +493,8 @@ test('an unregistered project opens its source manifest before building or askin
   await f.command('studio.uploadProject');
   assert.equal(f.uploads.length, 0); assert.equal(f.uploadPanel, undefined); assert.deepEqual(f.prepared, []);
   assert.match(f.errors.at(-1), /not registered on this server/); assert.deepEqual(f.openedManifests, ['file:///demo/steamharness.json']);
-  assert.equal(f.requests.length, 1); assert.equal(f.requests[0].init.method, 'GET');
+  assert.deepEqual(f.requests.map(({ url }) => new URL(url).pathname), [`/api/projects/${id}/upload-check`, `/api/projects/${id}`]);
+  assert.ok(f.requests.every(request => request.init.method === 'GET'));
 });
 
 for (const value of [undefined, '', 'bad-uuid']) test(`preflight never looks up an inferred identity for authored ID ${value}`, async t => {

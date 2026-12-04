@@ -1,4 +1,8 @@
 {
+  "The server did not respond in time. Try again.": "The server did not respond in time. Try again.",
+  "Checking upload permission and version": "Checking upload permission and version",
+  "The upload was received. Check its processing status on the server before uploading again.": "The upload was received. Check its processing status on the server before uploading again.",
+  "Waiting for the server to report upload progress": "Waiting for the server to report upload progress",
   "Install Project Dependencies": "Install Project Dependencies",
   "Project downloaded. Install its dependencies to open this release.": "Project downloaded. Install its dependencies to open this release.",
   "This is not a complete project release. Download it again.": "This is not a complete project release. Download it again.",

@@ -61,6 +61,7 @@ export function parseServerProjectShareLink(value: string): { serverUrl: string;
   } catch { /* Invalid URLs use the same credential-free error. */ }
   throw new Error(t('Enter a valid project share link.'));
 }
+export type UploadRevisions = Record<string, number>;
 export interface ProjectTransferProgress { message: string; committing?: boolean }
 export class ProjectPublishUnconfirmedError extends Error {}
 interface ProjectPublication {
@@ -83,18 +84,35 @@ export interface ProjectPreparation {
   result?: { projectId: string; sourceHash: string };
 }
 
+class ProjectReadConnectionError extends AuthError {}
+
+export function isTransientProjectRead(error: unknown): boolean {
+  return error instanceof ProjectReadConnectionError ||
+    (error instanceof ProjectApiError && error.status === 503 && error.code === 'connectionInterrupted');
+}
+
 export class ProjectServerClient {
   constructor(private readonly connection: Connection, private readonly fetcher: typeof fetch = fetch) {}
 
   async request<T>(apiPath: string, signal: AbortSignal, body?: object, timeoutMs = 30_000): Promise<T> {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-    try { return await this.requestOnce<T>(apiPath, deadline, body); }
-    catch (error) {
-      if (!(error instanceof ProjectApiError) || error.status !== 503 || error.code !== 'connectionInterrupted') throw error;
-      deadline.throwIfAborted();
-      // A read can be repeated; a registration or publication may already have committed.
-      if (body) throw new ProjectApiError(t('The server connection was interrupted. Check the project on the server before trying again.'), error.status, error.apiErrorCode, error.code);
-      return this.requestOnce<T>(apiPath, deadline);
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      const timeout = AbortSignal.timeout(timeoutMs);
+      try {
+        return await this.requestOnce<T>(apiPath, AbortSignal.any([signal, timeout]), body);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (body) {
+          if (timeout.aborted || isTransientProjectRead(error)) {
+            throw new AuthError(t('The server connection was interrupted. Check the project on the server before trying again.'));
+          }
+          throw error;
+        }
+        if (!timeout.aborted && !isTransientProjectRead(error)) throw error;
+        if (attempt === 0) continue;
+        if (timeout.aborted) throw new ProjectReadConnectionError(t('The server did not respond in time. Try again.'));
+        throw error;
+      }
     }
   }
 
@@ -110,11 +128,15 @@ export class ProjectServerClient {
       });
     } catch {
       signal.throwIfAborted();
-      throw new AuthError(t('Cannot connect to SteamHarness Server. Check the server address and network.'));
+      throw new ProjectReadConnectionError(t('Cannot connect to SteamHarness Server. Check the server address and network.'));
     }
     let payload: { errCode: number; errMessage?: string; data?: T };
     try { payload = await response.json() as typeof payload; }
-    catch { signal.throwIfAborted(); throw new AuthError(t('The server returned an invalid response.'), response.status); }
+    catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof TypeError) throw new ProjectReadConnectionError(t('Cannot connect to SteamHarness Server. Check the server address and network.'));
+      throw new AuthError(t('The server returned an invalid response.'), response.status);
+    }
     signal.throwIfAborted();
     if (!payload || typeof payload !== 'object' || typeof payload.errCode !== 'number') {
       throw new AuthError(t('The server returned an invalid response.'), response.status);
@@ -150,6 +172,29 @@ export class ProjectServerClient {
       throw new Error(t('The server returned an invalid response.'));
     }
     return { state: 'registered', canUpload: ['upload', 'publish'].every(capability => project.access!.capabilities.includes(capability)) };
+  }
+  async uploadCheck(id: string, version: string, signal: AbortSignal): Promise<
+    { state: 'unregistered' } | { state: 'registered'; canUpload: boolean; versionExists: boolean; publicationRevisions?: UploadRevisions }
+  > {
+    try {
+      const data = await this.request<{ id: string; version: string; canUpload: boolean; versionExists: boolean; publicationRevisions: UploadRevisions }>(
+        `/api/projects/${encodeURIComponent(id)}/upload-check?version=${encodeURIComponent(version)}`, signal);
+      if (data?.id !== id || data.version !== version || typeof data.canUpload !== 'boolean' || typeof data.versionExists !== 'boolean' ||
+        !data.publicationRevisions || typeof data.publicationRevisions !== 'object' || Array.isArray(data.publicationRevisions) ||
+        !Object.values(data.publicationRevisions).every(n => Number.isSafeInteger(n) && n >= 0)) {
+        throw new Error(t('The server returned an invalid response.'));
+      }
+      return { state: 'registered', canUpload: data.canUpload, versionExists: data.versionExists, publicationRevisions: data.publicationRevisions };
+    } catch (error) {
+      if (!(error instanceof AuthError && error.status === 404)) throw error;
+    }
+    // Earlier servers do not have upload-check. Confirm registration on their project endpoint.
+    const registration = await this.registration(id, signal);
+    if (registration.state === 'unregistered') return registration;
+    if (!registration.canUpload) return { ...registration, versionExists: false };
+    const detail = await this.versions(id, signal);
+    if (detail?.id?.toLowerCase() !== id.toLowerCase() || !Array.isArray(detail.versions)) throw new Error(t('The server returned an invalid response.'));
+    return { ...registration, versionExists: detail.versions.some(item => item.version === version) };
   }
   versions(id: string, signal: AbortSignal): Promise<ServerProjectVersions> {
     return this.request(`/api/projects/${encodeURIComponent(id)}/versions`, signal);

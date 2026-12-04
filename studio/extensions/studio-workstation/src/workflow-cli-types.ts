@@ -3,7 +3,7 @@ import type { StudioUserSettings } from './user-settings';
 import type { Connection } from './workflow-auth-client';
 import type { CreatedProject, ProjectCreationInput, StartTemplate } from './start-page-types';
 import type { ProjectType } from './projects';
-import type { DownloadedServerProject, ProjectTransferProgress, UpdatedServerProject } from './steamharness-server-projects';
+import type { DownloadedServerProject, ProjectTransferProgress, UploadRevisions, UpdatedServerProject } from './steamharness-server-projects';
 import type { WebAppFailureReason } from './web-app-errors';
 import type { TraceModelRequestTarget } from './workflow-trace-types';
 import type { OpenHostedSidebar, SidebarProjectEntry } from './project-sidebar-types';
@@ -84,7 +84,7 @@ export interface Launcher {
   hasProjectDependencies?(directory: string): Promise<boolean>;
   prepareProjectTemplate?(directory: string, signal: AbortSignal): Promise<boolean>;
   prepareDistribution?(project: Project, snapshot: boolean, signal: AbortSignal, progress: (message: string) => void): Promise<{ directory: string; mode: 'source' | 'release'; entries?: string[] }>;
-  uploadProject?(project: Project, releaseLog: string, signal: AbortSignal, progress: (value: ProjectTransferProgress) => void): Promise<void>;
+  uploadProject?(project: Project, releaseLog: string, signal: AbortSignal, progress: (value: ProjectTransferProgress) => void, publicationRevisions?: UploadRevisions): Promise<void>;
   downloadProject?(projectId: string, version: string, signal: AbortSignal, progress: (value: ProjectTransferProgress) => void): Promise<DownloadedServerProject[]>;
   upgradeProject?(project: Project, version: string, signal: AbortSignal, progress: (value: ProjectTransferProgress) => void,
     beforeReplace: () => Promise<void>, afterReplace: (projects: DownloadedServerProject[]) => Promise<void>): Promise<UpdatedServerProject>;

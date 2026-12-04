@@ -10,7 +10,7 @@ import { projectVersion, type Project } from './workflow-types';
 import type { Launcher } from './workflow-cli-types';
 import type { AccountController } from './workflow-auth';
 import { normalizeProjectServerUrl, type Connection } from './workflow-auth-client';
-import { ProjectServerClient, compareProjectVersions, parseServerProjectShareLink, type DownloadedServerProject, type ProjectTransferProgress, type ProjectVersionStatus, type ServerProject, type ServerProjectVersion, type UpdatedServerProject, type VersionsState } from './steamharness-server-projects';
+import { ProjectServerClient, compareProjectVersions, parseServerProjectShareLink, type DownloadedServerProject, type ProjectTransferProgress, type UploadRevisions, type ProjectVersionStatus, type ServerProject, type ServerProjectVersion, type UpdatedServerProject, type VersionsState } from './steamharness-server-projects';
 import { ProjectUploadPanel } from './project-upload-panel';
 
 interface ProjectUploadSession {
@@ -333,13 +333,13 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
   }
 
   /** Always check the saved source and current account, never an inferred local ID or a cached project list. */
-  private async checkUpload(project: Project, connection: Connection, signal: AbortSignal, expected: string): Promise<void> {
+  private async checkUpload(project: Project, connection: Connection, signal: AbortSignal, expected: string): Promise<UploadRevisions | undefined> {
     this.assertUploadAvailable(project, connection, signal);
     const version = await this.readUploadVersion(project, expected);
     this.assertUploadAvailable(project, connection, signal);
     const client = new ProjectServerClient(connection), id = project.id.toLowerCase();
     let result;
-    try { result = await client.registration(id, signal); }
+    try { result = await client.uploadCheck(id, version, signal); }
     catch (error) {
       this.assertUploadAvailable(project, connection, signal);
       this.identities?.record(project.uri, id, connection, { state: 'failed', message: error instanceof Error ? error.message : String(error) });
@@ -349,12 +349,10 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     this.identities?.record(project.uri, id, connection, result);
     if (result.state === 'unregistered') throw new UploadManifestError(t('This project ID is not registered on this server. Open the source steamharness.json to request a server ID.'), true);
     if (!result.canUpload) throw new Error(t('Uploading requires account upload permission and a project or group role that can upload.'));
-    const detail = await client.versions(id, signal);
-    this.assertUploadAvailable(project, connection, signal);
-    if (typeof detail?.id !== 'string' || detail.id.toLowerCase() !== id || !Array.isArray(detail.versions)) throw new Error(t('The server returned an invalid response.'));
-    if (detail.versions.some(entry => entry.version === version)) throw new UploadManifestError(t('Version {0} already exists. Change steamharness.json version before uploading.', version));
+    if (result.versionExists) throw new UploadManifestError(t('Version {0} already exists. Change steamharness.json version before uploading.', version));
     await this.readUploadVersion(project, version);
     this.assertUploadAvailable(project, connection, signal);
+    return result.publicationRevisions;
   }
 
   private async submitUpload(session: ProjectUploadSession, releaseLog: string, userSignal: AbortSignal,
@@ -386,12 +384,13 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     const { project, connection, distribution, version } = session;
     this.assertUploadAvailable(project, connection, signal);
     await this.saveUploadDocuments(project);
-    await this.checkUpload(project, connection, signal, version);
+    progress({ message: t('Checking upload permission and version') });
+    const revisions = await this.checkUpload(project, connection, signal, version);
     const prepared = await this.launcher.prepareDistribution?.(project, false, signal, message => progress({ message })) ?? distribution;
     if (prepared.mode !== distribution.mode || prepared.directory !== distribution.directory) throw new Error(t('Distribution mode changed. Try uploading again.'));
     await this.readUploadVersion(project, version);
     this.assertUploadAvailable(project, connection, signal);
-    await this.launcher.uploadProject!({ ...project, folderPath: prepared.directory, manifest: { ...project.manifest, version } }, releaseLog, signal, progress);
+    await this.launcher.uploadProject!({ ...project, folderPath: prepared.directory, manifest: { ...project.manifest, version } }, releaseLog, signal, progress, revisions);
   }
 
   private async chooseDownload(): Promise<void> {

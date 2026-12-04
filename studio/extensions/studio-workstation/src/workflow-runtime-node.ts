@@ -406,9 +406,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       assertAvailable(); const runtime = await selectedRuntime();
       return prepareProjectDistributionCli(project.folderPath, runtime.nodePath, snapshot, AbortSignal.any([signal, controller.signal]), progress, runtime, snapshot ? project.entryId : undefined, authRoot);
     },
-    uploadProject: !account.platform ? undefined : (project, releaseLog, signal, progress) => {
+    uploadProject: !account.platform ? undefined : (project, releaseLog, signal, progress, publicationRevisions) => {
       assertAvailable();
-      return transfer(signal, options => uploadServerProject({ ...options, projectId: project.id, version: project.manifest?.version ?? '', directory: project.folderPath, releaseLog, progress }));
+      return transfer(signal, options => uploadServerProject({ ...options, projectId: project.id, version: project.manifest?.version ?? '', directory: project.folderPath, releaseLog, progress, publicationRevisions }));
     },
     downloadProject: !account.platform ? undefined : (projectId, version, signal, progress) => transfer(signal, options => downloadServerProject({ ...options, projectId, version,
       parentDirectory: defaultProjectParentDirectory(), progress })),

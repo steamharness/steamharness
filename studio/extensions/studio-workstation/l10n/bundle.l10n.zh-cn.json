@@ -1,4 +1,8 @@
 {
+  "The server did not respond in time. Try again.": "服务器响应超时，请重试。",
+  "Checking upload permission and version": "正在检查上传权限和版本",
+  "The upload was received. Check its processing status on the server before uploading again.": "服务器已接收上传包，请先确认处理状态再重新上传。",
+  "Waiting for the server to report upload progress": "服务器连接中断，正在重新查询上传进度",
   "Install Project Dependencies": "安装项目依赖",
   "Project downloaded. Install its dependencies to open this release.": "项目已下载。安装项目依赖后即可打开发行版。",
   "This is not a complete project release. Download it again.": "这不是完整的项目发行包，请重新下载。",

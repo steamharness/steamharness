@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { t, locale } from './localization';
 import type { Connection } from './workflow-auth-client';
-import { isUnregisteredProjectError, ProjectServerClient, type DownloadedServerProject, type ProjectPreparation, type ProjectTransferProgress } from './steamharness-server-projects';
+import { isTransientProjectRead, isUnregisteredProjectError, type UploadRevisions, ProjectServerClient, type DownloadedServerProject, type ProjectPreparation, type ProjectTransferProgress } from './steamharness-server-projects';
 import { isProjectUuid } from '../../../../shared/workflow-ids/index';
 import { normalizeProjectEntry } from '@steamharness/project-manifest';
 import { isDeepStrictEqual } from 'node:util';
@@ -90,22 +90,29 @@ export function runWorkspaceTransfer(options: TransferOptions, args: string[], p
   });
 }
 
-export async function uploadServerProject(options: TransferOptions & { projectId: string; version: string; directory: string; releaseLog: string }): Promise<void> {
+async function legacyUploadRevisions(client: ProjectServerClient, projectId: string, entries: readonly { entryId: string }[], signal: AbortSignal): Promise<UploadRevisions> {
+  let summary: { id: string; hasDraft: boolean };
+  try { summary = await client.request(`/api/projects/${encodeURIComponent(projectId)}`, signal); }
+  catch (error) { if (isUnregisteredProjectError(error)) throw new Error(t('This project ID is not registered on this server. Open the source steamharness.json to request a server ID.')); throw error; }
+  if (summary?.id !== projectId || typeof summary.hasDraft !== 'boolean') throw new Error(t('The server returned an invalid response.'));
+  return Object.fromEntries(await Promise.all(entries.map(async entry => {
+    // Registration creates no source. A first upload must still pin revision zero at publish time.
+    if (!summary.hasDraft) return [entry.entryId, 0];
+    const state = await client.configurations<{publicationRevision?:number}>(projectId, entry.entryId, 'draft', signal);
+    return [entry.entryId,state.publicationRevision??0];
+  })));
+}
+
+export async function uploadServerProject(options: TransferOptions & { projectId: string; version: string; directory: string; releaseLog: string; publicationRevisions?: UploadRevisions }): Promise<void> {
   if (!/^\d+\.\d+\.\d+$/.test(options.version)) { throw new Error(t('Declare a valid project UUID and version in steamharness.json first.')); }
   const temporary = await createTempDirectory(tmpdir(), 'studio-upload-');
   try {
     const client = new ProjectServerClient(options.connection);
-    let summary: { id: string; hasDraft: boolean };
-    try { summary = await client.request(`/api/projects/${encodeURIComponent(options.projectId)}`, options.signal); }
-    catch (error) { if (isUnregisteredProjectError(error)) throw new Error(t('This project ID is not registered on this server. Open the source steamharness.json to request a server ID.')); throw error; }
-    if (summary?.id !== options.projectId || typeof summary.hasDraft !== 'boolean') throw new Error(t('The server returned an invalid response.'));
     const manifest = await readProjectManifestFromDirectory(options.directory);
-    const expectedConfigurationRevisions = Object.fromEntries(await Promise.all(manifest.entries.map(async entry => {
-      // Registration creates no source. A first upload must still pin revision zero at publish time.
-      if (!summary.hasDraft) return [entry.entryId, 0];
-      const state = await client.configurations<{publicationRevision?:number}>(options.projectId, entry.entryId, 'draft', options.signal);
-      return [entry.entryId,state.publicationRevision??0];
-    })));
+    const captured = options.publicationRevisions;
+    const expectedConfigurationRevisions = captured
+      ? Object.fromEntries(manifest.entries.map(({ entryId }) => [entryId, Object.hasOwn(captured, entryId) ? captured[entryId] : 0]))
+      : await legacyUploadRevisions(client, options.projectId, manifest.entries, options.signal);
     const archive = path.join(temporary, 'project.tgz');
     options.progress({ message: t('Packing project files') });
     if (await runWorkspaceTransfer(options, ['pack', options.projectId, '--path', options.directory, '--output', archive], temporary) !== archive) {
@@ -115,20 +122,29 @@ export async function uploadServerProject(options: TransferOptions & { projectId
     const job = await runWorkspaceTransfer(options, ['upload', options.projectId, '--path', options.directory, '--file', archive, '--no-wait'], temporary) as { jobId: string };
     if (typeof job?.jobId !== 'string') { throw new Error(t('The server returned an invalid response.')); }
     const signal = AbortSignal.any([options.signal, AbortSignal.timeout(10 * 60_000)]);
+    const processingAbort = () => options.signal.aborted ? options.signal.reason :
+      new Error(t('The upload was received. Check its processing status on the server before uploading again.'));
     const stages: Record<string, string> = { queued: t('Waiting for file processing'), extracting: t('Extracting project files'),
       validating: t('Validating project files'), committing: t('Saving project files') };
     let sourceHash: string;
     for (;;) {
-      const preparation = await client.request<ProjectPreparation>(`/api/projects/${encodeURIComponent(options.projectId)}/preparations/${encodeURIComponent(job.jobId)}`, signal);
-      if (preparation.status === 'failed') { throw new Error((preparation.failureReason || t('Project transfer failed.')).replaceAll(options.connection.accessToken, '[redacted]')); }
-      if (preparation.status === 'success') {
+      let preparation: ProjectPreparation | undefined;
+      try {
+        preparation = await client.request<ProjectPreparation>(`/api/projects/${encodeURIComponent(options.projectId)}/preparations/${encodeURIComponent(job.jobId)}`, signal);
+      } catch (error) {
+        options.signal.throwIfAborted();
+        if (signal.aborted) throw processingAbort();
+        if (!isTransientProjectRead(error)) throw error;
+      }
+      if (preparation?.status === 'failed') { throw new Error((preparation.failureReason || t('Project transfer failed.')).replaceAll(options.connection.accessToken, '[redacted]')); }
+      if (preparation?.status === 'success') {
         if (preparation.result?.projectId !== options.projectId || !/^[a-f0-9]{64}$/.test(preparation.result.sourceHash)) { throw new Error(t('The server returned an invalid response.')); }
         sourceHash = preparation.result.sourceHash;
         break;
       }
-      options.progress({ message: stages[preparation.stage] || t('Saving project files') });
+      options.progress({ message: preparation ? stages[preparation.stage] || t('Saving project files') : t('Waiting for the server to report upload progress') });
       await new Promise<void>((resolve, reject) => {
-        const abort = (): void => { clearTimeout(timer); reject(signal.reason); };
+        const abort = (): void => { clearTimeout(timer); reject(processingAbort()); };
         const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, 700);
         signal.addEventListener('abort', abort, { once: true });
         if (signal.aborted) { abort(); }

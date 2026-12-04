@@ -164,15 +164,44 @@ test('a missing account upload grant shows the administrator instruction', async
   await assert.rejects(client.projects(signal()), error => error.status===403 && error.message === 'Ask a system administrator for project upload permission.');
 });
 
-test('only a read interrupted by the server is retried, once and within its original deadline', async () => {
+test('only a read interrupted by the server is retried, once with a fresh deadline', async () => {
   let count = 0; const signals = [];
   const interrupted = () => Response.json({ errCode: 503, errMessage: 'Network error.', data: { code: 'connectionInterrupted' } }, { status: 503 });
   const client = new ProjectServerClient({ serverUrl: 'https://steamharness.test', accessToken: 'host-token' }, async (_url, request) => {
     signals.push(request.signal); return ++count === 2 ? Response.json({ errCode: 0, data: { id } }) : interrupted();
   });
-  assert.deepEqual(await client.request('/project', signal()), { id }); assert.equal(signals[0], signals[1]);
+  assert.deepEqual(await client.request('/project', signal()), { id }); assert.notEqual(signals[0], signals[1]);
   await assert.rejects(client.request('/project', signal(), { name: 'New' }), /Check the project on the server/); assert.equal(count, 3);
   await assert.rejects(client.request('/project', signal()), /Network error/); assert.equal(count, 5);
+});
+
+test('a timed-out GET recovers on the second attempt and timed-out writes are never replayed', async () => {
+  let calls = 0;
+  const client = new ProjectServerClient({ serverUrl: 'https://steamharness.test', accessToken: 'host-token' }, async (_url, init) => {
+    if (++calls === 2) return Response.json({ errCode: 0, data: { ok: true } });
+    // Keep one real timer alive: AbortSignal.timeout alone does not keep Node's event loop alive.
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('deadline missing')), 1000);
+      init.signal.addEventListener('abort', () => { clearTimeout(timer); reject(init.signal.reason); }, { once: true });
+    });
+  });
+  assert.deepEqual(await client.request('/check', signal(), undefined, 10), { ok: true });
+  await assert.rejects(client.request('/submit', signal(), {}, 10), /Check the project on the server/);
+  assert.equal(calls, 3);
+  await assert.rejects(client.request('/check', signal(), undefined, 10), /did not respond in time/);
+  assert.equal(calls, 5);
+});
+
+test('upload check uses a previous server only after a missing endpoint, and confirms registration there', async () => {
+  const paths = [];
+  const client = new ProjectServerClient({ serverUrl: 'https://steamharness.test', accessToken: 'host-token' }, async url => {
+    paths.push(new URL(url).pathname);
+    if (url.includes('/upload-check?')) return new Response('Not found', { status: 404 });
+    if (url.endsWith('/versions')) return Response.json({ errCode: 0, data: {id, versions: [{ version: '1.0.0' }] } });
+    return Response.json({ errCode: 0, data: {id, access: { capabilities: ['upload','publish'] }} });
+  });
+  assert.deepEqual(await client.uploadCheck(id, '1.0.0', signal()), { state: 'registered', canUpload: true, versionExists: true });
+  assert.equal(paths.length, 3);
 });
 
 for (const oldId of [undefined, '', id]) test(`registering a source with ${oldId || 'no ID'} only sends metadata and changes the ID`, async t => {
@@ -358,6 +387,24 @@ test('upload waits for static preparation and only then publishes release notes'
   assert.equal(request.args.includes('--create'), false);
   assert.equal(request.args.includes('--no-wait'), true);
   await assert.rejects(fs.stat(request.packs), { code: 'ENOENT' });
+});
+
+test('a confirmed upload keeps polling its job across a dropped connection and submits once with captured revisions', async t => {
+  const f = await fixture(t);
+  let polls = 0;
+  const remote = await server(t, request => {
+    if (request.url === `/api/projects/${id}/publish`) return { data: { version: '1.2.3' } };
+    assert.equal(request.url, `/api/projects/${id}/preparations/job-1`);
+    if (++polls <= 2) return { status: 503, payload: { errCode: 503, data: { code: 'connectionInterrupted' } } };
+    return { data: { status: 'success', result: { projectId: id, sourceHash: 'b'.repeat(64) } } };
+  });
+  await uploadServerProject({ ...f.options, directory: f.directory, releaseLog: 'Notes', publicationRevisions: { main: 7 },
+    connection: { ...f.options.connection, serverUrl: remote.url } });
+  assert.equal(polls, 3);
+  assert.ok(f.progress.includes('Waiting for the server to report upload progress'));
+  const writes = remote.requests.filter(request => request.method === 'POST');
+  assert.equal(writes.length, 1);
+  assert.deepEqual(JSON.parse(writes[0].body).expectedConfigurationRevisions, { main: 7 });
 });
 
 for (const differs of [false, true]) {
