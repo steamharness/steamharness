@@ -49,6 +49,18 @@ async function fixture(query = '', saved?: object) {
   return { receive, emit, requests, savedState, input: document.querySelector<HTMLTextAreaElement>('#message')! };
 }
 
+it('shows only rename, export, and delete in the conversation menu and renders saved titles as text', async () => {
+  const f = await fixture('?projectLocale=zh-CN');
+  const named = { ...session('named'), title: '我的标题 <示例>' };
+  f.receive([named], named.id);
+
+  const actions = document.querySelectorAll('#session-menu [role="menuitem"]');
+  expect(Array.from(actions, button => button.textContent)).toEqual(['重命名', '导出对话', '删除对话']);
+  const label = document.querySelector('[data-session-id="named"] .session-title');
+  expect(label?.textContent).toBe(named.title);
+  expect(label?.childElementCount).toBe(0);
+});
+
 it('keeps an early Studio link on the exact read-only Bot conversation until history arrives', async () => {
   const target = 'cccccccc-1111-2222-3333-444444444444';
   const f = await fixture(`?projectView=${viewId}&conversationId=${target}&studioConversation=${target}&projectLocale=zh-CN`);

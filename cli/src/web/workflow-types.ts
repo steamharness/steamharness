@@ -335,7 +335,6 @@ export interface ConversationSession {
   recoveryPaused?: boolean;
   agentInterrupted?: boolean;
   draft?: { text: string; attachments: Attachment[]; references?: PathReference[]; editingQueueId?: string };
-  titleLocked?: boolean;
   activeRunId?: string;
 }
 

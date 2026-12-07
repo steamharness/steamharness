@@ -56,7 +56,6 @@ h1 { font-size: 14px; font-weight: 500; margin: 0; min-width: 0; overflow: hidde
 .session { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: none; background: transparent; border-radius: 4px; width: 100%; min-width: 0; height: 38px; padding: 0 10px; text-align: left; }
 .session > .session-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .session time { flex-shrink: 0; color: var(--muted); font-size: 10px; }
-.session-title > .codicon { font-size: 12px; margin-right: 6px; }
 .session:hover { background: var(--vscode-list-hoverBackground); }
 .session.active { background: var(--selection); }
 .session.context-active { background: var(--vscode-list-hoverBackground); }

@@ -1568,6 +1568,27 @@ describe('steamharness web', () => {
     await post({ type: 'session-action', action: 'delete', id }); expect(app.controller!.activeId).not.toBe(id);
   });
 
+  it('rejects the retired title lock action and applies automatic title updates after a rename', async () => {
+    const { app, post, runtime } = await fixture();
+    const controller = app.controller!;
+    const id = controller.activeId;
+    vi.mocked(runtime.run).mockImplementation(async (_request, emit) => {
+      emit({ type: 'conversation_title_updated', title: 'Automatic title' });
+      return { status: 'success' };
+    });
+
+    expect((await post({ type: 'session-action', action: 'lock', id })).status).toBe(400);
+    expect((await post({ type: 'send', text: 'First message', params: {} })).status).toBe(200);
+    await controller.idle();
+    expect(controller.current.title).toBe('Automatic title');
+
+    expect((await post({ type: 'session-action', action: 'rename', id, title: 'My title' })).status).toBe(200);
+    expect(controller.current.title).toBe('My title');
+    expect((await post({ type: 'send', text: 'Another message', params: {} })).status).toBe(200);
+    await controller.idle();
+    expect(controller.current.title).toBe('Automatic title');
+  });
+
   it('exports all current messages with a persistent command result and dispatches only declared prompts', async () => {
     const { app, runtime, post } = await fixture();
     app.project.conversation = { commands: [

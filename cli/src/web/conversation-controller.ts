@@ -239,11 +239,7 @@ export class ConversationController {
   async rename(id: string, title: string): Promise<void> {
     const entry = this.sessions.find((entry) => entry.id === id);
     if (!entry || !title.trim()) { return; }
-    entry.title = title.trim().slice(0, 160); entry.titleLocked = true; this.changed(); await this.persist();
-  }
-  async lockTitle(id: string, locked: boolean): Promise<void> {
-    const entry = this.sessions.find((entry) => entry.id === id);
-    if (entry) { entry.titleLocked = locked; this.changed(); await this.persist(); }
+    entry.title = title.trim().slice(0, 160); this.changed(); await this.persist();
   }
   async remove(id: string): Promise<void> {
     if (this.removing.has(id)) { return; }
@@ -423,7 +419,8 @@ export class ConversationController {
     if (!answer) {
       const folderBotProfile = this.options.folderBotProfile?.();
       if (this.project.conversation?.durable?.enabled) entry.agentParameters = { userSettings: this.currentUserSettings(), folderBotProfile, allowBotArtifactPublish: input.allowBotArtifactPublish, allowBotCredentialInput: input.allowBotCredentialInput, configurationRevision: this.options.configurationRevision?.(), configurationSelection: input.configurationSelection, args: projectParamArgs(parameters.fields, input.params, input.states), entrypointId: input.entrypointId, policies: JSON.parse(JSON.stringify(entry.toolPermissionPolicies ?? {})) };
-      if (!entry.messages.length && !entry.titleLocked) { entry.title = (input.text || input.attachments[0]?.name || input.references?.[0]?.name || t("Workflow run")).slice(0, 80); }
+      // Titles for background invocations are supplied by their host.
+      if (!entry.messages.length && entry.origin !== 'host') { entry.title = (input.text || input.attachments[0]?.name || input.references?.[0]?.name || t("Workflow run")).slice(0, 80); }
       entry.messages.push({ id: globalThis.crypto.randomUUID(), role: 'user', content: input.text || '', attachments: input.attachments, references: input.references, args, input, entrypointId: input.entrypointId, createdAt: Date.now() });
       answer = { userSettings: this.currentUserSettings(), folderBotProfile, allowBotArtifactPublish: input.allowBotArtifactPublish, allowBotCredentialInput: input.allowBotCredentialInput, id: input.id, role: 'assistant', content: '', items: [], status: 'running', createdAt: Date.now(), model: conversationModelName(input, parameters.fields), args, entrypointId: input.entrypointId, events: [] };
       if (input.requestId && input.requestId !== input.id) answer.sessionRequestId = input.requestId;
@@ -504,7 +501,7 @@ export class ConversationController {
             }
           }
         }
-        if (event.type === 'conversation_title_updated' && !entry.titleLocked && typeof event.title === 'string') { entry.title = event.title.slice(0, 160); }
+        if (event.type === 'conversation_title_updated' && entry.origin !== 'host' && typeof event.title === 'string') { entry.title = event.title.slice(0, 160); }
         if (event.type === 'token_usage_updated' && !this.project.conversation?.durable?.enabled) {
           answer.tokenUsage = { enabled: true, display: true, run: event.usage as Record<string, unknown> };
         }

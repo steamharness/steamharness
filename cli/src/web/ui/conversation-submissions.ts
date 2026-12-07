@@ -108,6 +108,6 @@ export class ConversationSubmissions {
     }
     const first = messages.find(message => message.role === 'user');
     return { ...session, messages, queuedInputs,
-      ...(!session.messages.length && first && !session.titleLocked ? { title: (first.content || first.attachments?.[0]?.name || first.references?.[0]?.name || session.title).slice(0, 80) } : {}) };
+      ...(!session.messages.length && first ? { title: (first.content || first.attachments?.[0]?.name || first.references?.[0]?.name || session.title).slice(0, 80) } : {}) };
   }
 }

@@ -18,6 +18,11 @@ function fixture(saved: { sessions?: ConversationSession[] } = {}) {
 }
 it('handles an image-only host turn without selecting it, replaying its upload, or exposing trace data', async () => {
   const f=fixture(), selected=f.controller.activeId, conversationId=randomUUID(), requestId=randomUUID();
+  const run = f.runtime.run;
+  f.runtime.run = (request, emit) => {
+    emit({ type: 'conversation_title_updated', title: 'Automatic title' });
+    return run(request, emit);
+  };
   f.project.conversation!.attachments={images:true};
   f.runtime.uploadFiles=vi.fn(async()=>[{ id:'file',name:'image.png',mimeType:'image/png',kind:'image' as const,storage:'local' as const,size:8,createdAt:'today',path:'/private/image' }]);
   const input={conversationId,requestId,title:'background 1',action:'submit',text:'',images:[{key:'image-1',path:'/private/image',mimeType:'image/png'}]};

@@ -1100,13 +1100,13 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const session = controller.sessions.find(entry => entry.id === message.id);
         if (!session) { throw new Error('Conversation no longer exists.'); }
         if (message.action === 'rename') { await controller.rename(session.id, String(message.title ?? '')); }
-        else if (message.action === 'lock') { await controller.lockTitle(session.id, !session.titleLocked); }
         else if (message.action === 'delete') {
           const previous = controller.sessions.map(session => session.id);
           await controller.remove(session.id);
           await Promise.all(previous.filter(id => !controller.sessions.some(session => session.id === id)).map(id => rm(path.join(storageDir, key, 'conversation-imports', path.basename(id)), { recursive: true, force: true })));
         }
         else if (message.action === 'export') { replies.push({ type: 'download', name: `conversation-${session.id}.json`, content: exportSession(session) }); }
+        else { throw new Error(t('Invalid conversation action.')); }
         break;
       }
       case 'resolve-paths':
