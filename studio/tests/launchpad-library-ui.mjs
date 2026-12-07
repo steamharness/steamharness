@@ -18,7 +18,10 @@ async function checkDetailActionLayout(page, detail, screenshot) {
         const controls = [...headerActions, ...article.querySelectorAll('.lp-detail-secondary button')].map(button => button.getBoundingClientRect());
         const mark = article.querySelector('.lp-detail-mark').getBoundingClientRect();
         const identity = article.querySelector('.lp-detail-identity').getBoundingClientRect();
-        const isSingleLine = heading => heading.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(heading).lineHeight));
+        const isSingleLine = heading => {
+          const style = getComputedStyle(heading);
+          return heading.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) <= Math.ceil(parseFloat(style.lineHeight));
+        };
         return {
           gutters: [content.left - frame.left, frame.right - content.right],
           oneLineTitle: isSingleLine(article.querySelector('h1')),
@@ -90,7 +93,7 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   const libraryTab = home.locator('#lp-tab-library');
   const choose = (en, zh) => page.getByRole('menuitem', { name: t(en, zh), exact: true }).click({ delay: 150 });
   await row('Project 8').click();
-  await detail.getByText(t('Source · IDE', '源码 · IDE'), { exact: true }).waitFor();
+  await detail.getByText(t('Development source', '开发源码'), { exact: true }).waitFor();
   assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Run project', '运行项目'), t('Switch to window', '切换到项目窗口'), '']);
   await checkDetailActionLayout(page, detail);
   if (!enhanced) {
@@ -172,7 +175,7 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   }, botName(1));
   await filter('Linked projects', '已关联项目').click();
   await library.locator('.lp-product .lp-library-card').getByText(botName(1), { exact: true }).waitFor();
-  assert.deepEqual(await index.locator('.lp-index-row').allTextContents(), ['Project 2', botName(1)]);
+  assert.deepEqual(await index.locator('.lp-index-row .lp-index-identity strong').allTextContents(), ['Project 2', botName(1)]);
   assert.equal(await library.locator('.lp-product .lp-library-card').count(), 1, 'the parent is context, not itself linked');
   await filter('All', '全部').click();
 
@@ -310,14 +313,14 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await page.evaluate(() => window.activateProjects());
   await checkLaunchpadContrast({page,t,enhanced});
   const source = cards.filter({hasText:'Project 8'}), downloaded = cards.filter({hasText:'Project 6'});
-  await source.getByText(t('Source · IDE','源码 · IDE')).waitFor();
-  await downloaded.getByText(t('Downloaded source · Steam','已下载源码 · Steam')).waitFor();
+  await source.getByText(t('Development source','开发源码')).waitFor();
+  await downloaded.getByText(t('Downloaded copy','下载副本')).waitFor();
   assert.equal(await source.locator('.lp-art-stack img').count(),2);
   const ratio = await source.locator('.lp-artwork').evaluate(el=>el.querySelector('.lp-art-stack').offsetWidth/el.offsetWidth);
   assert.ok(ratio>0.35 && ratio<0.5);
   assert.equal(await cards.filter({hasText:'Project 5'}).locator('.lp-art-file').count(),3);
   await page.evaluate(()=>{window.stopLaunchpad();window.delayProjects();window.startLaunchpad();});
-  await downloaded.getByText(t('Downloaded source · Steam','已下载源码 · Steam')).waitFor();
+  await downloaded.getByText(t('Downloaded copy','下载副本')).waitFor();
   await page.evaluate(()=>window.activateProjects());
   const names=[t('Documentation','文档'),'GitHub',...(enhanced?[t('Web console','Web 控制台')]:[])];
   assert.deepEqual(await resources.getByRole('button').allTextContents(),names);
@@ -342,12 +345,12 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   else {assert.equal(await productAction.count(),0);assert.equal(await page.evaluate(()=>window.actions.some(([id])=>id==='studio.listLibraryProjectActions')),false);}
   await checkActionsHidden();
   assert.equal(await row('Project 8').getAttribute('aria-current'),'page');
-  for (const text of [t('Source · IDE','源码 · IDE'),'1.2.0','/projects/Project 8','294b1eec-23fa-42cf-9fd3-2417f71c0570','Main workflow',t('Default','默认入口')]) await detail.getByText(text,{exact:true}).waitFor();
+  for (const text of [t('Development source','开发源码'),'1.2.0','/projects/Project 8','294b1eec-23fa-42cf-9fd3-2417f71c0570','Main workflow',t('Default','默认入口')]) await detail.getByText(text,{exact:true}).waitFor();
   await row('Project 6').click({button:'right'}); await choose('Copy path','复制路径');
   await page.waitForFunction(()=>window.actions.some(([id,path])=>id==='copy' && path==='/projects/Project 6'));
   await row('Project 6').focus(); await page.keyboard.press('Shift+F10'); await choose('Show in file manager','在文件管理器中显示');
   await page.waitForFunction(()=>window.actions.some(([id,path])=>id==='reveal' && path==='/projects/Project 6'));
-  await row('Project 6').click({button:'right'}); await choose('View details','查看详情'); await detail.getByText(t('Downloaded source · Steam','已下载源码 · Steam')).waitFor();
+  await row('Project 6').click({button:'right'}); await choose('View details','查看详情'); await detail.getByText(t('Downloaded copy','下载副本')).waitFor();
   await row('Project 8').press('Enter'); await page.evaluate(()=>window.editProject(23,true)); await detail.getByText(t('Unsaved','未保存')).waitFor();
   await page.evaluate(()=>window.editProject(23,false)); await detail.getByText(t('Open','已打开'),{exact:true}).waitFor();
   assert.equal(await openCount(),before,'browsing the library must not open or focus a project');
@@ -356,9 +359,10 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await checkDetailActionLayout(page, detail, async width => {
     if (width === 1440) await screenshot('project-details');
   });
-  const request = () => page.evaluate(()=>window.openRequests.at(-1));
+  const request = () => page.evaluate(()=>JSON.parse(JSON.stringify(window.openRequests.at(-1))));
   const expectEntry = async (path, studioProjectEntry) => assert.deepEqual(await request(), {openables:[{kind:'folderUri',path}],forceNewWindow:true,studioProjectEntry});
-  await detail.getByRole('button',{name:t('Switch to window','切换到项目窗口')}).click(); await expectEntry('/projects/Project 8',{});
+  await detail.getByRole('button',{name:t('Switch to window','切换到项目窗口')}).click();
+  await page.waitForFunction(() => window.actions.at(-1)?.[0] === 'focus' && window.actions.at(-1)[1] === 23);
   await detail.getByRole('button',{name:t('Run project','运行项目'),exact:true}).click(); await expectEntry('/projects/Project 8',{});
   await detail.getByRole('button',{name:`${t('Open entry','打开入口')}: Chat`,exact:true}).click(); await expectEntry('/projects/Project 8',{entryId:'chat'});
   await tab('library').click(); assert.equal(await library.locator('[aria-current=page]').count(),0);
@@ -367,7 +371,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await detail.getByRole('button',{name:t('Open in new window','在新窗口打开')}).click(); assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),['open','workspaceUri',true]);
   await row('folder.code-workspace').click(); await detail.getByRole('button',{name:t('Open in IDE','在 IDE 中打开')}).click();
   await expectEntry('/projects/folder.code-workspace',{});
-  await row('Project 4').click(); await detail.getByText(t('Release · Steam','发行版 · Steam')).waitFor();
+  await row('Project 4').click(); await detail.getByText(t('Release package','发行包')).waitFor();
   await detail.getByRole('button',{name:t('Open in Steam mode','在 Steam 模式打开')}).click();
   await expectEntry('/projects/Project 4',{});
   await detail.getByRole('button',{name:`${t('Open entry','打开入口')}: Release board`,exact:true}).click(); await expectEntry('/projects/Project 4',{entryId:'board'});
@@ -489,7 +493,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
     assert.deepEqual(await page.evaluate(()=>window.settingsDestination),{section:'account',target:'user'});
     assert.equal(await home.isVisible(),false); assert.equal(await page.locator('.part.editor').evaluate(el=>el.inert),true);
     await checkLaunchpadBackButton(page); await screenshot('settings-back-button');
-    const settings=page.frameLocator('.webview-overlay-content iframe'); await settings.locator('#profile #display-name').getByText('My account').waitFor();
+    const settings=page.frameLocator(`.webview-overlay-content iframe[title="${t('Settings','设置')}"]`); await settings.locator('#profile #display-name').getByText('My account').waitFor();
     await page.locator('.studio-launchpad-app-close').click(); await home.waitFor();
     assert.equal(await settingsButton.evaluate(button=>button===document.activeElement),true);
     const closed=popup.waitForEvent('close'); await page.evaluate(()=>{window.guest=true;window.signOut();}); await closed;

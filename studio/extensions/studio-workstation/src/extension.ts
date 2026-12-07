@@ -2,7 +2,7 @@ import { projectPresentation, type ProjectListingPresentation } from "@steamharn
 import './localization-host';
 import { t } from './localization';
 import * as vscode from 'vscode';
-import { applyRecentMetadata, projectTypeIcons, readRecentProjects, rememberProjects, setProjectPinned, type RecentProject } from './projects';
+import { applyRecentMetadata, projectId, rememberImportedProjects, wasImportedFromStore, projectTypeIcons, readRecentProjects, rememberProjects, setProjectPinned, type ImportedProject, type RecentProject } from './projects';
 import { ProjectIcons } from './project-icons';
 import { activateProject } from './workflow';
 import type { Launcher } from './workflow-cli-types';
@@ -35,8 +35,10 @@ class RecentProjectsProvider {
     if (this.shared()) for (const project of history.imported) {
       if (!projects.has(project.uri)) projects.set(project.uri, { uri: project.uri, label: project.name, kind: 'folder', lastOpened: 0 });
     }
-    return [...projects.values()].map(project => ({ ...project,
-      ...(project.kind === 'folder' ? this.icons.metadata(project.uri) : undefined) }));
+    return [...projects.values()].map(project => {
+      const row = { ...project, ...(project.kind === 'folder' ? this.icons.metadata(project.uri) : undefined) };
+      return { ...row, storeImported: wasImportedFromStore(history.imported, row.uri, row) };
+    });
   }
 
   getTreeItem(project: RecentProject): vscode.TreeItem {
@@ -140,9 +142,10 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
     recent.refresh();
     return true;
   });
-  register('studio.internalEditWorkspaceHistory', async (owner: string | null, action: 'import' | 'remove', uris: string[]) => {
+  register('studio.internalEditWorkspaceHistory', async (owner: string | null, action: 'import' | 'remove', uris: string[], store?: { projectId: string; version: string; entryId: string; releaseId: string }) => {
     const holder = account.workspace();
-    if ((holder?.owner ?? null) !== owner || (!holder && action !== 'remove') || !Array.isArray(uris) || !['import', 'remove'].includes(action)) return false;
+    if (store && (action !== 'import' || !Array.isArray(uris) || uris.length !== 1 || !projectId(store.projectId) || !projectId(store.entryId) || !projectId(store.releaseId))) return false;
+    if ((holder?.owner ?? null) !== owner || (!holder && action !== 'remove' && !store) || !Array.isArray(uris) || !['import', 'remove'].includes(action)) return false;
     const rows: RecentProject[] = [];
     for (const raw of uris.slice(0, 50)) {
       if (typeof raw !== 'string' || raw.length > 16384) continue;
@@ -157,11 +160,22 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
     }
     if (!rows.length || account.workspace() !== holder) return false;
     const selected = new Set(rows.map(row => row.uri));
+    let installation: ImportedProject | undefined;
+    if (store) {
+      const uri = vscode.Uri.parse(rows[0].uri);
+      if (uri.scheme !== 'file' || uri.authority) return false;
+      const local = await icons.inspect(uri);
+      if (account.workspace() !== holder || local.projectId !== store.projectId || local.version !== store.version || !local.version || !['download', 'release'].includes(local.distribution ?? '')) return false;
+      rows[0].label = local.projectName || rows[0].label;
+      installation = { uri: rows[0].uri, id: local.projectId, name: rows[0].label, version: local.version, storeRelease: { entryId: store.entryId, releaseId: store.releaseId } };
+      if (!holder) await vscode.commands.executeCommand('_workbench.addToRecentlyOpened', { type: 'folder', uri, label: rows[0].label });
+      if (account.workspace() !== holder) return false;
+    }
     await updateProjectHistory(context, history => action === 'import'
-      ? { ...history, recent: rememberProjects(history.recent, rows, 50) }
+      ? { recent: rememberProjects(history.recent, rows, 50), imported: installation ? rememberImportedProjects(history.imported, [installation]) : history.imported }
       : { recent: history.recent.filter(row => !selected.has(row.uri)), imported: history.imported.filter(row => !selected.has(row.uri)) });
     recent.refresh();
-    if (action === 'import' && identities && account.workspace() === holder) {
+    if (action === 'import' && holder && identities && account.workspace() === holder) {
       void identities.offerImported(rows.map(row => vscode.Uri.parse(row.uri)), () => account.workspace() === holder)
         .catch(error => { output.appendLine(`Project ID: ${String(error)}`); void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)); });
     }
@@ -234,13 +248,20 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
   });
   register('studio.internalReadPublishedProjects', async (ids: string[]) => {
     const records = await vscode.commands.executeCommand<Record<string, ProjectListingPresentation & {coverKey?: string}>>('studio.internalReadListingAppearance', ids).then(value => value, () => undefined);
-    return Object.fromEntries(Object.entries(records ?? {}).map(([id, listing]) => {
+    if (!records) return undefined;
+    return Object.fromEntries(Object.entries(records).map(([id, listing]) => {
       const display = projectPresentation('', listing.projectCard, 'workflow', listing);
       return [id, {name:display.name, avatarUrl:display.avatarUrl, accentColor:display.projectCard.iconBackgroundColor,
         backgroundColor:display.backgroundColor, coverKey:listing.coverKey}];
     }));
   });
-  register('studio.internalDetectProjectTypes', (uris: string[]) => icons.resolveMany(Array.isArray(uris) ? uris.filter(uri => typeof uri === 'string').slice(0, 500) : []));
+  register('studio.internalDetectProjectTypes', async (uris: string[]) => {
+    const holder = account.workspace();
+    const rows = await icons.resolveMany(Array.isArray(uris) ? uris.filter(uri => typeof uri === 'string').slice(0, 500) : []);
+    if (account.workspace() !== holder) return [];
+    const imports = readProjectHistory(context).imported;
+    return rows.map(row => ({ ...row, storeImported: wasImportedFromStore(imports, row.uri, row) }));
+  });
   const listBuiltinProjectDirectories = launcher.listBuiltinProjectDirectories;
   register('studio.internalResolveLibraryPreviewProject', async (owner: string, raw: string, builtin: boolean) => {
     await account.waitForWorkspaceAccount();
@@ -269,7 +290,7 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
     try {
       const metadata = await icons.inspect(uri);
       if (account.workspace() !== holder) return;
-      return member() ? { ...project, ...metadata, name: metadata.projectName || row.label } : null;
+      return member() ? { ...project, ...metadata, storeImported: wasImportedFromStore(holder.readHistory().imported, raw, metadata), name: metadata.projectName || row.label } : null;
     } catch (error) {
       if (account.workspace() !== holder) return;
       if (!isMissingProject(error)) throw error;

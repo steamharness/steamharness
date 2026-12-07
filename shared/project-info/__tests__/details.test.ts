@@ -20,7 +20,7 @@ describe('shared project details', () => {
 		expect(page.querySelector('.lp-detail-description')?.textContent).toBe(project.description);
 		expect(page.querySelector('p p, em, header img, button, .lp-detail-actions, .lp-detail-secondary, .lp-project-usage')).toBeNull();
 		expect([...page.querySelectorAll('dd')].map(node => node.textContent)).toEqual([
-			zh ? '发行版' : 'Release', zh ? '多入口' : 'Multi-entry', '1.2.3', project.path, project.projectId,
+			zh ? 'Bot + 工作流' : 'Bot + Workflow', zh ? '发行版' : 'Release', '1.2.3', project.path, project.projectId,
 		]);
 		expect(page.querySelector('.lp-entry-default')?.textContent).toBe(zh ? '默认入口' : 'Default');
 		expect(page.querySelector('[data-entry-id=bot] img')?.getAttribute('src')).toBe(project.entries?.[0].avatarUrl);

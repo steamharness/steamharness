@@ -1,0 +1,483 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 44ae9e043b54f5b66fee3f77dac46e4d4c408f06..6583ab137c483afd4768c2525594c3b4aef4550d 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -116,11 +116,17 @@
+ .lp-index-children { display: flex; flex-direction: column; gap: 2px; margin-inline-start: 15px; padding-inline-start: 4px; border-inline-start: 1px solid var(--lp-line); }
+ .lp-index-children[hidden] { display: none; }
+ .studio-launchpad .lp-variants-toggle { justify-content: start; width: 100%; min-width: 0; min-height: 29px; gap: 8px; padding-inline: var(--lp-row-inset); }
+-.lp-variant-count { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
++.lp-variant-count { font-variant-numeric: tabular-nums; }
+ .lp-variants-toggle > :is(img,.codicon,.lp-variant-count) { flex: none; }
+-.lp-variant-caption { display: grid; min-width: 0; gap: 2px; text-align: start; }
++.lp-variant-caption { display: grid; flex: 1; min-width: 0; gap: 2px; text-align: start; }
++.lp-index-identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; min-width: 0; }
++.lp-index-identity .lp-ellipsis { flex: 0 1 auto; }
++.lp-index-identity strong { font-weight: 600; }
++.lp-purpose { flex: none; max-width: 100%; border-radius: 3px; padding-inline: 4px; background: var(--lp-hover); overflow-wrap: anywhere; font-size: 11px; font-weight: 600; color: var(--lp-strong); }
++.lp-variant-meta, .lp-variant-count, .lp-variant-location { color: var(--vscode-descriptionForeground); }
++.studio-launchpad .lp-index-row, .studio-launchpad .lp-variants-toggle { padding-block: 4px; }
+ .lp-variant-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; overflow-wrap: anywhere; }
+-.lp-variant-edition { border: 1px solid var(--lp-edge); border-radius: 3px; padding-inline: 4px; font-size: 11px; }
++.lp-variant-edition { font-size: 12px; color: var(--lp-strong); }
+ .lp-variant-location { overflow-wrap: anywhere; }
+ .lp-ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+ .lp-shelf,.lp-store-content { padding: 22px var(--lp-pad) 32px; }
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 6ecded3882c3fd5c380866b9a3e776fcb1b1beab..5728ef3024ad17c127852a8db5c9e073ded641e1 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -24,6 +24,8 @@ import './media/studioStart.css';
+ type StudioOverviewFolder = Pick<StudioProjectDetails, 'uri' | 'name' | 'path'>;
+ 
+ interface StudioOverviewProject {
++	storeImported?: boolean;
++	listingStatus?: StudioProjectDetails['listingStatus'];
+ 	published?: boolean;
+ 	uri: string;
+ 	projectId?: string;
+@@ -51,7 +53,7 @@ export interface StudioStartState {
+ 	recommendations?: { title: string; openLabel: string; browseLabel: string; message?: string; items: { id: string; name: string; description?: string; projectType?: string; version?: string; avatarUrl?: string }[] };
+ 	projects: StudioOverviewProject[];
+ 	recent: { uri: string; label: string; kind: string; lastOpened: number; pinnedAt?: number; managed?: true; current?: boolean; projectId?: string; projectType?: string; version?: string; avatarUrl?: string;
+-		projectName?: string; description?: string;
++		projectName?: string; description?: string; storeImported?: boolean;
+ 		entries?: { entryId: string; name: string; type: string; primary: boolean }[];
+ 		distribution?: 'source' | 'release' | 'download'; artwork?: { cover?: { name: string; mtime: number }; accentColor?: string; entries?: string[]; files?: string[] } }[];
+ 	pending: { id: string; name: string; directory: string; uri?: string; status: string; stage?: string; error?: string; dependenciesInstalled?: boolean }[];
+@@ -97,7 +99,7 @@ class StudioStartService extends Disposable implements IStudioStartService {
+ 			}
+ 			const present = () => ({...state, projects: state.projects.map(p => {
+ 				const info = this.published.get(p.projectId);
+-				return info ? {...p, name:info.name, avatarUrl:info.avatarUrl, published:true} : p;
++				return info ? {...p, name:info.name, avatarUrl:info.avatarUrl, published:true} : state.platform && p.projectId ? { ...p, listingStatus: this.published.status(p.projectId) } : p;
+ 			})});
+ 			this.published.update(state.platform ? state.projects.flatMap(p => p.projectId ? [p.projectId] : []) : [], state.workspaceOwner ?? '',
+ 				state.platform ? ids => this.commands.executeCommand<PublishedProjects>('studio.internalReadPublishedProjects', ids) : undefined,
+diff --git a/src/vs/workbench/browser/studioLaunchpadCards.ts b/src/vs/workbench/browser/studioLaunchpadCards.ts
+index a6c39e5b69e5fe372e0ad42063c3e56b1782973b..43cffbf37f8c7f7c18bddfdd8fa08451c80e64a1 100644
+--- a/src/vs/workbench/browser/studioLaunchpadCards.ts
++++ b/src/vs/workbench/browser/studioLaunchpadCards.ts
+@@ -33,7 +33,7 @@ export interface LaunchpadProject extends StudioProjectDetails {
+ 	parentUri?: string;
+ }
+ 
+-export type LaunchpadProjectMetadata = Pick<LaunchpadProject, 'projectId' | 'projectType' | 'avatarUrl' | 'distribution' | 'artwork' | 'version' | 'entries' | 'description'> & { projectName?: string };
++export type LaunchpadProjectMetadata = Pick<LaunchpadProject, 'projectId' | 'projectType' | 'avatarUrl' | 'distribution' | 'storeImported' | 'artwork' | 'version' | 'entries' | 'description'> & { projectName?: string };
+ 
+ export function setLibraryPinned(commands: ICommandService, owner: string | undefined, project: LaunchpadProject, uri: string, pinned: boolean, fromUri?: string): Promise<boolean | undefined> {
+ 	return commands.executeCommand<boolean>('studio.internalSetLibraryPinned', owner ?? null, { uri, label: project.name, kind: project.kind, lastOpened: project.lastOpened ?? 0, managed: project.managed }, pinned, fromUri);
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index aa8bc514dca0b32fb94bd4613132b4b0f01ea8c6..83538511cb166f319fc8034d2cca8aa16d2dbbd5 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -16,10 +16,10 @@ import type { IHoverService } from '../../platform/hover/browser/hover.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+ import { projectDetails, type StudioRuntimeDependencyReader } from './studioProjectDetails.js';
+ import { PublishedProjectLookup, type PublishedReader } from './studioPublishedProjects.js';
+-import { publishedBadge, projectBotAction, projectBotManagementLabel, projectDetailActionGroup, projectRuntimeDependencyView, type ProjectBotAction } from './studioProjectDetailsView.js';
++import { projectPurpose, publishedBadge, projectBotAction, projectBotManagementLabel, projectDetailActionGroup, projectRuntimeDependencyView, type ProjectBotAction } from './studioProjectDetailsView.js';
+ import { projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from './studioProjectUsage.js';
+-import { edition, LaunchpadProject, libraryArtwork, openProjectLabel, projectMark, typeLabel } from './studioLaunchpadCards.js';
+-import { libraryVariants, type LibraryVariant } from './studioLaunchpadVariants.js';
++import { edition, LaunchpadProject, libraryArtwork, openProjectLabel, projectMark } from './studioLaunchpadCards.js';
++import { displayVersion, libraryVariants, type LibraryVariant } from './studioLaunchpadVariants.js';
+ import { button, element, icon, LaunchpadLabel } from './studioLaunchpadPicker.js';
+ 
+ export interface LibraryProjectCategory {
+@@ -34,6 +34,7 @@ interface DetailActionState { key: string; items: LibraryDetailAction[]; loading
+ 
+ export interface LibraryActions {
+ 	readPublished?: PublishedReader;
++	storeAvailable?(): boolean;
+ 	publishedCover?(key: string): Promise<string | undefined>;
+ 	create(): void;
+ 	importProjects(): void;
+@@ -88,6 +89,7 @@ export class LaunchpadLibrary extends Disposable {
+ 	private actionScope = '';
+ 	private workspaceOwner?: string;
+ 	private actionRevision = 0;
++	private localActionRevision = 0;
+ 	private preview = false;
+ 	private readonly detailActionStates = new Map<DetailActionSource, DetailActionState>();
+ 	private readonly runningActions = new Set<string>();
+@@ -158,9 +160,11 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.importButton.disabled = loading || preview;
+ 		const wasLoading = !this.loading.hidden;
+ 		if (actionScope !== this.actionScope || workspaceOwner !== this.workspaceOwner) { this.variantExpansion.clear(); this.searchCollapsed.clear(); }
+-		if (preview !== this.preview || actionScope !== this.actionScope || workspaceOwner !== this.workspaceOwner || loading && !wasLoading) {
++		const libraryChanged = preview !== this.preview || workspaceOwner !== this.workspaceOwner || loading && !wasLoading;
++		if (libraryChanged || actionScope !== this.actionScope) {
+ 			++this.actionRevision;
+-			this.detailActionStates.clear();
++			if (libraryChanged) { ++this.localActionRevision; this.detailActionStates.clear(); }
++			else { this.detailActionStates.delete('account'); }
+ 			this.updateDetailActions = undefined;
+ 			this.pendingSelection = undefined;
+ 			this.activeProjects.clear();
+@@ -222,7 +226,7 @@ export class LaunchpadLibrary extends Disposable {
+ 	private applyPublished(): void {
+ 		this.projects = new Map([...this.originals].map(([uri,p]) => {
+ 			const info = !p.builtin && !p.managed ? this.published.get(p.projectId) : undefined;
+-			if (!info) { return [uri, p]; }
++			if (!info) { return [uri, p.projectId && !p.builtin && !p.managed && !this.preview && this.actions.readPublished && this.actions.storeAvailable?.() !== false ? { ...p, listingStatus: this.published.status(p.projectId) } : p]; }
+ 			return [uri, { ...p, name: info.name, avatarUrl: info.avatarUrl, published: true, publishedCoverKey: info.coverKey,
+ 				artwork: { entries: [info.avatarUrl], accentColor: info.accentColor, backgroundColor: info.backgroundColor } }];
+ 		}));
+@@ -372,7 +376,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		return state;
+ 	}
+ 
+-	private detailActionGroup(project: LaunchpadProject, label: string, defaultIcon: string, alwaysVisible = false) {
++	private detailActionGroup(project: LaunchpadProject, source: DetailActionSource, label: string, defaultIcon: string, alwaysVisible = false) {
+ 		const { group, controls } = projectDetailActionGroup(document, label);
+ 		const revision = this.actionRevision;
+ 		let rendered: string | undefined;
+@@ -386,7 +390,7 @@ export class LaunchpadLibrary extends Disposable {
+ 				rendered = signature;
+ 				const focused = dynamicButtons.find(action => action === controls.ownerDocument.activeElement)?.dataset.key;
+ 				const buttons = items.map(item => {
+-					const key = `action:${revision}:${project.uri}:${item.id}`;
++					const key = `action:${source}:${source === 'local' ? this.localActionRevision : revision}:${project.uri}:${item.id}`;
+ 					const action = button(item.label, item.id === 'create-folder-bot' ? studioBotIcon : item.icon ?? defaultIcon, () => {
+ 						if (revision !== this.actionRevision || this.runningActions.has(key)) { return; }
+ 						this.runningActions.add(key);
+@@ -446,21 +450,28 @@ export class LaunchpadLibrary extends Disposable {
+ 			if (!children) { branches.set(parent.uri, children = []); }
+ 			children.push(p);
+ 		}
+-		const row = (p: LaunchpadProject, grouped = false) => {
++		let rowId = 0;
++		const identity = (p: LaunchpadProject, withName: boolean) => {
++			const line = element('span', 'lp-index-identity');
++			if (withName) { line.append(element('strong', 'lp-ellipsis', p.name)); }
++			line.append(element('span', 'lp-purpose', projectPurpose(p, this.t)));
++			return line;
++		};
++		const row = (p: LaunchpadProject, group?: { commonPurpose: boolean; commonListing: boolean }) => {
+ 			const b = button('', '', () => this.show(p.uri), 'lp-index-row');
+-			const variant = this.variants.get(p.uri);
+-			if (!grouped) { b.append(projectMark(p)); }
+-			if (variant) {
+-				const caption = element('span', 'lp-variant-caption');
+-				if (!grouped) { caption.append(element('span', 'lp-ellipsis', p.name)); }
+-				const meta = element('span', 'lp-variant-meta');
+-				meta.append(element('span', 'lp-variant-edition', variant.edition));
+-				if (variant.version) { meta.append(element('span', '', variant.version)); }
+-				caption.append(meta, element('small', 'lp-variant-location', variant.location));
+-				b.append(caption);
+-				b.setAttribute('aria-label', [p.name, variant.edition, variant.version, variant.location].filter(Boolean).join(' · '));
+-			} else { b.append(element('span', 'lp-ellipsis', p.name)); }
+-			if (p.published) { b.append(publishedBadge(document, this.t)); }
++			const variant = this.variants.get(p.uri), version = displayVersion(p.version);
++			if (!group) { b.append(projectMark(p)); }
++			const caption = element('span', 'lp-variant-caption');
++			if (!group?.commonPurpose) { caption.append(identity(p, !group)); }
++			const meta = element('span', 'lp-variant-meta');
++			if (p.distribution) { meta.append(element('span', 'lp-variant-edition', edition(p, this.t))); }
++			if (version) { meta.append(element('span', '', version)); }
++			if (p.published && !group?.commonListing) { meta.append(publishedBadge(document, this.t)); }
++			if (meta.childElementCount) { caption.append(meta); }
++			if (variant) { caption.append(element('small', 'lp-variant-location lp-ellipsis', variant.location)); }
++			b.append(caption);
++			b.setAttribute('aria-label', variant ? [p.name, projectPurpose(p, this.t), variant.edition, version, variant.location].filter(Boolean).join(' · ') : p.name);
++			const captionId = `lp-copy-${rowId++}`; caption.id = captionId; b.setAttribute('aria-describedby', captionId);
+ 			b.title = p.path; b.dataset.key = 'index:' + p.uri;
+ 			if (p.uri === this.selected) { b.setAttribute('aria-current', 'page'); }
+ 			this.bindMenu(b, p); return b;
+@@ -481,8 +492,8 @@ export class LaunchpadLibrary extends Disposable {
+ 			node.append(label, ...entries); return node;
+ 		};
+ 		let branchId = 0;
+-		const branchFor = (p: LaunchpadProject, grouped = false) => {
+-			const project = row(p, grouped);
++		const branchFor = (p: LaunchpadProject, shared?: { commonPurpose: boolean; commonListing: boolean }) => {
++			const project = row(p, shared);
+ 			const children = branches.get(p.uri);
+ 			if (!children) { return lineFor(p, project); }
+ 			const branch = element('div', 'lp-index-branch');
+@@ -524,14 +535,25 @@ export class LaunchpadLibrary extends Disposable {
+ 			toggle.setAttribute('aria-controls', group.id);
+ 			group.setAttribute('role', 'group'); group.setAttribute('aria-labelledby', toggle.id);
+ 			const arrow = icon('chevron-right');
+-			toggle.append(projectMark(first), element('span', 'lp-ellipsis', first.name), element('small', 'lp-variant-count', String(entries.length)), arrow);
++			const copies = !!first.projectId && entries.every(p => p.projectId === first.projectId && !p.managed);
++			const commonPurpose = entries.every(p => projectPurpose(p, this.t) === projectPurpose(first, this.t));
++			const commonListing = copies && entries.every(p => p.published);
++			const count = copies ? `${entries.length} ${this.t('copies', '个副本')}` : `${entries.length} ${this.t('items', '项')}`;
++			const heading = element('span', 'lp-variant-caption');
++			if (commonPurpose) { heading.append(identity(first, true)); }
++			else { heading.append(element('strong', 'lp-ellipsis', first.name)); }
++			const summary = element('span', 'lp-variant-meta');
++			if (commonListing) { summary.append(publishedBadge(document, this.t)); }
++			summary.append(element('small', 'lp-variant-count', count)); heading.append(summary);
++			toggle.append(projectMark(first), heading, arrow);
++			toggle.setAttribute('aria-label', [first.name, commonPurpose && projectPurpose(first, this.t), count, commonListing && this.t('Listed in Store', '商店已上架')].filter(Boolean).join(' · '));
+ 			const display = (expanded: boolean) => {
+ 				group.hidden = !expanded; toggle.setAttribute('aria-expanded', String(expanded));
+ 				arrow.classList.toggle('codicon-chevron-right', !expanded); arrow.classList.toggle('codicon-chevron-down', expanded);
+ 			};
+ 			const containsSelection = entries.some(p => p.uri === this.selected || branches.get(p.uri)?.some(child => child.uri === this.selected));
+ 			display(searching ? !this.searchCollapsed.has(key) : this.variantExpansion.get(key) ?? containsSelection);
+-			group.append(...entries.map(p => branchFor(p, true)));
++			group.append(...entries.map(p => branchFor(p, { commonPurpose: copies && commonPurpose, commonListing })));
+ 			branch.append(toggle, group); return branch;
+ 		});
+ 		const visibleRoots = [...this.projects.values()].filter(p => !p.builtin && roots.has(p.uri));
+@@ -561,7 +583,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		const matching = (p: LaunchpadProject) => {
+ 			if (!query) { return true; }
+ 			const variant = this.variants.get(p.uri);
+-			return [p.name, p.path, variant?.version ?? p.version, variant?.edition, variant?.location].join(' ').toLocaleLowerCase().includes(query);
++			return [p.name, p.path, projectPurpose(p, t), edition(p, t), p.published && t('Listed in Store', '商店已上架'), variant?.version ?? p.version, variant?.location].filter(Boolean).join(' ').toLocaleLowerCase().includes(query);
+ 		};
+ 		const builtins = [...this.projects.values()].filter(p => p.builtin && matching(p));
+ 		const matches = [...this.projects.values()].filter(p => !p.builtin && matching(p));
+@@ -614,8 +636,8 @@ export class LaunchpadLibrary extends Disposable {
+ 				actions.unshift(run);
+ 			}
+ 			const secondaryActions = element('div', 'lp-detail-secondary');
+-			const bot = this.detailActionGroup(selected, t('Bot instances', 'Bot 分身'), studioBotIcon);
+-			const im = this.detailActionGroup(selected, t('IM integration', 'IM 集成'), 'comment-discussion');
++			const bot = this.detailActionGroup(selected, 'local', t('Bot instances', 'Bot 分身'), studioBotIcon);
++			const im = this.detailActionGroup(selected, 'account', t('IM integration', 'IM 集成'), 'comment-discussion');
+ 			secondaryActions.append(bot.group, im.group);
+ 			const entryBots = (selected.entries ?? []).filter(entry => entry.type === 'bot');
+ 			const botEntries = entryBots.length ? entryBots : selected.projectType === 'bot' ? [undefined] : [];
+@@ -623,7 +645,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			const credentials = this.actions.openBotCredentials && (this.actions.canOpenBotCredentials?.(selected) ?? selected.uri.startsWith('file:'));
+ 			const canManageBot = (panels.length || credentials) && !selected.missing && botEntries.length > 0;
+ 			const label = projectBotManagementLabel(t);
+-			const management = canManageBot && selected.managed ? this.detailActionGroup(selected, label, 'settings-gear', true) : undefined;
++			const management = canManageBot && selected.managed ? this.detailActionGroup(selected, 'local', label, 'settings-gear', true) : undefined;
+ 			if (canManageBot) {
+ 				const { group, controls } = management ?? projectDetailActionGroup(document, label);
+ 				for (const entry of botEntries) {
+@@ -690,12 +712,13 @@ export class LaunchpadLibrary extends Disposable {
+ 				const item = element('article', 'lp-library-item');
+ 				const b = button('', '', () => this.show(p.uri), 'lp-library-card'); b.dataset.key = group + ':' + p.uri; b.title = p.path;
+ 				const art = libraryArtwork(p, p.publishedCoverKey ? this.actions.publishedCover?.(p.publishedCoverKey) : p.artwork?.cover && this.actions.cover(p));
+-				const meta = element('span', 'lp-caption'); meta.append(element('strong', 'lp-ellipsis', p.name));
+-				const tags = element('span', 'lp-card-tags'); if (p.published) { tags.append(publishedBadge(document, t)); } tags.append(element('span', 'lp-edition', edition(p, t)));
+-				if (p.projectType) { tags.append(element('small', '', typeLabel(p.projectType, t))); }
++				const meta = element('span', 'lp-caption'); const identity = element('span', 'lp-index-identity');
++				identity.append(element('strong', 'lp-ellipsis', p.name), element('span', 'lp-purpose', projectPurpose(p, t))); meta.append(identity);
++				const tags = element('span', 'lp-card-tags'); if (p.published) { tags.append(publishedBadge(document, t)); } if (p.distribution) { tags.append(element('span', 'lp-edition', edition(p, t))); }
+ 				if (p.windowId !== undefined || p.missing) { tags.append(element('small', 'lp-state', p.missing ? t('Not found', '路径失效') : p.dirty ? t('Unsaved', '未保存') : t('Open', '已打开'))); }
+ 				const variant = this.variants.get(p.uri);
+-				if (variant?.version) { tags.append(element('small', '', variant.version)); }
++				const version = displayVersion(p.version);
++				if (version) { tags.append(element('small', '', version)); }
+ 				meta.append(tags);
+ 				if (variant) { meta.append(element('small', 'lp-variant-location', variant.location)); }
+ 				b.append(art, meta);
+diff --git a/src/vs/workbench/browser/studioLaunchpadVariants.ts b/src/vs/workbench/browser/studioLaunchpadVariants.ts
+index 7f1ce4c0e339953e4df149473100232687a389a6..def5dd178b82aa2e71250d956e45c9365fc0df00 100644
+--- a/src/vs/workbench/browser/studioLaunchpadVariants.ts
++++ b/src/vs/workbench/browser/studioLaunchpadVariants.ts
+@@ -4,6 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { groupByMap } from '../../base/common/collections.js';
++import { edition } from './studioProjectDetailsView.js';
+ import { shorten } from '../../base/common/labels.js';
+ import { basename } from '../../base/common/path.js';
+ import type { LaunchpadProject } from './studioLaunchpadCards.js';
+@@ -15,13 +16,9 @@ export interface LibraryVariant {
+ 	location: string;
+ }
+ 
+-function variantEdition(project: LaunchpadProject, t: LaunchpadLabel): string {
+-	switch (project.distribution) {
+-		case 'source': return t('Source', '源码');
+-		case 'release': return t('Release', '发行版');
+-		case 'download': return t('Downloaded source', '已下载源码');
+-		default: return project.kind === 'workspace' ? t('Workspace', '工作区') : project.projectType ? t('Project', '项目') : t('Folder', '文件夹');
+-	}
++export function displayVersion(version?: string): string | undefined {
++	const value = version?.trim();
++	return value && (/^\d/.test(value) ? `v${value}` : value);
+ }
+ 
+ /** Labels are shared across filters and pin sections. A matching name is a display group, while actions retain the individual URI. */
+@@ -40,8 +37,7 @@ export function libraryVariants(projects: LaunchpadProject[], t: LaunchpadLabel)
+ 			// Workspace aliases and remote hosts can share a display path. Their URIs are distinct.
+ 			const labels = peers.length === 1 ? [peers[0].label] : shorten(new Set(paths).size === paths.length ? paths : peers.map(entry => entry.project.uri), '/');
+ 			peers.forEach(({ project }, index) => {
+-				const version = project.version?.trim();
+-				variants.set(project.uri, { edition: variantEdition(project, t), version: version && (/^\d/.test(version) ? `v${version}` : version), location: labels[index] });
++				variants.set(project.uri, { edition: edition(project, t), version: displayVersion(project.version), location: labels[index] });
+ 			});
+ 		}
+ 	}
+diff --git a/src/vs/workbench/browser/studioProjectDetailsView.ts b/src/vs/workbench/browser/studioProjectDetailsView.ts
+index 9df73809bb495c388eeb49438deadfaeebac249a..a2f929583fb18d3357370b31907b70b8aed7e9a5 100644
+--- a/src/vs/workbench/browser/studioProjectDetailsView.ts
++++ b/src/vs/workbench/browser/studioProjectDetailsView.ts
+@@ -16,7 +16,13 @@ export interface ProjectDetailsEntry {
+ 	available?: boolean;
+ }
+ 
++export type ListingStatus = 'listed' | 'unlisted' | 'unknown';
++
+ export interface ProjectDetailsData {
++	entryTypes?: readonly string[];
++	storeImported?: boolean;
++	listingStatus?: ListingStatus;
++	managed?: boolean;
+ 	published?: boolean;
+ 	kind: 'folder' | 'workspace';
+ 	uri: string;
+@@ -135,15 +141,34 @@ export function typeLabel(type: string | undefined, t: ProjectDetailsLabel): str
+ 	}
+ }
+ 
++export function projectEntryTypes(project: Pick<ProjectDetailsData, 'entries' | 'entryTypes'>): string[] {
++	const types = project.entries?.map(entry => entry.type) ?? project.entryTypes ?? [];
++	return ['bot', 'workflow', 'kanban'].filter(kind => types.includes(kind));
++}
++
++export function projectPurpose(project: ProjectDetailsData, t: ProjectDetailsLabel): string {
++	if (project.managed && project.projectType === 'bot') { return t('Bot instance', 'Bot 分身'); }
++	const kinds = projectEntryTypes(project);
++	if (kinds.length) { return kinds.map(kind => typeLabel(kind, t)).join(' + '); }
++	if (project.projectType) { return typeLabel(project.projectType, t); }
++	if (project.distribution) { return t('Project', '项目'); }
++	return project.kind === 'workspace' ? t('Workspace', '工作区') : t('Folder', '文件夹');
++}
++
+ export function edition(project: ProjectDetailsData, t: ProjectDetailsLabel): string {
+ 	switch (project.distribution) {
+-		case 'download': return t('Downloaded source · Steam', '已下载源码 · Steam');
+-		case 'release': return t('Release · Steam', '发行版 · Steam');
+-		case 'source': return t('Source · IDE', '源码 · IDE');
+-		default: return project.kind === 'workspace' ? t('Workspace', '工作区') : project.projectType ? t('Project', '项目') : t('Folder', '文件夹');
++		case 'download': return project.storeImported ? t('Store import · source', '商店导入 · 源码') : t('Downloaded copy', '下载副本');
++		case 'release': return project.storeImported ? t('Store import · release', '商店导入 · 发行包') : t('Release package', '发行包');
++		case 'source': return t('Development source', '开发源码');
++		default: return projectPurpose(project, t);
+ 	}
+ }
+ 
++export function listingLabel(status: ListingStatus, t: ProjectDetailsLabel): string {
++	if (status === 'listed') { return t('Listed in Store', '商店已上架'); }
++	return status === 'unlisted' ? t('Not listed', '未上架') : t('Not confirmed', '暂未确认');
++}
++
+ function addFact(list: HTMLDListElement, label: string, value?: string, className = ''): void {
+ 	if (!value) { return; }
+ 	const doc = list.ownerDocument, row = element(doc, 'div');
+@@ -215,7 +240,7 @@ export function publishedBadge(doc: Document, t: ProjectDetailsLabel): HTMLEleme
+ 	const badge = element(doc, 'span', 'lp-published-badge');
+ 	const mark = element(doc, 'span', 'lp-store-glyph');
+ 	mark.setAttribute('aria-hidden', 'true');
+-	badge.append(mark, element(doc, 'span', '', t('Store', '商店')));
++	badge.append(mark, element(doc, 'span', '', listingLabel('listed', t)));
+ 	return badge;
+ }
+ 
+@@ -237,10 +262,12 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
+ 
+ 	if (project.description?.trim()) { page.append(element(doc, 'p', 'lp-detail-description', project.description)); }
+ 	const facts = element(doc, 'dl', 'lp-detail-facts');
+-	addFact(facts, t('Format', '项目形式'), options.formatLabel ?? edition(project, t));
+-	if (project.projectType) {
+-		addFact(facts, t('Project type', '项目类型'), typeLabel((project.entries?.length ?? 0) > 1 ? 'aggregate' : project.projectType, t), 'lp-detail-type');
++	addFact(facts, t('Application type', '应用类型'), projectPurpose(project, t), 'lp-detail-type');
++	if (project.distribution || options.formatLabel) {
++		addFact(facts, t('Local copy', '本地副本'), options.formatLabel ?? edition(project, t), 'lp-detail-copy');
+ 	}
++	const status = project.published ? 'listed' : project.listingStatus;
++	if (status) { addFact(facts, t('Store status', '商店状态'), listingLabel(status, t), 'lp-detail-listing'); }
+ 	addFact(facts, t('Project version', '项目版本'), project.version);
+ 	for (const [label, value] of options.extraFacts ?? []) { addFact(facts, label, value); }
+ 	if (options.showWindowStatus) {
+diff --git a/src/vs/workbench/browser/studioPublishedProjects.ts b/src/vs/workbench/browser/studioPublishedProjects.ts
+index fc83296479615b003a31c1e4524672c71b3ef017..7f12e820a268275810a781ae8475b13172d460b9 100644
+--- a/src/vs/workbench/browser/studioPublishedProjects.ts
++++ b/src/vs/workbench/browser/studioPublishedProjects.ts
+@@ -18,9 +18,14 @@ export class PublishedProjectLookup {
+ 	private key = '';
+ 	private validUntil = 0;
+ 	private items: PublishedProjects = {};
++	private verified = new Set<string>();
+ 	private request = 0;
+ 	private changed?: () => void;
+ 	get(id?: string): PublishedProject | undefined { return id && Object.hasOwn(this.items, id) ? this.items[id] : undefined; }
++	status(id: string): 'listed' | 'unlisted' | 'unknown' {
++		if (this.get(id)) { return 'listed'; }
++		return this.verified.has(id) ? 'unlisted' : 'unknown';
++	}
+ 	update(ids: readonly string[], scope: string, read: PublishedReader | undefined, changed: () => void): void {
+ 		this.changed = changed;
+ 		const projects = [...new Set(ids)].sort();
+@@ -29,11 +34,12 @@ export class PublishedProjectLookup {
+ 		const previous = this.key;
+ 		this.key = key; this.validUntil = Date.now() + 30_000;
+ 		const request = ++this.request;
+-		if (previous !== key) { this.items = {}; }
++		if (previous !== key) { this.items = {}; this.verified.clear(); }
+ 		if (!read || !projects.length) { return; }
+ 		void read(projects).catch(() => undefined).then(result => {
+ 			if (request !== this.request) { return; }
+ 			this.items = result ?? {};
++			this.verified = new Set(result ? projects : []);
+ 			this.changed?.();
+ 		});
+ 	}
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 9cb9ddfd350fbd4f83b114e688059df2be00cf3f..20ba143227013503e545af40e3d43e7986c23b80 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -171,6 +171,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 			runDetailAction: (project, action) => this.runFolderBotAction(project, action),
+ 			usage: projectUsageBridge(commands, clipboard, storage, () => this.account?.workspaceOwner, value => this.localUri(URI.parse(value))?.toString() ?? value),
+ 			readRuntimeDependencies: projectRuntimeDependencyReader(commands, value => this.localUri(URI.parse(value))?.toString()),
++			storeAvailable: () => !!this.start.state?.platform,
+ 			readPublished: async ids => this.start.state?.platform ? commands.executeCommand('studio.internalReadPublishedProjects', ids) : undefined,
+ 			publishedCover: async key => this.start.state?.platform ? commands.executeCommand('studio.internalReadPublishedArtwork', key) : undefined,
+ 			readActivity: async projects => {
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 19de52d9ea67b70e8267ae5c95a19276d38a2b33..ceed722ff6e0122aaeb91b01d62ef0356eb883cd 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -191,6 +191,7 @@ export class StudioLaunchpad extends Disposable {
+ 			openProjectSchedules: (project, entryId) => run(commands.executeCommand('studio.internalOpenProjectSchedules', { uri: project.uri, entryId })),
+ 			settings: () => run(commands.executeCommand('studio.openSettings', { section: 'account', target: 'user' })),
+ 			cover: projectCoverReader(files),
++			storeAvailable: () => !!this.start.state?.platform,
+ 			readPublished: async ids => this.start.state?.platform ? commands.executeCommand('studio.internalReadPublishedProjects', ids) : undefined,
+ 			publishedCover: async key => this.start.state?.platform ? commands.executeCommand('studio.internalReadPublishedArtwork', key) : undefined,
+ 			readActivity: projects => commands.executeCommand<string[] | undefined>('studio.internalReadLibraryActivity', projects),
+@@ -981,7 +982,7 @@ export class StudioLaunchpad extends Disposable {
+ 			const saved = this.savedProjects.get(row.uri);
+ 			// Once inspected, an absent field is authoritative (e.g. a plain folder replacing a release).
+ 			const details = info?.artwork ? info : { ...saved, ...info };
+-			return { ...row, pinnedAt: info?.pinnedAt, projectId: details.projectId, projectType: details.projectType, distribution: details.distribution,
++			return { ...row, pinnedAt: info?.pinnedAt, projectId: details.projectId, projectType: details.projectType, distribution: details.distribution, storeImported: details.storeImported,
+ 				artwork: details.artwork, entries: details.entries, avatarUrl: details.avatarUrl, version: details.version, description: details.description,
+ 				name: details.projectName || info?.label || saved?.name || row.name, lastOpened: info?.lastOpened ?? saved?.lastOpened,
+ 				windowId: row.windowId ?? window?.windowId, dirty: row.dirty ?? window?.dirty, missing: !window && row.windowId === undefined && this.missing.has(row.uri) };
+diff --git a/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts b/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
+index 27c66fea5708d968a105d3bcdcc67573c627121c..144ab56a9d6c63d4ab78e399b5b0e40780bcdecf 100644
+--- a/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
++++ b/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
+@@ -3,6 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { projectEntryTypes } from '../browser/studioProjectDetailsView.js';
+ import { URI } from '../../base/common/uri.js';
+ import { IStorageService, StorageScope, StorageTarget } from '../../platform/storage/common/storage.js';
+ import type { LaunchpadProject } from '../browser/studioLaunchpadCards.js';
+@@ -39,6 +40,10 @@ function cards(rows: LaunchpadProject[], budget: { left: number }, builtin: bool
+ 		if (parent) { card.managed = true; card.parentUri = parent.toString(); }
+ 		if (builtin) { card.builtin = true; }
+ 		if (row.distribution === 'source' || row.distribution === 'release' || row.distribution === 'download') { card.distribution = row.distribution; }
++		if (!builtin && row.storeImported === true && (card.distribution === 'release' || card.distribution === 'download')) { card.storeImported = true; }
++		if (typeof row.projectId === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(row.projectId)) { card.projectId = row.projectId; }
++		const entryTypes = projectEntryTypes({ entries: Array.isArray(row.entries) ? row.entries.filter(entry => entry && typeof entry.type === 'string') : undefined, entryTypes: Array.isArray(row.entryTypes) ? row.entryTypes : undefined });
++		if (entryTypes.length) { card.entryTypes = entryTypes; }
+ 		if (typeof row.projectType === 'string') { card.projectType = row.projectType.slice(0, 64); }
+ 		if (typeof row.version === 'string') { card.version = row.version.slice(0, 128); }
+ 		if (Number.isFinite(row.lastOpened)) { card.lastOpened = row.lastOpened; }

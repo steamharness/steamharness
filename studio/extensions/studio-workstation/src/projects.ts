@@ -16,6 +16,7 @@ export interface RecentProject {
   lastOpened: number;
   pinnedAt?: number;
   managed?: true;
+  storeImported?: boolean;
   projectType?: ProjectType;
   projectName?: string;
   description?: string;
@@ -35,15 +36,24 @@ export function applyRecentMetadata(rows: RecentProject[], updates: ReadonlyMap<
   return rows.map(row => row.kind === 'folder' && updates.has(row.uri) ? { ...row, ...updates.get(row.uri) } : row);
 }
 
+export interface StoreImportRecord { entryId: string; releaseId: string }
+
 export interface ImportedProject {
   id: string;
   uri: string;
   name: string;
   version?: string;
+  storeRelease?: StoreImportRecord;
 }
 
 export function projectId(value: unknown): string | undefined {
   return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : undefined;
+}
+
+/** Match an installation to this directory and version in the active account's history. */
+export function wasImportedFromStore(imports: readonly ImportedProject[], uri: string, metadata?: RecentMetadata): boolean {
+  if (!metadata?.version || !metadata.projectId || !['download', 'release'].includes(metadata.distribution ?? '')) return false;
+  return imports.some(record => record.uri === uri && record.id === metadata.projectId && record.version === metadata.version && !!record.storeRelease);
 }
 
 export function readImportedProjects(value: unknown): ImportedProject[] {
@@ -54,7 +64,9 @@ export function readImportedProjects(value: unknown): ImportedProject[] {
     try {
       if (!['file:', 'vscode-remote:'].includes(new URL(item.uri).protocol)) { return []; }
     } catch { return []; }
-    return [{ id, uri: item.uri, name: item.name, ...(typeof item.version === 'string' ? { version: item.version } : {}) }];
+    const entryId = projectId(item.storeRelease?.entryId), releaseId = projectId(item.storeRelease?.releaseId);
+    return [{ id, uri: item.uri, name: item.name, ...(typeof item.version === 'string' ? { version: item.version } : {}),
+      ...(item.version && entryId && releaseId ? { storeRelease: { entryId, releaseId } } : {}) }];
   });
 }
 
@@ -63,7 +75,7 @@ export function rememberImportedProjects(previous: ImportedProject[], imported: 
   const known = new Map(readImportedProjects(previous).map(project => [project.uri, project]));
   for (const project of readImportedProjects([...imported, ...previous])) {
     const existing = known.get(project.uri);
-    if (!projects.has(project.uri)) { projects.set(project.uri, { ...(existing?.id === project.id ? existing : {}), ...project }); }
+    if (!projects.has(project.uri)) { projects.set(project.uri, { ...(existing?.id === project.id && (!project.version || project.version === existing.version) ? existing : {}), ...project }); }
   }
   return [...projects.values()];
 }

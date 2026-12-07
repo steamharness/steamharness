@@ -48,13 +48,13 @@ for (const language of ['en', 'zh-cn']) {
     const index = f.library.element.querySelector('.lp-index'), group = () => index.querySelector('.lp-variants-toggle');
     const names = () => [...index.querySelectorAll('.lp-index-variants .lp-index-row')].map(row => row.getAttribute('aria-label'));
     assert.equal(group().getAttribute('aria-expanded'), 'false');
-    assert.equal(group().querySelector('.lp-variant-count').textContent, '4');
+    assert.equal(group().querySelector('.lp-variant-count').textContent, language === 'zh-cn' ? '4 项' : '4 items');
     assert.equal(index.firstElementChild.className, 'lp-index-builtin');
     assert.equal(index.lastElementChild.querySelector('.lp-index-row'), f.row(other));
     group().click();
     assert.equal(new Set(names()).size, 4);
     assert.ok(names().every(text => text.includes(name)));
-    assert.match(f.row(release).textContent, language === 'zh-cn' ? /发行版v0.1.0/ : /Releasev0.1.0/);
+    assert.match(f.row(release).textContent, language === 'zh-cn' ? /发行包v0.1.0/ : /Release packagev0.1.0/);
     assert.match(f.row(imported).textContent, /test-bot-import/);
     assert.notEqual(f.row(source).querySelector('small').textContent, f.row(release).querySelector('small').textContent);
     assert.equal(f.row(release).querySelectorAll('.lp-index-dot-open').length, 1);
@@ -288,4 +288,36 @@ test('do not show a delayed running snapshot after the project identity changes'
   pending.resolve([bot.uri]);
   await first;
   assert.deepEqual(f.status(bot), ['Open']);
+});
+
+test('the group owns its listing, while each local copy retains its origin when the lookup changes', async t => {
+  let result = { shared: { name: 'Bot demo', avatarUrl: 'data:image/png;base64,YQ==', accentColor: '#0075ff' } };
+  const f = fixture(t, 'zh-cn', { readPublished: async () => result });
+  const base = { name: 'Bot demo', projectId: 'shared', projectType: 'bot', version: '0.1.3' };
+  const dev = f.project('dev', { ...base, distribution: 'source' });
+  const old = f.project('old', { ...base, distribution: 'download' });
+  const installed = f.project('installed', { ...base, distribution: 'download', storeImported: true });
+  const pkg = f.project('release', { ...base, distribution: 'release', storeImported: true });
+  const rows = [dev, old, installed, pkg];
+  const update = async (scope, records = rows) => { f.library.update(records, [], true, scope); await new Promise(resolve => setImmediate(resolve)); };
+  await update('first');
+  const index = f.library.element.querySelector('.lp-index');
+  assert.equal(index.querySelector('.lp-variants-toggle .lp-purpose').textContent, 'Bot');
+  assert.equal(index.querySelectorAll('.lp-published-badge').length, 1);
+  assert.equal(index.querySelector('.lp-variant-count').textContent, '4 个副本');
+  for (const [p, label] of [[dev,'开发源码'],[old,'下载副本'],[installed,'商店导入 · 源码'],[pkg,'商店导入 · 发行包']]) {
+    assert.equal(f.row(p).querySelector('.lp-variant-edition').textContent, label);
+    assert.equal(f.row(p).querySelector('.lp-published-badge'), null);
+  }
+  f.row(installed).click();
+  const fact = kind => f.library.element.querySelector('.lp-detail-' + kind)?.textContent;
+  assert.equal(fact('listing'), '商店已上架'); assert.equal(fact('copy'), '商店导入 · 源码');
+  result = {}; await update('delisted'); f.row(installed).click(); assert.equal(fact('listing'), '未上架');
+  result = undefined; await update('offline'); f.row(installed).click(); assert.equal(fact('listing'), '暂未确认'); assert.equal(fact('copy'), '商店导入 · 源码');
+  const different = f.project('other', { ...base, projectId: 'other', distribution: 'source', entries: [{type:'bot'},{type:'workflow'}] });
+  result = { shared: { name: base.name, avatarUrl: '', accentColor: '#0075ff' } }; await update('online', [dev, different]);
+  assert.equal(index.querySelector('.lp-variants-toggle .lp-published-badge'), null);
+  assert.equal(f.row(dev).querySelector('.lp-published-badge').textContent, '商店已上架');
+  assert.equal(f.row(different).querySelector('.lp-purpose').textContent, 'Bot + 工作流');
+  assert.equal(f.row(different).querySelector('.lp-published-badge'), null);
 });

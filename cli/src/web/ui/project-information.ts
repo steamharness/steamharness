@@ -37,7 +37,7 @@ export function projectInformation(project: Project, { secondaryActions, usage, 
   const avatarUrl = aggregateAvatar(project);
   const defaultName = project.manifest?.name || project.name;
   return renderProjectDetails(document, {
-    kind: 'folder', uri: project.uri, name: display?.name ?? project.aggregateName, published: display?.published, projectId: project.id,
+    kind: 'folder', uri: project.uri, name: display?.name ?? project.aggregateName, published: display?.published, storeImported: display?.storeImported, listingStatus: display?.listingStatus, projectId: project.id,
     projectType: primary?.type ?? project.projectType, path: project.assistant?.workdir || project.folderPath,
     version: project.manifest?.version || t('Not declared'), description: project.manifest?.description,
     distribution: display?.distribution ?? project.distribution,

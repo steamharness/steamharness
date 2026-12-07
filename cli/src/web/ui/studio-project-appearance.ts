@@ -1,5 +1,5 @@
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
-import { edition, publishedBadge } from '@steamharness/project-info/details';
+import { edition, listingLabel, projectPurpose, publishedBadge, type ListingStatus } from '@steamharness/project-info/details';
 import type { Project } from '../workflow-types';
 
 interface WindowAppearance {
@@ -7,6 +7,8 @@ interface WindowAppearance {
   name: string;
   avatarUrl: string;
   published: boolean;
+  storeImported?: boolean;
+  listingStatus?: ListingStatus;
   distribution?: 'source' | 'release' | 'download';
 }
 
@@ -30,6 +32,8 @@ function isAppearance(value: unknown): value is WindowAppearance {
   return typeof view.projectId === 'string' && typeof view.name === 'string' && typeof view.published === 'boolean'
     && typeof view.avatarUrl === 'string' && view.avatarUrl.length <= 7 * 1024 * 1024
     && /^data:image\/(?:svg\+xml,|(?:png|jpeg|webp);base64,)/i.test(view.avatarUrl)
+    && (view.storeImported === undefined || typeof view.storeImported === 'boolean')
+    && (view.listingStatus === undefined || ['listed', 'unlisted', 'unknown'].includes(view.listingStatus))
     && (view.distribution === undefined || ['source', 'release', 'download'].includes(view.distribution));
 }
 
@@ -55,8 +59,28 @@ export function bindStudioProjectAppearance(legacy = false) {
     const badge = identity?.querySelector('.lp-published-badge');
     if (view.published && identity && !badge) identity.prepend(publishedBadge(document, label));
     if (!view.published) badge?.remove();
-    const format = page.querySelector(':scope > .lp-detail-facts > div:first-child dd');
-    if (format && view.distribution) format.textContent = edition({ kind: 'folder', uri: '', name: view.name, distribution: view.distribution }, label);
+    if (badge && view.published && badge.textContent !== listingLabel('listed', label)) badge.replaceWith(publishedBadge(document, label));
+    const facts = page.querySelector(':scope > .lp-detail-facts');
+    if (!facts || !project) return;
+    const setFact = (value: Element, name: string, text: string) => {
+      const term = value.previousElementSibling;
+      if (term && term.textContent !== name) term.textContent = name;
+      if (value.textContent !== text) value.textContent = text;
+    };
+    const item = { kind: 'folder' as const, uri: project.uri, projectType: project.projectType,
+      entries: project.entries.map(entry => ({ ...entry, primary: entry.entryId === project!.defaultEntry })), ...view };
+    const format = facts.querySelector('.lp-detail-copy') ?? (legacy && facts.querySelector(':scope > div:first-child dd:not(.lp-detail-type)'));
+    if (format && view.distribution) setFact(format, label('Local copy', '本地副本'), edition(item, label));
+    const kind = facts.querySelector('.lp-detail-type');
+    if (kind) setFact(kind, label('Application type', '应用类型'), projectPurpose(item, label));
+    const status = view.published ? 'listed' : view.listingStatus;
+    let field = facts.querySelector('.lp-detail-listing');
+    if (!status) { field?.parentElement?.remove(); return; }
+    if (!field) {
+      const row = document.createElement('div'); field = document.createElement('dd'); field.className = 'lp-detail-listing';
+      row.append(document.createElement('dt'), field); (format || kind)?.parentElement?.after(row);
+    }
+    setFact(field, label('Store status', '商店状态'), listingLabel(status, label));
   };
   const refresh = () => {
     const view = project && hostedAppearance(project.id);
@@ -76,9 +100,10 @@ export function bindStudioProjectAppearance(legacy = false) {
     if (page) details(page, view);
   }, true);
   addEventListener('message', event => {
-    if (event.source === window.parent && event.data?.type === 'workflow-host' && isAppearance(event.data.projectAppearance)) {
-      if (project && event.data.projectAppearance.projectId !== project.id) return;
-      appearance = event.data.projectAppearance;
+    const next = event.data?.projectAppearanceV2 ?? event.data?.projectAppearance;
+    if (event.source === window.parent && event.data?.type === 'workflow-host' && isAppearance(next)) {
+      if (project && next.projectId !== project.id) return;
+      appearance = next;
       refresh();
     } else if (event.source === null && event.data?.type === 'state' && Array.isArray(event.data.project?.entries)) {
       const first = project?.id !== event.data.project.id || project?.entryId !== event.data.project.entryId;

@@ -1,3 +1,5 @@
+import { readProjectHistory } from './project-history';
+import { wasImportedFromStore } from './projects';
 import { t } from './localization';
 import * as vscode from 'vscode';
 import { projectWindowAppearance, entryAvatar, type WindowAppearance } from './project-window-appearance';
@@ -61,9 +63,13 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   const appearanceChanges = new vscode.EventEmitter<void>();
   context.subscriptions.push(appearanceChanges);
   const usesProjectIdentity = (project: Project) => !project.assistant && !project.folderBot && !project.builtin;
-  const appearance = (project: Project) => usesProjectIdentity(project)
-    ? projectWindowAppearance(project, projectIcons.metadata(project.uri), listings.get(project.id))
-    : projectWindowAppearance(project);
+  const appearance = (project: Project) => {
+    if (!usesProjectIdentity(project)) return projectWindowAppearance(project);
+    const local = projectIcons.metadata(project.uri);
+    const storeImported = local && (local.distribution === 'download' || local.distribution === 'release')
+      && wasImportedFromStore(readProjectHistory(context).imported, project.uri, local);
+    return projectWindowAppearance(project, local, listings.get(project.id), account.platform ? listings.status(project.id) : undefined, storeImported);
+  };
   const projectWindows = new ProjectWindowsProvider(appearance);
   const fileIcons = new ProjectFileIcons();
   const sideResourcePreview = new SideResourcePreview();
@@ -296,7 +302,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const localAddress = new URL(session.ready.url);
       const initialPreview = await mountPreview();
       const hideLegacyAccount = !account.platform && session.ready.systemAiConnectionProtocolVersion !== 2;
-      const legacyAppearance = usesProjectIdentity(project) && session.ready.projectAppearanceProtocolVersion !== 1;
+      const legacyAppearance = usesProjectIdentity(project) && (session.ready.projectAppearanceProtocolVersion ?? 0) < 2;
       if (!preview && launcher.startLegacyLocalFrame && (hideLegacyAccount || legacyAppearance)) {
         const legacy = await launcher.startLegacyLocalFrame(localAddress, { hideAccount: hideLegacyAccount, projectAppearance: legacyAppearance });
         if (closed) { legacy.dispose(); throw new Error('Workflow workspace has closed.'); }
@@ -439,7 +445,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       listeners.push(appearanceChanges.event(() => {
         const next = readAppearance();
         if (!next || previousAppearance && next.name === previousAppearance.name && next.avatarUrl === previousAppearance.avatarUrl
-          && next.published === previousAppearance.published && next.distribution === previousAppearance.distribution) return;
+          && next.published === previousAppearance.published && next.distribution === previousAppearance.distribution
+          && next.listingStatus === previousAppearance.listingStatus && next.storeImported === previousAppearance.storeImported) return;
         previousAppearance = next;
         if ('reveal' in panel) panel.iconPath = vscode.Uri.parse(entryAvatar(project, next));
         void panel.webview.postMessage({ type: 'workflow-host', projectAppearance: next });
@@ -447,7 +454,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const renderFrame = () => {
         previousAppearance = readAppearance();
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, 'viewType' in panel && panel.viewType === 'studio.project'), conversationView, !project.assistant && !!launcher.uploadProject, account.platform, !launcher.previewWeb, selection, { workflowDraft: !!draft, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, localFilePaths, attachmentPreview: true, loadingLabel });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, 'viewType' in panel && panel.viewType === 'studio.project'), conversationView, !project.assistant && !!launcher.uploadProject, account.platform, !launcher.previewWeb, selection, { workflowDraft: !!draft, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;

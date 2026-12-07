@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readImportedProjects, readRecentProjects, rememberImportedProjects, rememberProjects, setProjectPinned } from '../extensions/studio-workstation/src/projects.ts';
+import { readImportedProjects, readRecentProjects, rememberImportedProjects, rememberProjects, setProjectPinned, wasImportedFromStore } from '../extensions/studio-workstation/src/projects.ts';
 
 const project = (uri, lastOpened = 1, kind = 'folder') => ({ uri, label: 'Project', kind, lastOpened });
 
@@ -61,4 +61,21 @@ test('remembering an opened download preserves its version and aggregate identit
   const source = { id: '294b1eec-23fa-42cf-9fd3-2417f71c0570', name: 'Board', uri: 'file:///board-1.0.0', version: '1.0.0' };
   const next = rememberImportedProjects([source], [{ id: source.id, uri: source.uri, name: 'Board renamed' }]);
   assert.deepEqual(next, [{ ...source, name: 'Board renamed' }]);
+});
+
+
+test('only the matching local installation and version have Store provenance', () => {
+  const id = '5735a410-9806-46a2-b042-48d9712680cf', uri = 'file:///downloads/demo';
+  const record = { id, name: 'Demo', uri, version: '0.1.3', storeRelease: { entryId: '3f68617b-776c-4738-94d8-87ebfef79b4d', releaseId: 'e23695cd-3b2f-4387-9309-27d23ec8cb5d' } };
+  const metadata = { projectId: id, version: record.version, distribution: 'download' };
+  const history = readImportedProjects(JSON.parse(JSON.stringify([record])));
+  assert.deepEqual(history, [record]);
+  assert.equal(wasImportedFromStore(history, uri, metadata), true);
+  assert.equal(wasImportedFromStore(history, uri, { ...metadata, distribution: 'release' }), true);
+  assert.equal(wasImportedFromStore(history, 'file:///source/demo', metadata), false);
+  assert.equal(wasImportedFromStore([], uri, metadata), false);
+  assert.equal(wasImportedFromStore(readImportedProjects([{ ...record, storeRelease: {} }]), uri, metadata), false);
+  assert.equal(wasImportedFromStore(history, uri, { ...metadata, distribution: 'source' }), false);
+  const replaced = rememberImportedProjects(history, [{ ...record, storeRelease: undefined, version: '0.1.4' }]);
+  assert.equal(wasImportedFromStore(replaced, uri, { ...metadata, version: '0.1.4' }), false);
 });

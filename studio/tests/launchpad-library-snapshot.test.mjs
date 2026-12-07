@@ -57,9 +57,11 @@ test('preview writes only bounded card fields; verified removal and empty librar
   const cache = new StudioLibrarySnapshot({ get: () => value, store(_key, text) { value=text; writes++; } });
   const a = scope('A'), b = scope('B');
   const row = {uri:'file:///works/a',name:'Project A',kind:'folder',projectType:'bot',distribution:'source',windowId:9,dirty:true,missing:true,
-    pinnedAt:123,description:'secret description',entries:[{entryId:'secret entry'}],artwork:{accentColor:'#112233',files:['secret filename']},avatarUrl:'https://private.example/avatar'};
+    pinnedAt:123,description:'secret description',entries:[{entryId:'secret entry',type:'bot'},{type:'workflow'}],artwork:{accentColor:'#112233',files:['secret filename']},avatarUrl:'https://private.example/avatar'};
+  row.projectId = '2620ce6f-f012-46fc-9326-2cf1bf9eb5d0';
   const builtin = {...row,name:'Builtin',uri:'file:///works/b'};
   cache.write(a,[row],[builtin]); cache.write(a,[row],[builtin]); assert.equal(writes,1);
+  assert.deepEqual(cache.read(a).recent[0].entryTypes, ['bot','workflow']); assert.equal(cache.read(a).recent[0].projectId,row.projectId);
   assert.doesNotMatch(value,/secret|private\.example|windowId|dirty|missing/u);
   assert.equal(cache.read(a).builtins[0].builtin,true); assert.equal(cache.read(b),undefined);
   assert.equal(cache.read(a).recent[0].pinnedAt,123); assert.equal(cache.read(a).builtins[0].pinnedAt,undefined);

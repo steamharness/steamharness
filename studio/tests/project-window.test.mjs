@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const mocks = {
   'localization-host': '',
-  'project-icons': 'export class ProjectIcons { onDidChange() { return { dispose() {} }; } get() {} getAvatarUrl() {} getVersion() {} dispose() {} }',
+  'project-icons': 'import * as vscode from "vscode"; export class ProjectIcons { inspect(uri) { return vscode.workspace.testMetadata(uri); } onDidChange() { return { dispose() {} }; } get() {} getAvatarUrl() {} getVersion() {} dispose() {} }',
   workflow: 'export async function activateProject() { return {}; }',
   'workflow-auth': 'export async function activateProjectAccount() { return { setProjectSidebar() {}, workspace() {}, waitForWorkspaceAccount() {}, onDidChange() { return { dispose() {} }; } }; }',
   'document-preview': 'export function activateDocumentPreviews() {}',
@@ -34,12 +34,12 @@ async function fixture(t, language = 'en', browser = false) {
   const callbacks = new Map(), storage = new Map(), disposable = { dispose() {} };
   const f = { choice: 'new', dialogs: [], opens: [], warnings: [], warningDialogs: [], errors: [], storage, folders: [uri('file:///projects/demo')] };
   const vscode = {
-    env: { uiKind: browser ? 2 : 1 }, UIKind: { Desktop: 1, Web: 2 },
+    env: { uiKind: browser ? 2 : 1 }, FileType: { Directory: 2 }, UIKind: { Desktop: 1, Web: 2 },
     EventEmitter: class { event = () => disposable; fire() {} dispose() {} },
     Uri: { parse: uri },
-    workspace: { workspaceFolders: [], getConfiguration: () => ({ get: (_key, fallback) => fallback }),
+    workspace: { workspaceFolders: [], testMetadata: () => f.metadata, getConfiguration: () => ({ get: (_key, fallback) => fallback }),
       onDidChangeWorkspaceFolders: () => disposable, onDidChangeConfiguration: () => disposable,
-      fs: { stat: async () => { if (f.statError) { throw f.statError; } if (f.missing) { throw { code: 'FileNotFound' }; } } } },
+      fs: { stat: async () => { if (f.statError) { throw f.statError; } if (f.missing) { throw { code: 'FileNotFound' }; } return { type: 2 }; } } },
     window: { createOutputChannel: () => ({ appendLine() {}, dispose() {} }), showOpenDialog: async () => f.folders,
       showErrorMessage: async message => { f.errors.push(message); }, showWarningMessage: async (message, options, ...buttons) => {
         f.warnings.push(message); f.warningDialogs.push({ message, options, buttons });
@@ -192,3 +192,17 @@ for (const browser of [false, true]) {
     assert.deepEqual(f.opens, [{ uri: 'file:///projects/demo', options: { forceNewWindow: true, forceReuseWindow: false } }]);
   });
 }
+
+
+test('guest Store imports are recorded against the inspected directory and release', async t => {
+  const f = await fixture(t), directory = 'file:///downloads/Bot';
+  const evidence = { projectId: 'e8db9313-e95c-4531-835a-cf04a4af3ac8', version: '0.1.3', entryId: 'cd002c6b-3572-433a-9d7f-844709b3aad0', releaseId: '30234525-fbdf-4417-9915-c001ab665812' };
+  f.metadata = { projectId: evidence.projectId, projectName: 'Bot', version: evidence.version, distribution: 'download' };
+  const record = data => f.execute('studio.internalEditWorkspaceHistory', null, 'import', [directory], data);
+  assert.equal(await record({ ...evidence, version: '0.1.4' }), false);
+  assert.equal(await record({ ...evidence, entryId: 'invalid' }), false);
+  assert.equal(f.storage.has('studio.importedProjects'), false);
+  assert.equal(await record(evidence), true); assert.equal(await record(evidence), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.storage.get('studio.importedProjects'))), [{ uri: directory, id: evidence.projectId, name: 'Bot', version: evidence.version,
+    storeRelease: { entryId: evidence.entryId, releaseId: evidence.releaseId } }]);
+});

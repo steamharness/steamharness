@@ -11,7 +11,6 @@ import { pinnedKernel } from './helpers/pinned-kernel.mjs';
 import { kernelLock } from './helpers/kernel-lock.mjs';
 
 const file = 'src/vs/workbench/browser/parts/editor/studioStart.ts';
-const source = await readFile(path.join(ROOT, 'upstream/vscode', file), 'utf8');
 const compiled = await build({ entryPoints: [path.join(ROOT, 'upstream/vscode', file)], bundle: true, platform: 'browser', format: 'iife',
   globalName: 'studioStart', loader: { '.css': 'empty' }, write: false });
 
@@ -92,7 +91,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   assert.equal(element.querySelector('[data-action="studio.uploadProject"]').textContent, labels.upload);
   assert.equal(document.activeElement.dataset.key, focused.dataset.key, 'Changing header actions must preserve entry focus');
   state.projects[0].distribution = 'release'; service.change();
-  assert.ok(element.textContent.includes(zh ? '发行版 · Steam' : 'Release · Steam'));
+  assert.ok(element.textContent.includes(zh ? '发行包' : 'Release package'));
   assert.equal(element.querySelector('[data-action="studio.openProjectSource"], [data-action="studio.uploadProject"]'), null);
   state.workspaceFolders.push(folder);
   state.recent = [{ uri: folder.uri, label: 'Recent folder label', lastOpened }, { uri: 'file:///old', label: 'Unrelated history' }];
@@ -238,6 +237,7 @@ test('the complete patch series applies to the pinned kernel and preserves local
   await writeFile(path.join(upstream, 'local-notes.txt'), 'preserve me');
   await applyPatches(ROOT, upstream);
   assert.equal(await readFile(path.join(upstream, 'local-notes.txt'), 'utf8'), 'preserve me');
-  assert.equal(await readFile(path.join(upstream, file), 'utf8'), source);
+  const expected = execFileSync('git', ['show', `${lock.commit}:${file}`], { cwd: lock.directory, encoding: 'utf8' });
+  assert.equal(await readFile(path.join(upstream, file), 'utf8'), expected);
   assert.equal(git(['write-tree']), index);
 });

@@ -107,7 +107,7 @@ async function checkImportedBot(page, zh = false) {
   const details = page.locator('.studio-launchpad .lp-project-details');
   await details.getByRole('heading', { name: importedBot.name, exact: true }).waitFor();
   const facts = details.locator('.lp-detail-facts');
-  for (const value of [zh ? '源码 · IDE' : 'Source · IDE', 'Bot', importedBot.version, importedBot.id]) {
+  for (const value of [zh ? '开发源码' : 'Development source', 'Bot', importedBot.version, importedBot.id]) {
     assert.equal(await facts.getByText(value, { exact: true }).isVisible(), true, `Missing project metadata: ${value}`);
   }
   assert.equal(await details.locator('.lp-detail-mark img').isVisible(), true);

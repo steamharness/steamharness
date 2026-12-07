@@ -33,6 +33,7 @@ export interface StartProjectEntry {
   available: boolean;
 }
 export interface StartProject {
+  storeImported?: boolean;
   uri: string;
   projectId?: string;
   distribution: 'source' | 'release' | 'download';

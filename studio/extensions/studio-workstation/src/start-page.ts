@@ -81,7 +81,7 @@ function summarizeProjects(source: ProjectSource, roots: Set<string>, recent: Re
       return { entryId: entry.entryId, name: resolved?.name ?? resolveProjectName(entry.name, readProjectInfo(entry), vscode.env.language), projectType,
         avatarUrl: card ? projectAvatarDataUrl(card, projectType) : avatarUrl, available: !!resolved };
     });
-    return { uri: project.uri, projectId: project.id || undefined, distribution: project.distribution === 'release' ? 'release' : recent.get(project.uri)?.distribution === 'download' ? 'download' : 'source',
+    return { uri: project.uri, projectId: project.id || undefined, storeImported: appearance?.storeImported ?? recent.get(project.uri)?.storeImported, distribution: project.distribution === 'release' ? 'release' : recent.get(project.uri)?.distribution === 'download' ? 'download' : 'source',
       defaultEntry: project.defaultEntry, name: appearance?.name ?? project.aggregateName, description: project.manifest?.description,
       version: projectVersion(project), projectType: entries.length > 1 ? 'aggregate' : defaultType, folderPath: project.folderPath,
       avatarUrl, entries, update: source.getVersionStatus(project) };

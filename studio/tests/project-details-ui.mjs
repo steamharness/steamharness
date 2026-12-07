@@ -77,7 +77,7 @@ try {
     await overview.waitFor({ timeout: 5_000 });
     assert.equal(await overview.locator('.lp-detail-title').innerText(), names[language]);
     assert.equal(await overview.locator('.lp-detail-description').innerText(), 'Overview <em>as declared</em>');
-    assert.equal(await overview.locator('.lp-detail-type').innerText(), language === 'en' ? 'Multi-entry' : '多入口');
+    assert.equal(await overview.locator('.lp-detail-type').innerText(), 'Bot');
     assert.equal(await overview.locator('.lp-entry-default').innerText(), language === 'en' ? 'Default' : '默认入口');
     assert.equal(await overview.locator('button, .lp-project-usage').count(), 0);
     assert.equal(await overview.locator('.lp-detail-entries li').count(), 2);

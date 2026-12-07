@@ -8,7 +8,9 @@ export async function readProjectDocument(uri: vscode.Uri): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(uri, 'steamharness.json'))));
 }
 export async function resourceProjectDirectories(context: Pick<vscode.ExtensionContext, 'globalState'>, readLocalId?: (directory: string) => Promise<string>): Promise<string[]> {
-  const directories = await Promise.all(readProjectHistory(context).imported.map(async project => {
+  // Store provenance describes a local copy; it grants no cross-project resource access.
+  const resources = readProjectHistory(context).imported.filter(project => !project.storeRelease);
+  const directories = await Promise.all(resources.map(async project => {
     try {
       const uri = vscode.Uri.parse(project.uri);
       if (uri.scheme !== 'file') return undefined;

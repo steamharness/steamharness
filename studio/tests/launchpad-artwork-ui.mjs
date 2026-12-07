@@ -49,12 +49,12 @@ async function checkPublishedIdentity(page) {
   });
   await page.waitForFunction(() => document.querySelector('.lp-library-card .lp-caption strong')?.textContent === 'Published bot');
   const card = page.locator('.lp-library-card').first();
-  assert.equal(await card.locator('.lp-published-badge').innerText(), 'Store');
+  assert.equal(await card.locator('.lp-published-badge').innerText(), 'Listed in Store');
   assert.equal(await card.locator('.sh-project-art').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(241, 231, 221)');
   await card.focus();
   await page.keyboard.press("Enter");
   assert.equal(await page.locator('.lp-project-details .lp-detail-title').innerText(), 'Published bot');
-  assert.equal(await page.locator('.lp-project-details .lp-published-badge').innerText(), 'Store');
+  assert.equal(await page.locator('.lp-project-details .lp-published-badge').innerText(), 'Listed in Store');
 }
 
 export async function checkLibraryPalette(browser) {

@@ -1,9 +1,10 @@
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
+import type { ListingStatus } from '@steamharness/project-info/details';
 import type { RecentMetadata } from './projects';
 import type { Project } from './workflow-types';
 
 /** Display metadata only. Keep the inspected manifest and the runtime identity intact. */
-export function projectWindowAppearance(project: Project, local?: RecentMetadata, listing?: { name: string; avatarUrl: string }) {
+export function projectWindowAppearance(project: Project, local?: RecentMetadata, listing?: { name: string; avatarUrl: string }, listingStatus?: ListingStatus, storeImported = false) {
   const primary = project.entries.find(entry => entry.entryId === project.defaultEntry);
   const metadata = local?.projectId === project.id ? local : undefined;
   const avatarUrl = listing?.avatarUrl ?? metadata?.avatarUrl ?? projectAvatarDataUrl(project.aggregateProjectCard ?? primary?.projectCard, primary?.type ?? project.projectType);
@@ -12,6 +13,7 @@ export function projectWindowAppearance(project: Project, local?: RecentMetadata
     name: listing?.name ?? project.aggregateName,
     avatarUrl,
     published: !!listing,
+    listingStatus, storeImported: storeImported && metadata?.version === project.manifest?.version,
     distribution: metadata?.distribution ?? project.distribution,
   };
 }

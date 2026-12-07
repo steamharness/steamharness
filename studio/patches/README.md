@@ -99,3 +99,5 @@
 `0078-studio-start-recommendations.patch` 在开始页的当前项目区域支持可选的宿主推荐列表，沿用原生项目头像、主题与动作控件；未提供推荐状态时保持原有当前项目展示。
 
 `0215-studio-store-import-progress.patch` 将商店导入链接交给桌面启动台。项目仓库展示当前账号的下载进度、归档校验及解包状态。
+
+`0216-studio-library-copy-identity.patch` 在仓库中展示应用用途、本地副本与商店上架状态。

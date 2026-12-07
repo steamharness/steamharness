@@ -20,7 +20,7 @@ export function projectOpeningHtml(label: string, language: string, nonce: strin
     <body>${openingLabel(label)}</body></html>`;
 }
 
-export function projectFrameHtml(url: string, title: string, projectUri: string, theme: 'light' | 'dark', nonce: string, language = 'en', windowChrome?: ProjectWindowChrome, conversationView?: 'new' | 'restore', projectSetup = false, platform = false, nativeDownload = true, selection?: ConversationSelection, features?: { workflowDraft?: boolean; showScheduledRun?: string; projectDetails?: ProjectFrameDetails; projectAppearance?: WindowAppearance; localFilePaths?: boolean; attachmentPreview?: boolean; loadingLabel?: string }): string {
+export function projectFrameHtml(url: string, title: string, projectUri: string, theme: 'light' | 'dark', nonce: string, language = 'en', windowChrome?: ProjectWindowChrome, conversationView?: 'new' | 'restore', projectSetup = false, platform = false, nativeDownload = true, selection?: ConversationSelection, features?: { workflowDraft?: boolean; showScheduledRun?: string; projectDetails?: ProjectFrameDetails; projectAppearance?: WindowAppearance; isolateLegacyAppearance?: boolean; localFilePaths?: boolean; attachmentPreview?: boolean; loadingLabel?: string }): string {
   const address = new URL(url);
   if (address.protocol !== 'http:' && address.protocol !== 'https:') { throw new Error('Invalid SteamHarness Web URL.'); }
   const locale = language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
@@ -38,7 +38,11 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       const localFilePaths=()=>${features?.localFilePaths === true}&&isNative();
       let projectAppearance=${literal(features?.projectAppearance)};
       let theme=${literal(theme)},windowChrome=${literal(windowChrome)},editCommands=false,contextMenu=false,clipboardImageRequestId;
-      const postHost=message=>frame.contentWindow.postMessage(message,origin);
+      const postHost=message=>{
+        if(${features?.isolateLegacyAppearance === true}&&message.projectAppearance){
+          const {projectAppearance,...rest}=message;frame.contentWindow.postMessage({...rest,projectAppearanceV2:projectAppearance},origin);
+        }else frame.contentWindow.postMessage(message,origin);
+      };
       const clearDragRegions=()=>vscode.postMessage({type:'studio-window-drag-regions',version:1,width:1,height:1,regions:[]});
       const entryId=${literal(decodeURIComponent(address.pathname.match(/\/entries\/([^/]+)/)?.[1] ?? ''))};
       const saved=vscode.getState?.(),state={...(saved?.projectUri===${literal(projectUri)}&&saved?.entryId===entryId?saved:{}),projectUri:${literal(projectUri)},entryId};

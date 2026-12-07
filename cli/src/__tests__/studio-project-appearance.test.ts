@@ -35,7 +35,7 @@ it('matches the open project, updates mounted and lazy legacy images, and preser
     }
     expect(page.querySelector('[data-entry-id="other"] img')?.getAttribute('src')).toBe(projectAvatarDataUrl(separate.projectCard, 'bot'));
     expect(page.querySelector('.lp-detail-title')?.textContent).toBe('Store name'); expect(page.querySelector('.lp-published-badge')).not.toBeNull();
-    expect(page.querySelector('.lp-detail-facts')?.textContent).toContain('Downloaded source');
+    expect(page.querySelector('.lp-detail-facts')?.textContent).toContain('Downloaded copy');
     const late = new Image(); reply.replaceChildren(late); late.src = local; late.dispatchEvent(new Event('load'));
     expect(late.src).toBe(uploaded); expect(user.querySelector('img')!.getAttribute('src')).toBe('user.png');
     send(project.id, local, host, false); expect(late.src).toBe(local); expect(page.querySelector('.lp-published-badge')).toBeNull();

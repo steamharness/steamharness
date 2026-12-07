@@ -22,7 +22,7 @@ it.each(['en', 'zh-CN'] as const)('shows authored metadata and project entries i
   expect(view.querySelector('.lp-detail-title')?.textContent).toBe('Test aggregate');
   expect(view.querySelector('.lp-detail-description')?.textContent).toBe('Original description');
   expect(rows(view.querySelector('.lp-detail-facts')!).map(([, value]) => value)).toEqual([
-    zh ? '源码' : 'Source', 'Bot', '1.2.3', 'package-name', '/project', project.id,
+    'Bot', zh ? '源码' : 'Source', '1.2.3', 'package-name', '/project', project.id,
   ]);
   const [declaration, names, entrypoints] = view.querySelectorAll<HTMLDetailsElement>('details');
   expect(declaration.open).toBe(true);
@@ -45,7 +45,7 @@ it('uses the same format, window status, and location labels as the Studio libra
   initI18n({ preference: 'zh-CN' });
   const view = projectInformation({ ...project, distribution: 'release' }, { studio: true });
   expect(rows(view)).toEqual([
-    ['项目形式', '发行版 · Steam'], ['项目类型', 'Bot'], ['项目版本', '1.2.3'],
+    ['应用类型', 'Bot'], ['本地副本', '发行包'], ['项目版本', '1.2.3'],
     ['窗口状态', '已打开'], ['位置', '/project'], ['项目 ID', project.id],
   ]);
   expect(view.querySelector('.lp-detail-disclosure')).toBeNull();
