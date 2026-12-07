@@ -80,7 +80,8 @@ for (const language of ['en', 'zh-cn']) {
     f.library.element.querySelector('[data-key="back:group"]').click();
     assert.equal(groupCards().length, 4);
     group().click();
-    f.library.element.querySelector('[data-key="back:library"]').click();
+    assert.equal(f.library.element.querySelector('[data-key="back:library"]'), null);
+    f.library.show();
     assert.equal(groupCards().length, 0);
     const query = f.library.element.querySelector('.lp-query');
     const search = value => { query.value = value; query.dispatchEvent(new f.window.Event('input')); };
@@ -95,6 +96,44 @@ for (const language of ['en', 'zh-cn']) {
     assert.equal(index.querySelectorAll('.lp-variants-toggle').length, 2);
     assert.equal(index.querySelectorAll(`[data-key="index:${release.uri}"]`).length, 1);
     assert.ok(f.row(release).closest('.lp-index-pinned'));
+  });
+
+  test(`group filters use all and only this group's card tags (${language})`, t => {
+    const f = fixture(t, language);
+    const text = (en, zh) => language === 'zh-cn' ? zh : en;
+    const copy = (path, distribution, extra = {}) => f.project(path, { name: 'alpha', projectType: 'bot', version: '1.0.0', distribution, ...extra });
+    const dev = copy('dev', 'source'), listed = copy('listed', 'source', { published: true });
+    const installed = copy('release', 'release', { windowId: 7, version: '1.2.0' });
+    const imported = copy('download', 'download', { storeImported: true });
+    const other = f.project('other', { projectType: 'workflow', version: '9.0.0' });
+    const pinned = copy('pinned', 'release', { version: '8.0.0', pinnedAt: 1 });
+    const beta = [f.project('b1', { name: 'beta' }), f.project('b2', { name: 'beta' })];
+    const update = (source = listed) => f.library.update([dev, source, installed, imported, other, pinned, ...beta], [], true, 'account', { label: 'IM', emptyLabel: '', projectUris: [other.uri] });
+    update();
+    const el = f.library.element, warehouse = el.querySelector('.lp-library-title .lp-filters');
+    const source = warehouse.querySelector('[data-id="source"]'); source.click();
+    const group = name => el.querySelector(`[data-key="variants:library:${name}"]`);
+    const cards = () => [...el.querySelectorAll('.lp-group .lp-library-card')].map(card => card.dataset.key.slice(6));
+    const filters = () => [...el.querySelectorAll('.lp-group-filters button')];
+    const choose = label => filters().find(b => b.textContent === label).click();
+    const active = () => filters().find(b => b.getAttribute('aria-pressed') === 'true')?.textContent;
+    const all = text('All', '全部'), store = text('Listed in Store', '商店已上架'), release = text('Release package', '发行包');
+    group('alpha').click();
+    assert.ok(warehouse.hidden);
+    assert.equal(el.querySelector('[data-key="back:library"]'), null);
+    assert.deepEqual(cards(), [dev, listed, installed, imported].map(p => p.uri));
+    assert.deepEqual(filters().map(b => b.textContent), [all, 'Bot', text('Development source', '开发源码'), release, text('Store import · source', '商店导入 · 源码'), store, 'v1.0.0', 'v1.2.0', text('Open', '已打开')]);
+    choose('v1.2.0'); assert.deepEqual(cards(), [installed.uri]);
+    choose(release); assert.deepEqual(cards(), [installed.uri]);
+    el.querySelector('.lp-group .lp-library-card').click();
+    assert.equal(el.querySelector('.lp-detail-title').dataset.key, 'detail:' + installed.uri);
+    el.querySelector('[data-key="back:group"]').click(); assert.equal(active(), release);
+    assert.equal(el.querySelector('.lp-group .lp-shelf-head small').textContent, '1');
+    choose(store); assert.deepEqual(cards(), [listed.uri]);
+    update({ ...listed, published: false }); assert.equal(active(), all); assert.equal(cards().length, 4);
+    assert.ok(!filters().some(b => b.textContent === store));
+    choose(release); group('beta').click(); assert.equal(active(), all); assert.deepEqual(cards(), beta.map(p => p.uri));
+    f.library.show(); assert.equal(warehouse.hidden, false); assert.equal(source.getAttribute('aria-pressed'), 'true');
   });
 
   test(`pins move just the selected URI below built-ins without changing shelf order (${language})`, t => {
@@ -306,6 +345,23 @@ test('do not show a delayed running snapshot after the project identity changes'
   pending.resolve([bot.uri]);
   await first;
   assert.deepEqual(f.status(bot), ['Open']);
+});
+
+test('a search-matched Bot branch filters its full membership without including a separately pinned instance', t => {
+  const f = fixture(t);
+  const parent = f.project('work');
+  const bot = (name, extra = {}) => f.project(name, { projectType: 'bot', managed: true, parentUri: parent.uri, ...extra });
+  const match = bot('target'), other = bot('other'), pinned = bot('pinned', { pinnedAt: 1, version: '9.1.0' });
+  f.library.update([parent, match, other, pinned], [], true, 'account');
+  const el = f.library.element, query = el.querySelector('.lp-query');
+  query.value = 'target'; query.dispatchEvent(new f.window.Event('input'));
+  f.row(parent).click();
+  const cards = () => [...el.querySelectorAll('.lp-group .lp-library-card')].map(card => card.dataset.key.slice(6));
+  assert.deepEqual(cards(), [parent.uri, match.uri, other.uri]);
+  const tags = [...el.querySelectorAll('.lp-group-filters button')];
+  assert.deepEqual(tags.map(b => b.textContent), ['All', 'Folder', 'Bot instance']);
+  tags[2].click(); assert.deepEqual(cards(), [match.uri, other.uri]);
+  assert.equal(query.value, 'target');
 });
 
 test('listing artwork and origin belong to the specific cards and details as the lookup changes', async t => {

@@ -1,0 +1,292 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index e62c06754b3c6afba1e649d714c445c3b342db65..9b73f2c596ef2c24bfd0dd630d0cedea76bd46d0 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -158,7 +158,8 @@
+ .lp-card-line .lp-state { flex: none; color: var(--lp-accent); }
+ .lp-library-card .lp-published-badge { position: absolute; z-index: 1; inset-block-start: 5px; inset-inline-start: 5px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 3px; background: var(--lp-panel); font-size: 14px; }
+ .studio-launchpad .lp-group-back { margin-block: 12px 4px; color: var(--lp-accent); }
+-.lp-group-back + .lp-collection { margin-top: 10px; }
++.lp-group-filters { margin-block-end: 12px; }
++.lp-group-filters button { max-inline-size: 100%; overflow-wrap: anywhere; }
+ .studio-launchpad .lp-group .lp-shelf-head h2 { font-weight: 400; }
+ .studio-launchpad .lp-card-more { position: absolute; top: 5px; right: 5px; width: 25px; height: 24px; background: var(--lp-panel); opacity: 0; }
+ .lp-library-item:is(:hover,:focus-within) .lp-card-more { opacity: 1; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index b4002756d93759586cc9dd2d3c152740def315bc..161b91a96f2dc5faa3805db0b41bd11827c9bc6f 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -16,7 +16,7 @@ import type { IHoverService } from '../../platform/hover/browser/hover.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+ import { projectDetails, type StudioRuntimeDependencyReader } from './studioProjectDetails.js';
+ import { PublishedProjectLookup, type PublishedReader } from './studioPublishedProjects.js';
+-import { projectPurpose, publishedBadge, projectBotAction, projectBotManagementLabel, projectDetailActionGroup, projectRuntimeDependencyView, type ProjectBotAction } from './studioProjectDetailsView.js';
++import { listingLabel, projectPurpose, publishedBadge, projectBotAction, projectBotManagementLabel, projectDetailActionGroup, projectRuntimeDependencyView, type ProjectBotAction } from './studioProjectDetailsView.js';
+ import { projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from './studioProjectUsage.js';
+ import { edition, LaunchpadProject, libraryArtwork, openProjectLabel, projectMark } from './studioLaunchpadCards.js';
+ import { displayVersion, libraryVariants, type LibraryVariant } from './studioLaunchpadVariants.js';
+@@ -30,8 +30,13 @@ export interface LibraryProjectCategory {
+ export interface LibraryDetailAction { id: string; label: string; icon?: string }
+ type ActivityProject = Pick<LaunchpadProject, 'uri' | 'projectId' | 'distribution' | 'managed'>;
+ type DetailActionSource = 'local' | 'account';
+-interface LibraryGroupSelection { kind: 'variants' | 'branch'; uri: string }
++interface LibraryGroupSelection { kind: 'variants' | 'branch'; uri: string; tag?: string }
+ interface LibraryGroup { title: string; projects: LaunchpadProject[] }
++interface LibraryTree {
++	pinned: LaunchpadProject[];
++	unpinned: LaunchpadProject[];
++	branches: Map<string, LaunchpadProject[]>;
++}
+ interface DetailActionState { key: string; items: LibraryDetailAction[]; loading?: boolean }
+ 
+ export interface LibraryActions {
+@@ -454,6 +459,20 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.render(); this.shelf.scrollTop = 0;
+ 	}
+ 
++	private projectTags(project: LaunchpadProject) {
++		const t = this.t;
++		let state: string | undefined;
++		if (project.missing) { state = t('Not found', '路径失效'); }
++		else if (project.windowId !== undefined) { state = project.dirty ? t('Unsaved', '未保存') : t('Open', '已打开'); }
++		return {
++			purpose: projectPurpose(project, t),
++			edition: project.distribution ? edition(project, t) : undefined,
++			listing: project.published ? listingLabel('listed', t) : undefined,
++			version: displayVersion(project.version),
++			state,
++		};
++	}
++
+ 	private projectCaption(project: LaunchpadProject, layout: 'compact' | 'expanded' | 'card'): HTMLElement {
+ 		const name = element('span', 'lp-project-name lp-ellipsis', project.name);
+ 		if (layout === 'compact') { return name; }
+@@ -461,25 +480,24 @@ export class LaunchpadLibrary extends Disposable {
+ 		const caption = element('span', layout === 'card' ? 'lp-caption' : 'lp-index-caption');
+ 		const identity = element('span', 'lp-card-line');
+ 		identity.append(name);
+-		const version = displayVersion(project.version);
++		const { purpose, edition: copy, version, state } = this.projectTags(project);
+ 		if (version) { identity.append(element('small', 'lp-card-version lp-ellipsis', version)); }
+ 
+ 		const tags = element('span', 'lp-card-tags');
+-		tags.append(element('small', 'lp-purpose lp-ellipsis', projectPurpose(project, this.t)));
+-		if (project.distribution) { tags.append(element('span', 'lp-edition lp-ellipsis', edition(project, this.t))); }
++		tags.append(element('small', 'lp-purpose lp-ellipsis', purpose));
++		if (copy) { tags.append(element('span', 'lp-edition lp-ellipsis', copy)); }
+ 		if (layout === 'expanded' && project.published) { tags.append(publishedBadge(document, this.t, 'label')); }
+ 
+ 		const location = element('span', 'lp-card-line');
+ 		location.append(element('small', 'lp-variant-location lp-ellipsis', this.variants.get(project.uri)?.location ?? project.path));
+-		if (layout === 'card' && (project.windowId !== undefined || project.missing)) {
+-			const state = project.missing ? this.t('Not found', '路径失效') : project.dirty ? this.t('Unsaved', '未保存') : this.t('Open', '已打开');
++		if (layout === 'card' && state) {
+ 			location.append(element('small', 'lp-state', state));
+ 		}
+ 		caption.append(identity, tags, location);
+ 		return caption;
+ 	}
+ 
+-	private renderIndex(rows: LaunchpadProject[], builtins: LaunchpadProject[], collapsed: Set<string>): LibraryGroup | undefined {
++	private libraryTree(rows: LaunchpadProject[]): LibraryTree {
+ 		const roots = new Set(rows.map(p => p.uri));
+ 		const branches = new Map<string, LaunchpadProject[]>();
+ 		for (const p of rows) {
+@@ -492,6 +510,29 @@ export class LaunchpadLibrary extends Disposable {
+ 			if (!children) { branches.set(parent.uri, children = []); }
+ 			children.push(p);
+ 		}
++		const visibleRoots = [...this.projects.values()].filter(p => !p.builtin && roots.has(p.uri));
++		const pinned = visibleRoots.filter(p => p.pinnedAt).sort((a, b) => b.pinnedAt! - a.pinnedAt! || a.uri.localeCompare(b.uri));
++		return { pinned, unpinned: visibleRoots.filter(p => !p.pinnedAt), branches };
++	}
++
++	private resolveGroup(selection: LibraryGroupSelection, tree: LibraryTree): LibraryGroup | undefined {
++		const anchor = this.projects.get(selection.uri);
++		if (!anchor) { return; }
++		let projects: LaunchpadProject[];
++		if (selection.kind === 'branch') {
++			const children = tree.branches.get(anchor.uri);
++			if (!children) { return; }
++			projects = [anchor, ...children];
++		} else {
++			const roots = (anchor.pinnedAt ? tree.pinned : tree.unpinned).filter(p => p.name === anchor.name);
++			if (roots.length < 2 || !roots.includes(anchor)) { return; }
++			projects = roots.flatMap(p => [p, ...(tree.branches.get(p.uri) ?? [])]);
++		}
++		if (this.selected && !projects.some(p => p.uri === this.selected)) { return; }
++		return { title: anchor.name, projects };
++	}
++
++	private renderIndex({ pinned, unpinned, branches }: LibraryTree, builtins: LaunchpadProject[], collapsed: Set<string>): void {
+ 		const row = (p: LaunchpadProject, nested = false) => {
+ 			const b = button('', '', () => this.show(p.uri), 'lp-index-row');
+ 			if (!nested) { b.append(projectMark(p)); }
+@@ -519,16 +560,16 @@ export class LaunchpadLibrary extends Disposable {
+ 			node.append(label, ...entries); return node;
+ 		};
+ 		let branchId = 0;
+-		let activeGroup: LibraryGroup | undefined;
+ 		const selection = this.selectedGroup;
+-		const groupFor = (kind: LibraryGroupSelection['kind'], entries: LaunchpadProject[], members: LaunchpadProject[], expanded: boolean,
++		const groupFor = (kind: LibraryGroupSelection['kind'], entries: LaunchpadProject[], expanded: boolean,
+ 			setExpanded: (value: boolean) => void, children: HTMLElement[], nested = false) => {
+ 			const first = entries[0], variants = kind === 'variants';
++			const current = selection?.kind === kind && entries.some(p => p.uri === selection.uri) ? selection : undefined;
+ 			const branch = element('div', variants ? 'lp-index-branch lp-index-variants' : 'lp-index-branch');
+ 			const group = element('div', 'lp-index-children'); group.id = 'lp-index-children-' + branchId++;
+ 			const toggle = button('', '', () => {
+ 				setExpanded(!expanded);
+-				this.showGroup({ kind, uri: first.uri });
++				this.showGroup(current ?? { kind, uri: first.uri });
+ 			}, variants ? 'lp-variants-toggle' : 'lp-index-row lp-index-toggle');
+ 			if (!nested) { toggle.append(projectMark(first)); }
+ 			toggle.append(this.projectCaption(first, nested ? 'expanded' : 'compact'), icon(expanded ? 'chevron-down' : 'chevron-right'));
+@@ -538,9 +579,8 @@ export class LaunchpadLibrary extends Disposable {
+ 			toggle.setAttribute('aria-expanded', String(expanded)); toggle.setAttribute('aria-controls', group.id);
+ 			group.setAttribute('role', 'group'); group.setAttribute('aria-labelledby', toggle.id);
+ 			group.hidden = !expanded; group.append(...children);
+-			if (selection?.kind === kind && entries.some(p => p.uri === selection.uri) && (!this.selected || members.some(p => p.uri === this.selected))) {
+-				activeGroup = { title: first.name, projects: members };
+-				if (!this.selected) { toggle.setAttribute('aria-current', 'page'); }
++			if (!this.selected && current) {
++				toggle.setAttribute('aria-current', 'page');
+ 			}
+ 			if (!variants) {
+ 				this.bindMenu(toggle, first);
+@@ -551,7 +591,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		const branchFor = (p: LaunchpadProject, nested = false) => {
+ 			const children = branches.get(p.uri);
+ 			if (!children) { return lineFor(p, nested); }
+-			return groupFor('branch', [p], [p, ...children], !collapsed.has(p.uri), expanded => {
++			return groupFor('branch', [p], !collapsed.has(p.uri), expanded => {
+ 				if (expanded) { collapsed.delete(p.uri); } else { collapsed.add(p.uri); }
+ 			}, children.map(child => lineFor(child, true)), nested);
+ 		};
+@@ -560,29 +600,59 @@ export class LaunchpadLibrary extends Disposable {
+ 			const key = this.variantGroupKey(entries[0]), searching = !!this.search.value.trim();
+ 			const members = entries.flatMap(p => [p, ...(branches.get(p.uri) ?? [])]);
+ 			const expanded = searching ? !this.searchCollapsed.has(key) : this.variantExpansion.get(key) ?? members.some(p => p.uri === this.selected);
+-			return groupFor('variants', entries, members, expanded, value => {
++			return groupFor('variants', entries, expanded, value => {
+ 				if (!searching) { this.variantExpansion.set(key, value); }
+ 				else if (value) { this.searchCollapsed.delete(key); } else { this.searchCollapsed.add(key); }
+ 			}, entries.map(p => branchFor(p, true)));
+ 		});
+-		const visibleRoots = [...this.projects.values()].filter(p => !p.builtin && roots.has(p.uri));
+-		const pinned = visibleRoots.filter(p => p.pinnedAt).sort((a, b) => b.pinnedAt! - a.pinnedAt! || a.uri.localeCompare(b.uri));
+ 		this.index.replaceChildren(...(builtins.length ? [section('builtin', this.t('Built-in projects', '内置项目'), builtins.map(p => row(p)))] : []),
+ 			...(pinned.length ? [section('pinned', this.t('Pinned', '已固定'), groupedRows(pinned))] : []),
+-			...groupedRows(visibleRoots.filter(p => !p.pinnedAt)));
+-		return activeGroup;
++			...groupedRows(unpinned));
++	}
++
++	private groupFilters(group: LibraryGroup, selection: LibraryGroupSelection) {
++		const members = group.projects.map(project => ({ project, tags: this.projectTags(project) }));
++		const tags = new Set<string>();
++		for (const kind of ['purpose', 'edition', 'listing', 'version', 'state'] as const) {
++			for (const member of members) {
++				const tag = member.tags[kind];
++				if (tag) { tags.add(tag); }
++			}
++		}
++		if (selection.tag && !tags.has(selection.tag)) { selection.tag = undefined; }
++		const controls = element('div', 'lp-filters lp-group-filters');
++		controls.setAttribute('role', 'group');
++		controls.setAttribute('aria-label', this.t('Filter this group', '筛选当前分组'));
++		for (const tag of [undefined, ...tags]) {
++			const filter = button(tag ?? this.t('All', '全部'), '', () => {
++				if (this.selectedGroup !== selection || selection.tag === tag) { return; }
++				selection.tag = tag; this.render();
++			}, 'lp-filter-btn');
++			filter.dataset.key = tag === undefined ? 'group-all' : 'group-tag:' + tag;
++			filter.setAttribute('aria-pressed', String(selection.tag === tag));
++			controls.append(filter);
++		}
++		const active = selection.tag;
++		const projects = active === undefined ? group.projects : members.filter(({ tags }) => Object.values(tags).includes(active)).map(({ project }) => project);
++		return { controls, projects };
+ 	}
+ 
+ 	private render(): void {
+ 		for (const b of this.filters.querySelectorAll('button')) { b.setAttribute('aria-pressed', String(b.dataset.id === this.filter)); }
+ 		const selected = this.selected && this.projects.get(this.selected);
+ 		if (this.botModal.value && (!selected || selected.missing || this.botModal.value.key !== this.botProjectKey(selected))) { this.closeBotModal(); }
+-		if (!this.loading.hidden) { return; }
++		if (!this.loading.hidden) { this.filters.hidden = false; this.toolbar.hidden = false; return; }
+ 		const t = this.t, query = this.search.value.trim().toLocaleLowerCase();
+-		const category = this.filter === 'product' ? this.category : undefined;
++		const library = [...this.projects.values()].filter(p => !p.builtin);
++		const tree = this.selectedGroup ? this.libraryTree(library) : undefined;
++		const group = this.selectedGroup && tree ? this.resolveGroup(this.selectedGroup, tree) : undefined;
++		if (!group) { this.selectedGroup = undefined; }
++		this.filters.hidden = !!group;
++		const filter = group ? 'all' : this.filter;
++		const category = filter === 'product' ? this.category : undefined;
+ 		const members = category && new Set(category.projectUris);
+ 		const inFilter = (p: LaunchpadProject) => {
+-			switch (this.filter) {
++			switch (filter) {
+ 				case 'installed': return p.distribution === 'release' || p.distribution === 'download';
+ 				case 'source': return p.distribution === 'source';
+ 				case 'folder': return p.kind === 'folder' && !p.projectType && !p.distribution;
+@@ -596,10 +666,10 @@ export class LaunchpadLibrary extends Disposable {
+ 			return [p.name, p.path, projectPurpose(p, t), edition(p, t), p.published && t('Listed in Store', '商店已上架'), variant?.version ?? p.version, variant?.location].filter(Boolean).join(' ').toLocaleLowerCase().includes(query);
+ 		};
+ 		const builtins = [...this.projects.values()].filter(p => p.builtin && matching(p));
+-		const matches = [...this.projects.values()].filter(p => !p.builtin && matching(p));
++		const matches = library.filter(matching);
+ 		const rows = matches.filter(inFilter);
+ 		// In the index, instances inherit their parent's folder/source/installed category, but not its IM binding.
+-		const indexRows = this.filter === 'all' || category ? rows : matches.filter(p => {
++		const indexRows = filter === 'all' || category ? rows : matches.filter(p => {
+ 			const parent = this.parentProject(p);
+ 			return inFilter(p) || !!(parent && inFilter(parent));
+ 		});
+@@ -609,10 +679,14 @@ export class LaunchpadLibrary extends Disposable {
+ 			const project = this.projects.get(focus.slice(focus.indexOf(':') + 1));
+ 			if (project) { this.revealVariant(project); }
+ 		}
+-		const group = this.renderIndex(indexRows, builtins, query ? this.searchCollapsed : this.collapsed);
+-		if (!group) { this.selectedGroup = undefined; }
++		this.renderIndex(tree && group && !query ? tree : this.libraryTree(indexRows), builtins, query ? this.searchCollapsed : this.collapsed);
+ 		this.toolbar.hidden = !!selected;
+-		const restoreFocus = () => { if (focus) { Array.from(this.element.querySelectorAll<HTMLElement>('[data-key]')).find(b => b.dataset.key === focus)?.focus({ preventScroll: true }); } };
++		const restoreFocus = () => {
++			if (!focus) { return; }
++			const target = Array.from(this.element.querySelectorAll<HTMLElement>('[data-key]')).find(b => b.dataset.key === focus);
++			const fallback = !target && focus.startsWith('group-tag:') ? this.content.querySelector<HTMLElement>('[data-key="group-all"]') : undefined;
++			(target ?? fallback)?.focus({ preventScroll: true });
++		};
+ 		this.updateIndexStatuses();
+ 		if (selected) {
+ 			const selection = this.selectedGroup;
+@@ -728,7 +802,7 @@ export class LaunchpadLibrary extends Disposable {
+ 			const message = (!query && category?.emptyLabel) || (query || this.filter !== 'all' ? t('No matching projects.', '没有匹配的项目。') : t('No projects in your library yet.', '仓库里还没有项目。'));
+ 			const empty = element('p', 'lp-empty'); empty.append(icon('library'), message); this.content.append(empty); return;
+ 		}
+-		const gallery = (title: string, group: string, projects: LaunchpadProject[]) => {
++		const gallery = (title: string, group: string, projects: LaunchpadProject[], filters?: HTMLElement) => {
+ 			const section = element('section', `lp-collection lp-${group}`), grid = element('div', 'lp-library-grid');
+ 			let cards = grid;
+ 			if (group === 'recent') {
+@@ -745,12 +819,13 @@ export class LaunchpadLibrary extends Disposable {
+ 				this.bindMenu(b, p);
+ 				item.append(b, more); cards.append(item);
+ 			}
+-			section.append(heading(title, projects.length), grid); this.content.append(section);
++			section.append(heading(title, projects.length));
++			if (filters) { section.append(filters); }
++			section.append(grid); this.content.append(section);
+ 		};
+-		if (group) {
+-			const back = button(t('Back to library', '返回项目仓库'), 'arrow-left', () => { this.show(); this.search.focus({ preventScroll: true }); }, 'lp-group-back');
+-			back.dataset.key = 'back:library'; this.content.append(back);
+-			gallery(group.title, 'group', group.projects); restoreFocus(); return;
++		if (group && this.selectedGroup) {
++			const { controls, projects } = this.groupFilters(group, this.selectedGroup);
++			gallery(group.title, 'group', projects, controls); restoreFocus(); return;
+ 		}
+ 		if (showBuiltins) { gallery(t('Built-in projects', '内置项目'), 'builtins', builtins); }
+ 		if (rows.length) {

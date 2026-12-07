@@ -96,6 +96,13 @@ async function checkPublishedIdentity(page) {
   assert.equal(await page.locator('.lp-group .lp-library-card').first().locator('.lp-art-stack img').count(), 1);
   assert.equal(await toggle.innerText(), 'Published bot');
   assert.equal(await page.locator('.lp-group .lp-library-card').count(), 2);
+  const filters = page.getByRole('group', { name: 'Filter this group' });
+  assert.equal(await page.getByRole('button', { name: 'Folders', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Back to library' }).count(), 0);
+  const imported = filters.getByRole('button', { name: 'Store import · source' });
+  await imported.focus(); await imported.press('Enter');
+  assert.equal(await imported.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.lp-group .lp-library-card').count(), 1);
   const copy = page.locator('[data-key="group:file:///installed/demo"]');
   assert.ok(Math.abs((await copy.boundingBox()).width - standardWidth) < 1);
   await copy.focus();
@@ -105,6 +112,10 @@ async function checkPublishedIdentity(page) {
   assert.equal(await page.locator('.lp-detail-title').evaluate(el => getComputedStyle(el).fontWeight), '400');
   assert.equal(await page.locator('.lp-detail-head .lp-published-badge').count(), 0);
   assert.equal(await page.locator('.lp-detail-listing').innerText(), 'Listed in Store');
+  await page.locator('[data-key="back:group"]').click();
+  assert.equal(await imported.getAttribute('aria-pressed'), 'true');
+  await filters.getByRole('button', { name: 'All', exact: true }).click();
+  assert.equal(await page.locator('.lp-group .lp-library-card').count(), 2);
 }
 
 export async function checkLibraryPalette(browser) {

@@ -113,3 +113,5 @@
 `0221-studio-library-uniform-card-width.patch` 让「最近打开」横向列表沿用项目仓库的列宽。
 
 `0222-studio-project-import-options.patch` 在增强版启动台的「导入项目」中提供本地文件夹与链接两种方式，新建项目弹窗仅选择项目模板。
+
+`0223-studio-library-group-filters.patch` 让展开的分组按当前项目标签筛选卡片。
