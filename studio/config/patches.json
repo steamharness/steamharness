@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "1db80d32030ee18d935ba5aac7c27bc65df35ee2",
+  "commit": "a4c2eac2a5434bbb4889061498b4dc2ddcb6703c",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -217,6 +217,7 @@
     "0220-studio-library-copy-labels.patch": "d6091be02222bf32c4f1334a45708eb99bf77243cea97bd8d0108baaa38cd7f6",
     "0221-studio-library-uniform-card-width.patch": "f1b4dcacaf366588bb1bc9183925f2184acd15a2603911be38d71d9d153fb57d",
     "0222-studio-project-import-options.patch": "f83505ed1def44b85d84965d619a02e29073c00d766a87562f32e14b8c3eea15",
-    "0223-studio-library-group-filters.patch": "7e031dc94e81bbb0859e44c3c1fd70590a4d647863c366056d5a8f69208bcc00"
+    "0223-studio-library-group-filters.patch": "7e031dc94e81bbb0859e44c3c1fd70590a4d647863c366056d5a8f69208bcc00",
+    "0225-studio-library-hover-pin.patch": "edeec5c0c223c74174b43ef95048ae2907854ddb2f161440b64934c4ee5646bc"
   }
 }

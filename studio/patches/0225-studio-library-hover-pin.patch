@@ -1,0 +1,59 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 9b73f2c596ef2c24bfd0dd630d0cedea76bd46d0..e4d784bb4e957034b25f52f66d7debf03d56da91 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -84,7 +84,8 @@
+ .lp-rail { display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 20px 12px; background: var(--lp-side); border-inline-end: 1px solid var(--lp-line); }
+ .lp-rail-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+ .studio-launchpad .lp-rail-help { flex: none; inline-size: 24px; block-size: 24px; padding: 0; }
+-.lp-index-status { display: flex; flex: none; align-items: center; justify-content: center; gap: 6px; inline-size: var(--lp-status-width); margin-inline-start: auto; }
++.lp-index-status { display: flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }
++.lp-index-status:empty { display: none; }
+ .lp-index-dot { position: relative; flex: none; inline-size: 7px; block-size: 7px; border-radius: 50%; background: currentColor; }
+ .lp-index-dot-open { color: var(--vscode-charts-blue,#3b82f6); }
+ .lp-index-dot-linked { color: var(--vscode-charts-orange,#e77b27); }
+@@ -97,21 +98,26 @@
+ .lp-status-guide li { display: grid; grid-template-columns: 7px minmax(0,1fr); gap: 9px; }
+ .lp-status-guide .lp-index-dot { margin-block-start: .4em; }
+ .lp-status-guide p { margin: 2px 0 0; color: var(--vscode-descriptionForeground, currentColor); }
+-.lp-index { --lp-status-width: 20px; --lp-row-inset: 7px; display: flex; flex-direction: column; gap: 2px; }
++.lp-index { --lp-row-inset: 7px; display: flex; flex-direction: column; gap: 2px; }
+ .lp-index-builtin,.lp-index-pinned { display: flex; flex-direction: column; gap: 2px; padding-block-end: 8px; margin-block-end: 6px; border-block-end: 1px solid var(--lp-line); }
+ .lp-index-section-title { margin: 0; padding: 0 7px 4px; font-size: 12px; font-weight: 600; color: var(--lp-muted); }
+ .studio-launchpad .lp-index-row { justify-content: start; width: 100%; min-height: 29px; padding-inline: var(--lp-row-inset); gap: 8px; }
+ .lp-index-row img,.lp-variants-toggle img { width: 18px; height: 18px; border-radius: 3px; }
+ .studio-launchpad :is(.lp-index-row,.lp-variants-toggle)[aria-current=page] { color: var(--lp-strong); background: var(--vscode-list-inactiveSelectionBackground,var(--lp-hover)); }
+ .lp-index-branch { display: flex; flex-direction: column; gap: 2px; }
+-/* The pin replaces the trailing indicator on hover or keyboard focus. */
+-.lp-index-line { display: grid; grid-template-columns: minmax(0,1fr); }
+-.lp-index-line > .lp-index-row,.lp-index-line > .lp-index-pin { grid-area: 1 / 1; min-width: 0; }
+-.studio-launchpad .lp-index-pin { justify-self: end; inline-size: calc(var(--lp-status-width) + var(--lp-row-inset)); padding: 0; padding-inline-end: var(--lp-row-inset); opacity: 0; }
+-.studio-launchpad button.lp-index-pin:is(:hover,:focus-visible) { opacity: 1; background: transparent; }
+-.lp-index-row:has(+ .lp-index-pin:is(:hover,:focus-visible)) .lp-index-status { visibility: hidden; }
+-.studio-launchpad .lp-index-row:has(+ .lp-index-pin:hover):not([aria-current]) { background: var(--lp-hover); }
+-@media (any-hover: none) { .lp-index-pin:not(:focus-visible) { pointer-events: none; } }
++.lp-index-line { position: relative; display: grid; grid-template-columns: minmax(0,1fr); }
++.studio-launchpad .lp-index-line > button.lp-index-pin {
++	position: absolute; inset-inline-end: 2px; top: 50%; transform: translateY(-50%);
++	inline-size: 24px; block-size: 24px; padding: 0; background: var(--lp-panel);
++	opacity: 0; pointer-events: none;
++}
++.studio-launchpad .lp-index-line > .lp-index-pin:focus-visible { opacity: 1; pointer-events: auto; }
++.lp-index-row:has(+ .lp-index-pin:focus-visible) .lp-index-status { visibility: hidden; }
++@media (any-hover: hover) {
++	.studio-launchpad .lp-index-line:hover > .lp-index-pin { opacity: 1; pointer-events: auto; }
++	.lp-index-line:hover > .lp-index-row:has(+ .lp-index-pin) .lp-index-status { visibility: hidden; }
++	.studio-launchpad .lp-index-line:hover > .lp-index-row:not([aria-current]) { background: var(--lp-hover); }
++}
+ .lp-index-children { display: flex; flex-direction: column; gap: 2px; margin-inline-start: 15px; padding-inline-start: 4px; border-inline-start: 1px solid var(--lp-line); }
+ .lp-index-children[hidden] { display: none; }
+ .studio-launchpad .lp-variants-toggle { justify-content: start; width: 100%; min-width: 0; min-height: 29px; gap: 8px; padding-inline: var(--lp-row-inset); }
+@@ -122,7 +128,7 @@
+ .lp-index-caption .lp-card-tags { flex-wrap: wrap; gap: 2px 5px; }
+ .lp-index-caption .lp-published-badge { white-space: nowrap; }
+ :is(.lp-index-row,.lp-variants-toggle) > :is(img,.codicon) { flex: none; }
+-:is(.lp-index-toggle,.lp-variants-toggle) > .codicon:last-child { width: var(--lp-status-width); }
++:is(.lp-index-toggle,.lp-variants-toggle) > .codicon:last-child { width: 20px; }
+ .lp-ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+ .lp-shelf,.lp-store-content { padding: 22px var(--lp-pad) 32px; }
+ .lp-library-title { display: grid; gap: 12px; }

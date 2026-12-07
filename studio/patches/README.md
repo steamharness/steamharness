@@ -115,3 +115,5 @@
 `0222-studio-project-import-options.patch` 在增强版启动台的「导入项目」中提供本地文件夹与链接两种方式，新建项目弹窗仅选择项目模板。
 
 `0223-studio-library-group-filters.patch` 让展开的分组按当前项目标签筛选卡片。
+
+`0225-studio-library-hover-pin.patch` 在鼠标移到项目行或键盘聚焦图钉时，悬浮显示固定操作。

@@ -754,36 +754,44 @@ async function checkProjectStatusGuide(page, language) {
   await page.setViewportSize(viewport);
 }
 
-async function checkIndexPinSlot(page, row) {
-  const name = row.locator('.lp-ellipsis'), pin = row.locator('..').locator('.lp-index-pin');
-  const appearance = () => row.evaluate(button => [
-    getComputedStyle(button.nextElementSibling).opacity,
-    getComputedStyle(button.querySelector('.lp-index-status')).visibility,
-  ]);
-  await name.hover();
-  assert.deepEqual(await appearance(), ['0', 'visible']);
-  const layout = await row.evaluate(button => {
-    const rect = button.getBoundingClientRect(), status = button.querySelector('.lp-index-status');
-    const centers = [...(status.children.length ? status.children : [status])].map(dot => {
-      const { left, width } = dot.getBoundingClientRect();
-      return left + width / 2;
-    });
-    return { centers, y: rect.top + rect.height / 2, right: rect.right, lineEnd: button.parentElement.getBoundingClientRect().right };
+async function checkIndexPinOverlay(page, row) {
+  const pin = row.locator('..').locator('.lp-index-pin');
+  const away = page.locator('.lp-rail-heading h2');
+  const name = row.locator('.lp-project-name');
+  const layout = () => row.evaluate(button => {
+    const content = button.querySelector(':scope > .lp-index-caption, :scope > .lp-project-name');
+    const status = button.querySelector('.lp-index-status');
+    return {
+      contentRight: content.getBoundingClientRect().right,
+      rowEnd: button.getBoundingClientRect().right - parseFloat(getComputedStyle(button).paddingInlineEnd),
+      statusWidth: status.getBoundingClientRect().width,
+      dots: status.childElementCount,
+    };
   });
-  assert.equal(layout.right, layout.lineEnd, 'the project button fills the row through the status slot');
-  const nameBox = await name.boundingBox();
-  for (const x of layout.centers) {
-    await page.mouse.move(x, layout.y);
-    assert.deepEqual(await appearance(), ['1', 'hidden']);
-    assert.deepEqual(await name.boundingBox(), nameBox);
-  }
+  const appearance = () => pin.evaluate(button => [getComputedStyle(button).opacity, getComputedStyle(button).pointerEvents]);
+  const dots = row.locator('.lp-index-status');
+  await away.hover(); await row.focus();
+  const before = await layout();
+  assert.deepEqual(await appearance(), ['0', 'none']);
+  if (!before.dots) {
+    assert.equal(before.statusWidth, 0);
+    assert.ok(Math.abs(before.contentRight - before.rowEnd) < 1, 'idle captions reach the row padding');
+  } else { assert.ok(await dots.isVisible()); }
+
   await name.hover();
-  assert.deepEqual(await appearance(), ['0', 'visible']);
+  assert.deepEqual(await appearance(), ['1', 'auto']);
+  assert.ok(await dots.isHidden());
+  assert.deepEqual(await layout(), before, 'showing the pin must not resize the caption or row');
+  await pin.hover();
+  assert.deepEqual(await appearance(), ['1', 'auto']);
+  await away.hover();
+  assert.deepEqual(await appearance(), ['0', 'none']);
   await row.press('Tab');
   assert.ok(await pin.evaluate(button => button.matches(':focus-visible')));
-  assert.deepEqual(await appearance(), ['1', 'hidden']);
+  assert.deepEqual(await appearance(), ['1', 'auto']);
   await pin.press('Shift+Tab');
-  assert.deepEqual(await appearance(), ['0', 'visible']);
+  assert.deepEqual(await appearance(), ['0', 'none']);
+  if (before.dots) { assert.ok(await dots.isVisible()); }
 }
 
 async function checkBuiltinProjects(page, language, screenshot) {
@@ -803,14 +811,14 @@ async function checkBuiltinProjects(page, language, screenshot) {
   const projectRow = name => library.locator('.lp-index-row').filter({ has: page.getByText(name, { exact: true }) });
   const folder = projectRow('Project 5'), idle = projectRow('Project 1');
   assert.equal(await idle.locator('.lp-index-dot').count(), 0);
-  await checkIndexPinSlot(page, idle);
+  await checkIndexPinOverlay(page, idle);
   await folder.locator('.lp-index-dot-open').waitFor();
-  await checkIndexPinSlot(page, folder);
+  await checkIndexPinOverlay(page, folder);
   if (await page.evaluate(() => window.enhanced)) {
     const linked = projectRow('Project 6');
     await linked.locator('.lp-index-dot-linked').waitFor();
     assert.equal(await linked.locator('.lp-index-dot').count(), 2);
-    await checkIndexPinSlot(page, linked);
+    await checkIndexPinOverlay(page, linked);
   }
   await folder.click();
   await library.getByRole('button', {name:t('Pin: Project 5','固定: Project 5'),exact:true}).click();
@@ -819,7 +827,8 @@ async function checkBuiltinProjects(page, language, screenshot) {
   assert.ok(await pins.evaluate(node => node.previousElementSibling?.classList.contains('lp-index-builtin')));
   assert.equal(await folder.count(), 1);
   assert.equal(await folder.getAttribute('aria-current'), 'page');
-  await checkIndexPinSlot(page, folder);
+  await checkIndexPinOverlay(page, folder);
+  await folder.hover();
   await library.getByRole('button', { name: t('Unpin: Project 5', '取消固定: Project 5'), exact: true }).click({ button: 'right' });
   await page.getByRole('menuitem', {name:t('Unpin','取消固定'),exact:true}).click({delay:150});
   await pins.waitFor({state:'detached'});
@@ -938,6 +947,8 @@ async function checkAccountProjectLoading(page, language, enhanced) {
     assert.ok((await sameName.locator('.lp-variant-location').textContent()).includes('another'));
     assert.ok((await page.locator('[data-key="group:file:///projects/another/account-project"] .lp-variant-location').textContent()).includes('another'));
     assert.equal(await sameName.locator('.lp-index-dot-open').count(), 0, 'a same-name project at a different path is not open');
+    await checkIndexPinOverlay(page, sameName);
+    await sameName.hover();
     await sameName.locator('..').locator('.lp-index-pin').click();
     await page.locator('.lp-index-pinned [data-key="index:file:///projects/another/account-project"]').waitFor();
     assert.equal(await page.locator('.lp-index-pinned .lp-index-row').count(), 1);
