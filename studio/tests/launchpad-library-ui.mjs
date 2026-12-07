@@ -427,15 +427,28 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await home.press('Control+o'); await home.getByRole('button',{name:t('Open workspace…','打开工作区…')}).click();
   assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),['pickWorkspace',true]);
   await tab('library').click();
-  await create.click(); await page.getByRole('dialog').waitFor(); await page.keyboard.press('Escape');
-  const oldOpens=await openCount(); await find.fill('no matching folder'); await importProject.click();
+  await create.click(); await page.getByRole('dialog').waitFor();
+  assert.equal(await page.getByRole('dialog').locator('input[name="projectType"][value="link"]').count(), 0);
+  await page.keyboard.press('Escape');
+  const chooseLocal = async () => {
+    await importProject.click();
+    if (enhanced) await page.locator('.quick-input-widget').getByRole('option', { name: new RegExp(t('Local import','本地导入')) }).click();
+  };
+  if (enhanced) {
+    await importProject.click();
+    const modes = page.locator('.quick-input-widget');
+    await modes.getByRole('option', { name: new RegExp(t('Local import','本地导入')) }).waitFor();
+    await modes.getByRole('option', { name: new RegExp(t('Link import','链接导入')) }).click();
+    await page.waitForFunction(() => window.actions.some(([id]) => id === 'studio.importProjectFromLink'));
+  }
+  const oldOpens=await openCount(); await find.fill('no matching folder'); await chooseLocal();
   assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id])=>id==='pickPaths').at(-1)[1]),{
     title:importLabel,openLabel:t('Import','导入'),canSelectFolders:true,canSelectFiles:false,canSelectMany:true,availableFileSystems:['file']});
   assert.equal(await find.inputValue(),'no matching folder'); assert.equal(await page.evaluate(()=>window.actions.some(([id])=>id==='import')),false);
   await page.evaluate(()=>{
     window.selectedPaths=['/projects/Imported folder'];window.delayHistory=true;
     if (window.enhanced) window.folderDetailImGate=new Promise(resolve=>window.resumeFolderDetailIm=resolve);
-  }); await importProject.click();
+  }); await chooseLocal();
   await page.waitForFunction(()=>typeof window.resumeHistory==='function'); await page.evaluate(()=>window.resumeHistory());
   await detail.getByRole('heading',{name:'Imported folder',exact:true}).waitFor(); assert.equal(await find.inputValue(),'');
   if (enhanced) {
@@ -452,7 +465,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
       window.updateAccount({scopeKey:'a'.repeat(64)});
     });
   }
-  await tab('library').click(); await importProject.click(); await detail.getByRole('heading',{name:'Imported folder',exact:true}).waitFor();
+  await tab('library').click(); await chooseLocal(); await detail.getByRole('heading',{name:'Imported folder',exact:true}).waitFor();
   assert.equal(await openCount(),oldOpens,'import and reimport do not launch or focus a project');
   await detail.getByRole('button',{name:t('Open in new window','在新窗口打开')}).click();
   assert.deepEqual(await page.evaluate(()=>window.openRequests.at(-1)),{openables:[{kind:'folderUri',path:'/projects/Imported folder'}],forceNewWindow:true});

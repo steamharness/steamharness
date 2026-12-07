@@ -16,9 +16,8 @@ export interface CreatedProject {
 export interface ProjectCreationInput {
   templateId: string; name: string; parentDirectory: string;
 }
-export type ProjectCreationDialogResult = ProjectCreationInput | { shareUrl: string };
+export type ProjectCreationDialogResult = ProjectCreationInput;
 export interface ProjectCreationDialog {
-  platform?: boolean;
   templates: StartTemplate[];
   labels: Record<string, string>;
   parentDirectory: string;

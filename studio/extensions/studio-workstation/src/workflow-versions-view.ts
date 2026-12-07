@@ -1,3 +1,4 @@
+import { parseStoreShareLink } from '../../../../shared/service-urls/store-share';
 import * as vscode from 'vscode';
 import { openProjectFolder } from './project-window';
 import { pickProjectDownload } from './project-download-picker';
@@ -432,15 +433,21 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     if (this.busy || this.choosing || this.disposed) { return; }
     this.choosing = true;
     try {
-      if (!this.launcher.downloadProject) { throw new Error(t('Project transfers are unavailable in this extension host.')); }
-      const link = value ?? await vscode.window.showInputBox({ title: t('Import from Link'), prompt: t('Project Share Link'),
-        placeHolder: 'https://server.example.com/share/projects/<project-id>/1.0.0', ignoreFocusOut: true,
+      const link = value ?? await vscode.window.showInputBox({ title: t('Import from Link'), prompt: t('Paste a Store link or a project share link.'),
+        placeHolder: 'https://…/projects/…', ignoreFocusOut: true,
         validateInput: input => {
           if (!input.trim()) { return t('Enter a project share link.'); }
+          if (parseStoreShareLink(input)) return undefined;
           try { parseServerProjectShareLink(input); return undefined; }
           catch (error) { return error instanceof Error ? error.message : t('Enter a valid project share link.'); }
         } });
       if (link === undefined || this.disposed) { return; }
+      const listing = parseStoreShareLink(link);
+      if (listing) {
+        await vscode.commands.executeCommand('studio.internalImportStoreVersion', listing.entryId, listing.version, listing.origin);
+        return;
+      }
+      if (!this.launcher.downloadProject) throw new Error(t('Project transfers are unavailable in this extension host.'));
       const share = parseServerProjectShareLink(link);
       if (normalizeProjectServerUrl(this.account.getState().serverUrl) !== share.serverUrl) throw new Error(t('This link belongs to {0}. Sign in to that server before importing.', share.serverUrl));
       const connection = await this.account.connectForAction(t('Sign in to {0} to continue downloading this shared project.', share.serverUrl), this.lifetime.signal);

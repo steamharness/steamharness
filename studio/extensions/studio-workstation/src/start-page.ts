@@ -8,7 +8,7 @@ import type { AccountController } from './workflow-auth';
 import { projectVersion, type Project } from './workflow-types';
 import type { WindowAppearance } from './project-window-appearance';
 import type { CreatedProject, PendingProjectSetup, ProjectCreationDialog, ProjectCreationDialogResult, StartProject, StudioStartState } from './start-page-types';
-import { parseServerProjectShareLink, type ProjectVersionStatus } from './steamharness-server-projects';
+import type { ProjectVersionStatus } from './steamharness-server-projects';
 import { rememberImportedProjects, type RecentProject } from './projects';
 import { updateProjectHistory } from './project-history';
 import { chooseProjectWindow, openProjectFolder, type ProjectWindowOptions } from './project-window';
@@ -23,7 +23,6 @@ const INSTALL_LOG_LIMIT = 200_000;
 export function startPageLabels(): Record<string, string> {
   return {
     overview: t('Project Overview'), create: t('New Project'), examples: t('Examples'), upload: t('Upload Project'),
-    importLink: t('Import from Link'), shareUrl: t('Project Share Link'), confirmImport: t('Import'), requiredShareUrl: t('Enter a project share link.'),
     source: t('Open Project Source'), noWorkspace: t('No project is open.'),
     projectFolder: t('Project Folder'), entries: t('Project Entries'), defaultEntry: t('Default Entry'), openEntry: t('Open Entry'),
     localVersion: t('Local Version'), serverVersion: t('Server Version'), upgrade: t('Upgrade...'), updateAvailable: t('Update Available'),
@@ -38,7 +37,7 @@ export function startPageLabels(): Record<string, string> {
     confirmCreate: t('Create'), cancel: t('Cancel'), requiredName: t('Enter a project name.'),
     requiredParent: t('Choose an existing parent folder.'),
     'type.workflow': t('Workflow'), 'type.bot': t('Bot'), 'type.conversation': t('Conversation'), 'type.kanban': t('Kanban'),
-    'type.link': t('Import from Link'), 'type.aggregate': t('Aggregate Project'),
+    'type.aggregate': t('Aggregate Project'),
   };
 }
 
@@ -156,8 +155,7 @@ export class StudioStartController implements vscode.Disposable {
     });
     register('studio.internalValidateProjectCreation', async (input: ProjectCreationDialogResult) => {
       try {
-        if ('shareUrl' in input) { if (!account.platform) return t('Project transfers are unavailable in this extension host.'); parseServerProjectShareLink(input.shareUrl); }
-        else { await this.launcher.validateProjectCreation?.(input); }
+        await this.launcher.validateProjectCreation?.(input);
         return {};
       }
       catch (error) { return { error: this.errorMessage(error) }; }
@@ -329,13 +327,13 @@ export class StudioStartController implements vscode.Disposable {
       let templates: ProjectCreationDialog['templates'] = [];
       try { templates = await this.launcher.templates!(); }
       catch (error) { this.output.appendLine(`Project templates: ${this.errorMessage(error)}`); }
-      const request: ProjectCreationDialog = { templates, labels: startPageLabels(), platform: this.account.platform,
+      if (!templates.length) throw new Error(t('No project templates are available.'));
+      const request: ProjectCreationDialog = { templates, labels: startPageLabels(),
         parentDirectory: this.launcher.projectCreationDirectory ?? '', projectType: kind === 'starter' ? selector : undefined,
         templateId: kind === 'example' ? selector : undefined };
       if (kind === 'example' && !selector) { request.templateId = request.templates.find(template => template.kind === 'example')?.id; }
       const input = await vscode.commands.executeCommand<ProjectCreationDialogResult | undefined>('studio.internalShowCreateProject', request);
       if (!input) { return; }
-      if ('shareUrl' in input) { if (this.account.platform) await vscode.commands.executeCommand('studio.importProjectFromLink', input.shareUrl); return; }
       if (!request.templates.some(template => template.id === input.templateId)) { return; }
       const options = await chooseProjectWindow(t('Where would you like to open the new project?'));
       if (!options) { return; }

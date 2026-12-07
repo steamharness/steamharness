@@ -52,6 +52,7 @@ function fixture(t, options = {}) {
     ProgressLocation: { Notification: 15 }, QuickInputButtons: { Back: f.back }, ThemeIcon: class { constructor(id) { this.id = id; } },
     commands: { registerCommand: (name, action) => { commands.set(name, action); return { dispose: () => commands.delete(name) }; },
       executeCommand: async (name, ...args) => {
+        if (name === 'studio.internalImportStoreVersion') f.storeTarget = args;
         if (name === 'vscode.openFolder') { f.opens.push(args); }
         if (name === 'vscode.open') { f.openedManifests.push(args[0].toString()); }
         if (name === 'studio.refreshProjectView') await f.rescan?.();
@@ -576,4 +577,15 @@ test('source projects show their authored version without polling for upgrades',
   assert.deepEqual(f.state().versions, []);
   await f.command('studio.upgradeProject');
   assert.equal(f.downloads.length, 0);
+});
+
+
+test('link import dispatches Store entries to the signed-in Store installer with the shared version and origin', async t => {
+  const f = fixture(t, { signedOut: true });
+  f.notes = `https://store.example/projects/${id}?version=1.0.0`;
+  await f.command('studio.importProjectFromLink');
+  assert.deepEqual(f.storeTarget, [id, '1.0.0', 'https://store.example']);
+  await f.command('studio.importProjectFromLink', `https://store.example/projects/${id}`);
+  assert.deepEqual(f.storeTarget, [id, undefined, 'https://store.example']);
+  assert.deepEqual(f.requests, []);
 });

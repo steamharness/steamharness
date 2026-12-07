@@ -1,0 +1,196 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 4a65344a56a43eeaa54e6887bc9434b6ff6836bc..b7f39598dbcbabf37d53944078c086663478da4c 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -28,6 +28,7 @@ export interface LaunchpadState {
+ 	libraryPreview?: boolean;
+ }
+ interface LaunchpadActions extends LibraryActions, StoreActions {
++	importLink(): void;
+ 	open(): void; workspace(): void; settings(): void;
+ 	account?(): void;
+ 	profile?: ProfileActions & { readNotice(id: string): void };
+@@ -104,7 +105,17 @@ export class StudioLaunchpadView extends Disposable {
+ 			e.preventDefault(); const next = buttons[e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (i + (e.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length]; next.focus(); this.select(next.dataset.tab as Tab);
+ 		});
+ 		navigation.append(this.tabs);
+-		this.library = this._register(new LaunchpadLibrary(t, actions));
++		this.library = this._register(new LaunchpadLibrary(t, {
++			...actions,
++			importProjects: () => {
++				if (!this.state?.platform) { actions.importProjects(); return; }
++				const choices = [
++					{ label: t('Local import', '本地导入'), description: t('Choose a project folder', '选择项目文件夹'), run: actions.importProjects },
++					{ label: t('Link import', '链接导入'), description: t('Paste a Store or project share link', '粘贴商店或项目分享链接'), run: actions.importLink },
++				];
++				void quickInput.pick(choices, { title: t('Import project', '导入项目') }).then(choice => choice?.run());
++			},
++		}));
+ 		this._register(addDisposableListener(this.element.ownerDocument, 'visibilitychange', () => this.updateLibraryVisibility()));
+ 		this.store = this._register(new LaunchpadStore(t, actions));
+ 		this.storePage.append(this.store.element);
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index e893a57afb75c03043247c6d1197762a07beabc5..a75c89c10092230b1ab8a169784f6f0becd99228 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -140,6 +140,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 			open: () => run(this.pickAndOpen('folder')),
+ 			workspace: () => run(this.pickAndOpen('workspace')),
+ 			create: () => run(commands.executeCommand('studio.createProject')),
++			importLink: () => run(commands.executeCommand('studio.importProjectFromLink')),
+ 			importProjects: () => run(this.importFolders()),
+ 			project: project => run(this.openProject(project, project.builtin ? {} : undefined)),
+ 			runProject: (project, entryId) => run(this.openProject(project, { entryId })),
+diff --git a/src/vs/workbench/contrib/studioStart/browser/studioProjectCreateDialog.ts b/src/vs/workbench/contrib/studioStart/browser/studioProjectCreateDialog.ts
+index 537b8ac9b707d2ad33872ee48853b8c1228901ea..28e427587588b13501286e0b4d5414d8a6914327 100644
+--- a/src/vs/workbench/contrib/studioStart/browser/studioProjectCreateDialog.ts
++++ b/src/vs/workbench/contrib/studioStart/browser/studioProjectCreateDialog.ts
+@@ -18,9 +18,8 @@ import { studioProjectCardIcon } from '../../../common/studioProjectIcons.js';
+ import { IHostService } from '../../../services/host/browser/host.js';
+ import './media/studioProjectCreateDialog.css';
+ 
+-type ProjectCreationInput = { templateId: string; name: string; parentDirectory: string } | { shareUrl: string };
++type ProjectCreationInput = { templateId: string; name: string; parentDirectory: string };
+ export interface ProjectCreationDialogRequest {
+-	platform?: boolean;
+ 	templates: { id: string; projectType: string; kind: string; name: string; description: string }[];
+ 	labels: Record<string, string>;
+ 	parentDirectory: string;
+@@ -35,9 +34,6 @@ export class StudioProjectCreateDialog extends Disposable {
+ 	private form!: HTMLElement;
+ 	private name!: InputBox;
+ 	private parent!: InputBox;
+-	private shareUrl!: InputBox;
+-	private localFields!: HTMLElement;
+-	private linkFields!: HTMLElement;
+ 	private error!: HTMLElement;
+ 	private createButton: IButton | undefined;
+ 	private templateId: string;
+@@ -58,7 +54,7 @@ export class StudioProjectCreateDialog extends Disposable {
+ 		const initial = request.templates.find(template => template.id === request.templateId)
+ 			?? request.templates.find(template => template.projectType === request.projectType)
+ 			?? request.templates[0];
+-		this.projectType = request.projectType === 'link' || !initial ? 'link' : initial.projectType;
++		this.projectType = initial?.projectType ?? 'workflow';
+ 		this.templateId = initial?.id ?? '';
+ 		this.dialog = this._register(new Dialog(layout.activeContainer, this.text('create'), [this.text('confirmCreate'), this.text('cancel')],
+ 			createWorkbenchDialogOptions({
+@@ -66,7 +62,7 @@ export class StudioProjectCreateDialog extends Disposable {
+ 				renderBody: container => this.render(container),
+ 				focusableElements: () => Array.from(this.form.querySelectorAll<HTMLElement>('input,button')).filter(element => element.tabIndex >= 0 && !element.matches(':disabled') && !element.closest('[hidden]')),
+ 				isExternalFocusAllowed: element => this.browsing && !!element.closest('.quick-input-widget'),
+-				buttonOptions: [{ styleButton: button => { this.createButton = button; button.label = this.text(this.projectType === 'link' ? 'confirmImport' : 'confirmCreate'); button.enabled = false; } }],
++				buttonOptions: [{ styleButton: button => { this.createButton = button; button.label = this.text('confirmCreate'); button.enabled = false; } }],
+ 			}, keybindings, layout, host)));
+ 	}
+ 
+@@ -88,33 +84,28 @@ export class StudioProjectCreateDialog extends Disposable {
+ 		this.form = append(container, $('.studio-create-form'));
+ 		const types = append(this.form, $('fieldset.studio-create-types'));
+ 		append(types, $('legend', undefined, this.text('projectType')));
+-		this.localFields = append(this.form, $('.studio-create-local'));
+-		const templates = append(this.localFields, $('fieldset.studio-create-templates'));
++		const fields = append(this.form, $('.studio-create-local'));
++		const templates = append(fields, $('fieldset.studio-create-templates'));
+ 		append(templates, $('legend', undefined, this.text('template')));
+ 		const options = append(templates, $('.studio-create-options'));
+-		for (const type of ['workflow', 'bot', 'kanban', ...(this.request.platform ? ['link'] : [])]) {
++		for (const type of ['workflow', 'bot', 'kanban']) {
+ 			const label = append(types, $('label.studio-create-type'));
+ 			const radio = append(label, $<HTMLInputElement>('input', { type: 'radio', name: 'projectType', value: type }));
+ 			radio.checked = this.projectType === type;
+ 			radio.tabIndex = radio.checked ? 0 : -1;
+-			if (type === 'link') {
+-				append(label, $('span.codicon.codicon-link')).setAttribute('aria-hidden', 'true');
+-			} else {
+-				append(label, $('img.studio-create-type-icon', { alt: '', src: studioProjectCardIcon(type)! })).setAttribute('aria-hidden', 'true');
+-			}
++			append(label, $('img.studio-create-type-icon', { alt: '', src: studioProjectCardIcon(type)! })).setAttribute('aria-hidden', 'true');
+ 			append(label, $('span', undefined, this.text(`type.${type}`)));
+ 			this._register(addDisposableListener(radio, 'change', () => {
+ 				if (!radio.checked) { return; }
+ 				this.projectType = type;
+ 				for (const input of types.querySelectorAll<HTMLInputElement>('input')) { input.tabIndex = input.checked ? 0 : -1; }
+ 				this.renderTemplates(options);
+-				this.updateMode();
+ 				this.validate();
+ 			}));
+ 		}
+ 		this.renderTemplates(options);
+-		this.name = this.input(this.localFields, 'projectName');
+-		const directory = append(this.localFields, $('.studio-create-directory'));
++		this.name = this.input(fields, 'projectName');
++		const directory = append(fields, $('.studio-create-directory'));
+ 		this.parent = this.input(directory, 'parentDirectory', this.request.parentDirectory);
+ 		const browse = append(directory, $<HTMLButtonElement>('button.studio-create-browse', { type: 'button', title: this.text('browse'), 'aria-label': this.text('browse') }));
+ 		append(browse, $('span.codicon.codicon-folder-opened')).setAttribute('aria-hidden', 'true');
+@@ -133,27 +124,15 @@ export class StudioProjectCreateDialog extends Disposable {
+ 				if (!this.closed) { this.parent.focus(); }
+ 			}
+ 		}));
+-		this.linkFields = append(this.form, $('.studio-create-link'));
+-		this.shareUrl = this.input(this.linkFields, 'shareUrl');
+-		this.shareUrl.inputElement.type = 'url';
+-		this.shareUrl.inputElement.placeholder = 'https://server.example.com/share/projects/<project-id>/1.0.0';
+-		this.updateMode();
+ 		this.error = append(this.form, $('p.studio-create-error', { role: 'status', 'aria-live': 'polite' }));
+ 		this._register(addDisposableListener(this.form, 'keydown', event => {
+-			if (event.key === 'Enter' && !event.isComposing && (event.target === this.name.inputElement || event.target === this.parent.inputElement || event.target === this.shareUrl.inputElement)) {
++			if (event.key === 'Enter' && !event.isComposing && (event.target === this.name.inputElement || event.target === this.parent.inputElement)) {
+ 				event.preventDefault(); event.stopPropagation();
+ 				if (this.createButton?.enabled) { this.createButton.element.click(); }
+ 			}
+ 		}));
+ 	}
+ 
+-	private updateMode(): void {
+-		const importing = this.projectType === 'link';
+-		this.localFields.hidden = importing;
+-		this.linkFields.hidden = !importing;
+-		if (this.createButton) { this.createButton.label = this.text(importing ? 'confirmImport' : 'confirmCreate'); }
+-	}
+-
+ 	private renderTemplates(container: HTMLElement): void {
+ 		this.choices.clear(); clearNode(container);
+ 		const templates = this.request.templates.filter(template => template.projectType === this.projectType);
+@@ -178,7 +157,6 @@ export class StudioProjectCreateDialog extends Disposable {
+ 	}
+ 
+ 	private inputValue(): ProjectCreationInput {
+-		if (this.projectType === 'link') { return { shareUrl: this.shareUrl.value.trim() }; }
+ 		return { templateId: this.templateId, name: this.name.value.trim(), parentDirectory: this.parent.value.trim() };
+ 	}
+ 
+@@ -187,9 +165,8 @@ export class StudioProjectCreateDialog extends Disposable {
+ 		const revision = ++this.revision;
+ 		if (this.createButton) { this.createButton.enabled = false; }
+ 		const input = this.inputValue();
+-		this.error.textContent = 'shareUrl' in input ? (!input.shareUrl ? this.text('requiredShareUrl') : '')
+-			: !input.name ? this.text('requiredName') : !input.parentDirectory ? this.text('requiredParent') : '';
+-		if ('shareUrl' in input ? !input.shareUrl : !input.name || !input.parentDirectory || !input.templateId) { return; }
++		this.error.textContent = !input.name ? this.text('requiredName') : !input.parentDirectory ? this.text('requiredParent') : '';
++		if (!input.name || !input.parentDirectory || !input.templateId) { return; }
+ 		this.timer = setTimeout(async () => {
+ 			let error: string | undefined;
+ 			try { error = (await this.commands.executeCommand<{ error?: string }>('studio.internalValidateProjectCreation', input))?.error; }
+@@ -202,7 +179,7 @@ export class StudioProjectCreateDialog extends Disposable {
+ 
+ 	async show(): Promise<ProjectCreationInput | undefined> {
+ 		const result = this.dialog.show();
+-		(this.projectType === 'link' ? this.shareUrl : this.name).focus();
++		this.name.focus();
+ 		const { button } = await result;
+ 		return button === 0 ? this.inputValue() : undefined;
+ 	}
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 6cebcdf0d229f25725122e1ed71eb9836e1ab41e..019988eb2cee9ac521e33fd240ef1f1c13133846 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -171,6 +171,7 @@ export class StudioLaunchpad extends Disposable {
+ 			open: () => run(dialogs.pickFolderAndOpen({ forceNewWindow: true })),
+ 			workspace: () => run(dialogs.pickWorkspaceAndOpen({ forceNewWindow: true })),
+ 			create: () => run(commands.executeCommand('studio.createProject')),
++			importLink: () => run(commands.executeCommand('studio.importProjectFromLink')),
+ 			importProjects: () => run(this.pickProjectsToImport()),
+ 			project: (project, entryId) => { if (!this.previewOpens.has(`${this.previewEpoch}:${project.uri}`)) { run(entryId === undefined && project.windowId !== undefined ? this.switchToProjectWindow(project) : this.openProject(project, entryId)); } },
+ 			openPreview: project => this.openPreviewProject(project).catch(error => { notifications.error(error); }),

@@ -133,6 +133,8 @@
   "No execution errors": "没有运行错误",
   "Invalid file line or column.": "文件行号或列号无效。",
   "Only local file or folder paths can be opened.": "仅支持打开本地文件或文件夹路径。",
+  "Paste a Store link or a project share link.": "粘贴商店链接或项目分享链接。",
+  "No project templates are available.": "没有可用的项目模板。",
   "Import from Link": "从链接导入",
   "Project Share Link": "项目分享链接",
   "Import": "导入",
