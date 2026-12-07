@@ -137,8 +137,14 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       start.state.recent = setProjectPinned(start.state.recent, record, pinned);
       startEvent.fire(); return true;
     }
+    if (id === 'studio.internalEditWorkspaceHistory' && window.testLibraryPreview) {
+      const [owner, action, uris] = args;
+      if (owner !== start.state.workspaceOwner || action !== 'import') return false;
+      const recent = uris.map(raw => ({ uri:raw, kind:'folder', label:URI.parse(raw).path.split('/').pop(), lastOpened:Date.now() }));
+      start.state = { ...start.state, recent:[...recent, ...start.state.recent] }; startEvent.fire(); return true;
+    }
     if (id === 'studio.internalResolveLibraryPreviewProject') {
-      if (window.holdPreviewOpen) await new Promise(resolve => { window.finishPreviewOpen = resolve; });
+      if (window.holdPreviewOpen && args[1].endsWith('/switch')) await new Promise(resolve => { window.finishPreviewOpen = resolve; });
       if (args[1].endsWith('/removed')) return null;
       return { uri:args[1], kind:'folder', path:URI.parse(args[1]).fsPath, name:'Verified folder', artwork:{} };
     }
@@ -1136,26 +1142,39 @@ try {
       await row('Cached account-project').click();
       const open = page.locator('.lp-project-details button[data-key^="open:"]');
       await open.evaluate(b => { b.click(); b.click(); });
+      await row('Cached removed').click(); await open.click();
+      await page.evaluate(() => { window.holdPreviewOpen = true; });
+      await row('Cached switch').click(); await open.click();
       assert.equal(await page.evaluate(() => window.openRequests.length),0);
       await page.evaluate(() => {
         const { owner } = window.previewHint;
-        window.updateAccount({status:window.enhanced?'authenticated':'signed-out',scopeKey:window.enhanced?owner:undefined,workspaceOwner:owner});
+        window.updateAccount({status:window.enhanced?'error':'signed-out',hasAccount:!!window.enhanced,scopeKey:window.enhanced?owner:undefined,workspaceOwner:owner});
         window.publishProjectScope(false,owner); window.resumeStartVisibility();
       });
-      await page.waitForFunction(() => window.openRequests.length === 1);
+      await page.waitForFunction(() => window.openRequests.length === 1 && typeof window.finishPreviewOpen === 'function');
       assert.deepEqual(await page.evaluate(() => window.openRequests[0]), {openables:[{kind:'folderUri',path:'/projects/account-project'}],forceNewWindow:true,noRecentEntry:true});
-      assert.equal(await page.evaluate(() => window.actions.filter(([id])=>id==='studio.internalResolveLibraryPreviewProject').length),1);
-      await row('Cached removed').click(); await open.click(); await row('Cached removed').waitFor({state:'detached'});
+      assert.equal(await page.evaluate(() => window.actions.filter(([id, , uri])=>id==='studio.internalResolveLibraryPreviewProject' && uri.endsWith('/account-project')).length),1);
+      await row('Cached removed').waitFor({state:'detached'});
       assert.equal(await page.evaluate(() => window.readLibraryCache().recent.some(p=>p.name==='Cached removed')),false);
-      await row('Cached switch').click();
-      await page.evaluate(() => { window.holdPreviewOpen=true; }); await open.click();
-      await page.waitForFunction(() => typeof window.finishPreviewOpen==='function');
+      const library = page.locator('.lp-library');
+      await library.locator('.lp-query').fill('');
+      const label = (en, zh) => language === 'zh-cn' ? zh : en;
+      const create = library.getByRole('button',{name:label('New project','新建项目'),exact:true});
+      const importProject = library.getByRole('button',{name:label('Import project','导入项目'),exact:true});
+      // Native window discovery is still held. The local account history already owns these actions.
+      assert.ok(await create.isEnabled()); assert.ok(await importProject.isEnabled());
+      await create.click(); await page.getByRole('dialog').waitFor(); await page.keyboard.press('Escape');
+      await page.evaluate(()=>{window.selectedPaths=['/projects/Imported folder'];});
+      await importProject.click();
+      await library.getByRole('heading',{name:'Imported folder',exact:true}).waitFor();
+      assert.equal(await page.evaluate(()=>window.actions.findLast(([id])=>id==='studio.internalEditWorkspaceHistory')[1] === window.previewHint.owner),true);
+      await row('Account project').click();
+      await library.getByRole('button',{name:label('Run project','运行项目'),exact:true}).click();
+      await page.waitForFunction(()=>window.openRequests.length===2 && window.openRequests[1].studioProjectEntry);
       await page.evaluate(() => { window.changePreview({key:'e'.repeat(64),owner:'b'.repeat(64)}); window.finishPreviewOpen(); window.resumeHistory(); window.releasePreviewScan(); });
-      await row('Cached switch').waitFor({state:'detached'});
-      assert.equal(await page.evaluate(() => window.openRequests.length),1);
-      assert.equal(await page.locator('.lp-library .lp-query').inputValue(),'Cached');
+      assert.equal(await page.evaluate(() => window.openRequests.length),2);
       await page.evaluate(() => window.cleanup()); assert.deepEqual(errors,[]); await page.close();
-      console.log(`${stem}: preview before full scan, deduplicated verified open, removed item and account switch passed`); continue;
+      console.log(`${stem}: cached preview, offline local run/create/import, removed item and account switch passed`); continue;
     }
     if (folderBotsOnly) {
       await page.evaluate(() => {

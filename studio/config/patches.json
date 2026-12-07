@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "9abb56579106f0c9b3ba67a21ed2dcc4ace72cb1",
+  "commit": "e323c8eb80d3fb28c6f39f08e21210f3a3903b56",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -210,6 +210,7 @@
     "0213-studio-bot-credential-pages.patch": "374e61c93902acc185fe5a2d803248ce67cf642940472eda9db8fc083a9a11d6",
     "0214-studio-published-project-artwork.patch": "32528f8841b34a1b58298c1edcf71e2048091aca5f9aee1e9cf7a439504a1dc6",
     "0215-studio-store-import-progress.patch": "402b991509907feb2ee003938ba66ba048fe46d3bcb184059dfbfa71f3bbfb0a",
-    "0216-studio-library-copy-identity.patch": "1d5866953ee13575e9ecf903bf8bd7e287fcc0e2d21f59f124c0b54dc16ac961"
+    "0216-studio-library-copy-identity.patch": "1d5866953ee13575e9ecf903bf8bd7e287fcc0e2d21f59f124c0b54dc16ac961",
+    "0217-studio-restore-local-library-actions.patch": "6f3dc857eccf9a94bf3d2b182459c1aaa4d279e4ba09401ed008c5da30aed7bd"
   }
 }

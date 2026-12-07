@@ -218,6 +218,13 @@ export class Account {
 
   getState(): AccountState { return { ...this.state, user: this.state.user && { ...this.state.user } }; }
   getSession(): LoginSession | undefined { return this.verified ? this.session : undefined; }
+  /** Selects local files only. Network callers use getSession()/getConnection(). */
+  getLocalWorkspaceIdentity(): { serverUrl: string; user: { userId: string } } | undefined {
+    const session = this.session;
+    if (!session || typeof session.user?.userId !== 'string' || !session.user.userId.trim()) return;
+    if (session.expiresAt !== undefined && !(Date.parse(session.expiresAt) > Date.now())) return;
+    return { serverUrl: this.state.serverUrl, user: { userId: session.user.userId } };
+  }
   getConnection(): Connection | undefined {
     const session = this.getSession();
     return session ? { serverUrl: session.serverUrl, accessToken: session.accessToken,
@@ -259,15 +266,23 @@ export class Account {
     await this.writes;
   }
 
-  async restore(): Promise<void> {
+  async restore(onLocalRead?: () => void): Promise<void> {
+    let verification: Promise<void> | undefined;
+    try {
+      const epoch = await this.readStoredSession();
+      if (epoch !== undefined && epoch === this.epoch) verification = this.verifySession(false);
+    } finally { onLocalRead?.(); }
+    await verification;
+  }
+
+  private async readStoredSession(): Promise<number | undefined> {
     const readingEpoch = this.epoch;
     await this.writes.catch(() => undefined);
     const encoded = await this.secrets.get();
     if (readingEpoch !== this.epoch) { return; }
     if (this.initialized && encoded === this.stored) {
       // A transient verification failure must not strand a cached session.
-      if (this.session && this.state.status === 'error') { await this.verifySession(false); }
-      return;
+      return this.session && this.state.status === 'error' ? this.epoch : undefined;
     }
     this.initialized = true;
     this.stored = encoded;
@@ -282,7 +297,7 @@ export class Account {
         this.aiConnection = undefined;
         await this.save(undefined, epoch); this.update('signed-out'); return;
       }
-      if (saved.expiresAt && Date.parse(saved.expiresAt) <= Date.now()) {
+      if (saved.expiresAt !== undefined && !(typeof saved.expiresAt === 'string' && Date.parse(saved.expiresAt) > Date.now())) {
         this.aiConnection = undefined;
         await this.save(undefined, epoch); this.update('expired', t("Sign-in expired. Sign in again.")); return;
       }
@@ -290,7 +305,7 @@ export class Account {
       this.session = saved;
       this.verified = previous?.serverUrl === saved.serverUrl && previous.accessToken === saved.accessToken;
       // Shared-secret notifications must not start a write/restore loop across windows.
-      await this.verifySession(false);
+      return epoch;
     } catch {
       if (epoch !== this.epoch) { return; }
       this.session = undefined;

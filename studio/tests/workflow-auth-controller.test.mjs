@@ -10,7 +10,7 @@ import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
 
 const compiled = await build({ stdin: { resolveDir: process.cwd(), contents: `
-  export { AccountController } from './extensions/studio-workstation/src/workflow-auth.ts';
+  export { AccountController, studioAuthChannel } from './extensions/studio-workstation/src/workflow-auth.ts';
   export { LocalAccountSessions } from './extensions/studio-workstation/src/account-sessions-node.ts';
 ` }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const compiledUserSettings = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-user-settings.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
@@ -22,9 +22,9 @@ class Emitter {
   dispose() { this.listeners.clear(); }
 }
 
-async function fixture(t, { signedIn = true, sessionCookie, platform = true, connect = signedIn && platform, launchpad = false, serverUrl = 'http://127.0.0.1:7126', uiKind = 1, localStoragePath, productInfo } = {}) {
+async function fixture(t, { signedIn = true, sessionCookie, platform = true, connect = signedIn && platform, launchpad = false, serverUrl = 'http://127.0.0.1:7126', uiKind = 1, localStoragePath, productInfo, workspaceFactory, startupFetch } = {}) {
   const focus = new Emitter(), secretsChanged = new Emitter(), configuration = new Emitter(), intervals = new Set(), sessions = [];
-  const f = { profile: { userId: 'user', email: 'user@example.test', displayName: 'User', avatarUrl: 'data:image/png;base64,b2xk' }, languagePreference: 'system', requests: 0, requestUrls: [], statuses: [], messages: [], opened: [], copied: [], commands: new Map(), executed: [], serializers: new Map(), panels: [] };
+  const f = { fetch: startupFetch, profile: { userId: 'user', email: 'user@example.test', displayName: 'User', avatarUrl: 'data:image/png;base64,b2xk' }, languagePreference: 'system', requests: 0, requestUrls: [], statuses: [], messages: [], opened: [], copied: [], commands: new Map(), executed: [], serializers: new Map(), panels: [] };
   const defaults = { 'editor.fontSize': 14, 'studio.project.serverUrl': 'https://obsolete.example.test' };
   const user = {}, workspace = {}, writes = [];
   const saved = new Map();
@@ -114,11 +114,11 @@ async function fixture(t, { signedIn = true, sessionCookie, platform = true, con
   const context = { extension: { packageJSON: { version: '0.1.0' } }, subscriptions: [], secrets: {
     get: async key => { secretReads.push(key); unavailable(); return saved.has(key) ? saved.get(key) : key.startsWith('studio.project') ? stored : undefined; },
     store: async (key, value) => { unavailable(); saved.set(key, value); }, delete: async key => { unavailable(); saved.set(key, undefined); }, onDidChange: secretsChanged.event } };
-  const controller = new module.exports.AccountController(context, undefined, platform, serverUrl, value => createHash('sha256').update(value).digest('hex'), undefined, localSessions);
+  const controller = new module.exports.AccountController(context, undefined, platform, serverUrl, value => createHash('sha256').update(value).digest('hex'), undefined, localSessions, workspaceFactory);
   await controller.initialize();
   t.after(() => { controller.dispose(); localSessions?.dispose(); });
   if (connect) await controller.connect();
-  return Object.assign(f, { controller, intervals, sessions, vscode, user, workspace, writes, secretReads, saved, localSessions,
+  return Object.assign(f, { controller, intervals, sessions, vscode, user, workspace, writes, secretReads, saved, localSessions, sessionKey: `studio.project.account.${module.exports.studioAuthChannel}`,
     secretChanged: key => secretsChanged.fire({ key }),
     focus: focused => { vscode.window.state.focused = focused; focus.fire({ focused }); },
     poll: () => { for (const timer of intervals) { timer.callback(); } },
@@ -943,4 +943,27 @@ test('the avatar menu exposes only public profile data and refreshes both the me
   assert.equal(local.commands.get('studio.internalGetAccountMenuState')().storeScopeKey, undefined);
   assert.equal(read().email, undefined);
   assert.equal(read().avatarUrl, undefined);
+});
+
+
+test('the desktop library restores its local owner while verification is pending and after a network failure', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'studio-local-library-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const initial = await fixture(t, { localStoragePath: directory, connect: false });
+  const serverUrl = 'http://127.0.0.1:7126', userId = initial.profile.userId;
+  const saved = JSON.stringify({ serverUrl, accessToken: 'test-token', apiKeyId: 'test-key', user: initial.profile, expiresAt: '2099-01-01T00:00:00Z' });
+  await initial.localSessions.store(initial.sessionKey, saved);
+  let reject, calls = 0;
+  const f = await fixture(t, { localStoragePath: directory, connect: false, launchpad: true, workspaceFactory: owner => ({ owner }),
+    startupFetch: url => { if (url.endsWith('/api/auth/me')) { calls++; return new Promise((_resolve, no) => { reject = no; }); } } });
+  await until(() => !!reject);
+  await f.controller.waitForWorkspaceAccount();
+  const expected = createHash('sha256').update(JSON.stringify([serverUrl, userId])).digest('hex');
+  assert.equal(f.controller.workspaceRestoring, false);
+  const local = f.controller.workspace(); assert.equal(local.owner, expected);
+  assert.equal(f.controller.getConnection(), undefined); assert.equal(f.controller.getAccountScopeKey(), undefined);
+  reject(new Error('offline')); await until(() => f.controller.getState().status === 'error');
+  assert.equal(f.controller.workspace(), local); assert.equal(f.controller.getConnection(), undefined); assert.equal(calls, 1);
+  f.fetch = () => Response.json({ errCode: 401, errMessage: 'Expired', data: null }, { status: 401 });
+  await f.controller.connect(); assert.equal(f.controller.workspace().owner, 'local'); assert.equal(f.controller.getConnection(), undefined);
 });

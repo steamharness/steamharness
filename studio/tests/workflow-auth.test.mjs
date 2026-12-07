@@ -200,6 +200,7 @@ test('restoring credentials requires server verification and survives a temporar
   await restored.restore();
   assert.equal(restored.getState().status, 'error');
   assert.equal(restored.getConnection(), undefined);
+  assert.equal(restored.getLocalWorkspaceIdentity()?.user.userId, f.account.getState().user.userId);
   assert.equal(f.stored, saved);
   f.unavailable = false;
   await restored.verify();
@@ -213,6 +214,7 @@ test('expired or revoked credentials clear the stored session and cannot reach a
   f.token = 'revoked-token';
   await f.account.verify();
   assert.equal(f.account.getState().status, 'expired');
+  assert.equal(f.account.getLocalWorkspaceIdentity(), undefined);
   assert.equal(f.account.getConnection(), undefined);
   assert.equal(f.stored, undefined);
   f.stored = JSON.stringify({ serverUrl, accessToken: token, expiresAt: '2000-01-01T00:00:00Z' });

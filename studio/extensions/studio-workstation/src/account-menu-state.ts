@@ -2,7 +2,7 @@ import { resolvePrincipalAvatarUrl } from '../../../../shared/avatar-fallback/in
 import { t } from './localization';
 import type { AccountState } from './workflow-auth-client';
 
-export function accountScopeKey(state: AccountState, digest?: (value: string) => string): string | undefined {
+export function accountScopeKey(state: { serverUrl: string; user?: { userId: string } }, digest?: (value: string) => string): string | undefined {
   return state.user?.userId ? digest?.(JSON.stringify([state.serverUrl, state.user.userId])) : undefined;
 }
 

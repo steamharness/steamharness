@@ -256,12 +256,15 @@ export class AccountController implements vscode.Disposable {
     // Rendering the launchpad or signing in does not need third-party model keys.
     if (this.sessions === this.context.secrets) await this.loadUserModels();
     if (this.platform && (this.workspaceFactory || vscode.env.uiKind === vscode.UIKind.Web)) {
-      // Both entry points need the account before choosing the initial run-history directory.
-      const restoring = this.connect().then(() => undefined, () => undefined).finally(() => {
+      // A local desktop session identifies its on-disk library before the Server responds.
+      const localReady = new Promise<void>(resolve => {
+        const ready = () => resolve();
+        void this.connect(this.usesDesktopSessionFiles ? ready : undefined).then(ready, ready);
+      });
+      this.initialWorkspaceAccount = localReady.finally(() => {
         this.initialWorkspaceAccount = undefined;
         if (!this.lifetime.signal.aborted) this.change.fire(this.getState());
       });
-      this.initialWorkspaceAccount = restoring;
     }
   }
   private menuState() {
@@ -271,19 +274,21 @@ export class AccountController implements vscode.Disposable {
   waitForWorkspaceAccount(): Promise<unknown> | undefined { return this.initialWorkspaceAccount; }
   get sharesWorkspace(): boolean { return !!this.workspaceFactory; }
   get workspaceRestoring(): boolean { return this.sharesWorkspace && !!this.initialWorkspaceAccount; }
+  private get usesDesktopSessionFiles(): boolean {
+    return vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName && this.sessions !== this.context.secrets;
+  }
   workspace(): AccountWorkspace | undefined {
-    const session = this.account.getSession();
-    const owner = this.workspaceFactory && session && (!session.expiresAt || Date.parse(session.expiresAt) > Date.now())
-      ? accountScopeKey(this.account.getState(), this.digest) : undefined;
+    const identity = (this.usesDesktopSessionFiles || this.account.getSession()) ? this.account.getLocalWorkspaceIdentity() : undefined;
+    const owner = identity && accountScopeKey(identity, this.digest);
     if (!this.workspaceFactory) { this.activeWorkspace = undefined; return; }
     if (this.activeWorkspace?.owner !== (owner || 'local')) this.activeWorkspace = this.workspaceFactory(owner || 'local');
     return this.activeWorkspace;
   }
-  async connect(): Promise<Connection | undefined> {
+  async connect(onLocalRead?: () => void): Promise<Connection | undefined> {
     if (!this.platform) return undefined;
     const loaded = this.onlineOpened;
     this.onlineOpened = true;
-    this.pendingRestore ??= (loaded && this.account.getSession() ? this.account.verify() : this.account.restore())
+    this.pendingRestore ??= (loaded && this.account.getSession() ? this.account.verify() : this.account.restore(onLocalRead))
       .finally(() => { this.pendingRestore = undefined; });
     await this.pendingRestore;
     return this.account.getState().status === 'authenticated' ? this.account.getConnection() : undefined;
