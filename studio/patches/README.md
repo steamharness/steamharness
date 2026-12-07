@@ -117,3 +117,5 @@
 `0223-studio-library-group-filters.patch` 让展开的分组按当前项目标签筛选卡片。
 
 `0225-studio-library-hover-pin.patch` 在鼠标移到项目行或键盘聚焦图钉时，悬浮显示固定操作。
+
+`0226-studio-library-startup-appearance.patch` 让桌面启动台在后台核对账号和项目时保留上次的卡片名称、头像和多入口图标。

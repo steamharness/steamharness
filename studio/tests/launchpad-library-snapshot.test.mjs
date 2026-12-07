@@ -71,3 +71,39 @@ test('preview writes only bounded card fields; verified removal and empty librar
   assert.ok(value.length<=512_000); assert.ok(cache.read(a).recent.length<=200);
   value='{'; assert.equal(cache.read(a),undefined);
 });
+
+test('older snapshots restore multi-entry marks and new snapshots keep inline artwork and Store source identity', () => {
+  const a = scope('A'), icon = 'data:image/svg+xml,%3Csvg/%3E';
+  const row = { uri:'file:///works/tool', name:'Tool', kind:'folder', distribution:'source', storeImported:true,
+    entryTypes:['bot','workflow'], artwork:{accentColor:'#abcdef'}, avatarUrl:icon };
+  let raw = JSON.stringify({key:a.key, recent:[], builtins:[row]});
+  const cache = new StudioLibrarySnapshot({get:()=>raw, store(_key, value){ raw=value; }});
+  assert.deepEqual(cache.read(a).builtins[0].artwork.entryTypes, ['bot','workflow']);
+  cache.write(a,[{...row,artwork:{entries:[icon,icon,'https://private.example/icon'],backgroundColor:'#fafafa',files:['private.txt']}}],[]);
+  const saved = cache.read(a).recent[0];
+  assert.deepEqual(saved.artwork.entries,[icon,icon]); assert.equal(saved.artwork.backgroundColor,'#fafafa');
+  assert.equal(saved.storeImported,true); assert.doesNotMatch(raw,/private/u);
+});
+
+test('Store appearance is bounded, scoped and display-only; a verified delisting clears the saved overlay', () => {
+  const data = new Map();
+  const cache = new StudioLibrarySnapshot({get:key=>data.get(key),store:(key,value)=>data.set(key,value)});
+  const a=scope('A'), b=scope('B'), id='2620ce6f-f012-46fc-9326-2cf1bf9eb5d0';
+  const local = {uri:'file:///works/a',kind:'folder',name:'Local manifest',projectId:id};
+  cache.write(a,[local],[]);
+  const appearance = cache.readAppearance(a,'zh-cn'); appearance.categoryLabel='筛选';
+  const listing = {name:'Listed name',avatarUrl:'data:image/png;base64,'+'A'.repeat(24_000),accentColor:'#112233',backgroundColor:'#abcdef',coverKey:'private key',accessToken:'secret'};
+  cache.updateListings(a,'zh-cn',appearance,{[id]:listing},[id]);
+  assert.equal(cache.read(a).recent[0].name,'Local manifest');
+  assert.deepEqual(cache.readAppearance(a,'zh-cn').listings[id], {name:listing.name,avatarUrl:listing.avatarUrl,accentColor:listing.accentColor,backgroundColor:listing.backgroundColor});
+  assert.equal(cache.readAppearance(a,'en').categoryLabel,undefined);
+  assert.equal(cache.readAppearance(a,'zh-cn').categoryLabel,'筛选');
+  assert.deepEqual(cache.readAppearance(b,'zh-cn').listings,{});
+  assert.deepEqual(cache.readAppearance({...a,expiresAt:0},'zh-cn').listings,{});
+  const ids=Array.from({length:230},(_,i)=>`2620ce6f-f012-46fc-9326-${String(i).padStart(12,'0')}`);
+  cache.updateListings(a,'en',appearance,Object.fromEntries(ids.map(key=>[key,listing])),ids);
+  assert.ok(Object.keys(appearance.listings).length<=200);
+  for (const value of data.values()) { assert.ok(value.length<=512_000); assert.doesNotMatch(value,/private key|secret/u); }
+  cache.updateListings(a,'en',appearance,{},ids);
+  assert.deepEqual(cache.readAppearance(a,'en').listings,{});
+});

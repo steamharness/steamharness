@@ -1,0 +1,605 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadCards.ts b/src/vs/workbench/browser/studioLaunchpadCards.ts
+index 43cffbf37f8c7f7c18bddfdd8fa08451c80e64a1..8e2933a944edddec6898e13e4f52f2c4760b631f 100644
+--- a/src/vs/workbench/browser/studioLaunchpadCards.ts
++++ b/src/vs/workbench/browser/studioLaunchpadCards.ts
+@@ -25,6 +25,9 @@ export interface LibraryArtwork {
+ }
+ 
+ export interface LaunchpadProject extends StudioProjectDetails {
++	previewOnly?: true;
++	/** Presentation lookup only; never use a cached ID for a project action. */
++	previewProjectId?: string;
+ 	pinnedAt?: number;
+ 	publishedCoverKey?: string;
+ 	artwork?: LibraryArtwork;
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 161b91a96f2dc5faa3805db0b41bd11827c9bc6f..0c93692884db9becb52a18bd22ab80dcded1f2b5 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -15,7 +15,7 @@ import { IContextMenuService } from '../../platform/contextview/browser/contextV
+ import type { IHoverService } from '../../platform/hover/browser/hover.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+ import { projectDetails, type StudioRuntimeDependencyReader } from './studioProjectDetails.js';
+-import { PublishedProjectLookup, type PublishedReader } from './studioPublishedProjects.js';
++import { PublishedProjectLookup, type LibraryAppearance, type PublishedProjects, type PublishedReader } from './studioPublishedProjects.js';
+ import { listingLabel, projectPurpose, publishedBadge, projectBotAction, projectBotManagementLabel, projectDetailActionGroup, projectRuntimeDependencyView, type ProjectBotAction } from './studioProjectDetailsView.js';
+ import { projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from './studioProjectUsage.js';
+ import { edition, LaunchpadProject, libraryArtwork, openProjectLabel, projectMark } from './studioLaunchpadCards.js';
+@@ -41,12 +41,13 @@ interface DetailActionState { key: string; items: LibraryDetailAction[]; loading
+ 
+ export interface LibraryActions {
+ 	readPublished?: PublishedReader;
++	rememberPublished?(key: string, result: PublishedProjects, ids: readonly string[]): void;
+ 	storeAvailable?(): boolean;
+ 	publishedCover?(key: string): Promise<string | undefined>;
+ 	create(): void;
+ 	importProjects(): void;
+ 	project(p: LaunchpadProject, entryId?: string): void;
+-	openPreview?(p: LaunchpadProject): Promise<void>;
++	openPreview?(p: LaunchpadProject, scopeKey?: string): Promise<void>;
+ 	runProject?(p: LaunchpadProject, entryId?: string): void;
+ 	canMountBotManagement?(kind: Exclude<ProjectBotAction, 'credentials'>, project: LaunchpadProject): boolean;
+ 	mountBotManagement?(kind: Exclude<ProjectBotAction, 'credentials'>, project: LaunchpadProject, entryId: string | undefined, modal: LibraryBotModal): void;
+@@ -104,6 +105,7 @@ export class LaunchpadLibrary extends Disposable {
+ 	private projects = new Map<string, LaunchpadProject>();
+ 	private originals = new Map<string, LaunchpadProject>();
+ 	private readonly published = new PublishedProjectLookup();
++	private appearance?: LibraryAppearance;
+ 	private history = new Set<string>();
+ 	private selected?: string;
+ 	private selectedGroup?: LibraryGroupSelection;
+@@ -163,14 +165,14 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.element.append(rail, this.shelf);
+ 	}
+ 
+-	update(recent: LaunchpadProject[], windows: LaunchpadProject[], canCreate: boolean, actionScope: string, category?: LibraryProjectCategory, builtinProjects: LaunchpadProject[] = [], loading = false, preview = false, workspaceOwner?: string): void {
++	update(recent: LaunchpadProject[], windows: LaunchpadProject[], canCreate: boolean, actionScope: string, category?: LibraryProjectCategory, builtinProjects: LaunchpadProject[] = [], loading = false, preview = false, workspaceOwner?: string, appearance?: LibraryAppearance): void {
+ 		this.createButton.disabled = loading || preview || !canCreate;
+ 		this.importButton.disabled = loading || preview;
+ 		const wasLoading = !this.loading.hidden;
+ 		if (actionScope !== this.actionScope || workspaceOwner !== this.workspaceOwner) {
+ 			this.variantExpansion.clear(); this.searchCollapsed.clear(); this.selectedGroup = undefined;
+ 		}
+-		const libraryChanged = preview !== this.preview || workspaceOwner !== this.workspaceOwner || loading && !wasLoading;
++		const libraryChanged = preview !== this.preview || workspaceOwner !== this.workspaceOwner || appearance?.key !== this.appearance?.key || loading && !wasLoading;
+ 		if (libraryChanged || actionScope !== this.actionScope) {
+ 			++this.actionRevision;
+ 			if (libraryChanged) { this.selectedGroup = undefined; ++this.localActionRevision; this.detailActionStates.clear(); }
+@@ -182,9 +184,11 @@ export class LaunchpadLibrary extends Disposable {
+ 		this.actionScope = actionScope;
+ 		this.workspaceOwner = workspaceOwner;
+ 		this.preview = preview;
++		this.appearance = appearance;
+ 		if (wasLoading !== loading) {
+ 			this.loading.hidden = !loading;
+ 			if (loading) {
++				this.categoryButton.hidden = true;
+ 				this.projectUsage();
+ 				this.projects = new Map();
+ 				this.index.replaceChildren();
+@@ -194,16 +198,17 @@ export class LaunchpadLibrary extends Disposable {
+ 			} else { this.content.removeAttribute('aria-busy'); }
+ 		}
+ 		if (loading) { this.published.update([], '', undefined, () => {}); this.originals.clear(); this.signature = ''; return; }
+-		const signature = JSON.stringify([recent, windows, actionScope, workspaceOwner, category, builtinProjects, preview]); if (signature === this.signature) { this.readPublished(); return; }
++		const signature = JSON.stringify([recent, windows, actionScope, workspaceOwner, category, builtinProjects, preview, appearance?.key, appearance?.categoryLabel]); if (signature === this.signature) { this.readPublished(); return; }
+ 		this.signature = signature; this.history = new Set(recent.map(p => p.uri));
+ 		this.category = category;
+ 		this.linkedProjects = new Set(category?.projectUris);
+-		this.categoryButton.textContent = category?.label ?? '';
++		this.categoryButton.textContent = category?.label ?? appearance?.categoryLabel ?? '';
+ 		if (!category && this.filter === 'product') {
+ 			this.filter = 'all';
+ 			if (document.activeElement === this.categoryButton) { this.filters.querySelector<HTMLButtonElement>('[data-id="all"]')?.focus(); }
+ 		}
+-		this.categoryButton.hidden = !category;
++		this.categoryButton.hidden = !this.categoryButton.textContent;
++		this.categoryButton.disabled = !category;
+ 		const previously = this.projects;
+ 		this.projects = new Map(recent.map(p => [p.uri, p]));
+ 		for (const p of windows) { if (!this.projects.has(p.uri)) { this.projects.set(p.uri, p); } }
+@@ -226,18 +231,32 @@ export class LaunchpadLibrary extends Disposable {
+ 	}
+ 
+ 	private readPublished(): void {
+-		this.published.update([...this.originals.values()].flatMap(p => !this.preview && !p.builtin && !p.managed && p.projectId ? [p.projectId] : []),
+-			`${this.workspaceOwner ?? ''}/${this.actionScope}`, this.actions.readPublished, () => {
++		const key = this.appearance?.key;
++		this.published.update([...this.originals.values()].flatMap(p => !this.preview && !p.previewOnly && !p.builtin && !p.managed && p.projectId ? [p.projectId] : []),
++			`${key ?? ''}/${this.workspaceOwner ?? ''}/${this.actionScope}`, this.actions.readPublished, (result, ids) => {
+ 				if (this._store.isDisposed) { return; }
+-				this.applyPublished(); this.render();
++				if (key && result) { this.actions.rememberPublished?.(key, result, ids); }
++				const previous = this.projects;
++				this.applyPublished();
++				// Keep focus, decoded images and scroll position when verification confirms the same cards.
++				for (const [uri, p] of this.projects) {
++					const old = previous.get(uri);
++					if (!old || old.name !== p.name || old.avatarUrl !== p.avatarUrl || old.published !== p.published ||
++						old.publishedCoverKey !== p.publishedCoverKey || old.artwork?.accentColor !== p.artwork?.accentColor ||
++						old.artwork?.backgroundColor !== p.artwork?.backgroundColor || uri === this.selected && old.listingStatus !== p.listingStatus) {
++						this.render(); break;
++					}
++				}
+ 			});
+ 	}
+ 
+ 	private applyPublished(): void {
+ 		this.projects = new Map([...this.originals].map(([uri,p]) => {
+-			const info = !p.builtin && !p.managed ? this.published.get(p.projectId) : undefined;
++			const id = !p.builtin && !p.managed ? p.projectId ?? p.previewProjectId : undefined;
++			const cached = id && this.appearance && Object.hasOwn(this.appearance.listings, id) ? this.appearance.listings[id] : undefined;
++			const info = id && this.published.status(id) === 'unknown' ? cached : this.published.get(id);
+ 			if (!info) { return [uri, p.projectId && !p.builtin && !p.managed && !this.preview && this.actions.readPublished && this.actions.storeAvailable?.() !== false ? { ...p, listingStatus: this.published.status(p.projectId) } : p]; }
+-			return [uri, { ...p, name: info.name, avatarUrl: info.avatarUrl, published: true, publishedCoverKey: info.coverKey,
++			return [uri, { ...p, name: info.name, avatarUrl: info.avatarUrl || p.avatarUrl, published: true, publishedCoverKey: info.coverKey,
+ 				artwork: { entries: [info.avatarUrl], accentColor: info.accentColor, backgroundColor: info.backgroundColor } }];
+ 		}));
+ 		this.variants = libraryVariants([...this.projects.values()].filter(p => !p.builtin), this.t);
+@@ -270,13 +289,15 @@ export class LaunchpadLibrary extends Disposable {
+ 
+ 	private manage(p: LaunchpadProject, origin: HTMLElement, point?: { x: number; y: number }): void {
+ 		const t = this.t;
++		const preview = this.preview || p.previewOnly;
++		const scopeKey = this.appearance?.key;
+ 		const revision = this.actionRevision;
+ 		const action = (id: string, label: string, run: () => void) => toAction({ id: `studio.library.${id}`, label, run: () => {
+ 			if (revision === this.actionRevision && this.loading.hidden && this.projects.has(p.uri)) { run(); }
+ 		} });
+ 		const items: IAction[] = [action('details', t('View details', '查看详情'), () => this.show(p.uri)),
+-			action('open', this.preview ? t('Open project', '打开项目') : this.actions.openLabel?.(p) ?? openProjectLabel(p, t), () => this.preview ? this.actions.openPreview?.(p) : this.actions.project(p))];
+-		if (this.preview) {
++			action('open', preview ? t('Open project', '打开项目') : this.actions.openLabel?.(p) ?? openProjectLabel(p, t), () => preview ? this.actions.openPreview?.(p, scopeKey) : this.actions.project(p))];
++		if (preview) {
+ 			this.actions.contextMenu.showContextMenu({ getAnchor: () => point ?? origin, getActions: () => items, autoSelectFirstItem: !point });
+ 			return;
+ 		}
+@@ -326,7 +347,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		if (this.preview || !this.actions.readActivity || this.readingActivity || !this.projects.size) { return; }
+ 		const projects = this.projects;
+ 		const scope = this.actionScope;
+-		const candidates = [...projects.values()].filter(p => !p.missing && (p.projectId || p.managed))
++		const candidates = [...projects.values()].filter(p => !p.previewOnly && !p.missing && (p.projectId || p.managed))
+ 			.map(({ uri, projectId, distribution, managed }) => ({ uri, projectId, distribution, managed }));
+ 		this.readingActivity = true;
+ 		try {
+@@ -546,7 +567,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		const lineFor = (p: LaunchpadProject, nested: boolean) => {
+ 			const project = row(p, nested);
+ 			const line = element('div', 'lp-index-line'); line.append(project);
+-			if (!this.preview && !p.builtin && this.actions.setPinned) {
++			if (!this.preview && !p.previewOnly && !p.builtin && this.actions.setPinned) {
+ 				const pin = button('', p.pinnedAt ? 'pinned' : 'pin', () => this.actions.setPinned!(p, !p.pinnedAt), 'lp-index-pin');
+ 				pin.dataset.key = 'pin:' + p.uri;
+ 				pin.title = `${this.pinLabel(p)}: ${project.getAttribute('aria-label') ?? p.name}`; pin.setAttribute('aria-label', pin.title);
+@@ -701,13 +722,14 @@ export class LaunchpadLibrary extends Disposable {
+ 				}
+ 				restoreFocus();
+ 			};
+-			if (this.preview) {
++			if (this.preview || selected.previewOnly) {
++				const scopeKey = this.appearance?.key;
+ 				this.projectUsage();
+ 				this.runtimeDependencies = undefined;
+ 				const open = button(t('Open project', '打开项目'), 'open-in-window', async () => {
+ 					if (open.disabled) { return; }
+ 					open.disabled = true; open.setAttribute('aria-busy', 'true');
+-					try { await this.actions.openPreview?.(selected); }
++					try { await this.actions.openPreview?.(selected, scopeKey); }
+ 					finally { open.disabled = false; open.removeAttribute('aria-busy'); }
+ 				}, 'studio-project-action lp-primary');
+ 				open.dataset.key = 'open:' + selected.uri;
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index b7f39598dbcbabf37d53944078c086663478da4c..0884739c136363e17dd4cb01ecac6b7aac318b04 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -16,6 +16,7 @@ import { LaunchpadStore, StoreActions } from './studioLaunchpadStore.js';
+ import { StudioLaunchpadStoreFrame } from './studioLaunchpadStoreFrame.js';
+ import { StudioLaunchpadUpdate, type LaunchpadVersion } from './studioLaunchpadUpdate.js';
+ import { projectAvatarSource } from './studioProjectDetails.js';
++import type { LibraryAppearance } from './studioPublishedProjects.js';
+ 
+ export type { LaunchpadProject, LaunchpadAccount, LaunchpadInbox };
+ export interface LaunchpadState {
+@@ -26,6 +27,7 @@ export interface LaunchpadState {
+ 	libraryCategory?: LibraryProjectCategory;
+ 	libraryLoading?: boolean;
+ 	libraryPreview?: boolean;
++	libraryAppearance?: LibraryAppearance;
+ }
+ interface LaunchpadActions extends LibraryActions, StoreActions {
+ 	importLink(): void;
+@@ -218,7 +220,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		const preview = notice ? `${notice.title}${notice.detail ? `: ${notice.detail}` : ''}` : '';
+ 		if (this.noticeContent.textContent !== preview) { this.noticeContent.textContent = this.latestNotice.title = preview; }
+ 		this.bell.classList.toggle('lp-has-unread', state.notificationUnread);
+-		this.library.update(state.recent, state.windows, state.canCreate, state.platform && state.account?.signedIn ? state.account.scopeKey ?? 'signed-in' : '', state.libraryCategory, state.builtinProjects, state.libraryLoading, state.libraryPreview, state.account?.workspaceOwner);
++		this.library.update(state.recent, state.windows, state.canCreate, state.platform && state.account?.signedIn ? state.account.scopeKey ?? 'signed-in' : '', state.libraryCategory, state.builtinProjects, state.libraryLoading, state.libraryPreview, state.account?.workspaceOwner, state.libraryAppearance);
+ 		this.updateStoreVisibility();
+ 		this.profile?.update(this.active === 'profile', state.platform, state.account, state.inbox, state.notices, state.notificationUnread, state.dismissedSocialNoticeIds);
+ 		this.picker.update();
+diff --git a/src/vs/workbench/browser/studioPublishedProjects.ts b/src/vs/workbench/browser/studioPublishedProjects.ts
+index 7f12e820a268275810a781ae8475b13172d460b9..009e76ba3b77f7baa24b7380c5f82a85f6f72c80 100644
+--- a/src/vs/workbench/browser/studioPublishedProjects.ts
++++ b/src/vs/workbench/browser/studioPublishedProjects.ts
+@@ -12,6 +12,12 @@ export interface PublishedProject {
+ }
+ export type PublishedProjects = Record<string, PublishedProject>;
+ export type PublishedReader = (ids: readonly string[]) => Promise<PublishedProjects | undefined>;
++export interface LibraryAppearance {
++	key: string;
++	listings: PublishedProjects;
++	listingsKnown?: boolean;
++	categoryLabel?: string;
++}
+ 
+ /** A transient presentation overlay. Never persist remote names or artwork into the scanned library. */
+ export class PublishedProjectLookup {
+@@ -20,13 +26,13 @@ export class PublishedProjectLookup {
+ 	private items: PublishedProjects = {};
+ 	private verified = new Set<string>();
+ 	private request = 0;
+-	private changed?: () => void;
++	private changed?: (result: PublishedProjects | undefined, ids: readonly string[]) => void;
+ 	get(id?: string): PublishedProject | undefined { return id && Object.hasOwn(this.items, id) ? this.items[id] : undefined; }
+ 	status(id: string): 'listed' | 'unlisted' | 'unknown' {
+ 		if (this.get(id)) { return 'listed'; }
+ 		return this.verified.has(id) ? 'unlisted' : 'unknown';
+ 	}
+-	update(ids: readonly string[], scope: string, read: PublishedReader | undefined, changed: () => void): void {
++	update(ids: readonly string[], scope: string, read: PublishedReader | undefined, changed: (result: PublishedProjects | undefined, ids: readonly string[]) => void): void {
+ 		this.changed = changed;
+ 		const projects = [...new Set(ids)].sort();
+ 		const key = JSON.stringify([scope, projects]);
+@@ -40,7 +46,7 @@ export class PublishedProjectLookup {
+ 			if (request !== this.request) { return; }
+ 			this.items = result ?? {};
+ 			this.verified = new Set(result ? projects : []);
+-			this.changed?.();
++			this.changed?.(result, projects);
+ 		});
+ 	}
+ }
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index 019988eb2cee9ac521e33fd240ef1f1c13133846..a800f3dff7726b4b74b0aafdc6756124c5efee26 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -60,6 +60,7 @@ import { CatalogPage } from '../browser/studioLaunchpadStore.js';
+ import { StudioLaunchpadStoreFrame } from '../browser/studioLaunchpadStoreFrame.js';
+ import { LaunchpadProjectMetadata, projectCoverReader, setLibraryPinned } from '../browser/studioLaunchpadCards.js';
+ import type { LibraryDetailAction, LibraryProjectCategory } from '../browser/studioLaunchpadLibrary.js';
++import type { LibraryAppearance } from '../browser/studioPublishedProjects.js';
+ import { StudioLaunchpadSettings } from '../browser/studioLaunchpadSettings.js';
+ import '../browser/media/studioLaunchpad.css';
+ 
+@@ -81,7 +82,8 @@ export class StudioLaunchpad extends Disposable {
+ 	private previewScope?: LibraryPreviewScope;
+ 	private blockedOwner?: string;
+ 	private preview?: LibrarySnapshot;
+-	private presentedPreview?: LibrarySnapshot;
++	private appearance?: LibraryAppearance;
++	private presentedPreview = new Map<string, LaunchpadProject>();
+ 	private previewEpoch = 0;
+ 	private readonly scopeChange = this._register(new Emitter<void>());
+ 	private readonly previewOpens = new Set<string>();
+@@ -117,6 +119,7 @@ export class StudioLaunchpad extends Disposable {
+ 	private readonly refreshLibraryCategory = this._register(new RunOnceScheduler(() => void this.readLibraryProducts(), 100));
+ 	private readonly refreshBuiltins = this._register(new RunOnceScheduler(() => void this.readBuiltins(), 100));
+ 	private readonly builtinReads = this._register(new Throttler());
++	private readonly startupHandoff = this._register(new RunOnceScheduler(() => this.revealLaunchpad(), 250));
+ 
+ 	constructor(
+ 		private readonly notices: StudioNotificationInbox,
+@@ -174,7 +177,7 @@ export class StudioLaunchpad extends Disposable {
+ 			importLink: () => run(commands.executeCommand('studio.importProjectFromLink')),
+ 			importProjects: () => run(this.pickProjectsToImport()),
+ 			project: (project, entryId) => { if (!this.previewOpens.has(`${this.previewEpoch}:${project.uri}`)) { run(entryId === undefined && project.windowId !== undefined ? this.switchToProjectWindow(project) : this.openProject(project, entryId)); } },
+-			openPreview: project => this.openPreviewProject(project).catch(error => { notifications.error(error); }),
++			openPreview: (project, key) => this.openPreviewProject(project, key).catch(error => { notifications.error(error); }),
+ 			runProject: (project, entryId) => { if (!this.previewOpens.has(`${this.previewEpoch}:${project.uri}`)) { run(this.openProject(project, entryId)); } },
+ 			mountBotManagement: (kind, project, entryId, modal) => mountStudioBotManagement(kind, { uri: project.uri, projectId: project.projectId, entryId, owner: this.account?.workspaceOwner ?? null }, modal, webviews, webviewViews, contextKeys),
+ 			openBotCredentials: (project, entryId, modal) => {
+@@ -194,6 +197,12 @@ export class StudioLaunchpad extends Disposable {
+ 			cover: projectCoverReader(files),
+ 			storeAvailable: () => !!this.start.state?.platform,
+ 			readPublished: async ids => this.start.state?.platform ? commands.executeCommand('studio.internalReadPublishedProjects', ids) : undefined,
++			rememberPublished: (key, result, ids) => {
++				const scope = this.previewScope, appearance = this.appearance;
++				if (!validPreviewScope(scope) || scope.key !== key || appearance?.key !== key) { return; }
++				this.cache.updateListings(scope, this.language, appearance, result, ids);
++				if (this.startupHandoff.isScheduled() && (!this.builtinPending || this.preview?.builtins.length)) { this.revealLaunchpad(); }
++			},
+ 			publishedCover: async key => this.start.state?.platform ? commands.executeCommand('studio.internalReadPublishedArtwork', key) : undefined,
+ 			readActivity: projects => commands.executeCommand<string[] | undefined>('studio.internalReadLibraryActivity', projects),
+ 			detailActions: async (project, source) => {
+@@ -344,13 +353,18 @@ export class StudioLaunchpad extends Disposable {
+ 		const setPreview = (hint?: LibraryPreviewScope | null, repaint = true) => {
+ 			if (this._store.isDisposed) { return; }
+ 			const scope = validPreviewScope(hint) ? hint : undefined;
+-			if (scope?.key !== this.previewScope?.key) {
++			const changed = scope?.key !== this.previewScope?.key;
++			if (changed) {
+ 				++this.previewEpoch;
++				++this.libraryCategoryRevision;
++				this.libraryCategory = undefined;
+ 				this.blockedOwner = scope ? undefined : this.previewScope?.owner;
+ 				this.latestLibrary = undefined;
+ 				this.preview = scope && this.cache.read(scope);
++				this.appearance = scope && this.cache.readAppearance(scope, this.language);
+ 			}
+ 			this.previewScope = scope;
++			if (changed && scope && scope.owner === this.account?.workspaceOwner) { this.scheduleLibraryCategory(); }
+ 			if (repaint) { this.paint(); }
+ 		};
+ 		this._register(CommandsRegistry.registerCommand('studio.internalSetLibraryPreviewScope', (_accessor, hint?: LibraryPreviewScope) => { ++hintRevision; setPreview(hint); }));
+@@ -446,12 +460,20 @@ export class StudioLaunchpad extends Disposable {
+ 			for (const part of parts) { part.inert = false; }
+ 			this.view.element.remove();
+ 		}));
++		// Hand off once. Fast local restore gets a coherent first frame; slow or offline starts keep the normal interactive shell.
++		this.startupHandoff.schedule();
+ 		this.showHome();
+ 		updateStart();
+-		removeStudioLaunchpadSplash(mainWindow.document);
+ 		run(this.readProjects());
+ 	}
+ 
++	private revealLaunchpad(): void {
++		this.startupHandoff.cancel();
++		const doc = mainWindow.document;
++		removeStudioLaunchpadSplash(doc);
++		if (doc.hasFocus() && doc.activeElement === doc.body && !this.view.element.hidden) { this.view.element.focus({ preventScroll: true }); }
++	}
++
+ 	private rememberLibrary(): void {
+ 		const latest = this.latestLibrary;
+ 		this.latestLibrary = undefined;
+@@ -466,9 +488,10 @@ export class StudioLaunchpad extends Disposable {
+ 		super.dispose();
+ 	}
+ 
+-	private async openPreviewProject(card: LaunchpadProject): Promise<void> {
++	private async openPreviewProject(display: LaunchpadProject, expectedScope?: string): Promise<void> {
+ 		const scope = this.previewScope, epoch = this.previewEpoch;
+-		if (!validPreviewScope(scope) || !this.presentedPreview || ![...this.presentedPreview.recent, ...this.presentedPreview.builtins].includes(card)) { return; }
++		const card = this.presentedPreview.get(display.uri);
++		if (!validPreviewScope(scope) || scope.key !== expectedScope || !card) { return; }
+ 		const current = () => epoch === this.previewEpoch && !this._store.isDisposed && validPreviewScope(this.previewScope);
+ 		const ready = () => this.projectScopeReady() && this.account?.workspaceOwner === scope.owner;
+ 		const key = `${epoch}:${card.uri}`;
+@@ -833,7 +856,13 @@ export class StudioLaunchpad extends Disposable {
+ 		const category = await this.commands.executeCommand<LibraryProjectCategory | null | undefined>('studio.getLibraryProjectCategory', uris).catch(() => undefined);
+ 		// Undefined means temporarily unavailable; null explicitly removes the optional category.
+ 		if (revision !== this.libraryCategoryRevision || category === undefined) { return; }
+-		if (JSON.stringify(category ?? undefined) !== JSON.stringify(this.libraryCategory)) {
++		const scope = this.previewScope, appearance = this.appearance;
++		const labelChanged = validPreviewScope(scope) && scope.owner === this.account.workspaceOwner && appearance?.key === scope.key && appearance.categoryLabel !== category?.label;
++		if (labelChanged) {
++			appearance.categoryLabel = category?.label;
++			this.cache.writeAppearance(scope, this.language, appearance);
++		}
++		if (labelChanged || JSON.stringify(category ?? undefined) !== JSON.stringify(this.libraryCategory)) {
+ 			this.libraryCategory = category ?? undefined;
+ 			this.paint();
+ 		}
+@@ -962,16 +991,20 @@ export class StudioLaunchpad extends Disposable {
+ 		const owner = this.account?.workspaceOwner;
+ 		const historyRows = this.projectHistory();
+ 		const scope = this.previewScope;
++		const cached = validPreviewScope(scope) ? this.preview : undefined;
+ 		const wrongScope = scope ? owner !== scope.owner || !validPreviewScope(scope) : !!this.blockedOwner && this.blockedOwner === owner;
+ 		const loading = wrongScope || !this.projectScopeReady() || !owner && !this.hasProjectSnapshot;
+ 		const windows = loading ? [] : this.windows.filter(window => window.studioWorkspaceOwner === owner);
+ 		const projects = this.libraryExtras?.projects ?? [];
+ 		const extra = new Map(projects.map(project => [project.uri, project]));
+ 		const hidden = new Set(this.libraryExtras?.hiddenUris);
+-		const builtinUris = new Set(this.builtinProjects?.map(p => p.uri));
++		const builtins = new Map(this.builtinProjects?.map(p => [p.uri, p]));
++		if (this.builtinPending) {
++			for (const p of cached?.builtins ?? []) { if (!builtins.has(p.uri)) { builtins.set(p.uri, { ...p, previewOnly: true }); } }
++		}
+ 		// Extension-owned workspaces need their library record, not a filename fallback.
+ 		const metadata = new Map(state?.workspaceOwner === owner ? state?.recent.map(row => [row.uri, row]) : undefined);
+-		const visible = (row: LaunchpadProject) => !builtinUris.has(row.uri) && !this.builtinWorkspaceUris.has(row.uri) && !hidden.has(row.uri)
++		const visible = (row: LaunchpadProject) => !builtins.has(row.uri) && !this.builtinWorkspaceUris.has(row.uri) && !hidden.has(row.uri)
+ 			&& (extra.has(row.uri) || !metadata.get(row.uri)?.managed && !this.managedWorkspaceUris.has(row.uri));
+ 		const live = new Map<string, LaunchpadProject>();
+ 		for (const window of windows) {
+@@ -991,35 +1024,44 @@ export class StudioLaunchpad extends Disposable {
+ 		};
+ 		const history = new Map(historyRows.filter(visible).map(row => [row.uri, row]));
+ 		for (const row of projects) { if (!history.has(row.uri)) { history.set(row.uri, row); } }
+-		const builtinProjects = this.builtinProjects?.map(row => ({ ...row, windowId: live.get(row.uri)?.windowId }));
+-		const recent = [...history.values()].map(row => enrich(row, live.get(row.uri)));
+-		const cached = validPreviewScope(scope) ? this.preview : undefined;
+-		const pendingTypes = recent.filter(p => p.kind === 'folder' && !p.artwork && !p.projectType && !p.distribution);
++		const builtinProjects = [...builtins.values()].map(row => ({ ...row, windowId: live.get(row.uri)?.windowId }));
+ 		const cachedRows = new Map(cached?.recent.map(p => [p.uri, p]));
+ 		let waitingForMetadata = false;
+-		for (const row of pendingTypes) {
++		const recent = [...history.values()].map(raw => {
++			const row = enrich(raw, live.get(raw.uri));
+ 			const previous = cachedRows.get(row.uri);
+-			if (previous && !previous.managed && (!row.projectId || row.projectId === previous.projectId) && (previous.projectType || previous.distribution)) {
+-				// Membership is live. Use only display fields until this directory is inspected.
+-				row.avatarUrl ??= previous.avatarUrl;
+-				row.entryTypes = previous.entryTypes ?? (previous.projectType ? [previous.projectType] : undefined);
+-				waitingForMetadata = true;
++			if (row.kind !== 'folder' || row.artwork || !previous || previous.managed || !(previous.projectType || previous.distribution) ||
++				(row.projectId && row.projectId !== previous.projectId) || (row.distribution && row.distribution !== previous.distribution) || (row.projectType && row.projectType !== previous.projectType)) {
++				return row;
+ 			}
++			waitingForMetadata = true;
++			if (!row.projectType && !row.distribution) {
++				return { ...previous, pinnedAt: row.pinnedAt, lastOpened: row.lastOpened ?? previous.lastOpened, previewOnly: true as const };
++			}
++			return { ...row, previewProjectId: previous.projectId, avatarUrl: row.avatarUrl ?? previous.avatarUrl, entryTypes: previous.entryTypes,
++				artwork: row.distribution ? previous.artwork : undefined };
++		});
++		if (state?.platform && !this.libraryExtras) {
++			for (const p of cachedRows.values()) { if (p.managed && !history.has(p.uri)) { recent.push({ ...p, previewOnly: true }); } }
+ 		}
+ 		const preview = loading ? cached : undefined;
+-		this.presentedPreview = preview;
++		const shownRecent = preview?.recent ?? (loading ? [] : recent);
++		const shownBuiltins = preview?.builtins ?? (loading ? [] : builtinProjects);
++		this.presentedPreview = new Map([...shownRecent, ...shownBuiltins].filter(p => preview || p.previewOnly).map(p => [p.uri, p]));
+ 		// Slow window, built-in or optional IM scans must not make the whole library read-only.
+-		const complete = this.hasProjectSnapshot && !waitingForMetadata && !(this.builtinPending && cached?.builtins.length)
++		const complete = this.hasProjectSnapshot && !waitingForMetadata && !this.presentedPreview.size && !this.builtinPending
+ 			&& !(state?.platform && !this.libraryExtras && cached?.recent.some(p => p.managed));
+ 		if (scope && !loading && complete) {
+-			this.latestLibrary = { scope, data: { recent, builtins: builtinProjects ?? [] } };
++			this.latestLibrary = { scope, data: { recent, builtins: builtinProjects } };
+ 			this.saveLibrary.schedule();
+ 		}
+-		this.view.update({ windows: loading ? [] : windows.filter(visible).map(row => enrich(row)), recent: preview?.recent ?? (loading ? [] : recent), canCreate: !!state?.canCreate && !state.busy,
+-			libraryLoading: loading && !preview, libraryPreview: !!preview,
++		this.view.update({ windows: loading ? [] : windows.filter(visible).map(row => enrich(row)), recent: shownRecent, canCreate: !!state?.canCreate && !state.busy,
++			libraryLoading: loading && !preview, libraryPreview: !!preview, libraryAppearance: validPreviewScope(scope) && (!wrongScope || !!preview) ? this.appearance : undefined,
+ 			platform: !!state?.platform, account: this.account, inbox: this.inbox, notices: this.notices.list(), notificationUnread: this.socialUnread || this.notices.hasUnread(),
+ 			dismissedSocialNoticeIds: this.notices.dismissedSocialNoticeIds,
+-			libraryCategory: loading ? undefined : this.libraryCategory, builtinProjects: preview?.builtins ?? (loading ? undefined : builtinProjects) });
++			libraryCategory: loading ? undefined : this.libraryCategory, builtinProjects: shownBuiltins });
++		if (this.startupHandoff.isScheduled() && !loading && (!this.builtinPending || shownBuiltins.length) &&
++			(!state?.platform || this.appearance?.listingsKnown || !shownRecent.some(p => p.projectId))) { this.revealLaunchpad(); }
+ 		this.scopeChange.fire();
+ 	}
+ }
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpadSplash.ts b/src/vs/workbench/electron-browser/studioLaunchpadSplash.ts
+index 04cf767d5855d266404891c7d6667f70b132a324..b06edc87482fc3475751109171a42ec2fc3afaad 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpadSplash.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpadSplash.ts
+@@ -9,6 +9,7 @@ const splashId = 'studio-launchpad-splash';
+ 
+ // Inline styles and the embedded logo are available before the workbench bundle loads.
+ const splashStyles = `
++	body:has(> #${splashId}) .monaco-workbench.studio-launchpad-window { visibility: hidden; }
+ 	#${splashId} {
+ 		position: fixed;
+ 		inset: 0;
+diff --git a/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts b/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
+index 144ab56a9d6c63d4ab78e399b5b0e40780bcdecf..7ff5358cdca122380a269cb420dd709949ddc74c 100644
+--- a/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
++++ b/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts
+@@ -7,12 +7,20 @@ import { projectEntryTypes } from '../browser/studioProjectDetailsView.js';
+ import { URI } from '../../base/common/uri.js';
+ import { IStorageService, StorageScope, StorageTarget } from '../../platform/storage/common/storage.js';
+ import type { LaunchpadProject } from '../browser/studioLaunchpadCards.js';
++import type { LibraryAppearance, PublishedProjects } from '../browser/studioPublishedProjects.js';
+ 
+ export interface LibraryPreviewScope { key: string; owner: string; expiresAt?: number }
+ export interface LibrarySnapshot { recent: LaunchpadProject[]; builtins: LaunchpadProject[] }
+ const storageKey = 'studio.launchpad.libraryPreview.v1';
++const appearanceKey = 'studio.launchpad.libraryAppearance.v1';
+ const limit = 512_000;
+ const hash = /^[a-f0-9]{64}$/;
++const projectId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
++const color = /^#[\da-f]{6}$/i;
++
++function inlineIcon(value: string | undefined, maxLength: number): value is string {
++	return typeof value === 'string' && value.length <= maxLength && /^data:image\/(?:svg\+xml[,;]|(?:png|jpeg|webp);base64,)/i.test(value);
++}
+ 
+ export function validPreviewScope(scope?: LibraryPreviewScope | null): scope is LibraryPreviewScope {
+ 	return !!scope && typeof scope.key === 'string' && hash.test(scope.key) && (scope.owner === 'local' || typeof scope.owner === 'string' && hash.test(scope.owner))
+@@ -40,16 +48,26 @@ function cards(rows: LaunchpadProject[], budget: { left: number }, builtin: bool
+ 		if (parent) { card.managed = true; card.parentUri = parent.toString(); }
+ 		if (builtin) { card.builtin = true; }
+ 		if (row.distribution === 'source' || row.distribution === 'release' || row.distribution === 'download') { card.distribution = row.distribution; }
+-		if (!builtin && row.storeImported === true && (card.distribution === 'release' || card.distribution === 'download')) { card.storeImported = true; }
+-		if (typeof row.projectId === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(row.projectId)) { card.projectId = row.projectId; }
++		if (!builtin && row.storeImported === true && card.distribution) { card.storeImported = true; }
++		if (typeof row.projectId === 'string' && projectId.test(row.projectId)) { card.projectId = row.projectId; }
+ 		const entryTypes = projectEntryTypes({ entries: Array.isArray(row.entries) ? row.entries.filter(entry => entry && typeof entry.type === 'string') : undefined, entryTypes: Array.isArray(row.entryTypes) ? row.entryTypes : undefined });
+ 		if (entryTypes.length) { card.entryTypes = entryTypes; }
+ 		if (typeof row.projectType === 'string') { card.projectType = row.projectType.slice(0, 64); }
+ 		if (typeof row.version === 'string') { card.version = row.version.slice(0, 128); }
+ 		if (Number.isFinite(row.lastOpened)) { card.lastOpened = row.lastOpened; }
+ 		if (!builtin && row.pinnedAt && Number.isSafeInteger(row.pinnedAt) && row.pinnedAt > 0) { card.pinnedAt = row.pinnedAt; }
+-		if (row.artwork?.accentColor && /^#[\da-f]{6}$/i.test(row.artwork.accentColor)) { card.artwork = { accentColor: row.artwork.accentColor }; }
+-		if (typeof row.avatarUrl === 'string' && row.avatarUrl.length < 8192 && row.avatarUrl.length < budget.left / 4 && row.avatarUrl.startsWith('data:image/')) { card.avatarUrl = row.avatarUrl; }
++		const art = row.artwork;
++		if (art || entryTypes.length) {
++			card.artwork = {};
++			if (art?.accentColor && color.test(art.accentColor)) { card.artwork.accentColor = art.accentColor; }
++			if (art?.backgroundColor && color.test(art.backgroundColor)) { card.artwork.backgroundColor = art.backgroundColor; }
++			const icons = Array.isArray(art?.entries) ? art.entries.slice(0, 3).filter(src => inlineIcon(src, Math.min(8192, budget.left / 12))) : [];
++			if (icons.length) { card.artwork.entries = icons; }
++			// Older snapshots kept the entry types but lost the multi-entry artwork.
++			const types = Array.isArray(art?.entryTypes) ? art.entryTypes.filter(type => ['bot', 'workflow', 'kanban'].includes(type)).slice(0, 3) : entryTypes;
++			if (types.length > 1 || art?.entryTypes?.length) { card.artwork.entryTypes = types; }
++		}
++		if (inlineIcon(row.avatarUrl, Math.min(8192, budget.left / 4))) { card.avatarUrl = row.avatarUrl; }
+ 		budget.left -= JSON.stringify(card).length + 1;
+ 		if (budget.left < 0) { break; }
+ 		result.push(card);
+@@ -59,6 +77,40 @@ function cards(rows: LaunchpadProject[], budget: { left: number }, builtin: bool
+ 
+ export class StudioLibrarySnapshot {
+ 	constructor(private readonly storage: IStorageService) { }
++
++	/** Keep public Store presentation apart from local identity, membership and actions. */
++	readAppearance(scope: LibraryPreviewScope, language: string): LibraryAppearance {
++		const empty = { key: scope.key, listings: {} };
++		try {
++			const raw = this.storage.get(appearanceKey, StorageScope.PROFILE);
++			if (!validPreviewScope(scope) || !raw || raw.length > limit) { return empty; }
++			const value = JSON.parse(raw);
++			if (value.key !== scope.key) { return empty; }
++			return { ...empty, listings: displayListings(value.listings), listingsKnown: value.listingsKnown === true,
++				categoryLabel: value.language === language && typeof value.categoryLabel === 'string' ? value.categoryLabel.slice(0, 128) : undefined };
++		} catch { return empty; }
++	}
++
++	writeAppearance(scope: LibraryPreviewScope, language: string, appearance: LibraryAppearance): void {
++		if (!validPreviewScope(scope) || appearance.key !== scope.key) { return; }
++		appearance.listings = displayListings(appearance.listings);
++		const encoded = JSON.stringify({ key: scope.key, language, categoryLabel: appearance.categoryLabel?.slice(0, 128),
++			listingsKnown: appearance.listingsKnown === true, listings: appearance.listings });
++		if (encoded.length <= limit && this.storage.get(appearanceKey, StorageScope.PROFILE) !== encoded) { this.storage.store(appearanceKey, encoded, StorageScope.PROFILE, StorageTarget.MACHINE); }
++	}
++
++	updateListings(scope: LibraryPreviewScope, language: string, appearance: LibraryAppearance, result: PublishedProjects, ids: readonly string[]): void {
++		if (!validPreviewScope(scope) || appearance.key !== scope.key) { return; }
++		const retained = { ...appearance.listings };
++		const current: PublishedProjects = {};
++		for (const id of ids) {
++			delete retained[id];
++			if (projectId.test(id) && Object.hasOwn(result, id)) { current[id] = result[id]; }
++		}
++		appearance.listings = { ...current, ...retained };
++		appearance.listingsKnown = true;
++		this.writeAppearance(scope, language, appearance);
++	}
+ 	read(scope: LibraryPreviewScope): LibrarySnapshot | undefined {
+ 		try {
+ 			const raw = this.storage.get(storageKey, StorageScope.PROFILE);
+@@ -71,8 +123,25 @@ export class StudioLibrarySnapshot {
+ 	}
+ 	write(scope: LibraryPreviewScope, recent: LaunchpadProject[], builtins: LaunchpadProject[]): void {
+ 		if (!validPreviewScope(scope)) { return; }
+-		const budget = { left: limit - 256 };
+-		const encoded = JSON.stringify({ key: scope.key, recent: cards(recent, budget, false), builtins: cards(builtins, budget, true) });
++		const builtinCards = cards(builtins, { left: limit / 4 }, true);
++		const budget = { left: limit - 256 - JSON.stringify(builtinCards).length };
++		const encoded = JSON.stringify({ key: scope.key, recent: cards(recent, budget, false), builtins: builtinCards });
+ 		if (this.storage.get(storageKey, StorageScope.PROFILE) !== encoded) { this.storage.store(storageKey, encoded, StorageScope.PROFILE, StorageTarget.MACHINE); }
+ 	}
+ }
++
++function displayListings(rows: PublishedProjects): PublishedProjects {
++	const result: PublishedProjects = {};
++	let remaining = limit - 2048;
++	for (const [id, row] of Object.entries(rows ?? {}).slice(0, 200)) {
++		if (!projectId.test(id) || !row || typeof row.name !== 'string' || !row.name.trim()) { continue; }
++		const item = { name: row.name.slice(0, 512), avatarUrl: '', accentColor: color.test(row.accentColor) ? row.accentColor : '',
++			backgroundColor: row.backgroundColor && color.test(row.backgroundColor) ? row.backgroundColor : undefined };
++		// Keep room for the identity of other cards even when a listing uses a full-size image.
++		if (inlineIcon(row.avatarUrl, Math.min(128_000, remaining / 2))) { item.avatarUrl = row.avatarUrl; }
++		remaining -= JSON.stringify(item).length + id.length + 6;
++		if (remaining < 0) { break; }
++		result[id] = item;
++	}
++	return result;
++}

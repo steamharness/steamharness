@@ -447,7 +447,15 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       const rows = ['account-project','removed','switch'].map(name => ({ uri:URI.file('/projects/'+name).toString(), path:'/projects/'+name,
         name:'Cached '+name, kind:'folder', distribution:'source', projectType:'bot', windowId:42, dirty:true }));
       const snapshot = new StudioLibrarySnapshot(noticeStorage);
-      snapshot.write(window.previewHint,rows,[]);
+      const id = '2620ce6f-f012-46fc-9326-2cf1bf9eb5d0'; rows[0].projectId = id;
+      snapshot.write(window.previewHint,rows,[{...rows[0],uri:'file:///builtin/multi',name:'Multi-entry',distribution:'release',entryTypes:['bot','workflow']}]);
+      if (window.enhanced) {
+        const language = window._VSCODE_NLS_LANGUAGE;
+        window.previewAvatar = chatAvatar;
+        const appearance = snapshot.readAppearance(window.previewHint, language);
+        appearance.categoryLabel = zh ? '已关联项目' : 'Linked projects';
+        snapshot.updateListings(window.previewHint,language,appearance,{[id]:{name:'Cached Store title',avatarUrl:chatAvatar,accentColor:'#123456'}},[id]);
+      }
       window.readLibraryCache = () => snapshot.read(window.previewHint);
       window.changePreview = next => kernelCommand('SetLibraryPreviewScope',next);
     }
@@ -1148,11 +1156,20 @@ try {
     assert.equal(await page.evaluate(() => typeof window.resumeHistory), 'function', 'history has not returned at handoff');
     if (previewOnly) {
       const row = name => page.locator('.lp-index-row').getByText(name,{exact:true});
-      await row('Cached account-project').waitFor();
+      const title = enhanced ? 'Cached Store title' : 'Cached account-project';
+      await row(title).waitFor();
+      assert.equal(await page.locator('.lp-builtins .lp-art-stack > img').count(),2);
+      if (enhanced) {
+        const card = page.locator('[data-key="recent:file:///projects/account-project"]');
+        assert.equal(await card.locator('.lp-published-badge').count(),1);
+        assert.equal(await card.locator('.lp-art-stack img').getAttribute('src'),await page.evaluate(()=>window.previewAvatar));
+        const filter=page.locator('.lp-filter-btn[data-id="product"]');
+        assert.ok(await filter.isVisible()); assert.ok(await filter.isDisabled());
+      }
       assert.equal(await page.locator('.lp-library-loading').isVisible(),false);
       assert.equal(await page.locator('.lp-index-dot-open, .lp-index-dot-running').count(),0);
       await page.locator('.lp-library .lp-query').fill('Cached');
-      await row('Cached account-project').click();
+      await row(title).click();
       const open = page.locator('.lp-project-details button[data-key^="open:"]');
       await open.evaluate(b => { b.click(); b.click(); });
       await row('Cached removed').click(); await open.click();
@@ -1179,12 +1196,14 @@ try {
       await create.click(); await page.getByRole('dialog').waitFor(); await page.keyboard.press('Escape');
       await page.evaluate(()=>{window.selectedPaths=['/projects/Imported folder'];});
       await importProject.click();
+      if (enhanced) { await page.getByRole('option',{name:new RegExp(label('Local import','本地导入'))}).click(); }
       await library.getByRole('heading',{name:'Imported folder',exact:true}).waitFor();
       assert.equal(await page.evaluate(()=>window.actions.findLast(([id])=>id==='studio.internalEditWorkspaceHistory')[1] === window.previewHint.owner),true);
-      await row('Account project').click();
+      await row(enhanced ? title : 'Account project').click();
       await library.getByRole('button',{name:label('Run project','运行项目'),exact:true}).click();
       await page.waitForFunction(()=>window.openRequests.length===2 && window.openRequests[1].studioProjectEntry);
       await page.evaluate(() => { window.changePreview({key:'e'.repeat(64),owner:'b'.repeat(64)}); window.finishPreviewOpen(); window.resumeHistory(); window.releasePreviewScan(); });
+      assert.equal(await row(title).count(),0); assert.ok(await page.locator('.lp-filter-btn[data-id="product"]').isHidden());
       assert.equal(await page.evaluate(() => window.openRequests.length),2);
       await page.evaluate(() => window.cleanup()); assert.deepEqual(errors,[]); await page.close();
       console.log(`${stem}: cached preview, offline local run/create/import, removed item and account switch passed`); continue;
