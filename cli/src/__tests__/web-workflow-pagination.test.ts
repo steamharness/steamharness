@@ -57,6 +57,22 @@ it('persists pinned runs and sorts them before applying the page limit and searc
   expect((await f.history.read()).runs.find(run => run.id === 'run-0')?.pinnedAt).toBeUndefined();
 });
 
+it('persists the renamed Workflow record and rolls back a failed title save before processing the next edit', async () => {
+  const f = await fixture(async () => ({ status: 'success' }));
+  const record = await f.controller.start({ entrypointId: 'main', params: {} });
+  await f.controller.idle();
+  const previous = { title: record.title, updatedAt: record.updatedAt, status: record.status };
+  const save = vi.spyOn(f.history, 'save').mockRejectedValueOnce(new Error('History save failed.'));
+  await expect(f.controller.rename(record.id, 'Uncommitted title')).rejects.toThrow('History save failed.');
+  expect(record).toMatchObject(previous);
+  expect((await f.history.read()).runs[0]).toMatchObject(previous);
+  save.mockRestore();
+
+  const title = 'a'.repeat(160);
+  await Promise.all([f.controller.setPinned(record.id, true), f.controller.rename(record.id, `  ${title}extra  `)]);
+  expect((await f.history.read()).runs[0]).toMatchObject({ ...previous, title, pinnedAt: expect.any(Number) });
+});
+
 it('keeps full output on disk, bounds live state, sends only the requested page and restores cancelled runs', async () => {
   const f = await fixture(async (_request, emit) => {
     for (let i = 0; i < 201; i++) emit({ type: 'node_chunk', chunk: { type: 'output_item_start', item: item(i) } });

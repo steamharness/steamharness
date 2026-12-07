@@ -18,7 +18,7 @@ import { updateProjectAvatar } from './avatar';
 import { iconHtml, iconButton, escapeHtml } from './ui';
 import { runStatusLabels as statusLabels, workflowHistoryStatus, updateHistoryStatus, updateRunningCount } from './history-status';
 import { historyItemPinned } from '../history-pins';
-import { HistoryMenu, pinMenuItem, placeHistoryRow } from './history-menu';
+import { HistoryMenu, historyMenuItems, placeHistoryRow } from './history-menu';
 import { bindProjectReload, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
 import { projectParameters, projectParamValue, type Project, type ParamState, type ParamValues, type Attachment } from '../workflow-types';
 import type { Draft, RunRecord } from '../workflow-workspace';
@@ -55,7 +55,9 @@ app.innerHTML = `
     </div>
     <button id="follow-output" class="workflow-latest-output" hidden>${t("Scroll to latest")}</button><section id="workflow-form" class="workflow-form" aria-label="${t("Entrypoint parameters")}"><div class="workflow-form-top"><div id="input-mode" class="input-mode" role="group" aria-label="${t("Parameter mode")}"><button data-mode="form" aria-pressed="true">${t("Form")}</button><button data-mode="raw" aria-pressed="false">JSON</button></div><button id="refresh-params" class="icon-button" title="${t("Refresh parameters")}" aria-label="${t("Refresh parameters")}">${iconHtml('refresh')}</button></div><div id="main-fields" class="workflow-main-fields"></div><textarea id="raw-args" aria-label="${t("JSON argument array")}" spellcheck="false" rows="4" hidden></textarea><div id="parameter-error" class="error" role="alert" hidden></div><div class="workflow-form-bottom"><div id="parameter-actions" class="parameter-actions"></div><span id="parameter-status" class="parameter-status" hidden>${iconHtml('loading')}</span><button id="run" class="workflow-run-button">${iconHtml('play')}<span>${t("Run")}</span></button></div></section>
   </main><dialog id="history-dialog" class="conversation-dialog"><header><label class="history-search">${iconHtml('search')}<input id="search-history" type="search" placeholder="${t("Search runs")}" aria-label="${t("Search runs")}"></label><button id="close-history" class="icon-button" title="${t("Close")}" aria-label="${t("Close")}">${iconHtml('close')}</button></header><div id="search-results" class="dialog-body"></div><button id="search-more" class="all-history" hidden>${t("Load more")}</button></dialog>
-  <div id="run-menu" class="session-menu" popover="manual" role="menu" aria-label="${t('Run actions')}">${pinMenuItem()}</div>
+  <div id="run-menu" class="session-menu" popover="manual" role="menu" aria-label="${t('Run actions')}">
+    ${historyMenuItems({ export: t('Export record'), delete: t('Delete record') })}
+  </div>
   <dialog id="node-dialog" class="conversation-dialog"><header><h2 id="node-title"></h2><button id="close-node" class="icon-button" title="${t("Close")}" aria-label="${t("Close")}">${iconHtml('close')}</button></header><pre id="node-detail" class="dialog-body web-preview"></pre></dialog>`;
 const configurationPanel = mountProjectConfigurations(host, {
   open: () => { if (state) { fields.close(); dialogs.projectInfo(state.project, 'configurations'); } },
@@ -67,7 +69,14 @@ const traceButton = iconButton('history', t("Trace"), () => post({ type: 'trace'
 traceButton.id = 'open-trace'; document.querySelector('.run-heading-actions')!.prepend(traceButton);
 let state: State | undefined, entrypointId: string | undefined, entrySignature = '', renderedRun = '';
 const runMenu = new HistoryMenu(element('run-menu'), id => state?.runs.find(run => run.id === id),
-  (_action, id, run) => post({ type: 'workflow-pin', id, pinned: !historyItemPinned(run) }));
+  (action, id, run) => {
+    switch (action) {
+      case 'rename': void renameRun(id, run.title); break;
+      case 'pin': post({ type: 'workflow-pin', id, pinned: !historyItemPinned(run) }); break;
+      case 'export': post({ type: 'workflow-export', id }); break;
+      case 'delete': void deleteRun(id); break;
+    }
+  }, undefined, (action, run) => action === 'delete' && run.id === state?.occupiedId ? t('Stop the workflow before deleting its record.') : undefined);
 let connected = false, resolving = false, submitting = false, draftsLoaded = false, requestId = 0, revision = -1;
 let errorScope = 0;
 const stateRevisions = new StateRevisions();
@@ -120,9 +129,17 @@ function clearError(invalidate = true): void {
   renderRequestError(element('error'));
 }
 function post(message: Record<string, unknown>): void {
-  if (['workflow-select', 'workflow-pin', 'workflow-run', 'workflow-rerun', 'workflow-resume', 'attach'].includes(String(message.type))) { clearError(); }
+  if (['workflow-select', 'workflow-pin', 'workflow-rename', 'workflow-delete', 'workflow-run', 'workflow-rerun', 'workflow-resume', 'attach'].includes(String(message.type))) { clearError(); }
   if (message.type === 'workflow-select') { submitting = false; controls(); }
   host.postMessage({ projectUri: state?.project.uri, entrypointId, ...message, errorScope });
+}
+async function renameRun(id: string, currentTitle: string): Promise<void> {
+  const title = await requestAction({ title: t('Rename run'), label: t('Run name'), value: currentTitle, confirm: t('Save') });
+  if (title !== undefined) post({ type: 'workflow-rename', id, title });
+}
+async function deleteRun(id: string): Promise<void> {
+  const confirmed = await requestAction({ title: t('Delete this run?'), confirm: t('Delete'), danger: true });
+  if (confirmed !== undefined) post({ type: 'workflow-delete', id });
 }
 function persist(): void { host.setState({ menuOpen, entrypointId, tab }); }
 function menu(open: boolean): void {
@@ -347,10 +364,7 @@ element('run').onclick = () => {
 };
 element('rerun').onclick = () => { submitting = true; controls(); post({ type: 'workflow-rerun', id: state?.run?.id }); };
 element('export-run').onclick = () => post({ type: 'workflow-export', id: state?.run?.id });
-element('delete-run').onclick = async () => {
-  const id = state?.run?.id;
-  if (id && await requestAction({ title: t("Delete this run?"), confirm: t("Delete"), danger: true }) !== undefined) { post({ type: 'workflow-delete', id }); }
-};
+element('delete-run').onclick = () => { if (state?.run) void deleteRun(state.run.id); };
 for (const name of ['result', 'flow', 'logs']) { element(`tab-${name}`).onclick = () => changeTab(name); }
 element('zoom-in').onclick = () => zoom(scale + 0.1); element('zoom-out').onclick = () => zoom(scale - 0.1); element('fit-graph').onclick = fitGraph;
 element('close-node').onclick = () => element<HTMLDialogElement>('node-dialog').close();

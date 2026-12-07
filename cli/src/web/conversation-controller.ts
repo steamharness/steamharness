@@ -8,7 +8,7 @@ import type { AgentSessionCommand, AgentSessionReceipt, AgentSessionSnapshot } f
 import { confirmAgentCommand, retryableAgentCommandError } from './agent-command-retry';
 import { credentialUnavailable, credentialUseSupported, parseBotCredentialUse, parseBotCredentialUseResult, parseCredentialCapture, type BotCredentialApproval, type BotCredentialHost } from './bot-credential-host';
 import { credentialCaptureCard } from './bot-credential-capture-card';
-import { HistoryPinUpdates } from './history-pins';
+import { HistoryUpdates } from './history-pins';
 import {
   applyOutputChunk, outputText, validateProjectValues, projectParameters, projectParamArgs, projectParamValue, resolvedProjectValues, projectFormValue, sessionRunning, conversationModelName, conversationMessageRequestId, archivedConversation,
   type ConversationSession, type ConversationMessage, type ConversationQueuedInput, type ConversationDraftUpdate, type Attachment,
@@ -59,7 +59,7 @@ function forkReferences<T>(value: T, result: ForkIsolation): T {
 export class ConversationController {
   readonly sessions: ConversationSession[];
   activeId: string;
-  private readonly pins = new HistoryPinUpdates();
+  private readonly historyUpdates = new HistoryUpdates();
   private readonly tasks = new Map<string, RunTask>();
   private readonly credentialPrompts = new Map<string, { runId: string; answer: ConversationMessage; request: InputRequest; abort: AbortController }>();
   private readonly credentialScopes = new Map<string, string>();
@@ -244,7 +244,7 @@ export class ConversationController {
     entry.title = title.trim().slice(0, 160); this.changed(); await this.persist();
   }
   setPinned(id: string, pinned: boolean): Promise<void> {
-    return this.pins.set(() => {
+    return this.historyUpdates.setPinned(() => {
       const session = this.sessions.find(entry => entry.id === id);
       if (!session) throw new Error(t('Conversation no longer exists.'));
       return session;

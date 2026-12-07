@@ -285,6 +285,31 @@ describe('Workflow workspace controller', () => {
 });
 
 describe('SteamHarness Web routing and history', () => {
+  it('renames, searches, exports and deletes the addressed Workflow run without switching selection', async () => {
+    const { app, post, state } = await service();
+    for (const subject of ['First', 'Second']) {
+      expect((await post({ type: 'workflow-run', params: { subject } })).ok).toBe(true);
+      await app.projectController!.idle();
+    }
+    const [selected, target] = app.projectController!.runs;
+    const rename = (title: unknown) => post({ type: 'workflow-rename', id: target.id, title });
+    expect((await rename({ bad: true })).status).toBe(400);
+    expect((await rename('   ')).status).toBe(400);
+    expect((await rename('  Recorded name  ')).ok).toBe(true);
+    expect((await state()).runs[1]).toMatchObject({ id: target.id, title: 'Recorded name', updatedAt: target.updatedAt });
+    expect((await state()).selectedId).toBe(selected.id);
+
+    expect((await post({ type: 'workflow-history', query: 'recorded name' })).ok).toBe(true);
+    expect((await state()).runs.map((run: { id: string }) => run.id)).toEqual([target.id]);
+    const { messages } = await post({ type: 'workflow-export', id: target.id }).then(response => response.json());
+    expect(JSON.parse(messages[0].content)).toMatchObject({ id: target.id, title: 'Recorded name' });
+
+    const remove = () => post({ type: 'workflow-delete', id: target.id });
+    expect((await Promise.all([remove(), remove()])).map(response => response.status).sort()).toEqual([200, 400]);
+    expect((await state()).runs).toEqual([]);
+    expect((await state()).run.id).toBe(selected.id);
+  });
+
   it('correlates usage replies, permits draft writes and rejects results after account changes', async () => {
     const { app, post } = await service(), realFetch = globalThis.fetch;
     const usage = { balance: 12.34, groups: [] };

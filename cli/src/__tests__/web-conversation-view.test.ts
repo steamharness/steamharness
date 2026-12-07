@@ -62,6 +62,16 @@ it('shows the current conversation actions and renders unpinned titles as text',
   expect(label?.childElementCount).toBe(0);
 });
 
+function stubHistoryPopover(id: string) {
+  const menu = document.getElementById(id)!;
+  let open = false;
+  const matches = menu.matches.bind(menu);
+  vi.spyOn(menu, 'matches').mockImplementation((selector: string) => selector === ':popover-open' ? open : matches(selector));
+  menu.showPopover = () => { open = true; };
+  menu.hidePopover = () => { open = false; };
+  return { menu, isOpen: () => open };
+}
+
 it.each([
   { surface: 'bot', menu: 'session-menu', list: 'session-list', idAttribute: 'data-session-id', request: { type: 'session-action', action: 'pin' } },
   { surface: 'workflow', menu: 'run-menu', list: 'run-list', idAttribute: 'data-run-id', request: { type: 'workflow-pin' } },
@@ -77,12 +87,7 @@ it.each([
       history: { total: 2, hasMore: false, query: '' } });
   };
   publish(false);
-  const menu = document.getElementById(menuId)!;
-  let open = false;
-  const matches = menu.matches.bind(menu);
-  vi.spyOn(menu, 'matches').mockImplementation((selector: string) => selector === ':popover-open' ? open : matches(selector));
-  menu.showPopover = () => { open = true; };
-  menu.hidePopover = () => { open = false; };
+  const { menu, isOpen } = stubHistoryPopover(menuId);
   const row = document.querySelector<HTMLButtonElement>(`#${list} [${idAttribute}="old"]`)!;
   vi.spyOn(row, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList);
   const pin = menu.querySelector<HTMLButtonElement>('[data-action="pin"]')!;
@@ -90,7 +95,7 @@ it.each([
   expect(shortcut.title).toBe('置顶');
 
   row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-  expect(open).toBe(true);
+  expect(isOpen()).toBe(true);
   expect(pin.textContent).toBe('置顶');
   pin.click();
   expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ ...request, id: old.id, pinned: true }));
@@ -102,7 +107,7 @@ it.each([
   expect(row.querySelector('.session-title')?.textContent).toBe(old.title);
   expect(shortcut.title).toBe('取消置顶');
   row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
-  expect(open).toBe(true);
+  expect(isOpen()).toBe(true);
   expect(pin.textContent).toBe('取消置顶');
   pin.click();
   expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ ...request, id: old.id, pinned: false }));
@@ -119,6 +124,79 @@ it.each([
     expect.objectContaining({ ...request, id: old.id, pinned: true }),
     expect.objectContaining({ ...request, id: old.id, pinned: false }),
   ]);
+});
+
+it('renames, exports and confirms deletion for the right-clicked Workflow record', async () => {
+  const f = await fixture('?projectLocale=zh-CN', undefined, 'workflow');
+  const createElement = document.createElement.bind(document);
+  vi.spyOn(document, 'createElement').mockImplementation((name, options) => {
+    const element = createElement(name, options);
+    if (element instanceof HTMLDialogElement) {
+      element.showModal = () => { element.open = true; };
+      element.close = () => { element.open = false; element.dispatchEvent(new Event('close')); };
+    }
+    return element;
+  });
+  const active = { id: 'active', scopeId: 'active', title: 'Selected', status: 'success', createdAt: 2, updatedAt: 2,
+    items: [], files: [], events: [], logs: '', params: {}, policies: {}, args: [] };
+  const publish = (title: string, occupiedId?: string) => {
+    f.emit({ type: 'state', project: { ...project, projectType: 'workflow' }, drafts: {}, running: !!occupiedId, authenticationRevision: 0,
+      runs: [active, { id: 'target', title, status: 'success', createdAt: 1 }], run: active, occupiedId,
+      history: { total: 2, hasMore: false, query: '' } });
+  };
+  publish('Previous title');
+  const { menu, isOpen } = stubHistoryPopover('run-menu');
+  const showMenu = (list: string) => {
+    const row = document.querySelector<HTMLButtonElement>(`#${list} [data-run-id="target"]`)!;
+    if (!vi.isMockFunction(row.getClientRects)) vi.spyOn(row, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    expect(isOpen()).toBe(true);
+    return row;
+  };
+  const action = (name: string) => menu.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)!;
+  const dialog = () => document.querySelector<HTMLDialogElement>('.action-dialog')!;
+  const confirm = async () => {
+    dialog().querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await Promise.resolve();
+  };
+
+  const row = showMenu('run-list');
+  expect(Array.from(menu.querySelectorAll('[role="menuitem"]'), item => item.textContent)).toEqual(['重命名', '置顶', '导出记录', '删除记录']);
+  action('rename').click();
+  expect(dialog().querySelector('h2')?.textContent).toBe('重命名运行记录');
+  const input = dialog().querySelector('input')!;
+  expect(input.value).toBe('Previous title');
+  input.value = '  New <title>  ';
+  await confirm();
+  expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-rename', id: 'target', title: 'New <title>' }));
+  publish('New <title>');
+  expect(row.querySelector('.session-title')?.textContent).toBe('New <title>');
+  expect(document.getElementById('run-title')?.textContent).toBe('Selected');
+
+  const search = document.querySelector<HTMLDialogElement>('#history-dialog')!;
+  search.open = true;
+  const searchRow = showMenu('search-results');
+  expect(searchRow.querySelector('.session-title')?.textContent).toBe('New <title>');
+  expect(menu.parentElement).toBe(search);
+  action('export').click();
+  expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-export', id: 'target' }));
+
+  showMenu('search-results');
+  action('delete').click();
+  expect(dialog().querySelector('h2')?.textContent).toBe('删除这条运行记录？');
+  dialog().querySelector<HTMLButtonElement>('.prompt-navigation button[type="button"]')!.click();
+  await Promise.resolve();
+  expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-delete' }));
+  showMenu('search-results');
+  action('delete').click();
+  await confirm();
+  expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-delete', id: 'target' }));
+  expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-select' }));
+
+  publish('Running target', 'target');
+  showMenu('run-list');
+  expect(action('delete').disabled).toBe(true);
+  expect(action('delete').title).toContain('请先停止 Workflow');
 });
 
 it('keeps an early Studio link on the exact read-only Bot conversation until history arrives', async () => {

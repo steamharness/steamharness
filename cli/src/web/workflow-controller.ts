@@ -1,7 +1,7 @@
 import type { WorkflowOutputJournal } from './workflow-history';
 import { userSettingsJsonReplacer } from './user-settings';
 import { t } from './localization';
-import { HistoryPinUpdates } from './history-pins';
+import { HistoryUpdates } from './history-pins';
 import {
   applyOutputChunk, resolvedProjectValues, validateProjectValues, projectFormValue, projectParameters, projectParamArgs,
   type ConversationSession, type Project, type Runtime, type ResolvedInput, type TimerRecord,
@@ -21,7 +21,7 @@ interface Task { record: RunRecord; cancelled: boolean; finished: Promise<void> 
 
 export class Controller {
   readonly workspace: WorkspaceContract;
-  private readonly pins = new HistoryPinUpdates();
+  private readonly historyUpdates = new HistoryUpdates();
   private task?: Task;
   private disposed = false;
   private outputWrites: Promise<void> = Promise.resolve();
@@ -73,8 +73,27 @@ export class Controller {
     this.workspace.selectedId = id; this.changed();
     if (persist) await this.persist();
   }
+  rename(id: string, title: string): Promise<void> {
+    return this.historyUpdates.run(async () => {
+      const record = this.runs.find(item => item.id === id);
+      if (!record) throw new Error(t('Run no longer exists.'));
+      const name = title.trim().slice(0, 160);
+      if (!name) throw new Error(t('Enter a run name.'));
+      const previous = record.title;
+      if (name === previous) return;
+      record.title = name;
+      try {
+        await this.persist();
+      } catch (error) {
+        record.title = previous;
+        throw error;
+      } finally {
+        this.changed();
+      }
+    });
+  }
   setPinned(id: string, pinned: boolean): Promise<void> {
-    return this.pins.set(() => {
+    return this.historyUpdates.setPinned(() => {
       const run = this.runs.find(record => record.id === id);
       if (!run) throw new Error(t('Run no longer exists.'));
       return run;
@@ -276,10 +295,13 @@ export class Controller {
     delete record.pendingInput; delete this.workspace.occupiedId;
     this.clearTimers(record); this.changed(); await this.persist();
   }
-  async remove(id: string): Promise<void> {
-    if (this.workspace.occupiedId === id || this.task?.record.id === id) { throw new Error('Stop the workflow before deleting its record.'); }
+  remove(id: string): Promise<void> {
+    return this.historyUpdates.run(() => this.removeRun(id));
+  }
+  private async removeRun(id: string): Promise<void> {
+    if (this.workspace.occupiedId === id || this.task?.record.id === id) { throw new Error(t('Stop the workflow before deleting its record.')); }
     const record = this.runs.find(record => record.id === id);
-    if (!record) { throw new Error('Run no longer exists.'); }
+    if (!record) { throw new Error(t('Run no longer exists.')); }
     const other = projectStorageReferences([this.runs.filter(item => item !== record), this.workspace.drafts, this.options.legacy ?? []]);
     const own = projectStorageReferences(record);
     if (this.options.journal) {

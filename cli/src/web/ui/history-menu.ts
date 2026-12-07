@@ -1,9 +1,15 @@
 import { historyItemPinned, type HistoryPin } from '../history-pins';
 import { t } from '../localization';
-import { iconButton, iconHtml, updateIcon } from './ui';
+import { escapeHtml, iconButton, iconHtml, updateIcon } from './ui';
 
-export function pinMenuItem(): string {
-  return `<button type="button" class="session-action" data-action="pin" role="menuitem" tabindex="-1">${iconHtml('pin')}<span>${t('Pin to top')}</span></button>`;
+export function historyMenuItems(labels: { export: string; delete: string }): string {
+  const item = (action: string, icon: string, label: string) =>
+    `<button type="button" class="session-action" data-action="${action}" role="menuitem" tabindex="-1">${iconHtml(icon)}<span>${escapeHtml(label)}</span></button>`;
+  return `${item('rename', 'edit', t('Rename'))}
+    ${item('pin', 'pin', t('Pin to top'))}
+    ${item('export', 'export', labels.export)}
+    <div class="session-menu-separator" role="separator"></div>
+    ${item('delete', 'trash', labels.delete)}`;
 }
 
 function renderHistoryTitle(label: HTMLElement, item: HistoryPin & { title: string }): void {
@@ -46,7 +52,8 @@ export class HistoryMenu<Row extends HistoryPin & { title: string }> {
   private readonly shortcuts = new WeakMap<HTMLButtonElement, HTMLButtonElement>();
 
   constructor(readonly element: HTMLElement, private readonly find: (id: string) => Row | undefined,
-    private readonly activate: (action: string, id: string, row: Row) => void, private readonly visible = (_action: string, _row: Row) => true) {
+    private readonly activate: (action: string, id: string, row: Row) => void, private readonly visible = (_action: string, _row: Row) => true,
+    private readonly disabledReason: (action: string, row: Row) => string | undefined = () => undefined) {
     this.parent = element.parentElement!;
     this.actions = Array.from(element.querySelectorAll<HTMLButtonElement>('button[data-action]'));
     for (const button of this.actions) {
@@ -54,7 +61,7 @@ export class HistoryMenu<Row extends HistoryPin & { title: string }> {
         const id = this.id;
         this.close(true);
         const item = id && this.find(id);
-        if (id && item && !button.hidden) this.activate(button.dataset.action!, id, item);
+        if (id && item && !button.hidden && !button.disabled) this.activate(button.dataset.action!, id, item);
       });
     }
     element.addEventListener('keydown', event => this.keydown(event));
@@ -117,6 +124,9 @@ export class HistoryMenu<Row extends HistoryPin & { title: string }> {
     for (const button of this.actions) {
       const action = button.dataset.action!;
       button.hidden = !this.visible(action, item);
+      const disabledReason = this.disabledReason(action, item);
+      button.disabled = !!disabledReason;
+      button.title = disabledReason ?? '';
       if (action === 'pin' && button.dataset.pinned !== String(pinned)) {
         button.dataset.pinned = String(pinned);
         const pin = pinPresentation(pinned);
@@ -156,7 +166,11 @@ export class HistoryMenu<Row extends HistoryPin & { title: string }> {
     style.left = `${Math.max(margin, Math.min(x + width + margin <= innerWidth ? x : x - width, innerWidth - width - margin))}px`;
     style.top = `${Math.max(margin, Math.min(y + height + margin <= innerHeight ? y : y - height, innerHeight - height - margin))}px`;
     this.element.scrollTop = 0;
-    this.focus(this.actions.find(button => !button.hidden));
+    this.focus(this.availableActions()[0]);
+  }
+
+  private availableActions(): HTMLButtonElement[] {
+    return this.actions.filter(button => !button.hidden && !button.disabled);
   }
 
   private focus(target?: HTMLButtonElement): void {
@@ -173,7 +187,7 @@ export class HistoryMenu<Row extends HistoryPin & { title: string }> {
     }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const actions = this.actions.filter(button => !button.hidden);
+    const actions = this.availableActions();
     if (!actions.length) return;
     const index = actions.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === 'Home') this.focus(actions[0]);

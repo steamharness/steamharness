@@ -45,7 +45,7 @@ import { StateRevisions } from './state-revisions';
 import { iconHtml as icon, escapeHtml as escape, iconButton, updateIcon } from './ui';
 import { conversationHistoryStatus, updateHistoryStatus, updateConversationRunningCount } from './history-status';
 import { compareHistoryPins, historyItemPinned } from '../history-pins';
-import { HistoryMenu, pinMenuItem, placeHistoryRow } from './history-menu';
+import { HistoryMenu, historyMenuItems, placeHistoryRow } from './history-menu';
 import { bindProjectReload, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
 import { updateProjectAvatar, updateUserAvatar } from './avatar';
 import './style.css';
@@ -114,11 +114,7 @@ function initialize(): void {
     </main>
     <div id="history-popover" class="history-popover" popover="auto" role="dialog" aria-label="${t("All conversations")}"><div class="history-popover-toolbar"><label class="history-search">${icon('search')}<input id="search-all-history" type="search" placeholder="${t("Search conversations")}" aria-label="${t("Search all conversations")}"></label><button id="close-history" class="icon-button" title="${t("Close conversation history")}" aria-label="${t("Close conversation history")}">${icon('close')}</button></div><nav id="all-session-list" aria-label="${t("All chats")}"></nav><div id="history-empty" class="no-history" hidden>${t("No matching conversations")}</div></div>
     <div id="session-menu" class="session-menu" popover="manual" role="menu" aria-label="${t("Conversation actions")}">
-      <button class="session-action" data-action="rename" role="menuitem" tabindex="-1">${icon('edit')}<span>${t("Rename")}</span></button>
-      ${pinMenuItem()}
-      <button class="session-action" data-action="export" role="menuitem" tabindex="-1">${icon('export')}<span>${t("Export conversation")}</span></button>
-      <div class="session-menu-separator" role="separator"></div>
-      <button class="session-action" data-action="delete" role="menuitem" tabindex="-1">${icon('trash')}<span>${t("Delete conversation")}</span></button>
+      ${historyMenuItems({ export: t('Export conversation'), delete: t('Delete conversation') })}
     </div>`;
 
   const childWorkStatus = new ChildConversationStatus();

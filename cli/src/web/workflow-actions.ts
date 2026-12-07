@@ -74,6 +74,12 @@ export function createProjectActions(controller: Controller, runtime: Runtime, p
           query = nextQuery; changed(); break;
         }
         case 'workflow-select': await controller.select(message.id ? String(message.id) : undefined, !localSelection); break;
+        case 'workflow-rename': {
+          if (typeof message.id !== 'string') throw new Error(t('Run no longer exists.'));
+          if (typeof message.title !== 'string') throw new Error(t('Enter a run name.'));
+          await controller.rename(message.id, message.title);
+          break;
+        }
         case 'workflow-pin': {
           if (typeof message.id !== 'string' || typeof message.pinned !== 'boolean') throw new Error(t('Invalid pin request.'));
           await controller.setPinned(message.id, message.pinned);
