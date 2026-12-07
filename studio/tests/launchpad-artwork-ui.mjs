@@ -37,22 +37,48 @@ async function checkFolderCoverSize(page) {
 }
 
 async function checkPublishedIdentity(page) {
+  await page.addStyleTag({ content: 'html,body,main { margin:0; width:100%; height:100%; } main { position:relative; } .lp-panels { display:block; } .lp-panels > .lp-library { height:100%; }' });
   await page.evaluate(() => {
     const main = document.querySelector('main');
-    main.innerHTML = '<div class="studio-launchpad"><div class="lp-panels"></div></div>';
+    main.innerHTML = '<div class="studio-launchpad"><div class="lp-panels" style="grid-row:3"></div></div>';
     const avatar = window.cards.projectAvatarDataUrl({ icon: 'database', iconBackgroundColor: '#336699' }, 'bot');
     const row = { uri:'file:///demo', path:'/demo', kind:'folder', name:'Scanned bot', projectId:'demo', projectType:'bot', lastOpened:1 };
     const library = new window.cards.LaunchpadLibrary(en => en, {hoverService:{setupDelayedHover:()=>({dispose(){}})},
       readPublished: async ids => Object.fromEntries(ids.filter(id => id === 'demo').map(id => [id,{ name:'Published bot',avatarUrl:avatar,accentColor:'#336699',backgroundColor:'#f1e7dd' }])) });
     main.querySelector('.lp-panels').append(library.element);
-    library.update([row], [], true, 'account');
+    library.update([
+      { ...row, distribution: 'source' },
+      { ...row, uri: 'file:///installed/demo', path: '/installed/demo', version: '1.0.0', distribution: 'download', storeImported: true },
+      { ...row, projectId: 'other', uri: 'file:///other', name: 'Long project name '.repeat(10), path: '/projects/' + 'folder/'.repeat(60), missing: true },
+    ], [], true, 'account');
   });
   await page.waitForFunction(() => document.querySelector('.lp-library-card .lp-caption strong')?.textContent === 'Published bot');
   const card = page.locator('.lp-library-card').first();
   assert.equal(await card.locator('.lp-published-badge').innerText(), 'Listed in Store');
   assert.equal(await card.locator('.sh-project-art').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(241, 231, 221)');
-  await card.focus();
+  const geometry = nodes => nodes.map(node => node.getBoundingClientRect().height);
+  for (const width of [1040, 760, 375]) {
+    await page.setViewportSize({ width, height: 700 });
+    for (const section of ['all', 'recent']) {
+      const heights = await page.locator(`.lp-${section} .lp-library-card`).evaluateAll(geometry);
+      assert.equal(heights.length, 3);
+      assert.ok(Math.max(...heights) - Math.min(...heights) < 1, `${section} at ${width}px: ${heights}`);
+    }
+    const clipped = await page.locator('.lp-all .lp-library-card').last().locator('.lp-variant-location').evaluate(el =>
+      el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis');
+    assert.ok(clipped);
+  }
+  await page.setViewportSize({ width: 1040, height: 700 });
+  const toggle = page.locator('.lp-variants-toggle');
+  await toggle.click();
+  const railHeights = await page.locator('.lp-index button:is(.lp-index-row,.lp-variants-toggle)').evaluateAll(geometry);
+  assert.deepEqual([...new Set(railHeights)], [29]);
+  assert.equal(await toggle.innerText(), 'Published bot');
+  assert.equal(await page.locator('.lp-group .lp-library-card').count(), 2);
+  const copy = page.locator('[data-key="group:file:///installed/demo"]');
+  await copy.focus();
   await page.keyboard.press("Enter");
+  assert.equal(await page.locator('.lp-detail-title').getAttribute('data-key'), 'detail:file:///installed/demo');
   assert.equal(await page.locator('.lp-project-details .lp-detail-title').innerText(), 'Published bot');
   assert.equal(await page.locator('.lp-project-details .lp-published-badge').innerText(), 'Listed in Store');
 }

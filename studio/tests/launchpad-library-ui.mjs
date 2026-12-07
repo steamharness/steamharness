@@ -68,7 +68,7 @@ export async function checkFolderBotStartup({ page, enhanced }) {
     await toggle.click();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     assert.ok(await bot.isHidden());
-    assert.equal(await branch.locator(':scope > .lp-index-line > .lp-index-pin').evaluate(pin => getComputedStyle(pin).opacity), '0');
+    assert.equal(await branch.locator(':scope > .lp-index-pin').count(), 0);
     await toggle.click();
     await bot.waitFor();
     assert.equal(await ids.count(), 0, 'removed instances must not return as native history entries');
@@ -118,6 +118,9 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   const workspace = number => `/profile/Folder Bot ${number}.code-workspace`;
   const create = async (parent, number) => {
     await row(parent).click();
+    if (await library.locator('.lp-group').count()) {
+      await library.locator('.lp-group .lp-library-card').getByText(parent, { exact: true }).first().click();
+    }
     await withBot.click();
     const instance = row(botName(number));
     await instance.waitFor();
@@ -131,17 +134,15 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   await create('Project 2', 2);
   const branch = index.locator('.lp-index-branch').filter({ has: page.getByRole('button', { name: 'Project 2', exact: true }) });
   const toggle = branch.locator('.lp-index-toggle');
-  assert.equal(await toggle.getAttribute('aria-label'), `${t('Collapse Bot instances', '折叠 Bot 分身')}: Project 2`);
-  const [parentBox, toggleBox] = await Promise.all([row('Project 2').boundingBox(), toggle.boundingBox()]);
-  assert.ok(toggleBox.x >= parentBox.x + parentBox.width && toggleBox.y === parentBox.y);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   const opens = () => page.evaluate(() => window.actions.filter(([id]) => id === 'open' || id === 'focus').length);
   const before = await opens();
   await toggle.press('Enter');
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(await toggle.getAttribute('aria-label'), `${t('Expand Bot instances', '展开 Bot 分身')}: Project 2`);
   assert.equal(await row(botName(1)).count(), 0);
   assert.equal(await opens(), before);
-  await detail.getByRole('heading', { name: 'Project 2', exact: true }).waitFor();
+  await library.locator('.lp-group').getByRole('heading', { name: 'Project 2', exact: true }).waitFor();
+  assert.deepEqual(await library.locator('.lp-group .lp-library-card strong').allTextContents(), ['Project 2', botName(1), botName(2)]);
 
   await create('Project 8', 3);
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false', 'unrelated updates preserve the collapsed branch');
@@ -175,7 +176,7 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   }, botName(1));
   await filter('Linked projects', '已关联项目').click();
   await library.locator('.lp-product .lp-library-card').getByText(botName(1), { exact: true }).waitFor();
-  assert.deepEqual(await index.locator('.lp-index-row .lp-index-identity strong').allTextContents(), ['Project 2', botName(1)]);
+  assert.deepEqual(await index.locator('.lp-index-row .lp-index-name').allTextContents(), ['Project 2', botName(1)]);
   assert.equal(await library.locator('.lp-product .lp-library-card').count(), 1, 'the parent is context, not itself linked');
   await filter('All', '全部').click();
 
