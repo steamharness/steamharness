@@ -119,3 +119,5 @@
 `0225-studio-library-hover-pin.patch` 在鼠标移到项目行或键盘聚焦图钉时，悬浮显示固定操作。
 
 `0226-studio-library-startup-appearance.patch` 让桌面启动台在后台核对账号和项目时保留上次的卡片名称、头像和多入口图标。
+
+`0227-studio-launchpad-toolbar-preview.patch` 让桌面启动台从本地会话显示账号头像，并在后台核对通知期间保留上次的未读圆点。

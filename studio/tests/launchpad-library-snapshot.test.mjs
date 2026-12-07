@@ -14,6 +14,7 @@ async function source(file, vscode = {}) {
 }
 const { libraryPreviewScope } = await source('../extensions/studio-workstation/src/desktop-library-preview.ts');
 const { StudioLibrarySnapshot } = await source('../upstream/vscode/src/vs/workbench/electron-browser/studioLibrarySnapshot.ts');
+const { StudioLaunchpadUnreadPreview } = await source('../upstream/vscode/src/vs/workbench/electron-browser/studioLaunchpadUnreadPreview.ts');
 const server = 'http://localhost:7126';
 const encoded = (userId, extra) => JSON.stringify({ serverUrl: server, accessToken: 'secret-token', user: { userId, email: 'private@example.test' }, ...extra });
 const scope = (user, channel = 'dev') => libraryPreviewScope(channel, true, server, user && encoded(user));
@@ -106,4 +107,39 @@ test('Store appearance is bounded, scoped and display-only; a verified delisting
   for (const value of data.values()) { assert.ok(value.length<=512_000); assert.doesNotMatch(value,/private key|secret/u); }
   cache.updateListings(a,'en',appearance,{},ids);
   assert.deepEqual(cache.readAppearance(a,'en').listings,{});
+});
+
+test('the locally restored toolbar avatar contains only its mark and a display-safe image', () => {
+  const avatar = url => libraryPreviewScope('dev', true, server, encoded('A', {
+    user: { userId:'A', displayName:'小助手', email:'private@example.test', avatarUrl:url },
+  })).avatar;
+  const webp = 'data:image/webp;base64,' + 'A'.repeat(74_000);
+  assert.deepEqual(avatar(webp), {name:'小', avatarUrl:webp});
+  assert.equal(avatar('https://images.example/avatar.png').avatarUrl, 'https://images.example/avatar.png');
+  for (const value of ['https://images.example/avatar?key=secret', 'https://me:secret@images.example/a', 'file:///private/a', 'data:text/html,secret']) {
+    assert.match(avatar(value).avatarUrl, /^data:image\/svg\+xml,/);
+    assert.doesNotMatch(JSON.stringify(avatar(value)), /secret|private|example/);
+  }
+  assert.equal(scope().avatar, undefined);
+});
+
+test('the toolbar restores each unread source until that source confirms its state, and forgets a retired account', () => {
+  let raw, writes = 0;
+  const storage = { get:()=>raw, store(_k,v){ raw=v; writes++; }, remove(){ raw=undefined; } };
+  const a = scope('A'), b = scope('B');
+  const first = new StudioLaunchpadUnreadPreview(storage);
+  first.select(a); first.unread(a, true, true);
+  const restored = new StudioLaunchpadUnreadPreview(storage);
+  restored.select(a);
+  assert.equal(restored.unread(a, undefined, undefined), true);
+  assert.equal(writes, 1);
+  assert.equal(restored.unread(a, false, undefined), true);
+  assert.equal(restored.unread(a, undefined, false), false);
+  assert.deepEqual(JSON.parse(raw), {key:a.key, local:false, social:false});
+  restored.unread(a, undefined, true);
+  assert.equal(restored.unread({...a,expiresAt:0}, undefined, undefined), false);
+  restored.select(b);
+  assert.equal(raw, undefined); assert.equal(restored.unread(a, true, true), false);
+  assert.equal(restored.unread(b, undefined, undefined), false);
+  restored.unread(b, true, undefined); restored.select(scope()); assert.equal(raw, undefined);
 });

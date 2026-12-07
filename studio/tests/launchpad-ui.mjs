@@ -22,6 +22,7 @@ const workbenchMain = `${origin}/out/vs/workbench/workbench.desktop.main.js`;
 const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { StudioLaunchpad } from './src/vs/workbench/electron-browser/studioLaunchpad.ts';
   import { StudioLibrarySnapshot } from './src/vs/workbench/electron-browser/studioLibrarySnapshot.ts';
+  import { StudioLaunchpadUnreadPreview } from './src/vs/workbench/electron-browser/studioLaunchpadUnreadPreview.ts';
   import { StudioProjectCreateDialog } from './src/vs/workbench/contrib/studioStart/browser/studioProjectCreateDialog.ts';
   import { URI } from './src/vs/base/common/uri.ts';
   import { decodeBase64, VSBuffer } from './src/vs/base/common/buffer.ts';
@@ -452,6 +453,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       if (window.enhanced) {
         const language = window._VSCODE_NLS_LANGUAGE;
         window.previewAvatar = chatAvatar;
+        window.previewHint.avatar = {name:'M', avatarUrl:chatAvatar};
+        const unread = new StudioLaunchpadUnreadPreview(noticeStorage);
+        unread.select(window.previewHint); unread.unread(window.previewHint, false, true);
         const appearance = snapshot.readAppearance(window.previewHint, language);
         appearance.categoryLabel = zh ? '已关联项目' : 'Linked projects';
         snapshot.updateListings(window.previewHint,language,appearance,{[id]:{name:'Cached Store title',avatarUrl:chatAvatar,accentColor:'#123456'}},[id]);
@@ -1158,6 +1162,14 @@ try {
       const row = name => page.locator('.lp-index-row').getByText(name,{exact:true});
       const title = enhanced ? 'Cached Store title' : 'Cached account-project';
       await row(title).waitFor();
+      const header = page.locator('.lp-utilities');
+      const dot = header.locator('.lp-has-unread');
+      if (enhanced) {
+        await page.waitForFunction(() => document.querySelector('.lp-account img')?.naturalWidth > 0);
+        await page.evaluate(() => { window.firstToolbarAvatar = document.querySelector('.lp-account img'); });
+        assert.equal(await dot.count(), 1);
+        assert.equal(await page.locator('.lp-latest-notice:not([hidden])').count(), 0);
+      } else { assert.equal(await header.locator('.lp-account img').count(), 0); assert.equal(await dot.count(), 0); }
       assert.equal(await page.locator('.lp-builtins .lp-art-stack > img').count(),2);
       if (enhanced) {
         const card = page.locator('[data-key="recent:file:///projects/account-project"]');
@@ -1182,6 +1194,10 @@ try {
         window.publishProjectScope(false,owner); window.resumeStartVisibility();
       });
       await page.waitForFunction(() => window.openRequests.length === 1 && typeof window.finishPreviewOpen === 'function');
+      if (enhanced) {
+        assert.ok(await page.evaluate(() => window.firstToolbarAvatar === document.querySelector('.lp-account img')));
+        assert.equal(await dot.count(), 1);
+      }
       assert.deepEqual(await page.evaluate(() => window.openRequests[0]), {openables:[{kind:'folderUri',path:'/projects/account-project'}],forceNewWindow:true,noRecentEntry:true});
       assert.equal(await page.evaluate(() => window.actions.filter(([id, , uri])=>id==='studio.internalResolveLibraryPreviewProject' && uri.endsWith('/account-project')).length),1);
       await row('Cached removed').waitFor({state:'detached'});
@@ -1202,8 +1218,26 @@ try {
       await row(enhanced ? title : 'Account project').click();
       await library.getByRole('button',{name:label('Run project','运行项目'),exact:true}).click();
       await page.waitForFunction(()=>window.openRequests.length===2 && window.openRequests[1].studioProjectEntry);
+      if (enhanced) {
+        await page.evaluate(() => { window.holdScopedSocialSnapshot = true; window.updateAccount({status:'authenticated'}); });
+        await page.waitForFunction(() => typeof window.resumeScopedSocialSnapshot === 'function');
+        assert.ok(await page.evaluate(() => window.firstToolbarAvatar === document.querySelector('.lp-account img')));
+      }
       await page.evaluate(() => { window.changePreview({key:'e'.repeat(64),owner:'b'.repeat(64)}); window.finishPreviewOpen(); window.resumeHistory(); window.releasePreviewScan(); });
+      if (enhanced) {
+        await page.evaluate(() => window.resumeScopedSocialSnapshot());
+        assert.equal(await header.locator('.lp-account img').count(), 0); assert.equal(await dot.count(), 0);
+      }
       assert.equal(await row(title).count(),0); assert.ok(await page.locator('.lp-filter-btn[data-id="product"]').isHidden());
+      if (enhanced) {
+        for (const status of ['signed-out','expired']) {
+          await page.evaluate(status => {
+            window.updateAccount({status, hasAccount:false, scopeKey:undefined, workspaceOwner:'local'});
+            window.changePreview(window.previewHint);
+          }, status);
+          assert.equal(await header.locator('.lp-account img').count(), 0); assert.equal(await dot.count(), 0);
+        }
+      }
       assert.equal(await page.evaluate(() => window.openRequests.length),2);
       await page.evaluate(() => window.cleanup()); assert.deepEqual(errors,[]); await page.close();
       console.log(`${stem}: cached preview, offline local run/create/import, removed item and account switch passed`); continue;

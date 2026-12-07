@@ -129,6 +129,9 @@ export async function checkTrayClearRead({ page, rows, t, enhanced }) {
     window.addSocialNotice({id:'after-clear',title:'Read after clear',source:'studio',read:true});
     window.holdScopedSocialSnapshot = true;
     window.trayAction('old-account-clear','clearRead');
+  });
+  await page.waitForFunction(() => typeof window.resumeScopedSocialSnapshot === 'function');
+  await page.evaluate(() => {
     window.updateAccount({scopeKey:'b'.repeat(64)});
     window.resumeScopedSocialSnapshot();
   });
