@@ -47,7 +47,20 @@ export class ProjectTemplateError extends Error {
   }
 }
 
+// Studio embeds the template assets during bundling. The standalone CLI reads its installed files.
+declare const __STEAMHARNESS_PROJECT_TEMPLATE_ASSETS__: Readonly<Record<string, string>>;
+
 const templateRoot = fileURLToPath(new URL('./project-templates/', import.meta.url));
+
+async function readTemplateAsset(filename: string): Promise<string> {
+  if (typeof __STEAMHARNESS_PROJECT_TEMPLATE_ASSETS__ === 'undefined') {
+    return readFile(path.join(templateRoot, filename), 'utf8');
+  }
+  if (!Object.hasOwn(__STEAMHARNESS_PROJECT_TEMPLATE_ASSETS__, filename)) {
+    throw new ProjectTemplateError('invalid-template', `Missing packaged project template asset: ${filename}`);
+  }
+  return __STEAMHARNESS_PROJECT_TEMPLATE_ASSETS__[filename]!;
+}
 const exactVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 export function validateProjectName(value: string): string {
@@ -65,7 +78,7 @@ function safeRelative(filename: string): boolean {
 }
 
 export async function listProjectTemplates(): Promise<ProjectTemplateDefinition[]> {
-  const templates: ProjectTemplateDefinition[] = JSON.parse(await readFile(path.join(templateRoot, 'catalog.json'), 'utf8'));
+  const templates: ProjectTemplateDefinition[] = JSON.parse(await readTemplateAsset('catalog.json'));
   const ids = new Set<string>();
   for (const template of templates) {
     if (!/^[a-z][a-z0-9-]*$/.test(template.id) || ids.has(template.id) || !['workflow', 'bot', 'kanban'].includes(template.projectType)
@@ -138,7 +151,7 @@ async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'te
   };
   // Read and render everything before reserving the destination folder.
   const files = await Promise.all(template.files.map(async filename => {
-    const content = await readFile(path.join(templateRoot, template.sources?.[filename] ?? `${template.id}/${filename}`), 'utf8');
+    const content = await readTemplateAsset(template.sources?.[filename] ?? `${template.id}/${filename}`);
     return { filename, content: content.replaceAll('__PROJECT_NAME_HTML__', () => escapeHtml(name)).replaceAll('__PROJECT_TITLE__', () => name) };
   }));
   if (extra) files.push(extra);

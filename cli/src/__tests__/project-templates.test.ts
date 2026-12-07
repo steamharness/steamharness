@@ -34,6 +34,13 @@ describe('project templates', () => {
     expect(templates.every(template => template.name.en && template.name['zh-CN'] && template.description.en && template.description['zh-CN'])).toBe(true);
   });
 
+  it('renders a starter README from the CLI asset directory', async () => {
+    const name = 'Workflow on disk';
+    const project = await createProjectFromTemplate({ templateId: 'workflow-starter', name, parentDirectory: await parent(), versions });
+    const readme = await readFile(new URL('../project-templates/workflow-starter/README.md', import.meta.url), 'utf8');
+    expect(await readFile(path.join(project.directory, 'README.md'), 'utf8')).toBe(readme.replace('__PROJECT_TITLE__', name));
+  });
+
   it('runs every offline template with its own stable local identity and no authored ID', async () => {
     const connection = await runtimeStorageService().start();
     const model = await offlineModel();

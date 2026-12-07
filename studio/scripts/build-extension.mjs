@@ -13,14 +13,11 @@ import { copyAssistantTemplate } from './assistant-template.mjs';
 import { overlayExtensionBuildPlugin } from './extension-overlay.mjs';
 import { buildBuiltinProjectRelease, stageBuiltinKanban } from './builtin-project-release.mjs';
 import { optionalNativeExternals } from './node-extension-build.mjs';
+import { buildProjectTemplateBundle } from './project-template-bundle.mjs';
 
 export async function buildExtension({ watch = false } = {}) {
   const directory = path.join(ROOT, 'extensions/studio-workstation');
-  const templates = path.join(ROOT, 'vendor/project-templates');
-  await esbuild.build({ entryPoints: [path.join(templates, 'project-templates.ts')], outfile: path.join(directory, 'dist/project-templates.mjs'),
-    bundle: true, platform: 'node', format: 'esm', target: 'node22' });
-  await fs.rm(path.join(directory, 'dist/project-templates'), { recursive: true, force: true });
-  await fs.cp(path.join(templates, 'project-templates'), path.join(directory, 'dist/project-templates'), { recursive: true });
+  await buildProjectTemplateBundle(path.join(ROOT, 'vendor/project-templates'), path.join(directory, 'dist/project-templates.mjs'));
   const monorepo = await resolveMonorepoRoot();
   const [harness, cli] = await Promise.all(['harness', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
   await fs.writeFile(path.join(directory, 'dist/project-template-versions.json'), JSON.stringify({ harness: harness.version, cli: cli.version }));
