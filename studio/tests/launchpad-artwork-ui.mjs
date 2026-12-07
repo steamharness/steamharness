@@ -50,37 +50,61 @@ async function checkPublishedIdentity(page) {
       { ...row, distribution: 'source' },
       { ...row, uri: 'file:///installed/demo', path: '/installed/demo', version: '1.0.0', distribution: 'download', storeImported: true },
       { ...row, projectId: 'other', uri: 'file:///other', name: 'Long project name '.repeat(10), path: '/projects/' + 'folder/'.repeat(60), missing: true },
-    ], [], true, 'account');
+    ], [], true, 'account', undefined, [{ ...row, name: 'Built-in assistant', uri: 'file:///builtin', builtin: true }]);
   });
-  await page.waitForFunction(() => document.querySelector('.lp-library-card .lp-caption strong')?.textContent === 'Published bot');
-  const card = page.locator('.lp-library-card').first();
-  assert.equal(await card.locator('.lp-published-badge').innerText(), 'Listed in Store');
+  await page.waitForFunction(() => document.querySelector('.lp-all .lp-library-card .lp-project-name')?.textContent === 'Published bot');
+  const card = page.locator('.lp-all .lp-library-card').first();
+  const badge = card.getByRole('img', { name: 'Listed in Store' });
+  assert.equal(await badge.innerText(), '');
+  assert.equal(await badge.getAttribute('title'), 'Listed in Store');
+  assert.equal(await badge.locator('.lp-store-glyph:visible').count(), 1);
+  assert.equal(await card.locator('.lp-project-name').evaluate(el => getComputedStyle(el).fontWeight), '400');
   assert.equal(await card.locator('.sh-project-art').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(241, 231, 221)');
   const geometry = nodes => nodes.map(node => node.getBoundingClientRect().height);
-  for (const width of [1040, 760, 375]) {
+  for (const width of [1440, 1040, 760, 600, 480, 375]) {
     await page.setViewportSize({ width, height: 700 });
     for (const section of ['all', 'recent']) {
       const heights = await page.locator(`.lp-${section} .lp-library-card`).evaluateAll(geometry);
       assert.equal(heights.length, 3);
       assert.ok(Math.max(...heights) - Math.min(...heights) < 1, `${section} at ${width}px: ${heights}`);
     }
+    const widths = await page.locator('.lp-builtins .lp-library-card, .lp-recent .lp-library-card, .lp-all .lp-library-card')
+      .evaluateAll(cards => cards.map(card => card.getBoundingClientRect().width));
+    assert.ok(widths.every(actual => Math.abs(actual - widths[0]) < 1), `Card widths at ${width}px: ${widths}`);
     const clipped = await page.locator('.lp-all .lp-library-card').last().locator('.lp-variant-location').evaluate(el =>
       el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis');
     assert.ok(clipped);
   }
+  const strip = page.locator('.lp-recent .lp-library-grid');
+  const scrolledToLast = await strip.evaluate(grid => {
+    grid.scrollLeft = grid.scrollWidth;
+    const last = [...grid.querySelectorAll('.lp-library-card')].at(-1);
+    return grid.scrollLeft > 0 && Math.abs(last.getBoundingClientRect().right - grid.getBoundingClientRect().right) < 1;
+  });
+  assert.ok(scrolledToLast, 'the last same-width recent card is reachable by scrolling');
   await page.setViewportSize({ width: 1040, height: 700 });
+  const standardWidth = (await card.boundingBox()).width;
   const toggle = page.locator('.lp-variants-toggle');
   await toggle.click();
-  const railHeights = await page.locator('.lp-index button:is(.lp-index-row,.lp-variants-toggle)').evaluateAll(geometry);
-  assert.deepEqual([...new Set(railHeights)], [29]);
+  assert.equal((await toggle.boundingBox()).height, 29);
+  assert.equal(await toggle.locator('.lp-project-name').evaluate(el => getComputedStyle(el).fontWeight), '400');
+  const children = page.locator('.lp-index-children .lp-index-row');
+  assert.ok((await children.evaluateAll(geometry)).every(height => height > 29));
+  assert.deepEqual(await children.locator('.lp-edition').allTextContents(), ['Development source', 'Store import · source']);
+  assert.equal(await toggle.locator(':scope > img').count(), 1);
+  assert.equal(await children.locator(':scope > img, :scope > .codicon').count(), 0);
+  assert.equal(await page.locator('.lp-group .lp-library-card').first().locator('.lp-art-stack img').count(), 1);
   assert.equal(await toggle.innerText(), 'Published bot');
   assert.equal(await page.locator('.lp-group .lp-library-card').count(), 2);
   const copy = page.locator('[data-key="group:file:///installed/demo"]');
+  assert.ok(Math.abs((await copy.boundingBox()).width - standardWidth) < 1);
   await copy.focus();
   await page.keyboard.press("Enter");
   assert.equal(await page.locator('.lp-detail-title').getAttribute('data-key'), 'detail:file:///installed/demo');
   assert.equal(await page.locator('.lp-project-details .lp-detail-title').innerText(), 'Published bot');
-  assert.equal(await page.locator('.lp-project-details .lp-published-badge').innerText(), 'Listed in Store');
+  assert.equal(await page.locator('.lp-detail-title').evaluate(el => getComputedStyle(el).fontWeight), '400');
+  assert.equal(await page.locator('.lp-detail-head .lp-published-badge').count(), 0);
+  assert.equal(await page.locator('.lp-detail-listing').innerText(), 'Listed in Store');
 }
 
 export async function checkLibraryPalette(browser) {

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "14d5bbc511bf28c759f64636e275677971641d01",
+  "commit": "f0282641195de211661bd786d067dbf269656378",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -213,6 +213,8 @@
     "0216-studio-library-copy-identity.patch": "1d5866953ee13575e9ecf903bf8bd7e287fcc0e2d21f59f124c0b54dc16ac961",
     "0217-studio-restore-local-library-actions.patch": "6f3dc857eccf9a94bf3d2b182459c1aaa4d279e4ba09401ed008c5da30aed7bd",
     "0218-studio-launchpad-account-connection.patch": "24bcb19509996ead9c9740ae05932905ac315eef671258211952de86e61ad762",
-    "0219-studio-library-group-gallery.patch": "fd1f3fd3205949994e7b8cc06617d328e30e3076b21c9da6f4f3a9d3700f2b5a"
+    "0219-studio-library-group-gallery.patch": "fd1f3fd3205949994e7b8cc06617d328e30e3076b21c9da6f4f3a9d3700f2b5a",
+    "0220-studio-library-copy-labels.patch": "d6091be02222bf32c4f1334a45708eb99bf77243cea97bd8d0108baaa38cd7f6",
+    "0221-studio-library-uniform-card-width.patch": "f1b4dcacaf366588bb1bc9183925f2184acd15a2603911be38d71d9d153fb57d"
   }
 }

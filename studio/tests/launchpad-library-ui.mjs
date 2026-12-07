@@ -62,7 +62,8 @@ export async function checkFolderBotStartup({ page, enhanced }) {
     const branch = index.locator('.lp-index-branch').filter({ has: page.getByRole('button', { name: 'Project 2', exact: true }) });
     const bot = branch.locator('.lp-index-children').getByRole('button', { name: 'Project 2 · Local assistant', exact: true });
     await bot.waitFor();
-    assert.equal(await bot.locator('img[src^="data:image/svg+xml,"]').count(), 1);
+    assert.equal(await bot.locator(':scope > img, :scope > .codicon').count(), 0);
+    assert.ok(await bot.locator('.lp-purpose').isVisible());
     const toggle = branch.locator('.lp-index-toggle');
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
     await toggle.click();
@@ -142,7 +143,7 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   assert.equal(await row(botName(1)).count(), 0);
   assert.equal(await opens(), before);
   await library.locator('.lp-group').getByRole('heading', { name: 'Project 2', exact: true }).waitFor();
-  assert.deepEqual(await library.locator('.lp-group .lp-library-card strong').allTextContents(), ['Project 2', botName(1), botName(2)]);
+  assert.deepEqual(await library.locator('.lp-group .lp-library-card .lp-project-name').allTextContents(), ['Project 2', botName(1), botName(2)]);
 
   await create('Project 8', 3);
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false', 'unrelated updates preserve the collapsed branch');
@@ -176,7 +177,7 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   }, botName(1));
   await filter('Linked projects', '已关联项目').click();
   await library.locator('.lp-product .lp-library-card').getByText(botName(1), { exact: true }).waitFor();
-  assert.deepEqual(await index.locator('.lp-index-row .lp-index-name').allTextContents(), ['Project 2', botName(1)]);
+  assert.deepEqual(await index.locator('.lp-index-row .lp-project-name').allTextContents(), ['Project 2', botName(1)]);
   assert.equal(await library.locator('.lp-product .lp-library-card').count(), 1, 'the parent is context, not itself linked');
   await filter('All', '全部').click();
 
@@ -310,7 +311,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   assert.equal(await home.getByRole('tab').count(), 4);
   assert.equal(await library.locator('[aria-selected=true]').count(), 0);
   assert.ok(await create.isDisabled()); assert.ok(await importProject.isEnabled());
-  assert.deepEqual((await cards.locator('strong').allTextContents()).slice(0, 3), ['Sample.code-workspace','Project 8','folder.code-workspace']);
+  assert.deepEqual((await cards.locator('.lp-project-name').allTextContents()).slice(0, 3), ['Sample.code-workspace','Project 8','folder.code-workspace']);
   await page.evaluate(() => window.activateProjects());
   await checkLaunchpadContrast({page,t,enhanced});
   const source = cards.filter({hasText:'Project 8'}), downloaded = cards.filter({hasText:'Project 6'});
@@ -386,7 +387,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await library.getByRole('button',{name:t('Installed','已安装'),exact:true}).click(); assert.equal(await cards.count(),2);
   const linked = library.getByRole('button',{name:t('Linked projects','已关联项目'),exact:true});
   if (enhanced) {
-    const members = library.locator('.lp-product .lp-library-card strong');
+    const members = library.locator('.lp-product .lp-library-card .lp-project-name');
     await linked.click();
     assert.deepEqual(await members.allTextContents(), ['Project 6','Project 4']);
     await find.fill('Project 4'); assert.deepEqual(await members.allTextContents(), ['Project 4']);

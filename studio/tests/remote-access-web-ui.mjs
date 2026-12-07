@@ -127,7 +127,7 @@ async function checkLibraryReload(page, zh = false) {
       const library = document.querySelector('.lp-library');
       if (!library) return;
       const card = [...library.querySelectorAll('.lp-library-card')].find(card =>
-        [name, folder].includes(card.querySelector('.lp-caption strong')?.textContent));
+        [name, folder].includes(card.querySelector('.lp-caption .lp-project-name')?.textContent));
       const loading = library.querySelector('.lp-library-loading:not([hidden]) [role="status"]');
       const empty = library.querySelector('.lp-empty');
       const phase = loading ? (library.querySelector('.lp-library-card') || empty ? 'Premature content' : loading.textContent)

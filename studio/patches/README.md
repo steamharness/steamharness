@@ -107,3 +107,7 @@
 `0218-studio-launchpad-account-connection.patch` 保留启动台的账号校验状态，在连接异常时允许用原会话重试。
 
 `0219-studio-library-group-gallery.patch` 将仓库侧栏改为单行，展开分组可查看该组的等高项目卡片。
+
+`0220-studio-library-copy-labels.patch` 以常规字重显示项目名，在展开的子项中标明副本类型和版本，在卡片上用商店图标标明上架状态。
+
+`0221-studio-library-uniform-card-width.patch` 让「最近打开」横向列表沿用项目仓库的列宽。

@@ -59,8 +59,15 @@ for (const language of ['en', 'zh-cn']) {
     const groupCards = () => [...f.library.element.querySelectorAll('.lp-group .lp-library-card')];
     assert.deepEqual(groupCards().map(card => card.dataset.key), [source, release, imported, next].map(p => 'group:' + p.uri));
     assert.equal(f.library.element.querySelector('.lp-recent'), null);
-    assert.ok([source, release, imported, next].every(p => f.row(p).textContent === name));
+    for (const p of [source, release, imported, next]) {
+      const caption = f.row(p).querySelector('.lp-index-caption');
+      assert.equal(caption.querySelector('.lp-project-name').textContent, name);
+      assert.equal(caption.querySelector('.lp-purpose').textContent, 'Bot');
+      assert.equal(caption.querySelector('.lp-card-version').textContent, `v${p.version}`);
+    }
     const card = p => groupCards().find(c => c.dataset.key === 'group:' + p.uri);
+    assert.equal(f.row(release).querySelector('.lp-edition').textContent, card(release).querySelector('.lp-edition').textContent);
+    assert.equal(f.row(imported).querySelector('.lp-variant-location').textContent, 'test-bot-import');
     assert.equal(card(release).querySelector('.lp-edition').textContent, language === 'zh-cn' ? '发行包' : 'Release package');
     assert.notEqual(card(source).querySelector('.lp-variant-location').textContent, card(release).querySelector('.lp-variant-location').textContent);
     assert.equal(f.row(release).querySelectorAll('.lp-index-dot-open').length, 1);
@@ -315,10 +322,14 @@ test('listing artwork and origin belong to the specific cards and details as the
   const index = f.library.element.querySelector('.lp-index');
   index.querySelector('.lp-variants-toggle').click();
   const card = p => f.library.element.querySelector(`[data-key="group:${p.uri}"]`);
-  assert.equal(index.querySelectorAll('.lp-published-badge,.lp-purpose,.lp-variant-location').length, 0);
+  assert.equal(index.querySelector('.lp-variants-toggle').textContent, base.name);
   for (const [p, label] of [[dev,'开发源码'],[old,'下载副本'],[installed,'商店导入 · 源码'],[pkg,'商店导入 · 发行包']]) {
     assert.equal(card(p).querySelector('.lp-edition').textContent, label);
-    assert.equal(card(p).querySelector('.lp-published-badge').textContent, '商店已上架');
+    assert.equal(f.row(p).querySelector('.lp-edition').textContent, label);
+    assert.equal(f.row(p).querySelector('.lp-published-badge').textContent, '商店已上架');
+    const badge = card(p).querySelector('.lp-published-badge');
+    assert.equal(badge.textContent, '');
+    assert.equal(badge.getAttribute('aria-label'), '商店已上架');
   }
   f.row(installed).click();
   const fact = kind => f.library.element.querySelector('.lp-detail-' + kind)?.textContent;
@@ -329,7 +340,8 @@ test('listing artwork and origin belong to the specific cards and details as the
   result = { shared: { name: base.name, avatarUrl: '', accentColor: '#0075ff' } }; await update('online', [dev, different]);
   assert.equal(index.querySelector('.lp-variants-toggle .lp-published-badge'), null);
   index.querySelector('.lp-variants-toggle').click();
-  assert.equal(card(dev).querySelector('.lp-published-badge').textContent, '商店已上架');
+  assert.equal(card(dev).querySelector('.lp-published-badge').title, '商店已上架');
+  assert.equal(f.row(different).querySelector('.lp-published-badge'), null);
   assert.equal(card(different).querySelector('.lp-purpose').textContent, 'Bot + 工作流');
   assert.equal(card(different).querySelector('.lp-published-badge'), null);
 });

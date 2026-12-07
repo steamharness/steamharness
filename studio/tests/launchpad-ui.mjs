@@ -934,7 +934,8 @@ async function checkAccountProjectLoading(page, language, enhanced) {
     await dot.waitFor();
     assert.equal(await row.getAttribute('aria-description'), t('Open', '已打开'));
     assert.notEqual(await sameName.getAttribute('aria-label'), await row.getAttribute('aria-label'));
-    assert.equal(await sameName.textContent(), 'Account project');
+    assert.equal(await sameName.locator('.lp-project-name').textContent(), 'Account project');
+    assert.ok((await sameName.locator('.lp-variant-location').textContent()).includes('another'));
     assert.ok((await page.locator('[data-key="group:file:///projects/another/account-project"] .lp-variant-location').textContent()).includes('another'));
     assert.equal(await sameName.locator('.lp-index-dot-open').count(), 0, 'a same-name project at a different path is not open');
     await sameName.locator('..').locator('.lp-index-pin').click();
