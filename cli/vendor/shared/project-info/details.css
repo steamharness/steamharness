@@ -17,7 +17,7 @@
 .lp-detail-mark .codicon { font-size: 28px; }
 .lp-detail-identity { min-width: 0; overflow-wrap: anywhere; }
 .lp-project-details .lp-section-kicker { color: var(--detail-muted); font-size: 12px; }
-.lp-project-details .lp-detail-title { margin: 0; color: var(--vscode-editor-foreground,var(--detail-fg)); font-size: 24px; line-height: 1.22; font-weight: 600; }
+.lp-project-details .lp-detail-title { margin: 0; color: var(--vscode-editor-foreground,var(--detail-fg)); font-size: 24px; line-height: 1.22; font-weight: 400; }
 .lp-detail-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; max-width: 100%; margin-inline-start: auto; }
 .lp-project-details .lp-detail-description { margin: 16px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lp-detail-facts { margin: 16px 0 22px; }

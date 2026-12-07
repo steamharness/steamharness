@@ -29,12 +29,15 @@ it('matches the open project, updates mounted and lazy legacy images, and preser
     const uploaded = 'data:image/png;base64,YQ==';
     send('different', uploaded); send(project.id, uploaded, null); send(project.id, 'https://example.test/pixel');
     expect(button.querySelector('img')!.src).toBe(local); expect(hostedAppearance(project.id)).toBeUndefined();
+    const previousBadge = document.createElement('span'); previousBadge.className = 'lp-published-badge';
+    page.querySelector('.lp-detail-identity')!.prepend(previousBadge);
     send(project.id, uploaded);
     for (const img of [button.querySelector('img'), reply.querySelector('img'), page.querySelector('.lp-detail-mark img'), page.querySelector('[data-entry-id="main"] img')]) {
       expect(img?.getAttribute('src')).toBe(uploaded);
     }
     expect(page.querySelector('[data-entry-id="other"] img')?.getAttribute('src')).toBe(projectAvatarDataUrl(separate.projectCard, 'bot'));
-    expect(page.querySelector('.lp-detail-title')?.textContent).toBe('Store name'); expect(page.querySelector('.lp-published-badge')).not.toBeNull();
+    expect(page.querySelector('.lp-detail-title')?.textContent).toBe('Store name'); expect(page.querySelector('.lp-published-badge')).toBeNull();
+    expect(page.querySelector('.lp-detail-listing')?.textContent).toBe('Listed in Store');
     expect(page.querySelector('.lp-detail-facts')?.textContent).toContain('Downloaded copy');
     const late = new Image(); reply.replaceChildren(late); late.src = local; late.dispatchEvent(new Event('load'));
     expect(late.src).toBe(uploaded); expect(user.querySelector('img')!.getAttribute('src')).toBe('user.png');

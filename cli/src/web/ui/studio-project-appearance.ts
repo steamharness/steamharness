@@ -1,5 +1,5 @@
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
-import { edition, listingLabel, projectPurpose, publishedBadge, type ListingStatus } from '@steamharness/project-info/details';
+import { edition, listingLabel, projectPurpose, type ListingStatus } from '@steamharness/project-info/details';
 import type { Project } from '../workflow-types';
 
 interface WindowAppearance {
@@ -55,11 +55,8 @@ export function bindStudioProjectAppearance(legacy = false) {
   const details = (page: Element, view: WindowAppearance) => {
     const title = page.querySelector('.lp-detail-title');
     if (title && title.textContent !== view.name) title.textContent = view.name;
-    const identity = page.querySelector('.lp-detail-identity');
-    const badge = identity?.querySelector('.lp-published-badge');
-    if (view.published && identity && !badge) identity.prepend(publishedBadge(document, label));
-    if (!view.published) badge?.remove();
-    if (badge && view.published && badge.textContent !== listingLabel('listed', label)) badge.replaceWith(publishedBadge(document, label));
+    // Older installed renderers may have placed a second listing status in the heading.
+    page.querySelector('.lp-detail-identity .lp-published-badge')?.remove();
     const facts = page.querySelector(':scope > .lp-detail-facts');
     if (!facts || !project) return;
     const setFact = (value: Element, name: string, text: string) => {

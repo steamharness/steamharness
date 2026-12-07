@@ -26,6 +26,12 @@ describe('shared project details', () => {
 		expect(page.querySelector('[data-entry-id=bot] img')?.getAttribute('src')).toBe(project.entries?.[0].avatarUrl);
 	});
 
+	it('shows a published project’s Store status once, in its facts', () => {
+		const page = renderProjectDetails(document, { ...project, published: true }, en => en);
+		expect(page.querySelector('.lp-detail-head .lp-published-badge')).toBeNull();
+		expect(page.querySelector('.lp-detail-listing')?.textContent).toBe('Listed in Store');
+	});
+
 	it('adds host actions, window status and usage without changing the main layout', () => {
 		const action = document.createElement('button'), secondary = document.createElement('section'), usage = document.createElement('section');
 		const openEntry = vi.fn();
