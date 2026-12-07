@@ -1,0 +1,21 @@
+---
+title: "CLI v0.2.13"
+---
+
+# CLI v0.2.13
+
+2026-12-07
+
+#### 新增
+
+- CLI Web 的 Bot 与 Workflow 会话列表支持置顶：点击列表项上的置顶入口即可固定常用会话，置顶状态保存在本地。 {/* note: cli-web-history-pins */}
+- CLI Web 的 Workflow 记录操作与 Bot 会话保持一致，可直接从列表执行重命名、置顶和删除。 {/* note: cli-web-workflow-record-actions */}
+
+#### 变更
+
+- 从 Store 复制的版本链接可直接用于导入项目；Studio 识别带版本信息的链接并一次完成选择与导入。 {/* note: cli-store-versioned-links */}
+
+#### 修复
+
+- 修复 CLI Web 重命名 Bot 会话后标题被锁定、后续自动生成标题无法更新的问题；后台发起的会话仍使用宿主提供的标题。 {/* note: cli-web-title-locking */}
+- 修复项目详情中商店上架状态重复显示的问题，现在只展示一次。 {/* note: cli-project-store-status-once */}

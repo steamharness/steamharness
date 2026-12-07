@@ -1,0 +1,21 @@
+---
+title: "CLI v0.2.13"
+---
+
+# CLI v0.2.13
+
+2026-12-07
+
+#### Added
+
+- Bot and Workflow conversation lists in CLI Web support pinning: use the pin entry on a list row to keep a conversation at hand, stored locally. {/* note: cli-web-history-pins */}
+- Workflow record actions in CLI Web now match Bot conversations, with rename, pin, and delete available from the list. {/* note: cli-web-workflow-record-actions */}
+
+#### Changed
+
+- Versioned links copied from the Store can be used directly for project import; Studio recognizes the version information and completes selection and import in one step. {/* note: cli-store-versioned-links */}
+
+#### Fixed
+
+- Fixed renaming a Bot conversation in CLI Web locking the title so later automatic titles could not update; conversations started in the background still use the host-provided title. {/* note: cli-web-title-locking */}
+- Fixed the Store listing status appearing twice in project details; it now appears once. {/* note: cli-project-store-status-once */}

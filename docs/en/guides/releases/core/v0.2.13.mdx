@@ -1,0 +1,15 @@
+---
+title: "Core v0.2.13"
+---
+
+# Core v0.2.13
+
+2026-12-07
+
+#### Changed
+
+- Core ships alongside CLI `0.2.13`; new and built-in projects use the same pair of runtime archives. {/* note: core-cli-0213-pair */}
+
+#### Fixed
+
+- Fixed a timed-out or cancelled shell command on Windows ending only the outer shell and leaving the started processes running. The whole process tree now stops, so the working directory is released and callers no longer wait indefinitely. {/* note: windows-shell-process-tree */}

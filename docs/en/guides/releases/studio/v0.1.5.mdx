@@ -1,0 +1,25 @@
+---
+title: "Studio v0.1.5"
+---
+
+# Studio v0.1.5
+
+2026-12-07
+
+#### New Features
+
+- The About page can check for, download, and install new versions. Downloads are verified with SHA-256 and applied through the standard install flow, preserving user data and project files. {/* note: studio-about-update-flow */}
+- Versioned links copied from the Store import directly into Studio: choose the project and complete the import in one step, with the source recorded in the project library. {/* note: studio-store-versioned-import */}
+- The project library supports pinning, grouping, and filtering; card sizes and copy details stay consistent, and switching widths no longer clips the right-side actions. {/* note: studio-library-groups-and-pins */}
+
+#### Changed
+
+- Studio bundles Core and CLI `0.2.13`. {/* note: studio-bundled-runtime-0213 */}
+- Project details consistently use the project icon and colors for avatars and show the Store listing status once; the upload entry moves next to the Run button with progress in a dedicated upload tab. {/* note: studio-project-details-and-upload */}
+- The About and settings pages show Studio, Core, and CLI versions, and automatic update checks run quietly in the background without interrupting ongoing work. {/* note: studio-version-display */}
+
+#### Fixed
+
+- Fixed a timed-out or cancelled shell command on Windows leaving processes alive and the working directory locked; the whole process tree now stops. {/* note: studio-windows-process-tree */}
+- Fixed versions imported from the Store missing a source record and library cards being clipped at narrow widths. {/* note: studio-import-provenance-and-clipping */}
+- Fixed downloaded source projects missing dependencies and failing to run on first open. {/* note: studio-source-project-dependencies */}

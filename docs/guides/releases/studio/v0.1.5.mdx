@@ -1,0 +1,25 @@
+---
+title: "Studio v0.1.5"
+---
+
+# Studio v0.1.5
+
+2026-12-07
+
+#### 新特性
+
+- 「关于」页面可检测、下载并安装新版本；下载后校验 SHA-256，通过标准安装流程更新并重启，保留用户数据和项目文件。 {/* note: studio-about-update-flow */}
+- 从商店复制的版本链接可直接导入 Studio：选择项目后一次完成导入，并在项目库中记录来源。 {/* note: studio-store-versioned-import */}
+- 项目库支持置顶、分组与筛选；卡片尺寸和复制详情保持一致，切换列表宽度不再裁切右侧操作。 {/* note: studio-library-groups-and-pins */}
+
+#### 变更
+
+- Studio 随包提供 Core 与 CLI `0.2.13`。 {/* note: studio-bundled-runtime-0213 */}
+- 项目详情统一使用项目图标与配色展示头像，商店上架状态只显示一次；上传入口移到运行按钮旁，进度在独立的上传标签页展示。 {/* note: studio-project-details-and-upload */}
+- 「关于」与设置页显示 Studio、Core 与 CLI 版本号，自动检查更新在后台安静执行，不打断进行中的工作。 {/* note: studio-version-display */}
+
+#### 修复
+
+- 修复 Windows 上执行命令超时或取消时子进程残留、工作目录被占用的问题；现在会连同整棵进程树一起结束。 {/* note: studio-windows-process-tree */}
+- 修复从商店导入的版本缺少来源记录、以及库卡片在窄宽度下被裁切的问题。 {/* note: studio-import-provenance-and-clipping */}
+- 修复下载的源码项目缺少依赖、首次打开无法运行的问题。 {/* note: studio-source-project-dependencies */}
