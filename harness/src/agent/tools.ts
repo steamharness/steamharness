@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createReadStream, promises as fs, realpathSync } from "node:fs";
 import path from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
@@ -691,8 +691,10 @@ async function runShellCommand(
  * Kills a spawned command and everything it started.
  *
  * The child leads its own process group (see `detached` above), so a negative
- * pid addresses the group. Windows has no equivalent, and `child.kill` is all
- * that is available there.
+ * pid addresses the group. Windows has no process groups: `child.kill` ends
+ * only the shell, and the command it started keeps running with its inherited
+ * stdio handles, which holds the caller's event loop open and locks the
+ * working directory. Use `taskkill /T` to remove that whole tree instead.
  */
 function killProcessTree(child: { pid?: number; kill(signal: NodeJS.Signals): boolean }): void {
   if (process.platform !== "win32" && typeof child.pid === "number") {
@@ -701,6 +703,16 @@ function killProcessTree(child: { pid?: number; kill(signal: NodeJS.Signals): bo
       return;
     } catch {
       // The group is gone already, or never existed; fall through to the pid.
+    }
+  }
+
+  if (process.platform === "win32" && typeof child.pid === "number") {
+    try {
+      spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+      return;
+    } catch {
+      // `taskkill` is unavailable or the tree is already gone; fall back to
+      // addressing the shell process directly.
     }
   }
 
