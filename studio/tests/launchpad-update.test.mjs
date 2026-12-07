@@ -18,11 +18,11 @@ function fixture(t, zh, { withUpdates = true, version = '0.1.3', initialState = 
   const { window } = new JSDOM('', { runScripts: 'outside-only' });
   const { StudioLaunchpadUpdate } = window.eval(`${outputFiles[0].text}\nstudio;`);
   const calls = [];
-  let listener, check = () => {}, download = () => {};
+  let listener, download = () => {};
   const updater = {
     state: initialState,
     onStateChange(fn) { listener = fn; return { dispose() { listener = undefined; } }; },
-    async checkForUpdates(explicit) { calls.push(['check', explicit]); await check(); },
+    async checkForUpdates(explicit) { calls.push(['check', explicit]); },
     async downloadUpdate(explicit) { calls.push(['download', explicit]); await download(); },
     async applyUpdate() { calls.push(['apply']); },
     async quitAndInstall() { calls.push(['restart']); },
@@ -31,28 +31,24 @@ function fixture(t, zh, { withUpdates = true, version = '0.1.3', initialState = 
     openAbout: () => calls.push(['about']), updater: withUpdates ? updater : undefined });
   window.document.body.append(view.element);
   t.after(() => { view.dispose(); window.close(); });
-  return { calls, stubCheck: fn => { check = fn; }, select: selector => view.element.querySelector(selector), stubDownload: fn => { download = fn; },
+  return { calls, select: selector => view.element.querySelector(selector), stubDownload: fn => { download = fn; },
     visibleLabels: () => [...view.element.children].filter(node => !node.hidden).map(node => node.textContent),
     setState: state => { updater.state = state; listener?.(state); } };
 }
 
 for (const [lang, zh] of [['en', false], ['zh-cn', true]]) {
-  test(`Studio Launchpad checks for updates and reports the result in ${lang}`, async t => {
-    const f = fixture(t, zh), tLabel = (en, cn) => zh ? cn : en;
-    const action = f.select('.lp-update-action');
-    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Check for updates', '检查更新')]);
-    f.stubCheck(() => f.setState({ type: 'checking for updates' }));
-    action.click(); action.click(); await flush();
-    assert.deepEqual(f.calls, [['check', true]]);
-    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Checking for updates…', '正在检查更新…')]);
-    f.setState({ ...idle, notAvailable: true });
-    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Check for updates', '检查更新'), tLabel('You’re up to date.', '已是最新版本。')]);
-    f.setState({ ...idle, error: 'private detail' });
-    assert.equal(f.select('[role=status]').textContent, tLabel('Update failed. Try again.', '更新失败，请重试。'));
-    action.click(); await flush();
-    assert.deepEqual(f.calls, [['check', true], ['check', true]]);
-    f.setState(disabled);
-    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Reopen Studio without administrator permissions to check for updates.', '请以普通用户权限重新打开 Studio，再检查更新。')]);
+  test(`Studio Launchpad hides status until an update is found in ${lang}`, t => {
+    const f = fixture(t, zh, { initialState: { type: 'uninitialized' } });
+    for (const state of [
+      { type: 'uninitialized' }, idle, { type: 'checking for updates', explicit: false },
+      { type: 'checking for updates', explicit: true }, { ...idle, notAvailable: true },
+      { ...idle, error: 'network error' }, disabled, { type: 'cancelling' },
+    ]) {
+      f.setState(state);
+      assert.deepEqual(f.visibleLabels(), ['v0.1.3']);
+      f.select('.lp-update-action').click();
+    }
+    assert.deepEqual(f.calls, []);
   });
 
   test(`Studio Launchpad follows native update actions and retry in ${lang}`, async t => {
@@ -86,6 +82,10 @@ for (const [lang, zh] of [['en', false], ['zh-cn', true]]) {
     assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Restart to install (v0.1.4)', '重启并安装 (v0.1.4)')]);
     action.click(); await flush();
     assert.deepEqual(f.calls.slice(2), [['download', true], ['apply'], ['restart']]);
+    f.setState({ type: 'restarting', update });
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Restarting…', '正在重启…')]);
+    f.setState(idle);
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3']);
   });
 }
 

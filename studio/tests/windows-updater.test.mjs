@@ -52,7 +52,7 @@ test('interrupted, truncated and wrong-hash updater downloads never enter the ca
   }
 });
 
-test('elevated Studio user setup checks the release feed and opens the installer only on explicit clicks', async t => {
+test('elevated Studio user setup checks in the background and opens the installer only on explicit clicks', async t => {
   const { outputFiles } = await build({
     stdin: { contents: `
       export { Win32UpdateService } from './platform/update/electron-main/updateService.win32.js';
@@ -94,17 +94,16 @@ test('elevated Studio user setup checks the release feed and opens the installer
   t.after(() => service.dispose());
   await service.initialize();
   assert.equal(service.state.type, 'idle');
-  await service.checkForUpdates(false);
   await service._applySpecificUpdate('unused.exe');
   assert.deepEqual(requests, []);
   assert.equal(service.state.type, 'idle');
 
-  async function check() {
+  async function check(explicit = true) {
     const states = [];
     const subscription = service.onStateChange(state => states.push(state));
     try {
       const result = Event.toPromise(Event.filter(service.onStateChange, state => state.type !== 'checking for updates'));
-      await service.checkForUpdates(true);
+      await service.checkForUpdates(explicit);
       const state = await result;
       assert.equal(states[0].type, 'checking for updates');
       return state;
@@ -113,11 +112,12 @@ test('elevated Studio user setup checks the release feed and opens the installer
     }
   }
 
+  assert.equal((await check(false)).notAvailable, undefined);
   assert.equal((await check()).notAvailable, true);
   response = { version, productVersion: '0.1.4', url: 'https://other.example.com/installer.exe' };
   assert.match((await check()).error, /invalid installer URL/);
   response.url = installer;
-  assert.deepEqual(await check(), { type: 'available for download', update: response, canInstall: false });
+  assert.deepEqual(await check(false), { type: 'available for download', update: response, canInstall: false });
   await service.downloadUpdate(false);
   assert.deepEqual(opened, []);
   await assert.rejects(() => service.downloadUpdate(true), /Could not open/);
@@ -125,5 +125,6 @@ test('elevated Studio user setup checks the release feed and opens the installer
   await service.downloadUpdate(true);
   assert.deepEqual(opened, [installer, installer]);
   assert.equal(service.state.type, 'available for download');
-  assert.deepEqual(requests, Array(3).fill(`${origin}/api/update/win32-${process.arch}-user/main/${current}?u=none`));
+  const feed = `${origin}/api/update/win32-${process.arch}-user/main/${current}`;
+  assert.deepEqual(requests, ['bg=true&u=none', 'u=none', 'u=none', 'bg=true&u=none'].map(query => `${feed}?${query}`));
 });
