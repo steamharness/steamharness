@@ -1100,6 +1100,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const session = controller.sessions.find(entry => entry.id === message.id);
         if (!session) { throw new Error('Conversation no longer exists.'); }
         if (message.action === 'rename') { await controller.rename(session.id, String(message.title ?? '')); }
+        else if (message.action === 'pin') {
+          if (typeof message.pinned !== 'boolean') throw new Error(t('Invalid pin request.'));
+          await controller.setPinned(session.id, message.pinned);
+        }
         else if (message.action === 'delete') {
           const previous = controller.sessions.map(session => session.id);
           await controller.remove(session.id);

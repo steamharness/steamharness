@@ -18,6 +18,7 @@ export interface RunRecord {
   scopeId: string;
   entrypointId?: string;
   title: string;
+  pinnedAt?: number;
   createdAt: number;
   updatedAt: number;
   status: RunStatus;

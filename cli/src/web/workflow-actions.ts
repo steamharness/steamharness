@@ -1,4 +1,6 @@
 import { Controller } from './workflow-controller';
+import { compareHistoryPins } from './history-pins';
+import { t } from './localization';
 import { parseProjectArgs, type Draft } from './workflow-workspace';
 import {
   projectParameters, projectParamArgs, projectParamValue, redactProjectData,
@@ -48,8 +50,11 @@ export function createProjectActions(controller: Controller, runtime: Runtime, p
     files: record.files.slice(-100), report: record.report && { ...record.report, output: undefined, result: undefined, files: [] },
   });
   const state = () => {
-    const filtered = controller.runs.filter(record => !query || `${record.title} ${record.entrypointId ?? ''} ${record.args.join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
-    const runs = filtered.slice(0, limit).map(({ id, title, entrypointId, status, createdAt, updatedAt, durationMs, schedule }) => ({ id, title, entrypointId, status, createdAt, updatedAt, durationMs, schedule }));
+    const normalizedQuery = query.toLocaleLowerCase();
+    const filtered = controller.runs.filter(record => !normalizedQuery || `${record.title} ${record.entrypointId ?? ''} ${record.args.join(' ')}`.toLocaleLowerCase().includes(normalizedQuery));
+    const runs = filtered.sort(compareHistoryPins).slice(0, limit).map(({ id, title, pinnedAt, entrypointId, status, createdAt, updatedAt, durationMs, schedule }) => ({
+      id, title, pinnedAt, entrypointId, status, createdAt, updatedAt, durationMs, schedule,
+    }));
     return { runs, selectedId: controller.workspace.selectedId, run: publicRun(controller.current), occupiedId: controller.workspace.occupiedId,
       occupiedRun: publicRun(controller.occupied), running: controller.running, runningCount: controller.runs.filter(run => run.status === 'running').length, drafts: controller.workspace.drafts,
       history: { pageSize: 30, total: filtered.length, hasMore: filtered.length > limit, query }, migratedConversations: controller.workspace.migratedConversations };
@@ -69,6 +74,11 @@ export function createProjectActions(controller: Controller, runtime: Runtime, p
           query = nextQuery; changed(); break;
         }
         case 'workflow-select': await controller.select(message.id ? String(message.id) : undefined, !localSelection); break;
+        case 'workflow-pin': {
+          if (typeof message.id !== 'string' || typeof message.pinned !== 'boolean') throw new Error(t('Invalid pin request.'));
+          await controller.setPinned(message.id, message.pinned);
+          break;
+        }
         case 'workflow-output-page': {
           try { replies.push({ type: 'workflow-output-page', requestId: message.requestId, ...(await controller.outputPage(String(message.runId), message.page, message.pageSize ?? 100)) }); }
           catch (error) { replies.push({ type: 'workflow-output-page', requestId: message.requestId, runId: message.runId, error: (error as Error).message }); }

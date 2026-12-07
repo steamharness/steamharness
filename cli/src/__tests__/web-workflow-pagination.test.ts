@@ -7,6 +7,7 @@ import { Controller } from '../web/workflow-controller';
 import { WorkflowHistory } from '../web/workflow-history';
 import { createProjectActions } from '../web/workflow-actions';
 import type { Project, Runtime } from '../web/workflow-types';
+import type { RunRecord } from '../web/workflow-workspace';
 
 const project: Project = { id: 'bdfbd2d2-08f9-4c0d-b9d6-6d0c00027bd4', entryId: 'main', name: 'Monitor', aggregateName: 'Monitor', defaultEntry: 'main',
   uri: 'file:///test', folderPath: '/test', entryRoot: '/test', entries: [], projectType: 'workflow', fields: [], defaultEntrypoint: 'main', entrypoints: [{ id: 'main', title: 'Listen', fields: [] }] };
@@ -18,10 +19,44 @@ async function fixture(run: Runtime['run']) {
   const backend = createLocalRuntimePersistence({ directory });
   const history = new WorkflowHistory(() => backend);
   const runtime = { run, cancel: vi.fn(), readFile: vi.fn(), deleteFiles: vi.fn(async () => {}), deleteConversation: vi.fn(async () => {}) } as unknown as Runtime;
-  const controller = new Controller(project, runtime, await history.read(), { journal: history.journal, save: state => history.save(state), changed() {}, log() {} });
+  const changed = vi.fn();
+  const controller = new Controller(project, runtime, await history.read(), { journal: history.journal, save: state => history.save(state), changed, log() {} });
   cleanup.push(async () => { controller.dispose(); await controller.idle(); await history.reset(); await backend.close(); await rm(directory, { recursive: true, force: true }); });
-  return { backend, history, controller, runtime };
+  return { backend, history, controller, runtime, changed };
 }
+it('persists pinned runs and sorts them before applying the page limit and search', async () => {
+  const f = await fixture(async () => ({ status: 'success' }));
+  const records: RunRecord[] = Array.from({ length: 32 }, (_, index) => ({
+    id: `run-${index}`, scopeId: `run-${index}`, title: index === 0 || index === 31 ? 'Matching title' : `Run ${index}`,
+    status: 'success', createdAt: index + 1, updatedAt: index + 1, args: [], params: {}, policies: {},
+    items: [], events: [], files: [], nodes: [], logs: '', resolvedInputs: [],
+  }));
+  f.controller.runs.push(...records.reverse());
+  await f.controller.select('run-31');
+  const actions = createProjectActions(f.controller, f.runtime, project, () => 0, () => {});
+  expect(actions.state().runs.some(run => run.id === 'run-0')).toBe(false);
+  const pin = (pinned: boolean) => actions.handle({ type: 'workflow-pin', id: 'run-0', pinned });
+  const save = vi.spyOn(f.history, 'save').mockRejectedValueOnce(new Error('History save failed.'));
+  f.changed.mockClear();
+  await expect(pin(true)).rejects.toThrow('History save failed.');
+  expect(actions.state().runs.some(run => run.id === 'run-0')).toBe(false);
+  expect(f.changed).toHaveBeenCalledOnce();
+  save.mockRestore();
+  await pin(true);
+  const pinned = actions.state().runs[0];
+  expect(pinned).toMatchObject({ id: 'run-0', pinnedAt: expect.any(Number), updatedAt: 1 });
+  expect(actions.state().selectedId).toBe('run-31');
+  await pin(true);
+  expect(actions.state().runs[0].pinnedAt).toBe(pinned.pinnedAt);
+
+  f.controller.replace(await f.history.read());
+  await actions.handle({ type: 'workflow-history', query: 'matching title' });
+  expect(actions.state().runs.map(run => run.id)).toEqual(['run-0', 'run-31']);
+  await pin(false);
+  expect(actions.state().runs.map(run => run.id)).toEqual(['run-31', 'run-0']);
+  expect((await f.history.read()).runs.find(run => run.id === 'run-0')?.pinnedAt).toBeUndefined();
+});
+
 it('keeps full output on disk, bounds live state, sends only the requested page and restores cancelled runs', async () => {
   const f = await fixture(async (_request, emit) => {
     for (let i = 0; i < 201; i++) emit({ type: 'node_chunk', chunk: { type: 'output_item_start', item: item(i) } });

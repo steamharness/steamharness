@@ -1589,6 +1589,32 @@ describe('steamharness web', () => {
     expect(controller.current.title).toBe('Automatic title');
   });
 
+  it('persists pins by conversation ID without switching the active conversation', async () => {
+    const { app, directory, post } = await fixture();
+    const controller = app.controller!;
+    const id = controller.activeId;
+    const clientId = crypto.randomUUID();
+    expect((await post({ type: 'ready', clientId })).ok).toBe(true);
+    const saved = async () => (await readTestSessions(testDataDirectory(directory))).sessions.find(session => session.id === id);
+    expect((await post({ type: 'send', clientId, sessionId: id, text: 'Keep at the top', params: {} })).ok).toBe(true);
+    await controller.idle();
+    const updatedAt = controller.current.updatedAt;
+    expect((await post({ type: 'new', clientId, sessionId: id })).ok).toBe(true);
+    const activeId = controller.activeId;
+    expect(activeId).not.toBe(id);
+    const pin = (pinned: unknown) => post({ type: 'session-action', action: 'pin', clientId, sessionId: activeId, id, pinned });
+
+    expect((await pin('true')).status).toBe(400);
+    expect((await pin(true)).ok).toBe(true);
+    const pinned = await saved();
+    expect(pinned).toMatchObject({ id, pinnedAt: expect.any(Number), updatedAt });
+    expect(controller.activeId).toBe(activeId);
+    expect((await pin(true)).ok).toBe(true);
+    expect((await saved())?.pinnedAt).toBe(pinned?.pinnedAt);
+    expect((await pin(false)).ok).toBe(true);
+    expect((await saved())?.pinnedAt).toBeUndefined();
+  });
+
   it('exports all current messages with a persistent command result and dispatches only declared prompts', async () => {
     const { app, runtime, post } = await fixture();
     app.project.conversation = { commands: [

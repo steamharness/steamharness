@@ -44,6 +44,8 @@ import type { ConnectionState } from './connection';
 import { StateRevisions } from './state-revisions';
 import { iconHtml as icon, escapeHtml as escape, iconButton, updateIcon } from './ui';
 import { conversationHistoryStatus, updateHistoryStatus, updateConversationRunningCount } from './history-status';
+import { compareHistoryPins, historyItemPinned } from '../history-pins';
+import { HistoryMenu, pinMenuItem, placeHistoryRow } from './history-menu';
 import { bindProjectReload, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
 import { updateProjectAvatar, updateUserAvatar } from './avatar';
 import './style.css';
@@ -113,6 +115,7 @@ function initialize(): void {
     <div id="history-popover" class="history-popover" popover="auto" role="dialog" aria-label="${t("All conversations")}"><div class="history-popover-toolbar"><label class="history-search">${icon('search')}<input id="search-all-history" type="search" placeholder="${t("Search conversations")}" aria-label="${t("Search all conversations")}"></label><button id="close-history" class="icon-button" title="${t("Close conversation history")}" aria-label="${t("Close conversation history")}">${icon('close')}</button></div><nav id="all-session-list" aria-label="${t("All chats")}"></nav><div id="history-empty" class="no-history" hidden>${t("No matching conversations")}</div></div>
     <div id="session-menu" class="session-menu" popover="manual" role="menu" aria-label="${t("Conversation actions")}">
       <button class="session-action" data-action="rename" role="menuitem" tabindex="-1">${icon('edit')}<span>${t("Rename")}</span></button>
+      ${pinMenuItem()}
       <button class="session-action" data-action="export" role="menuitem" tabindex="-1">${icon('export')}<span>${t("Export conversation")}</span></button>
       <div class="session-menu-separator" role="separator"></div>
       <button class="session-action" data-action="delete" role="menuitem" tabindex="-1">${icon('trash')}<span>${t("Delete conversation")}</span></button>
@@ -200,8 +203,6 @@ function initialize(): void {
   let historyLimit = historyPageSize;
   let allHistoryQuery = '';
   let historyTrigger: HTMLButtonElement | undefined;
-  let sessionMenuId: string | undefined;
-  let sessionMenuTrigger: HTMLButtonElement | undefined;
   const textarea = document.querySelector<HTMLTextAreaElement>('#message')!;
   const composerArea = document.querySelector<HTMLElement>('.composer-area')!;
   const transcript = document.querySelector<HTMLDivElement>('#transcript')!;
@@ -236,8 +237,12 @@ function initialize(): void {
   const moreHistory = document.querySelector<HTMLButtonElement>('#load-more-history')!;
   const allHistorySearch = document.querySelector<HTMLInputElement>('#search-all-history')!;
   const historyPopover = document.querySelector<HTMLDivElement>('#history-popover')!;
-  const sessionMenu = document.querySelector<HTMLDivElement>('#session-menu')!;
-  const sessionActions = Array.from(sessionMenu.querySelectorAll<HTMLButtonElement>('.session-action'));
+  const sessionMenu = new HistoryMenu(document.querySelector<HTMLElement>('#session-menu')!,
+    id => state?.sessions.find(session => session.id === id),
+    (action, id, session) => {
+      if (action === 'pin') post({ type: 'session-action', id, action, pinned: !historyItemPinned(session) });
+      else post({ type: 'session-action', id, action, currentTitle: session.title });
+    }, (action, session) => session.origin !== 'host' || action === 'export');
   const fields = new Map<string, FieldView>();
   const messages = new Map<string, MessageView>();
   let subagentOutput: ConversationOutput | undefined;
@@ -432,7 +437,7 @@ function initialize(): void {
   }
 
   function showMenu(open: boolean): void {
-    closeSessionMenu();
+    sessionMenu.close();
     panelOpen = open;
     app.classList.toggle('menu-open', open);
     const toggle = document.querySelector<HTMLButtonElement>('#menu-toggle')!;
@@ -786,7 +791,7 @@ function initialize(): void {
   }
 
   function matchingSessions(query: string): ConversationSession[] {
-    return [...(state?.sessions ?? [])].reverse().sort((a, b) => sessionTime(b) - sessionTime(a))
+    return [...(state?.sessions ?? [])].reverse().sort((a, b) => compareHistoryPins(a, b) || sessionTime(b) - sessionTime(a))
       .filter((entry) => !query || entry.title.toLocaleLowerCase().includes(query) || entry.messages.some((message) => message.content.toLocaleLowerCase().includes(query)));
   }
 
@@ -797,31 +802,25 @@ function initialize(): void {
       let button = existing.get(entry.id);
       if (!button) {
         button = document.createElement('button'); button.type = 'button'; button.dataset.sessionId = entry.id;
+        button.className = 'session';
         button.innerHTML = `<span class="session-title"></span><span class="bot-invocation" hidden>${icon('robot')}<span>${t('Bot invocation')}</span></span><span class="history-status" hidden></span><time></time>`;
         button.addEventListener('click', () => { navigate(entry.id); closeHistory(); dismissNarrowMenu(); });
-        button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-controls', sessionMenu.id); button.setAttribute('aria-expanded', 'false');
-        button.addEventListener('contextmenu', (event) => { event.preventDefault(); openSessionMenu(entry.id, event.currentTarget as HTMLButtonElement, event); });
-        button.addEventListener('keydown', (event) => {
-          if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') {
-            event.preventDefault(); openSessionMenu(entry.id, event.currentTarget as HTMLButtonElement);
-          }
-        });
+        sessionMenu.bind(button, entry.id);
       }
       existing.delete(entry.id);
-      button.className = `session${entry.id === state.activeId ? ' active' : ''}${button === sessionMenuTrigger ? ' context-active' : ''}`;
+      button.classList.toggle('active', entry.id === state.activeId);
       const [label, bot, indicator, time] = Array.from(button.children) as HTMLElement[];
       bot.hidden = entry.origin !== 'host';
-      if (label.textContent !== entry.title) { label.textContent = entry.title; }
+      sessionMenu.renderRow(button, label, entry);
       const status = conversationHistoryStatus(entry);
       updateHistoryStatus(indicator, status);
       time.hidden = !!status;
       if (!status) { time.textContent = relativeTime(entry); }
       button.title = entry.title;
       button.setAttribute('aria-current', String(entry.id === state.activeId));
-      const current = list.children[index] ?? null;
-      if (current !== button) { list.insertBefore(button, current); }
+      placeHistoryRow(list, button, index);
     }
-    for (const button of existing.values()) { button.remove(); }
+    for (const button of existing.values()) { button.parentElement!.remove(); }
   }
 
   function renderAllHistory(): void {
@@ -838,7 +837,10 @@ function initialize(): void {
     let visible: ConversationSession[];
     if (narrow.matches) {
       visible = sessions.slice(0, 3);
-      if (activeIndex >= 3) { visible.splice(2, 1, sessions[activeIndex]); }
+      if (activeIndex >= 3) {
+        if (historyItemPinned(visible[2])) visible.push(sessions[activeIndex]);
+        else visible.splice(2, 1, sessions[activeIndex]);
+      }
     } else {
       if (revealActive && activeIndex >= historyLimit) { historyLimit = Math.ceil((activeIndex + 1) / historyPageSize) * historyPageSize; }
       visible = sessions.slice(0, historyLimit);
@@ -876,49 +878,9 @@ function initialize(): void {
   }
 
   function closeHistory(restoreFocus = false): void {
-    if (historyPopover.contains(sessionMenu)) { closeSessionMenu(); }
+    if (historyPopover.contains(sessionMenu.element)) { sessionMenu.close(); }
     if (historyPopover.matches(':popover-open')) { historyPopover.hidePopover(); }
     if (restoreFocus) { historyTrigger?.focus(); }
-  }
-
-  function updateSessionMenu(): void {
-    if (!sessionMenuId) { return; }
-    const entry = state?.sessions.find((entry) => entry.id === sessionMenuId);
-    if (!entry || !sessionMenuTrigger?.isConnected || !sessionMenuTrigger.getClientRects().length) { closeSessionMenu(); return; }
-    for (const button of sessionActions) button.hidden = entry.origin === 'host' && button.dataset.action !== 'export';
-    sessionMenu.querySelector<HTMLElement>('.session-menu-separator')!.hidden = entry.origin === 'host';
-  }
-
-  function openSessionMenu(id: string, trigger: HTMLButtonElement, pointer?: MouseEvent): void {
-    closeSessionMenu();
-    if (!state?.sessions.some((entry) => entry.id === id)) { return; }
-    sessionMenuId = id; sessionMenuTrigger = trigger;
-    // Keep the submenu inside the history popover so clicking it preserves the search results.
-    (historyPopover.contains(trigger) ? historyPopover : app).append(sessionMenu);
-    updateSessionMenu();
-    trigger.setAttribute('aria-expanded', 'true'); trigger.classList.add('context-active');
-    sessionMenu.showPopover();
-    const anchor = trigger.getBoundingClientRect();
-    const x = pointer && (pointer.clientX || pointer.clientY) ? pointer.clientX : anchor.left;
-    const y = pointer && (pointer.clientX || pointer.clientY) ? pointer.clientY : anchor.bottom;
-    const margin = 8;
-    sessionMenu.style.left = `${Math.max(margin, Math.min(x + sessionMenu.offsetWidth + margin <= window.innerWidth ? x : x - sessionMenu.offsetWidth, window.innerWidth - sessionMenu.offsetWidth - margin))}px`;
-    sessionMenu.style.top = `${Math.max(margin, Math.min(y + sessionMenu.offsetHeight + margin <= window.innerHeight ? y : y - sessionMenu.offsetHeight, window.innerHeight - sessionMenu.offsetHeight - margin))}px`;
-    sessionMenu.scrollTop = 0;
-    focusSessionAction(sessionActions.findIndex(button => !button.hidden));
-  }
-
-  function closeSessionMenu(restoreFocus = false): void {
-    sessionMenuId = undefined;
-    const trigger = sessionMenuTrigger; sessionMenuTrigger = undefined;
-    trigger?.setAttribute('aria-expanded', 'false'); trigger?.classList.remove('context-active');
-    if (sessionMenu.matches(':popover-open')) { sessionMenu.hidePopover(); }
-    if (restoreFocus && trigger?.isConnected) { trigger.focus({ preventScroll: true }); }
-  }
-
-  function focusSessionAction(index: number): void {
-    sessionActions.forEach((button, i) => { button.tabIndex = i === index ? 0 : -1; });
-    sessionActions[index]?.focus({ preventScroll: true });
   }
 
   function saveDraft(sync = true): void {
@@ -1490,7 +1452,7 @@ function initialize(): void {
     if (switching) {
       fileMenu.close();
       pendingParameterTrigger = undefined;
-      closeSessionMenu();
+      sessionMenu.close();
       cancelParameterRequest();
       submitting = false;
       composing = false;
@@ -1520,7 +1482,7 @@ function initialize(): void {
       if (queued?.entrypointId) { entrypoint.value = queued.entrypointId; }
       sizeComposer();
     }
-    renderHistory(switching); updateSessionMenu();
+    renderHistory(switching); sessionMenu.refresh();
     document.querySelector<HTMLElement>('#editing-queue')!.hidden = !editingQueueId;
     renderDraftAttachments();
     const indexedMessages: IndexedUserMessage[] = [];
@@ -1742,7 +1704,7 @@ function initialize(): void {
     document.querySelector<HTMLButtonElement>(selector)!.addEventListener('click', (event) => { historyTrigger = event.currentTarget as HTMLButtonElement; });
   }
   historyPopover.addEventListener('beforetoggle', (event) => {
-    closeSessionMenu();
+    sessionMenu.close();
     if ((event as ToggleEvent).newState === 'open') { allHistoryQuery = allHistorySearch.value = ''; renderAllHistory(); }
   });
   historyPopover.addEventListener('toggle', () => {
@@ -1754,19 +1716,6 @@ function initialize(): void {
   allHistorySearch.addEventListener('input', () => { allHistoryQuery = allHistorySearch.value.trim().toLocaleLowerCase(); renderAllHistory(); });
   moreHistory.addEventListener('click', loadMoreHistory);
   chats.addEventListener('scroll', loadMoreIfNeeded, { passive: true });
-  for (const button of sessionActions) {
-    button.addEventListener('click', () => {
-      const id = sessionMenuId;
-      closeSessionMenu(true);
-      if (id && !button.hidden) { post({ type: 'session-action', id, action: button.dataset.action, currentTitle: state?.sessions.find(session => session.id === id)?.title }); }
-    });
-  }
-  document.addEventListener('pointerdown', (event) => { if (!sessionMenu.contains(event.target as Node)) { closeSessionMenu(); } });
-  document.addEventListener('focusin', (event) => { if (!sessionMenu.contains(event.target as Node)) { closeSessionMenu(); } });
-  window.addEventListener('blur', () => closeSessionMenu());
-  window.addEventListener('scroll', (event) => {
-    if (sessionMenuTrigger && event.target instanceof Node && event.target.contains(sessionMenuTrigger)) { closeSessionMenu(); }
-  }, true);
   document.querySelector('#refresh-params')!.addEventListener('click', () => requestParams({ kind: 'init' }, true));
   entrypoint.addEventListener('change', () => { dialogs.close(); cancelParameterRequest(); renderParameters(); });
   transcript.addEventListener('scroll', () => {
@@ -1812,7 +1761,7 @@ function initialize(): void {
   window.addEventListener('pointerup', releaseTranscriptScrollbar, { passive: true });
   window.addEventListener('pointercancel', releaseTranscriptScrollbar, { passive: true });
   latest.addEventListener('click', () => { followingLatest = true; syncTranscriptLayout(); });
-  window.addEventListener('resize', () => { fileMenu.close(); closeSessionMenu(); sizeComposer(); syncTranscriptLayout(); positionHistory(); });
+  window.addEventListener('resize', () => { fileMenu.close(); sizeComposer(); syncTranscriptLayout(); positionHistory(); });
   window.addEventListener('pagehide', event => {
     if (!event.persisted) fileIcons.dispose();
     else if (state) preferredSessionId = state.activeId;
@@ -1829,19 +1778,7 @@ function initialize(): void {
     if (event.persisted) { transcriptResize.observe(transcript); transcriptResize.observe(transcriptContent); syncTranscriptLayout(); updateControls(); }
   });
   document.addEventListener('keydown', (event) => {
-    if (sessionMenu.matches(':popover-open')) {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSessionMenu(true); }
-      else if (event.key === 'Tab') { closeSessionMenu(true); }
-      else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-        event.preventDefault();
-        const actions = sessionActions.filter(button => !button.hidden);
-        const index = actions.indexOf(document.activeElement as HTMLButtonElement);
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? actions.length - 1
-          : (index + (event.key === 'ArrowDown' ? 1 : -1) + actions.length) % actions.length;
-        focusSessionAction(sessionActions.indexOf(actions[next]));
-      }
-      return;
-    }
+    if (sessionMenu.open || event.defaultPrevented) return;
     if (historyPopover.matches(':popover-open')) {
       if (event.key === 'Escape') { event.preventDefault(); closeHistory(true); }
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); allHistorySearch.focus(); }

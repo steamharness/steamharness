@@ -1,6 +1,7 @@
 import type { WorkflowOutputJournal } from './workflow-history';
 import { userSettingsJsonReplacer } from './user-settings';
 import { t } from './localization';
+import { HistoryPinUpdates } from './history-pins';
 import {
   applyOutputChunk, resolvedProjectValues, validateProjectValues, projectFormValue, projectParameters, projectParamArgs,
   type ConversationSession, type Project, type Runtime, type ResolvedInput, type TimerRecord,
@@ -20,6 +21,7 @@ interface Task { record: RunRecord; cancelled: boolean; finished: Promise<void> 
 
 export class Controller {
   readonly workspace: WorkspaceContract;
+  private readonly pins = new HistoryPinUpdates();
   private task?: Task;
   private disposed = false;
   private outputWrites: Promise<void> = Promise.resolve();
@@ -70,6 +72,13 @@ export class Controller {
     if (id && !this.runs.some(record => record.id === id)) { throw new Error('Run no longer exists.'); }
     this.workspace.selectedId = id; this.changed();
     if (persist) await this.persist();
+  }
+  setPinned(id: string, pinned: boolean): Promise<void> {
+    return this.pins.set(() => {
+      const run = this.runs.find(record => record.id === id);
+      if (!run) throw new Error(t('Run no longer exists.'));
+      return run;
+    }, pinned, () => this.persist(), () => this.changed());
   }
   async updateDraft(entrypointId: string | undefined, draft: Partial<Omit<Draft, 'scopeId'>>): Promise<void> {
     Object.assign(this.draft(entrypointId), draft); this.changed(); await this.persist();

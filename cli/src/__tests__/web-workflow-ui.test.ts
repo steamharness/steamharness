@@ -78,7 +78,8 @@ async function fixture() {
   const elements = new Map<string, Element>();
   const element = (id: string) => { if (!elements.has(id)) { elements.set(id, new Element()); } return elements.get(id)!; };
   let receive!: (event: { data: unknown; source: null }) => void;
-  vi.stubGlobal('document', { querySelectorAll: () => [], querySelector: element, getElementById: element, createElement: () => new Element() });
+  vi.stubGlobal('document', { querySelectorAll: () => [], querySelector: element, getElementById: element, createElement: () => new Element(), addEventListener() {} });
+  vi.stubGlobal('window', { addEventListener() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }));
   vi.stubGlobal('addEventListener', (_type: string, callback: typeof receive) => { receive = callback; });
   await import('../web/ui/workflow-main');
@@ -190,15 +191,16 @@ describe('Workflow history indicators', () => {
     const { element, emit, request } = await fixture();
     const running = record('running'), completed = record('success');
     emit({ ...state(running), runs: [running, completed] });
-    const row = element('run-list').children[0], status = row.children[1].children[0], glyph = status.firstElementChild;
+    const wrapper = element('run-list').children[0];
+    const row = wrapper.firstElementChild, status = row.children[1].children[0], glyph = status.firstElementChild;
     expect(status.textContent).toBe(''); expect(status.title).toBe('Running');
     expect(status.ariaLabel).toBe('Running'); expect(glyph.className).toContain('codicon-loading');
     for (let index = 0; index < 4; index++) {
       emit({ ...state(completed), runningCount: 1, runs: [running, completed] });
-      expect(element('run-list').children[0]).toBe(row); expect(status.firstElementChild).toBe(glyph);
+      expect(element('run-list').children[0]).toBe(wrapper); expect(status.firstElementChild).toBe(glyph);
     }
     emit({ ...state(completed), runningCount: 1, runs: [completed, { ...running, title: 'Renamed running workflow' }] });
-    expect(element('run-list').children[1]).toBe(row); expect(status.firstElementChild).toBe(glyph);
+    expect(element('run-list').children[1]).toBe(wrapper); expect(status.firstElementChild).toBe(glyph);
     expect(row.children[0].textContent).toBe('Renamed running workflow'); row.click();
     expect(request('workflow-select').id).toBe(running.id);
     emit({ ...state(completed), runs: [completed, { ...running, status: 'failed' }] });

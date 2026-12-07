@@ -55,6 +55,12 @@ h1 { font-size: 14px; font-weight: 500; margin: 0; min-width: 0; overflow: hidde
 #session-list { padding: 0 8px; }
 .session { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: none; background: transparent; border-radius: 4px; width: 100%; min-width: 0; height: 38px; padding: 0 10px; text-align: left; }
 .session > .session-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history-pin { display: inline-block; margin-inline-end: 6px; color: var(--muted); }
+.history-pin .codicon { font-size: 12px; }
+.history-row { position: relative; }
+.history-row > .history-pin-action { position: absolute; inset-inline-end: 5px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; opacity: 0; pointer-events: none; }
+.history-row:is(:hover, :has(:focus-visible)) > .history-pin-action:not([hidden]) { opacity: 1; pointer-events: auto; }
+.history-row:is(:hover, :has(:focus-visible)) > .session:has(+ .history-pin-action:not([hidden])) { padding-inline-end: 36px; }
 .session time { flex-shrink: 0; color: var(--muted); font-size: 10px; }
 .session:hover { background: var(--vscode-list-hoverBackground); }
 .session.active { background: var(--selection); }

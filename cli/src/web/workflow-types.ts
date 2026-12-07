@@ -323,6 +323,7 @@ export interface ConversationSession {
   agentInputs?: Record<string, ConversationQueuedInput>;
   id: string;
   title: string;
+  pinnedAt?: number;
   createdAt?: number;
   updatedAt?: number;
   messages: ConversationMessage[];

@@ -19,7 +19,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'); history.replaceState(null, '', '/');
 });
 
-async function fixture(query = '', saved?: object) {
+async function fixture(query = '', saved?: object, surface: 'bot' | 'workflow' = 'bot') {
   vi.resetModules(); vi.useFakeTimers(); host.postMessage.mockReset(); host.getState.mockReturnValue(saved); host.setState.mockReset();
   document.documentElement.lang = 'en';
   history.replaceState(null, '', `/${query}`);
@@ -38,7 +38,8 @@ async function fixture(query = '', saved?: object) {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
   document.body.innerHTML = '<div id="app"></div>';
-  await import('../web/ui/main');
+  if (surface === 'workflow') await import('../web/ui/workflow-main');
+  else await import('../web/ui/main');
   const emit = (message: object) => window.dispatchEvent(new MessageEvent('message', { data: message }));
   const receive = (sessions: ConversationSession[], activeId = 'running', conversationAccess: ConversationAccess = { readOnly: activeId === 'running' }, conversationUi?: KanbanConversationUi, running = activeId === 'running') => {
     emit({ type: 'state', project, sessions, activeId, running, conversationAccess, conversationUi });
@@ -49,16 +50,75 @@ async function fixture(query = '', saved?: object) {
   return { receive, emit, requests, savedState, input: document.querySelector<HTMLTextAreaElement>('#message')! };
 }
 
-it('shows only rename, export, and delete in the conversation menu and renders saved titles as text', async () => {
+it('shows the current conversation actions and renders unpinned titles as text', async () => {
   const f = await fixture('?projectLocale=zh-CN');
   const named = { ...session('named'), title: '我的标题 <示例>' };
   f.receive([named], named.id);
 
   const actions = document.querySelectorAll('#session-menu [role="menuitem"]');
-  expect(Array.from(actions, button => button.textContent)).toEqual(['重命名', '导出对话', '删除对话']);
+  expect(Array.from(actions, button => button.textContent)).toEqual(['重命名', '置顶', '导出对话', '删除对话']);
   const label = document.querySelector('[data-session-id="named"] .session-title');
   expect(label?.textContent).toBe(named.title);
   expect(label?.childElementCount).toBe(0);
+});
+
+it.each([
+  { surface: 'bot', menu: 'session-menu', list: 'session-list', idAttribute: 'data-session-id', request: { type: 'session-action', action: 'pin' } },
+  { surface: 'workflow', menu: 'run-menu', list: 'run-list', idAttribute: 'data-run-id', request: { type: 'workflow-pin' } },
+] as const)('pins and unpins with the same history menu and row button in $surface', async ({ surface, menu: menuId, list, idAttribute, request }) => {
+  const f = await fixture('?projectLocale=zh-CN', undefined, surface);
+  const recent = { ...session('recent'), title: 'Recent', createdAt: 2, updatedAt: 2 };
+  const old = { ...session('old'), title: 'Old <title>' };
+  const publish = (pinned: boolean) => {
+    const previous = { ...old, pinnedAt: pinned ? 123 : undefined };
+    if (surface === 'bot') f.receive([recent, previous], recent.id);
+    else f.emit({ type: 'state', project: { ...project, projectType: 'workflow' }, drafts: {}, running: false, authenticationRevision: 0,
+      runs: (pinned ? [previous, recent] : [recent, previous]).map(run => ({ ...run, status: 'success' })),
+      history: { total: 2, hasMore: false, query: '' } });
+  };
+  publish(false);
+  const menu = document.getElementById(menuId)!;
+  let open = false;
+  const matches = menu.matches.bind(menu);
+  vi.spyOn(menu, 'matches').mockImplementation((selector: string) => selector === ':popover-open' ? open : matches(selector));
+  menu.showPopover = () => { open = true; };
+  menu.hidePopover = () => { open = false; };
+  const row = document.querySelector<HTMLButtonElement>(`#${list} [${idAttribute}="old"]`)!;
+  vi.spyOn(row, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+  const pin = menu.querySelector<HTMLButtonElement>('[data-action="pin"]')!;
+  const shortcut = row.parentElement!.querySelector<HTMLButtonElement>('.history-pin-action')!;
+  expect(shortcut.title).toBe('置顶');
+
+  row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  expect(open).toBe(true);
+  expect(pin.textContent).toBe('置顶');
+  pin.click();
+  expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ ...request, id: old.id, pinned: true }));
+  expect(document.activeElement).toBe(row);
+
+  publish(true);
+  expect(document.querySelector(`#${list} > :first-child > [${idAttribute}]`)).toBe(row);
+  expect(row.querySelector('.history-pin[aria-label="已置顶"]')).not.toBeNull();
+  expect(row.querySelector('.session-title')?.textContent).toBe(old.title);
+  expect(shortcut.title).toBe('取消置顶');
+  row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+  expect(open).toBe(true);
+  expect(pin.textContent).toBe('取消置顶');
+  pin.click();
+  expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ ...request, id: old.id, pinned: false }));
+
+  publish(false);
+  expect(document.querySelector(`#${list} > :first-child > [${idAttribute}]`)?.getAttribute(idAttribute)).toBe(recent.id);
+  expect(row.querySelector('.history-pin')).toBeNull();
+  host.postMessage.mockClear();
+  shortcut.click();
+  publish(true);
+  shortcut.click();
+  const rowRequests = host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type !== 'trace-active');
+  expect(rowRequests).toEqual([
+    expect.objectContaining({ ...request, id: old.id, pinned: true }),
+    expect.objectContaining({ ...request, id: old.id, pinned: false }),
+  ]);
 });
 
 it('keeps an early Studio link on the exact read-only Bot conversation until history arrives', async () => {
