@@ -6,8 +6,7 @@ import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsFixture, settingsThemeCss } from './settings-ui-fixture.mjs';
 import { checkLibraryPalette } from './launchpad-artwork-ui.mjs';
 import { checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
-import { checkProfileRowInteractions } from './launchpad-profile-ui.mjs';
-import { checkStudioNoticeAcknowledgement, checkTrayClearRead } from './launchpad-profile-ui.mjs';
+import { checkProfileAccountConnection, checkProfileRowInteractions, checkStudioNoticeAcknowledgement, checkTrayClearRead } from './launchpad-profile-ui.mjs';
 import { checkStoreExperience, storeFixture } from './launchpad-store-ui.mjs';
 
 // Render the desktop controller, creation dialog and Settings UI with isolated host services.
@@ -1246,12 +1245,14 @@ try {
       const t = (en, zh) => language === 'zh-cn' ? zh : en;
       await page.evaluate(() => { window.activateProjects(); if (window.enhanced) { window.prewarm(); } });
       await page.getByRole('button', { name: t('Studio notifications', 'Studio 通知'), exact: true }).click();
-      await checkProfileRowInteractions({ page, profile: page.locator('#lp-page-profile'), t, enhanced,
+      const profile = page.locator('#lp-page-profile');
+      await checkProfileAccountConnection({ page, profile, t, enhanced });
+      await checkProfileRowInteractions({ page, profile, t, enhanced,
         screenshot: name => page.screenshot({ path: fileURLToPath(new URL(stem+'-'+name+'.png',proof)) }) });
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();
-      console.log(`${stem}: profile list row navigation, menus, dates and unread indicators passed`);
+      console.log(`${stem}: profile account states, row navigation, menus, dates and unread indicators passed`);
       continue;
     }
     if (notificationsOnly) {

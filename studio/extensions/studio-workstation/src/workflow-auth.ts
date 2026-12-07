@@ -29,6 +29,7 @@ const SECRET_KEY = `studio.project.account.${studioAuthChannel}`;
 const LEGACY_SECRET_KEY = 'studio.project.account';
 const PROVIDER_ID = 'studio-steamharness';
 const LAUNCHPAD_SETTINGS_VIEW = 'studio.launchpadSettings';
+const FOCUS_RECONNECT_INTERVAL_MS = 5_000;
 type SettingsSurface = vscode.WebviewPanel | vscode.WebviewView;
 
 export class AccountController implements vscode.Disposable {
@@ -63,6 +64,7 @@ export class AccountController implements vscode.Disposable {
 
   private onlineOpened = false;
   private pendingRestore?: Promise<void>;
+  private lastFocusReconnectAt = 0;
   private initialWorkspaceAccount?: Promise<void>;
   private activeWorkspace?: AccountWorkspace;
   private aiSession?: LoginSession;
@@ -154,6 +156,8 @@ export class AccountController implements vscode.Disposable {
       vscode.commands.registerCommand('studio.openAccount', () => this.open()),
       vscode.commands.registerCommand('studio.launchpadSignIn', async () => {
         if (this.loginBusy || await this.connect() || this.loginBusy) return;
+        const { status, user, error } = this.account.getState();
+        if (status === 'error' && user) throw new AuthError(error || t('Server Connection Error'));
         this.loginBusy = true;
         const abort = this.loginAbort = new AbortController();
         try { await this.signInWithBrowser(this.configuredServer(), abort.signal); }
@@ -213,7 +217,14 @@ export class AccountController implements vscode.Disposable {
     );
     if (vscode.window.onDidChangeWindowState) {
       this.disposables.push(vscode.window.onDidChangeWindowState(state => {
-        if (state.focused && this.viewState.section === 'notifications') this.scheduleSettings();
+        if (!state.focused) return;
+        if (this.viewState.section === 'notifications') this.scheduleSettings();
+        const { status, user } = this.account.getState();
+        const now = Date.now();
+        if (this.launchpad && !this.pendingRestore && status === 'error' && user && now - this.lastFocusReconnectAt >= FOCUS_RECONNECT_INTERVAL_MS) {
+          this.lastFocusReconnectAt = now;
+          void this.connect().catch(() => undefined);
+        }
       }));
     }
   }

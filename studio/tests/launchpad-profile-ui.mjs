@@ -289,6 +289,50 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
   await favorites.click(); await panel.getByText('Saved message').waitFor(); assert.equal(await addFriend.isVisible(), false); await screenshot('profile');
 }
 
+export async function checkProfileAccountConnection({ page, profile, t, enhanced }) {
+  const header = profile.locator('.lp-profile-header');
+  const signIn = header.getByRole('button', { name: t('Sign in', '登录'), exact: true });
+  const retry = header.getByRole('button', { name: t('Retry connection', '重试连接'), exact: true });
+  if (!enhanced) {
+    await header.getByText(t('Local profile', '本机用户'), { exact: true }).waitFor();
+    assert.equal(await header.getByRole('button').count(), 0);
+    return;
+  }
+  const identity = header.getByText('My account', { exact: true });
+  const email = header.getByText('me@example.test', { exact: true });
+  const setStatus = (status, hasAccount = true) => page.evaluate(([status, hasAccount]) => {
+    // Keep cached identity fields in the fixture to detect accidental disclosure on sign-out.
+    window.updateAccount({ status, statusLabel: undefined, hasAccount, scopeKey: hasAccount ? 'a'.repeat(64) : undefined });
+  }, [status, hasAccount]);
+  await profile.getByRole('tab', { name: t('Recent chats', '最近会话'), exact: true }).click();
+  await setStatus('checking');
+  await header.getByRole('status').filter({ hasText: t('Connecting to Server', '正在连接服务器') }).waitFor();
+  assert.ok(await identity.isVisible() && await email.isVisible());
+  assert.equal(await header.getByRole('button').count(), 0);
+
+  await setStatus('error');
+  await header.getByRole('status').filter({ hasText: t('Server Connection Error', '服务器连接异常') }).waitFor();
+  assert.ok(await identity.isVisible() && await email.isVisible());
+  assert.equal(await signIn.count(), 0);
+  assert.equal(await profile.getByText(t('Sign in to see your recent chats.', '登录后可查看最近会话。'), { exact: true }).isVisible(), false);
+  await retry.click();
+  await page.waitForFunction(() => window.actions.some(([id]) => id === 'studio.refreshAccount'));
+  assert.equal(await page.evaluate(() => window.actions.some(([id]) => id === 'studio.launchpadSignIn')), false);
+  await setStatus('authenticated');
+  await profile.getByRole('listitem').filter({ hasText: 'Team' }).waitFor();
+  assert.equal(await header.getByRole('button').count(), 0);
+
+  await setStatus('expired');
+  await header.getByRole('status').filter({ hasText: t('Server Sign-in Expired', '服务器登录已过期') }).waitFor();
+  assert.ok(await signIn.isVisible());
+  assert.deepEqual([await identity.count(), await email.count(), await header.locator('img').count(), await retry.count()], [0, 0, 0, 0]);
+  await setStatus('signed-out', false);
+  await header.getByText(t('Not signed in', '尚未登录'), { exact: true }).waitFor();
+  assert.ok(await signIn.isVisible());
+  await setStatus('authenticated');
+  await profile.getByRole('tab', { name: t('Notifications', '通知'), exact: true }).click();
+}
+
 export async function checkProfileRowInteractions({ page, profile, t, enhanced, screenshot }) {
   const tab = (en, zh) => profile.getByRole('tab', { name: t(en, zh), exact: true });
   const panel = profile.getByRole('tabpanel'), rows = panel.getByRole('listitem');

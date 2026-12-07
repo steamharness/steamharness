@@ -103,3 +103,5 @@
 `0216-studio-library-copy-identity.patch` 在仓库中展示应用用途、本地副本与商店上架状态。
 
 `0217-studio-restore-local-library-actions.patch` 在本机仓库就绪时启用运行、新建和导入操作。
+
+`0218-studio-launchpad-account-connection.patch` 保留启动台的账号校验状态，在连接异常时允许用原会话重试。

@@ -1,0 +1,181 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadProfile.ts b/src/vs/workbench/browser/studioLaunchpadProfile.ts
+index c3f12e0e46cd6c0da006f4e48d16eb7166ff66bc..10f19535bd6a412bc8589725287427a6e289a00b 100644
+--- a/src/vs/workbench/browser/studioLaunchpadProfile.ts
++++ b/src/vs/workbench/browser/studioLaunchpadProfile.ts
+@@ -14,8 +14,21 @@ import { button, element, icon, LaunchpadLabel, LaunchpadOption, LaunchpadPicker
+ 
+ const botBadgeMask = studioProjectGlyphMask('bot');
+ 
+-export interface LaunchpadAccount { name: string; email?: string | null; avatarUrl?: string; scopeKey?: string; workspaceOwner?: string; storeScopeKey?: string; statusLabel?: string; hasAccount: boolean; signedIn: boolean }
+-export type LaunchpadMenuAccount = Omit<LaunchpadAccount, 'signedIn'> & { status: string };
++export interface LaunchpadMenuAccount {
++	name: string; email?: string | null; avatarUrl?: string; scopeKey?: string; workspaceOwner?: string; storeScopeKey?: string;
++	status: 'signed-out' | 'checking' | 'authenticated' | 'expired' | 'error'; statusLabel?: string; hasAccount: boolean;
++}
++export interface LaunchpadAccount extends LaunchpadMenuAccount { signedIn: boolean }
++
++export function launchpadAccount(state: LaunchpadMenuAccount | undefined): LaunchpadAccount | undefined {
++	if (!state) { return; }
++	const { workspaceOwner, storeScopeKey, status, statusLabel } = state;
++	const hasAccount = state.hasAccount && status !== 'signed-out' && status !== 'expired';
++	return {
++		name: hasAccount ? state.name : '', email: hasAccount ? state.email : undefined, avatarUrl: hasAccount ? state.avatarUrl : undefined,
++		scopeKey: hasAccount ? state.scopeKey : undefined, workspaceOwner, storeScopeKey, status, statusLabel, hasAccount, signedIn: status === 'authenticated' && hasAccount,
++	};
++}
+ interface NamedIdentity { name: string; avatarUrl?: string; badge?: string }
+ interface ConversationState { id: string; peerId?: string; unread: number; time?: number; pinned?: boolean; starred?: boolean; muted?: boolean }
+ interface RecentChat extends NamedIdentity, ConversationState { preview: string; group?: boolean }
+@@ -39,7 +52,7 @@ export interface SocialAction { action: 'accept-invite' | 'decline-invite' | 're
+ export interface ConversationAction { setting: 'pin' | 'star' | 'mute' | 'read' | 'hide'; id: string; value: boolean }
+ export type InboxAction = 'add-contact' | 'create-group';
+ export interface ProfileActions {
+-	signIn(): void; inbox(id: string, title?: string): void; chatUser(id: string, title?: string): void;
++	signIn(): void; retryConnection(): void; inbox(id: string, title?: string): void; chatUser(id: string, title?: string): void;
+ 	addContact(): void; createGroup(): void;
+ 	contextMenu: IContextMenuService;
+ 	confirmRemoveFriend(name: string): Promise<boolean>;
+@@ -198,7 +211,7 @@ export class LaunchpadProfile extends Disposable {
+ 		const scope = JSON.stringify([platform, account?.signedIn, account?.scopeKey ?? account?.email ?? account?.name]);
+ 		const changed = this.scope !== scope, enter = active && !this.active;
+ 		const identityChanged = changed || JSON.stringify(this.account) !== JSON.stringify(account);
+-		const repaint = changed || enter || (this.section === 'activity' && inbox !== this.inbox) || (this.section === 'notifications' &&
++		const repaint = changed || enter || this.account?.status !== account?.status || (this.section === 'activity' && inbox !== this.inbox) || (this.section === 'notifications' &&
+ 			(notificationUnread !== this.notificationUnread || dismissedSocialNoticeIds !== this.dismissedSocialNoticeIds || JSON.stringify(notices) !== JSON.stringify(this.nativeNotices)));
+ 		if (!platform) { this.section = 'notifications'; } else if (!this.platform) { this.section = 'activity'; }
+ 		this.active = active; this.platform = platform; this.account = account; this.inbox = inbox; this.nativeNotices = notices; this.notificationUnread = notificationUnread;
+@@ -468,12 +481,36 @@ export class LaunchpadProfile extends Disposable {
+ 	}
+ 
+ 	private renderAccount(): void {
+-		const t = this.t, a = this.account;
+-		const name = a?.hasAccount ? a.name : this.platform ? t('Not signed in', '尚未登录') : t('Local profile', '本机用户');
+-		const identity = element('div', 'lp-profile-identity'); identity.append(element('strong', '', name));
+-		if (a?.email) { identity.append(element('small', '', a.email)); }
+-		this.header.replaceChildren(avatar(name, a?.avatarUrl), identity);
+-		if (this.platform && !a?.signedIn) { this.header.append(button(t('Sign in', '登录'), 'sign-in', this.actions.signIn, 'lp-primary')); }
++		const t = this.t, account = this.account;
++		const status = account?.status ?? 'checking';
++		const hasAccount = this.platform && account?.hasAccount;
++		let name = t('Not signed in', '尚未登录');
++		if (!this.platform) {
++			name = t('Local profile', '本机用户');
++		} else if (hasAccount) {
++			name = account.name;
++		} else if (status === 'checking') {
++			name = t('SteamHarness Account', 'SteamHarness 账号');
++		}
++		const identity = element('div', 'lp-profile-identity');
++		identity.append(element('strong', '', name));
++		if (hasAccount && account.email) { identity.append(element('small', '', account.email)); }
++		this.header.replaceChildren(avatar(hasAccount ? name : '', hasAccount ? account.avatarUrl : undefined), identity);
++		if (!this.platform || status === 'authenticated') { return; }
++		const statusLabels = {
++			checking: t('Connecting to Server', '正在连接服务器'),
++			error: t('Server Connection Error', '服务器连接异常'),
++			expired: t('Server Sign-in Expired', '服务器登录已过期'),
++		};
++		if (status !== 'signed-out') {
++			const message = element('small', 'lp-profile-account-state', account?.statusLabel || statusLabels[status]);
++			message.setAttribute('role', 'status');
++			identity.append(message);
++		}
++		if (status === 'checking') { return; }
++		this.header.append(status === 'error' && hasAccount
++			? button(t('Retry connection', '重试连接'), 'refresh', this.actions.retryConnection, 'lp-primary')
++			: button(t('Sign in', '登录'), 'sign-in', this.actions.signIn, 'lp-primary'));
+ 	}
+ 
+ 	private renderSection(): void {
+@@ -551,13 +588,15 @@ export class LaunchpadProfile extends Disposable {
+ 		this.rows.replaceChildren(...items);
+ 		if (focused) { (findEntry(focused.dataset.key) ?? this.tabs.get(this.section))?.focus({ preventScroll: true }); }
+ 		this.count.textContent = String(items.length); this.count.hidden = !items.length;
+-		this.empty.hidden = items.length > 0 || (needsSocial && (!data || !!failure || !!directoryUnavailable));
++		const accountUnavailable = this.platform && this.section !== 'notifications' &&
++			(!this.account || this.account.status === 'checking' || (this.account.status === 'error' && this.account.hasAccount));
++		this.empty.hidden = items.length > 0 || accountUnavailable || (needsSocial && (!data || !!failure || !!directoryUnavailable));
+ 		if (!this.empty.hidden) {
+ 			const guest = this.platform && !this.account?.signedIn;
+ 			const noRecentMatches = recentQuery && !!this.inbox?.items.length;
+ 			const label = this.section === 'people' ? guest ? t('Sign in to see your friends and groups.', '登录后可查看好友和群聊。') : query ? t('No matching friends or groups.', '没有匹配的好友或群聊。') : t('No friends or groups yet.', '暂无好友或群聊。')
+ 				: this.section === 'favorites' ? guest ? t('Sign in to see your favorites.', '登录后可查看收藏。') : t('No favorites yet.', '暂无收藏。')
+-					: this.section === 'activity' ? noRecentMatches ? t('No matching chats.', '没有匹配的会话。') : this.inbox?.message || t('No recent chats.', '暂无最近会话。') : t('No notifications.', '暂无通知。');
++					: this.section === 'activity' ? guest ? t('Sign in to see your recent chats.', '登录后可查看最近会话。') : noRecentMatches ? t('No matching chats.', '没有匹配的会话。') : this.inbox?.message || t('No recent chats.', '暂无最近会话。') : t('No notifications.', '暂无通知。');
+ 			this.empty.replaceChildren(icon(this.section === 'people' ? query ? 'search' : 'organization' : this.section === 'favorites' ? 'star-empty' : this.section === 'activity' ? noRecentMatches ? 'search' : 'comment-discussion' : 'bell'), element('p', '', label));
+ 		}
+ 	}
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 20ba143227013503e545af40e3d43e7986c23b80..e893a57afb75c03043247c6d1197762a07beabc5 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -37,7 +37,7 @@ import { IWorkbenchLayoutService } from '../services/layout/browser/layoutServic
+ import { IStatusbarService, StatusbarAlignment } from '../services/statusbar/browser/statusbar.js';
+ import { IStudioStartService, StudioStartState, isStudioProjectScopeReady } from './parts/editor/studioStart.js';
+ import { LaunchpadProject, StudioLaunchpadView } from './studioLaunchpadView.js';
+-import { InboxAction, LaunchpadAccount, LaunchpadDirectory, LaunchpadInbox, LaunchpadMenuAccount, SocialResult } from './studioLaunchpadProfile.js';
++import { InboxAction, launchpadAccount, LaunchpadAccount, LaunchpadDirectory, LaunchpadInbox, LaunchpadMenuAccount, SocialResult } from './studioLaunchpadProfile.js';
+ import { StudioLaunchpadSettings } from './studioLaunchpadSettings.js';
+ import { projectUsageBridge } from './studioProjectUsage.js';
+ import { projectRuntimeDependencyReader } from './studioProjectDetails.js';
+@@ -191,6 +191,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 			profile: {
+ 				contextMenu,
+ 				signIn: () => run(commands.executeCommand('studio.launchpadSignIn')),
++				retryConnection: () => run(commands.executeCommand('studio.refreshAccount')),
+ 				inbox: id => this.openInbox(id),
+ 				chatUser: id => this.openInbox(undefined, id),
+ 				addContact: () => this.openInbox(undefined, undefined, 'add-contact'),
+@@ -323,8 +324,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 	}
+ 
+ 	private setAccount(state?: LaunchpadMenuAccount): void {
+-		const account = state && { name: state.hasAccount ? state.name : '', email: state.email, avatarUrl: state.avatarUrl, hasAccount: state.hasAccount,
+-			scopeKey: state.scopeKey, workspaceOwner: state.workspaceOwner, storeScopeKey: state.storeScopeKey, statusLabel: state.statusLabel, signedIn: state.status === 'authenticated' };
++		const account = launchpadAccount(state);
+ 		const changed = this.account?.signedIn !== account?.signedIn || this.account?.scopeKey !== account?.scopeKey;
+ 		if (this.account?.workspaceOwner !== account?.workspaceOwner) {
+ 			this.projectReads.clear(); // A slow old host read must not block the next account.
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index b69376e26f35b9dc47a9de3786ddc354b4be6787..6cebcdf0d229f25725122e1ed71eb9836e1ab41e 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -55,7 +55,7 @@ import { removeStudioLaunchpadSplash } from './studioLaunchpadSplash.js';
+ import { type LibraryPreviewScope, type LibrarySnapshot, StudioLibrarySnapshot, validPreviewScope } from './studioLibrarySnapshot.js';
+ import { LaunchpadInbox, LaunchpadProject, LaunchpadState, StudioLaunchpadView } from '../browser/studioLaunchpadView.js';
+ import { LaunchpadApp, LaunchpadAppView, StudioChatWindow } from './studioChatWindow.js';
+-import { InboxAction, LaunchpadDirectory, LaunchpadMenuAccount, SocialResult, StudioNotice, studioNoticeTitle } from '../browser/studioLaunchpadProfile.js';
++import { InboxAction, launchpadAccount, LaunchpadDirectory, LaunchpadMenuAccount, SocialResult, StudioNotice, studioNoticeTitle } from '../browser/studioLaunchpadProfile.js';
+ import { CatalogPage } from '../browser/studioLaunchpadStore.js';
+ import { StudioLaunchpadStoreFrame } from '../browser/studioLaunchpadStoreFrame.js';
+ import { LaunchpadProjectMetadata, projectCoverReader, setLibraryPinned } from '../browser/studioLaunchpadCards.js';
+@@ -216,6 +216,7 @@ export class StudioLaunchpad extends Disposable {
+ 			profile: {
+ 				contextMenu,
+ 				signIn: () => run(commands.executeCommand('studio.launchpadSignIn')),
++				retryConnection: () => run(commands.executeCommand('studio.refreshAccount')),
+ 				inbox: (conversation, title) => run(this.openInbox(conversation, undefined, undefined, title)),
+ 				social: async (query, includeDirectory) => {
+ 					const [result, directory] = await Promise.all([
+@@ -362,8 +363,9 @@ export class StudioLaunchpad extends Disposable {
+ 				(state.status === 'expired' || state.status === 'signed-out' && (!this.start.state?.workspaceRestoring || this.account?.signedIn)) && this.previewScope.owner !== 'local')) {
+ 				++hintRevision; setPreview(undefined, false);
+ 			}
+-			const workspaceChanged = state?.workspaceOwner !== this.account?.workspaceOwner;
+-			const scopeChanged = state?.scopeKey !== this.account?.scopeKey || (state?.status === 'authenticated') !== !!this.account?.signedIn;
++			const account = launchpadAccount(state);
++			const workspaceChanged = account?.workspaceOwner !== this.account?.workspaceOwner;
++			const scopeChanged = account?.scopeKey !== this.account?.scopeKey || !!account?.signedIn !== !!this.account?.signedIn;
+ 			if (scopeChanged) {
+ 				this.appRequests.clear(); this.view.setInboxActionBusy('add-contact', false); this.view.setInboxActionBusy('create-group', false);
+ 				++this.noticeRevision; this.socialUnread = false; this.socialTrayNotices = [];
+@@ -372,8 +374,7 @@ export class StudioLaunchpad extends Disposable {
+ 				++this.inboxRevision; this.inbox = undefined; this.refreshInbox.schedule();
+ 				this.libraryCategory = undefined;
+ 			}
+-			this.account = state && { name: state.name, email: state.email, avatarUrl: state.avatarUrl, hasAccount: state.hasAccount,
+-				scopeKey: state.scopeKey, workspaceOwner: state.workspaceOwner, storeScopeKey: state.storeScopeKey, statusLabel: state.statusLabel, signedIn: state.status === 'authenticated' };
++			this.account = account;
+ 			if (workspaceChanged) {
+ 				++this.windowRevision; ++this.libraryCategoryRevision; this.hasProjectSnapshot = false;
+ 				this.recent = []; this.libraryExtras = undefined; this.builtinProjects = undefined; this.builtinPending = true; this.missing.clear(); this.savedProjects.clear();

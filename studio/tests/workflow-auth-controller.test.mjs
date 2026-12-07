@@ -894,6 +894,41 @@ test('retry after a temporary account verification failure does not open browser
   assert.equal(f.opened.length, 0);
 });
 
+test('a saved Launchpad account reconnects on focus without opening browser sign-in', async t => {
+  const f = await fixture(t, { connect: false, launchpad: true, workspaceFactory: owner => ({ owner }),
+    startupFetch: () => { throw new Error('Network unavailable'); } });
+  const read = f.commands.get('studio.internalGetAccountMenuState');
+  await until(() => read().status === 'error');
+  const cached = read();
+  assert.equal(cached.hasAccount, true);
+  assert.equal(f.controller.getConnection(), undefined);
+  await assert.rejects(f.commands.get('studio.launchpadSignIn')(), /Cannot connect to SteamHarness Server/);
+  assert.ok(f.requestUrls.every(url => url.endsWith('/api/auth/me')));
+  assert.deepEqual(f.opened, []);
+
+  const count = f.requests;
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  f.fetch = () => wait;
+  f.focus(false); f.focus(true);
+  await until(() => read().status === 'checking');
+  f.focus(false); f.focus(true);
+  try {
+    assert.equal(read().name, cached.name);
+    assert.equal(f.controller.getConnection(), undefined);
+    assert.equal(f.requests, count + 1);
+  } finally { release(); }
+  await until(() => read().status === 'authenticated');
+  assert.equal(read().scopeKey, cached.scopeKey);
+  assert.equal(f.controller.getConnection().accessToken, 'test-token');
+  assert.deepEqual(f.opened, []);
+
+  f.fetch = () => Response.json({ errCode: 401 }, { status: 401 });
+  await f.commands.get('studio.refreshAccount')();
+  assert.deepEqual([read().status, read().hasAccount, read().email, read().avatarUrl], ['expired', false, undefined, undefined]);
+  assert.equal(f.controller.getConnection(), undefined);
+});
+
 test('an explicit cached System AI session is validated before it replaces the account connection', async t => {
   const f = await fixture(t, { signedIn: false });
   const requests = [];
