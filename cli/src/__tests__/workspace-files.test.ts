@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,12 +75,27 @@ it("rejects oversized files before sending bytes to the server", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it.each([undefined, { reason: "diagnostics, not a file list" }])("preserves the server's project download error without creating a directory", async data => {
-  const target = join(root, "project");
-  const errMessage = "This version uses an unsupported release format.";
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ errCode: 400, errMessage, data }, { status: 400 })));
-  await main(["download", projectId, "--target", "1.0.0", "--path", target, ...connection]);
-  expect(process.exitCode).toBe(1);
-  expect(JSON.parse(vi.mocked(console.log).mock.lastCall![0])).toEqual({ errCode: 400, errMessage });
-  await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+it.each(["upload", "download", "publish", "versions", "preparation"])("rejects the retired project %s command without opening a connection", async command => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  await expect(main([command, projectId, ...connection])).rejects.toThrow(command);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("can create a project-root archive suitable for local distribution", async () => {
+  const directory = await mkdtemp(join(root, "project-"));
+  const archive = join(root, "project.tgz");
+  const manifest = { id: projectId, name: "Pack", version: "1.0.0", defaultEntry: "main", entries: [{ entryId: "main", name: "Main", type: "workflow", root: ".", entry: "index.ts" }] };
+  await writeFile(join(directory, "steamharness.json"), JSON.stringify(manifest));
+  await writeFile(join(directory, "package.json"), JSON.stringify({ name: "pack", version: "1.0.0" }));
+  await writeFile(join(directory, "index.ts"), "export {};");
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  await main(["pack", projectId, "--layout", "project", "--mode", "source", "--path", directory, "--output", archive]);
+  {
+    const files = execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }).split("\n");
+    expect(files.some(p => p.replace(/^\.\//, "") === "steamharness.json")).toBe(true);
+    expect(files.some(p => p.includes("workspace/workflow"))).toBe(false);
+  }
+  expect(fetch).not.toHaveBeenCalled();
 });
