@@ -1,6 +1,7 @@
 import { t } from './localization';
 import { createHash } from 'node:crypto';
 import { cp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
@@ -77,11 +78,22 @@ export async function prepareBuiltinApplication(options: BuiltinApplicationOptio
         devDependencies: { 'steamharness': dependencies.harnessVersion, '@steamharness/cli': dependencies.cliVersion } };
       await writeFile(path.join(root, 'package.json'), `${JSON.stringify(installed, null, 2)}\n`);
     }
-    try { await rename(staging, directory); }
-    catch (error) {
-      try { await verify(); }
-      catch { throw error; }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(path.toNamespacedPath(staging), path.toNamespacedPath(directory));
+        break;
+      } catch (error) {
+        try { await verify(); break; } catch { /* Another Studio window may still be preparing the build. */ }
+        const code = (error as NodeJS.ErrnoException).code;
+        if (process.platform !== 'win32' || attempt === 6 || !['EPERM', 'EBUSY', 'EACCES'].includes(code ?? '')) throw error;
+        // A Windows file scanner can briefly hold handles to the copied files.
+        await delay(50 * 2 ** attempt);
+      }
     }
-  } finally { await rm(staging, { recursive: true, force: true }); }
+  } finally {
+    await rm(staging, { recursive: true, force: true, maxRetries: 5 }).catch(error => {
+      console.warn('Studio built-in project staging cleanup:', error);
+    });
+  }
   return projectDirectory;
 }
