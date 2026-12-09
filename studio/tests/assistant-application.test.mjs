@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildStudioNode as build } from '../scripts/node-extension-build.mjs';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import fs, { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { createAssistantDependencyFixture } from './assistant-dependency-fixture.mjs';
@@ -45,4 +46,38 @@ test('the assistant owns its app and dependencies and never borrows the opened p
   await assert.rejects(prepareAssistantApplication({ ...options, dependencySources: [userProject] }));
   await writeFile(path.join(templateDir, 'index.ts'), 'export const executor = steamharness.defineExecutor({ params: [] });');
   assert.notEqual(await prepareAssistantApplication(options), application, 'Updated assistant templates must use a fresh app without overwriting a running version.');
+});
+
+test('the first Windows launch retries a temporarily blocked assistant build rename', { skip: process.platform !== 'win32' }, async t => {
+  const source = await createAssistantDependencyFixture(); t.after(source.dispose);
+  const directory = await mkdtemp(path.join(tmpdir(), 'studio-assistant-rename-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const templateDir = path.join(directory, 'template');
+  const storageDir = path.join(directory, 'storage');
+  await mkdir(templateDir);
+  await writeFile(path.join(templateDir, 'package.json'), JSON.stringify({ name: 'assistant', type: 'module' }));
+  await writeFile(path.join(templateDir, 'steamharness.json'), await readFile(path.join(source.projectDir, 'steamharness.json')));
+
+  const rename = fs.rename;
+  let attempts = 0;
+  t.mock.method(fs, 'rename', async (from, to) => {
+    assert.match(path.basename(from), /^prepare-/);
+    attempts++;
+    if (attempts === 1) {
+      throw Object.assign(new Error('Staging directory is temporarily locked'), { code: 'EPERM' });
+    }
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  const options = { templateDir, storageDir, dependencySources: [source.projectDir] };
+  const application = await prepareAssistantApplication(options);
+  assert.equal(attempts, 2);
+  assert.deepEqual(await readdir(path.dirname(application)), [path.basename(application)]);
+  assert.equal(await prepareAssistantApplication(options), application);
+  assert.equal(attempts, 2, 'Later launches reuse the published build.');
 });
