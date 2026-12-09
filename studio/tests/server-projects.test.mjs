@@ -7,13 +7,14 @@ import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { compileFunction } from 'node:vm';
 import { buildStudioNode } from '../scripts/node-extension-build.mjs';
 import { register } from 'tsx/esm/api';
 register();
 const { ProjectServerClient } = await import('../extensions/studio-workstation/src/steamharness-server-projects.ts');
 const { downloadServerProject, uploadServerProject, runWorkspaceTransfer, allocateServerProjectId } = await import('../extensions/studio-workstation/src/steamharness-server-projects-node.ts');
+const { upgradeServerProject } = await import('../extensions/studio-workstation/src/workflow-project-update-node.ts');
 const compiledRegistration = await buildStudioNode({ entryPoints: ['extensions/studio-workstation/src/project-registration-node.ts'], bundle: true, format: 'cjs', write: false });
 const registration = { exports: {} };
 compileFunction(compiledRegistration.outputFiles[0].text, ['module', 'exports', 'require'])(registration, registration.exports, createRequire(import.meta.url));
@@ -336,6 +337,78 @@ test('version downloads reserve directories atomically and do not reuse another 
   assert.equal(await fs.readFile(path.join(f.options.parentDirectory, 'demo-1.2.3', 'keep.txt'), 'utf8'), 'keep');
   assert.deepEqual((await fs.readdir(f.options.parentDirectory)).sort(), ['demo-1.2.3', 'demo-1.2.3-2', 'demo-1.2.3-3']);
 });
+
+test('a temporary Windows sharing error does not discard a verified download', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t);
+  const directory = path.join(f.options.parentDirectory, 'demo-1.2.3');
+  const fsPromises = fs.default;
+  const rename = fsPromises.rename;
+  let attempted = false;
+  t.mock.method(fsPromises, 'rename', async (from, to) => {
+    if (!attempted && to === path.toNamespacedPath(path.join(directory, 'index.ts'))) {
+      attempted = true;
+      throw Object.assign(new Error('Downloaded file is temporarily locked'), { code: 'EPERM' });
+    }
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+
+  const [download] = await downloadServerProject(f.options);
+  assert.equal(attempted, true);
+  assert.equal(download.directory, directory);
+  assert.deepEqual(await fs.readFile(path.join(directory, 'image.bin')), Buffer.from([0, 1, 255]));
+  assert.deepEqual(await fs.readdir(f.options.parentDirectory), ['demo-1.2.3']);
+  assert.equal(f.progress.filter(message => message === 'Downloading project version').length, 1);
+});
+
+for (const abort of [false, true]) test(`Windows project upgrade ${abort ? 'restores the original project after cancellation' : 'completes after a temporary lock'}`,
+  { skip: process.platform !== 'win32' }, async t => {
+    const f = await fixture(t);
+    const directory = path.join(await fs.realpath(f.directory), 'installed');
+    const projectFile = path.join(directory, 'steamharness.json');
+    const localData = path.join(directory, '.env');
+    const controller = new AbortController();
+    await fs.mkdir(directory);
+    await fs.writeFile(projectFile, JSON.stringify({ id, version: '1.0.0' }));
+    await fs.writeFile(localData, 'fixture local settings');
+    const fsPromises = fs.default;
+    const rename = fsPromises.rename;
+    const namespacedRoot = path.toNamespacedPath(directory);
+    let publishAttempts = 0, restoreAttempts = 0;
+    t.mock.method(fsPromises, 'rename', async (from, to) => {
+      if (to === namespacedRoot && path.basename(from) === 'source') {
+        publishAttempts++;
+        if (publishAttempts === 1) {
+          if (abort) controller.abort();
+          throw Object.assign(new Error('Upgrade staging is temporarily locked'), { code: 'EPERM' });
+        }
+      }
+      if (to === namespacedRoot && path.basename(from).startsWith('.installed-backup-')) {
+        restoreAttempts++;
+        if (restoreAttempts === 1) throw Object.assign(new Error('Upgrade backup is temporarily locked'), { code: 'EBUSY' });
+      }
+      return rename(from, to);
+    });
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+
+    const upgrade = upgradeServerProject({ ...f.options, directory, expectedVersion: '1.0.0', signal: controller.signal,
+      beforeReplace: async () => {}, afterReplace: async () => {} });
+    if (abort) {
+      await assert.rejects(upgrade, { name: 'AbortError' });
+      assert.equal(publishAttempts, 1);
+      assert.equal(restoreAttempts, 2);
+    } else {
+      const result = await upgrade;
+      assert.equal(publishAttempts, 2);
+      assert.equal(restoreAttempts, 0);
+      assert.equal(JSON.parse(await fs.readFile(path.join(result.backupDirectory, 'steamharness.json'), 'utf8')).version, '1.0.0');
+    }
+    assert.equal(JSON.parse(await fs.readFile(projectFile, 'utf8')).version, abort ? '1.0.0' : f.options.version);
+    assert.equal(await fs.readFile(localData, 'utf8'), 'fixture local settings');
+    assert.equal((await fs.readdir(f.directory)).some(name => name.startsWith('.studio-upgrade-') || name.endsWith('.studio-upgrade.lock')), false);
+  });
 
 test('a downloaded aggregate retains all registered entry files in one install directory', async t => {
  const entries=[...entriesFor(),{entryId:'chat',type:'bot',name:'Chat',root:'chat',entry:'index.ts'},{entryId:'board',type:'kanban',name:'Board',root:'board',entry:'dist/steamharness/entries/board/build/board/index.html'}];

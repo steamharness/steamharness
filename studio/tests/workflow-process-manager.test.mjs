@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -29,10 +29,31 @@ test('a detached project survives a host exit, shares compatible leases, and sto
     if (window && window.exitCode === null && window.signalCode === null) { const exited = once(window, 'exit'); window.kill('SIGKILL'); await exited; }
     await Promise.all(clients.map(session => session.close()));
     await Promise.all([manager, other].map(owner => owner.stop(AbortSignal.timeout(10_000))));
-    await rm(root, { recursive: true, force: true });
+    const cleanup = AbortSignal.timeout(15_000);
+    // A detached manager can still hold its working directory until the idle sweep.
+    for (const owner of [data, otherData]) {
+      const endpoint = path.join(owner, '.studio-processes', 'endpoint.json');
+      while (await stat(endpoint).then(() => true, error => {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+      })) await delay(50, undefined, { signal: cleanup });
+    }
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
   });
+  const transientEndpointLock = process.platform === 'win32' ? { js: `
+    const auditFs = require('node:fs/promises');
+    const renameEndpoint = auditFs.rename;
+    let endpointLocked = true;
+    auditFs.rename = async (from, to) => {
+      if (endpointLocked && require('node:path').basename(to) === 'endpoint.json') {
+        endpointLocked = false;
+        throw Object.assign(new Error('Endpoint is temporarily locked'), { code: 'EPERM' });
+      }
+      return renameEndpoint(from, to);
+    };
+  ` } : undefined;
   await Promise.all([
-    build({ entryPoints: [path.join(source, 'workflow-process-service.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: service }),
+    build({ entryPoints: [path.join(source, 'workflow-process-service.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: service, banner: transientEndpointLock }),
     build({ stdin: { resolveDir: source, contents: `export { startProjectCli } from './workflow-cli-process'; export { ProjectProcessManager } from './workflow-process-client';` },
       bundle: true, platform: 'node', external: optionalNativeExternals, format: 'cjs', outfile: client }),
     mkdir(cli, { recursive: true }),

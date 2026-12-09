@@ -1,12 +1,12 @@
 import { t } from './localization';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
+import { cp, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
 import { resolveProjectCli } from './workflow-cli-process';
 import { localAccountsDirectory, localProjectDirectory, prepareLocalDirectory } from '@steamharness/project-manifest/node';
+import { renameWithRetry } from './filesystem-node';
 
 const assistantId = 'a3aca697-b086-459b-84e4-d357ad2d9fb2';
 export const ANALYSIS_PROJECT_ID = '6cbe3c24-2707-4f31-a553-94edbe866eb1';
@@ -78,18 +78,7 @@ export async function prepareBuiltinApplication(options: BuiltinApplicationOptio
         devDependencies: { 'steamharness': dependencies.harnessVersion, '@steamharness/cli': dependencies.cliVersion } };
       await writeFile(path.join(root, 'package.json'), `${JSON.stringify(installed, null, 2)}\n`);
     }
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await rename(path.toNamespacedPath(staging), path.toNamespacedPath(directory));
-        break;
-      } catch (error) {
-        try { await verify(); break; } catch { /* Another Studio window may still be preparing the build. */ }
-        const code = (error as NodeJS.ErrnoException).code;
-        if (process.platform !== 'win32' || attempt === 6 || !['EPERM', 'EBUSY', 'EACCES'].includes(code ?? '')) throw error;
-        // A Windows file scanner can briefly hold handles to the copied files.
-        await delay(50 * 2 ** attempt);
-      }
-    }
+    await renameWithRetry(staging, directory, { acceptExisting: () => verify().then(() => true, () => false) });
   } finally {
     await rm(staging, { recursive: true, force: true, maxRetries: 5 }).catch(error => {
       console.warn('Studio built-in project staging cleanup:', error);

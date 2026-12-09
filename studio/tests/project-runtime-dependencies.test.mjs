@@ -129,7 +129,19 @@ test('repairs a missing installation without rewriting matching archives', { ski
 test('an installation failure restores the previous archives, manifest, lockfile and node_modules', async t => {
   const f = await fixture(t, oldVersion, oldVersion);
   const lock = path.join(f.directory, 'pnpm-lock.yaml'); await writeFile(lock, 'original integrity\n');
-  await mkdir(path.join(f.directory, 'node_modules')); await writeFile(path.join(f.directory, 'node_modules/previous'), 'original modules');
+  const modules = path.join(f.directory, 'node_modules');
+  await mkdir(modules); await writeFile(path.join(modules, 'previous'), 'original modules');
+  let restores = 0;
+  if (process.platform === 'win32') {
+    const fs = createRequire(import.meta.url)('node:fs/promises');
+    const rename = fs.rename;
+    t.mock.method(fs, 'rename', async (from, to) => {
+      if (to === path.toNamespacedPath(modules) && ++restores === 1) {
+        throw Object.assign(new Error('Restoring node_modules is temporarily blocked'), { code: 'EBUSY' });
+      }
+      return rename(from, to);
+    });
+  }
   const protectedFiles = [...packages.map(item => path.join(f.local, item.file)), path.join(f.directory, 'package.json'), lock];
   const before = await Promise.all(protectedFiles.map(file => readFile(file)));
   const inspection = await f.inspect();
@@ -141,8 +153,10 @@ test('an installation failure restores the previous archives, manifest, lockfile
     throw new Error('fixture install failure');
   })), /fixture install failure/);
   assert.deepEqual(await Promise.all(protectedFiles.map(file => readFile(file))), before);
-  assert.equal(await readFile(path.join(f.directory, 'node_modules/previous'), 'utf8'), 'original modules');
-  await missing(path.join(f.directory, 'node_modules/partial'));
+  assert.equal(await readFile(path.join(modules, 'previous'), 'utf8'), 'original modules');
+  await missing(path.join(modules, 'partial'));
+  assert.equal(restores, process.platform === 'win32' ? 2 : 0);
+  assert.equal((await readdir(f.directory)).some(name => name.startsWith('.studio-runtime-update-') || name === '.steamharness-runtime-update.lock'), false);
   assert.equal((await f.inspect()).revision, inspection.revision);
 });
 

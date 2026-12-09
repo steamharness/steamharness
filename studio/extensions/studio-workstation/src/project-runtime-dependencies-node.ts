@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
-import { copyFile, lstat, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
@@ -12,6 +12,7 @@ import { readProjectDeclarationFromDirectory, readProjectDocument } from '@steam
 import { projectRuntimePackages, readProjectRuntimeArchives } from '../../../vendor/project-templates/project-runtime-packages';
 import { t } from './localization';
 import { runtimeNpmRange, runtimeNpmUpdate, type RuntimeNpmLatest, type RuntimeNpmUpdate } from './project-runtime-npm-node';
+import { renameWithRetry, removeWithRetry } from './filesystem-node';
 
 type Manifest = Record<string, unknown>;
 export type RuntimeDependencyManager = 'pnpm' | 'npm';
@@ -246,21 +247,26 @@ export async function replaceRuntimeDependencies(options: {
       signal.throwIfAborted();
       const previous = path.join(stage, name);
       const present = await exists(file);
-      if (present) await rename(file, previous);
+      if (present) await renameWithRetry(file, previous, { signal });
       rollback.push(async () => {
-        await rm(file, { recursive: name === 'node_modules', force: true });
-        if (present) await rename(previous, file);
+        if (!present || name === 'node_modules') {
+          await removeWithRetry(file, { recursive: name === 'node_modules', force: true });
+        }
+        if (present) await renameWithRetry(previous, file);
       });
     };
     const backupInstallFile = async (file: string, name: string, present: boolean) => {
       signal.throwIfAborted();
       const previous = path.join(stage, name);
       if (present) await copyFile(file, previous, constants.COPYFILE_EXCL);
-      rollback.push(async () => { await rm(file, { force: true }); if (present) await rename(previous, file); });
+      rollback.push(async () => {
+        if (present) await renameWithRetry(previous, file);
+        else await removeWithRetry(file, { force: true });
+      });
     };
     for (const [index, staged] of stagedArchives.entries()) {
       await moveAside(state.packages[index].file, `old-${index}.tgz`);
-      await rename(staged, state.packages[index].file);
+      await renameWithRetry(staged, state.packages[index].file, { signal });
     }
     let updated = state.source;
     await backupInstallFile(state.packageFile, 'package.json', true);
@@ -271,7 +277,7 @@ export async function replaceRuntimeDependencies(options: {
       const manifestMode = (await lstat(state.packageFile)).mode & 0o777;
       const stagedManifest = path.join(stage, 'updated-package.json');
       await writeFile(stagedManifest, updated, { flag: 'wx', mode: manifestMode });
-      await rename(stagedManifest, state.packageFile);
+      await renameWithRetry(stagedManifest, state.packageFile, { signal });
     }
     for (const [index, name] of lockfiles.entries()) {
       await backupInstallFile(path.join(root, name), name, state.locks[index] !== undefined);
@@ -290,8 +296,8 @@ export async function replaceRuntimeDependencies(options: {
   } finally {
     await lock.close().catch(() => undefined);
     if (restored) {
-      if (backup) await rm(backup, { recursive: true, force: true }).catch(() => undefined);
-      await rm(lockfile, { force: true }).catch(() => undefined);
+      if (backup) await removeWithRetry(backup, { recursive: true, force: true }).catch(() => undefined);
+      await removeWithRetry(lockfile, { force: true }).catch(() => undefined);
     }
   }
 }

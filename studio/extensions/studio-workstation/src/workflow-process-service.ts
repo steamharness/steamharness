@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { lstatSync } from 'node:fs';
-import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { isNonce, matches, maxFrame, overlaps, processProtocol, proof, readFrames, send, type ProcessLaunch } from './workflow-process-ipc';
 import { startStudioControlBridge, type StudioControlBridge } from './studio-control-bridge';
+import { renameWithRetry, removeWithRetry } from './filesystem-node';
 
 const idleMs = 2 * 60_000, startupMs = 44_000;
 type Frame = Record<string, any>;
@@ -312,11 +313,14 @@ async function serve(directory: string) {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(sweep);
-    await stopMatching(() => true);
-    for (const socket of sockets) socket.destroy();
-    server.close();
-    await rm(file, { force: true });
-    lock.close();
+    try {
+      await stopMatching(() => true);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+      await removeWithRetry(file, { force: true }).catch(error => console.warn('Studio process endpoint cleanup:', error));
+      lock.close();
+    }
   };
   const sweep = setInterval(() => {
     if (!hosts.size && !sockets.size && Date.now() - emptySince >= 5000) void close();
@@ -325,11 +329,13 @@ async function serve(directory: string) {
   try {
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
     await writeFile(temporary, JSON.stringify({ version: processProtocol, port: (server.address() as AddressInfo).port, secret: key }), { mode: 0o600, flag: 'wx' });
-    await rename(temporary, file);
+    await renameWithRetry(temporary, file);
     process.once('SIGTERM', () => void close());
     process.once('SIGINT', () => void close());
   } catch (error) { await close(); throw error; }
-  finally { await rm(temporary, { force: true }); }
+  finally {
+    await removeWithRetry(temporary, { force: true }).catch(error => console.warn('Studio process endpoint staging cleanup:', error));
+  }
 }
 
 void serve(process.argv[2]).catch(() => { process.exitCode = 1; });

@@ -1,10 +1,11 @@
 import { readProjectReleaseSync } from "@steamharness/project-manifest/release-node";
-import { chmod, cp, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, open, readFile, readdir, realpath, rmdir } from 'node:fs/promises';
 import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { t } from './localization';
 import { downloadServerProject } from './steamharness-server-projects-node';
 import { compareProjectVersions, type DownloadedServerProject, type UpdatedServerProject } from './steamharness-server-projects';
+import { renameWithRetry, removeWithRetry } from './filesystem-node';
 
 // Source archives exclude host data. Preserve it, dependency installations and editor/SCM state at every depth.
 const preservedDirectories = new Set(['.git', '.hg', '.svn', 'node_modules', '.vscode', '.idea',
@@ -100,7 +101,7 @@ export async function upgradeServerProject(options: Parameters<typeof downloadSe
     for (const relative of retained) {
       options.signal.throwIfAborted();
       const destination = path.join(replacement, relative);
-      if (!await absent(destination)) { await rm(destination, { recursive: true, force: true }); }
+      if (!await absent(destination)) { await removeWithRetry(destination, { recursive: true, force: true }); }
       await mkdir(path.dirname(destination), { recursive: true });
     }
     backup = await createTempDirectory(parent, `.${path.basename(root)}-backup-${options.expectedVersion}-`);
@@ -108,15 +109,14 @@ export async function upgradeServerProject(options: Parameters<typeof downloadSe
     await lock.writeFile(JSON.stringify({ directory: root, staging, backup, version: options.version, pid: process.pid }));
     await lock.sync();
     options.progress({ message: t('Backing up source and preserving local data') });
+    await renameWithRetry(root, backup, { signal: options.signal });
+    originalMoved = true;
     for (const relative of retained) {
-      options.signal.throwIfAborted();
-      await rename(path.join(root, relative), path.join(replacement, relative));
+      await renameWithRetry(path.join(backup, relative), path.join(replacement, relative), { signal: options.signal });
       moved.push(relative);
     }
-    options.signal.throwIfAborted();
-    await rename(root, backup); originalMoved = true;
-    options.signal.throwIfAborted();
-    await rename(replacement, root); replacementInstalled = true;
+    await renameWithRetry(replacement, root, { signal: options.signal });
+    replacementInstalled = true;
     options.signal.throwIfAborted();
     const projects = downloaded.map(project => ({ ...project, directory }));
     await options.afterReplace(projects);
@@ -125,9 +125,14 @@ export async function upgradeServerProject(options: Parameters<typeof downloadSe
     // Rollback ignores cancellation so an interrupted transfer cannot leave the workspace half replaced.
     try {
       const replacement = staging && path.join(staging, 'source');
-      if (replacementInstalled) { await rename(root, replacement!); replacementInstalled = false; }
-      if (originalMoved) { await rename(backup!, root); originalMoved = false; }
-      for (const relative of moved.reverse()) { await rename(path.join(replacement!, relative), path.join(root, relative)); }
+      if (replacementInstalled) await renameWithRetry(root, replacement!);
+      if (originalMoved) {
+        await renameWithRetry(backup!, root);
+        originalMoved = false;
+      }
+      for (const relative of moved.reverse()) {
+        await renameWithRetry(path.join(replacement!, relative), path.join(root, relative));
+      }
     } catch {
       recoveryFailed = true;
       throw new Error(t('The upgrade could not be restored automatically. Original source: {0}. Retained local data: {1}.', originalMoved ? backup! : root, staging!));
@@ -135,12 +140,12 @@ export async function upgradeServerProject(options: Parameters<typeof downloadSe
     throw error;
   } finally {
     if (!recoveryFailed) {
-      if (staging) { await rm(staging, { recursive: true, force: true }).catch(() => undefined); }
+      if (staging) { await removeWithRetry(staging, { recursive: true, force: true }).catch(() => undefined); }
       for (const project of downloaded) {
-        await rm(project.directory, { recursive: true, force: true }).catch(() => undefined);
+        await removeWithRetry(project.directory, { recursive: true, force: true }).catch(() => undefined);
       }
     }
     await lock.close().catch(() => undefined);
-    if (!recoveryFailed) { await rm(lockPath, { force: true }).catch(() => undefined); }
+    if (!recoveryFailed) { await removeWithRetry(lockPath, { force: true }).catch(() => undefined); }
   }
 }

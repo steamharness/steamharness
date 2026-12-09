@@ -1,6 +1,6 @@
 import { readProjectManifestFromDirectory } from '@steamharness/project-manifest/node';
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -12,6 +12,7 @@ import { normalizeProjectEntry } from '@steamharness/project-manifest';
 import { isDeepStrictEqual } from 'node:util';
 import type { TemplateProjectRegistration } from '../../../vendor/project-templates/project-templates';
 import { nodeRuntimeEnvironment, type NodeRuntime } from './node-runtime';
+import { renameWithRetry, removeWithRetry } from './filesystem-node';
 
 export async function allocateServerProjectId(options: {
   project: TemplateProjectRegistration; groupId?: string; connection: Connection; signal: AbortSignal; assertCurrent: () => void;
@@ -206,15 +207,18 @@ async function downloadToNewFolder(options: DownloadOptions): Promise<Downloaded
       reserved.push(directory);
       options.progress({ message: t('Saving files to {0}', directory) });
       for (const entry of await readdir(project.path)) {
-        options.signal.throwIfAborted();
-        await rename(path.join(project.path, entry), path.join(directory, entry));
+        await renameWithRetry(path.join(project.path, entry), path.join(directory, entry), { signal: options.signal });
       }
       downloaded.push({ id: project.projectId, name: project.projectName, version: manifest.version, directory });
     }
     options.signal.throwIfAborted();
     return downloaded;
   } catch (error) {
-    for (const directory of reserved) { await rm(directory, { recursive: true, force: true }); }
+    for (const directory of reserved) {
+      await removeWithRetry(directory, { recursive: true, force: true }).catch(error => console.warn('Studio download cleanup:', error));
+    }
     throw error;
-  } finally { await rm(staging, { recursive: true, force: true }); }
+  } finally {
+    await removeWithRetry(staging, { recursive: true, force: true }).catch(error => console.warn('Studio download staging cleanup:', error));
+  }
 }

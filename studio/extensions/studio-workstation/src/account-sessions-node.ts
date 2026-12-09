@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
-import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import * as vscode from 'vscode';
+import { renameWithRetry, removeWithRetry } from './filesystem-node';
 
 export type AccountSessions = Pick<vscode.SecretStorage, 'get' | 'store' | 'delete' | 'onDidChange'>;
 
@@ -73,11 +74,15 @@ export class LocalAccountSessions implements AccountSessions, vscode.Disposable 
     const temporary = `${file}.${randomUUID()}.tmp`;
     try {
       await writeFile(temporary, value, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-      await rename(temporary, file);
-    } finally { await rm(temporary, { force: true }); }
+      await renameWithRetry(temporary, file);
+    } finally {
+      await removeWithRetry(temporary, { force: true }).catch(error => {
+        console.warn('Studio account session staging cleanup:', (error as NodeJS.ErrnoException).code);
+      });
+    }
   }
 
-  async delete(key: string): Promise<void> { await rm(await this.file(key), { force: true }); }
+  async delete(key: string): Promise<void> { await removeWithRetry(await this.file(key), { force: true }); }
 
   dispose(): void {
     this.disposed = true;

@@ -373,12 +373,24 @@ for (const cancel of ['close', 'cancel', 'abort']) test(`a ${cancel} ends the pe
 
 test('desktop launchpad signs in, restores, and signs out across windows without using the keychain', async t => {
   const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-account-'));
+  let sessionWrites = 0;
+  if (process.platform === 'win32') {
+    const fs = require('node:fs/promises');
+    const rename = fs.rename;
+    t.mock.method(fs, 'rename', async (from, to) => {
+      if (path.basename(path.dirname(to)) === 'account-sessions' && ++sessionWrites === 1) {
+        throw Object.assign(new Error('Session file is temporarily locked'), { code: 'EPERM' });
+      }
+      return rename(from, to);
+    });
+  }
   try {
     const f = await fixture(t, { launchpad: true, localStoragePath });
     assert.equal(f.controller.getState().status, 'signed-out', 'Do not read the old OS-backed session');
     await f.commands.get('studio.openLogin')();
     await f.panel.message({ type: 'login' });
     assert.equal(f.controller.getState().status, 'authenticated');
+    assert.equal(sessionWrites, process.platform === 'win32' ? 2 : 0);
     const other = await fixture(t, { launchpad: true, localStoragePath });
     assert.equal(other.controller.getConnection()?.accessToken, 'test-token');
     const directory = path.join(localStoragePath, 'account-sessions');
