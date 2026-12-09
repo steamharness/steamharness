@@ -36,15 +36,15 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   const calls = [], service = { state: undefined, setupLogs: new Map(),
     onDidChange: callback => { service.change = callback; return { dispose() {} }; },
     onDidChangeSetupLog: callback => { service.changeLog = callback; return { dispose() {} }; }, setVisible() {} };
-  let verifiedProjects;
+  let storeDetails;
   let onContextChanged;
   const contextKeys = {
-    getContextKeyValue: key => key === 'studio.storeSubmissionProjects' ? verifiedProjects : undefined,
+    getContextKeyValue: key => key === 'studio.storeProjectDetails' ? storeDetails : undefined,
     onDidChangeContext: listener => { onContextChanged = listener; return { dispose() {} }; },
   };
-  const updateVerifiedProjects = projects => {
-    verifiedProjects = projects;
-    onContextChanged({ affectsSome: keys => keys.has('studio.storeSubmissionProjects') });
+  const updateStoreDetails = projects => {
+    storeDetails = projects;
+    onContextChanged({ affectsSome: keys => keys.has('studio.storeProjectDetails') });
   };
   const view = new StudioStartView(document.getElementById('host'), service, { executeCommand: async (...args) => {
     calls.push(JSON.parse(JSON.stringify(args)));
@@ -99,22 +99,47 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   assert.equal(document.activeElement, focused, 'Launchpad state must not replace or refocus current entries');
   state.platform = true; service.change();
   const submitVersion = () => element.querySelector('[data-action="studio.submitStoreProjectVersion"]');
+  const store = () => element.querySelector('.studio-start-store');
+  const storeFacts = () => [...store().querySelectorAll('dd')].map(item => item.textContent);
+  updateStoreDetails([{ uri, status: 'notApplied' }]);
   assert.ok(element.querySelector('[data-action="studio.publishProjectToStore"]'));
+  assert.deepEqual(storeFacts(), [zh ? '未申请' : 'Not applied', '—']);
   assert.equal(submitVersion(), null);
-  updateVerifiedProjects([folder.uri]);
+  const entryId = '10000000-2000-4000-8000-0123456789ab';
+  const consoleUrl = `https://store.example/publish?projectId=${entryId}`;
+  const listingUrl = `https://store.example/projects/${entryId}`;
+  const verified = { uri, entryId, status: 'applied', reviewStatus: 'unsubmitted', consoleUrl, canSubmitVersion: true };
+  updateStoreDetails([{ ...verified, uri: folder.uri }]);
   assert.equal(submitVersion(), null);
-  updateVerifiedProjects([uri]);
+  assert.equal(store().querySelector('a'), null);
+  updateStoreDetails([verified]);
   assert.equal(submitVersion()?.textContent, zh ? '提交版本审核' : 'Submit Version for Review');
+  assert.equal(element.querySelector('[data-action="studio.publishProjectToStore"]'), null);
+  assert.deepEqual(storeFacts(), [zh ? '已申请' : 'Applied', zh ? '未提交' : 'Not submitted', entryId, zh ? '打开发布控制台' : 'Open Publishing Console']);
   assert.equal(document.activeElement.dataset.key, focused.dataset.key, 'Changing header actions must preserve entry focus');
   submitVersion().click();
   assert.deepEqual(calls.at(-1), ['studio.submitStoreProjectVersion', { uri }]);
-  updateVerifiedProjects(undefined);
+  const consoleLink = store().querySelector('a');
+  assert.equal(consoleLink.href, consoleUrl);
+  consoleLink.click();
+  assert.deepEqual(calls.at(-1), ['studio.openStorePublishingConsole', { uri }]);
+  updateStoreDetails([{ ...verified, status: 'listed', reviewStatus: 'pending', listingUrl }]);
+  assert.deepEqual(storeFacts().slice(0, 3), [zh ? '已上架' : 'Listed', zh ? '审核中' : 'In review', entryId]);
+  const listingLink = store().querySelectorAll('a')[1];
+  assert.equal(listingLink.href, listingUrl);
+  listingLink.click();
+  assert.equal(calls.at(-1)[0], 'vscode.open');
+  assert.equal(calls.at(-1)[1].path, `/projects/${entryId}`);
+  updateStoreDetails([{ uri, entryId, status: 'unverified' }]);
+  assert.deepEqual(storeFacts(), [zh ? '无法核验' : 'Could not verify', entryId]);
   assert.equal(submitVersion(), null);
-  updateVerifiedProjects([uri]);
+  assert.equal(store().querySelector('a'), null);
+  updateStoreDetails([{ uri, entryId, status: 'listed', listingUrl }]);
   state.projects[0].distribution = 'release'; service.change();
   assert.ok(element.textContent.includes(zh ? '发行包' : 'Release package'));
   assert.equal(element.querySelector('[data-action="studio.openProjectSource"], [data-action="studio.publishProjectToStore"]'), null);
   assert.equal(submitVersion(), null);
+  assert.deepEqual([...store().querySelectorAll('a')].map(link => link.href), [listingUrl]);
   state.workspaceFolders.push(folder);
   state.recent = [{ uri: folder.uri, label: 'Recent folder label', lastOpened }, { uri: 'file:///old', label: 'Unrelated history' }];
   service.change();
@@ -203,7 +228,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   view.dispose();
 });
 
-for (const patchName of ['0203-studio-folder-overview.patch', '0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
+for (const patchName of ['0230-studio-project-store-details.patch', '0203-studio-folder-overview.patch', '0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
   '0061-studio-project-setup-stages.patch', '0065-studio-start-entry-targets.patch', '0067-studio-start-recent-projects.patch']) {
 test(`${patchName} replays against its original files and preserves the index`, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-setup-patch-')); t.after(() => rm(directory, { recursive: true, force: true }));

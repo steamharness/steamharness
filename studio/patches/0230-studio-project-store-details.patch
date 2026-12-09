@@ -1,0 +1,147 @@
+diff --git a/src/vs/workbench/browser/parts/editor/media/studioStart.css b/src/vs/workbench/browser/parts/editor/media/studioStart.css
+index 539148e0e6b3b5a5ae9190c42d92cef833c5d809..c3d1ba7f7ff149f5eb86a52fbdb53b33eb57cc47 100644
+--- a/src/vs/workbench/browser/parts/editor/media/studioStart.css
++++ b/src/vs/workbench/browser/parts/editor/media/studioStart.css
+@@ -26,6 +26,13 @@
+ .studio-start-skeleton-row { display:flex; align-items:center; min-height:60px; border-top:1px solid var(--studio-start-border); }
+ .studio-start-skeleton-row > .studio-start-skeleton { width:min(48%,190px); height:12px; }
+ .studio-start-current > .lp-project-details + .lp-project-details { margin-top:32px; }
++.studio-start-store { margin:0 0 20px; padding-top:10px; border-top:1px solid var(--studio-start-border); }
++.studio-start-store > h2 { margin:0; font-size:14px; line-height:20px; font-weight:600; }
++.studio-start-store > .lp-detail-facts { margin:4px 0 0; }
++.studio-start-store-links { display:flex; flex-wrap:wrap; gap:4px 16px; }
++.studio-start-store-link { display:inline-flex; align-items:baseline; gap:5px; color:var(--vscode-textLink-foreground); text-decoration:underline; }
++.studio-start-store-link:hover { color:var(--vscode-textLink-activeForeground); }
++.studio-start-store-link:focus-visible { outline:1px solid var(--vscode-focusBorder); outline-offset:2px; }
+ .studio-start-empty p { margin:0; }
+ .studio-start-project-actions { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; min-width:0; }
+ .studio-start-action {
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 67ed8b00099b3865f87f1e1bcdab8b60db9f24e3..50114d503e14f5f43965115254427d60eb6f4e8a 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -6,6 +6,7 @@
+ import { $, addDisposableListener, append, clearNode, getWindow } from '../../../../base/browser/dom.js';
+ import { Emitter, Event } from '../../../../base/common/event.js';
+ import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
++import { URI } from '../../../../base/common/uri.js';
+ import { generateUuid } from '../../../../base/common/uuid.js';
+ import { getNLSLanguage } from '../../../../nls.js';
+ import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
+@@ -24,7 +25,17 @@ import './media/studioStart.css';
+ 
+ type StudioOverviewFolder = Pick<StudioProjectDetails, 'uri' | 'name' | 'path'>;
+ 
+-const storeSubmissionProjectsKey = 'studio.storeSubmissionProjects';
++const storeProjectDetailsKey = 'studio.storeProjectDetails';
++
++interface StoreProjectDetails {
++	uri: string;
++	entryId?: string;
++	status: 'notApplied' | 'checking' | 'unverified' | 'applied' | 'listed' | 'unlisted';
++	reviewStatus?: 'unsubmitted' | 'draft' | 'pending' | 'approved' | 'rejected' | 'withdrawn';
++	canSubmitVersion?: boolean;
++	consoleUrl?: string;
++	listingUrl?: string;
++}
+ 
+ interface StudioOverviewProject {
+ 	storeImported?: boolean;
+@@ -188,9 +199,9 @@ export class StudioStartView extends Disposable {
+ 		this._register({ dispose: () => observer.disconnect() });
+ 		this._register(addDisposableListener(this.element.ownerDocument, 'visibilitychange', () => this.publishVisibility()));
+ 		this._register(service.onDidChange(() => this.render()));
+-		const submissionContext = new Set([storeSubmissionProjectsKey]);
++		const storeContext = new Set([storeProjectDetailsKey]);
+ 		this._register(contextKeys.onDidChangeContext(event => {
+-			if (event.affectsSome(submissionContext)) { this.render(); }
++			if (event.affectsSome(storeContext)) { this.render(); }
+ 		}));
+ 		this._register(service.onDidChangeSetupLog(id => this.updateSetupLog(id)));
+ 		this.render();
+@@ -297,10 +308,10 @@ export class StudioStartView extends Disposable {
+ 		const setupUris = new Set(pending.map(project => project.uri));
+ 		const setupDirectories = new Set(pending.filter(project => !project.uri).map(project => project.directory));
+ 		const isSettingUp = (uri: string, directory: string) => setupUris.has(uri) || setupDirectories.has(directory);
+-		const submissionProjects = platform ? this.contextKeys.getContextKeyValue<readonly string[]>(storeSubmissionProjectsKey) : undefined;
++		const storeProjects = platform ? this.contextKeys.getContextKeyValue<readonly StoreProjectDetails[]>(storeProjectDetailsKey) : undefined;
+ 		const details = projects.filter(project => !isSettingUp(project.uri, project.folderPath))
+ 			.map(project => ({ ...project, lastOpened: lastOpened.get(project.uri),
+-				canSubmitVersion: Array.isArray(submissionProjects) && submissionProjects.includes(project.uri) }));
++				store: storeProjects?.find(detail => detail.uri === project.uri) }));
+ 		const projectUris = new Set(projects.map(project => project.uri));
+ 		const folders = workspaceFolders.filter(folder => !projectUris.has(folder.uri) && !isSettingUp(folder.uri, folder.path))
+ 			.map(folder => ({ ...folder, lastOpened: lastOpened.get(folder.uri) }));
+@@ -359,9 +370,11 @@ export class StudioStartView extends Disposable {
+ 		if (focusKey) { Array.from(this.content.querySelectorAll<HTMLElement>('[data-key]')).find(node => node.dataset.key === focusKey)?.focus({ preventScroll: true }); }
+ 	}
+ 
+-	private renderProject(root: HTMLElement, project: StudioOverviewProject & { lastOpened?: number; canSubmitVersion: boolean }, platform: boolean, text: (key: string) => string): void {
++	private renderProject(root: HTMLElement, project: StudioOverviewProject & { lastOpened?: number; store?: StoreProjectDetails }, platform: boolean, text: (key: string) => string): void {
+ 		const t = this.t;
+ 		const { uri, entries, defaultEntry, folderPath, distribution = 'source' } = project;
++		const storeDetails = platform && (project.store || distribution === 'source' || project.storeImported)
++			? this.renderStoreDetails(uri, project.store) : undefined;
+ 		const actions: HTMLButtonElement[] = [];
+ 		const action = (label: string, icon: string, command: string, entryId?: string, css = 'lp-outline') => {
+ 			const button = this.button(label, icon, command, entryId === undefined ? { uri } : { uri, entryId }, `studio-project-action ${css}`);
+@@ -375,19 +388,57 @@ export class StudioStartView extends Disposable {
+ 			const sourceEntry = primary ?? entries.find(entry => entry.available);
+ 			if (sourceEntry) { action(text('source'), 'code', 'studio.openProjectSource', sourceEntry.entryId); }
+ 			if (platform) {
+-				action(t('Request Store Publication', '申请发布项目'), 'cloud-upload', 'studio.publishProjectToStore');
+-				if (project.canSubmitVersion) { action(t('Submit Version for Review', '提交版本审核'), 'package', 'studio.submitStoreProjectVersion'); }
++				if (project.store?.status === 'notApplied') { action(t('Request Store Publication', '申请发布项目'), 'cloud-upload', 'studio.publishProjectToStore'); }
++				if (project.store?.canSubmitVersion) { action(t('Submit Version for Review', '提交版本审核'), 'package', 'studio.submitStoreProjectVersion'); }
+ 			}
+ 		} else if (platform && project.storeImported) {
+ 			action(t('Upgrade Store Installation', '升级商店项目'), 'arrow-circle-up', 'studio.upgradeStoreInstallation');
+ 		}
+ 		const view = this.projectView(project);
+ 		append(root, projectDetails({ ...project, kind: 'folder', path: folderPath, distribution,
++			listingStatus: storeDetails ? undefined : project.listingStatus, published: storeDetails ? undefined : project.published,
+ 			entries: entries.map(entry => ({ ...entry, type: entry.projectType, primary: entry.entryId === defaultEntry })),
+ 		}, t, { actions, currentWindow: true, usage: view.usage.element, runtimeDependencies: view.runtimeDependencies?.element,
++			secondaryActions: storeDetails,
+ 			openEntry: entryId => { void this.commands.executeCommand('studio.internalRunProjectEntry', { uri, entryId }).catch(() => undefined); } }));
+ 	}
+ 
++	private renderStoreDetails(uri: string, store: StoreProjectDetails | undefined): HTMLElement {
++		const t = this.t, title = t('Store', '商店');
++		const section = $('section.studio-start-store', { 'aria-label': title });
++		const statuses: Record<StoreProjectDetails['status'], string> = {
++			notApplied: t('Not applied', '未申请'), checking: t('Checking…', '正在核验…'),
++			unverified: t('Could not verify', '无法核验'), applied: t('Applied', '已申请'),
++			listed: t('Listed', '已上架'), unlisted: t('Unlisted', '已下架'),
++		};
++		const reviewStatuses: Record<NonNullable<StoreProjectDetails['reviewStatus']>, string> = {
++			unsubmitted: t('Not submitted', '未提交'), draft: t('Draft', '草稿'), pending: t('In review', '审核中'),
++			approved: t('Approved', '审核通过'), rejected: t('Rejected', '审核未通过'), withdrawn: t('Withdrawn', '已撤回'),
++		};
++		append(section, $('h2', undefined, title));
++		const facts = append(section, $('dl.lp-detail-facts'));
++		const fact = (label: string, value: string | HTMLElement) => append(facts, $('div', undefined, $('dt', undefined, label), $('dd', undefined, value)));
++		fact(t('Store status', '商店状态'), statuses[store?.status ?? 'checking']);
++		if (store?.reviewStatus) { fact(t('Review status', '审核状态'), reviewStatuses[store.reviewStatus]); }
++		fact('Store ID', store?.entryId ? $('code', undefined, store.entryId) : '—');
++		const link = (label: string, href: string, command: string, arg: URI | { uri: string }) => {
++			const element = $('a.studio-start-store-link', { href, title: href, 'data-key': `${command}:${uri}` },
++				$('span', undefined, label), $('span.codicon.codicon-link-external', { 'aria-hidden': 'true' }));
++			this.contentDisposables.add(addDisposableListener(element, 'click', event => {
++				event.preventDefault();
++				void this.commands.executeCommand(command, arg).catch(() => undefined);
++			}));
++			return element;
++		};
++		if (store?.consoleUrl || store?.listingUrl) {
++			const links = $('div.studio-start-store-links');
++			if (store.consoleUrl) { append(links, link(t('Open Publishing Console', '打开发布控制台'), store.consoleUrl, 'studio.openStorePublishingConsole', { uri })); }
++			if (store.listingUrl) { append(links, link(t('View in Store', '查看商店详情'), store.listingUrl, 'vscode.open', URI.parse(store.listingUrl))); }
++			fact(t('Links', '跳转链接'), links);
++		}
++		return section;
++	}
++
+ 	private projectView(project: StudioOverviewProject | StudioOverviewFolder) {
+ 		const key = projectUsageKey(project);
+ 		let view = this.projectViews.get(key);
