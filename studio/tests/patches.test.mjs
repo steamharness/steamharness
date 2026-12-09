@@ -50,7 +50,7 @@ test('the pinned kernel skips superseded historical patches even in a shallow ch
   const files = ['src/vs/workbench/browser/parts/studioMode.ts', 'src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts', 'src/vs/workbench/contrib/studioStart/browser/studioProjectUploadDialog.ts', 'src/vs/workbench/browser/parts/titlebar/media/titlebarpart.css',
     'src/vs/workbench/browser/parts/titlebar/titlebarActions.ts', 'src/vs/workbench/browser/parts/titlebar/titlebarPart.ts',
     'src/vs/workbench/browser/studioProjectDetails.ts', 'src/vs/workbench/browser/media/studioProjectDetails.css', 'src/vs/workbench/browser/parts/media/studioMode.css',
-    'src/vs/workbench/browser/studioLaunchpadView.ts',
+    'src/vs/workbench/browser/studioLaunchpadView.ts', 'src/vs/workbench/browser/studioLaunchpadTransfers.ts', 'src/vs/workbench/browser/studioWebLaunchpad.ts',
     'src/vs/workbench/browser/parts/editor/studioStart.ts', 'src/vs/workbench/browser/parts/editor/media/studioStart.css',
     'src/vs/workbench/browser/parts/globalCompositeBar.ts', 'src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts',
     'src/vs/workbench/common/studioProjectIcons.ts', 'src/vs/workbench/electron-browser/studioLaunchpad.ts', 'src/vs/workbench/browser/studioLaunchpadLibrary.ts',

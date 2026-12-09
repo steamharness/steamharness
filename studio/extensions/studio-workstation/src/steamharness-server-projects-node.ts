@@ -162,7 +162,10 @@ function portableDirectoryPart(value: string): string {
   return !normalized || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(normalized) ? `project-${normalized || 'source'}` : normalized;
 }
 
-type DownloadOptions = TransferOptions & { projectId: string; version: string; parentDirectory: string };
+type DownloadOptions = TransferOptions & { projectId: string; version: string; parentDirectory: string;
+  log?(line: string): void;
+  prepare?: (project: DownloadedServerProject, signal: AbortSignal, log: (message: string) => void) => Promise<void>;
+};
 
 export async function downloadServerProject(options: DownloadOptions): Promise<DownloadedServerProject[]> {
   try { return await downloadToNewFolder(options); }
@@ -180,10 +183,10 @@ async function downloadToNewFolder(options: DownloadOptions): Promise<Downloaded
   const staging = await createTempDirectory(options.parentDirectory, '.studio-download-');
   const reserved: string[] = [];
   try {
-    options.progress({ message: t('Downloading project version') });
+    options.progress({ message: t('Downloading project version'), stage: 'downloading' });
     const result = await runWorkspaceTransfer(options, ['download', options.projectId, '--target', options.version, '--path', path.join(staging, 'root')], path.join(staging, '.packs')) as { projectId: string; path: string };
     options.signal.throwIfAborted();
-    options.progress({ message: t('Verifying downloaded project files') });
+    options.progress({ message: t('Verifying downloaded project files'), stage: 'verifying' });
     if (result?.projectId !== options.projectId || typeof result.path !== 'string' || path.resolve(result.path) !== path.join(staging,'root')) throw new Error(t('The server returned an invalid response.'));
     const pkg = JSON.parse(await readFile(path.join(result.path,'steamharness.json'),'utf8'));
     const aggregate = await readProjectManifestFromDirectory(result.path);
@@ -205,11 +208,16 @@ async function downloadToNewFolder(options: DownloadOptions): Promise<Downloaded
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { throw error; } }
       }
       reserved.push(directory);
-      options.progress({ message: t('Saving files to {0}', directory) });
+      options.progress({ message: t('Saving files to {0}', directory), stage: 'extracting' });
       for (const entry of await readdir(project.path)) {
         await renameWithRetry(path.join(project.path, entry), path.join(directory, entry), { signal: options.signal });
       }
-      downloaded.push({ id: project.projectId, name: project.projectName, version: manifest.version, directory });
+      const copy = { id: project.projectId, name: project.projectName, version: manifest.version, directory };
+      if (options.prepare) {
+        options.progress({ message: t('Preparing project runtime'), stage: 'preparing' });
+        await options.prepare(copy, options.signal, line => options.log?.(line));
+      }
+      downloaded.push(copy);
     }
     options.signal.throwIfAborted();
     return downloaded;

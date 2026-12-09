@@ -40,7 +40,7 @@ export function pickProjectDownload(client: Pick<ProjectServerClient, 'projects'
             iconPath: vscode.Uri.parse(projectAvatarDataUrl(item.projectCard, item.entries[0]?.type ?? 'workflow')), project: item }));
           hint = items.length ? t('Choose a project to see its published versions.') : !projects.length ? t('No projects are visible to this account. Check the account or ask the project owner for access.')
             : projects.some(item => item.sourceDownload?.available || item.latest) ? t('No published projects can be downloaded by this account. Ask the project owner for download access.')
-            : t('No projects have a published version yet. Publish a version on the server, then refresh.');
+            : t('No projects have a published version yet. Ask the project owner to upload a version, then refresh.');
         } else {
           const result = await client.versions(project.id, active);
           if (result?.id !== project.id || !Array.isArray(result.versions) || result.versions.some(v => typeof v?.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(v.version))) throw new Error(t('The server returned an invalid response.'));

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "eb518f0fb3e9831f464752c2440d67825c7e22cb",
+  "commit": "c212973cb2d703447f657a55ba2933367f9317b8",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -218,6 +218,7 @@
     "0221-studio-library-uniform-card-width.patch": "f1b4dcacaf366588bb1bc9183925f2184acd15a2603911be38d71d9d153fb57d",
     "0222-studio-project-import-options.patch": "f83505ed1def44b85d84965d619a02e29073c00d766a87562f32e14b8c3eea15",
     "0223-studio-library-group-filters.patch": "7e031dc94e81bbb0859e44c3c1fd70590a4d647863c366056d5a8f69208bcc00",
+    "0224-studio-download-runtime-progress.patch": "19ea6510eda4218474c922e370ef28afd0c6d90e3dc8d59306c9c98e729e8f4d",
     "0225-studio-library-hover-pin.patch": "edeec5c0c223c74174b43ef95048ae2907854ddb2f161440b64934c4ee5646bc",
     "0226-studio-library-startup-appearance.patch": "d54d7e4b326cceea1b6ae0db3a38b5a739cdd7256e72bf841da7bafb28cf70a2",
     "0227-studio-launchpad-toolbar-preview.patch": "4aeaeed4f170354487ed800f330494220ef237c072a71a6ad4e7b8723ad11957"

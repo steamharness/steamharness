@@ -10,8 +10,9 @@ import { webviewContextMenu } from './webview-context-menu';
 import { projectVersion, type Project } from './workflow-types';
 import type { Launcher } from './workflow-cli-types';
 import type { AccountController } from './workflow-auth';
-import { normalizeProjectServerUrl, type Connection } from './workflow-auth-client';
+import { AuthError, normalizeProjectServerUrl, type Connection } from './workflow-auth-client';
 import { ProjectServerClient, compareProjectVersions, parseServerProjectShareLink, type DownloadedServerProject, type ProjectTransferProgress, type UploadRevisions, type ProjectVersionStatus, type ServerProject, type ServerProjectVersion, type UpdatedServerProject, type VersionsState } from './steamharness-server-projects';
+import { readUploadGuidance } from './project-upload-guidance';
 import { ProjectUploadPanel } from './project-upload-panel';
 
 interface ProjectUploadSession {
@@ -36,6 +37,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
   private preferredUri?: string;
   private operationBusy = false;
   private downloadProgress?: string;
+  private readonly sharedDownloads = new Map<string, { scope: string; cancel?(): void; retry?(): Promise<void>; open?(): Promise<void> }>();
   private serverProject?: ServerProject;
   private serverProjects = new Map<string, ServerProject>();
   private checked = false;
@@ -72,6 +74,14 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     command('studio.selectVersionsProject', () => this.selectProject());
     command('studio.downloadProject', () => this.chooseDownload());
     command('studio.importProjectFromLink', (link?: string) => this.importFromLink(link));
+    command('studio.internalControlSourceDownload', async (id: string, scope: string, action: string) => {
+      const row = this.sharedDownloads.get(id);
+      if (!row || row.scope !== scope || scope !== account.getAccountScopeKey?.()) return;
+      if (action === 'cancel') row.cancel?.();
+      if (action === 'retry' && !this.busy && !this.choosing) await row.retry?.();
+      if (action === 'open') await row.open?.();
+      if (action === 'dismiss' && !row.cancel) this.sharedDownloads.delete(id);
+    });
     command('studio.internalRevealProjectUpload', () => this.uploadView?.panel.reveal());
     subscriptions.push(this, ...(register ? [vscode.window.registerWebviewViewProvider('studio.versions', this, { webviewOptions: { retainContextWhenHidden: true } })] : []),
       ...(transferHost ? [transferHost.operations.event(() => this.publish())] : []),
@@ -79,7 +89,10 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
         if (state.status === 'checking') { return; }
         const key = JSON.stringify(account.getConnection());
         if (key === this.connectionKey) { return; }
+        for (const row of this.sharedDownloads.values()) row.cancel?.();
+        this.sharedDownloads.clear();
         this.connectionKey = key;
+        void this.uploadView?.panel.refreshGuidance();
         if (this.downloadProgress) { this.downloadProgress = undefined; this.operations.fire(); }
         this.serverProject = undefined; this.serverProjects.clear(); this.checked = false; this.versions = []; this.error = undefined;
         this.reading?.abort(); ++this.generation; this.loading = false;
@@ -195,7 +208,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
         const projects = await client.projects(signal);
         const entry = projects.find(entry => entry.id === project.id);
         if (!entry?.latest) { throw new Error(t('No published version is available for this project.')); }
-        if (!entry.sourceDownload?.allowed) { throw new Error(t('Project source download is not granted.')); }
+        if (!entry.sourceDownload?.allowed) { throw new Error(t('Ask the project owner for source access. If you have a private share link, open it in your browser to request access.')); }
         const versions = await client.versions(project.id, signal);
         const latest = versions.versions.find(version => version.version === versions.latest);
         if (!latest) { throw new Error(t('The server returned an invalid response.')); }
@@ -300,10 +313,15 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
       throw error;
     }
     const session = { project, version, connection, distribution };
-    const panel = new ProjectUploadPanel({ name: project.name, version, serverUrl: connection.serverUrl, directory: distribution.directory,
+    const panel = new ProjectUploadPanel({ projectId: project.id, name: project.name, version, serverUrl: connection.serverUrl, directory: distribution.directory,
       distributionMode: distribution.mode === 'release' ? t('Release') : t('Source'),
       entries: (distribution.entries ?? (project.entries ?? []).map(entry => entry.entryId)).join(', '),
-    }, (notes, signal, report) => this.submitUpload(session, notes, signal, report));
+    }, (notes, signal, report) => this.submitUpload(session, notes, signal, report), async signal => {
+      if (JSON.stringify(this.account.getConnection()) !== JSON.stringify(session.connection)) {
+        return { message: t('Switch back to the account used for this upload to view its Store status.') };
+      }
+      return readUploadGuidance(new ProjectServerClient(session.connection), project.id, version, signal);
+    });
     this.uploadView?.panel.dispose();
     this.uploadView = { session, panel };
     panel.reveal();
@@ -344,12 +362,13 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     catch (error) {
       this.assertUploadAvailable(project, connection, signal);
       this.identities?.record(project.uri, id, connection, { state: 'failed', message: error instanceof Error ? error.message : String(error) });
+      if (error instanceof AuthError && error.status === 403) throw new Error(t('The current account cannot access this project. Check which account is signed in or ask the project owner for access.'));
       throw error;
     }
     this.assertUploadAvailable(project, connection, signal);
     this.identities?.record(project.uri, id, connection, result);
     if (result.state === 'unregistered') throw new UploadManifestError(t('This project ID is not registered on this server. Open the source steamharness.json to request a server ID.'), true);
-    if (!result.canUpload) throw new Error(t('Uploading requires account upload permission and a project or group role that can upload.'));
+    if (!result.canUpload) throw new Error(t('Ask a system administrator for Upload projects permission and the project owner for a Developer or higher role. Then choose Upload Project again.'));
     if (result.versionExists) throw new UploadManifestError(t('Version {0} already exists. Change steamharness.json version before uploading.', version));
     await this.readUploadVersion(project, version);
     this.assertUploadAvailable(project, connection, signal);
@@ -425,7 +444,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
   private async download(version: string): Promise<void> {
     const project = this.serverProject;
     if (this.busy || this.transferHost?.operationBusy || !project || !this.launcher.downloadProject || !this.versions.some(entry => entry.version === version)) { return; }
-    if (!project.sourceDownload?.allowed) { throw new Error(t('Project source download is not granted.')); }
+    if (!project.sourceDownload?.allowed) { throw new Error(t('Ask the project owner for source access. If you have a private share link, open it in your browser to request access.')); }
     await (this.transferHost ?? this).downloadAndOpen(project, version);
   }
 
@@ -433,7 +452,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     if (this.busy || this.choosing || this.disposed) { return; }
     this.choosing = true;
     try {
-      const link = value ?? await vscode.window.showInputBox({ title: t('Import from Link'), prompt: t('Paste a Store link or a project share link.'),
+      const link = value ?? await vscode.window.showInputBox({ title: t('Import from Link'), prompt: t('Paste the version link from Share in the Store or Console. After import, open the project from your Library.'),
         placeHolder: 'https://…/projects/…', ignoreFocusOut: true,
         validateInput: input => {
           if (!input.trim()) { return t('Enter a project share link.'); }
@@ -457,25 +476,52 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
       }
       const key = JSON.stringify(connection);
       this.busy = true; this.publish();
-      const project = await this.progress(t('Import from Link'), signal => new ProjectServerClient(connection).sourceShare(share.id, share.version, signal));
+      let project;
+      try {
+        project = await this.progress(t('Import from Link'), signal => new ProjectServerClient(connection).sourceShare(share.id, share.version, signal));
+      } catch (error) {
+        if (!(error instanceof AuthError) || error.status !== 403) throw error;
+        this.lifetime.signal.throwIfAborted();
+        const open = t('Open share page');
+        if (await vscode.window.showWarningMessage(t('This account needs access to the project source. Open the share page to request access, then import the same link after approval.'), open) === open) {
+          await vscode.env.openExternal(vscode.Uri.parse(link.trim()));
+        }
+        return;
+      }
       this.lifetime.signal.throwIfAborted();
       if (JSON.stringify(this.account.getConnection()) !== key) { throw new Error(t('Account changed. Try again.')); }
       if (project.id !== share.id || project.version !== share.version || typeof project.name !== 'string') { throw new Error(t('The server returned an invalid response.')); }
-      await this.downloadAndOpen(project, share.version);
+      await this.downloadAndOpen(project, share.version, globalThis.crypto.randomUUID());
     } finally { this.choosing = false; this.busy = false; this.publish(); }
   }
 
-  private async downloadAndOpen(project: { id: string; name: string }, version: string): Promise<void> {
+  private async downloadAndOpen(project: { id: string; name: string }, version: string, transferId?: string): Promise<void> {
     this.busy = true; this.publish();
     const connection = this.connectionKey, current = () => !this.disposed && this.connectionKey === connection;
     const status = (message?: string) => {
       if (this.downloadProgress === message) return;
       this.downloadProgress = message; this.operations.fire(); this.publish();
     };
+    const scope = transferId && this.account.getAccountScopeKey?.();
+    const controller = new AbortController();
+    const send = async (stage: NonNullable<ProjectTransferProgress['stage']> | 'complete' | 'failed' | 'cancelled', reason?: string) => {
+      if (!scope || !transferId || !current()) return false;
+      return vscode.commands.executeCommand<boolean>('studio.internalProjectTransfer', {
+        id: transferId, scope, title: project.name, version, source: 'server', stage, received: 0, total: 0, controllable: true, reason,
+      }, stage === 'downloading').then(Boolean, () => false);
+    };
+    const inLibrary = await send('downloading');
+    if (!current()) { this.busy = false; this.publish(); return; }
+    const retryDownload = () => this.downloadAndOpen(project, version, transferId);
+    if (inLibrary && scope && transferId) this.sharedDownloads.set(transferId, { scope, cancel: () => controller.abort() });
     try {
       const title = t('Download {0} version {1}', project.name, version);
-      const result = await this.progress(title, async (signal, notify) => {
-        const progress = ({ message }: { message: string }) => { if (current() && !signal.aborted) { notify({ message }); status(`${title}: ${message}`); } };
+      const download = async (signal: AbortSignal, notify: (value: { message: string }) => void) => {
+        const progress = (value: ProjectTransferProgress) => {
+          if (!current() || signal.aborted) return;
+          notify({ message: value.message }); status(`${title}: ${value.message}`);
+          if (inLibrary && value.stage && value.stage !== 'downloading') void send(value.stage);
+        };
         progress({ message: t('Preparing the download...') });
         const downloaded = await this.launcher.downloadProject!(project.id, version, signal, progress);
         if (!current()) return;
@@ -489,21 +535,40 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
           return { root, recorded: false, message: t('The files were saved to {0}, but the folder could not be added to the library. Open the folder directly or import it later.', root.directory) };
         }
         return { root, recorded: true, message: t('Downloaded {0} version {1} to {2}.', root.name, root.version, root.directory) };
-      });
+      };
+      const result = inLibrary ? await download(AbortSignal.any([controller.signal, this.lifetime.signal]), () => {}) : await this.progress(title, download);
       if (!result || !current()) return;
-      const { root, message } = result, label = t('Open Project'), uri = vscode.Uri.file(root.directory);
-      if (result.recorded && this.identities) void this.identities.offerImported([uri], current, { message, label, open: () => openProjectFolder(uri, current) }).catch(error => this.report(error));
-      else void this.offerOpenFolder(message, label, root.directory, current);
+      const { root, message } = result, label = t('Open Project');
+      if (inLibrary && scope && transferId) {
+        const ready = () => {
+          this.sharedDownloads.set(transferId, { scope, open: () => openProjectFolder(vscode.Uri.file(root.directory), current) });
+          return send('complete');
+        };
+        if (result.recorded) await ready();
+        else {
+          this.sharedDownloads.set(transferId, { scope, retry: async () => {
+            try { await this.rememberDownload([root]); if (current()) await ready(); }
+            catch { await send('failed', message); }
+          } });
+          await send('failed', message);
+        }
+      } else void this.offerOpenFolder(message, label, root.directory, current);
     } catch (error) {
+      if (inLibrary && scope && transferId && current()) {
+        this.sharedDownloads.set(transferId, { scope, retry: retryDownload });
+        await send(controller.signal.aborted ? 'cancelled' : 'failed', controller.signal.aborted ? undefined : error instanceof Error ? error.message : String(error));
+        return;
+      }
       if (error instanceof Error && error.name === 'AbortError') { if (current()) void vscode.window.showInformationMessage(t('Download cancelled.')); return; }
       if (this.disposed) return;
       if (!current()) throw new Error(t('Account changed. Try again.'));
       const message = t('Could not download {0} {1}: {2}', project.name, version, error instanceof Error ? error.message : String(error));
       this.output.appendLine(`Project download: ${message}`);
-      const choose = t('Choose Another Version');
-      // A dismissed or ignored notification must not keep the transfer controls busy.
-      void vscode.window.showErrorMessage(message, choose).then(action => {
-        if (action === choose && current()) void this.chooseDownload().catch(error => this.report(error));
+      const choose = t('Choose Another Version'), retry = t('Retry');
+      void vscode.window.showErrorMessage(message, retry, choose).then(action => {
+        if (!current() || this.busy || this.choosing) return;
+        if (action === retry) void this.downloadAndOpen(project, version).catch(error => this.report(error));
+        else if (action === choose) void this.chooseDownload().catch(error => this.report(error));
       });
     } finally { status(undefined); this.busy = false; this.publish(); }
   }

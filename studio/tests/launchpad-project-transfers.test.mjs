@@ -23,9 +23,12 @@ test('a library transfer shows real byte progress and clears account-specific ro
   assert.equal(view.element.querySelector('progress').value, 438);
   view.update({ ...row, stage: 'verifying', received: 1000 });
   assert.match(view.element.textContent, /校验/);
-  view.update({ ...row, stage: 'failed' });
+  view.update({ ...row, stage: 'preparing', received: 1000 });
+  assert.equal(view.element.querySelector('progress').hasAttribute('value'), false);
+  assert.match(view.element.textContent, /正在准备运行环境/);
+  view.update({ ...row, stage: 'failed', reason: 'example error' });
   assert.match(view.element.textContent, /导入失败/);
-  view.element.querySelector('button').click();
+  Array.from(view.element.querySelectorAll('button')).find(button => button.textContent === '关闭').click();
   assert.equal(view.element.hidden, true);
   view.update(row);
   view.update({ ...row, id: 'two' });
@@ -33,6 +36,21 @@ test('a library transfer shows real byte progress and clears account-specific ro
   view.setScope('another');
   view.update({ ...row, stage: 'complete' });
   assert.equal(view.element.children.length, 0);
+});
+
+test('transfer actions remain bound to the displayed ID and account through preparation, retry and open', async t => {
+  const { window } = new JSDOM('', { runScripts: 'outside-only' });
+  t.after(() => window.close());
+  const { LaunchpadTransfers } = await load(window, 'workbench/browser/studioLaunchpadTransfers');
+  const actions = [], view = new LaunchpadTransfers(en => en, (...args) => actions.push(args));
+  t.after(() => view.dispose());
+  const row = {id:'shared', scope:'owner', title:'Shared project', version:'1.0.0', received:0, total:0, source:'server', controllable:true};
+  view.setScope('owner');
+  for (const [stage, label, action] of [['downloading','Cancel','cancel'],['preparing','Cancel','cancel'],['failed','Retry','retry'],['complete','Open project','open']]) {
+    view.update({...row,stage});
+    Array.from(view.element.querySelectorAll('button')).find(button => button.textContent === label).click();
+    assert.deepEqual(actions.at(-1), ['shared','owner',action,'server']);
+  }
 });
 
 test('desktop import accepts only the current channel, Store entry and immutable version', async t => {

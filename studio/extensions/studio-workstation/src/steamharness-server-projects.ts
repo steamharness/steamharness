@@ -62,7 +62,7 @@ export function parseServerProjectShareLink(value: string): { serverUrl: string;
   throw new Error(t('Enter a valid project share link.'));
 }
 export type UploadRevisions = Record<string, number>;
-export interface ProjectTransferProgress { message: string; committing?: boolean }
+export interface ProjectTransferProgress { message: string; committing?: boolean; stage?: 'downloading' | 'verifying' | 'extracting' | 'preparing' }
 export class ProjectPublishUnconfirmedError extends Error {}
 interface ProjectPublication {
   releaseLog: string;

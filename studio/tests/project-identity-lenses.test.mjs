@@ -48,7 +48,7 @@ function fixture(t, language = 'en') {
     async (directory, source, groupId, connection, _signal, current, mode) => { current(); f.calls.push({ directory, source, groupId, connection, mode }); f.manifest.id = assigned; doc.version++; return assigned; },
     address => address === root, new Emitter().event, async () => ({ dispose() {} }), async (uri, id) => { f.remembered = [uri, id]; });
   t.after(() => subscriptions.forEach(item => item.dispose()));
-  return Object.assign(f, { doc, workspace: vscode.workspace, record: api.record, offer: (current = () => true, open) => api.offerImported([new Uri(dir)], current, open), change: () => change.fire({ status: 'authenticated' }),
+  return Object.assign(f, { doc, workspace: vscode.workspace, record: api.record, change: () => change.fire({ status: 'authenticated' }),
     lenses: () => provider.provideCodeLenses(doc), labels: () => provider.provideCodeLenses(doc).map(lens => lens.command.title),
     click: async action => commands.get(`studio.internal${action}ProjectId`)(doc.uri.toString()) });
 }
@@ -85,21 +85,9 @@ test('checked state follows the file ID and the account; denied reads do not tri
   await f.click('Request'); assert.deepEqual(f.calls, []); assert.match(f.errors.at(-1), /manifest changed/);
 });
 
-test('an import offers independent registration without blocking open or contacting the original project', async t => {
-  const f = fixture(t); f.external = true; f.status = 403;
-  await f.offer(); assert.match(f.info[0], /run it as is/); assert.deepEqual(f.requests, []); assert.equal(f.manifest.id, id);
-  let opened = false; f.choice = 'Open Project'; await f.offer(undefined, { message: 'Downloaded.', label: f.choice, open: async () => { opened = true; } });
-  assert.equal(opened, true); assert.deepEqual(f.requests, []);
-  f.choice = 'Request my own project ID'; await f.offer(); assert.match(f.warnings.at(-1).detail, /original server project.*will not change/);
-  assert.deepEqual(f.calls, []); assert.equal(f.manifest.id, id);
-  f.confirmed = true; await f.offer(); assert.equal(f.calls[0].mode, 'independent'); assert.deepEqual(f.remembered, [root, assigned]);
-  assert.ok(!f.requests.some(([url]) => url.endsWith(id)));
-});
-
-test('untrusted, sealed or no-longer-current imports cannot acquire a new identity', async t => {
-  const f = fixture(t); f.choice = 'Request my own project ID'; f.confirmed = true; f.untrusted = true;
-  await f.offer(); assert.deepEqual(f.requests, []); f.untrusted = false; f.manifest.distribution = { kind: 'release' };
-  await f.offer(); assert.deepEqual(f.requests, []); assert.match(f.info.at(-1), /import the editable source/); delete f.manifest.distribution;
-  let current = true; f.onPrompt = () => { current = false; }; await assert.rejects(f.offer(() => current), /manifest changed/);
-  assert.equal(f.manifest.id, id); assert.deepEqual(f.calls, []);
+test('independent registration is available only when requested by the developer in the source manifest', async t => {
+  const f = fixture(t);
+  assert.deepEqual(f.requests, []); assert.deepEqual(f.info, []);
+  f.confirmed = true; await f.click('RequestOwn');
+  assert.equal(f.calls[0].mode, 'independent'); assert.deepEqual(f.remembered, [root, assigned]);
 });

@@ -5,7 +5,7 @@ import { upgradeServerProject } from './workflow-project-update-node';
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { userHomeDirectory } from '@steamharness/project-manifest/filesystem';
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createHmac, randomUUID } from 'node:crypto';
 import { inspectProjectCli, resolveProjectCli, startProjectCli, requestProjectCliConfiguration, type StudioControlConfiguration } from './workflow-cli-process';
@@ -19,6 +19,7 @@ import type { Project } from './workflow-types';
 import { createStudioControlHandler, STUDIO_CONTROL_ENTRY_ID, studioControlWorkspaceAvailable } from './studio-control';
 import { startStudioControlBridge, type StudioControlBridge } from './studio-control-bridge';
 import { createStudioAnalysisHandler, studioAnalysisProjects } from './studio-analysis';
+import { createImportRuntimePreparer, hasImportedRuntime } from './project-import-runtime-node';
 import { projectTemplatesRuntime, installProjectDependencies, installBundledProjectDependencies, defaultProjectParentDirectory } from './project-create-node';
 import { inspectRuntimeDependencies, replaceRuntimeDependencies } from './project-runtime-dependencies-node';
 import { createRuntimeNpmLatest } from './project-runtime-npm-node';
@@ -331,6 +332,14 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return await action({ cliEntry: (await resolveProjectCli(runtimeDirectory)).entry, runtimeDirectory, nodePath: runtime.nodePath, runtime, connection, signal: combined });
     } finally { subscription.dispose(); }
   };
+  const prepareRuntime = createImportRuntimePreparer();
+  const prepareDownloadedProject: NonNullable<Launcher['prepareDownloadedProject']> = async (project, signal, log) => {
+    assertAvailable();
+    const runtime = await selectedRuntime();
+    await prepareRuntime({ directory: project.directory, signal: AbortSignal.any([signal, controller.signal]), log, runtime,
+      installedProject: { uri: vscode.Uri.file(project.directory).toString(), imported: [], verifiedDownload: project },
+      env: createProjectCliEnvironment(process.env, undefined, runtime, authRoot) });
+  };
   return {
     available: true,
     runtimeDependencies: !localProjectHost ? undefined : {
@@ -400,21 +409,17 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       if (runtime.source === 'bundled' && await installFromBundle(directory, combined)) return;
       await installProjectDependencies({ directory, signal: combined, log, runtime });
     },
+    prepareDownloadedProject,
     installDownloadedDependencies: async (directory, signal, log) => {
-      const runtime = await selectedRuntime();
       assertAvailable();
       const root = vscode.workspace.workspaceFolders?.[0]?.uri;
       if (root?.fsPath !== directory) throw new Error(t('The project is no longer open.'));
-      return installProjectDependencies({ directory, signal: AbortSignal.any([signal, controller.signal]), log, runtime,
-        installedProject: { uri: root.toString(), imported: readProjectHistory(context).imported }, env: createProjectCliEnvironment(process.env, undefined, runtime, authRoot) });
+      const runtime = await selectedRuntime();
+      await prepareRuntime({ directory, signal: AbortSignal.any([signal, controller.signal]), log, runtime,
+        installedProject: { uri: root.toString(), imported: readProjectHistory(context).imported },
+        env: createProjectCliEnvironment(process.env, undefined, runtime, authRoot) });
     },
-    hasProjectDependencies: async directory => {
-      try {
-        await resolveProjectCli(directory);
-        await stat(path.join(directory, 'node_modules/steamharness/package.json'));
-        return true;
-      } catch { return false; }
-    },
+    hasProjectDependencies: hasImportedRuntime,
     prepareProjectTemplate: async (directory, signal) => { const runtime = await selectedRuntime(); return templates.prepare(directory, runtime.nodePath, AbortSignal.any([signal, controller.signal]), runtime); },
     prepareDistribution: async (project, snapshot, signal, progress) => {
       assertAvailable(); const runtime = await selectedRuntime();
@@ -425,7 +430,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return transfer(signal, options => uploadServerProject({ ...options, projectId: project.id, version: project.manifest?.version ?? '', directory: project.folderPath, releaseLog, progress, publicationRevisions }));
     },
     downloadProject: !account.platform ? undefined : (projectId, version, signal, progress) => transfer(signal, options => downloadServerProject({ ...options, projectId, version,
-      parentDirectory: defaultProjectParentDirectory(), progress })),
+      parentDirectory: defaultProjectParentDirectory(), progress, prepare: prepareDownloadedProject })),
     upgradeProject: !account.platform ? undefined : (project, version, signal, progress, beforeReplace, afterReplace) => {
       assertAvailable();
       return transfer(signal, options => upgradeServerProject({ ...options, projectId: project.id, version,

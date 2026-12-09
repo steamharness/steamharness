@@ -62,7 +62,7 @@ function render(next: VersionsState): void {
       ${next.update ? projectVersionHtml(next.update, next.busy) : ''}
       ${next.error ? `<div class="error" role="alert">${text(next.error)} ${iconButton('refresh', 'refresh', t('Refresh list'), next.loading || next.busy)}</div>` : ''}
       ${!next.error && !next.loading && !next.versions.length ? `<p class="empty">${text(t('No published versions.'))}</p>` : ''}
-      ${next.versions.length && !next.canDownload ? `<p class="notice">${text(next.transfersAvailable ? t('Project source download is not granted.') : t('Project transfers are unavailable in this extension host.'))}</p>` : ''}
+      ${next.versions.length && !next.canDownload ? `<p class="notice">${text(next.transfersAvailable ? t('Ask the project owner for source access. If you have a private share link, open it in your browser to request access.') : t('Project transfers are unavailable in this extension host.'))}</p>` : ''}
       ${next.versions.length ? `<h2 class="history-heading">${text(t('Version History'))}</h2>` : ''}
       <div class="versions">${next.versions.map(version => `<article class="version" data-version="${text(version.version)}">
         <header><strong>${text(version.version)}</strong><span class="badges">${version.latest ? `<span>${text(t('Latest'))}</span>` : ''}${version.version === next.localVersion ? `<span>${text(t('Local'))}</span>` : ''}</span>

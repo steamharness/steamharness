@@ -98,7 +98,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   let initialScan = Promise.resolve();
   let projectScanReady = false;
   let lockedWindow = false;
-  let releaseIssue: ReleaseStartupIssue | undefined, missingProjectDependencies = false, installingRelease = false;
+  let releaseIssue: ReleaseStartupIssue | undefined, installingRelease = false;
+  let failedRuntime: { root: string; message: string } | undefined;
   const releaseLifetime = new AbortController();
   context.subscriptions.push({ dispose: () => releaseLifetime.abort() });
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -175,7 +176,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     void vscode.commands.executeCommand('setContext', 'studio.projectReleaseAvailable', projectScanReady && !lockedWindow && !releaseProject && !!target && target.distribution !== 'release' && !!launcher.prepareDistribution);
     const headerProject = releaseProject ?? target;
     const headerWorkspace = releaseProject ? findWorkspace(releaseProject) : workspace;
-    if (projectScanReady) { mode.update(!!headerProject && vscode.workspace.isTrusted, headerProject?.uri, !!headerWorkspace?.running && headerWorkspace.loaded, !!releaseProject,
+    if (projectScanReady || installingRelease) { mode.update(!!headerProject && vscode.workspace.isTrusted, headerProject?.uri, !!headerWorkspace?.running && headerWorkspace.loaded, !!releaseProject,
       releaseProject ? appearance(releaseProject) : undefined,
       lockedWindow && !releaseProject ? releaseIssue : undefined); }
   };
@@ -665,6 +666,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   const identities = account.platform && launcher.requestServerProjectId ? registerProjectIdentityIndicators(context, account, launcher.requestServerProjectId, root => {
     if (lockedWindow) return false;
     const project = provider.projects.find(project => project.uri === root);
+    if (project && readProjectHistory(context).imported.some(copy => copy.uri === root && copy.id === project.id && copy.version && copy.version === project.manifest?.version)) return false;
     return project ? !project.assistant && !project.builtin && !project.releasePreview : !!vscode.workspace.workspaceFolders?.some(folder => folder.uri.toString() === root);
   }, provider.onDidChange, (root, signal) => prepareProjectReplacement(root, signal, false),
   (uri, id, name) => rememberSourceProject(context, { uri, id, name })) : undefined;
@@ -689,21 +691,35 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   }, account.platform);
   const inspectProjects = async (epoch: number): Promise<void> => {
     if (upgrading.size) { return; }
-    if (!launcher.available || !vscode.workspace.isTrusted) { releaseIssue = { message: vscode.workspace.isTrusted ? t('Project transfers are unavailable in this extension host.') : t('Trust the current workspace first.') }; missingProjectDependencies = false; provider.projects = []; launcher.updateAnalysisProjects?.([]); provider.refresh(); updateEntry(); return; }
+    if (!launcher.available || !vscode.workspace.isTrusted) { releaseIssue = { message: vscode.workspace.isTrusted ? t('Project transfers are unavailable in this extension host.') : t('Trust the current workspace first.') }; provider.projects = []; launcher.updateAnalysisProjects?.([]); provider.refresh(); updateEntry(); return; }
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+    if (lockedWindow && root && launcher.hasProjectDependencies && launcher.installDownloadedDependencies && !await launcher.hasProjectDependencies(root.fsPath)) {
+      if (disposed || epoch !== scanEpoch) return;
+      if (failedRuntime?.root !== root.toString()) {
+        installingRelease = true;
+        releaseIssue = { message: t('Preparing project runtime'), installing: true };
+        updateEntry();
+        try {
+          await dependencyProgress.run({ title: t('Preparing project runtime'), directory: root.fsPath, signal: releaseLifetime.signal },
+            ({ signal, append }) => launcher.installDownloadedDependencies!(root.fsPath, signal, append));
+        } catch (error) {
+          failedRuntime = { root: root.toString(), message: error instanceof Error ? error.message : String(error) };
+        } finally { installingRelease = false; }
+      }
+      if (disposed || epoch !== scanEpoch) return;
+      if (failedRuntime?.root === root.toString()) {
+        releaseIssue = { message: failedRuntime.message, action: t('Retry') };
+        provider.projects = []; provider.refresh(); updateEntry();
+        return;
+      }
+    }
     const candidates = await findProjectCandidates((vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri), () => disposed || epoch !== scanEpoch);
     if (disposed || epoch !== scanEpoch || upgrading.size) { return; }
     const byPath = new Map(candidates.map(uri => [uri.fsPath, uri]));
     const result = await launcher.inspect([...byPath.keys()]);
     if (disposed || epoch !== scanEpoch || upgrading.size) { return; }
-    const root = vscode.workspace.workspaceFolders?.[0]?.uri;
-    if (lockedWindow && root && !result.projects.some(project => project.folderPath === root.fsPath && project.entryId === project.defaultEntry)) {
-      const missing = !!launcher.installDownloadedDependencies && !!launcher.hasProjectDependencies && !await launcher.hasProjectDependencies(root.fsPath);
-      if (disposed || epoch !== scanEpoch || upgrading.size) return;
-      missingProjectDependencies = missing;
-      if (!installingRelease) releaseIssue = missing
-        ? { message: t('Install dependencies to open this project.'), action: t('Install Project Dependencies') }
-        : { message: result.errors[0] || t('Studio could not find the default project entry. Check the project files and retry.'), action: t('Retry') };
-    } else { releaseIssue = undefined; missingProjectDependencies = false; }
+    releaseIssue = lockedWindow && root && !result.projects.some(project => project.folderPath === root.fsPath && project.entryId === project.defaultEntry)
+      ? { message: result.errors[0] || t('Studio could not find the default project entry. Check the project files and retry.'), action: t('Retry') } : undefined;
     provider.projects = result.projects.filter(project => byPath.has(project.folderPath)).map(project => ({ ...project, uri: byPath.get(project.folderPath)!.toString() }));
     launcher.updateAnalysisProjects?.(provider.projects);
     const resourceDirectories = [...new Set(provider.projects.map(project => project.folderPath))];
@@ -751,18 +767,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   context.subscriptions.push(register('studio.internalRecoverRelease', async () => {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri;
     if (!lockedWindow || !root || !releaseIssue || installingRelease || !vscode.workspace.isTrusted) return;
-    if (!missingProjectDependencies || !launcher.installDownloadedDependencies) { await refresh(); return; }
-    installingRelease = true;
-    releaseIssue = { message: t('Installing Dependencies'), installing: true }; updateEntry();
-    try {
-      await dependencyProgress.run({ title: t('Installing Dependencies'), directory: root.fsPath, signal: releaseLifetime.signal }, async ({ signal, append }) => {
-        await launcher.installDownloadedDependencies!(root.fsPath, signal, append);
-      });
-    } catch (error) {
-      if (!disposed) { releaseIssue = { message: error instanceof Error ? error.message : String(error), action: t('Retry') }; updateEntry(); }
-      return;
-    } finally { installingRelease = false; }
-    if (!disposed) await refresh();
+    failedRuntime = undefined;
+    await refresh();
   }));
   const updateRuntimeDependencyStatus = launcher.runtimeDependencies && registerRuntimeDependencyIndicators(context, launcher.runtimeDependencies,
     (directory, signal) => prepareProjectReplacement(vscode.Uri.file(directory).toString(), signal, false), output, dependencyProgress, () => {

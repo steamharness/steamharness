@@ -81,9 +81,10 @@ export function projectTemplatesRuntime(extensionDirectory: string, locale: stri
   };
 }
 
-interface InstalledProject {
+export interface InstalledProject {
   uri: string;
   imported: readonly ImportedProject[];
+  verifiedDownload?: { id: string; version: string };
 }
 
 async function fileInfo(file: string) {
@@ -136,7 +137,7 @@ export async function installBundledProjectDependencies(
   }
 }
 
-async function installedProjectFormat(directory: string, installed: InstalledProject, signal: AbortSignal): Promise<'release' | 'download'> {
+export async function installedProjectFormat(directory: string, installed: InstalledProject, signal: AbortSignal): Promise<'release' | 'download'> {
   const incomplete = () => new Error(t('The downloaded project is incomplete. Download it again.'));
   if (await fileInfo(path.join(directory, PROJECT_RELEASE_FILE))) {
     // A damaged release must fail its inventory check even if a download receipt is present.
@@ -151,7 +152,11 @@ async function installedProjectFormat(directory: string, installed: InstalledPro
     readMetadata(path.join(directory, 'steamharness.json'), 2_000_000),
     readMetadata(path.join(directory, '.steamharness', 'download.json'), 2048),
   ]);
-  if (!declaration || !downloadedStudioProject(installed.uri, declaration, installed.imported, receipt)) throw incomplete();
+  // Fresh transfers have already checked the downloaded manifest against the authenticated version.
+  // Retained downloads instead supply an existing history entry or receipt.
+  const verified = installed.verifiedDownload;
+  const evidence = verified ? [{ uri: installed.uri, id: verified.id.toLowerCase(), version: verified.version }] : installed.imported;
+  if (!declaration || !downloadedStudioProject(installed.uri, declaration, evidence, verified ? undefined : receipt)) throw incomplete();
   return 'download';
 }
 

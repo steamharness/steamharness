@@ -46,13 +46,14 @@ function fixture(t, options = {}) {
   const view = { visible: true, webview: { cspSource: 'vscode-resource:', asWebviewUri: value => value, postMessage: value => { messages.push(plain(value)); return Promise.resolve(true); }, onDidReceiveMessage: new Emitter().event },
     onDidChangeVisibility: visibility.event, onDidDispose: new Emitter().event };
   const vscode = {
-    EventEmitter: Emitter, env: { language: options.language ?? 'en' }, Uri: { file: uri, joinPath: (root, ...parts) => uri(path.join(root.fsPath, ...parts)), parse: uri },
+    EventEmitter: Emitter, env: { language: options.language ?? 'en', openExternal: async address => { f.browserLink = address.fsPath; return true; } }, Uri: { file: uri, joinPath: (root, ...parts) => uri(path.join(root.fsPath, ...parts)), parse: uri },
     workspace: { isTrusted: true, get textDocuments() { return f.documents; }, fs: { readFile: async () => Buffer.from(JSON.stringify(f.manifest)) } },
     ViewColumn: { Active: -1 }, StatusBarAlignment: { Left: 1 },
     ProgressLocation: { Notification: 15 }, QuickInputButtons: { Back: f.back }, ThemeIcon: class { constructor(id) { this.id = id; } },
     commands: { registerCommand: (name, action) => { commands.set(name, action); return { dispose: () => commands.delete(name) }; },
       executeCommand: async (name, ...args) => {
         if (name === 'studio.internalImportStoreVersion') f.storeTarget = args;
+        if (name === 'studio.internalProjectTransfer' && f.libraryRows) { f.libraryRows.push(args[0]); return true; }
         if (name === 'vscode.openFolder') { f.opens.push(args); }
         if (name === 'vscode.open') { f.openedManifests.push(args[0].toString()); }
         if (name === 'studio.refreshProjectView') await f.rescan?.();
@@ -78,7 +79,7 @@ function fixture(t, options = {}) {
         return f.uploadPanel = panel;
       },
       createQuickPick: () => f.picker = downloadPicker(f),
-      showWarningMessage: async (message, options, proceed) => { f.registrationWarning = { message, modal: options.modal }; return f.proceed ? proceed : undefined; },
+      showWarningMessage: async (message, options, proceed) => { f.registrationWarning = { message, modal: options.modal }; return typeof options === 'string' ? f.warningAction?.(message, options) : f.proceed ? proceed : undefined; },
       showErrorMessage: async (message, ...actions) => { f.errors.push(message); return f.errorAction?.(...actions); }, showInformationMessage: async (message, action, newWindow, currentWindow) => {
         f.infos.push(message);
         if (typeof action === 'object' && action.modal) { return f.windowChoice === 'new' ? newWindow : f.windowChoice === 'current' ? currentWindow : undefined; }
@@ -127,7 +128,7 @@ function fixture(t, options = {}) {
   };
   if (options.noTransfers) { delete launcher.uploadProject; delete launcher.downloadProject; }
   const provider = new module.exports.VersionsView(context, launcher, {
-    platform: true, getConnection: () => f.connection, getState: () => ({ serverUrl: f.connection?.serverUrl ?? 'https://steamharness.test' }), connect: async () => f.connection,
+    platform: true, getAccountScopeKey: () => f.libraryRows ? 'test-owner' : undefined, getConnection: () => f.connection, getState: () => ({ serverUrl: f.connection?.serverUrl ?? 'https://steamharness.test' }), connect: async () => f.connection,
     connectForAction: async (message, signal) => { f.loginReason = message; return f.loginForUpload ? f.loginForUpload(signal) : f.connection; },
     onDidChange: accountChanged.event, open: () => { f.signIn = true; },
   },
@@ -148,7 +149,7 @@ test("version tab reads server history and respects the user's project access", 
   const other = { ...f.local, id: otherId };
   f.provider.update([other], other); await f.command('studio.refreshVersions');
   assert.equal(f.state().canDownload, false); assert.equal(f.state().project.id, otherId);
-  await assert.rejects(f.message({ type: 'download', version: '2.0.0' }), /not granted/);
+  await assert.rejects(f.message({ type: 'download', version: '2.0.0' }), /project owner for source access/);
   assert.equal(f.downloads.length, 0);
 });
 
@@ -218,7 +219,9 @@ for (const kind of ['kanban', 'workflow', 'bot']) test(`opening a ${kind} upload
   assert.equal(f.uploadPanel.type, 'studio.projectUpload');
   assert.ok(f.uploadPanel.webview.html.includes(f.local.folderPath));
   assert.ok(f.uploadPanel.webview.html.includes(f.connection.serverUrl));
-  assert.doesNotMatch(f.uploadPanel.webview.html, /type="checkbox"|Store/);
+  assert.doesNotMatch(f.uploadPanel.webview.html, /type="checkbox"/);
+  assert.match(f.uploadPanel.webview.html, /<section id="next"[^>]+hidden>/);
+  assert.equal(f.requests.some(request => request.url.includes('/api/store/')), false);
   assert.equal(f.uploads.length, 0);
   assert.equal(f.errors.length, 0);
 });
@@ -281,7 +284,7 @@ test('guests can download published source but cannot upload', async t => {
   await f.command('studio.refreshVersions');
   await f.command('studio.uploadProject');
   assert.equal(f.state().canDownload, true);
-  assert.equal(f.uploads.length, 0); assert.match(f.errors.at(-1), /account upload permission and a project or group role/); assert.equal(f.uploadPanel, undefined);
+  assert.equal(f.uploads.length, 0); assert.match(f.errors.at(-1), /system administrator for Upload projects permission.*project owner for a Developer/); assert.equal(f.uploadPanel, undefined);
 });
 
 test('downloads register exact version directories and open only the downloaded root in a new window', async t => {
@@ -366,7 +369,7 @@ test('the picker distinguishes empty, unpublished, denied and failed lists and r
 });
 
 test('cancelling a slow transfer clears progress; a failure after files are saved offers their actual folder', async t => {
-  const f = fixture(t, { identities: { offerImported: () => assert.fail('A copy missing from the library must not be announced as imported') } }); await f.command('studio.refreshVersions');
+  const f = fixture(t); await f.command('studio.refreshVersions');
   f.download = (signal, progress) => new Promise((_resolve, reject) => { progress({ message: 'Receiving project files' }); signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')), { once: true }); });
   const download = f.message({ type: 'download', version: '0.9.0' }); await until(() => f.state().downloadProgress?.includes('Receiving project files'));
   f.cancel(); await download; assert.equal(f.state().downloadProgress, undefined); assert.match(f.infos.at(-1), /cancelled/);
@@ -379,7 +382,7 @@ test('cancelling a slow transfer clears progress; a failure after files are save
 test('a failed download releases the controls and lets the user select a different version', async t => {
   const f = fixture(t); const choice = Promise.withResolvers(); let label;
   f.download = () => { throw new Error('Unsupported release structure'); };
-  f.errorAction = action => { label = action; return choice.promise; };
+  f.errorAction = (...actions) => { assert.deepEqual(actions, ['Retry', 'Choose Another Version']); label = actions[1]; return choice.promise; };
   await f.command('studio.downloadProject');
   assert.match(f.errors.at(-1), /Could not download Demo 0.9.0: Unsupported release structure/);
   assert.equal(f.state().busy, false); assert.equal(f.remembered, undefined);
@@ -484,6 +487,10 @@ test('publication stays active after a cancel request and can report an unconfir
   assert.equal(f.uploadState.state, 'unconfirmed');
   assert.match(f.uploadState.message, /Versions page/);
   assert.equal(f.uploadState.canSubmit, false);
+  await f.uploadPanel.send({ type: 'open-console', destination: 'store' });
+  assert.equal(f.browserLink, undefined);
+  await f.uploadPanel.send({ type: 'open-console', destination: 'versions' });
+  assert.equal(f.browserLink, `https://steamharness.test/detail/${id}/versions`);
   await f.submit();
   assert.equal(f.uploads.length, 1);
 });
@@ -560,7 +567,7 @@ test('duplicate version stops before distribution and opening the upload tab', a
 test('submit rechecks remote permission and version even after successful preflight', async t => {
   const f = fixture(t);
   f.input = () => { f.projects[0].access.capabilities = ['read', 'upload']; };
-  await f.command('studio.uploadProject'); await f.submit(); assert.match(f.uploadState.message, /account upload permission and a project or group role/);
+  await f.command('studio.uploadProject'); await f.submit(); assert.match(f.uploadState.message, /system administrator for Upload projects permission.*project owner for a Developer/);
   f.projects[0].access.capabilities.push('publish');
   f.input = () => { f.versions.set(id, [{ version: f.manifest.version }]); };
   await f.submit(); assert.match(f.uploadState.message, /already exists/);
@@ -588,4 +595,87 @@ test('link import dispatches Store entries to the signed-in Store installer with
   await f.command('studio.importProjectFromLink', `https://store.example/projects/${id}`);
   assert.deepEqual(f.storeTarget, [id, undefined, 'https://store.example']);
   assert.deepEqual(f.requests, []);
+});
+
+
+test('a Server share stays in the library transfer until preparation succeeds and retries the same version', async t => {
+  const f = fixture(t); f.libraryRows = [];
+  f.read = url => url.includes('/source-share') ? Response.json({errCode:0,data:{id,name:'Demo',version:'0.9.0'}}) : undefined;
+  let fail = true;
+  f.download = async (_signal, progress) => { progress({stage:'preparing',message:'Preparing runtime'}); if (fail) throw new Error('Manager unavailable'); };
+  await f.command('studio.importProjectFromLink', `https://steamharness.test/share/projects/${id}/0.9.0`);
+  assert.deepEqual(f.libraryRows.map(row => row.stage), ['downloading','preparing','failed']);
+  assert.equal(f.remembered, undefined); assert.deepEqual(f.infos, []);
+  fail = false;
+  const transferId = f.libraryRows[0].id;
+  await f.command('studio.internalControlSourceDownload',transferId,'test-owner','retry');
+  assert.equal(f.libraryRows.at(-1).stage,'complete'); assert.equal(f.libraryRows.at(-1).id,transferId);
+  assert.equal(f.downloads.at(-1).version,'0.9.0'); assert.equal(f.remembered[0].version,'0.9.0'); assert.deepEqual(f.infos, []);
+});
+
+
+const approvedProfile = { status: 'approved' };
+const publication = { projectId: id, canPublish: true, latestVersion: '1.0.0', listed: false, storeVersion: null, latestRevision: null, latestCode: null };
+for (const [name, changes, guidance, storeAction] of [
+  ['first listing', {}, /Fill in the Store listing/, 'Fill in Store listing'],
+  ['draft', { latestRevision: { status: 'draft' } }, /listing is saved/, 'Review Store listing'],
+  ['withdrawn profile', { latestRevision: { status: 'withdrawn' } }, /listing is saved/, 'Review Store listing'],
+  ['rejected profile', { latestRevision: { status: 'rejected' } }, /Changes were requested for the Store listing/, 'Edit Store listing'],
+  ['pending profile', { latestRevision: { status: 'pending' } }, /listing is under review/, 'View listing review'],
+  ['approved profile', { latestRevision: approvedProfile }, /Submit code for review for version 1.0.0/],
+  ['pending code for a previous version', { latestRevision: approvedProfile, latestCode: { status: 'pending', content: { version: '0.9.0' } } }, /version 0.9.0 is under review/],
+  ['rejected code', { latestRevision: approvedProfile, latestCode: { status: 'rejected', content: { version: '1.0.0' } } }, /Changes were requested for this code/],
+  ['superseded version', { latestRevision: approvedProfile, latestVersion: '1.1.0' }, /Only the latest development version/],
+  ['previous version still online', { listed: true, storeVersion: '0.9.0', latestRevision: approvedProfile }, /Submit code for review for version 1.0.0/],
+  ['live version', { listed: true, storeVersion: '1.0.0', canPublish: false }, /1.0.0 is live/],
+  ['no publishing grant', { canPublish: false }, /permission to publish/],
+]) test(`after upload: ${name} shows the applicable manual next step`, async t => {
+  const f = fixture(t);
+  f.read = url => url.includes('/api/store/') ? Response.json({ errCode: 0, data: { ...publication, ...changes } }) : undefined;
+  await f.command('studio.uploadProject'); await f.submit();
+  await until(() => !!f.uploadState.guidance);
+  assert.equal(f.uploadState.state, 'completed');
+  assert.match(f.uploadState.guidance.message, guidance);
+  assert.equal(f.uploadState.guidance.storeAction, storeAction);
+  const paths = f.requests.filter(request => request.url.includes('/api/store/'));
+  assert.deepEqual(paths.map(request => [new URL(request.url).pathname, request.init.method]), [[`/api/store/projects/${id}`, 'GET']]);
+  const base = `https://steamharness.test/detail/${id}`;
+  assert.deepEqual(f.uploadState.links, { versions: `${base}/versions`, store: `${base}/store` });
+  await f.uploadPanel.send({type:'open-console', destination:'versions', url:'https://other.test'});
+  assert.equal(f.browserLink, `${base}/versions`);
+  await f.uploadPanel.send({type:'open-console', destination:'store'});
+  assert.equal(f.browserLink, base + (storeAction ? '/store' : '/versions'));
+});
+
+test('a failed Store read preserves the upload result and refresh only rechecks Store status', async t => {
+  const f = fixture(t); let available = false;
+  f.read = url => !url.includes('/api/store/') ? undefined : available
+    ? Response.json({errCode:0,data:publication}) : Response.json({errCode:404,errMessage:'Unavailable'}, {status:404});
+  await f.command('studio.uploadProject'); await f.submit();
+  await until(() => !!f.uploadState.guidance);
+  assert.equal(f.uploadState.state,'completed'); assert.match(f.uploadState.guidance.message,/could not be loaded/);
+  available = true; await f.uploadPanel.send({ type:'refresh-guidance' });
+  assert.match(f.uploadState.guidance.message,/Fill in/); assert.equal(f.uploads.length,1);
+});
+
+test('a late publication status from the upload account is discarded after switching accounts', async t => {
+  const f = fixture(t); const reply = Promise.withResolvers();
+  f.read = url => url.includes('/api/store/') ? reply.promise : undefined;
+  await f.command('studio.uploadProject'); await f.submit();
+  assert.equal(f.uploadState.state,'completed'); assert.ok(f.uploadState.links.versions); assert.equal(f.uploadState.guidance,undefined);
+  f.accountChange({ serverUrl: 'https://other.test', accessToken: 'other-token' });
+  reply.resolve(Response.json({errCode:0,data:publication}));
+  await until(() => !!f.uploadState.guidance);
+  assert.match(f.uploadState.guidance.message,/Switch back/); assert.equal(f.uploadState.guidance.storeAction,undefined);
+});
+
+
+test('a reader denied private source can open the validated share page and request access', async t => {
+  const f = fixture(t);
+  const link = `https://steamharness.test/share/projects/${id}/0.9.0`;
+  f.read = url => url.includes('/source-share') ? Response.json({ errCode: 403, errMessage: 'Permission denied.' }, { status: 403 }) : undefined;
+  f.warningAction = (message, action) => { assert.match(message, /request access/); return action; };
+  await f.command('studio.importProjectFromLink', link);
+  assert.equal(f.browserLink, link);
+  assert.deepEqual(f.downloads, []);
 });

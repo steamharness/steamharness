@@ -1,0 +1,163 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 0c93692884db9becb52a18bd22ab80dcded1f2b5..0999019b07af60f0749b895df888791b7f82bc5e 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -3,7 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import { LaunchpadTransfers } from './studioLaunchpadTransfers.js';
++import { LaunchpadTransfers, type ControlTransfer } from './studioLaunchpadTransfers.js';
+ import { addDisposableListener } from '../../base/browser/dom.js';
+ import type { IDelayedHoverOptions } from '../../base/browser/ui/hover/hover.js';
+ import { HoverPosition } from '../../base/browser/ui/hover/hoverWidget.js';
+@@ -46,6 +46,7 @@ export interface LibraryActions {
+ 	publishedCover?(key: string): Promise<string | undefined>;
+ 	create(): void;
+ 	importProjects(): void;
++	controlTransfer?: ControlTransfer;
+ 	project(p: LaunchpadProject, entryId?: string): void;
+ 	openPreview?(p: LaunchpadProject, scopeKey?: string): Promise<void>;
+ 	runProject?(p: LaunchpadProject, entryId?: string): void;
+@@ -160,7 +161,7 @@ export class LaunchpadLibrary extends Disposable {
+ 		caption.append(element('span', 'lp-library-skeleton-title'), element('span', 'lp-library-skeleton-meta'));
+ 		skeleton.append(element('div', 'lp-library-skeleton-cover'), caption);
+ 		this.loading.append(status, skeleton); this.loading.hidden = true;
+-		this.transfers = this._register(new LaunchpadTransfers(t));
++		this.transfers = this._register(new LaunchpadTransfers(t, actions.controlTransfer));
+ 		this.toolbar.append(heading, this.filters); this.shelf.append(this.toolbar, this.transfers.element, this.loading, this.content);
+ 		this.element.append(rail, this.shelf);
+ 	}
+diff --git a/src/vs/workbench/browser/studioLaunchpadTransfers.ts b/src/vs/workbench/browser/studioLaunchpadTransfers.ts
+index bf85a6b1ceb4b7375d14536c764362cbb498d8e8..7b4295343ab881436fac911b836229a883abba96 100644
+--- a/src/vs/workbench/browser/studioLaunchpadTransfers.ts
++++ b/src/vs/workbench/browser/studioLaunchpadTransfers.ts
+@@ -6,12 +6,18 @@
+ import { Disposable } from '../../base/common/lifecycle.js';
+ import { element, type StudioLabel } from './studioUiElements.js';
+ 
++export type TransferAction = 'retry' | 'cancel' | 'open' | 'dismiss';
++export type ControlTransfer = (id: string, scope: string, action: TransferAction, source?: 'server') => void;
++
+ export interface ProjectTransfer {
+ 	id: string;
+ 	scope: string;
+ 	title: string;
+ 	version: string;
+-	stage: 'downloading' | 'verifying' | 'extracting' | 'complete' | 'failed';
++	stage: 'downloading' | 'verifying' | 'extracting' | 'preparing' | 'complete' | 'failed' | 'cancelled';
++	reason?: string;
++	source?: 'server';
++	controllable?: boolean;
+ 	received: number;
+ 	total: number;
+ }
+@@ -20,9 +26,9 @@ export interface ProjectTransfer {
+ export class LaunchpadTransfers extends Disposable {
+ 	readonly element = element('section', 'lp-transfers');
+ 	private scope?: string;
+-	private readonly rows = new Map<string, { scope: string; node: HTMLElement; status: HTMLElement; bar: HTMLProgressElement; remove: HTMLButtonElement; timer?: ReturnType<typeof setTimeout> }>();
++	private readonly rows = new Map<string, { scope: string; node: HTMLElement; status: HTMLElement; bar: HTMLProgressElement; action: HTMLButtonElement; remove: HTMLButtonElement; timer?: ReturnType<typeof setTimeout> }>();
+ 
+-	constructor(private readonly t: StudioLabel) {
++	constructor(private readonly t: StudioLabel, private readonly control?: ControlTransfer) {
+ 		super();
+ 		this.element.setAttribute('aria-label', t('Project imports', '项目导入'));
+ 		this.element.hidden = true;
+@@ -38,7 +44,7 @@ export class LaunchpadTransfers extends Disposable {
+ 	}
+ 
+ 	update(p: ProjectTransfer): void {
+-		if (!p || !p.scope || (this.scope && p.scope !== this.scope) || typeof p.title !== 'string' || !Number.isSafeInteger(p.total) || p.total <= 0) { return; }
++		if (!p || !p.scope || (this.scope && p.scope !== this.scope) || typeof p.title !== 'string' || !Number.isSafeInteger(p.total) || p.total < 0 || (!p.total && p.source !== 'server')) { return; }
+ 		let row = this.rows.get(p.id);
+ 		if (!row) {
+ 			if (p.stage !== 'downloading') { return; }
+@@ -47,26 +53,37 @@ export class LaunchpadTransfers extends Disposable {
+ 			const status = element('span', 'lp-transfer-state');
+ 			const bar = element('progress');
+ 			bar.setAttribute('aria-label', p.title);
+-			bar.max = p.total;
++			bar.max = p.total || 1;
+ 			const remove = element('button', 'lp-outline', this.t('Dismiss', '关闭'));
+ 			remove.type = 'button';
+ 			remove.hidden = true;
+-			remove.onclick = () => this.remove(p.id);
+-			node.append(title, status, bar, remove);
++			remove.onclick = () => { this.control?.(p.id, p.scope, 'dismiss', p.source); this.remove(p.id); };
++			const action = element('button', 'lp-outline');
++			node.append(title, status, bar, action, remove);
+ 			this.element.append(node);
+-			row = { scope: p.scope, node, status, bar, remove };
++			row = { scope: p.scope, node, status, bar, action, remove };
+ 			this.rows.set(p.id, row);
+ 		}
+-		row.bar.value = Math.max(0, Math.min(p.received, p.total));
+-		const percent = Math.floor(100 * row.bar.value / p.total);
++		const ended = p.stage === 'failed' || p.stage === 'complete' || p.stage === 'cancelled';
++		row.remove.hidden = !ended;
++		row.action.hidden = !p.controllable || !this.control;
++		const action: TransferAction = !ended ? 'cancel' : p.stage === 'complete' ? 'open' : 'retry';
++		row.action.textContent = action === 'cancel' ? this.t('Cancel', '取消') : action === 'open' ? this.t('Open project', '打开项目') : this.t('Retry', '重试');
++		row.action.onclick = () => this.control?.(p.id, p.scope, action, p.source);
++		if (p.stage === 'complete') row.bar.value = row.bar.max;
++		else if (p.total && p.stage === 'downloading') row.bar.value = Math.max(0, Math.min(p.received, p.total));
++		else row.bar.removeAttribute('value');
++		row.bar.hidden = ended && p.stage !== 'complete';
+ 		switch (p.stage) {
+-			case 'downloading': row.status.textContent = `${this.t('Downloading', '下载中')} ${percent}%`; break;
++			case 'downloading': row.status.textContent = p.total ? `${this.t('Downloading', '下载中')} ${Math.floor(100 * row.bar.value / p.total)}%` : this.t('Downloading', '下载中'); break;
+ 			case 'verifying': row.status.textContent = this.t('Verifying package', '正在校验安装包'); break;
+ 			case 'extracting': row.status.textContent = this.t('Extracting project', '正在解包'); break;
+-			case 'failed': row.status.textContent = this.t('Import failed', '导入失败'); row.remove.hidden = false; break;
++			case 'preparing': row.status.textContent = this.t('Preparing project runtime', '正在准备运行环境'); break;
++			case 'cancelled': row.status.textContent = this.t('Import cancelled', '已取消导入'); break;
++			case 'failed': row.status.textContent = [this.t('Import failed', '导入失败'), p.reason].filter(Boolean).join(' · '); break;
+ 			case 'complete':
+-				row.status.textContent = this.t('Imported', '已导入');
+-				row.timer ??= setTimeout(() => this.remove(p.id), 3000);
++				row.status.textContent = this.t('Ready to open', '项目已就绪');
++				if (row.action.hidden) row.timer ??= setTimeout(() => this.remove(p.id), 3000);
+ 				break;
+ 		}
+ 		row.bar.setAttribute('aria-valuetext', row.status.textContent ?? '');
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index a75c89c10092230b1ab8a169784f6f0becd99228..8020ade8330948103002865a30d86a74bc380294 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -140,6 +140,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 			open: () => run(this.pickAndOpen('folder')),
+ 			workspace: () => run(this.pickAndOpen('workspace')),
+ 			create: () => run(commands.executeCommand('studio.createProject')),
++			controlTransfer: (id, scope, action, source) => run(commands.executeCommand(source === 'server' ? 'studio.internalControlSourceDownload' : 'studio.internalControlProjectTransfer', id, scope, action)),
+ 			importLink: () => run(commands.executeCommand('studio.importProjectFromLink')),
+ 			importProjects: () => run(this.importFolders()),
+ 			project: project => run(this.openProject(project, project.builtin ? {} : undefined)),
+@@ -267,6 +268,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 		this._register(CommandsRegistry.registerCommand('studio.internalProjectTransfer', (_accessor, progress: ProjectTransfer, reveal?: boolean) => {
+ 			if (reveal) { showHome(); }
+ 			this.view.projectTransfer(progress, !!reveal);
++			return true;
+ 		}));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalRevealStore', () => {
+ 			showHome(); this.view.select('store'); return true;
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index e8afc5a3ed1454552a8664b99890c076ca0008b4..91c23197f671cd6c159024d27045e53ecc263bfe 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -177,6 +177,7 @@ export class StudioLaunchpad extends Disposable {
+ 			open: () => run(dialogs.pickFolderAndOpen({ forceNewWindow: true })),
+ 			workspace: () => run(dialogs.pickWorkspaceAndOpen({ forceNewWindow: true })),
+ 			create: () => run(commands.executeCommand('studio.createProject')),
++			controlTransfer: (id, scope, action, source) => run(commands.executeCommand(source === 'server' ? 'studio.internalControlSourceDownload' : 'studio.internalControlProjectTransfer', id, scope, action)),
+ 			importLink: () => run(commands.executeCommand('studio.importProjectFromLink')),
+ 			importProjects: () => run(this.pickProjectsToImport()),
+ 			project: (project, entryId) => { if (!this.previewOpens.has(`${this.previewEpoch}:${project.uri}`)) { run(entryId === undefined && project.windowId !== undefined ? this.switchToProjectWindow(project) : this.openProject(project, entryId)); } },
+@@ -320,6 +321,7 @@ export class StudioLaunchpad extends Disposable {
+ 		this._register(CommandsRegistry.registerCommand('studio.internalProjectTransfer', (_accessor, progress: ProjectTransfer, reveal?: boolean) => {
+ 			if (reveal) { this.showHome(); }
+ 			this.view.projectTransfer(progress, !!reveal);
++			return true;
+ 		}));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalOpenStoreTab', () => { this.showHome(); this.view.select('store'); }));
+ 		const socialChanged = () => this.refreshSocialState();

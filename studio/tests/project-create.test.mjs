@@ -12,6 +12,7 @@ import { resolveMonorepoRoot, readJSON } from '../scripts/distribution.mjs';
 register();
 const { getProjectCardColorContrastRatio } = await import('@steamharness/project-card-metadata');
 const { installProjectDependencies, installBundledProjectDependencies, projectTemplatesRuntime } = await import('../extensions/studio-workstation/src/project-create-node.ts');
+const { createImportRuntimePreparer } = await import('../extensions/studio-workstation/src/project-import-runtime-node.ts');
 const { readSidebarProjectEntries } = await import('../extensions/studio-workstation/src/project-sidebar-node.ts');
 
 async function fixture(t, managers) {
@@ -342,4 +343,32 @@ test('the standalone snapshot matches CLI source when checked out together', asy
     const relative = path.relative(path.resolve('vendor/project-templates/project-templates'), path.join(name.parentPath, name.name));
     assert.equal(await readFile(path.join(name.parentPath, name.name), 'utf8'), await readFile(path.join(source, 'project-templates', relative), 'utf8'), relative);
   }
+});
+
+
+test('a retained source copy prepares once on concurrent opens and a warm reopen does not call the manager', async t => {
+  const { f, project, uri, receipt } = await downloadedSource(t);
+  await writeFile(receipt, JSON.stringify(sourceReceipt));
+  const manager = path.join(f.directory, 'bin', 'manager.cjs');
+  await writeFile(manager, `const fs = require('node:fs');
+    if (process.argv.includes('install')) {
+      fs.appendFileSync('installs', '1');
+      for (const name of ['steamharness', '@steamharness/cli']) {
+        const dir = 'node_modules/' + name;
+        fs.mkdirSync(dir, {recursive:true});
+        fs.writeFileSync(dir+'/package.json', JSON.stringify({name, version:'1.0.0', bin:{steamharness:'cli.cjs'}}));
+        fs.writeFileSync(dir+'/cli.cjs', '');
+      }
+    }`);
+  const prepare = createImportRuntimePreparer();
+  const options = { ...f, installedProject: { uri, imported:[] }, signal:new AbortController().signal,
+    runtime:{source:'bundled', nodePath:process.execPath, npmCli:manager, pnpmCli:manager, pathEntries:[]} };
+  const original = await readFile(path.join(f.directory,'steamharness.json'),'utf8');
+  await Promise.all([prepare(options), prepare(options)]);
+  await prepare(options);
+  assert.equal(await readFile(path.join(f.directory,'installs'),'utf8'), '1');
+  assert.equal(await readFile(path.join(f.directory,'steamharness.json'),'utf8'), original);
+  await assert.rejects(prepare({ ...options, installedProject:{uri, imported:[], verifiedDownload:{id:project.id,version:'9.0.0'}} }), /incomplete/i);
+  await rm(path.join(f.directory,'index.ts'));
+  await assert.rejects(prepare(options), /ENOENT/);
 });

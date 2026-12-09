@@ -18,7 +18,7 @@ interface LayerAccount {
   registerModelCatalogProvider?: (provider: UserModelCatalogProvider) => vscode.Disposable;
 }
 
-type LayerProjects = Pick<Launcher, 'inspect' | 'start' | 'localAssistantDirectory' | 'readSidebarEntries'> & {
+type LayerProjects = Pick<Launcher, 'inspect' | 'start' | 'prepareDownloadedProject' | 'localAssistantDirectory' | 'readSidebarEntries'> & {
   avatar(uri: string): Promise<string | undefined>;
   libraryIdentity(uri: string): Promise<{ avatarUrl?: string; accentColor?: string }>;
   recentFolderUris(): string[];

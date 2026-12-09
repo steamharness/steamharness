@@ -9,11 +9,9 @@ import type { Launcher } from './workflow-cli-types';
 
 const check = 'studio.internalCheckProjectId', request = 'studio.internalRequestProjectId', independent = 'studio.internalRequestOwnProjectId';
 type Result = ProjectRegistration | { state: 'failed'; message: string };
-type OpenImported = { message: string; label: string; open(): Promise<void> };
 export interface ProjectIdentityIndicators {
   record(root: string, id: string, connection: Connection, result: Result): void;
   requestForUpload(uri: vscode.Uri): Promise<string | undefined>;
-  offerImported(roots: vscode.Uri[], current: () => boolean, open?: OpenImported): Promise<void>;
 }
 
 /** Opening/editing a manifest is local. Only a check, upload or confirmed registration contacts the server. */
@@ -35,10 +33,10 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
   const record: ProjectIdentityIndicators['record'] = (root, id, target, result) => {
     if (!lifetime.signal.aborted && same(target, account.getConnection())) { results.set(root, { id, result }); refresh(); }
   };
-  const run = async (action: typeof check | typeof request | typeof independent, address: string, imported?: { root: vscode.Uri; current(): boolean }) => {
-    const uri = vscode.Uri.parse(address, true), root = imported?.root ?? rootOf(uri);
-    if (!root || busy.has(address) || imported && (!imported.current() || !await vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust', root.toString(), true))) return;
-    const document = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === address) ?? (imported ? await vscode.workspace.openTextDocument(uri) : undefined);
+  const run = async (action: typeof check | typeof request | typeof independent, address: string) => {
+    const uri = vscode.Uri.parse(address, true), root = rootOf(uri);
+    if (!root || busy.has(address)) return;
+    const document = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === address);
     if (!root || !document || busy.has(address)) return;
     if (document.isDirty) throw new Error(t('Save steamharness.json before checking or requesting a project ID.'));
     const source = document.getText(), manifest = JSON.parse(source), version = document.version;
@@ -54,7 +52,7 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
       const assertCurrent = () => {
         signal.throwIfAborted();
         if (!same(target, account.getConnection())) throw new Error(t('Account changed. Try again.'));
-        if (!(imported ? imported.current() : rootOf(uri)) || document.isClosed || document.isDirty || document.version !== version) throw new Error(t('The project manifest changed. Check the project ID again.'));
+        if (!rootOf(uri) || document.isClosed || document.isDirty || document.version !== version) throw new Error(t('The project manifest changed. Check the project ID again.'));
       };
       assertCurrent();
       const client = new ProjectServerClient(target);
@@ -77,8 +75,6 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
         ...(action === independent ? [t('Only this local copy will use the new ID. The original server project and its versions will not change.')] : []),
         t('This creates a private project and writes its new ID to this source manifest. No files are uploaded. Open project sessions will close; existing conversations and settings stay under the old identity.')].join('\n');
       if (await vscode.window.showWarningMessage(t('Request a new server ID for {0}?', manifest.name), { modal: true, detail }, confirm) !== confirm) return;
-      assertCurrent();
-      if (imported && !await vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust', root.toString(), false)) return;
       assertCurrent();
       const hold = await beforeChange(root.toString(), signal);
       try {
@@ -129,31 +125,5 @@ export function registerProjectIdentityIndicators(context: vscode.ExtensionConte
         return lenses;
       },
     }), { dispose() { lifetime.abort(); clearTimeout(timer); changed.dispose(); } });
-  return { record, requestForUpload: uri => run(request, uri.toString()), async offerImported(roots, current, open) {
-    const available = () => !lifetime.signal.aborted && current();
-    if (!available()) return;
-    const projects = (await Promise.all(roots.map(async root => {
-      if (root.scheme !== 'file' || root.authority || root.query || root.fragment) return;
-      const uri = vscode.Uri.joinPath(root, 'steamharness.json');
-      try {
-        if ((await vscode.workspace.fs.stat(uri)).size > 2_000_000) return;
-        const m = JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)));
-        if (typeof m?.name === 'string' && Array.isArray(m.entries) && m.defaultEntry && !m.builtinRelease) return { label: m.name, description: root.fsPath, root, uri, release: !!m.distribution };
-      } catch { /* Ordinary folders do not need a project registration prompt. */ }
-    }))).filter(item => item !== undefined);
-    if (!available()) return;
-    const own = t('Request my own project ID');
-    if (!projects.length && !open) return;
-    const sources = projects.filter(item => !item.release);
-    const hint = !projects.length ? undefined : !sources.length ? t('Open this release to set up any missing dependencies. To publish under your own ID, import the editable source project.')
-      : sources.length === 1 ? t('Imported {0}. You can run it as is or request a separate project ID for this copy.', sources[0].label)
-      : t('Imported projects can run as they are. To publish a separate copy, request your own project ID.');
-    const answer = await vscode.window.showInformationMessage([open?.message, hint].filter(Boolean).join(' '),
-      ...[...(open ? [open.label] : []), ...(sources.length ? [own] : [])]);
-    if (!available()) return;
-    if (open && answer === open.label) { await open.open(); return; }
-    if (answer !== own) return;
-    const selected = sources.length === 1 ? sources[0] : await vscode.window.showQuickPick(sources, { title: t('Select Project') });
-    if (selected && available()) await run(independent, selected.uri.toString(), { root: selected.root, current: available });
-  } };
+  return { record, requestForUpload: uri => run(request, uri.toString()) };
 }
