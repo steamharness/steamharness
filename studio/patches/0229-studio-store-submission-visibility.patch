@@ -1,0 +1,70 @@
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 39ac89483fc..67ed8b00099 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -10,6 +10,7 @@ import { generateUuid } from '../../../../base/common/uuid.js';
+ import { getNLSLanguage } from '../../../../nls.js';
+ import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
+ import { CommandsRegistry, ICommandService } from '../../../../platform/commands/common/commands.js';
++import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+ import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
+ import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+ import { IProductService } from '../../../../platform/product/common/productService.js';
+@@ -23,6 +24,8 @@ import './media/studioStart.css';
+ 
+ type StudioOverviewFolder = Pick<StudioProjectDetails, 'uri' | 'name' | 'path'>;
+ 
++const storeSubmissionProjectsKey = 'studio.storeSubmissionProjects';
++
+ interface StudioOverviewProject {
+ 	storeImported?: boolean;
+ 	listingStatus?: StudioProjectDetails['listingStatus'];
+@@ -166,6 +169,7 @@ export class StudioStartView extends Disposable {
+ 		@ICommandService private readonly commands: ICommandService,
+ 		@IClipboardService clipboard: IClipboardService,
+ 		@IStorageService storage: IStorageService,
++		@IContextKeyService private readonly contextKeys: IContextKeyService,
+ 	) {
+ 		super();
+ 		this.usageBridge = projectUsageBridge(commands, clipboard, storage, () => service.state?.workspaceOwner);
+@@ -184,6 +188,10 @@ export class StudioStartView extends Disposable {
+ 		this._register({ dispose: () => observer.disconnect() });
+ 		this._register(addDisposableListener(this.element.ownerDocument, 'visibilitychange', () => this.publishVisibility()));
+ 		this._register(service.onDidChange(() => this.render()));
++		const submissionContext = new Set([storeSubmissionProjectsKey]);
++		this._register(contextKeys.onDidChangeContext(event => {
++			if (event.affectsSome(submissionContext)) { this.render(); }
++		}));
+ 		this._register(service.onDidChangeSetupLog(id => this.updateSetupLog(id)));
+ 		this.render();
+ 	}
+@@ -289,8 +297,10 @@ export class StudioStartView extends Disposable {
+ 		const setupUris = new Set(pending.map(project => project.uri));
+ 		const setupDirectories = new Set(pending.filter(project => !project.uri).map(project => project.directory));
+ 		const isSettingUp = (uri: string, directory: string) => setupUris.has(uri) || setupDirectories.has(directory);
++		const submissionProjects = platform ? this.contextKeys.getContextKeyValue<readonly string[]>(storeSubmissionProjectsKey) : undefined;
+ 		const details = projects.filter(project => !isSettingUp(project.uri, project.folderPath))
+-			.map(project => ({ ...project, lastOpened: lastOpened.get(project.uri) }));
++			.map(project => ({ ...project, lastOpened: lastOpened.get(project.uri),
++				canSubmitVersion: Array.isArray(submissionProjects) && submissionProjects.includes(project.uri) }));
+ 		const projectUris = new Set(projects.map(project => project.uri));
+ 		const folders = workspaceFolders.filter(folder => !projectUris.has(folder.uri) && !isSettingUp(folder.uri, folder.path))
+ 			.map(folder => ({ ...folder, lastOpened: lastOpened.get(folder.uri) }));
+@@ -349,7 +359,7 @@ export class StudioStartView extends Disposable {
+ 		if (focusKey) { Array.from(this.content.querySelectorAll<HTMLElement>('[data-key]')).find(node => node.dataset.key === focusKey)?.focus({ preventScroll: true }); }
+ 	}
+ 
+-	private renderProject(root: HTMLElement, project: StudioOverviewProject & { lastOpened?: number }, platform: boolean, text: (key: string) => string): void {
++	private renderProject(root: HTMLElement, project: StudioOverviewProject & { lastOpened?: number; canSubmitVersion: boolean }, platform: boolean, text: (key: string) => string): void {
+ 		const t = this.t;
+ 		const { uri, entries, defaultEntry, folderPath, distribution = 'source' } = project;
+ 		const actions: HTMLButtonElement[] = [];
+@@ -366,7 +376,7 @@ export class StudioStartView extends Disposable {
+ 			if (sourceEntry) { action(text('source'), 'code', 'studio.openProjectSource', sourceEntry.entryId); }
+ 			if (platform) {
+ 				action(t('Request Store Publication', '申请发布项目'), 'cloud-upload', 'studio.publishProjectToStore');
+-				action(t('Submit Version for Review', '提交版本审核'), 'package', 'studio.submitStoreProjectVersion');
++				if (project.canSubmitVersion) { action(t('Submit Version for Review', '提交版本审核'), 'package', 'studio.submitStoreProjectVersion'); }
+ 			}
+ 		} else if (platform && project.storeImported) {
+ 			action(t('Upgrade Store Installation', '升级商店项目'), 'arrow-circle-up', 'studio.upgradeStoreInstallation');

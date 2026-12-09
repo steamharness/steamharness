@@ -17,7 +17,7 @@ const compiled = await build({ entryPoints: [path.join(ROOT, 'upstream/vscode', 
 for (const language of ['en', 'zh-cn']) test(`native overview renders current projects and folders in ${language}`, async t => {
   const bundle = JSON.parse(await readFile(path.join(ROOT, `extensions/studio-workstation/l10n/bundle.l10n${language === 'en' ? '' : '.zh-cn'}.json`), 'utf8'));
   const zh = language === 'zh-cn';
-  const labels = Object.fromEntries(Object.entries({ overview: 'Project Overview', source: 'Open Project Source', upload: 'Upload Project',
+  const labels = Object.fromEntries(Object.entries({ overview: 'Project Overview', source: 'Open Project Source',
     noWorkspace: 'No project is open.', retry: 'Retry Project Setup',
     installationLog: 'Installation Log', noInstallationOutput: 'No installation output yet.',
     unavailable: 'Unavailable', details: 'Details', installFailed: 'Dependency installation failed', validationFailed: 'Project validation failed', cancelled: 'Project setup cancelled',
@@ -36,6 +36,16 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   const calls = [], service = { state: undefined, setupLogs: new Map(),
     onDidChange: callback => { service.change = callback; return { dispose() {} }; },
     onDidChangeSetupLog: callback => { service.changeLog = callback; return { dispose() {} }; }, setVisible() {} };
+  let verifiedProjects;
+  let onContextChanged;
+  const contextKeys = {
+    getContextKeyValue: key => key === 'studio.storeSubmissionProjects' ? verifiedProjects : undefined,
+    onDidChangeContext: listener => { onContextChanged = listener; return { dispose() {} }; },
+  };
+  const updateVerifiedProjects = projects => {
+    verifiedProjects = projects;
+    onContextChanged({ affectsSome: keys => keys.has('studio.storeSubmissionProjects') });
+  };
   const view = new StudioStartView(document.getElementById('host'), service, { executeCommand: async (...args) => {
     calls.push(JSON.parse(JSON.stringify(args)));
     if (args[0] === 'studio.internalProjectRuntimeDependencies') return [
@@ -43,7 +53,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
       { name: '@steamharness/cli', source: 'vendor', archive: { version: '0.2.8', sha256: '1'.repeat(64) } },
     ];
   } },
-    { writeText: async () => {} }, { getObject: key => key.includes(folder.uri) && key.endsWith(':directory') ? directoryUsage : undefined });
+    { writeText: async () => {} }, { getObject: key => key.includes(folder.uri) && key.endsWith(':directory') ? directoryUsage : undefined }, contextKeys);
   const { element } = view;
   assert.equal(element.getAttribute('aria-busy'), 'true');
   assert.equal(element.querySelectorAll('button').length, 0);
@@ -88,11 +98,23 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   state.recent = []; state.recommendations = undefined; state.busy = true; service.change();
   assert.equal(document.activeElement, focused, 'Launchpad state must not replace or refocus current entries');
   state.platform = true; service.change();
-  assert.equal(element.querySelector('[data-action="studio.uploadProject"]').textContent, labels.upload);
+  const submitVersion = () => element.querySelector('[data-action="studio.submitStoreProjectVersion"]');
+  assert.ok(element.querySelector('[data-action="studio.publishProjectToStore"]'));
+  assert.equal(submitVersion(), null);
+  updateVerifiedProjects([folder.uri]);
+  assert.equal(submitVersion(), null);
+  updateVerifiedProjects([uri]);
+  assert.equal(submitVersion()?.textContent, zh ? '提交版本审核' : 'Submit Version for Review');
   assert.equal(document.activeElement.dataset.key, focused.dataset.key, 'Changing header actions must preserve entry focus');
+  submitVersion().click();
+  assert.deepEqual(calls.at(-1), ['studio.submitStoreProjectVersion', { uri }]);
+  updateVerifiedProjects(undefined);
+  assert.equal(submitVersion(), null);
+  updateVerifiedProjects([uri]);
   state.projects[0].distribution = 'release'; service.change();
   assert.ok(element.textContent.includes(zh ? '发行包' : 'Release package'));
-  assert.equal(element.querySelector('[data-action="studio.openProjectSource"], [data-action="studio.uploadProject"]'), null);
+  assert.equal(element.querySelector('[data-action="studio.openProjectSource"], [data-action="studio.publishProjectToStore"]'), null);
+  assert.equal(submitVersion(), null);
   state.workspaceFolders.push(folder);
   state.recent = [{ uri: folder.uri, label: 'Recent folder label', lastOpened }, { uri: 'file:///old', label: 'Unrelated history' }];
   service.change();

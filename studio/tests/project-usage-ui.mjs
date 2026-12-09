@@ -117,7 +117,7 @@ try {
         const service = { state: { version: 1, labels: { overview: 'Overview' }, recent: [], pending: [], hasWorkspace: true,
           projects: folder ? [] : [project], workspaceFolders: folder ? [folder] : [] },
           setupLogs: new Map(), onDidChange: Event.None, onDidChangeSetupLog: Event.None, setVisible() {} };
-        overviewView = new StudioStartView(host, service, commands, clip, storage);
+        overviewView = new StudioStartView(host, service, commands, clip, storage, { getContextKeyValue: () => undefined, onDidChangeContext: Event.None });
       };
       window.showCredentialFixture = () => {
         overviewView?.dispose();
