@@ -1,0 +1,12 @@
+---
+title: "Studio v0.1.6"
+---
+
+# Studio v0.1.6
+
+2026-12-09
+
+#### 修复
+
+- Windows 上首次启动小助手或打开项目时，如果文件被短时占用，Studio 会自动重试，继续完成初始化。 {/* note: studio-windows-startup-file-locks */}
+- Windows 上替换项目运行时依赖失败后，还原旧依赖时遇到短时文件占用也会重试。 {/* note: studio-windows-runtime-rollback-locks */}
