@@ -1,12 +1,12 @@
 import { t } from './localization';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { cp, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
 import { resolveProjectCli } from './workflow-cli-process';
 import { localAccountsDirectory, localProjectDirectory, prepareLocalDirectory } from '@steamharness/project-manifest/node';
-import { renameWithRetry } from './filesystem-node';
+import { createJunctionWithRetry, renameWithRetry } from './filesystem-node';
 
 const assistantId = 'a3aca697-b086-459b-84e4-d357ad2d9fb2';
 export const ANALYSIS_PROJECT_ID = '6cbe3c24-2707-4f31-a553-94edbe866eb1';
@@ -57,20 +57,43 @@ export async function prepareBuiltinApplication(options: BuiltinApplicationOptio
     }
   };
   await fingerprint(template);
-  const directory = path.join(localProjectDirectory(options.storageDir, projectId), 'builds', digest.digest('hex').slice(0, 24));
-  const projectDirectory = hasNestedRelease ? path.join(directory, 'project') : directory;
-  const verify = async () => {
+  const builds = path.join(localProjectDirectory(options.storageDir, projectId), 'builds');
+  const directory = path.join(builds, digest.digest('hex').slice(0, 24));
+  const projectAt = (root: string) => hasNestedRelease ? path.join(root, 'project') : root;
+  const verify = async (projectDirectory: string) => {
     if (await realpath(path.join(projectDirectory, 'node_modules')) !== dependencies.directory) throw new Error('Unexpected built-in project runtime.');
     if (release && readProjectReleaseSync(projectDirectory)?.buildId !== release.buildId) throw new Error('Invalid installed built-in release.');
     await resolveProjectCli(projectDirectory);
   };
-  try { await verify(); return projectDirectory; } catch { /* Create this immutable template version once. */ }
-  if (path.dirname(options.storageDir) === localAccountsDirectory()) prepareLocalDirectory(path.dirname(directory));
-  else await mkdir(path.dirname(directory), { recursive: true, mode: 0o700 });
-  const staging = await createTempDirectory(path.dirname(directory), 'prepare-');
+  const windows = process.platform === 'win32';
+  const existingProject = async () => {
+    let root = directory;
+    if (windows) {
+      const canonical = await realpath(directory);
+      const stamp = path.basename(canonical);
+      if (path.dirname(canonical) !== await realpath(builds) || !/^[a-f0-9]{24}$/.test(stamp)) {
+        throw new Error('Unexpected built-in project build directory.');
+      }
+      root = path.join(builds, stamp);
+    }
+    const project = projectAt(root);
+    await verify(project);
+    return project;
+  };
+  const existing = await existingProject().catch(() => undefined);
+  if (existing) return existing;
+  if (path.dirname(options.storageDir) === localAccountsDirectory()) prepareLocalDirectory(builds);
+  else await mkdir(builds, { recursive: true, mode: 0o700 });
+
+  // Windows can deny renaming a tree while any new file in it has an open
+  // handle. Populate the final physical path and publish it with a junction.
+  // Keep the physical path in the same layout as earlier immutable builds.
+  const staging = windows ? path.join(builds, randomBytes(12).toString('hex')) : await createTempDirectory(builds, 'prepare-');
+  if (windows) await mkdir(staging, { mode: 0o700 });
+  let retained = false;
   try {
     await cp(template, staging, { recursive: true });
-    const root = hasNestedRelease ? path.join(staging, 'project') : staging;
+    const root = projectAt(staging);
     // The app owns its runtime. No dependency is resolved from an opened folder.
     await symlink(dependencies.directory, path.join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
     if (!release) {
@@ -78,11 +101,23 @@ export async function prepareBuiltinApplication(options: BuiltinApplicationOptio
         devDependencies: { 'steamharness': dependencies.harnessVersion, '@steamharness/cli': dependencies.cliVersion } };
       await writeFile(path.join(root, 'package.json'), `${JSON.stringify(installed, null, 2)}\n`);
     }
-    await renameWithRetry(staging, directory, { acceptExisting: () => verify().then(() => true, () => false) });
+    await verify(root);
+    let concurrent: string | undefined;
+    const acceptExisting = async () => {
+      concurrent = await existingProject().catch(() => undefined);
+      return !!concurrent;
+    };
+    if (windows) {
+      await createJunctionWithRetry(staging, directory, acceptExisting);
+      if (concurrent) return concurrent;
+      retained = true;
+      return root;
+    }
+    await renameWithRetry(staging, directory, { acceptExisting });
+    return concurrent ?? projectAt(directory);
   } finally {
-    await rm(staging, { recursive: true, force: true, maxRetries: 5 }).catch(error => {
+    if (!retained) await rm(staging, { recursive: true, force: true, maxRetries: 5 }).catch(error => {
       console.warn('Studio built-in project staging cleanup:', error);
     });
   }
-  return projectDirectory;
 }

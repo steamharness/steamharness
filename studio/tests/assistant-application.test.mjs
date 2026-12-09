@@ -48,7 +48,7 @@ test('the assistant owns its app and dependencies and never borrows the opened p
   assert.notEqual(await prepareAssistantApplication(options), application, 'Updated assistant templates must use a fresh app without overwriting a running version.');
 });
 
-test('the first Windows launch retries a temporarily blocked assistant build rename', { skip: process.platform !== 'win32' }, async t => {
+test('the first Windows launch publishes the assistant even if renames would keep failing', { skip: process.platform !== 'win32' }, async t => {
   const source = await createAssistantDependencyFixture(); t.after(source.dispose);
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-assistant-rename-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -59,14 +59,8 @@ test('the first Windows launch retries a temporarily blocked assistant build ren
   await writeFile(path.join(templateDir, 'steamharness.json'), await readFile(path.join(source.projectDir, 'steamharness.json')));
 
   const rename = fs.rename;
-  let attempts = 0;
-  t.mock.method(fs, 'rename', async (from, to) => {
-    assert.match(path.basename(from), /^prepare-/);
-    attempts++;
-    if (attempts === 1) {
-      throw Object.assign(new Error('Staging directory is temporarily locked'), { code: 'EPERM' });
-    }
-    return rename(from, to);
+  const blocked = t.mock.method(fs, 'rename', async () => {
+    throw Object.assign(new Error('Build directory is locked for the whole launch'), { code: 'EPERM' });
   });
   syncBuiltinESMExports();
   t.after(() => {
@@ -76,8 +70,18 @@ test('the first Windows launch retries a temporarily blocked assistant build ren
 
   const options = { templateDir, storageDir, dependencySources: [source.projectDir] };
   const application = await prepareAssistantApplication(options);
-  assert.equal(attempts, 2);
-  assert.deepEqual(await readdir(path.dirname(application)), [path.basename(application)]);
   assert.equal(await prepareAssistantApplication(options), application);
-  assert.equal(attempts, 2, 'Later launches reuse the published build.');
+  assert.equal(blocked.mock.callCount(), 0);
+  assert.match(path.basename(application), /^[a-f0-9]{24}$/);
+  const builds = path.dirname(application);
+  const entries = await readdir(builds, { withFileTypes: true });
+  assert.equal(entries.length, 2);
+  const index = entries.find(entry => entry.isSymbolicLink());
+  assert.ok(index);
+  const published = path.join(builds, index.name);
+  assert.equal(await realpath(published), await realpath(application));
+  await rm(published);
+  await rename(application, published);
+  assert.equal(await prepareAssistantApplication(options), published, 'Existing builds from earlier versions still work.');
+  assert.deepEqual(await readdir(builds), [path.basename(published)]);
 });
