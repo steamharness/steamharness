@@ -15,16 +15,24 @@ export interface NodeRuntime {
   pathEntries: string[];
   npmCli?: string;
   pnpmCli?: string;
+  npmConfig?: string;
 }
-interface RuntimeManifest { schemaVersion: number; nodeVersion: string; node: string; npm: string; pnpm: string; bin: string; hashes?: Record<string, string> }
+interface RuntimeManifest { schemaVersion: number; nodeVersion: string; node: string; npm: string; pnpm: string; bin: string; npmConfig?: string; hashes?: Record<string, string> }
 export interface NodeRuntimeOptions {
   source?: 'auto' | 'local'; nodePath?: string; manifestPath?: string; originalPath?: string;
   env?: NodeJS.ProcessEnv; storageDirectory?: string;
 }
 
+export function nodeRuntimePackageEnvironment(runtime: NodeRuntime, base: NodeJS.ProcessEnv = process.env): { NPM_CONFIG_GLOBALCONFIG?: string } {
+  if (runtime.source !== 'bundled' || !runtime.npmConfig) return {};
+  if (Object.entries(base).some(([key, value]) => key.toLowerCase() === 'npm_config_globalconfig' && value)) return {};
+  // Global config supplies the default while project and user npmrc files retain priority.
+  return { NPM_CONFIG_GLOBALCONFIG: runtime.npmConfig };
+}
+
 /** Environment is per invocation, never a mutation of the extension host. */
 export function nodeRuntimeEnvironment(runtime: NodeRuntime, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env = { ...base };
+  const env: NodeJS.ProcessEnv = { ...base, ...nodeRuntimePackageEnvironment(runtime, base) };
   const inherited = base.PATH ?? Object.entries(base).find(([key]) => key.toLowerCase() === 'path')?.[1] ?? '';
   for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
   env.PATH = [...runtime.pathEntries, inherited].filter(Boolean).join(path.delimiter);
@@ -69,11 +77,11 @@ async function readManifest(file: string): Promise<{ root: string; manifest: Run
       return resolved;
     };
     if (manifest.schemaVersion !== 1 || !/^\d+\.\d+\.\d+$/.test(manifest.nodeVersion)) throw new Error('Invalid manifest');
-    for (const key of ['node', 'npm', 'pnpm', 'bin'] as const) {
-      await resolvePath(manifest[key]);
-    }
+    const requiredFiles = [manifest.node, manifest.npm, manifest.pnpm];
+    if (manifest.npmConfig !== undefined) requiredFiles.push(manifest.npmConfig);
+    for (const file of [...requiredFiles, manifest.bin]) await resolvePath(file);
     if (manifest.hashes) {
-      for (const relative of [manifest.node, manifest.npm, manifest.pnpm]) if (!manifest.hashes[relative]) throw new Error('Missing checksum');
+      for (const relative of requiredFiles) if (!manifest.hashes[relative]) throw new Error('Missing checksum');
       // The manifest can cover the complete manager payload. Checking just its
       // entrypoints misses missing or damaged modules loaded by npm and pnpm.
       const hashes = Object.entries(manifest.hashes);
@@ -118,7 +126,10 @@ export async function resolveNodeRuntime(options: NodeRuntimeOptions = {}): Prom
   if (bundle) {
     runtime.npmCli = path.resolve(bundle.root, bundle.manifest.npm);
     runtime.pnpmCli = path.resolve(bundle.root, bundle.manifest.pnpm);
-    if (source === 'bundled') runtime.pathEntries = [path.resolve(bundle.root, bundle.manifest.bin)];
+    if (source === 'bundled') {
+      runtime.pathEntries = [path.resolve(bundle.root, bundle.manifest.bin)];
+      if (bundle.manifest.npmConfig) runtime.npmConfig = path.resolve(bundle.root, bundle.manifest.npmConfig);
+    }
   }
   if (!runtime.npmCli) {
     for (const candidate of [path.resolve(path.dirname(runtime.nodePath), 'node_modules/npm/bin/npm-cli.js'), path.resolve(path.dirname(runtime.nodePath), '../lib/node_modules/npm/bin/npm-cli.js')]) {

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import path from 'node:path';
 import { configuredNodeRuntime, resetNodeRuntime } from './node-runtime-configuration';
-import { nodeRuntimeEnvironment } from './node-runtime';
+import { nodeRuntimeEnvironment, nodeRuntimePackageEnvironment } from './node-runtime';
 import { t } from './localization';
 
 export async function activateNodeRuntime(context: vscode.ExtensionContext): Promise<void> {
@@ -13,7 +13,8 @@ export async function activateNodeRuntime(context: vscode.ExtensionContext): Pro
     const manager = command.toLowerCase().replace(/\.(cmd|exe)$/, '');
     const cli = manager === 'pnpm' ? runtime.pnpmCli : manager === 'npx' && runtime.npmCli ? path.join(path.dirname(runtime.npmCli), 'npx-cli.js') : runtime.npmCli;
     if (manager !== 'node' && !cli) throw new Error(t('The selected Node.js has no package manager. Repair the bundled runtime or choose a local Node.js installation with npm.'));
-    return { nodePath: runtime.nodePath, args: manager === 'node' ? [] : [cli!], env: { PATH: nodeRuntimeEnvironment(runtime).PATH } };
+    return { nodePath: runtime.nodePath, args: manager === 'node' ? [] : [cli!],
+      env: { PATH: nodeRuntimeEnvironment(runtime).PATH, ...nodeRuntimePackageEnvironment(runtime) } };
   }));
   context.subscriptions.push(vscode.commands.registerCommand('studio.internalGetNodeRuntime', async () => {
     try {
@@ -27,8 +28,11 @@ export async function activateNodeRuntime(context: vscode.ExtensionContext): Pro
       const runtime = await configuredNodeRuntime(context.globalStorageUri.fsPath);
       if (current !== epoch) return;
       context.environmentVariableCollection.clear();
+      const terminalOptions = { applyAtProcessCreation: true, applyAtShellIntegration: true };
       if (runtime.pathEntries.length) context.environmentVariableCollection.prepend('PATH', runtime.pathEntries.join(path.delimiter) + path.delimiter,
-        { applyAtProcessCreation: true, applyAtShellIntegration: true });
+        terminalOptions);
+      const { NPM_CONFIG_GLOBALCONFIG } = nodeRuntimePackageEnvironment(runtime);
+      if (NPM_CONFIG_GLOBALCONFIG) context.environmentVariableCollection.replace('NPM_CONFIG_GLOBALCONFIG', NPM_CONFIG_GLOBALCONFIG, terminalOptions);
     } catch (error) {
       if (current !== epoch) return;
       context.environmentVariableCollection.clear();

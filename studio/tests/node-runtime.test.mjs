@@ -19,7 +19,7 @@ async function fixture(t) {
   const node = process.platform === 'win32' ? 'node.exe' : 'bin/node';
   await mkdir(path.dirname(path.join(directory, node)), { recursive: true });
   await copyFile(process.execPath, path.join(directory, node));
-  const manager = `console.log(JSON.stringify({node:process.execPath,args:process.argv.slice(2)}));`;
+  const manager = `console.log(JSON.stringify({node:process.execPath,args:process.argv.slice(2),npmConfig:process.env.NPM_CONFIG_GLOBALCONFIG}));`;
   await writeFile(path.join(directory, 'npm.mjs'), manager);
   await writeFile(path.join(directory, 'pnpm.mjs'), manager);
   const file = path.join(directory, 'runtime.json');
@@ -37,16 +37,30 @@ test('public Studio uses its host without a bundled manifest or download', async
 
 test('bundled processes and package lifecycle children work without system Node', async t => {
   const f = await fixture(t);
+  const registryConfig = path.join(f.directory, 'default.npmrc');
+  const manifest = JSON.parse(await readFile(f.file, 'utf8'));
+  await writeFile(registryConfig, 'registry=https://mirror.example.test/\n');
+  await writeFile(f.file, JSON.stringify({ ...manifest, npmConfig: path.basename(registryConfig) }));
   const runtime = await resolveNodeRuntime({ manifestPath: f.file, env: { PATH: '', ELECTRON_RUN_AS_NODE: '1' } });
   const env = nodeRuntimeEnvironment(runtime, { PATH: '', ELECTRON_RUN_AS_NODE: '1', STEAMHARNESS_STUDIO_NODE_RUNTIME: f.file });
   assert.equal(env.ELECTRON_RUN_AS_NODE, undefined);
   assert.equal(env.STEAMHARNESS_STUDIO_NODE_RUNTIME, undefined);
+  assert.equal(env.NPM_CONFIG_GLOBALCONFIG, registryConfig);
+  assert.equal(nodeRuntimeEnvironment(runtime, { npm_config_globalconfig: 'explicit.npmrc' }).NPM_CONFIG_GLOBALCONFIG, undefined);
+  assert.equal(nodeRuntimeEnvironment(runtime, { npm_config_globalconfig: 'explicit.npmrc' }).npm_config_globalconfig, 'explicit.npmrc');
   const result = await execute(runtime.nodePath, ['-e', `const {execFileSync}=require('node:child_process');console.log(execFileSync('node',['-p','process.execPath'],{encoding:'utf8'}).trim())`], { env });
   assert.equal(result.stdout.trim(), f.node);
   let log = '';
   await installProjectDependencies({ directory: f.directory, runtime, env: { PATH: '' }, signal: new AbortController().signal, log: text => { log += text; } });
-  assert.ok(log.includes(f.node));
   assert.ok(log.includes('pnpm install'));
+  const launch = JSON.parse(log.split(/\r?\n/).find(line => line.startsWith('{')));
+  assert.equal(launch.node, f.node);
+  assert.equal(launch.npmConfig, registryConfig);
+  await writeFile(path.join(f.directory, 'package.json'), JSON.stringify({ packageManager: 'npm@11.16.0' }));
+  log = '';
+  await installProjectDependencies({ directory: f.directory, runtime, env: { PATH: '' }, signal: new AbortController().signal, log: text => { log += text; } });
+  assert.ok(log.includes('npm install'));
+  assert.equal(JSON.parse(log.split(/\r?\n/).find(line => line.startsWith('{'))).npmConfig, registryConfig);
 });
 
 test('local selection honours legacy paths and original PATH while using the selected Node for managers', async t => {
@@ -108,7 +122,8 @@ test('a standalone local Node without package managers never installs through a 
   const f = await fixture(t);
   const runtime = await resolveNodeRuntime({ nodePath: f.node, env: {} });
   assert.equal(runtime.npmCli, undefined); assert.equal(runtime.pnpmCli, undefined);
-  await assert.rejects(installProjectDependencies({ directory: f.directory, runtime, signal: new AbortController().signal, log() {} }), /has no package manager/);
+  await assert.rejects(installProjectDependencies({ directory: f.directory, runtime, signal: new AbortController().signal, log() {} }),
+    error => error.code === 'package-manager-missing' && /has no package manager/.test((error.cause ?? error).message));
 });
 
 test('bundled entrypoint checksums detect corruption and errors follow the display language', async t => {

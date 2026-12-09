@@ -13,13 +13,23 @@ const require = createRequire(import.meta.url), execute = promisify(execFile);
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/node-runtime-host.ts'],
   bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 
-async function host(t, env = {}) {
+async function host(t, env = {}, bundled = false) {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-node-host-')));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const local = path.join(directory, process.platform === 'win32' ? 'node.exe' : 'node');
   await copyFile(process.execPath, local);
+  if (bundled) {
+    await writeFile(path.join(directory, 'npm.cjs'), '');
+    await writeFile(path.join(directory, 'pnpm.cjs'), '');
+    await writeFile(path.join(directory, 'default.npmrc'), 'registry=https://mirror.example.test/\n');
+    const manifest = { schemaVersion: 1, nodeVersion: process.versions.node, node: path.basename(local), npm: 'npm.cjs',
+      pnpm: 'pnpm.cjs', bin: '.', npmConfig: 'default.npmrc' };
+    env = { ...env, STEAMHARNESS_STUDIO_NODE_RUNTIME: path.join(directory, 'runtime.json') };
+    await writeFile(env.STEAMHARNESS_STUDIO_NODE_RUNTIME, JSON.stringify(manifest));
+  }
   const configuration = { source: undefined, nodePath: '' }, commands = new Map(), providers = new Map(), listeners = [];
-  const collection = { persistent: true, mutations: [], clear() { this.mutations = []; }, prepend(...args) { this.mutations.push(args); } };
+  const collection = { persistent: true, mutations: [], clear() { this.mutations = []; },
+    prepend(...args) { this.mutations.push(args); }, replace(...args) { this.mutations.push(args); } };
   const errors = [], notices = [];
   const disposable = () => ({ dispose() {} });
   const vscode = {
@@ -45,6 +55,22 @@ test('public runtime does not override terminal, task or debug defaults', async 
   assert.equal(await h.commands.get('studio.internalResolveNodeTask')(), undefined);
   const config = { request: 'launch', program: 'index.js' };
   assert.equal(await h.providers.get('node').resolveDebugConfigurationWithSubstitutedVariables(undefined, config), config);
+});
+
+test('bundled package managers share the default npm config in new tasks and terminals', async t => {
+  const h = await host(t, {}, true);
+  const config = path.join(h.directory, 'default.npmrc');
+  assert.equal(h.collection.mutations.find(([key]) => key === 'NPM_CONFIG_GLOBALCONFIG')?.[1], config);
+  for (const manager of ['npm', 'npx', 'pnpm']) {
+    const task = await h.commands.get('studio.internalResolveNodeTask')(manager);
+    assert.equal(task.env.NPM_CONFIG_GLOBALCONFIG, config);
+  }
+  h.configuration.nodePath = h.local;
+  h.change();
+  const task = await h.commands.get('studio.internalResolveNodeTask')('npm');
+  assert.equal(task.env.NPM_CONFIG_GLOBALCONFIG, undefined);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.collection.mutations.some(([key]) => key === 'NPM_CONFIG_GLOBALCONFIG'), false);
 });
 
 test('local changes update new terminal/task/debug environments and preserve explicit debug runtimes', async t => {
