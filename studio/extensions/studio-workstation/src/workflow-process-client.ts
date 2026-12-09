@@ -8,17 +8,22 @@ import { PassThrough, Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sanitizeProjectEnvironment } from './workflow-auth-client';
 import { t } from './localization';
+import { isWindowsFileInUse } from './filesystem-node';
 import { isNonce, matches, processDirectory, processProtocol, proof, readFrames, send, type ProcessEndpoint, type ProcessLaunch } from './workflow-process-ipc';
 
-async function open(directory: string, signal: AbortSignal, receive: (value: Record<string, any>) => void): Promise<Socket | undefined> {
+async function open(directory: string, signal: AbortSignal, receive: (value: Record<string, any>) => void, recover: boolean): Promise<Socket | undefined> {
   const file = path.join(directory, 'endpoint.json');
   let endpoint: ProcessEndpoint;
   try {
     const info = await lstat(file);
     if (!info.isFile() || info.size > 1024 || (process.getuid && (info.uid !== process.getuid() || (info.mode & 0o077) !== 0))) throw new Error('Invalid Studio process endpoint.');
     endpoint = JSON.parse(await readFile(file, 'utf8'));
-  } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
-  if (endpoint.version !== processProtocol || !isNonce(endpoint.secret) || !Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535) {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || recover && (error instanceof SyntaxError || isWindowsFileInUse(error))) return;
+    throw error;
+  }
+  if (!endpoint || endpoint.version !== processProtocol || !isNonce(endpoint.secret) || !Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535) {
+    if (recover) return;
     throw new Error('Invalid Studio process endpoint.');
   }
   signal.throwIfAborted();
@@ -55,7 +60,7 @@ export class ProjectProcessManager {
       throw error;
     });
     if (!directory) return;
-    const running = await open(directory, signal, receive);
+    const running = await open(directory, signal, receive, start);
     signal.throwIfAborted();
     if (running || !start) return running;
     // The service elects itself with an OS-released SQLite lock. Two windows
@@ -69,7 +74,7 @@ export class ProjectProcessManager {
     for (const deadline = Date.now() + 8000; Date.now() < deadline;) {
       signal.throwIfAborted();
       if (failed) break;
-      const connection = await open(directory, signal, receive);
+      const connection = await open(directory, signal, receive, true);
       if (connection) return connection;
       await delay(50, undefined, { signal });
     }

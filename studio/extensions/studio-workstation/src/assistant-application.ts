@@ -1,12 +1,12 @@
 import { t } from './localization';
 import { createHash, randomBytes } from 'node:crypto';
-import { cp, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
 import { resolveProjectCli } from './workflow-cli-process';
 import { localAccountsDirectory, localProjectDirectory, prepareLocalDirectory } from '@steamharness/project-manifest/node';
-import { createJunctionWithRetry, renameWithRetry } from './filesystem-node';
+import { createJunctionWithRetry, isWindowsFileInUse, renameWithRetry } from './filesystem-node';
 
 const assistantId = 'a3aca697-b086-459b-84e4-d357ad2d9fb2';
 export const ANALYSIS_PROJECT_ID = '6cbe3c24-2707-4f31-a553-94edbe866eb1';
@@ -66,10 +66,10 @@ export async function prepareBuiltinApplication(options: BuiltinApplicationOptio
     await resolveProjectCli(projectDirectory);
   };
   const windows = process.platform === 'win32';
-  const existingProject = async () => {
-    let root = directory;
+  const existingProject = async (index: string) => {
+    let root = index;
     if (windows) {
-      const canonical = await realpath(directory);
+      const canonical = await realpath(index);
       const stamp = path.basename(canonical);
       if (path.dirname(canonical) !== await realpath(builds) || !/^[a-f0-9]{24}$/.test(stamp)) {
         throw new Error('Unexpected built-in project build directory.');
@@ -80,8 +80,17 @@ export async function prepareBuiltinApplication(options: BuiltinApplicationOptio
     await verify(project);
     return project;
   };
-  const existing = await existingProject().catch(() => undefined);
-  if (existing) return existing;
+  const indexAt = (slot: number) => slot === 0 ? directory : `${directory}-${slot}`;
+  const indexExists = (index: string) => lstat(index).then(() => true, error => {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  });
+  for (let slot = 0; ; slot++) {
+    const index = indexAt(slot);
+    const existing = await existingProject(index).catch(() => undefined);
+    if (existing) return existing;
+    if (!windows || !await indexExists(index)) break;
+  }
   if (path.dirname(options.storageDir) === localAccountsDirectory()) prepareLocalDirectory(builds);
   else await mkdir(builds, { recursive: true, mode: 0o700 });
 
@@ -103,17 +112,28 @@ export async function prepareBuiltinApplication(options: BuiltinApplicationOptio
     }
     await verify(root);
     let concurrent: string | undefined;
-    const acceptExisting = async () => {
-      concurrent = await existingProject().catch(() => undefined);
+    const acceptExisting = (index: string) => async () => {
+      concurrent = await existingProject(index).catch(() => undefined);
       return !!concurrent;
     };
     if (windows) {
-      await createJunctionWithRetry(staging, directory, acceptExisting);
-      if (concurrent) return concurrent;
-      retained = true;
-      return root;
+      // An unusable index may be locked or still used by another window.
+      // Leave it in place and publish at the next index for this build.
+      for (let slot = 0; ; slot++) {
+        const index = indexAt(slot);
+        try {
+          await createJunctionWithRetry(staging, index, acceptExisting(index));
+          if (concurrent) return concurrent;
+          retained = true;
+          return root;
+        } catch (error) {
+          if (((error as NodeJS.ErrnoException).code !== 'EEXIST' && !isWindowsFileInUse(error)) || !await indexExists(index)) {
+            throw error;
+          }
+        }
+      }
     }
-    await renameWithRetry(staging, directory, { acceptExisting });
+    await renameWithRetry(staging, directory, { acceptExisting: acceptExisting(directory) });
     return concurrent ?? projectAt(directory);
   } finally {
     if (!retained) await rm(staging, { recursive: true, force: true, maxRetries: 5 }).catch(error => {

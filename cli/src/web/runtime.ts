@@ -15,6 +15,7 @@ import { KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS } from '@steamharness/kanban-proj
 import type { AggregateEntryCall } from './entry-conversations';
 import { CLI_VERSION } from '../version';
 import type { FolderBotHost } from './host-config';
+import { childProcessWorkingDirectory } from './project-data-directory';
 
 // Set by the Studio launcher for its private stdio host, not by page requests.
 export const WEB_HOST_ENV = 'STEAMHARNESS_WEB_HOST';
@@ -92,7 +93,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     }
     env.STEAMHARNESS_LOCAL_ACCOUNT_KEY = options.accountKey ?? 'local';
     env.STEAMHARNESS_PROJECT_WORKDIR = cwd;
-    const child = spawn(process.execPath, [worker], { cwd, env, shell: false, stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });
+    const child = spawn(process.execPath, [worker], { cwd: childProcessWorkingDirectory(cwd), env, shell: false, stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });
     children.add(child);
     if (request.method === 'run') { active.set(String(request.runId), child); }
     const pending = new Map<string, { resolve(value: AgentSessionReceipt): void; reject(error: Error): void }>();
@@ -184,6 +185,8 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
         { code: 'STEAMHARNESS_WORKER_INTERRUPTED' })); }
     });
     child.stdin!.on('error', () => undefined);
+    child.stdout!.on('error', () => undefined);
+    child.stderr!.on('error', () => undefined);
     child.stdin!.end(JSON.stringify({ ...request, userSettings, storageDir, folderBot: options.folderBot, runtimeProjectDir: projectDir, entryId: (request.project as Project)?.entryId ?? request.entryId ?? options.entryId,
       actor, runtimeHost, captureModelRequest: Boolean(onModelRequest) }));
   });

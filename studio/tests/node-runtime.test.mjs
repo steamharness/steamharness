@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { syncBuiltinESMExports } from 'node:module';
+import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { register } from 'tsx/esm/api';
@@ -90,6 +92,28 @@ test('a local executable alias keeps child processes on the resolved Node instal
   const result = await execute(runtime.nodePath, ['-e', `console.log(require('node:child_process').execFileSync('node',['-p','process.execPath'],{encoding:'utf8'}).trim())`],
     { env: nodeRuntimeEnvironment(runtime, { PATH: aliases }) });
   assert.equal(result.stdout.trim(), f.node);
+});
+
+test('a locked Windows package manager shim leaves the selected local Node usable', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t);
+  const options = { source: 'local', nodePath: process.execPath, manifestPath: f.file, storageDirectory: path.join(f.directory, 'storage') };
+  const original = await resolveNodeRuntime(options);
+  const directory = original.pathEntries[0];
+  const command = path.join(directory, 'npm.cmd');
+  await writeFile(command, 'old command');
+  const rename = fs.rename;
+  t.mock.method(fs, 'rename', (from, to) => {
+    if (to === path.toNamespacedPath(command)) throw Object.assign(new Error('The old command is locked'), { code: 'EPERM' });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const recovered = await resolveNodeRuntime(options);
+  assert.equal(recovered.nodePath, original.nodePath);
+  assert.notEqual(recovered.pathEntries[0], directory);
+  assert.equal(await readFile(command, 'utf8'), 'old command');
+  const result = await execute(path.join(process.env.SystemRoot, 'System32/cmd.exe'), ['/d', '/s', '/c', 'npm install'], { env: nodeRuntimeEnvironment(recovered) });
+  assert.equal(JSON.parse(result.stdout).node, original.nodePath);
 });
 
 test('missing and corrupt bundles fail explicitly while local mode remains available for repair', async t => {

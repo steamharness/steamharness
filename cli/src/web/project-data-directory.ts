@@ -13,6 +13,18 @@ export async function projectDataDirectory(storageDir: string, projectDir: strin
 }
 
 const digest = (input: string) => createHash('sha256').update(input).digest('hex');
+/** Windows CreateProcess limits its working directory separately from file paths. */
+export function childProcessWorkingDirectory(directory: string): string {
+  if (process.platform !== 'win32') return directory;
+  let cwd = directory;
+  while (cwd.length >= 260) {
+    const parent = path.dirname(cwd);
+    if (parent === cwd) break;
+    cwd = parent;
+  }
+  return cwd;
+}
+
 export function runtimeDataDirectory(storageDir: string, project: {
   id: string; entryId: string; assistant?: { workdir: string; storageScope?: 'managed-project' };
 }, instanceId?: string): string {

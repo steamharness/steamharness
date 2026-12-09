@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { testDataDirectory } from './test-data-directory';
 import { createWebRuntime } from '../web/runtime';
 import type { Project } from '../web/workflow-types';
@@ -43,4 +44,19 @@ it('does not retry ownership conflicts for a new input', async () => {
   await expect(runtime.run({ project: { id: randomUUID(), entryId: 'main' } as Project, conversationId: 'session', runId: 'new', args: [] }, vi.fn())).rejects.toThrow('Storage owner');
   expect(spawn).toHaveBeenCalledOnce();
   runtime.dispose();
+});
+
+it.skipIf(process.platform !== 'win32')('Studio inspection preserves the long project path while starting the worker in a shorter directory', async () => {
+  spawn.mockImplementation(conflictWorker);
+  const folder = path.resolve('workspace');
+  const project = path.join(folder, 'a'.repeat(150), 'b'.repeat(150));
+  const runtime = createWebRuntime(project, testDataDirectory(process.cwd(), 'long-project'), () => undefined, { hostKind: 'studio' });
+  try {
+    await expect(runtime.inspect([project])).rejects.toThrow('Storage owner');
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(spawn.mock.calls[0][2]).toMatchObject({
+      cwd: path.dirname(project),
+      env: { STEAMHARNESS_PROJECT_WORKDIR: project },
+    });
+  } finally { runtime.dispose(); }
 });

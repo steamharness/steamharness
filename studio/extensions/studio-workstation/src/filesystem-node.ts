@@ -2,7 +2,7 @@ import { rename, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-function isWindowsFileInUse(error: unknown): boolean {
+export function isWindowsFileInUse(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException)?.code;
   return process.platform === 'win32' && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES');
 }

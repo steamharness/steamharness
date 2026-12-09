@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { access, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { t } from './localization';
+import { isWindowsFileInUse, removeWithRetry, renameWithRetry } from './filesystem-node';
 
 export interface NodeRuntime {
   nodePath: string;
@@ -56,8 +57,10 @@ async function writeCommand(file: string, content: string): Promise<void> {
   const temporary = `${file}.${randomUUID()}.partial`;
   try {
     await writeFile(temporary, content, { mode: 0o755 });
-    await rename(temporary, file);
-  } finally { await rm(temporary, { force: true }); }
+    await renameWithRetry(temporary, file, { acceptExisting: () => readFile(file, 'utf8').then(value => value === content, () => false) });
+  } finally {
+    await removeWithRetry(temporary, { force: true }).catch(error => console.warn('Studio Node command staging cleanup:', error));
+  }
 }
 
 async function readManifest(file: string): Promise<{ root: string; manifest: RuntimeManifest; identity: string }> {
@@ -142,8 +145,7 @@ export async function resolveNodeRuntime(options: NodeRuntimeOptions = {}): Prom
   if (local && bundle && options.storageDirectory) {
     // npm.cmd distributed with Node always picks its neighbouring node.exe.
     // These shims make terminal package managers follow the selected local Node.
-    const directory = path.join(options.storageDirectory, 'node-commands', runtime.identity);
-    await mkdir(directory, { recursive: true });
+    const commands = new Map<string, string>();
     for (const [name, cli] of [['npm', runtime.npmCli], ['npx', path.join(path.dirname(runtime.npmCli!), 'npx-cli.js')], ['pnpm', runtime.pnpmCli]] as const) {
       if (!cli) continue;
       const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -151,10 +153,22 @@ export async function resolveNodeRuntime(options: NodeRuntimeOptions = {}): Prom
       // page, which cannot reliably represent Unicode installation paths.
       const content = process.platform === 'win32' ? `@echo off\r\nnode "%~dp0${name}.cjs" %*\r\n`
         : `#!/bin/sh\nexec ${quote(runtime.nodePath)} ${quote(cli)} "$@"\n`;
-      if (process.platform === 'win32') await writeCommand(path.join(directory, `${name}.cjs`), `process.argv[1]=${JSON.stringify(cli)};\nrequire(${JSON.stringify(cli)});\n`);
-      await writeCommand(path.join(directory, name + (process.platform === 'win32' ? '.cmd' : '')), content);
+      if (process.platform === 'win32') commands.set(`${name}.cjs`, `process.argv[1]=${JSON.stringify(cli)};\nrequire(${JSON.stringify(cli)});\n`);
+      commands.set(name + (process.platform === 'win32' ? '.cmd' : ''), content);
     }
-    runtime.pathEntries.unshift(directory);
+    const installCommands = async (directory: string): Promise<string> => {
+      await mkdir(directory, { recursive: true });
+      for (const [name, content] of commands) await writeCommand(path.join(directory, name), content);
+      return directory;
+    };
+    const directory = path.join(options.storageDirectory, 'node-commands', runtime.identity);
+    const commandDirectory = await installCommands(directory).catch(error => {
+      if (!isWindowsFileInUse(error)) throw error;
+      // A running terminal can still have an earlier command file open.
+      // Publish a complete set in a separate directory for new terminals.
+      return installCommands(`${directory}-recovery`);
+    });
+    runtime.pathEntries.unshift(commandDirectory);
   }
   return runtime;
 }

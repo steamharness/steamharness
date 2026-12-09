@@ -3,7 +3,7 @@ import { webAppFailureReason, type WebAppFailureReason } from "./web-app-errors"
 import { t, locale as currentLocale } from './localization';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { runtimeDataDirectory } from '../../../../cli/src/web/project-data-directory';
+import { childProcessWorkingDirectory, runtimeDataDirectory } from '../../../../cli/src/web/project-data-directory';
 import { createRequire } from 'node:module';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -75,14 +75,16 @@ function environment(studioControl?: StudioControlConfiguration, runtime?: NodeR
 export async function inspectProjectCli(projectDir: string, nodePath: string, signal?: AbortSignal, assistantProjectDir?: string, assistant?: Project['assistant'], locale = 'en', validationDetails = false, runtime?: NodeRuntime, authRoot?: string): Promise<{ projects: Omit<Project, 'uri'>[]; errors: string[] }> {
   const { entry } = await resolveProjectCli(projectDir);
   signal?.throwIfAborted();
+  const cwd = assistantProjectDir ? childProcessWorkingDirectory(projectDir) : projectDir;
   return new Promise((resolve, reject) => {
-    const child = spawn(nodePath, [entry, '--locale', locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en', 'web', projectDir, '--inspect', '--json', '--no-open', ...(assistantProjectDir ? ['--host-stdio'] : [])], { cwd: projectDir, env: environment(undefined, runtime, authRoot), shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal });
+    const child = spawn(nodePath, [entry, '--locale', locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en', 'web', projectDir, '--inspect', '--json', '--no-open', ...(assistantProjectDir ? ['--host-stdio'] : [])], { cwd, env: environment(undefined, runtime, authRoot), shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal });
     child.stdin.on('error', () => undefined);
     child.stdin.end(assistantProjectDir ? `${JSON.stringify({ type: 'configure', surface: 'assistant', assistantProjectDir,
       assistant: assistant ?? { workdir: projectDir, roots: [{ uri: `file://${projectDir}`, folderPath: projectDir, name: path.basename(projectDir) }] } })}\n` : undefined);
     let stdout = '', stderr = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+    child.stdout.on('error', reject); child.stderr.on('error', reject);
     child.stdout.on('data', chunk => { stdout += chunk; if (stdout.length > 2_000_000) { child.kill('SIGKILL'); } });
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-8_000); });
     child.once('error', error => { clearTimeout(timer); reject(error); });
@@ -98,7 +100,7 @@ export async function inspectProjectCli(projectDir: string, nodePath: string, si
         if (validationDetails && result.errors.some((error: unknown) => typeof error === 'string' && /script validation failed/.test(error))) {
           // Older published CLIs omit Core's structured violations from web inspection.
           const args = [entry, '--locale', locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en', 'structure', projectDir];
-          const diagnostic = await promisify(execFile)(nodePath, args, { cwd: projectDir, env: environment(undefined, runtime, authRoot), signal,
+          const diagnostic = await promisify(execFile)(nodePath, args, { cwd, env: environment(undefined, runtime, authRoot), signal,
             timeout: 30_000, maxBuffer: 2_000_000, windowsHide: true }).catch((error: Error & { stdout?: string }) => ({ stdout: error.stdout ?? '' }));
           signal?.throwIfAborted();
           try {
@@ -140,15 +142,16 @@ export async function startProjectCli(options: {
   const args = [entry, '--locale', options.locale?.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en', 'web', options.projectDir, '--entry', options.entryId, '--port', String(options.port ?? 0), '--no-open', '--json', '--theme', options.theme, '--host-stdio', '--host-account', path.basename(options.dataDir), ...(options.folderBot ? ['--folder-context'] : [])];
   const env = { ...environment(options.studioControl, options.runtime, options.authRoot), STEAMHARNESS_WEB_HOST: 'studio' };
   const managed = options.managed;
+  const cwd = options.assistant ? childProcessWorkingDirectory(options.projectDir) : options.projectDir;
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
   const activityRoots = !managed ? [] : managed.entries.map(({ entryId }) => path.join(runtimeDataDirectory(options.dataDir,
     { id: options.expectedProjectId!, entryId, assistant: options.assistant }, options.folderBot?.id), 'activity'));
   const transport = managed && await managed.manager.launch({ key: digest(JSON.stringify([managed.key, entry, version])), command: options.nodePath,
-    args, env, directory: options.projectDir, entryId: options.entryId, projectId: options.expectedProjectId, sources: managed.sources, activityRoots,
+    args, env, directory: cwd, entryId: options.entryId, projectId: options.expectedProjectId, sources: managed.sources, activityRoots,
     controlUnavailable: options.studioControl && t('Open the project in Studio to use Studio Control.') },
     options.signal ?? new AbortController().signal);
   const child: ChildProcess | NonNullable<typeof transport> = transport || spawn(options.nodePath, args,
-    { cwd: options.projectDir, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal: options.signal });
+    { cwd, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal: options.signal });
   const events = new EventEmitter();
   const secrets = new Set([options.studioControl?.token, options.workflowScheduleKey, options.botCredentialPreviewKey].filter((token): token is string => !!token));
   const rememberModels = (settings?: StudioUserSettings) => { for (const model of settings?.agent.models ?? []) if (model.source === 'third-party') secrets.add(model.apiKey); };
@@ -216,6 +219,8 @@ export async function startProjectCli(options: {
     return closed;
   };
   child.stdin?.on('error', () => undefined);
+  child.stdout?.on('error', () => undefined);
+  child.stderr?.on('error', () => undefined);
   child.stdout?.setEncoding('utf8'); child.stderr?.setEncoding('utf8');
   child.stderr?.on('data', chunk => {
     // Keep enough context to redact a credential spanning a chunk/tail boundary.

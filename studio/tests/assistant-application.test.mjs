@@ -84,4 +84,12 @@ test('the first Windows launch publishes the assistant even if renames would kee
   await rename(application, published);
   assert.equal(await prepareAssistantApplication(options), published, 'Existing builds from earlier versions still work.');
   assert.deepEqual(await readdir(builds), [path.basename(published)]);
+
+  await rm(published, { recursive: true });
+  await symlink(application, published, 'junction');
+  const [recovered, concurrent] = await Promise.all([prepareAssistantApplication(options), prepareAssistantApplication(options)]);
+  assert.equal(concurrent, recovered);
+  assert.notEqual(recovered, published);
+  assert.equal(await prepareAssistantApplication(options), recovered);
+  assert.equal((await lstat(published)).isSymbolicLink(), true);
 });

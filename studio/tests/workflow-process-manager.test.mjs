@@ -58,6 +58,13 @@ test('a detached project survives a host exit, shares compatible leases, and sto
       bundle: true, platform: 'node', external: optionalNativeExternals, format: 'cjs', outfile: client }),
     mkdir(cli, { recursive: true }),
   ]);
+  const invalidEndpoint = async (owner, content) => {
+    const directory = path.join(owner, '.studio-processes');
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await writeFile(path.join(directory, 'endpoint.json'), content, { mode: 0o600 });
+  };
+  await invalidEndpoint(data, '{');
+  await invalidEndpoint(otherData, JSON.stringify({ version: 0, port: 1, secret: 'a'.repeat(64) }));
   await writeFile(path.join(cli, 'package.json'), JSON.stringify({ name: '@steamharness/cli', version: '1.0.0', bin: './fixture.cjs' }));
   const id = 'f31ce55e-efd1-4d89-8b7a-bab252c0338d', entries = [{ entryId: 'main' }, { entryId: 'other' }];
   const completed = path.join(root, 'finished.txt'), gate = path.join(root, 'release.txt');
