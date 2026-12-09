@@ -11,7 +11,7 @@ import { resolveMonorepoRoot, readJSON } from '../scripts/distribution.mjs';
 
 register();
 const { getProjectCardColorContrastRatio } = await import('@steamharness/project-card-metadata');
-const { installProjectDependencies, projectTemplatesRuntime } = await import('../extensions/studio-workstation/src/project-create-node.ts');
+const { installProjectDependencies, installBundledProjectDependencies, projectTemplatesRuntime } = await import('../extensions/studio-workstation/src/project-create-node.ts');
 const { readSidebarProjectEntries } = await import('../extensions/studio-workstation/src/project-sidebar-node.ts');
 
 async function fixture(t, managers) {
@@ -26,6 +26,39 @@ async function fixture(t, managers) {
   let log = '';
   return { directory, env: { ...process.env, PATH: bin }, log: message => { log += message; }, get output() { return log; } };
 }
+
+test('exact bundled templates receive independent installed modules without a package manager', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'studio-offline-project-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  const project = path.join(root, 'project'), bundle = path.join(root, 'bundle'), modules = path.join(root, 'installed');
+  const archives = path.join(project, 'vendor', 'steamharness');
+  await mkdir(bundle);
+  await mkdir(archives, { recursive: true });
+  const version = '1.2.3', packages = {}, devDependencies = {};
+  for (const [key, name, file] of [['core', 'steamharness', 'steamharness.tgz'], ['cli', '@steamharness/cli', 'steamharness-cli.tgz']]) {
+    const source = path.join(bundle, file);
+    await writeFile(source, name);
+    await cp(source, path.join(archives, file));
+    packages[key] = { version, sha256: createHash('sha256').update(name).digest('hex') };
+    devDependencies[name] = `file:./vendor/steamharness/${file}`;
+    const installed = path.join(modules, name);
+    await mkdir(installed, { recursive: true });
+    await writeFile(path.join(installed, 'package.json'), JSON.stringify({ name, version }));
+  }
+  await writeFile(path.join(bundle, 'runtime-packages.json'), JSON.stringify({ schemaVersion: 2, packages }));
+  await writeFile(path.join(modules, '.package-lock.json'), '{}');
+  const manifest = path.join(project, 'package.json');
+  const signal = new AbortController().signal;
+  await writeFile(manifest, JSON.stringify({ devDependencies: { ...devDependencies, other: '1.0.0' } }));
+  assert.equal(await installBundledProjectDependencies(project, bundle, modules, signal), false);
+  await writeFile(manifest, JSON.stringify({ devDependencies }));
+  assert.equal(await installBundledProjectDependencies(project, bundle, modules, signal), true);
+  const installed = path.join(project, 'node_modules');
+  assert.equal(JSON.parse(await readFile(path.join(installed, '@steamharness/cli/package.json'), 'utf8')).version, version);
+  await assert.rejects(readFile(path.join(installed, '.package-lock.json')), { code: 'ENOENT' });
+  await writeFile(path.join(installed, 'steamharness/package.json'), '{}');
+  assert.equal(JSON.parse(await readFile(path.join(modules, 'steamharness/package.json'), 'utf8')).version, version);
+});
 
 test('dependency setup prefers pnpm with its cache and keeps shell punctuation in cwd', { skip: process.platform === 'win32' }, async t => {
   const f = await fixture(t, { pnpm: `console.log(process.argv.slice(2).join(' ')); if (!process.argv.includes('--version')) console.log(process.cwd());`,

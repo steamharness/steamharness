@@ -1,6 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
-import { lstat, mkdir, readFile, stat } from 'node:fs/promises';
-import { defaultProjectParentDirectory } from '@steamharness/project-manifest/filesystem';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { cp, lstat, mkdir, readFile, stat } from 'node:fs/promises';
+import { createTempDirectory, defaultProjectParentDirectory } from '@steamharness/project-manifest/filesystem';
 import { PROJECT_RELEASE_FILE } from '@steamharness/project-manifest/release';
 import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
 import { downloadedStudioProject } from '../../../upstream/vscode/src/vs/platform/window/common/studioReleaseProject';
@@ -13,7 +15,9 @@ import { nodeRuntimeEnvironment, type NodeRuntime } from './node-runtime';
 import { t } from './localization';
 import type { CreatedProject, ProjectCreationInput, StartTemplate } from './start-page-types';
 import type { CreateProjectFromTemplateRequest, TemplateProjectRegistration } from '../../../vendor/project-templates/project-templates';
+import { projectRuntimeDirectory, projectRuntimeSpec, readProjectRuntimeArchives } from '../../../vendor/project-templates/project-runtime-packages';
 import type { RuntimeDependencyManager } from './project-runtime-dependencies-node';
+import { removeWithRetry, renameWithRetry } from './filesystem-node';
 
 interface TemplateModule {
   validateProjectName(value: string): string;
@@ -87,6 +91,49 @@ async function fileInfo(file: string) {
     if (error.code === 'ENOENT') return undefined;
     throw error;
   });
+}
+
+export async function installBundledProjectDependencies(
+  directory: string,
+  bundle: string | undefined,
+  modules: string | undefined,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (!bundle || !modules) return false;
+  const destination = path.join(directory, 'node_modules');
+  if (await fileInfo(destination)) return false;
+  const manifest = JSON.parse(await readFile(path.join(directory, 'package.json'), { encoding: 'utf8', signal }));
+  if (['dependencies', 'optionalDependencies', 'peerDependencies'].some(key => Object.keys(manifest[key] ?? {}).length)) return false;
+  const archives = await readProjectRuntimeArchives(bundle);
+  const specs = manifest.devDependencies ?? {};
+  if (!archives.every(archive => specs[archive.name] === projectRuntimeSpec(archive.file))
+    || Object.keys(specs).some(name => name !== 'esbuild' && !archives.some(archive => archive.name === name))) return false;
+
+  for (const archive of archives) {
+    const file = path.join(directory, projectRuntimeDirectory, archive.file);
+    if (!(await fileInfo(file))?.isFile()) return false;
+    const digest = createHash('sha256');
+    for await (const chunk of createReadStream(file, { signal })) digest.update(chunk);
+    if (digest.digest('hex') !== archive.sha256) return false;
+  }
+  for (const [name, spec] of Object.entries(specs)) {
+    const installed = JSON.parse(await readFile(path.join(modules, name, 'package.json'), { encoding: 'utf8', signal }));
+    if (installed.name !== name || installed.version !== (archives.find(archive => archive.name === name)?.version ?? spec)) return false;
+  }
+
+  const staging = await createTempDirectory(directory, '.studio-project-modules-');
+  try {
+    const sourceLock = path.join(modules, '.package-lock.json');
+    const prepared = path.join(staging, 'node_modules');
+    await cp(modules, prepared, { recursive: true, verbatimSymlinks: true, filter: source => {
+      signal.throwIfAborted();
+      return source !== sourceLock;
+    } });
+    await renameWithRetry(prepared, destination, { signal });
+    return true;
+  } finally {
+    await removeWithRetry(staging, { recursive: true, force: true }).catch(error => console.warn('Studio project dependency staging cleanup:', error));
+  }
 }
 
 async function installedProjectFormat(directory: string, installed: InstalledProject, signal: AbortSignal): Promise<'release' | 'download'> {

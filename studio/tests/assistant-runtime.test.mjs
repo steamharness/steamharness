@@ -21,6 +21,7 @@ test('new projects and Workflow drafts register once with the connected project 
       build.onLoad({ filter: /project-create-node\.ts$/ }, () => ({ contents: `
         export const defaultProjectParentDirectory = () => '/projects';
         export const installProjectDependencies = async () => {};
+        export const installBundledProjectDependencies = async () => false;
         const create = async (input, signal, allocate) => {
           signal.throwIfAborted(); const project = { ...input, id: '', projectType: 'workflow', directory: input.parentDirectory };
           if (allocate) try { project.id = await allocate({ name: 'Created', entries:[{entryId:'main',type:'workflow',name:'Created',root:'.',entry:'index.ts'}],defaultEntry:'main',projectInfo:{platformSupport:{mode:'agnostic'}} }); }

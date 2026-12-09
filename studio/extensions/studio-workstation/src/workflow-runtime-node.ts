@@ -19,7 +19,7 @@ import type { Project } from './workflow-types';
 import { createStudioControlHandler, STUDIO_CONTROL_ENTRY_ID, studioControlWorkspaceAvailable } from './studio-control';
 import { startStudioControlBridge, type StudioControlBridge } from './studio-control-bridge';
 import { createStudioAnalysisHandler, studioAnalysisProjects } from './studio-analysis';
-import { projectTemplatesRuntime, installProjectDependencies, defaultProjectParentDirectory } from './project-create-node';
+import { projectTemplatesRuntime, installProjectDependencies, installBundledProjectDependencies, defaultProjectParentDirectory } from './project-create-node';
 import { inspectRuntimeDependencies, replaceRuntimeDependencies } from './project-runtime-dependencies-node';
 import { createRuntimeNpmLatest } from './project-runtime-npm-node';
 import { configuredNodeRuntime } from './node-runtime-configuration';
@@ -181,6 +181,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const runtimePackageDirectory = process.env.STEAMHARNESS_PROJECT_PACKAGE_DIR;
   const runtimeNpmLatest = localProjectHost ? createRuntimeNpmLatest(controller.signal) : undefined;
   const templates = projectTemplatesRuntime(context.extensionUri.fsPath, vscode.env.language, runtimePackageDirectory);
+  const runtimeModulesDirectory = process.env.STEAMHARNESS_STUDIO_PROJECT_MODULES;
+  const installFromBundle = (directory: string, signal: AbortSignal) => installBundledProjectDependencies(
+    directory, runtimePackageDirectory, runtimeModulesDirectory, signal);
   const currentData = () => account.workspace?.()?.runs ?? localAccountDirectory();
   const isBuiltinProjectDirectory = (directory: string): boolean => {
     const [id, builds, stamp, subdir, ...rest] = path.relative(path.join(currentData(), 'projects'), directory).split(path.sep);
@@ -371,10 +374,12 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       const combined = AbortSignal.any([signal, controller.signal]);
       return templates.create(input, combined, creationAllocator(combined));
     },
-    createRunDraft: !desktop ? undefined : (input, signal = controller.signal) => {
+    createRunDraft: !desktop ? undefined : async (input, signal = controller.signal) => {
       assertAvailable();
       const combined = AbortSignal.any([signal, controller.signal]);
-      return templates.createRunDraft(input, combined, creationAllocator(combined));
+      const project = await templates.createRunDraft(input, combined, creationAllocator(combined));
+      if (runtimeModulesDirectory && (await selectedRuntime()).source === 'bundled') await installFromBundle(project.directory, combined);
+      return project;
     },
     openProjectSchedules: !desktop ? undefined : async (project, openRun) => {
       const scope = await captureScope();
@@ -389,7 +394,12 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     },
     requestServerProjectId: account.platform ? registerSourceProjectId : undefined,
     readLocalProjectId: async directory => (await readProjectDeclarationFromDirectory(directory)).projectId,
-    installDependencies: async (directory, signal, log) => installProjectDependencies({ directory, signal: AbortSignal.any([signal, controller.signal]), log, runtime: await selectedRuntime() }),
+    installDependencies: async (directory, signal, log) => {
+      const combined = AbortSignal.any([signal, controller.signal]);
+      const runtime = await selectedRuntime();
+      if (runtime.source === 'bundled' && await installFromBundle(directory, combined)) return;
+      await installProjectDependencies({ directory, signal: combined, log, runtime });
+    },
     installDownloadedDependencies: async (directory, signal, log) => {
       const runtime = await selectedRuntime();
       assertAvailable();
