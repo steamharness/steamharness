@@ -7,22 +7,27 @@ import ts from 'typescript';
 const source = await readFile(new URL('../upstream/vscode/src/vs/workbench/electron-browser/parts/titlebar/titlebarPart.ts', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, experimentalDecorators: true } }).outputText;
 
-test('native macOS controls use the embedded header height at every zoom and restore the IDE height', () => {
+function nativeTitlebarFixture({ isMacintosh = false, isWindows = false } = {}) {
   const updates = [], mode = { steam: false }, chrome = { height: 52 };
   let zoom = 1;
   class BrowserTitlebarPart { layout() {} get hasStudioModeSwitcher() { return true; } get minimumHeight() { return 35; } }
-  const common = { BrowserTitlebarPart, BrowserTitleService: class {}, isMacintosh: true,
+  const common = { BrowserTitlebarPart, BrowserTitleService: class {}, isMacintosh, isWindows, SIDE_BAR_FOREGROUND: 'sideBar.foreground',
     getWindow: () => ({}), getWindowId: () => 7, getZoomFactor: () => zoom, useWindowControlsOverlay: () => true,
     studioModeState: mode, studioWindowChrome: chrome };
   const service = () => () => {};
   const module = { exports: {} };
   runInNewContext(compiled, { module, exports: module.exports, require: () => new Proxy(common, { get: (object, key) => key in object ? object[key] : service }) });
   const native = Object.create(module.exports.NativeTitlebarPart.prototype);
-  native.element = { offsetWidth: 1400 };
+  native.element = { style: { backgroundColor: 'rgb(245, 245, 245)', color: 'rgb(28, 28, 28)' } };
   native.configurationService = {};
   native.nativeHostService = { updateWindowControls: options => updates.push(options) };
+  return { native, mode, updates, setZoom: value => { zoom = value; } };
+}
+
+test('native macOS controls use the embedded header height at every zoom and restore the IDE height', () => {
+  const { native, mode, updates, setZoom } = nativeTitlebarFixture({ isMacintosh: true });
   for (const scale of [1, .8, 1.5]) {
-    zoom = scale; mode.steam = true;
+    setZoom(scale); mode.steam = true;
     // A hidden grid title bar may report zero. Native buttons must remain in the content header.
     native.layout(1400, 0);
     assert.equal(updates.at(-1).height, Math.round(52 * scale));
@@ -32,6 +37,41 @@ test('native macOS controls use the embedded header height at every zoom and res
   }
   native.isStudioLaunchpad = true;
   assert.equal(native.hasStudioModeSwitcher, false, 'the resident launchpad must not create the floating IDE mode switcher');
+});
+
+test('native Windows controls follow the visible Steam header and restore IDE colors and height', () => {
+  const { native, mode, updates, setZoom } = nativeTitlebarFixture({ isWindows: true });
+  const dock = { offsetHeight: 52 };
+  native.windowsSteamControlsDock = dock;
+  let sidebarForeground = '#252525';
+  native.getColor = id => id === 'sideBar.foreground' ? sidebarForeground : undefined;
+  native.updateWindowControlStyles();
+  assert.equal(updates.at(-1).backgroundColor, native.element.style.backgroundColor);
+
+  for (const scale of [1, .8, 1.5]) {
+    setZoom(scale);
+    mode.steam = true;
+    dock.offsetHeight = 52;
+    native.updateSteamWindowControls();
+    assert.equal(updates.at(-2).height, Math.round(52 * scale));
+    assert.equal(updates.at(-2).horizontalInset, undefined);
+    assert.equal(updates.at(-1).backgroundColor, '#00000000');
+    assert.equal(updates.at(-1).foregroundColor, sidebarForeground);
+
+    dock.offsetHeight = 40;
+    native.layout(1400, 0);
+    assert.equal(updates.at(-1).height, Math.round(40 * scale));
+    const calls = updates.length;
+    native.layout(900, 0);
+    assert.equal(updates.length, calls, 'a width change leaves the native height alone');
+
+    mode.steam = false;
+    native.updateSteamWindowControls();
+    assert.equal(updates.at(-2).height, Math.round(35 * scale));
+    assert.equal(updates.at(-1).backgroundColor, native.element.style.backgroundColor);
+    assert.equal(updates.at(-1).foregroundColor, native.element.style.color);
+    sidebarForeground = '#dddddd';
+  }
 });
 
 test('macOS fullscreen keeps a populated title bar in Auto and respects an explicit hide preference', async () => {
