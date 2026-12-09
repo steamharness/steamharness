@@ -1,4 +1,8 @@
 {
+  "command.upgradeStoreInstallation": "Upgrade Store Installation",
+  "command.requestStorePublication": "Request Store Publication",
+  "command.submitStoreProjectVersion": "Submit Version for Review",
+  "command.openStorePublishingConsole": "Open Store Publishing Console",
   "context.retry": "Retry",
   "context.open": "Open",
   "context.edit": "Edit",

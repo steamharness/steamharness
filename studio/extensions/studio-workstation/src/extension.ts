@@ -241,12 +241,17 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
     }
   });
   register('studio.internalReadPublishedProjects', async (ids: string[]) => {
-    const records = await vscode.commands.executeCommand<Record<string, ProjectListingPresentation & {coverKey?: string}>>('studio.internalReadListingAppearance', ids).then(value => value, () => undefined);
+    const installs = readProjectHistory(context).imported.filter(project => ids.includes(project.id) && project.storeRelease);
+    if (!installs.length) return {};
+    const entries = [...new Set(installs.map(project => project.storeRelease!.entryId))];
+    const records = await vscode.commands.executeCommand<Record<string, ProjectListingPresentation & {coverKey?: string}>>('studio.internalReadListingAppearance', entries).then(value => value, () => undefined);
     if (!records) return undefined;
-    return Object.fromEntries(Object.entries(records).map(([id, listing]) => {
+    return Object.fromEntries(installs.flatMap(project => {
+      const listing = records[project.storeRelease!.entryId];
+      if (!listing) return [];
       const display = projectPresentation('', listing.projectCard, 'workflow', listing);
-      return [id, {name:display.name, avatarUrl:display.avatarUrl, accentColor:display.projectCard.iconBackgroundColor,
-        backgroundColor:display.backgroundColor, coverKey:listing.coverKey}];
+      return [[project.id, {name:display.name, avatarUrl:display.avatarUrl, accentColor:display.projectCard.iconBackgroundColor,
+        backgroundColor:display.backgroundColor, coverKey:listing.coverKey}]];
     }));
   });
   register('studio.internalDetectProjectTypes', async (uris: string[]) => {
@@ -342,6 +347,12 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
     inspect: (paths, options) => launcher.inspect(paths, options),
     start: (...args) => launcher.start(...args),
     localAssistantDirectory: launcher.localAssistantDirectory,
+    readProjectDeclaration: launcher.readProjectDeclaration,
+    reidentifyInstalledProject: launcher.reidentifyInstalledProject,
+    listStoreInstallations: entryId => readProjectHistory(context).imported
+      .filter(project => project.storeRelease?.entryId === entryId && project.uri.startsWith('file:'))
+      .map(project => vscode.Uri.parse(project.uri).fsPath),
+    packProject: launcher.packProject,
     prepareDownloadedProject: launcher.prepareDownloadedProject,
     readSidebarEntries: launcher.readSidebarEntries,
     async avatar(uri) { return (await icons.resolveMany([uri]))[0]?.avatarUrl; },

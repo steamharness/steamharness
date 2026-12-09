@@ -8,7 +8,6 @@ import type { AccountController } from './workflow-auth';
 import { projectVersion, type Project } from './workflow-types';
 import type { WindowAppearance } from './project-window-appearance';
 import type { CreatedProject, PendingProjectSetup, ProjectCreationDialog, ProjectCreationDialogResult, StartProject, StudioStartState } from './start-page-types';
-import type { ProjectVersionStatus } from './steamharness-server-projects';
 import { rememberImportedProjects, type RecentProject } from './projects';
 import { updateProjectHistory } from './project-history';
 import { chooseProjectWindow, openProjectFolder, type ProjectWindowOptions } from './project-window';
@@ -53,8 +52,6 @@ interface ProjectSource {
   getProjects(): Project[];
   getAppearance?(project: Project): WindowAppearance;
   onDidChangeProjects: vscode.Event<void>;
-  getVersionStatus(project: Project): ProjectVersionStatus;
-  onDidChangeVersions: vscode.Event<void>;
 }
 
 function summarizeProjects(source: ProjectSource, roots: Set<string>, recent: ReadonlyMap<string, RecentProject>): StartProject[] {
@@ -83,7 +80,7 @@ function summarizeProjects(source: ProjectSource, roots: Set<string>, recent: Re
     return { uri: project.uri, projectId: project.id || undefined, storeImported: appearance?.storeImported ?? recent.get(project.uri)?.storeImported, distribution: project.distribution === 'release' ? 'release' : recent.get(project.uri)?.distribution === 'download' ? 'download' : 'source',
       defaultEntry: project.defaultEntry, name: appearance?.name ?? project.aggregateName, description: project.manifest?.description,
       version: projectVersion(project), projectType: entries.length > 1 ? 'aggregate' : defaultType, folderPath: project.folderPath,
-      avatarUrl, entries, update: source.getVersionStatus(project) };
+      avatarUrl, entries };
   });
 }
 
@@ -101,7 +98,6 @@ export class StudioStartController implements vscode.Disposable {
   private visibilityRevision = 0;
   private interval?: ReturnType<typeof setInterval>;
   private timer?: ReturnType<typeof setTimeout>;
-  private versionTimer?: ReturnType<typeof setTimeout>;
   private readonly creation = new AbortController();
   private installationLog?: { id: string; uri: vscode.Uri; text: string };
   private readonly setupLogReads = new Map<string, Promise<string> | undefined>();
@@ -184,7 +180,6 @@ export class StudioStartController implements vscode.Disposable {
     this.subscriptions.push(projects.onDidChangeProjects(schedule), recent.onDidChangeTreeData(schedule), account.onDidChange(schedule),
       onDidChangeStartRecommendations(schedule),
       vscode.workspace.onDidChangeWorkspaceFolders(schedule),
-      projects.onDidChangeVersions(() => { clearTimeout(this.versionTimer); this.versionTimer = setTimeout(() => this.publish(), 150); }),
       vscode.workspace.onDidGrantWorkspaceTrust(() => this.resumeProjectSetup()),
       vscode.window.onDidChangeWindowState(state => { if (state.focused) { this.resumeProjectSetup(); } }));
     this.publish();
@@ -377,10 +372,6 @@ export class StudioStartController implements vscode.Disposable {
           await this.beginInstallationLog(project.id);
           logReady = true;
           log(`\nProject: ${project.name} (${project.directory})\n`);
-          if (project.idAllocationError) {
-            const message = t('Project created without a server ID. You can run it locally and request an ID later in steamharness.json. {0}', project.idAllocationError);
-            log(`${message}\n`); void vscode.window.showWarningMessage(message);
-          }
           signal.throwIfAborted();
           if (!project.dependenciesInstalled) {
             report(t('Installing Dependencies'));
@@ -525,7 +516,7 @@ export class StudioStartController implements vscode.Disposable {
     this.disposed = true; ++this.revision; this.creation.abort();
     this.setupLogReads.clear();
     this.recommendationsAbort?.abort();
-    clearTimeout(this.timer); clearTimeout(this.versionTimer); clearTimeout(this.logTimer); clearInterval(this.interval);
+    clearTimeout(this.timer); clearTimeout(this.logTimer); clearInterval(this.interval);
     void this.flushInstallationLog();
     for (const subscription of this.subscriptions) { subscription.dispose(); }
   }

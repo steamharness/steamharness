@@ -1,10 +1,10 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { cp, lstat, mkdir, readFile, stat } from 'node:fs/promises';
+import { cp, lstat, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { createTempDirectory, defaultProjectParentDirectory } from '@steamharness/project-manifest/filesystem';
 import { PROJECT_RELEASE_FILE } from '@steamharness/project-manifest/release';
-import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
+import { readProjectReleaseSync, readReleaseStructureSync, releaseHash, sealProjectRelease } from '@steamharness/project-manifest/release-node';
 import { downloadedStudioProject } from '../../../upstream/vscode/src/vs/platform/window/common/studioReleaseProject';
 import type { ImportedProject } from './projects';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { createProjectCliEnvironment } from './workflow-cli-process';
 import { nodeRuntimeEnvironment, type NodeRuntime } from './node-runtime';
 import { t } from './localization';
 import type { CreatedProject, ProjectCreationInput, StartTemplate } from './start-page-types';
-import type { CreateProjectFromTemplateRequest, TemplateProjectRegistration } from '../../../vendor/project-templates/project-templates';
+import type { CreateProjectFromTemplateRequest } from '../../../vendor/project-templates/project-templates';
 import { projectRuntimeDirectory, projectRuntimeSpec, readProjectRuntimeArchives } from '../../../vendor/project-templates/project-runtime-packages';
 import type { RuntimeDependencyManager } from './project-runtime-dependencies-node';
 import { removeWithRetry, renameWithRetry } from './filesystem-node';
@@ -23,7 +23,7 @@ interface TemplateModule {
   validateProjectName(value: string): string;
   listProjectTemplates(): Promise<Array<Omit<StartTemplate, 'name' | 'description'> & { name: Record<string, string>; description: Record<string, string> }>>;
   createProjectFromTemplate(input: CreateProjectFromTemplateRequest): Promise<CreatedProject>;
-  createJsonSummaryDraft(input: Omit<CreateProjectFromTemplateRequest, 'templateId' | 'allocateProjectId' | 'deferProjectId'> & { options: unknown }, allocate?: CreateProjectFromTemplateRequest['allocateProjectId']): Promise<CreatedProject>;
+  createJsonSummaryDraft(input: Omit<CreateProjectFromTemplateRequest, 'templateId'> & { options: unknown }): Promise<CreatedProject>;
 }
 
 export { defaultProjectParentDirectory };
@@ -57,16 +57,15 @@ export function projectTemplatesRuntime(extensionDirectory: string, locale: stri
       return (await (await module()).listProjectTemplates()).map(template => ({ id: template.id, projectType: template.projectType, kind: template.kind,
         name: template.name[language] || template.name.en, description: template.description[language] || template.description.en }));
     },
-    create: async (input: { templateId: string; name: string; parentDirectory: string }, signal?: AbortSignal,
-      allocateProjectId?: (project: TemplateProjectRegistration) => Promise<string>): Promise<CreatedProject> => {
+    create: async (input: { templateId: string; name: string; parentDirectory: string }, signal?: AbortSignal): Promise<CreatedProject> => {
       await validate(input);
       signal?.throwIfAborted();
       const dependencySource = await dependencies();
       if (input.parentDirectory === defaultProjectParentDirectory()) { await mkdir(input.parentDirectory, { recursive: true }); }
-      return (await module()).createProjectFromTemplate({ ...input, ...dependencySource, signal, allocateProjectId, deferProjectId: !allocateProjectId });
+      return (await module()).createProjectFromTemplate({ ...input, ...dependencySource, signal });
     },
-    createRunDraft: async (input: { name: string; parentDirectory: string; options: unknown }, signal?: AbortSignal, allocate?: CreateProjectFromTemplateRequest['allocateProjectId']): Promise<CreatedProject> => {
-      return (await module()).createJsonSummaryDraft({ ...input, ...await dependencies(), signal }, allocate);
+    createRunDraft: async (input: { name: string; parentDirectory: string; options: unknown }, signal?: AbortSignal): Promise<CreatedProject> => {
+      return (await module()).createJsonSummaryDraft({ ...input, ...await dependencies(), signal });
     },
     prepare: async (projectDirectory: string, nodePath: string, signal: AbortSignal, runtime?: NodeRuntime): Promise<boolean> => {
       // Use a fresh process so a long-lived extension host cannot retain an SDK from before a reinstall.
@@ -260,4 +259,21 @@ export async function installProjectDependencies(options: { directory: string; s
   }
   // New projects often share cached registry metadata even before they have a lockfile.
   await run(manager, manager === 'pnpm' ? ['install', '--prefer-offline', '--reporter=append-only'] : ['install', '--no-audit', '--no-fund']);
+}
+
+/** Rebind an already verified release to the identity of the local installation. */
+export async function reidentifyInstalledProject(directory: string, id: string, metadata: Record<string, unknown>): Promise<void> {
+  const release = readProjectReleaseSync(directory);
+  if (!release) throw new Error('The compiled project release is missing.');
+  const structures = release.entries.map(entry => ({ entry, structure: readReleaseStructureSync(directory, entry.entryId)! }));
+  const filename = path.join(directory, 'steamharness.json');
+  const manifest = JSON.parse(await readFile(filename, 'utf8'));
+  delete manifest.store;
+  await writeFile(filename, JSON.stringify({ ...manifest, id, ...metadata }));
+  for (const { entry, structure } of structures) {
+    structure.report.projectId = id;
+    await writeFile(path.join(directory, entry.structure), JSON.stringify(structure));
+  }
+  const { files: _files, ...releaseInfo } = release;
+  sealProjectRelease(directory, { ...releaseInfo, projectId: id, buildId: releaseHash(`${release.buildId}:${id}`) });
 }

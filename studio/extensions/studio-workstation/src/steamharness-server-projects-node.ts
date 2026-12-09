@@ -10,7 +10,7 @@ import { isTransientProjectRead, isUnregisteredProjectError, type UploadRevision
 import { isProjectUuid } from '../../../../shared/workflow-ids/index';
 import { normalizeProjectEntry } from '@steamharness/project-manifest';
 import { isDeepStrictEqual } from 'node:util';
-import type { TemplateProjectRegistration } from '../../../vendor/project-templates/project-templates';
+type TemplateProjectRegistration = Pick<import('@steamharness/project-manifest').ProjectDeclaration, 'name' | 'entries' | 'defaultEntry'> & { projectCard?: unknown; projectInfo?: unknown };
 import { nodeRuntimeEnvironment, type NodeRuntime } from './node-runtime';
 import { renameWithRetry, removeWithRetry } from './filesystem-node';
 

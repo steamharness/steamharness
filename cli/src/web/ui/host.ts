@@ -13,7 +13,6 @@ import { ProjectWindowChrome } from './window-chrome';
 import { chooseConversationFiles } from './conversation-file-picker';
 import { captureHostPaths, type FileImport } from './conversation-drop';
 import { webLinkTarget } from './output-file-links';
-import { ProjectServerCreateDialog } from './project-server-create';
 import { acquireHostKeyboard } from './host-keyboard';
 import { prepareImageFiles } from './image-cropper';
 
@@ -198,19 +197,12 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
       if (applicationId && applicationId !== message.project.id) { location.reload(); return; }
       applicationId = message.project.id;
     }
-    projectCreation.update(message);
     if (message.type === 'state' && message.account) { accountPanel?.update(message.account); }
     emit(message);
   }, options.live, options.connectionBanner, () => recovery.recover(), returnTicket, options.conversationPage);
   const request = async (message: Message) => {
     for (const entry of await connection.request(message)) { handleReply(entry); }
   };
-  const projectCreation = new ProjectServerCreateDialog(async message => {
-    const replies = await connection.request(message);
-    for (const reply of replies) handleReply(reply);
-    return replies;
-  });
-  addEventListener('pagehide', () => projectCreation.close());
   addEventListener('message', event => {
     if (window.parent === window || event.source !== window.parent || event.data?.type !== 'workflow-host') { return; }
     if (event.data.keyboardVersion !== undefined) keyboard.enable(event.data.keyboardVersion);
@@ -337,7 +329,6 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     if (event.data.command === 'new' || event.data.command === 'history') { emit({ type: 'assistant-command', command: event.data.command }); }
   });
   const handleReply = (reply: Message) => {
-    projectCreation.update(reply);
     if (reply.type === 'trace-run') {
       trace.receive(reply);
       if (!trace.active) { handleReply({ type: 'preview', title: t("Trace"), content: reply.run }); }
@@ -425,8 +416,6 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     },
     postMessage: async (message) => {
       if (message.type === 'open-account') { accountPanel?.open(); return; }
-      if (message.type === 'open-project-create') { void projectCreation.open(); return; }
-      if (message.type === 'create-cloud-project') { await projectCreation.create(); return; }
       if (message.type === 'open-server-project') {
         if (serverProjectHost && currentProjectId) {
           const requestId = crypto.randomUUID();

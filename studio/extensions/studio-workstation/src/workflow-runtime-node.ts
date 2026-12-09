@@ -1,7 +1,8 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createProjectCliEnvironment, prepareProjectDistributionCli } from './workflow-cli-process';
 import { t } from './localization';
 import { AggregateWebHostPool } from './workflow-host-pool';
-import { upgradeServerProject } from './workflow-project-update-node';
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { userHomeDirectory } from '@steamharness/project-manifest/filesystem';
@@ -20,16 +21,13 @@ import { createStudioControlHandler, STUDIO_CONTROL_ENTRY_ID, studioControlWorks
 import { startStudioControlBridge, type StudioControlBridge } from './studio-control-bridge';
 import { createStudioAnalysisHandler, studioAnalysisProjects } from './studio-analysis';
 import { createImportRuntimePreparer, hasImportedRuntime } from './project-import-runtime-node';
-import { projectTemplatesRuntime, installProjectDependencies, installBundledProjectDependencies, defaultProjectParentDirectory } from './project-create-node';
+import { projectTemplatesRuntime, reidentifyInstalledProject, installProjectDependencies, installBundledProjectDependencies, defaultProjectParentDirectory } from './project-create-node';
 import { inspectRuntimeDependencies, replaceRuntimeDependencies } from './project-runtime-dependencies-node';
 import { createRuntimeNpmLatest } from './project-runtime-npm-node';
 import { configuredNodeRuntime } from './node-runtime-configuration';
-import { nodeRuntimeEnvironment, type NodeRuntime } from './node-runtime';
+import { nodeRuntimeEnvironment } from './node-runtime';
 import type { ProjectType } from './projects';
-import { allocateServerProjectId, uploadServerProject, downloadServerProject } from './steamharness-server-projects-node';
-import type { TemplateProjectRegistration } from '../../../vendor/project-templates/project-templates';
 import { ProjectServerClient } from './steamharness-server-projects';
-import { registerSourceProjectId } from './project-registration-node';
 import { readStudioKanbanDiagnostics, type StudioKanbanHost } from './studio-kanban';
 import type { Connection } from './workflow-auth-client';
 import { readSidebarProjectEntries } from './project-sidebar-node';
@@ -85,20 +83,6 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const localDesktop = !vscode.env.remoteName && typeof vscode.env.uiKind === 'number' && vscode.env.uiKind === vscode.UIKind.Desktop;
   const localProjectHost = localDesktop || browser;
   const desktop = !browser && localDesktop;
-  const creationAllocator = (signal: AbortSignal) => {
-    const connection = account.platform ? account.getConnection() : undefined;
-    if (!connection) return undefined;
-    return async (project: TemplateProjectRegistration) => {
-      const changed = new AbortController();
-      const assertCurrent = () => {
-        const active = account.getConnection();
-        if (active?.serverUrl !== connection.serverUrl || active.accessToken !== connection.accessToken) throw new Error(t('Account changed. Try again.'));
-      };
-      const subscription = account.onDidChange(() => { try { assertCurrent(); } catch (error) { changed.abort(error); } });
-      try { return await allocateServerProjectId({ project, connection, signal: AbortSignal.any([signal, changed.signal]), assertCurrent }); }
-      finally { subscription.dispose(); }
-    };
-  };
   let desktopManager: ReturnType<typeof registerDesktopCredentialManager> | undefined;
   const botCredentials = createBotCredentialInteraction(context, undefined, () => currentData(), desktop
     ? (...args) => (desktopManager ??= registerDesktopCredentialManager(context))(...args) : undefined);
@@ -314,24 +298,6 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       .map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name }));
     if (!assistantWorkspaceAvailable(assistant, folders)) { throw new Error(t("Assistant workspace is no longer available.")); }
   };
-  const transfer = async <T>(signal: AbortSignal, action: (options: {
-    cliEntry: string; runtimeDirectory: string; nodePath: string; runtime: NodeRuntime; connection: NonNullable<ReturnType<AccountController['getConnection']>>; signal: AbortSignal;
-  }) => Promise<T>): Promise<T> => {
-    assertAvailable(false);
-    const connection = account.getConnection();
-    if (!connection) { throw new Error(t('Sign in to SteamHarness Server first.')); }
-    const changed = new AbortController();
-    const subscription = account.onDidChange(state => {
-      if (state.status !== 'checking' && JSON.stringify(account.getConnection()) !== JSON.stringify(connection)) { changed.abort(); }
-    });
-    try {
-      const runtimeDirectory = await assistantDirectory();
-      const combined = AbortSignal.any([signal, controller.signal, changed.signal]);
-      combined.throwIfAborted();
-      const runtime = await selectedRuntime();
-      return await action({ cliEntry: (await resolveProjectCli(runtimeDirectory)).entry, runtimeDirectory, nodePath: runtime.nodePath, runtime, connection, signal: combined });
-    } finally { subscription.dispose(); }
-  };
   const prepareRuntime = createImportRuntimePreparer();
   const prepareDownloadedProject: NonNullable<Launcher['prepareDownloadedProject']> = async (project, signal, log) => {
     assertAvailable();
@@ -381,12 +347,12 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     createProject: async (input, signal = controller.signal) => {
       assertAvailable(false);
       const combined = AbortSignal.any([signal, controller.signal]);
-      return templates.create(input, combined, creationAllocator(combined));
+      return templates.create(input, combined);
     },
     createRunDraft: !desktop ? undefined : async (input, signal = controller.signal) => {
       assertAvailable();
       const combined = AbortSignal.any([signal, controller.signal]);
-      const project = await templates.createRunDraft(input, combined, creationAllocator(combined));
+      const project = await templates.createRunDraft(input, combined);
       if (runtimeModulesDirectory && (await selectedRuntime()).source === 'bundled') await installFromBundle(project.directory, combined);
       return project;
     },
@@ -401,7 +367,6 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       scope.lifetime.signal.throwIfAborted();
       openProjectSchedules(context, workflowSchedules, project, target, openRun, scope.lifetime.signal);
     },
-    requestServerProjectId: account.platform ? registerSourceProjectId : undefined,
     readLocalProjectId: async directory => (await readProjectDeclarationFromDirectory(directory)).projectId,
     installDependencies: async (directory, signal, log) => {
       const combined = AbortSignal.any([signal, controller.signal]);
@@ -425,16 +390,18 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       assertAvailable(); const runtime = await selectedRuntime();
       return prepareProjectDistributionCli(project.folderPath, runtime.nodePath, snapshot, AbortSignal.any([signal, controller.signal]), progress, runtime, snapshot ? project.entryId : undefined, authRoot);
     },
-    uploadProject: !account.platform ? undefined : (project, releaseLog, signal, progress, publicationRevisions) => {
+    readProjectDeclaration: readProjectDeclarationFromDirectory,
+    reidentifyInstalledProject,
+    packProject: async (directory, output, signal) => {
       assertAvailable();
-      return transfer(signal, options => uploadServerProject({ ...options, projectId: project.id, version: project.manifest?.version ?? '', directory: project.folderPath, releaseLog, progress, publicationRevisions }));
-    },
-    downloadProject: !account.platform ? undefined : (projectId, version, signal, progress) => transfer(signal, options => downloadServerProject({ ...options, projectId, version,
-      parentDirectory: defaultProjectParentDirectory(), progress, prepare: prepareDownloadedProject })),
-    upgradeProject: !account.platform ? undefined : (project, version, signal, progress, beforeReplace, afterReplace) => {
-      assertAvailable();
-      return transfer(signal, options => upgradeServerProject({ ...options, projectId: project.id, version,
-        directory: project.folderPath, expectedVersion: project.manifest?.version ?? '', parentDirectory: defaultProjectParentDirectory(), progress, beforeReplace, afterReplace }));
+      const runtime = await selectedRuntime();
+      const { entry } = await resolveProjectCli(await assistantDirectory());
+      const manifest = JSON.parse(await readFile(path.join(directory, 'steamharness.json'), 'utf8'));
+      if (typeof manifest.id !== 'string' || !/^[a-f0-9-]{36}$/i.test(manifest.id)) throw new Error('Invalid local project UUID.');
+      await promisify(execFile)(runtime.nodePath, [entry, 'workspace', 'pack', manifest.id, '--layout', 'project', '--path', directory, '--output', output], {
+        cwd: directory, windowsHide: true, timeout: 10 * 60_000, signal: AbortSignal.any([signal, controller.signal]),
+        env: { ...createProjectCliEnvironment(process.env, undefined, runtime), STEAMHARNESS_WORKSPACE_PACKS_DIR: path.dirname(output) },
+      });
     },
     updateAnalysisProjects: projects => { analysisProjects = [...projects]; },
     holdProjectReplacement: async (directory, signal) => {

@@ -18,10 +18,11 @@ interface LayerAccount {
   registerModelCatalogProvider?: (provider: UserModelCatalogProvider) => vscode.Disposable;
 }
 
-type LayerProjects = Pick<Launcher, 'inspect' | 'start' | 'prepareDownloadedProject' | 'localAssistantDirectory' | 'readSidebarEntries'> & {
+type LayerProjects = Pick<Launcher, 'inspect' | 'start' | 'readProjectDeclaration' | 'reidentifyInstalledProject' | 'packProject' | 'prepareDownloadedProject' | 'localAssistantDirectory' | 'readSidebarEntries'> & {
   avatar(uri: string): Promise<string | undefined>;
   libraryIdentity(uri: string): Promise<{ avatarUrl?: string; accentColor?: string }>;
   recentFolderUris(): string[];
+  listStoreInstallations(entryId: string): string[];
 };
 type LayerSidebar = Pick<ProjectSidebar, 'registerHosted' | 'prepareHostedInLaunchpad' | 'showHostedInLaunchpad' | 'overrideAssistant' | 'setWorkspaceProjects'>;
 

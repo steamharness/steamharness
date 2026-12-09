@@ -1,49 +1,10 @@
 ---
-title: "Server Workspace CLI"
-description: "Manage Server source drafts, published versions, and downloads."
+title: "Workspace CLI"
+description: "Pack projects locally and manage account connections and runtime files."
 ---
 
-<span id="workspace-static-project-management"></span>
-<span id="identity-and-ownership"></span>
-<span id="transfer-and-configuration"></span>
+# Workspace CLI
 
-# Server Workspace CLI
+Run `pnpm exec steamharness workspace --help` from the project folder. Use [`workspace pack`](/en/cli/workspace/pack) to create a local archive. `workspace login`, `status`, and `logout` manage the account connection. Use `file-upload`, `file-download`, and `file-delete` for runtime files.
 
-`steamharness workspace` manages project source and immutable Server versions. Dependencies, builds, and execution remain local; Server processes static archives.
-
-Except for local commands such as `pack`, `help`, `status`, and `logout`, Workspace commands **require a Server connection**. Packing never reads platform credentials.
-
-## From sign-in to download
-
-```sh
-pnpm exec steamharness workspace login --server <server-url>
-pnpm exec steamharness workspace status
-pnpm exec steamharness workspace pack <project-id> --path . --output project.tgz
-pnpm exec steamharness workspace upload <project-id> --path .
-pnpm exec steamharness workspace publish <project-id> --release-log "Update entries"
-pnpm exec steamharness workspace versions <project-id>
-pnpm exec steamharness workspace download <project-id> --target latest --path ./downloaded
-```
-
-One archive contains every registered entry, dependency declaration, and Kanban artifact. It excludes Git, `node_modules`, runtime data, and credentials. After download, install dependencies and check resource grants and entry bindings.
-
-If a download fails, check `errMessage` first. See [workspace download](/en/cli/workspace/download) for permission errors and incompatible releases.
-
-## Registration and ownership
-
-Client creation requests a Server identity. The CLI can explicitly create a project and replace the local aggregate identity with `upload --create`; `--group-id` selects its group. Confirm the intended identity and ownership first.
-
-Project membership and group inheritance use fixed roles.
-
-## Transfers and configuration
-
-| Operation | Purpose |
-| --- | --- |
-| `upload --file` | Upload an existing archive |
-| `upload --no-wait`, `preparation` | Submit preparation, then inspect its result |
-| `file-upload`, `file-download`, `file-delete` | Manage business files |
-| `--server`, `--token` | Override connection settings explicitly |
-
-Configuration templates, schemes, snapshots, and attachments are scoped to entries. Keep credentials in host configuration.
-
-See [workspace help](/en/cli/workspace/help) for the complete command list.
+Enhanced Studio and Store handle project publication and distribution.

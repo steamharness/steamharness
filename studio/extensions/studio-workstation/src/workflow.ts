@@ -13,9 +13,7 @@ import { AssistantViewProvider, type AssistantConversation, type BotManagementPa
 import { ToolInstances } from './tool-instances';
 import { TraceView } from './workflow-trace-view';
 import { InfoView } from './workflow-info-view';
-import { resourceProjectDirectories, rememberDownloadedProjects, rememberSourceProject } from './project-catalog';
-import { VersionsView } from './workflow-versions-view';
-import type { ProjectVersionStatus } from './steamharness-server-projects';
+import { resourceProjectDirectories } from './project-catalog';
 import { assistantWorkspaceAvailable } from './assistant-workspace';
 import { bindProjectClipboard } from './workflow-clipboard';
 import { bindProjectPathPicker } from './workflow-path-picker';
@@ -35,7 +33,6 @@ import { SideResourcePreview } from './workflow-resource-preview';
 import type { ProjectSidebar } from './project-sidebar';
 import { findProjectCandidates, ignoredProjectDirectories } from './project-candidates';
 import { registerRuntimeDependencyIndicators } from './project-runtime-dependency-lenses';
-import { registerProjectIdentityIndicators, type ProjectIdentityIndicators } from './project-identity-lenses';
 import type { ProjectDependencyProgress } from './project-dependency-progress';
 
 class ProjectCatalog {
@@ -55,8 +52,6 @@ class ProjectCatalog {
 export async function activateProject(context: vscode.ExtensionContext, launcher: Launcher, output: vscode.OutputChannel, account: AccountController, projectIcons: ProjectIcons,
   sidebar: ProjectSidebar, dependencyProgress: ProjectDependencyProgress): Promise<{
   getProjects(): Project[]; getAppearance(project: Project): WindowAppearance; onDidChangeProjects: vscode.Event<void>;
-  identities?: ProjectIdentityIndicators;
-  getVersionStatus(project: Project): ProjectVersionStatus; onDidChangeVersions: vscode.Event<void>;
 }> {
   const provider = new ProjectCatalog();
   const listings = new PublishedProjectLookup();
@@ -76,9 +71,6 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   const resourceBindings = new Map<vscode.WebviewPanel, vscode.Disposable[]>();
   context.subscriptions.push(sideResourcePreview);
   context.subscriptions.push(fileIcons);
-  const versionStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 109);
-  versionStatus.name = t('Project Updates');
-  versionStatus.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
   const workspaces = new Map<vscode.WebviewPanel, { panel: vscode.WebviewPanel; project: Project; session: WebSession; running: boolean; loaded: boolean; ready: Promise<void>; close(): Promise<void>; openConversation(id: string): void; openBotPanel(panel: BotManagementPanel): void }>();
   const findWorkspace = (project: Project, primary = false) => {
     const candidates = [...workspaces.values()].filter(entry => projectWindowKey(entry.project) === projectWindowKey(project) && (!primary || entry.panel.viewType === 'studio.project'));
@@ -164,10 +156,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     projectWindows.update(provider.projects, activeProject());
     const target = currentProject();
     trace.update(provider.projects, target);
-    versions.update(provider.projects, target);
     void info.update(provider.projects, target);
     toolInstances.update(provider.projects, target);
-    updateVersionEntry();
     updateRuntimeDependencyStatus?.();
     void vscode.commands.executeCommand('setContext', 'studio.projectAvailable', !!target);
     const workspace = target ? findWorkspace(target) : undefined;
@@ -180,16 +170,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       releaseProject ? appearance(releaseProject) : undefined,
       lockedWindow && !releaseProject ? releaseIssue : undefined); }
   };
-  const updateVersionEntry = (): void => {
-    const project = currentProject();
-    if (!project || project.assistant || project.builtin) { versionStatus.hide(); return; }
-    const update = versions.getVersionStatus(project);
-    if (update.status !== 'upgrade') { versionStatus.hide(); return; }
-    versionStatus.text = t('$(arrow-circle-up) {0} \u2192 {1}', update.localVersion!, update.serverVersion!);
-    versionStatus.tooltip = t('Update available for {0}. Local: {1}. Server: {2}. Choose where to upgrade.', project.name, update.localVersion!, update.serverVersion!);
-    versionStatus.command = { command: 'studio.upgradeProject', title: t('Upgrade Project'), arguments: [{ uri: project.uri }] };
-    versionStatus.show();
-  };
+
   const scheduleEntry = (): void => {
     if (disposed) { return; }
     clearTimeout(entryTimer);
@@ -417,10 +398,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
             if (!closed && chrome && chrome.revision >= windowChrome.revision) { windowChrome = chrome; syncWindowChrome(); }
           }, () => undefined);
         }
-        if (message?.type === 'workflow-project-upload' && message.version === 1 && launcher.uploadProject && !project.assistant && !closed && projectAvailable(project)) {
-          void vscode.commands.executeCommand('studio.uploadProject', { uri: project.sourceUri ?? project.uri }).then(undefined, error => output.appendLine(`Project upload: ${String(error)}`));
-          return;
-        }
+
         if (!sidebar && message?.type === 'workflow-user-settings' && message.version === 1) {
           void openProjectUserSettings(message).catch(error => output.appendLine(`User settings: ${String(error)}`));
           return;
@@ -455,7 +433,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const renderFrame = () => {
         previousAppearance = readAppearance();
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, 'viewType' in panel && panel.viewType === 'studio.project'), conversationView, !project.assistant && !!launcher.uploadProject, account.platform, !launcher.previewWeb, selection, { workflowDraft: !!draft, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, 'viewType' in panel && panel.viewType === 'studio.project'), conversationView, false, account.platform, !launcher.previewWeb, selection, { workflowDraft: !!draft, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;
@@ -659,20 +637,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       return release;
     } catch (error) { release.dispose(); throw error; }
   };
-  const prepareUpgrade = (project: Project, signal: AbortSignal): Promise<vscode.Disposable> => {
-    if (!projectAvailable(project)) throw new Error(t('The project is no longer available for upgrading.'));
-    return prepareProjectReplacement(project.uri, signal, true);
-  };
-  const identities = account.platform && launcher.requestServerProjectId ? registerProjectIdentityIndicators(context, account, launcher.requestServerProjectId, root => {
-    if (lockedWindow) return false;
-    const project = provider.projects.find(project => project.uri === root);
-    if (project && readProjectHistory(context).imported.some(copy => copy.uri === root && copy.id === project.id && copy.version && copy.version === project.manifest?.version)) return false;
-    return project ? !project.assistant && !project.builtin && !project.releasePreview : !!vscode.workspace.workspaceFolders?.some(folder => folder.uri.toString() === root);
-  }, provider.onDidChange, (root, signal) => prepareProjectReplacement(root, signal, false),
-  (uri, id, name) => rememberSourceProject(context, { uri, id, name })) : undefined;
-  const versions = new VersionsView(context, launcher, account, output, prepareUpgrade,
-    (projects, replacedRoot) => rememberDownloadedProjects(context, projects, replacedRoot), account.platform, context.subscriptions, undefined, identities);
-  const info = new InfoView(context, versions, true, context.subscriptions, appearance);
+  const info = new InfoView(context, true, context.subscriptions, appearance);
   const toolInstances = new ToolInstances(context, (kind, subscriptions, restored) => {
     if (kind === 'trace') {
       const instance = new TraceView(context, openProject, output, trace, subscriptions);
@@ -683,12 +648,10 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, restored ? 'restore' : 'new'), false, subscriptions);
       return { update() {}, resolve: view => instance.resolveWebviewView(view) };
     }
-    const instance = kind === 'info' ? new InfoView(context, versions, false, subscriptions, appearance)
-      : new VersionsView(context, launcher, account, output, prepareUpgrade,
-        (projects, replacedRoot) => rememberDownloadedProjects(context, projects, replacedRoot), false, subscriptions, versions, identities);
+    const instance = new InfoView(context, false, subscriptions, appearance);
     return { update: (projects, preferred) => instance.update(projects, preferred), resolve: view => instance.resolveWebviewView(view),
       selectProject: () => instance.selectProject() };
-  }, account.platform);
+  }, false);
   const inspectProjects = async (epoch: number): Promise<void> => {
     if (upgrading.size) { return; }
     if (!launcher.available || !vscode.workspace.isTrusted) { releaseIssue = { message: vscode.workspace.isTrusted ? t('Project transfers are unavailable in this extension host.') : t('Trust the current workspace first.') }; provider.projects = []; launcher.updateAnalysisProjects?.([]); provider.refresh(); updateEntry(); return; }
@@ -800,10 +763,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     if (findWorkspace(project, true)?.running) { panel.dispose(); return; }
     await trackProjectOpening(key, panel, createWorkspace(project, panel, undefined, vscode.ViewColumn.One, undefined, false, project.projectType === 'bot' ? 'restore' : undefined));
   } };
-  context.subscriptions.push(launcher, provider, projectWindows, versionStatus, versions.onDidChangeVersions(updateVersionEntry),
+  context.subscriptions.push(launcher, provider, projectWindows,
     vscode.window.registerTreeDataProvider('studio.projects', projectWindows),
     vscode.window.registerWebviewPanelSerializer('studio.project', projectSerializer),
     vscode.window.registerWebviewPanelSerializer('studio.projectTool', projectSerializer),
+    register('studio.internalHoldProjectReplacement', (directory: string, signal: AbortSignal) => prepareProjectReplacement(vscode.Uri.file(directory).toString(), signal, false)),
     register('studio.internalOpenProjectSchedules', async (target: { uri?: string; entryId?: string } = {}) => {
       if (!launcher.openProjectSchedules || !vscode.workspace.isTrusted) throw new Error(t('Schedules are available for trusted local Workflow source projects.'));
       let project: Project | undefined;
@@ -998,6 +962,5 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   await initialScan;
   projectScanReady = true;
   updateEntry();
-  return { identities, getProjects: () => [...provider.projects], getAppearance: appearance, onDidChangeProjects: provider.onDidChange,
-    getVersionStatus: project => versions.getVersionStatus(project), onDidChangeVersions: versions.onDidChangeVersions };
+  return { getProjects: () => [...provider.projects], getAppearance: appearance, onDidChangeProjects: provider.onDidChange };
 }

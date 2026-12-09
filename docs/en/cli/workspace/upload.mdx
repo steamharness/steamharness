@@ -1,35 +1,8 @@
 ---
 title: "workspace upload"
-description: "Upload a source archive and wait for static preparation."
+description: "Retired Server project command."
 ---
-
-<span id="upload-an-aggregate"></span>
 
 # workspace upload
 
-Use `workspace upload` to replace a Server project's source draft. The upload covers every registered entry in the aggregate.
-
-## Command
-
-```sh
-pnpm exec steamharness workspace upload <project-id> --path .
-```
-
-Sign in, confirm project registration and write access, install dependencies, build static entries, and run `steamharness check .` before uploading.
-
-## Upload options
-
-| Option | Purpose |
-| --- | --- |
-| `--path` | Pack and upload a source directory |
-| `--file` | Upload an existing archive |
-| `--mode release` | Build or refresh the release and upload its compiled files |
-| `--no-wait` | Return a preparation job; inspect it with `preparation <project-id> <job-id>` |
-
-Server replaces the draft only after static validation succeeds. It installs no dependencies and executes no project code. Continue with [publish](/en/cli/workspace/publish) to create an immutable version.
-
-For release uploads, Server preserves the compiled entries and project version and applies the current project name, avatar, and declarations to the draft. Publication requires a valid file inventory; modified releases and releases with missing files are rejected.
-
-## Data and credentials
-
-Archives include code, dependency manifests, configuration definitions, and Kanban artifacts, while filtering host credentials and runtime data. Check project access again after changing accounts or environments. See [pack](/en/cli/workspace/pack) for file rules.
+This command has been retired. Use Enhanced Studio and Store to publish and install project versions. Use [`workspace pack`](/en/cli/workspace/pack) to prepare a local archive.

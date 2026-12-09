@@ -13,7 +13,7 @@ import { createAssistantDependencyFixture } from './assistant-dependency-fixture
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-runtime-node.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const require = createRequire(import.meta.url);
 
-test('new projects and Workflow drafts register once with the connected project account, not offline', async t => {
+test('new projects and Workflow drafts are local with or without a platform account', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-allocation-account-')); t.after(() => rm(directory, { recursive: true, force: true }));
   const allocationRuntime = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-runtime-node.ts'], bundle: true,
     platform: 'node', format: 'cjs', external: ['vscode'], write: false,
@@ -22,15 +22,15 @@ test('new projects and Workflow drafts register once with the connected project 
         export const defaultProjectParentDirectory = () => '/projects';
         export const installProjectDependencies = async () => {};
         export const installBundledProjectDependencies = async () => false;
+        export const reidentifyInstalledProject = async () => {};
         export const installedProjectFormat = async () => 'download';
         const create = async (input, signal, allocate) => {
-          signal.throwIfAborted(); const project = { ...input, id: '', projectType: 'workflow', directory: input.parentDirectory };
-          if (allocate) try { project.id = await allocate({ name: 'Created', entries:[{entryId:'main',type:'workflow',name:'Created',root:'.',entry:'index.ts'}],defaultEntry:'main',projectInfo:{platformSupport:{mode:'agnostic'}} }); }
-          catch (error) { project.idAllocationError = error.message; }
-          return project;
+          signal.throwIfAborted();
+          if (allocate) throw new Error('unexpected network allocator');
+          return { ...input, id: require('node:crypto').randomUUID(), projectType: 'workflow', directory: input.parentDirectory };
         }; export const projectTemplatesRuntime = () => ({ create, createRunDraft: create });` }));
     } }] });
-  const assigned = '784af2d9-240a-45d1-a659-452a21867934', requests = []; let connection, afterPost;
+  const requests = []; let connection;
   const account = { platform: true, getConnection: () => connection, onDidChange: () => ({ dispose() {} }), connect: () => assert.fail('Do not initiate login on creation') };
   const module = { exports: {} };
   const disposable = { dispose() {} };
@@ -39,19 +39,16 @@ test('new projects and Workflow drafts register once with the connected project 
     workspace: { onDidChangeConfiguration: () => disposable, isTrusted: true, getConfiguration: () => ({ get: () => '', inspect: () => ({ defaultValue: 'auto' }) }) } };
   runInNewContext(allocationRuntime.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
     process, AbortController, AbortSignal, URL, Buffer, setTimeout, clearTimeout, queueMicrotask,
-    fetch: async (url, init) => { const body = JSON.parse(init.body); requests.push({ url, body, method: init.method }); afterPost?.();
-      return Response.json({ errCode: 0, data: { projectId: assigned, defaultEntry: body.defaultEntry, entries: body.entries } }); },
+    fetch: async (url) => { requests.push(url); throw new Error('Unexpected network request'); },
   });
   const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: directory }, subscriptions: [] }, account); t.after(() => runtime.dispose());
   const input = { name: 'Created', templateId: 'workflow-starter', parentDirectory: directory };
-  assert.equal((await runtime.createProject(input)).id, '');
-  assert.equal((await runtime.createRunDraft(input)).id, ''); assert.deepEqual(requests, []);
+  const offline = [(await runtime.createProject(input)).id, (await runtime.createRunDraft(input)).id];
   connection = { serverUrl: 'http://127.0.0.1:7126', accessToken: 'test' };
-  assert.equal((await runtime.createProject(input)).id, assigned); assert.equal((await runtime.createRunDraft(input)).id, assigned);
-  assert.equal(requests.length, 2); assert.ok(requests.every(r => r.method === 'POST' && r.url.endsWith('/api/projects') && r.body.visibility === 'private' && !('projectId' in r.body)));
-  afterPost = () => { connection = undefined; };
-  const changed = await runtime.createProject(input); assert.equal(changed.id, ''); assert.match(changed.idAllocationError, /was not written/);
-  assert.equal(requests.length, 3);
+  const online = [(await runtime.createProject(input)).id, (await runtime.createRunDraft(input)).id];
+  assert.equal(new Set([...offline, ...online]).size, 4);
+  for (const id of [...offline, ...online]) assert.match(id, /^[a-f0-9-]{36}$/);
+  assert.deepEqual(requests, []);
   const cancelled = new AbortController(); cancelled.abort();
   await assert.rejects(runtime.createProject(input, cancelled.signal), /abort/i);
 });

@@ -107,7 +107,7 @@ test('release chrome displays project identity and filters authoring tools', asy
   const after = [...tools.element.querySelectorAll('[data-tool]')].map(node => node.dataset.tool);
   assert.ok(!after.includes('editor')); assert.ok(!after.includes('assistant')); assert.ok(!after.includes('versions')); assert.ok(after.includes('trace'));
   native.studioModeState.state = { ...native.studioModeState.state, platform: true };
-  tools.render(); assert.ok(tools.element.querySelector('[data-tool="versions"]'));
+  tools.render(); assert.equal(tools.element.querySelector('[data-tool="versions"]'), null);
   assert.equal(native.isStudioSteamToolAvailable('editor'), false);
   caption.dispose(); tools.dispose(); dom.window.close();
 });

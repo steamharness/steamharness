@@ -48,6 +48,7 @@ interface CliOptions {
   target?: string;
   releaseLog?: string;
   mode?: ProjectDistributionMode;
+  layout?: "workspace" | "project";
   file?: string;
   mimeType?: string;
   output?: string;
@@ -149,9 +150,6 @@ export async function main(
     case "pack":
       await commandPack(parsed);
       return;
-    case "upload":
-      await commandUpload(parsed);
-      return;
     case "file-upload":
       await commandFileUpload(parsed);
       return;
@@ -160,18 +158,6 @@ export async function main(
       return;
     case "file-delete":
       await commandFileDelete(parsed);
-      return;
-    case "preparation":
-      await commandPreparation(parsed);
-      return;
-    case "download":
-      await commandDownload(parsed);
-      return;
-    case "publish":
-      await commandPublish(parsed);
-      return;
-    case "versions":
-      await commandVersions(parsed);
       return;
     case "health":
       await commandHealth(parsed);
@@ -256,7 +242,7 @@ async function commandStatus(parsed: ParsedArgs): Promise<void> {
 
 async function commandPack(parsed: ParsedArgs): Promise<void> {
   const projectName = requirePositional(parsed, 0, "workflow");
-  const archivePath = await packProject(projectName, parsed.options.output, parsed.options.path, parsed.options.mode);
+  const archivePath = await packProject(projectName, parsed.options.output, parsed.options.path, parsed.options.mode, parsed.options.layout);
 
   console.log(JSON.stringify({ archivePath }, null, 2));
 }
@@ -527,6 +513,7 @@ async function packProject(
   outputPath: string | undefined,
   sourcePath: string | undefined,
   mode: ProjectDistributionMode = "auto",
+  layout: "workspace" | "project" = "workspace",
 ): Promise<string> {
   if (!projectName || /[\\/\u0000-\u001f:*?"<>|]/.test(projectName) || /[. ]$/.test(projectName)
     || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(projectName)) throw new Error("Project name must be a single portable directory name.");
@@ -546,10 +533,11 @@ async function packProject(
     : path.join(packsDir, `${projectName}-${createTimestamp()}.tgz`);
 
   try {
-    await mkdir(path.join(stagingDir, "workspace", "workflow"), { recursive: true });
+    const sourceRoot = layout === "project" ? stagingRoot : path.join(stagingDir, "workspace", "workflow");
+    await mkdir(sourceRoot, { recursive: true });
     await mkdir(path.dirname(archivePath), { recursive: true });
     const distribution = await resolveProjectDistribution(projectDir, mode, { progress: message => process.stderr.write(message + "\n") });
-    await stageProjectSource({ projectDir: distribution.directory, projectName, stagingRoot: path.join(stagingDir, "workspace", "workflow") });
+    await stageProjectSource({ projectDir: distribution.directory, projectName, stagingRoot: sourceRoot });
     const result = await runCommand("tar", ["-czf", archivePath, "-C", stagingDir, "."], {
       cwd: repoRoot,
       env: { ...withoutPlatformEnvironment(process.env), COPYFILE_DISABLE: "1" },
@@ -939,6 +927,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case "--version":
         throw new Error(i18n.t("versionOptionUnsupported", { ns: "cli" }));
+      case "--layout": {
+        const layout = requireValue(rest, ++index, "--layout");
+        if (layout !== "workspace" && layout !== "project") throw new Error("--layout must be workspace or project.");
+        options.layout = layout;
+        break;
+      }
       case "--mode": {
         const mode = requireValue(rest, ++index, "--mode");
         if (!["auto", "source", "release"].includes(mode)) throw new Error("--mode must be auto, source, or release.");

@@ -1,34 +1,8 @@
 ---
 title: "workspace download"
-description: "Download a draft, latest release, or exact historical version."
+description: "Retired Server project command."
 ---
-
-<span id="download-an-aggregate"></span>
 
 # workspace download
 
-Use `workspace download` to retrieve the complete aggregate while preserving entry-relative directories. The account must have the required source access.
-
-## Command
-
-```sh
-pnpm exec steamharness workspace download <project-id> --target latest --path ./downloaded
-```
-
-| `--target` | Download |
-| --- | --- |
-| `draft` | Current draft |
-| `latest` | Latest published version |
-| Exact version | The corresponding historical snapshot |
-
-## Validation and installation
-
-The target project directory is created only after entry files and hashes pass validation. Missing files, damaged inventories, runtime data, or unregistered `dist/` files fail the download and trigger temporary-file cleanup.
-
-If the Server rejects a download, the command exits with a nonzero status and returns the Server's reason in `errMessage`. For an incompatible older release, choose another version or ask the publisher to rebuild from source with the current tools and publish a new version. Signing in again won't change the archive.
-
-Install dependencies in the downloaded directory. Rebuild modified static entries, then run `steamharness check .`.
-
-## Resource access
-
-Archives contain neither credentials nor host runtime data. Check project access again after changing accounts or Servers.
+This command has been retired. Use Enhanced Studio and Store to publish and install project versions. Use [`workspace pack`](/en/cli/workspace/pack) to prepare a local archive.

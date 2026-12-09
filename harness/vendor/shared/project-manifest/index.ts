@@ -71,7 +71,18 @@ export function normalizeProjectManifest(value: unknown): ProjectManifest {
 /** Parse the authored root document. Child configurations are loaded only for explicit registrations. */
 function rootDocument(value: unknown): Record<string, unknown> {
   const input = record(value, PROJECT_MANIFEST_FILE);
-  if (Object.keys(input).some(key => !["id", "name", "version", "description", "defaultEntry", "entries", "projectCard", "projectInfo", "builtinRelease", "release", "distribution"].includes(key))) throw new Error(`${PROJECT_MANIFEST_FILE} contains unsupported fields.`);
+  if (Object.keys(input).some(key => !["id", "name", "version", "description", "defaultEntry", "entries", "projectCard", "projectInfo", "builtinRelease", "release", "distribution", "store", "storeInstall"].includes(key))) throw new Error(`${PROJECT_MANIFEST_FILE} contains unsupported fields.`);
+  // Studio persists distribution metadata at the aggregate root. Runtime identity still comes from id.
+  for (const key of ["store", "storeInstall"] as const) {
+    if (input[key] === undefined) continue;
+    const binding = record(input[key], key);
+    const fields = key === "store" ? ["origin", "entryId"] : ["origin", "entryId", "releaseId"];
+    if (Object.keys(binding).some(field => !fields.includes(field)) || typeof binding.origin !== "string" || !binding.origin
+      || typeof binding.entryId !== "string" || !PROJECT_UUID_PATTERN.test(binding.entryId)
+      || key === "storeInstall" && (typeof binding.releaseId !== "string" || !PROJECT_UUID_PATTERN.test(binding.releaseId))) {
+      throw new Error(`${PROJECT_MANIFEST_FILE}.${key} contains invalid Store metadata.`);
+    }
+  }
   if (input.distribution !== undefined) {
     const distribution = record(input.distribution, "distribution");
     if (distribution.kind !== "release" || distribution.version !== 1 || Object.keys(distribution).some(key => !["kind", "version"].includes(key))) throw new Error("Unsupported project distribution format. Upgrade the host.");

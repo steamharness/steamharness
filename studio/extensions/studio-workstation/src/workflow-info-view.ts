@@ -5,7 +5,6 @@ import * as vscode from 'vscode';
 import { projectWindowAppearance, entryAvatar } from './project-window-appearance';
 import { projectDisplayName, projectWindowKey, type Project } from './workflow-types';
 import { projectInfoItems, type InfoItem, type InfoState } from './workflow-info';
-import type { ProjectVersionStatus } from './steamharness-server-projects';
 
 export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
   private view?: vscode.WebviewView;
@@ -19,9 +18,8 @@ export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
   private loadedUri?: string;
   private display?: { name: string; avatarUrl: string };
 
-  constructor(private readonly context: vscode.ExtensionContext, private readonly versions: {
-    getVersionStatus(project: Project): ProjectVersionStatus; onDidChangeVersions: vscode.Event<void>;
-  }, register = true, subscriptions: vscode.Disposable[] = context.subscriptions, private readonly appearance = projectWindowAppearance) {
+  constructor(private readonly context: vscode.ExtensionContext, register = true,
+    subscriptions: vscode.Disposable[] = context.subscriptions, private readonly appearance = projectWindowAppearance) {
     subscriptions.push(this,
       ...(register ? [
       vscode.window.registerWebviewViewProvider('studio.projectInfo', this, { webviewOptions: { retainContextWhenHidden: true } }),
@@ -29,7 +27,6 @@ export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
       vscode.commands.registerCommand('studio.openInfoProjectSource', () => this.selected && vscode.commands.executeCommand('studio.openProjectSource', this.selected)),
       vscode.commands.registerCommand('studio.copyProjectInfoValue', (item?: InfoItem) => this.copy(item?.id)),
       ] : []),
-      versions.onDidChangeVersions(() => this.publish()),
     );
   }
 
@@ -83,8 +80,7 @@ export class InfoView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.view.description = this.selected && projectDisplayName(this.selected);
     this.display = this.selected && this.appearance(this.selected);
     const state: InfoState = { type: 'info-state', generation: this.generation,
-      project: this.selected && this.display && { uri: projectWindowKey(this.selected), name: this.display.name, avatarUrl: this.display.avatarUrl }, items: this.items,
-      update: this.selected && !this.selected.builtin ? this.versions.getVersionStatus(this.selected) : undefined };
+      project: this.selected && this.display && { uri: projectWindowKey(this.selected), name: this.display.name, avatarUrl: this.display.avatarUrl }, items: this.items };
     void this.view.webview.postMessage(state);
   }
 

@@ -284,15 +284,10 @@ test('the shipped template runtime uses the host locale and exact bundled versio
   const card = manifest.projectCard;
   assert.equal(card.icon, 'workflow');
   assert.ok(getProjectCardColorContrastRatio(card.iconColor, card.iconBackgroundColor) >= 4.5);
-  assert.equal(created.id, ''); assert.equal(manifest.id, '');
-  const assignedId = '78648759-bcde-4fd5-b3bd-9a2dd46a7192';
-  const records = [];
-  const online = await runtime.create({ ...input, name: 'Connected' }, undefined, async record => { records.push(record); return assignedId; });
-  assert.equal(records.length, 1); assert.equal(online.id, assignedId);
-  const registered = JSON.parse(await readFile(path.join(online.directory, 'steamharness.json'), 'utf8'));
-  assert.equal(registered.id, assignedId); assert.deepEqual(registered.projectCard, records[0].projectCard);
-  const failed = await runtime.create({ ...input, name: 'Disconnected' }, undefined, async () => { throw new Error('offline'); });
-  assert.equal(failed.id, ''); assert.equal(failed.idAllocationError, 'offline'); assert.ok((await readFile(path.join(failed.directory, 'index.ts'))).length);
+  assert.match(created.id, /^[a-f0-9-]{36}$/);
+  assert.equal(manifest.id, created.id);
+  const independent = await runtime.create({ ...input, name: 'Independent' });
+  assert.notEqual(independent.id, created.id);
 
   const bundled = path.join(directory, 'local bundle');
   const local = projectTemplatesRuntime(extension, 'en', bundled);

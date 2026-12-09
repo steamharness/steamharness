@@ -1,5 +1,4 @@
 import type { RecentProject } from './projects';
-import type { ProjectVersionStatus } from './steamharness-server-projects';
 import type { StartRecommendationsState } from './start-page-recommendations-types';
 
 export interface StartTemplate {
@@ -44,7 +43,6 @@ export interface StartProject {
   folderPath: string;
   avatarUrl: string;
   entries: StartProjectEntry[];
-  update: ProjectVersionStatus;
 }
 export interface PendingProjectSetup extends CreatedProject {
   /** When present, id is the setup key and projectId is the manifest ID, which can be empty. */

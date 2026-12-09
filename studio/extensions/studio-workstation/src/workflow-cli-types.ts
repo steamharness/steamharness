@@ -81,6 +81,9 @@ export interface Launcher {
   openProjectSchedules?(project: Project, openRun: (id: string, liveUrl?: string) => Promise<void>): Promise<void>;
   requestServerProjectId?(directory: string, source: string, groupId: string | undefined, connection: Connection, signal: AbortSignal, assertCurrent: () => void, mode?: 'register' | 'independent'): Promise<string>;
   installDependencies?(directory: string, signal: AbortSignal, log: (message: string) => void): Promise<void>;
+  readProjectDeclaration?(directory: string): Promise<{ name: string; entries: unknown[]; defaultEntry: string }>;
+  reidentifyInstalledProject?(directory: string, id: string, metadata: Record<string, unknown>): Promise<void>;
+  packProject?(directory: string, output: string, signal: AbortSignal): Promise<void>;
   prepareDownloadedProject?(project: { directory: string; id: string; version: string }, signal: AbortSignal, log: (message: string) => void): Promise<void>;
   installDownloadedDependencies?(directory: string, signal: AbortSignal, log: (message: string) => void): Promise<void>;
   hasProjectDependencies?(directory: string): Promise<boolean>;

@@ -46,7 +46,6 @@ import { pathReferences } from './conversation-paths';
 import { projectMentionFiles } from './mention-files';
 import { importDroppedEntries, resolveDroppedPaths } from './dropped-paths';
 import { defaultServerUrl } from '../service-url';
-import { ProjectServerCreation } from './project-server-create';
 import { projectServerBrowserLink } from './project-server-link';
 import { botMemoryDirectoryError, botMemoryDirectoryScope, createWebBotMemoryDirectories, runtimeDataDirectory } from './project-data-directory';
 import { readFolderBotProfile } from './folder-bot-profile';
@@ -393,11 +392,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   };
   let conversationController: ConversationController | undefined;
   let kanbanController: KanbanController | undefined;
-  const projectCreation = new ProjectServerCreation(project, () => connection,
-    () => account.status === 'authenticated' && account.user ? `${authIdentity}\n${account.user.userId}` : '',
-    () => ({ kind: 'project-unavailable', projectId: project.id }), async () => {
-      await stopForAuthentication();
-    });
   let configurationSignature = '';
   // The built-in assistant has local profiles, not a Server project publication.
   // Its AI connection continues to use the authenticated runtime account.
@@ -605,7 +599,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     authCheck?.abort();
     const check = authCheck = new AbortController();
     const changed = identity !== authIdentity;
-    if (changed) projectCreation.close();
     authIdentity = identity;
     const candidate = identity && serverUrl && token ? { serverUrl: serverUrl.replace(/\/+$/, ''), accessToken: token } : undefined;
     if (changed || !connection) {
@@ -664,7 +657,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   if (options.initialPlatform?.project || options.initialPlatform?.ai || hostConnection || hostAiConnection) await refreshAuth();
   authenticationInitialized = true;
   const { capability, cookie } = credentials;
-  let replacementId: string | undefined;
   let origin = '';
   const signInReturnUrl = () => new URL(`${options.mount?.basePath ?? ''}/`, origin).href;
   let signInHandoff: { state: string; previousClientId: string; ticket: string; selectedId?: string } | undefined;
@@ -709,7 +701,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const held: Array<() => void> = [];
     try {
     checkPage();
-    if (replacementId || message.applicationId && message.applicationId !== `${project.id}:${project.entryId}`) { throw new Error(t('The application ID changed. The new application is opening.')); }
+    if (message.applicationId && message.applicationId !== `${project.id}:${project.entryId}`) { throw new Error(t('The application ID changed. The new application is opening.')); }
     if (typeof message.type !== 'string') { throw new Error('Invalid message.'); }
     if (message.projectUri && message.projectUri !== project.uri) { throw new Error('Project changed.'); }
     if (message.type === 'project-reload') {
@@ -739,12 +731,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const url = await projectServerBrowserLink(selected, project.id);
       if (connection?.serverUrl !== selected.serverUrl || connection.accessToken !== selected.accessToken) throw new Error(t('The project or account changed. Check the connection again.'));
       return [{ type: 'project-server-open-url', url }];
-    }
-    if (message.type === 'project-server-create-prepare') return [{ type: 'project-server-create-context', context: await projectCreation.prepare(message.personal === true) }];
-    if (message.type === 'project-server-create-cancel') { projectCreation.cancel(message.token); return []; }
-    if (message.type === 'project-server-create-confirm') {
-      replacementId = await projectCreation.confirm(message);
-      return [{ type: 'project-server-created', projectId: replacementId }];
     }
     if (message.type === 'ready') await configurations.refresh().catch(() => undefined);
     if (message.type === 'kanban-refresh') {
@@ -1327,7 +1313,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           if (!concurrent) { mutations = task; }
           pendingMessages.add(task);
           try { await task; } finally { pendingMessages.delete(task); }
-          if (replacementId) { response.once('finish', identityChanged); }
           json(response, 200, { messages: messages.map(message => message.type === 'state' || message.type === 'project-configuration-result' || message.type === 'project-configuration-upload-result' ? message : redactProjectData(message, [...sensitiveTokens], false)) }); return;
         }
         if (url.pathname.startsWith('/api/file/') && request.method === 'GET') {
@@ -1351,7 +1336,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     })().catch(error => { if (!response.headersSent) { json(response, 400, { message: String(redactProjectData((error as Error).message, [...sensitiveTokens])) }); } else { response.end(); } });
   });
   try { if (!options.mount) await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(options.port ?? 0, '127.0.0.1', () => { server.off('error', reject); resolve(); }); }); }
-  catch (error) { projectCreation.close(); ownership?.close(); configurations.close(); resources.close(); conversationController?.dispose(); projectController?.dispose(); await kanbanController?.close(); runtime.dispose(); throw error; }
+  catch (error) { ownership?.close(); configurations.close(); resources.close(); conversationController?.dispose(); projectController?.dispose(); await kanbanController?.close(); runtime.dispose(); throw error; }
   origin = options.mount?.origin ?? `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   activity = createLocalActivityWriter(activityDirectory, project, () => ({
     identity: connection && account.user ? `${connection.serverUrl}\n${account.user.userId}` : '', runs: summarizeLocalRuns(projectController?.runs, conversationController?.sessions),
@@ -1630,7 +1615,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       credentialLifetime.abort();
       conversationPages?.close();
       entryObservers.clear();
-      projectCreation.close();
       authEpoch++; authCheck?.abort();
       clearInterval(historyPoll);
       clearInterval(workflowPoll);

@@ -1,4 +1,8 @@
 {
+  "command.upgradeStoreInstallation": "升级商店项目",
+  "command.requestStorePublication": "申请发布项目",
+  "command.submitStoreProjectVersion": "提交版本审核",
+  "command.openStorePublishingConsole": "打开 Store 发布控制台",
   "context.retry": "重试",
   "context.open": "打开",
   "context.edit": "编辑",

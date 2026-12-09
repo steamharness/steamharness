@@ -1,0 +1,110 @@
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 5728ef3024a..39ac89483fc 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -351,7 +351,7 @@ export class StudioStartView extends Disposable {
+ 
+ 	private renderProject(root: HTMLElement, project: StudioOverviewProject & { lastOpened?: number }, platform: boolean, text: (key: string) => string): void {
+ 		const t = this.t;
+-		const { uri, entries, defaultEntry, update, folderPath, distribution = 'source' } = project;
++		const { uri, entries, defaultEntry, folderPath, distribution = 'source' } = project;
+ 		const actions: HTMLButtonElement[] = [];
+ 		const action = (label: string, icon: string, command: string, entryId?: string, css = 'lp-outline') => {
+ 			const button = this.button(label, icon, command, entryId === undefined ? { uri } : { uri, entryId }, `studio-project-action ${css}`);
+@@ -364,20 +364,17 @@ export class StudioStartView extends Disposable {
+ 		if (distribution === 'source') {
+ 			const sourceEntry = primary ?? entries.find(entry => entry.available);
+ 			if (sourceEntry) { action(text('source'), 'code', 'studio.openProjectSource', sourceEntry.entryId); }
+-			if (platform) { action(text('upload'), 'cloud-upload', 'studio.uploadProject'); }
+-		}
+-		if (update?.status === 'upgrade') {
+-			const upgrade = action(text('upgrade'), 'arrow-circle-up', 'studio.upgradeProject');
+-			upgrade.disabled = !update.canDownload || !!update.busy;
+-			if (!update.canDownload) { upgrade.title = text('downloadUnavailable'); }
++			if (platform) {
++				action(t('Request Store Publication', '申请发布项目'), 'cloud-upload', 'studio.publishProjectToStore');
++				action(t('Submit Version for Review', '提交版本审核'), 'package', 'studio.submitStoreProjectVersion');
++			}
++		} else if (platform && project.storeImported) {
++			action(t('Upgrade Store Installation', '升级商店项目'), 'arrow-circle-up', 'studio.upgradeStoreInstallation');
+ 		}
+-		const status = update?.status === 'upgrade' ? 'updateAvailable' : update?.status === 'current' ? 'upToDate' : update?.status === 'ahead' ? 'localNewer' : undefined;
+-		const extraFacts: [string, string | undefined][] = [[text('serverVersion'), update?.status !== 'unavailable' ? update?.serverVersion : undefined],
+-			[t('Update status', '更新状态'), status ? text(status) : undefined]];
+ 		const view = this.projectView(project);
+ 		append(root, projectDetails({ ...project, kind: 'folder', path: folderPath, distribution,
+ 			entries: entries.map(entry => ({ ...entry, type: entry.projectType, primary: entry.entryId === defaultEntry })),
+-		}, t, { actions, extraFacts, currentWindow: true, usage: view.usage.element, runtimeDependencies: view.runtimeDependencies?.element,
++		}, t, { actions, currentWindow: true, usage: view.usage.element, runtimeDependencies: view.runtimeDependencies?.element,
+ 			openEntry: entryId => { void this.commands.executeCommand('studio.internalRunProjectEntry', { uri, entryId }).catch(() => undefined); } }));
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index be5b3b0e628..a084c7b88ab 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -35,7 +35,6 @@ export const studioSteamToolDefinitions = [
+ 	{ id: 'login', icon: 'sign-in', command: 'studio.openLogin' },
+ 	{ id: 'info', icon: 'package', view: 'studio.projectInfo' },
+ 	{ id: 'assistant', icon: studioBotIcon, view: 'studio.developerAssistant' },
+-	{ id: 'versions', icon: 'versions', view: 'studio.versions' },
+ 	{ id: 'trace', icon: 'history', view: 'studio.trace' },
+ 	{ id: 'terminal', icon: 'terminal', view: 'terminal' },
+ 	{ id: 'browser', icon: 'globe', command: 'simpleBrowser.show' },
+@@ -66,7 +65,7 @@ export interface StudioModeState {
+ }
+ 
+ export function isStudioSteamToolAvailable(id: string | undefined): boolean {
+-	if ((id === 'login' || id === 'versions') && !studioModeState.state.platform) { return false; }
++	if (id === 'login' && !studioModeState.state.platform) { return false; }
+ 	return !studioModeState.state.releaseOnly || id !== 'editor' && id !== 'assistant';
+ }
+ 
+diff --git a/src/vs/workbench/browser/parts/titlebar/titlebarActions.ts b/src/vs/workbench/browser/parts/titlebar/titlebarActions.ts
+index a34de727069..227701a1e9c 100644
+--- a/src/vs/workbench/browser/parts/titlebar/titlebarActions.ts
++++ b/src/vs/workbench/browser/parts/titlebar/titlebarActions.ts
+@@ -47,17 +47,6 @@ MenuRegistry.appendMenuItem(MenuId.TitleBarAdjacentCenter, {
+ });
+ 
+ 
+-MenuRegistry.appendMenuItem(MenuId.TitleBarAdjacentCenter, {
+-	command: {
+-		id: 'studio.uploadProject',
+-		get title() { return MenuRegistry.getCommand('studio.uploadProject')?.title ?? localize('studio.uploadProject', "Upload Project"); },
+-		icon: Codicon.cloudUpload
+-	},
+-	when: ContextKeyExpr.and(ContextKeyExpr.has('studio.platformAvailable'), ContextKeyExpr.has('studio.projectUploadAvailable')),
+-	group: studioProjectActionsMenuGroup,
+-	order: 1
+-});
+-
+ // --- Context Menu Actions --- //
+ 
+ export class ToggleTitleBarConfigAction extends Action2 {
+diff --git a/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts b/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
+index 64e85f77dbd..9e4ea437cea 100644
+--- a/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
++++ b/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
+@@ -565,7 +565,7 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 				toolbarOptions: {
+ 					primaryGroup: () => true,
+ 				},
+-				actionViewItemProvider: (action, options) => action instanceof MenuItemAction && ['studio.openProject', 'studio.uploadProject'].includes(action.id)
++				actionViewItemProvider: (action, options) => action instanceof MenuItemAction && action.id === 'studio.openProject'
+ 					? this.instantiationService.createInstance(StudioProjectRunActionViewItem, action, options)
+ 					: createActionViewItem(this.instantiationService, action, options),
+ 				hoverDelegate: this.hoverDelegate
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 9a8d211296b..9b18fcd91a4 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -120,7 +120,7 @@ export class StudioLaunchpadView extends Disposable {
+ 				if (!this.state?.platform) { actions.importProjects(); return; }
+ 				const choices = [
+ 					{ label: t('Local import', '本地导入'), description: t('Choose a project folder', '选择项目文件夹'), run: actions.importProjects },
+-					{ label: t('Link import', '链接导入'), description: t('Paste a Store or project share link', '粘贴商店或项目分享链接'), run: actions.importLink },
++					{ label: t('Link import', '链接导入'), description: t('Paste a Store release link', '粘贴商店版本链接'), run: actions.importLink },
+ 				];
+ 				void quickInput.pick(choices, { title: t('Import project', '导入项目') }).then(choice => choice?.run());
+ 			},
