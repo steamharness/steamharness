@@ -91,7 +91,7 @@ it('drafts a real Bot tool result and runs the independent Workflow with new JSO
     await expect(createJsonSummaryDraft({ ...repo, options: { outputName: '../unsafe.json' } })).rejects.toThrow('without folders');
     expect(await readdir(root)).not.toContain(repo.name);
     const saved = await createJsonSummaryDraft(repo);
-    expect(saved.id).toBe('');
+    expect(saved.id).toMatch(/^[a-f0-9-]{36}$/);
     await expect(createJsonSummaryDraft(repo)).rejects.toHaveProperty('code', 'directory-exists');
     for (const file of await readdir(saved.directory)) {
       const text = await readFile(path.join(saved.directory, file), 'utf8');
