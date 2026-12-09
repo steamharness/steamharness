@@ -3,6 +3,7 @@
   "nameLong": "SteamHarness",
   "studioVersion": "0.1.5",
   "studioVersionSeries": "studio",
+  "studioDefaultDisplayLanguage": "zh-cn",
   "applicationName": "studio",
   "dataFolderName": ".steamharness/studio",
   "sharedDataFolderName": ".steamharness/studio/shared",

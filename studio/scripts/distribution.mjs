@@ -211,6 +211,8 @@ export async function prepareDistribution(root = ROOT, { linkBuiltinExtension = 
       const vsix = await ensureExtensionVsix(root, extension);
       product.builtInExtensions.push({ name: extension.id, version: extension.version, sha256: extension.sha256,
         vsix: path.relative(upstream.directory, vsix).replaceAll('\\', '/'),
+        ...(extension.languagePack ? { languagePack: extension.languagePack } : {}),
+        ...(extension.licenseFile ? { licenseFile: extension.licenseFile } : {}),
         ...(extension.preserveVsixContents === true ? { preserveVsixContents: true } : {}) });
     }
   }

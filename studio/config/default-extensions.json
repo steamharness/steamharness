@@ -12,7 +12,12 @@
     "id": "MS-CEINTL.vscode-language-pack-zh-hans",
     "version": "1.131.0",
     "url": "https://open-vsx.org/api/MS-CEINTL/vscode-language-pack-zh-hans/1.131.0/file/MS-CEINTL.vscode-language-pack-zh-hans-1.131.0.vsix",
-    "sha256": "7ffc9dbe980f95942ed56752c1d6ca5f40855013aedd34cf40257929be4d1895"
+    "sha256": "7ffc9dbe980f95942ed56752c1d6ca5f40855013aedd34cf40257929be4d1895",
+    "repository": "https://github.com/microsoft/vscode-loc",
+    "license": "MIT",
+    "licenseFile": "licenses/vscode-language-pack-zh-hans/LICENSE.md",
+    "languagePack": { "id": "zh-cn", "label": "简体中文" },
+    "builtin": true
   },
   {
     "id": "yy0931.vscode-sqlite3-editor",

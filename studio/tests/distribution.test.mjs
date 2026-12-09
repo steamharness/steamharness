@@ -118,30 +118,36 @@ test('overlay entrypoints retain the registered extension identity when Node res
   assert.equal(await fs.realpath(path.join(registered, manifest.main)), owner);
 });
 
-test('default built-ins use verified VSIXs and pass through the preservation opt-in in desktop and web products', async t => {
+test('default built-ins use verified VSIXs and retain packaging and localization metadata', async t => {
   const { root, upstream } = await fixture(t);
   const defaults = JSON.parse(await fs.readFile(path.join(ROOT, 'config/default-extensions.json'), 'utf8'));
   const icons = defaults.find(extension => extension.id === 'file-icons.file-icons');
   assert.equal(icons?.builtin, true, 'The default icon theme must ship in the app, not be installed by the dev launcher.');
   const sqlite = defaults.find(extension => extension.id === 'yy0931.vscode-sqlite3-editor');
   assert.equal(sqlite?.builtin, true);
+  const chinese = defaults.find(extension => extension.languagePack?.id === 'zh-cn');
+  assert.equal(chinese?.builtin, true);
   const contents = Buffer.from('bundled extension fixture');
   const extension = { ...icons,
     url: `data:application/octet-stream;base64,${contents.toString('base64')}`,
     sha256: createHash('sha256').update(contents).digest('hex') };
   const sqliteFixture = { ...sqlite, url: extension.url, sha256: extension.sha256 };
-  await fs.writeFile(path.join(root, 'config/default-extensions.json'), JSON.stringify([extension, sqliteFixture,
+  const chineseFixture = { ...chinese, url: extension.url, sha256: extension.sha256 };
+  await fs.writeFile(path.join(root, 'config/default-extensions.json'), JSON.stringify([extension, sqliteFixture, chineseFixture,
     { id: 'example.user-extension', url: 'https://offline.invalid/do-not-download' }]));
   const { product } = await prepareDistribution(root);
   assert.deepEqual(product.builtInExtensions[0], baseProduct.builtInExtensions[0]);
-  const [, bundled, preserved] = product.builtInExtensions;
-  assert.equal(product.builtInExtensions.length, 3);
+  const [, bundled, preserved, languagePack] = product.builtInExtensions;
+  assert.equal(product.builtInExtensions.length, 4);
   assert.equal(bundled.name, extension.id);
   assert.equal(bundled.version, extension.version);
   assert.equal(bundled.sha256, extension.sha256);
   assert.equal(bundled.preserveVsixContents, undefined);
   assert.equal(preserved.name, sqlite.id);
   assert.equal(preserved.preserveVsixContents, true);
+  assert.equal(languagePack.name, chinese.id);
+  assert.deepEqual(languagePack.languagePack, chinese.languagePack);
+  assert.equal(languagePack.licenseFile, chinese.licenseFile);
   assert.deepEqual(await fs.readFile(path.resolve(upstream, bundled.vsix)), contents);
   const web = JSON.parse(await fs.readFile(path.join(upstream, 'product.overrides.json'), 'utf8'));
   assert.deepEqual(web.builtInExtensions, product.builtInExtensions);
