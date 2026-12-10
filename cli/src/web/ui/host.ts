@@ -2,6 +2,7 @@ import { bindStudioProjectAppearance } from './studio-project-appearance';
 import { t } from '../localization';
 import { AccountPanel } from './account';
 import { restoreSignInReturn } from './account-return';
+import { readRemoteViewerProfile, withRemoteViewerProfile } from './remote-viewer-profile';
 import { BrowserConnection, ConnectionError } from './connection';
 import { HostConnectionRecovery } from './connection-recovery';
 import { requestAction } from './action-dialog';
@@ -57,9 +58,20 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
   const conversationView = new URLSearchParams(location.search).get('projectView');
   const storageKey = `steamharness-web:${document.querySelector<HTMLMetaElement>('meta[name=steamharness-project]')?.content ?? location.pathname}${conversationView ? `:${conversationView}` : ''}:${location.pathname}`;
   let navigationSignature: string | undefined;
-  const emit = (message: Message) => {
+  const remoteProfile = document.body.dataset.remoteViewer === 'true' ? readRemoteViewerProfile() : undefined;
+  const dispatch = (message: Message) => {
     trace.receive(message);
     window.dispatchEvent(new MessageEvent('message', { data: message }));
+  };
+  const emit = (message: Message) => {
+    if (!remoteProfile) { dispatch(message); return; }
+    // Preserve event ordering while resolving the viewer's presentation details.
+    void remoteProfile.then(profile => {
+      if (message.type !== 'state' || !message.account) { dispatch(message); return; }
+      const account = profile ? withRemoteViewerProfile(message.account, profile) : message.account;
+      accountPanel?.update(account);
+      dispatch({ ...message, account });
+    });
   };
   const trace = new TraceBridge(message => { if (window.parent !== window) { window.parent.postMessage(message, '*'); } });
   let projectSetupHost = false, userSettingsHost = false;
@@ -197,7 +209,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
       if (applicationId && applicationId !== message.project.id) { location.reload(); return; }
       applicationId = message.project.id;
     }
-    if (message.type === 'state' && message.account) { accountPanel?.update(message.account); }
+    if (!remoteProfile && message.type === 'state' && message.account) { accountPanel?.update(message.account); }
     emit(message);
   }, options.live, options.connectionBanner, () => recovery.recover(), returnTicket, options.conversationPage);
   const request = async (message: Message) => {
