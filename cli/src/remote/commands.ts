@@ -67,7 +67,10 @@ export async function remoteCommand(action: string, argv: string[]): Promise<num
   const connection = await readOnlineConnection('project');
   if (!connection) throw new Error(text('请先运行 steamharness workspace login 登录 Server。', 'Sign in first with steamharness workspace login.'));
   const serverUrl = new URL(connection.serverUrl);
-  if (serverUrl.protocol !== 'https:') throw new Error(text('远程项目需要 HTTPS Server。', 'Remote projects require an HTTPS Server.'));
+  const localDevelopment = serverUrl.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(serverUrl.hostname);
+  if (serverUrl.protocol !== 'https:' && !localDevelopment) {
+    throw new Error(text('远程项目需要 HTTPS Server 或本机开发地址。', 'Remote projects require HTTPS or a local development address.'));
+  }
   const server = serverUrl.origin;
   const token = connection.accessToken;
   if (action === 'status') {

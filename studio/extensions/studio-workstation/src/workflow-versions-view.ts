@@ -453,7 +453,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     this.choosing = true;
     try {
       const canOpenRemote = (await vscode.commands.getCommands(true)).includes('studio.internalOpenRemoteProjectLink');
-      const isRemote = (content: string) => canOpenRemote && (/^https:\/\/[^/?#]+\/remote-projects\/[a-f\d-]{36}$/u.test(content.trim()) || /^[\w-]{12}$/u.test(content.trim()));
+      const isRemote = (content: string) => canOpenRemote && (/^(?:https:\/\/[^/?#]+|http:\/\/(?:localhost|127[.]0[.]0[.]1|\[::1\])(?::[0-9]+)?)\/remote-projects\/[a-f\d-]{36}$/u.test(content.trim()) || /^[\w-]{12}$/u.test(content.trim()));
       const link = value ?? await vscode.window.showInputBox({ title: t('Import from Link'), prompt: t('Paste the version link from Share in the Store or Console. After import, open the project from your Library.'),
         placeHolder: 'https://…/projects/…', ignoreFocusOut: true,
         validateInput: input => {

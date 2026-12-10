@@ -31,7 +31,7 @@ const hostBotTurn = new RegExp(`^${entry}/api/host-remote-turn$`, 'u');
 const messageEndpoint = new RegExp(`^${entry}/api/(?:message|workflow-draft|conversation-page|retry)$`, 'u');
 const enabledMessages = new Set([
   'bot-credential-input', 'ready', 'new', 'select', 'navigate', 'send', 'draft', 'stop', 'resolve', 'retry', 'resume', 'command', 'verify', 'usage',
-  'project-ai-catalog', 'project-configuration', 'trace', 'logs', 'export-message', 'conversation-takeover', 'conversation-fork',
+  'project-ai-catalog', 'project-configuration', 'project-reload', 'trace', 'logs', 'export-message', 'conversation-takeover', 'conversation-fork',
   'agent-open', 'agent-command', 'queue-edit', 'queue-remove', 'queue-promote', 'queue-cancel-edit', 'queue-run', 'queue-reorder',
   'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close',
   'kanban-refresh', 'kanban-bridge', 'kanban-method-state', 'kanban-method-reply', 'kanban-method-close', 'kanban-methods', 'kanban-diagnostics',

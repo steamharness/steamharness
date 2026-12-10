@@ -10,7 +10,7 @@ it('relays the project page, runtime events, Workflow actions, Bot requests, and
   for (const path of ['/', '/entries/agent/', '/entries/workflow/api/events?client=123', '/entries/board/kanban/asset.png']) {
     expect(relayPath({ path, method: 'GET' })).toBe(path);
   }
-  for (const type of ['workflow-run', 'send', 'stop', 'kanban-bridge', 'bot-credential-input']) {
+  for (const type of ['workflow-run', 'project-reload', 'send', 'stop', 'kanban-bridge', 'bot-credential-input']) {
     expect(relayPath(message(type))).toBe('/entries/agent/api/message');
   }
 });
@@ -19,7 +19,7 @@ it('denies host controls, URL traversal, filesystem imports, and settings outsid
   for (const path of ['//127.0.0.1/admin', '/entries/main/%2e%2e/api/host-workflow-schedule', '/entries/main/api/file/a%2fb']) {
     expect(() => relayPath({ path, method: 'GET' })).toThrow();
   }
-  for (const type of ['login', 'logout', 'project-reload', 'resolve-paths', 'import-drop', 'bot-credentials-manage']) {
+  for (const type of ['login', 'logout', 'resolve-paths', 'import-drop', 'bot-credentials-manage']) {
     expect(() => relayPath(message(type))).toThrow();
   }
   expect(() => relayPath(message('session-action', { action: 'import' }))).toThrow();

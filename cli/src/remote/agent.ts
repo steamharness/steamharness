@@ -56,13 +56,14 @@ function workerEnvironment(): NodeJS.ProcessEnv {
 }
 
 interface WorkerConnection { url: string; capability: string; systemUser: string; uid: number }
-interface Worker { launch: Promise<WorkerConnection>; close: () => void; grant: string }
+interface Worker { launch: Promise<WorkerConnection>; exited: Promise<void>; close: () => void; grant: string }
 function runtimeWorker(directory: string, actor: RemoteActor, launcher?: string): Worker {
   const args = [...process.execArgv, process.argv[1]!, '__remote-project-worker'];
   const child = spawn(launcher ?? process.execPath, launcher ? [process.execPath, ...args] : args, {
     stdio: ['pipe', 'pipe', 'pipe'], env: workerEnvironment(), windowsHide: true, cwd: directory,
   }) as ChildProcessWithoutNullStreams;
   child.stderr.resume();
+  const exited = new Promise<void>(resolve => child.once('close', () => resolve()));
   const encode = JSON.stringify({ directory, actor });
   const launch = new Promise<WorkerConnection>((resolve, reject) => {
     const lines = createInterface({ input: child.stdout });
@@ -72,12 +73,13 @@ function runtimeWorker(directory: string, actor: RemoteActor, launcher?: string)
     child.once('exit', () => reject(new Error('Remote project worker exited.')));
     lines.on('line', line => {
       if (line.startsWith('STEAMHARNESS_REMOTE_READY ')) {
+        clearTimeout(timer);
         try { resolve(JSON.parse(line.slice('STEAMHARNESS_REMOTE_READY '.length)) as WorkerConnection); }
         catch (error) { reject(error); }
       }
     });
     child.stdin.write(`${encode}\n`);
-    child.once('exit', () => clearTimeout(timer));
+    void exited.then(() => clearTimeout(timer));
   }).then(connection => {
     if (launcher && (connection.uid >= 0 ? connection.uid === userInfo().uid || connection.uid === 0 : connection.systemUser === userInfo().username)) {
       child.stdin.end();
@@ -90,7 +92,7 @@ function runtimeWorker(directory: string, actor: RemoteActor, launcher?: string)
     }
     return connection;
   });
-  return { launch, close: () => child.stdin.end(), grant: actor.modelGrant };
+  return { launch, exited, close: () => child.stdin.end(), grant: actor.modelGrant };
 }
 
 export async function runWorker(): Promise<number> {
@@ -214,10 +216,11 @@ export async function runAgent(directory: string, launcher?: string): Promise<nu
             const next = runtimeWorker(directory, { userId: operation.actorId, modelGrant: operation.modelGrant, serverUrl: binding.serverUrl, remoteId: binding.id },
               operation.actorId !== binding.ownerId ? launcher : undefined);
             workers.set(operation.actorId, next);
-            void next.launch.catch(() => {
-              next.close();
+            const forget = () => {
               if (workers.get(operation.actorId) === next) workers.delete(operation.actorId);
-            });
+            };
+            void next.exited.then(forget);
+            void next.launch.catch(() => { next.close(); forget(); });
             worker = next;
           }
           await forward(await worker.launch, operation.http, frame, signal);
