@@ -12,7 +12,8 @@ SteamHarness 提供开发、调试和运行本地 Kanban、Bot 与 Workflow 的 
 | `cli/` | 本地、工作区与服务器管理 CLI（命令 `steamharness`） | `@steamharness/cli` |
 | `shared/` | 跨组件源码、发布工具与 i18n 资源（18 个子包） | `@steamharness/shared-workspace`、`@steamharness/*` |
 | `studio/` | 基于 VS Code OSS 的工作站 | `studio-workstation` |
-| `docs/` | 中英文公开文档（Markdown/MDX 与导航；站点由独立工作区构建） | — |
+| `docs/` | 中英文公开文档（Markdown/MDX 与导航） | [文档站](https://pages.steamharness.yuhe.space/) |
+| `docs-site/` | 公开文档的静态站点构建 | — |
 | `build-in/build-in-developer-assistant/` | 内置小助手聚合项目（对话与 Studio Control 入口、skill 真相源） | 随 Studio 分发 |
 | `build-in/build-in-analysis/` | 内置本地与运行数据分析 | 随 Studio 分发 |
 
