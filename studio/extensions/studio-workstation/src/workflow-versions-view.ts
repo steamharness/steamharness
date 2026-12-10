@@ -452,15 +452,18 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     if (this.busy || this.choosing || this.disposed) { return; }
     this.choosing = true;
     try {
+      const canOpenRemote = (await vscode.commands.getCommands(true)).includes('studio.internalOpenRemoteProjectLink');
+      const isRemote = (content: string) => canOpenRemote && (/^https:\/\/[^/?#]+\/remote-projects\/[a-f\d-]{36}$/u.test(content.trim()) || /^[\w-]{12}$/u.test(content.trim()));
       const link = value ?? await vscode.window.showInputBox({ title: t('Import from Link'), prompt: t('Paste the version link from Share in the Store or Console. After import, open the project from your Library.'),
         placeHolder: 'https://…/projects/…', ignoreFocusOut: true,
         validateInput: input => {
           if (!input.trim()) { return t('Enter a project share link.'); }
-          if (parseStoreShareLink(input)) return undefined;
+          if (isRemote(input) || parseStoreShareLink(input)) return undefined;
           try { parseServerProjectShareLink(input); return undefined; }
           catch (error) { return error instanceof Error ? error.message : t('Enter a valid project share link.'); }
         } });
       if (link === undefined || this.disposed) { return; }
+      if (isRemote(link) && await vscode.commands.executeCommand('studio.internalOpenRemoteProjectLink', link)) return;
       const listing = parseStoreShareLink(link);
       if (listing) {
         await vscode.commands.executeCommand('studio.internalImportStoreVersion', listing.entryId, listing.version, listing.origin);

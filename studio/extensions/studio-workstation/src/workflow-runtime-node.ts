@@ -38,6 +38,7 @@ import { usingStudioWeb, studioPreview } from './remote-access-node';
 import { WorkflowScheduleRuntime } from './workflow-schedule-runtime';
 import { openProjectSchedules } from './workflow-schedule-view';
 import { createBotCredentialInteraction } from './bot-credentials';
+import { parseBotCredentialUse } from '../../../../harness/src/types/bot-credential-use';
 import { registerDesktopCredentialManager } from './desktop-bot-credential-manager';
 import { canAccessBotCredentialStorage } from './bot-credential-metadata';
 import { createBotCredentialTargetResolver } from './bot-credential-list';
@@ -255,6 +256,22 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     resolveManaged: account.platform ? uri => vscode.commands.executeCommand<ManagedUsageTarget | undefined>('studio.internalResolveFolderBotUsage', uri) : undefined,
     trusted: credentialFolderTrusted,
   });
+  if (desktop) context.subscriptions.push(vscode.commands.registerCommand('studio.internalUseRemoteProjectCredential', async (input: unknown, raw: unknown, lifetime: AbortSignal) => {
+    const credentialsUnavailable = { status: 'failed', reason: 'storage-unavailable' } as const;
+    if (!(lifetime instanceof AbortSignal) || lifetime.aborted) return credentialsUnavailable;
+    const owner = credentialOwner();
+    const scope = await captureScope();
+    let use;
+    try { use = parseBotCredentialUse(raw); } catch { return { status: 'failed', reason: 'invalid-operation' }; }
+    if (!['https.get-json', 'ssh.authenticate', 'ssh.list-directory'].includes(use.operation)) return { status: 'failed', reason: 'invalid-operation' };
+    const target = await resolveCredentialTarget(input);
+    if (!owner || !target || target === 'untrusted' || owner !== credentialOwner() || owner !== scope.workspace?.owner) return credentialsUnavailable;
+    const signal = AbortSignal.any([controller.signal, scope.lifetime.signal, lifetime]);
+    const { projectId, entryId, projectDirectory } = target.scope;
+    if (signal.aborted) return credentialsUnavailable;
+    return botCredentials({ id: projectId, folderPath: projectDirectory }, entryId, target.name,
+      { action: 'use', use }, signal, undefined, async () => !signal.aborted && owner === credentialOwner() && await target.recheck());
+  }));
   const webCredentials = browser ? registerWebBotCredentialManagement(context, credentialOwner) : undefined;
   const webCredentialTarget = async (project: Project, entryId: string) => {
     const uri = project.folderBot ? project.uri : vscode.Uri.file(project.folderPath).toString();

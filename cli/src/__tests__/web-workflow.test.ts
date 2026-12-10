@@ -40,7 +40,7 @@ function controller(saved: Partial<WorkspaceContract> = {}, legacy?: Conversatio
   const controller = new Controller(project, executor, saved, { save, legacy, changed: vi.fn(), log: vi.fn() });
   return { controller, runtime: executor, save };
 }
-async function service(legacy?: ConversationSession[]) {
+async function service(legacy?: ConversationSession[], remoteViewer?: { userId: string; serverUrl: string }) {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'workflow-workspace-'))); folders.push(directory);
   vi.stubEnv('STEAMHARNESS_CLI_AUTH_DIR', path.join(directory, 'auth')); vi.stubEnv('STEAMHARNESS_SERVER_URL', ''); vi.stubEnv('STEAMHARNESS_SERVER_ADMIN_KEY', '');
   const executor = runtime(), descriptor = { ...project, folderPath: directory, entryRoot: directory };
@@ -50,12 +50,21 @@ async function service(legacy?: ConversationSession[]) {
   const dataDir = path.join(testDataDirectory(directory));
   const historyDir = path.join(dataDir, 'projects', project.id, 'entries', project.entryId);
   if (legacy) { await mkdir(historyDir, { recursive: true }); await writeFile(path.join(historyDir, 'conversations.json'), JSON.stringify({ sessions: legacy })); }
-  const app = await startWebServer({ projectDir: directory, dataDir, runtime: executor, host: { surface: 'editor', platform: true } }); services.push(app);
+  const app = await startWebServer({ projectDir: directory, dataDir, runtime: executor, ...(remoteViewer ? { remoteViewer } : { host: { surface: 'editor', platform: true } }) }); services.push(app);
   const token = new URL(app.url).hash.slice('#session='.length);
   const post = (message: object) => fetch(`${app.origin}/api/message`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(message) });
   const state = async () => (await post({ type: 'ready' }).then(response => response.json())).messages[0];
   return { app, post, state, runtime: executor, directory, historyDir, dataDir };
 }
+
+it('uses the remote viewer identity and runs the workflow through the normal page endpoint', async () => {
+  const remote = await service(undefined, { userId: 'invited', serverUrl: 'https://console.example.test' });
+  const initial = await remote.state();
+  expect(initial.account).toMatchObject({ status: 'authenticated', user: { userId: 'invited' } });
+  const response = await remote.post({ type: 'workflow-run', entrypointId: 'main', values: { subject: 'Remote' } });
+  expect(response.ok).toBe(true);
+  await vi.waitFor(() => expect(remote.runtime.run).toHaveBeenCalledTimes(1));
+});
 
 describe('Workflow workspace controller', () => {
   it('shows the same history in two live Studio hosts and gives the idle write lease to the next runner', async () => {
