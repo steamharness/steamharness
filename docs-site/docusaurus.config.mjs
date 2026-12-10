@@ -1,9 +1,10 @@
-const origin = new URL(process.env.STEAMHARNESS_DOCS_URL || 'https://pages.steamharness.yuhe.space').origin;
+const site = new URL(process.env.STEAMHARNESS_DOCS_URL || 'https://pages.steamharness.yuhe.space');
+if (process.env.GITHUB_ACTIONS === 'true') site.protocol = 'https:';
 const prefix = (process.env.STEAMHARNESS_DOCS_BASE_PATH || '').replace(/^\/+|\/+$/gu, '');
 
 export default {
   title: 'SteamHarness',
-  url: origin,
+  url: site.origin,
   baseUrl: prefix ? `/${prefix}/` : '/',
   trailingSlash: true,
   favicon: 'brand/favicon.png',
