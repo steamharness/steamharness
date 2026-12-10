@@ -4,7 +4,8 @@ import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ROOT, git, readJSON, run } from '../distribution.mjs';
 import { packProjectRuntime } from '../../../scripts/pack-project-runtime.mjs';
-import { ensureToolchain } from './toolchain.mjs';
+import { stageWindowsToolchain } from './toolchain.mjs';
+import { ensureWindowsInnoUpdater } from '../windows-updater.mjs';
 import { stageInnoCompiler } from './windows-inno-setup.mjs';
 
 const repo = path.dirname(ROOT);
@@ -51,6 +52,8 @@ async function packageWindows() {
     npm_config_ensure: 'true',
     NODE_OPTIONS: '--max-old-space-size=4096',
   };
+  const toolchain = path.join(ROOT, '.studio/release-node');
+  await stageWindowsToolchain(toolchain);
   await pnpm(['install', '--frozen-lockfile'], repo, env);
   const bundle = path.join(ROOT, '.studio/release-runtime');
   await packProjectRuntime({ sourceRoot: repo, destination: bundle,
@@ -64,6 +67,8 @@ async function packageWindows() {
     await cp(path.join(workbench, file), path.join(destination, file), { recursive: true });
   }
   const gulp = task => run(process.execPath, [path.join(import.meta.dirname, 'windows-gulp.mjs'), task], kernel, env);
+  const innoSetup = await stageInnoCompiler(kernel, path.join(ROOT, '.studio/downloads/inno'));
+  const updater = await ensureWindowsInnoUpdater({ win32VersionedUpdate: false });
   await gulp('vscode-win32-x64-min');
   const productFile = path.join(packagedApp, 'product.json');
   const packagedProduct = await readJSON(productFile);
@@ -75,7 +80,7 @@ async function packageWindows() {
   await save(productFile, { ...packagedProduct, studioReleaseNotesBaseUrl: releaseNotes });
   const vendor = path.join(packagedApp, 'vendor');
   await cp(bundle, path.join(vendor, 'project-packages'), { recursive: true });
-  await ensureToolchain(path.join(vendor, 'node'));
+  await cp(toolchain, path.join(vendor, 'node'), { recursive: true });
   const assistant = path.join(vendor, 'developer-assistant');
   await mkdir(assistant, { recursive: true });
   const assistantSource = path.join(repo, 'build-in/build-in-developer-assistant');
@@ -114,7 +119,8 @@ await import(pathToFileURL(path.join(root, ${JSON.stringify(main)})).href);
       error => { if (error.code !== 'ENOENT') throw error; },
     );
   }
-  const innoSetup = await stageInnoCompiler(kernel, path.join(ROOT, '.studio/downloads/inno'));
+  await cp(updater.file, path.join(kernel, 'build/win32/inno_updater.exe'));
+  await gulp('vscode-win32-x64-inno-updater');
   await gulp('vscode-win32-x64-user-setup');
   await mkdir(output, { recursive: true });
   const file = `SteamHarness-Studio-${studioVersion}-win32-x64-user.exe`;

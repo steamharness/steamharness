@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile, open } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -129,7 +129,7 @@ async function verifyToolchain(directory, manifest) {
   }
 }
 
-export async function ensureToolchain(directory, { cacheDirectory = path.join(root, '.studio/downloads'), assets = toolchainLock } = {}) {
+async function ensureToolchain(directory, { cacheDirectory = path.join(root, '.studio/downloads'), assets = toolchainLock } = {}) {
   const windows = process.platform === 'win32';
   const layout = runtimeLayout(), node = path.join(directory, layout.node);
   if (process.version !== `v${toolchainLock.nodeVersion}` || await realpath(process.execPath) !== await realpath(node)) throw new Error('Run the native Studio bootstrap to prepare the pinned Node first.');
@@ -207,4 +207,22 @@ export async function ensureToolchain(directory, { cacheDirectory = path.join(ro
 async function accessPackage(directory, packageDirectory, entry) {
   await stat(path.join(directory, entry));
   await readFile(path.join(directory, packageDirectory, 'package.json'), 'utf8').then(JSON.parse);
+}
+
+export async function stageWindowsToolchain(directory) {
+  const platform = `${process.platform}-${process.arch}`;
+  if (platform !== 'win32-x64') throw new Error('Windows x64 is required.');
+  const archiveRoot = `node-v${toolchainLock.nodeVersion}-win-x64`;
+  const cache = path.join(root, '.studio/downloads');
+  const archive = await downloadVerified(toolchainLock.archives[platform],
+    path.join(cache, `node-v${toolchainLock.nodeVersion}-${platform}.zip`));
+  await mkdir(directory, { recursive: true });
+  await run('tar.exe', ['-xf', archive, '-C', directory, '--strip-components=1', `${archiveRoot}/node.exe`]);
+  const node = path.join(directory, 'node.exe');
+  await writeFile(path.join(directory, 'node.sha256'), `${await hashFile(node)}\n`);
+  await run(node, [fileURLToPath(import.meta.url), directory]);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  await ensureToolchain(path.resolve(process.argv[2]));
 }
