@@ -1,3 +1,4 @@
+import type { BotCredentialUseOperation } from 'steamharness';
 import type { WebAppBinding } from "./web-app-preview";
 import { assertProjectDataDirectory, localAccountDirectory, localEntryDirectory, prepareLocalDirectory } from "@steamharness/project-manifest/node";
 import { assertConversationUi } from '@steamharness/kanban-project';
@@ -17,7 +18,8 @@ import { t } from './localization';
 import { locale } from './localization';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { mkdtemp, mkdir, readFile, rename, writeFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { assertLocalCliCoreCompatible } from '../local';
@@ -66,6 +68,7 @@ export interface WebOptions { entryId?: string; accountKey?: string; workdir?: s
   invokeEntry?(call: AggregateEntryCall): Promise<unknown>;
   subscribeConversation?(sourceEntryId: string, entryId: string, conversationId: string, listener: (snapshot: EntryConversationSnapshot) => void): () => void;
 }; projectDir: string; port?: number; dataDir?: string; theme?: 'auto' | 'light' | 'dark'; runtime?: Runtime; runtimePersistence?: RuntimePersistence; runtimePersistenceForEntry?(entryId: string): RuntimePersistence; host?: WebHostConfiguration; initialPlatform?: PlatformConnections;
+  remoteViewer?: { userId: string; serverUrl: string; credentialOperations?: readonly BotCredentialUseOperation[] };
   botCredentialHost?: BotCredentialHost;
   onWebAppConfigurationChanged?(entryId: string, configuration: { id: string; name: string; params: Record<string, unknown> }): void;
   onWebAppLogin?(entryId: string, configuration: { id: string; name: string; params: Record<string, unknown> }): void;
@@ -138,7 +141,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   let connection: WebConnection | undefined;
   let aiConnection: PlatformConnections['ai'];
   const runtimeConnection = () => ({ ...connection, aiServerUrl: aiConnection?.serverUrl, aiAccessToken: aiConnection?.accessToken });
-  let account: AccountState = { status: 'signed-out', serverUrl: defaultServerUrl(), revision: 0 };
+  let account: AccountState = options.remoteViewer ? {
+    status: 'authenticated', serverUrl: options.remoteViewer.serverUrl, revision: 0,
+    user: { userId: options.remoteViewer.userId, email: null, displayName: '' },
+  } : { status: 'signed-out', serverUrl: defaultServerUrl(), revision: 0 };
   let signedOut = false;
   let authIdentity: string | undefined = '';
   const browserLogin = sharedWebLogin(credentials ?? options);
@@ -153,7 +159,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   let userSettings = options.host?.userSettings ? parseUserSettings(options.host.userSettings) : getUserSettings();
   let hostManaged = options.host !== undefined;
   const projectOnline = Boolean(options.initialPlatform?.project);
-  const platformUi = options.host?.platform === true || projectOnline;
+  const platformUi = options.host?.platform === true || projectOnline || !!options.remoteViewer;
   let authEpoch = 0;
   let authenticationInitialized = false;
   let authCheck: AbortController | undefined;
@@ -199,7 +205,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         allowBotSettings: settingsAvailable && !hosted && !request.entryCall && (request.allowBotArtifactPublish || allowBotCredentialInput) ? true as const : undefined,
         allowBotCredentialInput, allowBotCredentialStructured: allowBotCredentialInput && options.host?.localBotCredentialStructured,
         allowBotCredentialUse: allowBotCredentialInput && allowUse ? true as const : undefined,
-        botCredentialUseOperations: allowBotCredentialInput && allowUse ? options.host?.botCredentialUseOperations : undefined,
+        botCredentialUseOperations: allowBotCredentialInput && allowUse ? options.remoteViewer?.credentialOperations ?? options.host?.botCredentialUseOperations : undefined,
         botCredentialScopedOperations: allowBotCredentialInput && allowUse ? options.host?.botCredentialScopedOperations : undefined,
         userSettings: folderBot?.background ? { agent: { ...settings.agent, permissionPolicy: userSettings.agent.permissionPolicy } } : settings };
       return options.host?.surface === 'editor' && onModelRequest ? executor.run(input, emit, onModelRequest) : executor.run(input, emit);
@@ -219,17 +225,18 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (!['bot', 'workflow', 'kanban'].includes(descriptor.projectType)) throw new Error('Unsupported Workflow project type.');
   } catch (error) { unsubscribeLogin(); runtime.dispose(); throw error; }
   const project: Project = projectWithUserSettings(descriptor, userSettings);
-  const credentialHost = hostKind === 'studio' && options.host?.localBotCredentials === true && !options.host?.backgroundBotCredentials && !folderBot?.background && !projectOnline && project.projectType === 'bot'
-    ? options.botCredentialHost : undefined;
+  const remoteCredentialHost = options.remoteViewer?.credentialOperations?.length && project.projectType === 'bot' ? options.botCredentialHost : undefined;
+  const credentialHost = remoteCredentialHost ?? (hostKind === 'studio' && options.host?.localBotCredentials === true && !options.host?.backgroundBotCredentials && !folderBot?.background && !projectOnline && project.projectType === 'bot'
+    ? options.botCredentialHost : undefined);
   const credentialInput = !!credentialHost && project.conversation?.engine === 'agent' && descriptor.runtime?.botCredentialInputVersion === 1;
-  const credentialUse = credentialInput && credentialUseSupported && options.host?.localBotCredentialUse === true && descriptor.runtime?.botCredentialUseVersion === 1 ? true as const : undefined;
-  const backgroundCredentialHost = hostKind === 'studio' && options.host?.backgroundBotCredentials === true && !projectOnline && project.projectType === 'bot' && folderBot?.background !== false
-    ? options.botCredentialHost : undefined;
+  const credentialUse = credentialInput && credentialUseSupported && (remoteCredentialHost || options.host?.localBotCredentialUse === true) && descriptor.runtime?.botCredentialUseVersion === 1 ? true as const : undefined;
+  const backgroundCredentialHost = remoteCredentialHost ?? (hostKind === 'studio' && options.host?.backgroundBotCredentials === true && !projectOnline && project.projectType === 'bot' && folderBot?.background !== false
+    ? options.botCredentialHost : undefined);
   const backgroundCredentialMode: 'capture' | 'capture-and-use' | undefined = backgroundCredentialHost && project.conversation?.engine === 'agent' && descriptor.runtime?.botCredentialInputVersion === 1
-    ? credentialUseSupported && options.host?.localBotCredentialUse === true && descriptor.runtime?.botCredentialUseVersion === 1 ? 'capture-and-use' : 'capture' : undefined;
+    ? credentialUseSupported && (remoteCredentialHost || options.host?.localBotCredentialUse === true) && descriptor.runtime?.botCredentialUseVersion === 1 ? 'capture-and-use' : 'capture' : undefined;
   // A saved receipt cannot authorize a new device lease or a Web client.
   const backgroundCredentialTurns = new Map<string, string>();
-  const credentialConversationHost = credentialUse && options.host?.localBotCredentialConversationApproval === true ? credentialHost : undefined;
+  const credentialConversationHost = credentialUse && (remoteCredentialHost || options.host?.localBotCredentialConversationApproval === true) ? credentialHost : undefined;
   const credentialAutomaticHost = credentialUse && options.host?.localBotCredentialPermissionPolicy === true ? credentialHost : undefined;
   const toolVisible = (tool: { name: string }) => (credentialInput || tool.name !== 'bot_credentials_request') && (credentialUse || tool.name !== 'bot_credentials_use');
   project.tools = project.tools?.filter(toolVisible);
@@ -574,6 +581,13 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   };
   const refreshAuth = async (force = false) => {
     if ((browserLogin.busy) && !force) { return; }
+    if (options.remoteViewer) {
+      aiConnection = options.initialPlatform?.ai;
+      if (aiConnection) sensitiveTokens.add(aiConnection.accessToken);
+      account = { ...account, aiConfigured: !!aiConnection, aiServerUrl: aiConnection?.serverUrl };
+      await initializeRuntimeStorage();
+      return;
+    }
     const readingEpoch = authEpoch;
     const projectAuth = hostManaged ? hostConnection : projectOnline && !signedOut ? (force ? await readOnlineConnection('project') : options.initialPlatform?.project) : undefined;
     if (readingEpoch !== authEpoch) { return; }
@@ -1198,6 +1212,46 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const readSession = request.method === 'GET' && (url.pathname === '/api/events' || url.pathname.startsWith('/api/file/')) ? url.searchParams.get('session') ?? '' : '';
         if (!authMatches(value) && !authMatches(bearer) && !authMatches(readSession)) { json(response, 401, { message: 'Open the URL printed by steamharness web.' }); return; }
         if (url.pathname === '/api/session' && request.method === 'GET') { json(response, 200, { connected: true }); return; }
+        if (url.pathname === '/api/host-remote-turn' && request.method === 'POST') {
+          if (!options.remoteViewer || request.headers.origin || !authMatches(bearer)
+            || !entryConversations || !controller || !storageReady) { json(response, 404, { message: 'Remote Bot unavailable.' }); return; }
+          const input = await readBody(request);
+          if (!['submit', 'turn', 'stop', 'credential', 'resolve'].includes(input.action)) { json(response, 400, { message: 'Invalid remote Bot operation.' }); return; }
+          const id = input.conversationId;
+          const run = input.requestId;
+          if (typeof id !== 'string' || typeof run !== 'string') { json(response, 400, { message: 'Invalid remote turn.' }); return; }
+          const allowed = !!remoteCredentialHost && backgroundCredentialMode === 'capture-and-use';
+          if (input.action === 'submit' && allowed) backgroundCredentialTurns.set(id, run);
+          const credentials = allowed && backgroundCredentialTurns.get(id) === run && {
+            available: 'capture-and-use' as const, authorized: true,
+            host: ((entryId, action, signal) => remoteCredentialHost(entryId, action,
+              signal ? AbortSignal.any([signal, credentialLifetime.signal]) : credentialLifetime.signal)) satisfies BotCredentialHost,
+          };
+          const remoteResult = await (async () => {
+            if (!Array.isArray(input.images) || !input.images.length) return hostConversation(controller, entryConversations, runtime, project, input, true, credentials || undefined);
+            if (input.action !== 'submit' || input.images.length > 8) throw new Error('Invalid remote Bot attachments.');
+            const scratch = await mkdtemp(path.join(tmpdir(), 'steamharness-remote-im-'));
+            try {
+              const attachments = [];
+              let remaining = 8 * 1024 * 1024;
+              for (const { key, mimeType, data } of input.images) {
+                if (typeof key !== 'string' || !/^[a-f0-9]{24}$/u.test(key) || !/^image\/(png|jpeg|gif|webp)$/u.test(mimeType) || typeof data !== 'string') throw new Error('Invalid remote Bot attachments.');
+                const bytes = Buffer.from(data, 'base64');
+                remaining -= bytes.length;
+                if (!bytes.length || remaining < 0) throw new Error('Invalid remote Bot attachment size.');
+                const filename = path.join(scratch, key);
+                await writeFile(filename, bytes, { flag: 'wx', mode: 0o600 });
+                attachments.push({ key, mimeType, path: filename });
+              }
+              return await hostConversation(controller, entryConversations, runtime, project, { ...input, images: attachments }, true, credentials || undefined);
+            } finally { await rm(scratch, { recursive: true, force: true }); }
+          })();
+          if (input.action === 'stop' || input.action === 'turn' && ['success', 'failed', 'aborted', 'cancelled', 'timed_out', 'paused'].includes(String((remoteResult as {status?: string})?.status))) {
+            if (backgroundCredentialTurns.get(id) === run) backgroundCredentialTurns.delete(id);
+          }
+          json(response, 200, { errCode: 0, data: redactProjectData(remoteResult, [...sensitiveTokens]) });
+          return;
+        }
         if (url.pathname === '/api/project-runtime-dependencies' && request.method === 'GET') {
           // Read the current project's metadata only. Reopening the details checks the files again.
           const pending = runtimeDependencies ??= readProjectRuntimeDependencies(projectDir).finally(() => { runtimeDependencies = undefined; });
@@ -1318,7 +1372,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const proof = request.headers['x-steamharness-preview-credential'];
           const credentialAccess = previewCredentialKey ? sameHost && !!mount && typeof proof === 'string' && /^[a-f\d]{64}$/.test(proof)
             && timingSafeEqual(Buffer.from(proof), previewCredentialKey) : local;
-          const operation = () => handleMessage(message, local && (!!artifactStore || message.type === 'bot-settings' && localBot), credentialAccess && !!credentialHost, page).then(value => { messages = value; });
+          const operation = () => handleMessage(message, local && (!!artifactStore || message.type === 'bot-settings' && localBot), (credentialAccess || !!remoteCredentialHost) && !!credentialHost, page).then(value => { messages = value; });
           const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-takeover', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-method-state', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
             || message.type === 'agent-command' && message.command?.type === 'cancel';
           const task = concurrent ? operation() : mutations.catch(() => undefined).then(operation);
@@ -1338,10 +1392,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (url.pathname === '/favicon.ico') { response.writeHead(204); response.end(); return; }
       if (url.pathname === '/' || /^\/resource\/[a-f\d-]{36}$/.test(url.pathname)) {
         const base = (options.host ? studioPreviewMount(request) : '') + (options.mount?.basePath ?? '');
-        const ancestors = options.host ? "'self' vscode-webview: vscode-file: https://*.vscode-cdn.net https://*.vscode-webview.net http://127.0.0.1:* http://localhost:*" : "'self' vscode-webview:";
+        const ancestors = options.host || options.remoteViewer ? "'self' vscode-webview: vscode-file: https://*.vscode-cdn.net https://*.vscode-webview.net http://127.0.0.1:* http://localhost:*" : "'self' vscode-webview:";
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-src 'self' https: http:; object-src 'none'; base-uri 'none'; frame-ancestors ${ancestors}; form-action 'self'` });
         const ui = url.pathname !== '/' ? 'resource-preview' : isKanban ? 'kanban-workspace' : isProject ? 'workflow-workspace' : 'workflow-ui';
-        response.end(`<!doctype html><html lang="${locale()}" data-theme="${options.theme ?? 'auto'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="steamharness-project" content="${key}"><meta name="steamharness-base" content="${base}"><title>Workflow</title><link rel="stylesheet" href="${base}/assets/codicons/codicon.css"><link rel="stylesheet" href="${base}/assets/${ui}.css"><link rel="stylesheet" href="${base}/assets/theme.css"></head><body data-surface="${options.host?.surface ?? 'editor'}" data-account-host="${hostManaged}" data-platform="${platformUi}"><div id="app"></div><script src="${base}/assets/${ui}.js" defer></script></body></html>`); return;
+        response.end(`<!doctype html><html lang="${locale()}" data-theme="${options.theme ?? 'auto'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="steamharness-project" content="${key}"><meta name="steamharness-base" content="${base}"><title>Workflow</title><link rel="stylesheet" href="${base}/assets/codicons/codicon.css"><link rel="stylesheet" href="${base}/assets/${ui}.css"><link rel="stylesheet" href="${base}/assets/theme.css"></head><body data-surface="${options.host?.surface ?? 'editor'}" data-account-host="${hostManaged || !!options.remoteViewer}" data-platform="${platformUi}"${options.remoteViewer ? ' data-remote-viewer="true"' : ''}><div id="app"></div><script src="${base}/assets/${ui}.js" defer></script></body></html>`); return;
       }
       if (await serveWebAsset(path.join(cliRoot(), 'dist/web'), url.pathname, request, response)) return;
       json(response, 404, { message: 'Not found.' });

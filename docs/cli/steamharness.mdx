@@ -67,6 +67,22 @@ LLM Bot 不使用项目记忆，发行时无需配置记忆开关。Agent Bot �
 
 在 Bot 对话里问「当前运行环境是什么？」可以查本轮的 Core、CLI 和项目版本。[`runtime_info` 工具](/core-api/agent/context#自带工具)会区分 CLI、CLI Web 和 Studio。Agent 还会返回工作目录；[LLM Bot](/core-api/define-bot) 不返回本机路径。
 
+## 连接远程项目
+
+在项目主机安装项目依赖，再登录支持远程项目的 HTTPS Server。在同一台设备上验收时，也可登录已启用远程项目的本机开发 Server。命令从项目目录执行，也可传入项目目录。
+
+```sh
+pnpm exec steamharness workspace login --server https://console.example.com
+pnpm exec steamharness start
+pnpm exec steamharness workspace remote bind
+```
+
+绑定返回远程项目链接和连接码。在另一台设备打开链接，或到 Console 的 `/remote-projects` 输入连接码。连接码有效期为 15 分钟，只能兑换一次。增强版 Studio 也可在仓库的 **从链接导入** 处粘贴链接或连接码。
+
+`workspace remote bind --user <账号 ID>` 为指定账号开通访问。邀请前，使用 `start --shared-worker <启动器>` 配置独立的低权限运行账号。启动器应将传入的 Node 可执行文件及参数原样交给该账号执行，保留标准输入输出。该账号需要项目和运行依赖的访问权限。直接运行 `bind` 时，链接由绑定者本人使用。
+
+`workspace remote status` 查看在线状态和链接。`workspace remote revoke --user <账号 ID>` 撤销授权。`steamharness stop` 停止后台接单。重新启动同一个项目会接回已绑定的项目。
+
 ## 检查与输出
 
 `check` 和 `structure` 只静态读取注册入口，不执行用户模块。非法路径、重复入口 ID、无效默认入口、类型不匹配或旧声明会失败。`json` 返回运行报告，包含项目与入口身份；运行失败使用非零退出码。取消信号传递给当前执行及其跨入口调用。

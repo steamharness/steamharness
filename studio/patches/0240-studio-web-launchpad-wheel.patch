@@ -1,0 +1,20 @@
+diff --git a/src/vs/workbench/browser/window.ts b/src/vs/workbench/browser/window.ts
+index ea8886897b559f68e1aa0185acae26526318a819..fa928271e5f494a741050b4b07d1746100057e64 100644
+--- a/src/vs/workbench/browser/window.ts
++++ b/src/vs/workbench/browser/window.ts
+@@ -282,8 +282,13 @@ export class BrowserWindow extends BaseWindow {
+ 			}
+ 		}));
+
+-		// Prevent the back/forward gestures in macOS
+-		this._register(addDisposableListener(this.layoutService.mainContainer, EventType.WHEEL, e => e.preventDefault(), { passive: false }));
++		// The Launchpad uses native scroll containers and the web workbench's CSS overscroll containment.
++		const options = this.browserEnvironmentService.options;
++		const studioLaunchpad = options?.studioWeb && options.studioLaunchpad;
++		if (!studioLaunchpad) {
++			// Prevent the back/forward gestures in macOS.
++			this._register(addDisposableListener(this.layoutService.mainContainer, EventType.WHEEL, e => e.preventDefault(), { passive: false }));
++		}
+
+ 		// Prevent native context menus in web
+ 		this._register(addDisposableListener(this.layoutService.mainContainer, EventType.CONTEXT_MENU, e => EventHelper.stop(e, true)));

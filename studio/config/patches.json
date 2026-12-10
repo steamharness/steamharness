@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "6611ca34fa20d5f9a863eea1c5c26b1cfad85d91",
+  "commit": "448fc1ee9a25518dd65a06ec9e078b110c7f0cbc",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -228,6 +228,10 @@
     "0232-studio-split-store-review-status.patch": "67d1c0906f2e1a3a05296619d3d0533ff7d6222dcb880b2fcc47bb0868129ba1",
     "0233-studio-edit-store-profile.patch": "c32e814718d8140057e7bff751bcfceb69c599111d37e87079aeda7e02aa1088",
     "0235-studio-separate-store-profile-actions.patch": "6bea972c1064d7410ece5869ffdc7323d23b943447c19e12db4128e3f6b5e38b",
-    "0236-studio-view-pending-code-review.patch": "513c3b246ab8b963bf7f5ea0c7a2f6e0f6d408713b6a663e54c7189aafe5cf3d"
+    "0236-studio-view-pending-code-review.patch": "513c3b246ab8b963bf7f5ea0c7a2f6e0f6d408713b6a663e54c7189aafe5cf3d",
+    "0237-studio-launchpad-resource-label-fit.patch": "422b6c047b68647e32c6642ce74037ad5ed9f0d58186cf033fe96fd66beaa8f7",
+    "0238-studio-launchpad-remote-projects.patch": "2e87faabe9e7648c748c61c52e79ed0cf5485735927403b5d596d111310245d6",
+    "0239-studio-remote-project-library.patch": "8fa85888e023eb4f97b5203b609c7a95c294b198286637d9f781f7578cd64de6",
+    "0240-studio-web-launchpad-wheel.patch": "a24a34a4e6ce8e09fdbdbab812726e31aa019d7cfba2220008906fade9ba6fa7"
   }
 }

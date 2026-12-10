@@ -3,7 +3,7 @@ import { localAccountsDirectory, prepareLocalDirectory } from '@steamharness/pro
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
-import { isWorkspaceOwner, type AccountWorkspace, type ProjectHistory } from './account-workspace-data';
+import { isWorkspaceOwner, type AccountWorkspace, type ProjectHistory, type RemoteLibraryProject } from './account-workspace-data';
 import { limitRecentProjects, readImportedProjects, readRecentProjects } from './projects';
 
 type Notice = { id: string; title: string; fingerprint?: string; read: boolean; source: 'studio' };
@@ -86,6 +86,14 @@ export class NodeAccountWorkspace implements AccountWorkspace {
     return this.update('projects', history, old => history(edit(old))).changed;
   }
 
+  readRemoteProjects(): RemoteLibraryProject[] {
+    return this.use(db => this.read('remote-projects', remoteProjects, db));
+  }
+
+  updateRemoteProjects(edit: (projects: RemoteLibraryProject[]) => RemoteLibraryProject[]): void {
+    this.update('remote-projects', remoteProjects, old => remoteProjects(edit(old)));
+  }
+
   inbox(input: unknown): { notices: Notice[]; dismissed: string[] } {
     const request = object(input);
     const inbox = request.kind === 'list' ? this.use(db => this.read('inbox', readInbox, db)) : this.update('inbox', readInbox, previous => {
@@ -120,6 +128,22 @@ function history(value: unknown): ProjectHistory {
   const row = object(value);
   const local = (project: { uri: string }) => { const uri = new URL(project.uri); return uri.protocol === 'file:' && !uri.host && !uri.search && !uri.hash; };
   return { recent: limitRecentProjects(readRecentProjects(row.recent).filter(local), 50), imported: readImportedProjects(row.imported).filter(local) };
+}
+
+function remoteProjects(value: unknown): RemoteLibraryProject[] {
+  const projects = new Map<string, RemoteLibraryProject>();
+  for (const item of array(value)) {
+    const { id, name, link, entryTypes } = object(item);
+    if (typeof id !== 'string' || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/u.test(id)
+      || typeof name !== 'string' || !name || name.length > 120 || typeof link !== 'string') continue;
+    const url = URL.parse(link);
+    if (!url || url.username || url.password || url.search || url.hash || url.pathname !== `/remote-projects/${id}`) continue;
+    const loopback = url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !loopback) continue;
+    const types = array(entryTypes).filter((type): type is string => type === 'bot' || type === 'workflow' || type === 'kanban');
+    projects.set(id, { id, name, link: url.href, entryTypes: [...new Set(types)] });
+  }
+  return [...projects.values()];
 }
 
 function dismissals(previous: string[], value: unknown): string[] {

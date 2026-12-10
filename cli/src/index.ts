@@ -15,6 +15,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return runner.main({ writeProtocolLine });
   }
 
+  if (argv[0] === '__remote-project-agent' || argv[0] === '__remote-project-worker') {
+    const { register } = await import('tsx/esm/api');
+    register();
+    const remote = await import('./remote/agent');
+    return argv[0] === '__remote-project-worker' ? remote.runWorker() : remote.runAgent(argv[1]!, argv[2]);
+  }
   const prepared = prepareCliInvocation(argv);
   argv = prepared.argv;
   if (argv[0] === "release") return (await import("./release/index")).main(argv.slice(1));
@@ -27,6 +33,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return webCli.main(argv.slice(1));
   }
 
+  if (argv[0] === 'start' || argv[0] === 'stop' || argv[0] === 'workspace' && argv[1] === 'remote') {
+    const { remoteCommand } = await import('./remote/commands');
+    return argv[0] === 'workspace' ? remoteCommand(argv[2] ?? 'help', argv.slice(3)) : remoteCommand(argv[0], argv.slice(1));
+  }
   if (argv[0] === "workspace") {
     const workspaceCli = await import("./workspace");
     await workspaceCli.main(argv.slice(1), { localeInitialized: true });
@@ -44,7 +54,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     argv[0] === "--help" ||
     argv[0] === "-h"
   ) {
-    process.stdout.write(`${formatHelp()}\n${formatOnlineHelp()}\n`);
+    const { remoteHelp } = await import('./remote/commands');
+    process.stdout.write(`${formatHelp()}\n${remoteHelp()}\n${formatOnlineHelp()}\n`);
     return 0;
   }
 

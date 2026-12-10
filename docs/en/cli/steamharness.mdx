@@ -67,6 +67,22 @@ See [Use CLI Web](/en/cli/web).
 
 Ask a Bot, “What runtime am I using?” to check the Core, CLI and project versions. The [`runtime_info` tool](/en/core-api/agent/context#your-own-tools) distinguishes direct CLI runs, CLI Web, and Studio. Agents also report the working directory; [LLM Bots](/en/core-api/define-bot) omit local paths.
 
+## Connect to a remote project
+
+On the project host, install the project's dependencies and sign in to an HTTPS Server with remote projects enabled. To test on one machine, you can also sign in to a local development Server with remote projects enabled. Run these commands from the project directory or pass the directory as an argument.
+
+```sh
+pnpm exec steamharness workspace login --server https://console.example.com
+pnpm exec steamharness start
+pnpm exec steamharness workspace remote bind
+```
+
+Binding prints a project link and a connection code. On the other device, open the link or enter the code at `/remote-projects` in the Console. The code expires after 15 minutes and can be redeemed once. In enhanced Studio, paste the link or code into **Import from Link** in the Library.
+
+Use `workspace remote bind --user <account ID>` to grant access to a specific account. Before inviting anyone, configure a separate, unprivileged worker with `start --shared-worker <launcher>`. The launcher must run the supplied Node executable and arguments unchanged under that account and preserve standard input and output. Give the worker access to the project and its runtime dependencies. A plain `bind` grants access to your own account.
+
+Use `workspace remote status` to see the host's status and project link. Use `workspace remote revoke --user <account ID>` to revoke access. `steamharness stop` stops the background host. Starting the same project again reconnects the existing binding.
+
 ## Validation and output
 
 `check` and `structure` statically inspect registered entries without executing user modules. Unsafe paths, duplicate entry IDs, invalid defaults, mismatched types and legacy declarations fail. `json` returns a run report with project and entry identity. Failed runs return a nonzero exit code. Cancellation propagates to the current execution and calls to other entries.

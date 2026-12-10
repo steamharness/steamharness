@@ -53,6 +53,20 @@ test('desktop and Web share pins beyond the recent limit without leaking them to
   assert.deepEqual(normalize(new NodeAccountWorkspace(second, root).readHistory().recent), []);
 });
 
+test('the account workspace persists remote library links without storing preview credentials', async t => {
+  const root = await rootFor(t);
+  const desktop = new NodeAccountWorkspace(first, root);
+  const web = new NodeAccountWorkspace(first, root);
+  const other = new NodeAccountWorkspace(second, root);
+  const id = '11111111-1111-4111-8111-111111111111';
+  const project = { id, name: 'Remote Bot', link: `https://server.example/remote-projects/${id}`, entryTypes: ['bot'] };
+  desktop.updateRemoteProjects(() => [project, { ...project, link: `${project.link}?ticket=ephemeral` }]);
+  assert.deepEqual(normalize(web.readRemoteProjects()), [project]);
+  assert.deepEqual(normalize(other.readRemoteProjects()), []);
+  web.updateRemoteProjects(items => items.filter(item => item.id !== id));
+  assert.deepEqual(normalize(desktop.readRemoteProjects()), []);
+});
+
 test('read state and dismissal are shared; importing legacy notifications cannot resurrect cleared entries', async t => {
   const root = await rootFor(t);
   const desktop = new NodeAccountWorkspace(first, root), web = new NodeAccountWorkspace(first, root), other = new NodeAccountWorkspace(second, root);
