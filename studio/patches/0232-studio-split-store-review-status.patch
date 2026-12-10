@@ -1,0 +1,51 @@
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 50114d503e14f5f43965115254427d60eb6f4e8a..0abc64082770f7fdd51d7f51f722413996eb2505 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -27,11 +27,13 @@ type StudioOverviewFolder = Pick<StudioProjectDetails, 'uri' | 'name' | 'path'>;
+ 
+ const storeProjectDetailsKey = 'studio.storeProjectDetails';
+ 
++type StoreReviewStatus = 'unsubmitted' | 'draft' | 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'unverified';
++
+ interface StoreProjectDetails {
+ 	uri: string;
+ 	entryId?: string;
+-	status: 'notApplied' | 'checking' | 'unverified' | 'applied' | 'listed' | 'unlisted';
+-	reviewStatus?: 'unsubmitted' | 'draft' | 'pending' | 'approved' | 'rejected' | 'withdrawn';
++	status?: 'notApplied' | 'checking' | 'unverified' | 'listed';
++	review?: { profile: StoreReviewStatus; code: StoreReviewStatus };
+ 	canSubmitVersion?: boolean;
+ 	consoleUrl?: string;
+ 	listingUrl?: string;
+@@ -406,20 +408,24 @@ export class StudioStartView extends Disposable {
+ 	private renderStoreDetails(uri: string, store: StoreProjectDetails | undefined): HTMLElement {
+ 		const t = this.t, title = t('Store', '商店');
+ 		const section = $('section.studio-start-store', { 'aria-label': title });
+-		const statuses: Record<StoreProjectDetails['status'], string> = {
++		const statuses: Record<NonNullable<StoreProjectDetails['status']>, string> = {
+ 			notApplied: t('Not applied', '未申请'), checking: t('Checking…', '正在核验…'),
+-			unverified: t('Could not verify', '无法核验'), applied: t('Applied', '已申请'),
+-			listed: t('Listed', '已上架'), unlisted: t('Unlisted', '已下架'),
++			unverified: t('Could not verify', '无法核验'), listed: t('Listed', '已上架'),
+ 		};
+-		const reviewStatuses: Record<NonNullable<StoreProjectDetails['reviewStatus']>, string> = {
++		const reviewStatuses: Record<StoreReviewStatus, string> = {
+ 			unsubmitted: t('Not submitted', '未提交'), draft: t('Draft', '草稿'), pending: t('In review', '审核中'),
+ 			approved: t('Approved', '审核通过'), rejected: t('Rejected', '审核未通过'), withdrawn: t('Withdrawn', '已撤回'),
++			unverified: statuses.unverified,
+ 		};
+ 		append(section, $('h2', undefined, title));
+ 		const facts = append(section, $('dl.lp-detail-facts'));
+ 		const fact = (label: string, value: string | HTMLElement) => append(facts, $('div', undefined, $('dt', undefined, label), $('dd', undefined, value)));
+-		fact(t('Store status', '商店状态'), statuses[store?.status ?? 'checking']);
+-		if (store?.reviewStatus) { fact(t('Review status', '审核状态'), reviewStatuses[store.reviewStatus]); }
++		if (store?.review) {
++			fact(t('Profile review status', '资料审核状态'), reviewStatuses[store.review.profile]);
++			fact(t('Code review status', '代码审核状态'), reviewStatuses[store.review.code]);
++		} else {
++			fact(t('Store status', '商店状态'), statuses[store?.status ?? 'checking']);
++		}
+ 		fact('Store ID', store?.entryId ? $('code', undefined, store.entryId) : '—');
+ 		const link = (label: string, href: string, command: string, arg: URI | { uri: string }) => {
+ 			const element = $('a.studio-start-store-link', { href, title: href, 'data-key': `${command}:${uri}` },
