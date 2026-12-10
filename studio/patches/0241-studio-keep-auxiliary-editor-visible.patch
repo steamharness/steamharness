@@ -1,0 +1,61 @@
+diff --git a/src/vs/workbench/services/auxiliaryWindow/browser/auxiliaryWindowService.ts b/src/vs/workbench/services/auxiliaryWindow/browser/auxiliaryWindowService.ts
+index 5df06318416..84bed93489a 100644
+--- a/src/vs/workbench/services/auxiliaryWindow/browser/auxiliaryWindowService.ts
++++ b/src/vs/workbench/services/auxiliaryWindow/browser/auxiliaryWindowService.ts
+@@ -31,6 +31,15 @@ import { IWorkbenchLayoutService } from '../../layout/browser/layoutService.js';
+ 
+ export const IAuxiliaryWindowService = createDecorator<IAuxiliaryWindowService>('auxiliaryWindowService');
+ 
++export function trackAuxiliaryWindowClasses(mainContainer: HTMLElement, container: HTMLElement, disposables: DisposableStore): void {
++	const sync = () => {
++		// The resident Launchpad hides its editor parts. That state belongs to its own window.
++		container.className = Array.from(mainContainer.classList).filter(className => className !== 'studio-launchpad-window').join(' ');
++	};
++	sync();
++	disposables.add(sharedMutationObserver.observe(mainContainer, disposables, { attributes: true, attributeFilter: ['class'] })(sync));
++}
++
+ export interface IAuxiliaryWindowOpenEvent {
+ 	readonly window: IAuxiliaryWindow;
+ 	readonly disposables: DisposableStore;
+@@ -568,7 +577,7 @@ export class BrowserAuxiliaryWindowService extends Disposable implements IAuxili
+ 		// Track attributes
+ 		disposables.add(trackAttributes(mainWindow.document.documentElement, auxiliaryWindow.document.documentElement));
+ 		disposables.add(trackAttributes(mainWindow.document.body, auxiliaryWindow.document.body));
+-		disposables.add(trackAttributes(this.layoutService.mainContainer, container, ['class'])); // only class attribute
++		trackAuxiliaryWindowClasses(this.layoutService.mainContainer, container, disposables);
+ 
+ 		mark('code/auxiliaryWindow/didApplyHTML');
+ 
+diff --git a/src/vs/workbench/services/auxiliaryWindow/test/browser/auxiliaryWindowService.test.ts b/src/vs/workbench/services/auxiliaryWindow/test/browser/auxiliaryWindowService.test.ts
+new file mode 100644
+index 00000000000..215e8a8bd57
+--- /dev/null
++++ b/src/vs/workbench/services/auxiliaryWindow/test/browser/auxiliaryWindowService.test.ts
+@@ -0,0 +1,26 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import assert from 'assert';
++import { $ } from '../../../../../base/browser/dom.js';
++import { timeout } from '../../../../../base/common/async.js';
++import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
++import { trackAuxiliaryWindowClasses } from '../../browser/auxiliaryWindowService.js';
++
++suite('Auxiliary window workbench classes', () => {
++	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
++
++	test('theme changes preserve the editor when the main window is the Studio Launchpad', async () => {
++		const main = $('div.monaco-workbench.studio-launchpad-window.vs');
++		const auxiliary = $('div');
++		trackAuxiliaryWindowClasses(main, auxiliary, disposables);
++		const initialClasses = auxiliary.className;
++
++		main.classList.replace('vs', 'vs-dark');
++		await timeout(0);
++
++		assert.deepStrictEqual([initialClasses, auxiliary.className], ['monaco-workbench vs', 'monaco-workbench vs-dark']);
++	});
++});
