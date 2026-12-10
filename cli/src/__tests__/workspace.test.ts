@@ -452,7 +452,7 @@ describe("server workspace CLI helpers", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toMatch(/(?:Usage|用法).*steamharness/);
     expect(result.stdout).toContain("pnpm exec steamharness workspace <command> [args]");
-    expect(result.stdout).toContain("versions <workflow>");
+    expect(result.stdout).toContain("pack <workflow>");
     expect(result.stderr.trim()).toBe("");
   });
 
