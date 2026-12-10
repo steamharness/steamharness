@@ -227,6 +227,7 @@
     "0230-studio-project-store-details.patch": "db146b90e4d1d46838a74af006dc19d6d401c7c8f4f0f3ea4a4411da4002ebc6",
     "0232-studio-split-store-review-status.patch": "67d1c0906f2e1a3a05296619d3d0533ff7d6222dcb880b2fcc47bb0868129ba1",
     "0233-studio-edit-store-profile.patch": "c32e814718d8140057e7bff751bcfceb69c599111d37e87079aeda7e02aa1088",
-    "0235-studio-separate-store-profile-actions.patch": "6bea972c1064d7410ece5869ffdc7323d23b943447c19e12db4128e3f6b5e38b"
+    "0235-studio-separate-store-profile-actions.patch": "6bea972c1064d7410ece5869ffdc7323d23b943447c19e12db4128e3f6b5e38b",
+    "0236-studio-view-pending-code-review.patch": "513c3b246ab8b963bf7f5ea0c7a2f6e0f6d408713b6a663e54c7189aafe5cf3d"
   }
 }

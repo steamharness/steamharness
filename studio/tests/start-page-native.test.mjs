@@ -112,6 +112,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   const verified = { uri, entryId, review: { profile: 'unsubmitted', code: 'unsubmitted' }, consoleUrl, canSubmitVersion: true, canPrefillProfile: true };
   const profileEdit = () => store().querySelector('[data-action="studio.editStoreProjectProfile"]');
   const profilePrefill = () => store().querySelector('[data-action="studio.prefillStoreProjectProfile"]');
+  const viewCodeReview = () => store().querySelector('button[data-action="vscode.open"]');
   updateStoreDetails([{ ...verified, uri: folder.uri }]);
   assert.equal(submitVersion(), null);
   assert.equal(store().querySelector('a'), null);
@@ -143,8 +144,16 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   assert.equal(consoleLink.href, consoleUrl);
   consoleLink.click();
   assert.deepEqual(calls.at(-1), ['studio.openStorePublishingConsole', { uri }]);
-  updateStoreDetails([{ ...verified, review: { profile: 'approved', code: 'pending' }, canEditProfile: true, listingUrl }]);
-  assert.deepEqual(storeFacts().slice(0, 3), [`${zh ? '审核通过' : 'Approved'}${editLabel}${prefillLabel}`, zh ? '审核中' : 'In review', entryId]);
+  const codeReviewUrl = 'https://server.example/store/submissions/10000000-2000-4000-8000-0123456789ac';
+  updateStoreDetails([{ ...verified, review: { profile: 'approved', code: 'pending' }, canEditProfile: true, canSubmitVersion: false, codeReviewUrl, listingUrl }]);
+  assert.deepEqual(storeFacts().slice(0, 3), [
+    `${zh ? '审核通过' : 'Approved'}${editLabel}${prefillLabel}`, zh ? '审核中查看审核' : 'In reviewView Review', entryId,
+  ]);
+  assert.equal(submitVersion(), null);
+  assert.equal(viewCodeReview().closest('dd'), store().querySelectorAll('dd')[1]);
+  assert.ok(viewCodeReview().classList.contains('lp-outline'));
+  viewCodeReview().click();
+  assert.deepEqual(calls.at(-1), ['vscode.open', codeReviewUrl]);
   assert.equal(profileEdit().disabled, false);
   profileEdit().click();
   assert.deepEqual(calls.at(-1), ['studio.editStoreProjectProfile', { uri }]);
@@ -153,6 +162,9 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   listingLink.click();
   assert.equal(calls.at(-1)[0], 'vscode.open');
   assert.equal(calls.at(-1)[1].path, `/projects/${entryId}`);
+  updateStoreDetails([{ ...verified, review: { profile: 'approved', code: 'withdrawn' }, canEditProfile: true, listingUrl }]);
+  assert.ok(submitVersion());
+  assert.equal(viewCodeReview(), null);
   updateStoreDetails([{ uri, entryId, status: 'unverified' }]);
   assert.deepEqual(storeFacts(), [zh ? '无法核验' : 'Could not verify', entryId]);
   assert.equal(submitVersion(), null);
@@ -254,7 +266,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   view.dispose();
 });
 
-for (const patchName of ['0235-studio-separate-store-profile-actions.patch', '0234-studio-remove-project-details-source-action.patch', '0233-studio-edit-store-profile.patch', '0232-studio-split-store-review-status.patch', '0230-studio-project-store-details.patch', '0203-studio-folder-overview.patch', '0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
+for (const patchName of ['0236-studio-view-pending-code-review.patch', '0235-studio-separate-store-profile-actions.patch', '0234-studio-remove-project-details-source-action.patch', '0233-studio-edit-store-profile.patch', '0232-studio-split-store-review-status.patch', '0230-studio-project-store-details.patch', '0203-studio-folder-overview.patch', '0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
   '0061-studio-project-setup-stages.patch', '0065-studio-start-entry-targets.patch', '0067-studio-start-recent-projects.patch']) {
 test(`${patchName} replays against its original files and preserves the index`, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-setup-patch-')); t.after(() => rm(directory, { recursive: true, force: true }));
