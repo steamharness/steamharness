@@ -22,4 +22,4 @@ Studio and the local CLI use local storage. Offline, a managed configuration bun
 Configurations support complete import, export, and JSON operations. After a revision conflict, read the latest version before submitting again. See [project configuration](/en/concepts/project-configuration) for declarations, attachments, and snapshots.
 
 
-Protected profiles require a Server connection. In enhanced Studio, run **Connect Protected Project Configuration** from the Command Palette. With the standalone CLI, sign in and add `--online project`. If authorization fails, use a guest profile.
+Protected profiles require Server authorization. Sign in with the standalone CLI and add `--online project` to the command that starts your project. Choose a guest profile when offline or when your account lacks access.
