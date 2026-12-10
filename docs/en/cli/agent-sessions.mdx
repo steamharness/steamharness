@@ -21,6 +21,8 @@ CLI Web accepts host user model snapshots and updates. Bind a model parameter wi
 
 ## Forking conversations
 
+If an Agent conversation is open or running in another CLI Web window, click **Fork conversation** next to the read-only notice. The new conversation opens with the saved history. Send a message in the fork to continue while the original window keeps running.
+
 The fork button below a response asks for confirmation, then shows creation and opening progress in a dialog. Success opens the branch automatically; failures display their reason. If creation succeeds but opening fails, the dialog identifies that result so you can open the saved branch from history. The branch contains history up to and including the selected response, excluding later messages.
 
 Creating a branch only changes saved conversation records: it does not call AI, rerun the project or resume old tasks, and works when System AI is unconfigured or unavailable. The original conversation is preserved. Model validation and execution begin when you send new input in the branch.

@@ -465,6 +465,11 @@ try {
       if (typeof forkStoredAgentConversation !== 'function') throw new Error('Update this project\'s SteamHarness runtime to fork stored conversations.');
       await send('result', await forkStoredAgentConversation({ persistence: requireRuntimePersistence(), conversationId: request.conversationId, command: request.command }));
     } else if (request.method === 'isolate-conversation') {
+      const persistence = requireRuntimePersistence();
+      if (request.allowEmptySource && !(await persistence.agentSessions(request.sourceConversationId)).length) {
+        await send('result', { replacements: [], files: [], empty: true });
+        return;
+      }
       const { isolateStoredAgentConversation } = await import(resolve('steamharness/agent', coreUrl));
       if (typeof isolateStoredAgentConversation !== 'function') throw new Error('Update this project\'s SteamHarness runtime to create independent conversations.');
       const replacements = [], files = [];
@@ -488,7 +493,7 @@ try {
         if (source.reference.path) replacements.push({ from: source.reference.path, to: previewPath });
         replacements.push({ from: id, to: newId });
       }
-      await isolateStoredAgentConversation({ persistence: requireRuntimePersistence(), sourceConversationId: request.sourceConversationId,
+      await isolateStoredAgentConversation({ persistence, sourceConversationId: request.sourceConversationId,
         conversationId: request.conversationId, targetId: request.targetId, replacements, retireSource: request.retireSource === true });
       await send('result', { replacements, files });
     } else if (request.method === 'cancel-conversation' || request.method === 'delete-conversation') {

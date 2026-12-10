@@ -281,7 +281,15 @@ function initialize(): void {
     updateControls();
     post({ type: 'conversation-takeover', ...takeoverRequest, writerVersion: state.conversationAccess?.writerVersion });
   });
-  accessNotice.append(accessLabel, takeOver);
+  const forkAccess = document.createElement('button');
+  forkAccess.type = 'button'; forkAccess.className = 'conversation-fork'; forkAccess.hidden = true;
+  forkAccess.addEventListener('click', () => {
+    if (!state || forkAccess.disabled || forkAccess.hidden) return;
+    const requestId = beginAgentNavigation('fork');
+    forkDialog.start({ requestId, projectUri: state.project.uri, sessionId: state.activeId }, 'conversation');
+    post({ type: 'conversation-fork', requestId });
+  });
+  accessNotice.append(accessLabel, takeOver, forkAccess);
   document.querySelector('main')!.prepend(accessNotice);
   const queueView = new ConversationQueue(document.querySelector<HTMLElement>('#input-queue')!, {
     action: action => {
@@ -751,6 +759,11 @@ function initialize(): void {
       ? t('Waiting for Bot conversation') : t('Bot invocation · Read-only');
     accessNotice.hidden = !readOnly() || !oldEngine() && (hostHistory() || state.conversationAccess?.reason === 'pending');
     takeOver.hidden = accessNotice.hidden || !!embeddedConversation || oldEngine() || !state.conversationAccess?.canTakeOver;
+    const accessReason = state.conversationAccess?.reason;
+    forkAccess.hidden = accessNotice.hidden || !!embeddedConversation || oldEngine() || !state.project.conversation?.durable?.enabled
+      || (accessReason !== 'opened' && accessReason !== 'running');
+    forkAccess.disabled = !connectionAvailable || !navigationReady();
+    forkAccess.textContent = t('Fork conversation');
     const transferring = takeoverRequest?.sessionId === state.activeId;
     takeOver.disabled = !connectionAvailable || !navigationReady() || transferring;
     takeOver.setAttribute('aria-busy', String(transferring));
@@ -1202,13 +1215,13 @@ function initialize(): void {
       const actions = root.querySelector('.message-actions')!;
       const fork = iconButton('git-branch', t('Fork conversation'), async () => {
         const entryId = view.message.entryId, sessionId = state?.activeId, projectUri = state?.project.uri;
-        if (!entryId || hostHistory() || !connectionAvailable || !navigationReady()) return;
+        if (!entryId || readOnly() || !connectionAvailable || !navigationReady()) return;
         const result = await requestAction({
           title: t('Fork from this response?'),
           description: t('Create and open a new conversation with the history up to and including this response. Later messages are not included. The original conversation stays unchanged, so you can explore a different direction in the new one.'),
           confirm: t('Fork'),
         });
-        if (result !== undefined && state && state.activeId === sessionId && state.project.uri === projectUri && !hostHistory() && connectionAvailable && navigationReady()) {
+        if (result !== undefined && state && state.activeId === sessionId && state.project.uri === projectUri && !readOnly() && connectionAvailable && navigationReady()) {
           const requestId = beginAgentNavigation('fork');
           forkDialog.start({ requestId, projectUri: state.project.uri, sessionId: state.activeId });
           post({ type: 'agent-command', requestId, errorScope: 'fork', command: { type: 'fork', requestId, entryId } });
@@ -1298,7 +1311,7 @@ function initialize(): void {
     if (view.configureModel) view.configureModel.hidden = !configureModel;
     view.root.querySelector<HTMLButtonElement>('.copy-message')!.disabled = !message.content && !message.references?.length;
     const fork = view.root.querySelector<HTMLButtonElement>('.fork-message');
-    if (fork) { fork.hidden = !!embeddedConversation || hostHistory() || oldEngine() || !state?.project.conversation?.durable?.enabled || !message.entryId; fork.disabled = !connectionAvailable; }
+    if (fork) { fork.hidden = !!embeddedConversation || readOnly() || !state?.project.conversation?.durable?.enabled || !message.entryId; fork.disabled = !connectionAvailable; }
     const signature = JSON.stringify([message.attachments, message.references]);
     if (signature !== view.extrasSignature) {
       view.extrasSignature = signature; attachmentList(view.attachments, message.attachments ?? [], false, message.references);
@@ -1885,21 +1898,25 @@ function initialize(): void {
     }
     if (message.type === 'error' && agentNavigation?.requestId === message.requestId) agentNavigation = undefined;
     if (message.type === 'error' && forkDialog.fail(message, message.message)) return;
-    if (message.type === 'agent-opened' || message.type === 'agent-receipt' && message.forkSessionId) {
-      if (message.forkSessionId && !forkDialog.matches(message)) return;
+    const forked = (message.type === 'conversation-forked' || message.type === 'agent-receipt') && message.forkSessionId;
+    if (message.type === 'agent-opened' || forked) {
+      if (forked && !forkDialog.matches(message)) return;
       const request = agentNavigation;
-      if (!request || message.requestId !== request.requestId || (message.type === 'agent-opened' ? 'open' : 'fork') !== request.type) return;
+      if (!request || message.requestId !== request.requestId || (forked ? 'fork' : 'open') !== request.type) return;
       agentNavigation = undefined;
       // New-session replies can arrive before the next animation-frame render.
       if (pendingState) { const next = pendingState; pendingState = undefined; render(next); }
       if (state?.project.uri !== request.projectUri || state.activeId !== request.sessionId || message.projectUri !== request.projectUri
         || (message.type === 'agent-opened' ? message.sourceSessionId : message.sessionId) !== request.sessionId) return;
-      const targetId = message.forkSessionId ?? message.sessionId;
+      const targetId = forked || message.sessionId;
       const target = state.sessions.find(session => session.id === targetId);
-      if (message.forkSessionId) forkDialog.success(message, targetId);
-      if (!target || !((target.agentOwnerId ?? target.id) === request.ownerId
-        || target.forkSource?.agentOwnerId === request.ownerId && (message.forkSessionId ? target.forkSource.sessionId === request.sessionId : true))) {
-        if (message.forkSessionId) forkDialog.failOpening(targetId, t('The conversation was created, but opening it was not confirmed. Open it from conversation history.'));
+      if (forked) forkDialog.success(message, targetId);
+      const matchesTarget = target && (message.type === 'conversation-forked'
+        ? target.forkSource?.sessionId === request.sessionId
+        : (target.agentOwnerId ?? target.id) === request.ownerId
+          || target.forkSource?.agentOwnerId === request.ownerId && (!forked || target.forkSource.sessionId === request.sessionId));
+      if (!matchesTarget) {
+        if (forked) forkDialog.failOpening(targetId, t('The conversation was created, but opening it was not confirmed. Open it from conversation history.'));
         return;
       }
       navigate(targetId); return;

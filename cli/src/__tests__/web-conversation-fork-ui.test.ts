@@ -13,7 +13,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 });
 
-async function fixture() {
+async function fixture(access?: { readOnly: boolean; reason?: 'opened' | 'running' | 'host' | 'pending'; canTakeOver?: true }) {
   vi.resetModules(); vi.useFakeTimers(); host.postMessage.mockReset(); host.getState.mockReturnValue(undefined); host.setState.mockReset();
   for (const target of [window, document]) {
     const add = target.addEventListener.bind(target);
@@ -40,15 +40,52 @@ async function fixture() {
     { id: 'fork', title: 'Fork', agentOwnerId: 'source', agentConversationId: 17, forkSource: { sessionId: 'source', entryId: 42 }, messages: [] },
   ];
   const emit = (message: object) => { window.dispatchEvent(new MessageEvent('message', { data: message })); frame(); };
-  emit({ type: 'state', project, sessions, activeId: 'source', running: false, serverInstanceId: 'instance' });
-  document.querySelector<HTMLButtonElement>('.fork-message')!.click();
-  document.querySelector<HTMLFormElement>('.action-dialog form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-  await vi.advanceTimersByTimeAsync(1);
-  const request = host.postMessage.mock.calls.map(([message]) => message).find(message => message.command?.type === 'fork');
+  const state = { type: 'state', project, sessions, activeId: 'source', running: access?.reason === 'running', serverInstanceId: 'instance', conversationAccess: access };
+  emit(state);
+  if (!access) {
+    document.querySelector<HTMLButtonElement>('.fork-message')!.click();
+    document.querySelector<HTMLFormElement>('.action-dialog form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  const sent = () => host.postMessage.mock.calls.map(([message]) => message);
+  const request = sent().find(message => message.command?.type === 'fork');
   const dialog = () => document.querySelector<HTMLDialogElement>('.conversation-fork-dialog');
   const navigations = () => host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === 'navigate');
-  return { project, sessions, emit, request, dialog, navigations };
+  return { project, sessions, state, emit, request, dialog, navigations, sent };
 }
+
+it('forks from the read-only notice while the other window runs and opens the independent branch', async () => {
+  const f = await fixture({ readOnly: true, reason: 'running' });
+  const button = document.querySelector<HTMLButtonElement>('.conversation-access .conversation-fork')!;
+  expect(button.hidden).toBe(false);
+  expect(button.disabled).toBe(false);
+  expect(document.querySelector<HTMLTextAreaElement>('#message')!.disabled).toBe(true);
+  button.click();
+  const request = f.sent().find(message => message.type === 'conversation-fork');
+  expect(request).toMatchObject({ projectUri: f.project.uri, sessionId: 'source', requestId: expect.any(String) });
+  expect(f.dialog()?.textContent).toContain('Copying the saved history');
+  f.emit({ ...request, type: 'conversation-forked', requestId: 'different-request', forkSessionId: 'fork' });
+  expect(f.navigations()).toHaveLength(0);
+  const fork: ConversationSession = { id: 'fork', title: 'Fork', forkSource: { sessionId: 'source' }, messages: [] };
+  f.emit({ ...f.state, sessions: [f.sessions[0], fork] });
+  f.emit({ ...request, type: 'conversation-forked', forkSessionId: 'fork' });
+  const navigation = f.navigations().at(-1);
+  expect(navigation).toMatchObject({ id: 'fork' });
+  f.emit({ type: 'navigated', requestId: navigation.requestId, activeId: 'fork' });
+  f.emit({ ...f.state, activeId: 'fork', running: false, conversationAccess: { readOnly: false }, sessions: [f.sessions[0], fork] });
+  expect(f.dialog()).toBeNull();
+  expect(button.hidden).toBe(true);
+  expect(document.querySelector<HTMLTextAreaElement>('#message')!.disabled).toBe(false);
+});
+
+it('shows the fork next to takeover for an open conversation and hides it for IM history', async () => {
+  const f = await fixture({ readOnly: true, reason: 'opened', canTakeOver: true });
+  const button = document.querySelector<HTMLButtonElement>('.conversation-fork')!;
+  expect(button.hidden).toBe(false);
+  expect(document.querySelector<HTMLButtonElement>('.conversation-takeover')!.hidden).toBe(false);
+  f.emit({ ...f.state, conversationAccess: { readOnly: true, reason: 'host' } });
+  expect(button.hidden).toBe(true);
+});
 
 it('shows creation progress immediately, opens the successful branch and closes after navigation is confirmed', async () => {
   const f = await fixture();

@@ -25,6 +25,8 @@
   "Includes this conversation and its subagents, including failed and stopped attempts.": "包含当前会话及其子 Agent 的用量，包括失败和停止前的消耗。",
   "Creating conversation fork": "正在创建分叉会话",
   "Copying the history through the selected response and saving the new conversation...": "正在复制截至所选回答的上下文，并保存新会话…",
+  "Copying the saved history and opening an independent conversation...": "正在复制已保存的对话记录，并打开新对话…",
+  "Conversation forking is unavailable.": "当前无法分叉会话。",
   "Conversation fork created": "分叉创建成功",
   "Opening the new conversation...": "正在打开新会话…",
   "Could not create conversation fork": "分叉创建失败",

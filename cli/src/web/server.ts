@@ -892,7 +892,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       }
       return [{ type: 'bot-settings-result', result: store.manage(message.collection, message.input) }];
     }
-    const readOnly = ['ready', 'select', 'new', 'agent-open', 'trace', 'logs', 'export-message', 'usage', 'verify', 'logout'];
+    const readOnly = ['ready', 'select', 'new', 'conversation-fork', 'agent-open', 'trace', 'logs', 'export-message', 'usage', 'verify', 'logout'];
     if (ownership && !readOnly.includes(message.type) && !(message.type === 'session-action' && message.action === 'export')) {
       const target = message.type === 'session-action' ? controller.sessions.find(session => session.id === message.id) : current;
       if (target) {
@@ -907,6 +907,18 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (entrypointId && !project.entrypoints.some(entry => entry.id === entrypointId)) { throw new Error('Unknown entrypoint.'); }
     switch (message.type) {
       case 'ready': await workflowAccess?.refresh(); replies.push(replyState()); break;
+      case 'conversation-fork': {
+        if (!storageReady || !ownership || !page || pinnedId || !message.sessionId || current.id !== selections.get(message.clientId)
+          || typeof message.requestId !== 'string' || !sessionIdPattern.test(message.requestId)) throw new Error(t('Conversation forking is unavailable.'));
+        assertLocalConversation(current.id);
+        const epoch = storageEpoch;
+        const check = () => {
+          if (epoch !== storageEpoch) throw new Error(t('Connection changed.'));
+        };
+        const forkSessionId = await controller.forkConversation(current, message.requestId, check);
+        replies.push(replyState(), { type: 'conversation-forked', projectUri: project.uri, sessionId: current.id, requestId: message.requestId, forkSessionId });
+        break;
+      }
       case 'agent-command': {
         if (!message.command || typeof message.command.requestId !== 'string' || message.command.requestId.length > 256) throw new Error('Invalid agent command.');
         if ((credentialConversationHost || credentialAutomaticHost) && !allowCredentials && message.command.type === 'submit') {

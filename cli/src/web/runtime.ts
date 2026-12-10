@@ -217,7 +217,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
       return control(command, scopeId, attachments);
     },
     forkAgentConversation: (project, conversationId, command) => invoke({ method: 'fork-conversation', project, conversationId, command }),
-    isolateAgentConversation: (project, sourceConversationId, conversationId, targetId, retireSource, fileIds) => invoke({ method: 'isolate-conversation', project, sourceConversationId, conversationId, targetId, retireSource, fileIds }),
+    isolateAgentConversation: (project, sourceConversationId, conversationId, targetId, retireSource, fileIds, allowEmptySource) => invoke({ method: 'isolate-conversation', project, sourceConversationId, conversationId, targetId, retireSource, fileIds, allowEmptySource }),
     inspect: (paths, entryId) => invoke({ method: 'inspect', paths, entryId }),
     resolveParams: (project, request, entrypointId) => invoke({ method: 'resolve', project, request, entrypointId }),
     resolveLiveInput: (runId, { requestId, values, submittedAt }) => new Promise((resolve, reject) => {

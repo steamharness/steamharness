@@ -37,7 +37,7 @@ type CredentialPolicy = UserSettings['agent']['permissionPolicy'];
 interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; finished: Promise<void> }
 interface PendingSave { promise: Promise<void>; resolve(): void; reject(error: unknown): void }
 const isLiveInput = (request?: InputRequest): boolean => !!(request?.credential || request?.credentialUse) || request?.metadata?.type === 'tool-approval' && request.metadata.live === true;
-type ForkIsolation = { replacements: { from: string; to: string }[]; files: Attachment[] };
+type ForkIsolation = { replacements: { from: string; to: string }[]; files: Attachment[]; empty?: true };
 function pendingAgentInput(turn: AgentSessionSnapshot['turns'][number]): boolean {
   // Reports can remain queued after the parent's run has failed. They are saved
   // results, not an executing turn or a user input awaiting admission.
@@ -54,6 +54,21 @@ function forkReferences<T>(value: T, result: ForkIsolation): T {
     return typeof object.id === 'string' && typeof object.mimeType === 'string' && files.has(object.id) ? files.get(object.id) : object;
   };
   return rewrite(value) as T;
+}
+
+function forkSessionId(identity: unknown[]): string {
+  const hash = createHash('sha256').update(JSON.stringify(identity)).digest('hex').slice(0, 32);
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20)}`;
+}
+
+function copyForkMessages(messages: ConversationMessage[], result: ForkIsolation): ConversationMessage[] {
+  return forkReferences(messages, result).map(message => ({
+    id: globalThis.crypto.randomUUID(), role: message.role, content: message.content,
+    createdAt: message.createdAt, entryId: message.entryId, entrypointId: message.entrypointId, model: message.model, durationMs: message.durationMs,
+    ...(message.role === 'assistant' ? { status: ['running', 'waiting_for_input', 'sending'].includes(message.status ?? '') ? 'failed' : message.status,
+      error: message.error, items: message.items?.filter(item => item.metadata?.kind !== 'agent-session') } : message.status === 'steer' ? { status: 'steer' } : {}),
+    attachments: message.attachments, references: message.references, files: message.files,
+  }));
 }
 
 export class ConversationController {
@@ -659,6 +674,51 @@ export class ConversationController {
     if (!owner) throw new Error(t("Conversation no longer exists."));
     return owner;
   }
+  async forkConversation(source: ConversationSession, requestId: string, check: () => void): Promise<string> {
+    if (!this.project.conversation?.durable?.enabled || !this.runtime.isolateAgentConversation) throw new Error(t('Conversation forking is unavailable.'));
+    this.assertCurrentEngine(source);
+    const id = forkSessionId(['snapshot', source.id, requestId]);
+    const existing = this.sessions.find(session => session.id === id);
+    if (existing) {
+      if (existing.forkSource?.sessionId !== source.id) throw new Error(t('Conversation forking is unavailable.'));
+      return id;
+    }
+    const owner = this.owner(source);
+    // An unopened independent fork already has its own durable root but no live Agent snapshot.
+    const targetId = source.agentConversationId ?? owner.agent?.conversationId ?? 1;
+    const turns = (owner.agent?.turns ?? []).filter(turn => turn.conversationId === targetId && turn.entryId !== undefined);
+    const admitted = new Set(turns.map(turn => turn.requestId));
+    const history = source.messages.filter(message => {
+      if (message.role === 'assistant') return message.entryId !== undefined;
+      const inputId = message.sessionRequestId ?? message.input?.requestId
+        ?? (message.id?.startsWith('session:') ? conversationMessageRequestId(message) : undefined);
+      // Imported history has no live input identity. Keep it when branching again.
+      return !inputId || admitted.has(inputId);
+    });
+    const fork: ConversationSession = {
+      ...this.blank(id), title: `${source.title} · ${t('Fork')}`, forkSource: { sessionId: source.id },
+      parameterValues: structuredClone(source.parameterValues ?? {}), toolPermissionPolicies: structuredClone(source.toolPermissionPolicies ?? {}),
+    };
+    const release = await this.options.independent?.(fork);
+    try {
+      check();
+      const fileIds = [...new Set(JSON.stringify(history).match(/wf_[a-f0-9]{32}/g) ?? [])];
+      // Export reads committed storage while the source owner keeps its writer and scheduler.
+      const allowEmptySource = !owner.agent && (!owner.forkSource || !owner.messages.length);
+      const result = await this.runtime.isolateAgentConversation(this.project, owner.id, id, targetId, false, fileIds, allowEmptySource);
+      check();
+      fork.messages = result.empty ? [] : copyForkMessages(history, result);
+      this.sessions.push(fork);
+      try { await this.persist(); }
+      catch (error) {
+        const index = this.sessions.indexOf(fork);
+        if (index >= 0) this.sessions.splice(index, 1);
+        throw error;
+      }
+      this.changed();
+      return id;
+    } finally { release?.(); }
+  }
   private async ensureIndependentFork(entry: ConversationSession): Promise<ForkIsolation | undefined> {
     const existing = this.isolating.get(entry.id);
     if (existing) return existing;
@@ -672,15 +732,11 @@ export class ConversationController {
         { type: 'cancel', targetId, scope: 'all', requestId: `isolate-stop:${entry.id}` }, entry.id);
       const fileIds = [...new Set(JSON.stringify([entry.messages, entry.queuedInputs, entry.draft]).match(/wf_[a-f0-9]{32}/g) ?? [])];
       const result = await this.runtime.isolateAgentConversation!(this.project, owner.id, entry.id, targetId, !owner.activeRunId, fileIds);
-      const history = forkReferences(entry.messages, result);
+      const history = copyForkMessages(entry.messages, result);
       if (owner.activeRunId) await this.runtime.agentControl!(owner.activeRunId,
         { type: 'delete', targetId, requestId: `isolate-retire:${entry.id}` }, entry.id);
       const previous = { ...entry };
-      entry.messages = history.map(message => ({ id: globalThis.crypto.randomUUID(), role: message.role, content: message.content,
-        createdAt: message.createdAt, entryId: message.entryId, entrypointId: message.entrypointId, model: message.model, durationMs: message.durationMs,
-        ...(message.role === 'assistant' ? { status: ['running', 'waiting_for_input', 'sending'].includes(message.status ?? '') ? 'failed' : message.status,
-          error: message.error, items: message.items?.filter(item => item.metadata?.kind !== 'agent-session') } : message.status === 'steer' ? { status: 'steer' } : {}),
-        attachments: message.attachments, references: message.references, files: message.files }));
+      entry.messages = history;
       entry.forkSource = { sessionId: entry.forkSource?.sessionId ?? owner.id, entryId: entry.forkSource?.entryId ?? info.forkEntryId!,
         agentOwnerId: owner.id, agentConversationId: targetId };
       delete entry.agentOwnerId; delete entry.agentConversationId; delete entry.agent;
@@ -768,9 +824,7 @@ export class ConversationController {
     this.changed(); await this.persist(); return child.id;
   }
   private createAgentView(owner: ConversationSession, source: ConversationSession, info: AgentSessionSnapshot['conversations'][number]): ConversationSession {
-    const identity = createHash('sha256').update(JSON.stringify([owner.id, info.id])).digest('hex').slice(0, 32);
-    const id = this.runtime.isolateAgentConversation && info.forkEntryId !== undefined
-      ? `${identity.slice(0, 8)}-${identity.slice(8, 12)}-${identity.slice(12, 16)}-${identity.slice(16, 20)}-${identity.slice(20)}` : undefined;
+    const id = this.runtime.isolateAgentConversation && info.forkEntryId !== undefined ? forkSessionId([owner.id, info.id]) : undefined;
     const child = { ...this.blank(id), origin: owner.origin, title: info.title, agentOwnerId: owner.id, agentConversationId: info.id, agent: owner.agent,
       parameterValues: JSON.parse(JSON.stringify(source.parameterValues ?? {})), toolPermissionPolicies: JSON.parse(JSON.stringify(source.toolPermissionPolicies ?? {})) };
     if (info.forkEntryId !== undefined) {

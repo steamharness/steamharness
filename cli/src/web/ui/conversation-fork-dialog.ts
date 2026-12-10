@@ -16,7 +16,7 @@ export class ConversationForkDialog {
   private error?: HTMLElement;
   private closeButton?: HTMLButtonElement;
 
-  start(request: ForkRequest): void {
+  start(request: ForkRequest, mode: 'response' | 'conversation' = 'response'): void {
     this.dispose(); this.request = request;
     const dialog = this.dialog = document.createElement('dialog');
     dialog.className = 'conversation-dialog action-dialog conversation-fork-dialog';
@@ -39,7 +39,9 @@ export class ConversationForkDialog {
       else this.dispose();
     });
     document.body.append(dialog);
-    this.busy(t('Creating conversation fork'), t('Copying the history through the selected response and saving the new conversation...'));
+    this.busy(t('Creating conversation fork'), mode === 'conversation'
+      ? t('Copying the saved history and opening an independent conversation...')
+      : t('Copying the history through the selected response and saving the new conversation...'));
     dialog.showModal();
     this.timer = setTimeout(() => this.fail(request, t('Fork creation was not confirmed. Reconnect and check your conversations before trying again.')), 35_000);
   }

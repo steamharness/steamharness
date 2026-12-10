@@ -17,7 +17,10 @@ it('forks through the page protocol without system AI and resumes only when the 
   let catalogCalls = 0;
   let aiAvailable = true;
   let phase = 'initial conversation';
-  let app: Awaited<ReturnType<typeof startEntryWebServer>> | undefined;
+  type App = Awaited<ReturnType<typeof startEntryWebServer>>;
+  let app: App | undefined, viewer: App | undefined;
+  let holdNextReply = false;
+  let finishSource: (() => void) | undefined;
   const storageService = runtimeStorageService();
   const upstream = createServer(async (request, response) => {
     if (await storageService.handle(request, response)) return;
@@ -36,13 +39,17 @@ it('forks through the page protocol without system AI and resumes only when the 
     let raw = ''; for await (const chunk of request) raw += chunk;
     calls.push(JSON.parse(raw));
     const item = { id: 'message', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: `Answer ${calls.length}`, annotations: [] }] };
-    response.writeHead(200, { 'content-type': 'text/event-stream' });
-    for (const event of [
-      { type: 'response.created', response: { id: 'response', status: 'in_progress', output: [] } },
-      { type: 'response.output_item.done', output_index: 0, item },
-      { type: 'response.completed', response: { id: 'response', status: 'completed', output: [item], usage: { input_tokens: 5, output_tokens: 4, total_tokens: 9 } } },
-    ]) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-    response.end();
+    const reply = () => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      for (const event of [
+        { type: 'response.created', response: { id: 'response', status: 'in_progress', output: [] } },
+        { type: 'response.output_item.done', output_index: 0, item },
+        { type: 'response.completed', response: { id: 'response', status: 'completed', output: [item], usage: { input_tokens: 5, output_tokens: 4, total_tokens: 9 } } },
+      ]) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      response.end();
+    };
+    if (holdNextReply) { holdNextReply = false; finishSource = reply; }
+    else reply();
   });
   try {
     upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
@@ -68,9 +75,12 @@ params: []
     const open = (withAi: boolean) => startEntryWebServer({ projectDir: directory, dataDir: path.join(testDataDirectory(directory)), host: { surface: 'editor', connection: withAi ? connection : { serverUrl: origin, accessToken: 'test-account' },
       userSettings: { agent: { permissionPolicy: 'auto', models: [{ id: 'selected', name: 'System fixture', source: 'system', credentialId: 'fixture', model: 'fixture-model' }] } } } });
     app = await open(true);
-    const post = async (message: object) => {
-      const token = new URL(app!.url).hash.slice('#session='.length);
-      const response = await fetch(`${app!.origin}/api/message`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId, ...message }) });
+    const sendPageMessage = (instance: App, page: string, message: object) => {
+      const token = new URL(instance.url).hash.slice('#session='.length);
+      return fetch(`${instance.origin}/api/message`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId: page, ...message }) });
+    };
+    const post = async (message: object, instance = app!, page = clientId) => {
+      const response = await sendPageMessage(instance, page, message);
       const result = await response.json(); expect(response.status, JSON.stringify(result)).toBe(200); return result.messages;
     };
     const upload = await post({ type: 'upload', files: [{ name: 'diagram.png', mimeType: 'image/png', data: Buffer.from('fixture-image').toString('base64') }] });
@@ -151,9 +161,66 @@ params: []
     await post({ type: 'navigate', id: forkId, updates: [], requestId: 1 });
     await post({ type: 'send', sessionId: forkId, text: 'After reopening', params: {}, attachments: [] });
     await expect.poll(() => app!.controller.current.messages.at(-1)?.content, { timeout: 15000 }).toBe('Answer 5');
+
+    phase = 'open the same conversation in a second CLI Web instance';
+    const sourceId = crypto.randomUUID(), readerId = crypto.randomUUID();
+    const draft = { text: 'Draft belonging to the source only', attachments: [] };
+    await post({ type: 'navigate', id: sourceId, updates: [{ id: sourceId, create: true, draft }], requestId: 2 });
+    viewer = await open(true);
+    const fromViewer = (message: object) => post(message, viewer!, readerId);
+    await fromViewer({ type: 'select', id: sourceId });
+    const ready = (await fromViewer({ type: 'ready' }))[0];
+    expect(ready).toMatchObject({ activeId: sourceId, conversationAccess: { readOnly: true, reason: 'opened' } });
+    const blankReply = await fromViewer({ type: 'conversation-fork', sessionId: sourceId, requestId: crypto.randomUUID() });
+    const blankId = blankReply.find((reply: any) => reply.type === 'conversation-forked')?.forkSessionId;
+    const blank = viewer.controller.sessions.find(session => session.id === blankId)!;
+    expect(blank).toMatchObject({ messages: [], queuedInputs: [], draft: { text: '', attachments: [] }, forkSource: { sessionId: sourceId } });
+    expect(app.controller.current.draft).toEqual(draft);
+
+    phase = 'fork the first turn in progress without taking the source writer';
+    holdNextReply = true;
+    const heldAttachment = (await post({ type: 'upload', sessionId: sourceId, files: [{ name: 'source.png', mimeType: 'image/png', data: Buffer.from('source-image').toString('base64') }] }))
+      .find((reply: any) => reply.type === 'attachments').files[0];
+    await post({ type: 'send', sessionId: sourceId, text: 'Held source input', params: {}, attachments: [heldAttachment] });
+    const liveSource = app.controller.sessions.find(session => session.id === sourceId)!;
+    await expect.poll(() => !!finishSource && liveSource.agent?.turns.some(turn => turn.entryId !== undefined), { timeout: 15000 }).toBe(true);
+    await app.controller.persist();
+    const sourceRunId = liveSource.activeRunId;
+    expect(sourceRunId).toBeTruthy();
+    const readOnlySend = await sendPageMessage(viewer, readerId, { type: 'send', sessionId: sourceId, text: 'Duplicate source input', params: {}, attachments: [] });
+    expect(readOnlySend.status).toBe(400);
+    const beforeSnapshot = { calls: calls.length, catalogCalls };
+    const request = { type: 'conversation-fork', sessionId: sourceId, requestId: crypto.randomUUID() };
+    const snapshotReplies = await fromViewer(request);
+    const snapshotId = snapshotReplies.find((reply: any) => reply.type === 'conversation-forked').forkSessionId;
+    const snapshot = viewer.controller.sessions.find(session => session.id === snapshotId)!;
+    expect(snapshot.agentOwnerId).toBeUndefined();
+    expect(snapshot.messages.map(message => message.content)).toEqual(['Held source input']);
+    expect(snapshot.messages[0].attachments![0]).toMatchObject({ conversationId: snapshotId });
+    expect(snapshot.messages[0].attachments![0].id).not.toBe(heldAttachment.id);
+    expect({ calls: calls.length, catalogCalls }).toEqual(beforeSnapshot);
+    expect(liveSource.activeRunId).toBe(sourceRunId);
+    const replaySnapshot = await fromViewer(request);
+    expect(replaySnapshot.find((reply: any) => reply.type === 'conversation-forked').forkSessionId).toBe(snapshotId);
+
+    phase = 'continue the fork while the source response remains held';
+    const navigated = await fromViewer({ type: 'navigate', id: snapshotId, updates: [], requestId: 1 });
+    expect(navigated.find((reply: any) => reply.type === 'state')).toMatchObject({ activeId: snapshotId });
+    await fromViewer({ type: 'send', sessionId: snapshotId, text: 'Run the independent branch', params: {}, attachments: [] });
+    await expect.poll(() => viewer!.controller.sessions.find(session => session.id === snapshotId)?.messages.at(-1)?.content, { timeout: 15000 }).toBe('Answer 7');
+    const continuation = JSON.stringify(calls[6]);
+    expect(continuation).toContain('Held source input');
+    expect(continuation).toContain('Run the independent branch');
+    expect(continuation).not.toContain('Duplicate source input');
+    expect(liveSource.activeRunId).toBe(sourceRunId);
+    expect(liveSource.messages.at(-1)?.status).toBe('running');
+    finishSource!(); finishSource = undefined;
+    await expect.poll(() => liveSource.messages.at(-1)?.content, { timeout: 15000 }).toBe('Answer 6');
   } catch (error) {
     throw new Error(`Conversation fork regression failed during ${phase}: ${String(error)}`, { cause: error });
   } finally {
+    finishSource?.();
+    await viewer?.close();
     await app?.close();
     await new Promise<void>(resolve => { upstream.close(() => resolve()); upstream.closeAllConnections(); });
     const key = createHash('sha256').update(`${projectId}:main`).digest('hex'), configurationRoot = path.join(os.homedir(), '.steamharness', 'configurations');
