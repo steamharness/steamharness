@@ -15,6 +15,7 @@ const workbench = path.join(ROOT, 'extensions/studio-workstation');
 const packagedApp = path.join(ROOT, 'upstream/VSCode-win32-x64/resources/app');
 const config = path.join(ROOT, 'config/product.json');
 const releaseNotes = 'https://pages.steamharness.yuhe.space/guides/releases/studio';
+const updateUrl = 'https://server.steamharness.yuhe.space';
 const npm = (args, cwd, env) => run('npm.cmd', args, cwd, env);
 const pnpm = (args, cwd, env) => run('corepack.cmd', ['pnpm', ...args], cwd, env);
 const save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
@@ -39,7 +40,7 @@ async function packageWindows() {
   const product = await readJSON(config);
   const { studioVersion } = product;
   if (!/^\d+\.\d+\.\d+$/u.test(studioVersion)) throw new Error('Expected a stable Studio version.');
-  await save(config, { ...product, quality: 'main', win32VersionedUpdate: false });
+  await save(config, { ...product, quality: 'main', updateUrl, win32VersionedUpdate: false });
   const env = {
     STEAMHARNESS_SERVICE_CHANNEL: 'main',
     BUILD_SOURCEVERSION: sourceSha,
@@ -74,7 +75,7 @@ async function packageWindows() {
   const packagedProduct = await readJSON(productFile);
   const applicationFile = path.join(packagedApp, 'package.json');
   const application = await readJSON(applicationFile);
-  if (packagedProduct.commit !== sourceSha || packagedProduct.studioVersion !== studioVersion || application.version !== studioVersion) {
+  if (packagedProduct.commit !== sourceSha || packagedProduct.studioVersion !== studioVersion || packagedProduct.updateUrl !== updateUrl || application.version !== studioVersion) {
     throw new Error('Packaged Studio provenance does not match the tagged source.');
   }
   await save(productFile, { ...packagedProduct, studioReleaseNotesBaseUrl: releaseNotes });
@@ -129,7 +130,7 @@ await import(pathToFileURL(path.join(root, ${JSON.stringify(main)})).href);
   await writeFile(path.join(output, 'SHA256SUMS.txt'), `${sha256}  ${file}\n`);
   await save(path.join(output, 'studio-release.json'), {
     schemaVersion: 1, studioVersion, sourceSha, kernelSha, platform: 'win32-x64-user',
-    signed: false, runtime: runtime.packages, innoSetup, file, sha256,
+    signed: false, updateUrl: packagedProduct.updateUrl, runtime: runtime.packages, innoSetup, file, sha256,
   });
 }
 
