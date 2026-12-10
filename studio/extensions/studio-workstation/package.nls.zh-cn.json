@@ -109,5 +109,8 @@
   "command.openProjectRelease": "运行（发行模式）",
   "config.browser.linkTarget": "选择对话中网页链接的打开方式，默认使用内置浏览器。",
   "config.browser.internal": "内置浏览器",
-  "config.browser.external": "系统默认浏览器"
+  "config.browser.external": "系统默认浏览器",
+  "studio.openImWeb": "在浏览器中打开聊天",
+  "studio.openStoreWeb": "在浏览器中打开 Store",
+  "studio.openSystemAiWeb": "在浏览器中管理系统 AI"
 }

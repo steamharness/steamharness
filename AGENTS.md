@@ -39,7 +39,7 @@ node --test scripts/__tests__/*.test.mjs
 ## 工作区边界
 
 - `harness`、`cli`、`shared/*`、`build-in/*` 属于根 pnpm workspace，共用一个 lockfile；`studio`（npm + Electron）独立安装，不进 workspace；`docs` 保存开发文档和导航，不含站点工具链。Core 测试集中在 `harness/src/__tests__`，文件系统集成测试按需生成并清理最小临时夹具，不维护嵌套示例 workspace。
-- Server 与 Server Web 只在私有仓库维护。开源 Studio 不提供平台登录或发布入口；Core 和独立 CLI 的平台客户端需要显式连接。
+- Server、账号中心和 IM 服务在独立的私有仓库维护。Studio 可通过浏览器连接平台。Core 和独立 CLI 的平台客户端需要显式连接。
 - 内部专有内容不得进入本仓库。跨仓开发通过私有仓库的 `open-sources/` 子模块完成。
 
 ## 发布
@@ -49,6 +49,7 @@ node --test scripts/__tests__/*.test.mjs
 - npm 只用于独立公开分发，不是增强版应用发版的前置条件。不要为本地打包创建 tag 或发布 npm。需公开发布时，手动运行 `release.yml`：选定 `steamharness/vX.Y.Z` tag 发 `latest`，或从 `dev` 生成 `X.Y.Z-dev.YYYYMMDDNNN` 到 `dev`。预发布后缀只写入 CI 打包环境，不提交。创建 GitHub Release 不触发 npm。凭证走 npm Trusted Publishing（OIDC），SDK 必须先于 CLI。
 - 收到正式发版指令后，直接整理本次新版本需要的双语发布日志、校验版本并执行发布，不再逐项询问。日常修改、单独构建及同版本重部署不新增、补写或归档日志；单独编写或更新日志按用户指令处理。
 - 按上次正式版本之后的用户可见变化在 `docs/guides/releases/<组件>/` 及英文镜像整理双语 `v<版本>.mdx`。先确认对外版本页可访问，再发布产品。GitHub Release 正文链接到对应版本页。格式、校验和定版规则见 `docs/AGENTS.md`。
+- 公开文档由 `docs-site/` 构建并通过 GitHub Pages 部署。`release-studio.yml` 从 `studio/vX.Y.Z` tag 构建安装包并发布 GitHub Release。GitHub 发布正文由 `docs/scripts/github-release-notes.mjs` 从双语版本页生成。
 - npm 工作流使用 `scripts/npm-release.mjs`，不调用拆分仓库时期的 `shared/release-tools/` 发布门禁；不要给旧特性分支发布工具接入 npm 工作流。
 
 ## 测试

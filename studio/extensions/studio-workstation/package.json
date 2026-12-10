@@ -449,6 +449,21 @@
         "title": "%command.openProjectCli%",
         "category": "Project",
         "icon": "$(terminal)"
+      },
+      {
+        "command": "studio.openImWeb",
+        "title": "%studio.openImWeb%",
+        "category": "SteamHarness"
+      },
+      {
+        "command": "studio.openStoreWeb",
+        "title": "%studio.openStoreWeb%",
+        "category": "SteamHarness"
+      },
+      {
+        "command": "studio.openSystemAiWeb",
+        "title": "%studio.openSystemAiWeb%",
+        "category": "SteamHarness"
       }
     ],
     "viewsContainers": {
@@ -793,7 +808,10 @@
       "properties": {
         "studio.sidebar.entries": {
           "type": "object",
-          "default": { "order": [], "projects": [] },
+          "default": {
+            "order": [],
+            "projects": []
+          },
           "scope": "machine",
           "description": "%config.studio.sidebar.entries%"
         },

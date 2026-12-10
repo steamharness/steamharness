@@ -17,7 +17,8 @@ import { registerDesktopLibraryPreview } from './desktop-library-preview';
 import { DEFAULT_STEAMHARNESS_SERVER_URL } from './workflow-auth-client';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  const platform = await prepareInternalLayer();
+  await prepareInternalLayer();
+  const platform = true;
   const storage = context.globalStorageUri;
   const desktopSessions = platform && vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName
     && storage && (storage.scheme === 'file' || storage.scheme === 'vscode-userdata') && isAbsolute(storage.fsPath)

@@ -10,6 +10,7 @@ import { activateProjectAccount, type AccountController } from './workflow-auth'
 import { activateDocumentPreviews } from './document-preview';
 import { StudioStartController } from './start-page';
 import { activateInternalLayer } from './internal-layer';
+import { registerHostedServices } from './hosted-services';
 import { openProjectFolder } from './project-window';
 import { bindProjectHistory, isMissingProject, pruneMissingProjectHistory, readProjectHistory, updateProjectHistory } from './project-history';
 import { ProjectSidebar } from './project-sidebar';
@@ -55,6 +56,7 @@ class RecentProjectsProvider {
 export async function activate(context: vscode.ExtensionContext, runtime?: Launcher, suppliedAccount?: AccountController): Promise<void> {
   activateDocumentPreviews(context);
   const account = suppliedAccount ?? await activateProjectAccount(context);
+  registerHostedServices(context);
   const output = vscode.window.createOutputChannel('Studio');
   const launcher = runtime ?? {
     available: false,
