@@ -17,7 +17,7 @@ const compiled = await build({ entryPoints: [path.join(ROOT, 'upstream/vscode', 
 for (const language of ['en', 'zh-cn']) test(`native overview renders current projects and folders in ${language}`, async t => {
   const bundle = JSON.parse(await readFile(path.join(ROOT, `extensions/studio-workstation/l10n/bundle.l10n${language === 'en' ? '' : '.zh-cn'}.json`), 'utf8'));
   const zh = language === 'zh-cn';
-  const labels = Object.fromEntries(Object.entries({ overview: 'Project Overview', source: 'Open Project Source',
+  const labels = Object.fromEntries(Object.entries({ overview: 'Project Overview',
     noWorkspace: 'No project is open.', retry: 'Retry Project Setup',
     installationLog: 'Installation Log', noInstallationOutput: 'No installation output yet.',
     unavailable: 'Unavailable', details: 'Details', installFailed: 'Dependency installation failed', validationFailed: 'Project validation failed', cancelled: 'Project setup cancelled',
@@ -90,9 +90,10 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   assert.doesNotMatch(rows[2].querySelector('img')?.getAttribute('src') ?? '', /example\.invalid/);
   assert.equal(rows[1].querySelector('button').getAttribute('aria-label'), `${zh ? '打开入口' : 'Open entry'}: Database`);
   assert.equal(element.querySelector('.lp-detail-actions .lp-primary').textContent, zh ? '运行项目' : 'Run project');
+  assert.equal(element.querySelector('[data-action="studio.openProjectSource"]'), null);
   for (const button of element.querySelectorAll('.lp-detail-actions button, .lp-detail-entries button')) { button.click(); }
   assert.deepEqual(calls, [['studio.internalProjectRuntimeDependencies', uri, null, false],
-    ['studio.internalRunProjectEntry', { uri, entryId: 'database' }], ['studio.openProjectSource', { uri, entryId: 'database' }],
+    ['studio.internalRunProjectEntry', { uri, entryId: 'database' }],
     ['studio.internalRunProjectEntry', { uri, entryId: 'agent' }], ['studio.internalRunProjectEntry', { uri, entryId: 'database' }]]);
   const focused = rows[1].querySelector('button'); focused.focus();
   state.recent = []; state.recommendations = undefined; state.busy = true; service.change();
@@ -240,7 +241,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   view.dispose();
 });
 
-for (const patchName of ['0233-studio-edit-store-profile.patch', '0232-studio-split-store-review-status.patch', '0230-studio-project-store-details.patch', '0203-studio-folder-overview.patch', '0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
+for (const patchName of ['0234-studio-remove-project-details-source-action.patch', '0233-studio-edit-store-profile.patch', '0232-studio-split-store-review-status.patch', '0230-studio-project-store-details.patch', '0203-studio-folder-overview.patch', '0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
   '0061-studio-project-setup-stages.patch', '0065-studio-start-entry-targets.patch', '0067-studio-start-recent-projects.patch']) {
 test(`${patchName} replays against its original files and preserves the index`, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-setup-patch-')); t.after(() => rm(directory, { recursive: true, force: true }));

@@ -1,0 +1,39 @@
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 1e1f636d71ad256c0b521ee6cc31d007b3aa6136..8d8aa33698bef38eb132b41d8a34531780e17503 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -364,7 +364,7 @@ export class StudioStartView extends Disposable {
+ 			return;
+ 		}
+ 		const root = append(this.content, $('.studio-start-current'));
+-		for (const project of details) { this.renderProject(root, project, !!platform, text); }
++		for (const project of details) { this.renderProject(root, project, !!platform); }
+ 		for (const folder of folders) {
+ 			const { usage } = this.projectView(folder);
+ 			append(root, projectDetails({ ...folder, kind: 'folder' }, this.t, { actions: [], currentWindow: true, usage: usage.element }));
+@@ -373,7 +373,7 @@ export class StudioStartView extends Disposable {
+ 		if (focusKey) { Array.from(this.content.querySelectorAll<HTMLElement>('[data-key]')).find(node => node.dataset.key === focusKey)?.focus({ preventScroll: true }); }
+ 	}
+ 
+-	private renderProject(root: HTMLElement, project: StudioOverviewProject & { lastOpened?: number; store?: StoreProjectDetails }, platform: boolean, text: (key: string) => string): void {
++	private renderProject(root: HTMLElement, project: StudioOverviewProject & { lastOpened?: number; store?: StoreProjectDetails }, platform: boolean): void {
+ 		const t = this.t;
+ 		const { uri, entries, defaultEntry, folderPath, distribution = 'source' } = project;
+ 		const storeDetails = platform && (project.store || distribution === 'source' || project.storeImported)
+@@ -387,13 +387,9 @@ export class StudioStartView extends Disposable {
+ 		};
+ 		const primary = entries.find(entry => entry.entryId === defaultEntry && entry.available);
+ 		if (primary) { action(t('Run project', '运行项目'), 'play', 'studio.internalRunProjectEntry', primary.entryId, 'lp-primary'); }
+-		if (distribution === 'source') {
+-			const sourceEntry = primary ?? entries.find(entry => entry.available);
+-			if (sourceEntry) { action(text('source'), 'code', 'studio.openProjectSource', sourceEntry.entryId); }
+-			if (platform) {
+-				if (project.store?.status === 'notApplied') { action(t('Request Store Publication', '申请发布项目'), 'cloud-upload', 'studio.publishProjectToStore'); }
+-				if (project.store?.canSubmitVersion) { action(t('Submit Version for Review', '提交版本审核'), 'package', 'studio.submitStoreProjectVersion'); }
+-			}
++		if (platform && distribution === 'source') {
++			if (project.store?.status === 'notApplied') { action(t('Request Store Publication', '申请发布项目'), 'cloud-upload', 'studio.publishProjectToStore'); }
++			if (project.store?.canSubmitVersion) { action(t('Submit Version for Review', '提交版本审核'), 'package', 'studio.submitStoreProjectVersion'); }
+ 		} else if (platform && project.storeImported) {
+ 			action(t('Upgrade Store Installation', '升级商店项目'), 'arrow-circle-up', 'studio.upgradeStoreInstallation');
+ 		}

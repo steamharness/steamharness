@@ -298,6 +298,7 @@ for (const language of ['en', 'zh-cn']) {
     }
     await start().locator('h1').first().waitFor();
     assert.equal(await start().getAttribute('aria-label'), language === 'en' ? 'Project Overview' : '项目概览');
+    assert.equal(await start().locator('[data-action="studio.openProjectSource"]').count(), 0);
     assert.equal(await start().locator('[data-action="studio.createProject"], .studio-start-recent, .studio-start-system, .studio-start-quick').count(), 0);
     if (await exists(fixtureModules)) {
       const title = language === 'en' ? 'Overview Sample' : '项目概览示例';
@@ -518,11 +519,13 @@ for (const language of ['en', 'zh-cn']) {
     await until(() => findFrame('#overview-board'), Boolean, 'The non-default Kanban entry did not open');
     check(`${language}: the overview opens the selected child entry`);
     await command('studio.openStart');
-    await start().locator('.studio-start-current [data-action="studio.openProjectSource"]').first().click();
+    const overviewProject = initial.start.projects.find(project => project.folderPath === aggregate);
+    assert.ok(overviewProject);
+    await command('studio.openProjectSource', { uri: overviewProject.uri, entryId: overviewProject.defaultEntry });
     await until(() => call({ action: 'state' }), state => state.active?.endsWith('/steamharness.json'), 'Source entry did not open');
     await command('studio.openAnalysis');
     await until(() => findFrame('#content .stats'), Boolean, 'Built-in Analysis did not load');
-    check(`${language}: source and real built-in Analysis`);
+    check(`${language}: the source command and built-in Analysis still open from an active workspace`);
     await command('studio.openAssistant');
     await page.locator('.webview').first().waitFor({ state: 'attached' });
     await command('studio.openSettings');

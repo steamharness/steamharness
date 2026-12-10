@@ -22,7 +22,7 @@ const INSTALL_LOG_LIMIT = 200_000;
 export function startPageLabels(): Record<string, string> {
   return {
     overview: t('Project Overview'), create: t('New Project'), examples: t('Examples'), upload: t('Upload Project'),
-    source: t('Open Project Source'), noWorkspace: t('No project is open.'),
+    noWorkspace: t('No project is open.'),
     projectFolder: t('Project Folder'), entries: t('Project Entries'), defaultEntry: t('Default Entry'), openEntry: t('Open Entry'),
     localVersion: t('Local Version'), serverVersion: t('Server Version'), upgrade: t('Upgrade...'), updateAvailable: t('Update Available'),
     upToDate: t('Up to Date'), localNewer: t('Local Version Is Newer'), downloadUnavailable: t('Source download is unavailable.'),
