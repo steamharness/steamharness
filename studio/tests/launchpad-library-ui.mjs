@@ -288,6 +288,49 @@ export async function checkLaunchpadSearch({ page, language, enhanced, screensho
   await page.setViewportSize(originalSize);
 }
 
+export async function checkLaunchpadResources({ page, language, enhanced }) {
+  const zh = language === 'zh-cn';
+  const header = page.locator('.studio-launchpad .lp-titlebar');
+  const resources = header.getByRole('group', { name: zh ? '资源' : 'Resources' });
+  const names = [zh ? '文档' : 'Documentation', 'GitHub', ...(enhanced ? [zh ? 'Web 控制台' : 'Web console'] : [])];
+  const buttons = names.map(name => resources.getByRole('button', { name, exact: true }));
+  const viewport = page.viewportSize();
+  const checkLabels = async (width, expanded) => {
+    await page.setViewportSize({ ...viewport, width });
+    for (const [i, button] of buttons.entries()) {
+      const label = button.locator('.lp-resource-label');
+      await label.waitFor({ state: expanded ? 'visible' : 'hidden' });
+      assert.equal(await button.getAttribute('title'), names[i]);
+      assert.ok(await button.locator('.codicon').isVisible());
+      if (expanded) {
+        assert.equal(await label.textContent(), names[i]);
+        assert.ok(await label.evaluate(el => el.scrollWidth <= el.clientWidth), `The label must fit at ${width}px`);
+      }
+    }
+    const [search, tools] = await Promise.all([header.locator('.lp-command-center').boundingBox(), resources.boundingBox()]);
+    assert.ok(search.x + search.width <= tools.x, `Resources overlap search at ${width}px`);
+  };
+  try {
+    await page.evaluate(() => window.placeWindowControls('right'));
+    await checkLabels(1680, true);
+    assert.equal(await resources.getByRole('button').count(), names.length);
+    await buttons[0].focus();
+    if (enhanced && !zh) await checkLabels(1280, false);
+    await checkLabels(768, false);
+    await checkLabels(360, false);
+    assert.ok(await buttons[0].evaluate(button => button === document.activeElement));
+    for (const button of buttons) { await button.click(); }
+    assert.deepEqual(await page.evaluate(() => window.actions.filter(([id]) => ['external', 'studio.openLaunchpadResource'].includes(id))), [
+      ['studio.openLaunchpadResource', 'docs'], ['external', 'https://github.com/steamharness/steamharness', true],
+      ...(enhanced ? [['studio.openLaunchpadResource', 'server']] : []),
+    ]);
+    await checkLabels(1680, true);
+  } finally {
+    await page.evaluate(() => window.placeWindowControls('left'));
+    await page.setViewportSize(viewport);
+  }
+}
+
 export async function checkLibraryExperience({ page, language, enhanced, checkEditorSashes, checkProjectDrop, screenshot, loads }) {
   const zh = language === 'zh-cn', t = (en, cn) => zh ? cn : en;
   const home = page.locator('.studio-launchpad'), library = home.locator('#lp-page-library');
@@ -324,13 +367,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await page.evaluate(()=>{window.stopLaunchpad();window.delayProjects();window.startLaunchpad();});
   await downloaded.getByText(t('Downloaded copy','下载副本')).waitFor();
   await page.evaluate(()=>window.activateProjects());
-  const names=[t('Documentation','文档'),'GitHub',...(enhanced?[t('Web console','Web 控制台')]:[])];
-  assert.deepEqual(await resources.getByRole('button').allTextContents(),names);
-  for (const name of names) {
-    const resource=resources.getByRole('button',{name,exact:true}); assert.ok(await resource.getByText(name,{exact:true}).isVisible()); await resource.click();
-  }
-  assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id])=>['external','studio.openLaunchpadResource'].includes(id))),[
-    ['studio.openLaunchpadResource','docs'],['external','https://github.com/steamharness/steamharness',true],...(enhanced?[['studio.openLaunchpadResource','server']]:[])]);
+  await checkLaunchpadResources({ page, language, enhanced });
   const logo=await header.locator('.lp-brand img').boundingBox(), avatar=await header.locator('.lp-avatar').boundingBox();
   assert.deepEqual([logo.width,logo.height,avatar.width,avatar.height],[36,36,32,32]);
   await checkEditorSashes(page,false);
@@ -526,11 +563,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await tab('library').click();
   for (const width of [768,480,360]) {
     await page.setViewportSize({width,height:640}); assert.ok(await find.isVisible());
-    for (const name of names) {
-      const item=resources.getByRole('button',{name,exact:true}); assert.equal(await item.getAttribute('title'),name);
-      if(width<=480) assert.equal(await item.getByText(name,{exact:true}).isVisible(),false);
-      await item.click({trial:true});
-    }
+    for (const button of await resources.getByRole('button').all()) { await button.click({ trial: true }); }
     await importProject.click({trial:true}); await create.click({trial:true});
     const overflow=await home.evaluate(el=>[el.scrollWidth,el.clientWidth,Array.from(el.querySelectorAll('*')).filter(c=>{if(c.getBoundingClientRect().right<=innerWidth)return false;for(let p=c.parentElement;p&&p!==el;p=p.parentElement)if(/hidden|scroll|auto|clip/.test(getComputedStyle(p).overflowX))return false;return true;}).map(c=>[c.className,c.textContent.slice(0,40)])]);
     assert.ok(overflow[0]<=overflow[1],`overflow at ${width}: ${JSON.stringify(overflow)}`);

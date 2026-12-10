@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsFixture, settingsThemeCss } from './settings-ui-fixture.mjs';
 import { checkLibraryPalette } from './launchpad-artwork-ui.mjs';
-import { checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
+import { checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadResources, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
 import { checkProfileAccountConnection, checkProfileRowInteractions, checkStudioNoticeAcknowledgement, checkTrayClearRead } from './launchpad-profile-ui.mjs';
 import { checkStoreExperience, storeFixture } from './launchpad-store-ui.mjs';
 
@@ -1065,6 +1065,7 @@ const builtinProjectsOnly = process.argv.includes('--builtin-projects-only');
 const accountProjectLoadingOnly = process.argv.includes('--account-project-loading-only');
 const previewOnly = process.argv.includes('--library-preview-only');
 const storeOnly = process.argv.includes('--store-only');
+const resourcesOnly = process.argv.includes('--resources-only');
 try {
   await checkLibraryPalette(browser);
   const project = await browser.newPage();
@@ -1251,6 +1252,16 @@ try {
     }
     await page.evaluate(() => { window.showHome(); window.resumeHistory(); });
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'revealing the resident launchpad does not replay startup');
+    if (resourcesOnly) {
+      page.setDefaultTimeout(6000);
+      await page.evaluate(() => window.activateProjects());
+      await checkLaunchpadResources({ page, language, enhanced });
+      await page.evaluate(() => window.cleanup());
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(`${stem}: resource labels, compact layout, keyboard focus and actions passed`);
+      continue;
+    }
     if (storeOnly) {
       const t = (en, zh) => language === 'zh-cn' ? zh : en;
       await page.evaluate(() => window.activateProjects());
