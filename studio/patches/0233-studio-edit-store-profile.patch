@@ -1,0 +1,40 @@
+diff --git a/src/vs/workbench/browser/parts/editor/media/studioStart.css b/src/vs/workbench/browser/parts/editor/media/studioStart.css
+index c3d1ba7f7ff149f5eb86a52fbdb53b33eb57cc47..7bbb253279ab457e84fe2af07c3d76361fe1ce64 100644
+--- a/src/vs/workbench/browser/parts/editor/media/studioStart.css
++++ b/src/vs/workbench/browser/parts/editor/media/studioStart.css
+@@ -29,6 +29,7 @@
+ .studio-start-store { margin:0 0 20px; padding-top:10px; border-top:1px solid var(--studio-start-border); }
+ .studio-start-store > h2 { margin:0; font-size:14px; line-height:20px; font-weight:600; }
+ .studio-start-store > .lp-detail-facts { margin:4px 0 0; }
++.studio-start-store-profile { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; }
+ .studio-start-store-links { display:flex; flex-wrap:wrap; gap:4px 16px; }
+ .studio-start-store-link { display:inline-flex; align-items:baseline; gap:5px; color:var(--vscode-textLink-foreground); text-decoration:underline; }
+ .studio-start-store-link:hover { color:var(--vscode-textLink-activeForeground); }
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 0abc64082770f7fdd51d7f51f722413996eb2505..1e1f636d71ad256c0b521ee6cc31d007b3aa6136 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -34,6 +34,7 @@ interface StoreProjectDetails {
+ 	entryId?: string;
+ 	status?: 'notApplied' | 'checking' | 'unverified' | 'listed';
+ 	review?: { profile: StoreReviewStatus; code: StoreReviewStatus };
++	canEditProfile?: boolean;
+ 	canSubmitVersion?: boolean;
+ 	consoleUrl?: string;
+ 	listingUrl?: string;
+@@ -421,7 +422,14 @@ export class StudioStartView extends Disposable {
+ 		const facts = append(section, $('dl.lp-detail-facts'));
+ 		const fact = (label: string, value: string | HTMLElement) => append(facts, $('div', undefined, $('dt', undefined, label), $('dd', undefined, value)));
+ 		if (store?.review) {
+-			fact(t('Profile review status', '资料审核状态'), reviewStatuses[store.review.profile]);
++			const profileStatus = reviewStatuses[store.review.profile];
++			const profile = $('div.studio-start-store-profile', undefined, $('span', undefined, profileStatus));
++			if (store.canEditProfile) {
++				const edit = this.button(t('Edit Store Profile', '编辑商店资料'), 'edit', 'studio.editStoreProjectProfile', { uri });
++				edit.dataset.key = `studio.editStoreProjectProfile:${uri}`;
++				append(profile, edit);
++			}
++			fact(t('Profile review status', '资料审核状态'), profile);
+ 			fact(t('Code review status', '代码审核状态'), reviewStatuses[store.review.code]);
+ 		} else {
+ 			fact(t('Store status', '商店状态'), statuses[store?.status ?? 'checking']);

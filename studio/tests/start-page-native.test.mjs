@@ -108,10 +108,12 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   const entryId = '10000000-2000-4000-8000-0123456789ab';
   const consoleUrl = `https://store.example/publish?projectId=${entryId}`;
   const listingUrl = `https://store.example/projects/${entryId}`;
-  const verified = { uri, entryId, review: { profile: 'unsubmitted', code: 'unsubmitted' }, consoleUrl, canSubmitVersion: true };
+  const verified = { uri, entryId, review: { profile: 'unsubmitted', code: 'unsubmitted' }, consoleUrl, canSubmitVersion: true, canEditProfile: true };
+  const profileEdit = () => store().querySelector('[data-action="studio.editStoreProjectProfile"]');
   updateStoreDetails([{ ...verified, uri: folder.uri }]);
   assert.equal(submitVersion(), null);
   assert.equal(store().querySelector('a'), null);
+  assert.equal(profileEdit(), null);
   updateStoreDetails([verified]);
   assert.equal(submitVersion()?.textContent, zh ? '提交版本审核' : 'Submit Version for Review');
   assert.equal(element.querySelector('[data-action="studio.publishProjectToStore"]'), null);
@@ -119,8 +121,12 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   const unsubmitted = zh ? '未提交' : 'Not submitted';
   assert.deepEqual(storeLabels(), zh ? ['资料审核状态', '代码审核状态', 'Store ID', '跳转链接']
     : ['Profile review status', 'Code review status', 'Store ID', 'Links']);
-  assert.deepEqual(storeFacts(), [unsubmitted, unsubmitted, entryId, zh ? '打开发布控制台' : 'Open Publishing Console']);
+  const editLabel = zh ? '编辑商店资料' : 'Edit Store Profile';
+  assert.deepEqual(storeFacts(), [`${unsubmitted}${editLabel}`, unsubmitted, entryId, zh ? '打开发布控制台' : 'Open Publishing Console']);
+  assert.equal(profileEdit().closest('dd'), store().querySelector('dd'));
   assert.equal(document.activeElement.dataset.key, focused.dataset.key, 'Changing header actions must preserve entry focus');
+  profileEdit().click();
+  assert.deepEqual(calls.at(-1), ['studio.editStoreProjectProfile', { uri }]);
   submitVersion().click();
   assert.deepEqual(calls.at(-1), ['studio.submitStoreProjectVersion', { uri }]);
   const consoleLink = store().querySelector('a');
@@ -128,7 +134,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   consoleLink.click();
   assert.deepEqual(calls.at(-1), ['studio.openStorePublishingConsole', { uri }]);
   updateStoreDetails([{ ...verified, review: { profile: 'approved', code: 'pending' }, listingUrl }]);
-  assert.deepEqual(storeFacts().slice(0, 3), [zh ? '审核通过' : 'Approved', zh ? '审核中' : 'In review', entryId]);
+  assert.deepEqual(storeFacts().slice(0, 3), [`${zh ? '审核通过' : 'Approved'}${editLabel}`, zh ? '审核中' : 'In review', entryId]);
   const listingLink = store().querySelectorAll('a')[1];
   assert.equal(listingLink.href, listingUrl);
   listingLink.click();
@@ -138,6 +144,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   assert.deepEqual(storeFacts(), [zh ? '无法核验' : 'Could not verify', entryId]);
   assert.equal(submitVersion(), null);
   assert.equal(store().querySelector('a'), null);
+  assert.equal(profileEdit(), null);
   updateStoreDetails([{ uri, entryId, status: 'listed', listingUrl }]);
   state.projects[0].distribution = 'release'; service.change();
   assert.ok(element.textContent.includes(zh ? '发行包' : 'Release package'));
@@ -233,7 +240,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   view.dispose();
 });
 
-for (const patchName of ['0232-studio-split-store-review-status.patch', '0230-studio-project-store-details.patch', '0203-studio-folder-overview.patch', '0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
+for (const patchName of ['0233-studio-edit-store-profile.patch', '0232-studio-split-store-review-status.patch', '0230-studio-project-store-details.patch', '0203-studio-folder-overview.patch', '0201-studio-inline-project-setup-log.patch', '0088-studio-project-overview.patch', '0070-studio-start-partial-status.patch', '0069-studio-editor-group-close.patch',
   '0061-studio-project-setup-stages.patch', '0065-studio-start-entry-targets.patch', '0067-studio-start-recent-projects.patch']) {
 test(`${patchName} replays against its original files and preserves the index`, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-setup-patch-')); t.after(() => rm(directory, { recursive: true, force: true }));

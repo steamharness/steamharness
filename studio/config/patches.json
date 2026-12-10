@@ -225,6 +225,7 @@
     "0228-studio-manual-project-publication.patch": "421043f0cd64cd8b50babd808610668a1520f2c73e0d89d7795508c92b204fbc",
     "0229-studio-store-submission-visibility.patch": "dfef4c994e972973008f1a9ee00ba75623aeba4f73e4ab0b98e33f1900215fbb",
     "0230-studio-project-store-details.patch": "db146b90e4d1d46838a74af006dc19d6d401c7c8f4f0f3ea4a4411da4002ebc6",
-    "0232-studio-split-store-review-status.patch": "67d1c0906f2e1a3a05296619d3d0533ff7d6222dcb880b2fcc47bb0868129ba1"
+    "0232-studio-split-store-review-status.patch": "67d1c0906f2e1a3a05296619d3d0533ff7d6222dcb880b2fcc47bb0868129ba1",
+    "0233-studio-edit-store-profile.patch": "c32e814718d8140057e7bff751bcfceb69c599111d37e87079aeda7e02aa1088"
   }
 }
