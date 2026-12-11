@@ -3,7 +3,7 @@ import { serviceChannelFromServerUrl } from '../../../../shared/service-urls/ind
 import { hostedStoreOrigin } from './hosted-services';
 import { readProjectHistory } from './project-history';
 import { createStoreInstaller } from './store-install.mjs';
-import { registerStoreView } from './store-view-node';
+import { registerStoreView } from './store-view-node.mts';
 import { DEFAULT_STEAMHARNESS_SERVER_URL, normalizeProjectServerUrl } from './workflow-auth-client';
 import { storeVersionHandler } from './store-import.mjs';
 import type { AccountController } from './workflow-auth';
