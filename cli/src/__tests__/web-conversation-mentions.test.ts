@@ -113,7 +113,9 @@ describe('Conversation @ menu', () => {
     expect(f.mentions.text()).toBe('检查 @file:"/project/src/main file.ts"  后文');
     expect(f.textarea.parentElement?.querySelector('mark')?.textContent).toBe('@file:"main file.ts"');
     expect(f.textarea.parentElement?.querySelector('mark')?.title).toBe('/project/src/main file.ts');
-    f.type('@skill:maint'); f.key('Enter'); expect(f.textarea.value).toBe('@skill:Maintain ');
+    f.type('@skill:maint');
+    f.reply('project-skills', [{ id: 'project:maintain', name: 'Maintain', description: 'Project maintenance', source: 'project' }]);
+    f.key('Enter'); expect(f.textarea.value).toBe('@skill:Maintain ');
   });
 
   it('selects the fixed project resources guide and skills from the shared catalog', () => {
@@ -123,7 +125,27 @@ describe('Conversation @ menu', () => {
       { id: 'project:ideas', name: 'ideas', description: 'Shared guide', source: 'project' },
     ]);
     f.type('@skill:project-res'); f.key('Enter'); expect(f.mentions.text()).toBe('@skill:project-resources ');
-    f.type('@skill:ideas'); f.key('Enter'); expect(f.mentions.text()).toBe('@skill:ideas ');
+    f.type('@skill:ideas');
+    f.reply('project-skills', [{ id: 'project:ideas', name: 'ideas', description: 'Shared guide', source: 'project' }]);
+    f.key('Enter'); expect(f.mentions.text()).toBe('@skill:ideas ');
+  });
+
+  it('refreshes project skills when a new mention opens, while reusing the catalog as the query changes', () => {
+    const f = fixture(); f.type('@skill:');
+    f.reply('project-skills', [{ id: 'project:old', name: 'old', description: '', source: 'project' }]);
+    f.type('@skill:o');
+    expect(f.load).toHaveBeenCalledTimes(1);
+    expect(f.rows().some(row => row.textContent?.includes('old'))).toBe(true);
+    f.type('ordinary draft');
+    f.type('@skill:');
+    expect(f.load).toHaveBeenCalledTimes(2);
+    f.reply('project-skills', [{ id: 'project:ideas', name: 'ideas', description: '', source: 'project' }]);
+    expect(f.rows().some(row => row.textContent?.includes('old'))).toBe(false);
+    f.key('Enter'); expect(f.mentions.text()).toBe('@skill:ideas ');
+
+    f.type('@skill:'); const pending = f.load.mock.calls.at(-1)![1];
+    f.type('second draft'); f.type('@skill:');
+    expect(f.mentions.receive({ type: 'project-skills-result', requestId: pending, value: [] })).toBe(false);
   });
 
   it('shows project-relative paths for files with the same basename and inserts the selected reference', () => {

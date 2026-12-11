@@ -309,7 +309,7 @@ Choose guides in `resources/skills/` by skill name. An explicitly configured `ag
 
 Type `@skill:` in the Bot composer and choose `project-resources` or `review`. The Bot loads the guide according to its tool permissions and Folder Bot skill selections.
 
-`steamharness release` keeps `resources/` at the root of the archive and verifies its inventory and hashes. The built-in file tools treat `resources/` as read-only. The Bot can save generated files in its working directory. Shell commands and custom tools use their own permissions.
+`steamharness release` applies the existing release file rules, keeps eligible files under `resources/` at the archive root, and verifies the inventory and hashes. The built-in file tools reserve the project root’s `resources/` path for read-only materials, including when a tool tries to create a file there. The Bot can save generated files in its working directory. Shell commands and custom tools use their own permissions.
 
 ## Skills and host previews
 

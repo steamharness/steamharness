@@ -309,7 +309,7 @@ resources/
 
 在 Bot 输入框键入 `@skill:`，可以选择 `project-resources` 或 `review`。选用时遵守当前工具权限和文件夹 Bot 的技能选择。
 
-`steamharness release` 将资料目录保留在发行包根目录，并校验文件清单与哈希。内置文件工具对 `resources/` 只读。生成的文件可以放进 Bot 工作目录，`bash` 和自定义工具按各自的权限运行。
+`steamharness release` 按已有发行文件规则筛选资料，把符合规则的文件保留在发行包根目录的 `resources/` 下，并校验清单与哈希。项目根目录的 `resources/` 保留给只读资料，内置文件工具也会拦截向该路径新建文件。生成的文件可以放进 Bot 工作目录，`bash` 和自定义工具按各自的权限运行。
 
 ## 技能目录与宿主预览
 

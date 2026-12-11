@@ -49,7 +49,7 @@ import {
 } from "./plan";
 import { createAgentRuntime, resolveAgentWorkdir, type AgentRuntimeInternalOptions } from "./runtime";
 import { createSkillTools } from "./skills";
-import { botResourcesDirectory } from "../project-resources";
+import { botResourcesDirectory, botResourcesPath } from "../project-resources";
 import { BOT_SETTINGS_GUIDANCE, BOT_SETTINGS_TOOLS, botSettingsTools } from "./bot-settings";
 import { getUserSettings } from "../user-settings";
 import { BOT_MEMORY_SYSTEM_PROMPT, BOT_MEMORY_TOOL_NAMES, botMemoryDirectoryGuidance, createBotMemoryRecall, createBotMemoryTools, isBotMemoryEnabled } from "./memory";
@@ -329,7 +329,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
           })) : [];
         const memoryTools = isBotMemoryEnabled(context, bot.memoryDefaultEnabled)
           ? createBotMemoryTools({ context, defaultEnabled: bot.memoryDefaultEnabled, input: runInput, readOnly }) : [];
-        const fileTools = botFiles ? createBotFileTools(botFiles, readOnly, resources) : [];
+        const fileTools = botFiles ? createBotFileTools(botFiles, readOnly, botResourcesPath(context.runtimeInfo)) : [];
         if (delivery) fileTools.push(delivery);
         if (delivery && botFiles && context.toolPermissions?.getTool(BOT_JSON_SUMMARY_DEFINITION.name)?.enabled !== false) fileTools.push(createBotJsonSummaryTool(botFiles));
         if (settingsTools.length || memoryTools.length || fileTools.length || credentialTool || credentialUseTool) toolSet = { ...toolSet, tools: [...(toolSet?.tools ?? []), ...settingsTools, ...memoryTools, ...fileTools, ...(credentialTool ? [credentialTool] : []), ...(credentialUseTool ? [credentialUseTool] : [])] };

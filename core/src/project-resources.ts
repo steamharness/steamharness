@@ -12,6 +12,11 @@ export function projectResourcesDirectory(projectDir: string): string | undefine
   return lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() ? directory : undefined;
 }
 
+/** Write protection reserves the path even before resources are added. */
+export function botResourcesPath(info?: ProjectRuntimeInfo): string | undefined {
+  return info?.project.entry.type === "bot" ? path.resolve(info.project.directory, "resources") : undefined;
+}
+
 export function botResourcesDirectory(info?: ProjectRuntimeInfo): string | undefined {
   return info?.project.entry.type === "bot" ? projectResourcesDirectory(info.project.directory) : undefined;
 }
@@ -44,7 +49,7 @@ export async function resolveRealPathOrSelf(absolute: string): Promise<string> {
       });
       if (link !== undefined) {
         if (++links > 40) throw new Error("Too many symbolic links in the file path.");
-        current = path.resolve(path.dirname(current), link);
+        current = path.resolve(await fs.realpath(path.dirname(current)), link);
         continue;
       }
       const parent = path.dirname(current);
@@ -56,13 +61,18 @@ export async function resolveRealPathOrSelf(absolute: string): Promise<string> {
 }
 
 async function sharesResourceInode(directory: string, inode: bigint, device: bigint): Promise<boolean> {
-  const entries = await fs.opendir(directory);
+  const entries = await fs.opendir(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+  });
+  if (!entries) return false;
   for await (const entry of entries) {
     const file = path.join(directory, entry.name);
     if (entry.isDirectory() && await sharesResourceInode(file, inode, device)) return true;
     if (entry.isFile()) {
-      const info = await fs.lstat(file, { bigint: true });
-      if (info.ino === inode && info.dev === device) return true;
+      const info = await fs.lstat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (info?.ino === inode && info.dev === device) return true;
     }
   }
   return false;
@@ -70,9 +80,10 @@ async function sharesResourceInode(directory: string, inode: bigint, device: big
 
 export async function assertProjectResourceWritable(directory: string | undefined, target: string): Promise<void> {
   if (!directory) return;
-  const [realDirectory, realTarget] = await Promise.all([resolveRealPathOrSelf(directory), resolveRealPathOrSelf(target)]);
   const denied = () => new Error("Project resources are read-only. Write generated files in the Bot working directory.");
-  if (containsPath(directory, target) || containsPath(realDirectory, realTarget)) throw denied();
+  if (containsPath(directory, target)) throw denied();
+  const [realDirectory, realTarget] = await Promise.all([resolveRealPathOrSelf(directory), resolveRealPathOrSelf(target)]);
+  if (containsPath(realDirectory, realTarget)) throw denied();
 
   // An external pathname can name the same file without using a symlink.
   const info = await fs.stat(realTarget, { bigint: true }).catch((error: NodeJS.ErrnoException) => {

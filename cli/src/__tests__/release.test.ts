@@ -96,6 +96,23 @@ it("ships project resources for Bots once and seals their original paths", async
   expect(readProjectReleaseSync(automatic.directory)?.files.map(file => file.path)).toEqual(expect.arrayContaining(Object.keys(files)));
 });
 
+it("automatically ships only release-compatible resources and still validates explicit file patterns", async () => {
+  const { directory, declaration } = await fixture();
+  const bot = { ...declaration, entries: [{ ...declaration.entries[0], type: "bot" }] };
+  await writeFile(path.join(directory, "steamharness.json"), JSON.stringify(bot));
+  await writeFile(path.join(directory, "index.ts"), 'export const executor = steamharness.defineBot({ engine: "agent" });');
+  await mkdir(path.join(directory, "resources/skills/ideas/tests"), { recursive: true });
+  await writeFile(path.join(directory, "resources/skills/ideas/SKILL.md"), "# Ideas");
+  await writeFile(path.join(directory, "resources/skills/ideas/tests/fixture.md"), "Fixture");
+  await writeFile(path.join(directory, "resources/authoring.ts"), "export const draft = true;");
+  await writeFile(path.join(directory, "resources/.envrc"), "fixture");
+  const release = await buildProjectRelease(directory);
+  expect(readProjectReleaseSync(release.directory)!.files.filter(file => file.path.startsWith("resources/")).map(file => file.path))
+    .toEqual(["resources/skills/ideas/SKILL.md"]);
+  await writeFile(path.join(directory, "steamharness.json"), JSON.stringify({ ...bot, release: { files: ["resources/authoring.ts"] } }));
+  await expect(buildProjectRelease(directory)).rejects.toThrow(/Forbidden release asset/);
+});
+
 it.each([false, true])("prepares an LLM Bot release without Bot memory (has configuration: %s)", async hasConfiguration => {
   const { directory, declaration } = await fixture();
   const configuration = { version: 1, fields: [{ name: "greeting", type: "string", defaultValue: "Hello" }] };

@@ -4,7 +4,7 @@ import { createProjectToolPermissionContext, normalizeToolPermissionDefinitions,
 import type { NodeContext } from "../types/index";
 import { HarnessError } from "../workflow/errors";
 import { getHostUserSettings } from "../user-settings";
-import { addProjectResourceSkill, botResourcesDirectory } from "../project-resources";
+import { addProjectResourceSkill, botResourcesDirectory, botResourcesPath } from "../project-resources";
 import { readFolderBotProfile } from "../executor/folder-context";
 import { createSkillTools, SKILL_TOOL_NAME } from "./skills";
 import { currentBotRequestId } from "./bot-lifecycle";
@@ -59,7 +59,7 @@ export async function createLLMBotToolRunner(
       builtin.push(...await createSkillTools({ directories: [], resources, includeBuiltins: true, selected: selectedSkills, Type }));
     }
   }
-  if (files) builtin.push(...createBotFileTools(files, readOnly, resources));
+  if (files) builtin.push(...createBotFileTools(files, readOnly, botResourcesPath(context.runtimeInfo)));
   const delivery = !readOnly && localConversation && enabled.has(BOT_ARTIFACT_TOOL.name) ? createBotArtifactTool(context) : undefined;
   if (delivery) builtin.push(delivery);
   const created = factory && [...enabled].some(name => !builtinNames.has(name)) ? await factory(context) : undefined;

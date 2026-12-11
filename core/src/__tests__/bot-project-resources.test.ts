@@ -98,6 +98,56 @@ test("built-in file tools enforce read-only resources even with unrestricted pat
   assert.equal((await files.read(ref, 0)).text, "existing");
 });
 
+test("read-only paths are enforced when resources are added after tool creation", async t => {
+  const { resources, workdir, write, runtimeInfo } = await fixture(t);
+  await rm(resources, { recursive: true });
+  const tools = createBuiltinAgentTools({ Type, scope: { workdir, allowedDirectories: [], allowAnyPath: true }, runtimeInfo });
+  const writeTool = tools.find(tool => tool.name === "write")!;
+  await write("resources/handbook/late.md", "author's notes");
+  await assert.rejects(writeTool.execute("write", { path: "../resources/handbook/late.md", content: "replace" }), /read-only/);
+  await writeTool.execute("write", { path: "resources/generated.md", content: "working directory output" });
+  assert.equal(await readFile(path.join(workdir, "resources/generated.md"), "utf8"), "working directory output");
+});
+
+test("relative dangling links are checked from their actual parent directory", { skip: process.platform === "win32" }, async t => {
+  const { projectDir, resources, workdir, runtimeInfo } = await fixture(t);
+  const physical = path.join(projectDir, "links/deep/parent");
+  await mkdir(physical, { recursive: true });
+  await symlink(path.relative(physical, path.join(resources, "unwritten.md")), path.join(physical, "late.md"));
+  await symlink(physical, path.join(workdir, "alias"));
+  const tools = createBuiltinAgentTools({ Type, scope: { workdir, allowedDirectories: [], allowAnyPath: true }, runtimeInfo });
+  await assert.rejects(tools.find(tool => tool.name === "write")!.execute("write", { path: "alias/late.md", content: "replace" }), /read-only/);
+  await assert.rejects(readFile(path.join(resources, "unwritten.md")), { code: "ENOENT" });
+});
+
+test("resource references and shared guides expose portable paths and keep guide pagination separate", async t => {
+  const { resources, write } = await fixture(t);
+  await write("resources/SKILL.md", "Reference named SKILL.md");
+  await write("resources/ chapter.md", "A leading space is part of the path.");
+  await write("resources/handbook/dist/generated.md", "Generated file");
+  await write("resources/skills/ideas/tests/setup.md", "Test fixture");
+  await write("resources/skills/tests/SKILL.md", "# Test only");
+  const [tool] = await createSkillTools({ directories: [], resources, Type });
+  async function call(args: unknown) {
+    const result = await tool!.execute("skill", args);
+    const content = result.content[0];
+    assert.equal(content?.type, "text");
+    return JSON.parse(content.text);
+  }
+  const catalog = await call({ action: "list" });
+  assert.deepEqual(catalog.skills.map((guide: { name: string }) => guide.name), ["ideas", "project-resources"]);
+  const references = await call({ action: "list", skill: "project-resources" });
+  assert.deepEqual(references.files, [" chapter.md", "SKILL.md", "handbook/chapter.md", "handbook/figure.png"]);
+  const guides = await call({ action: "list", skill: "ideas" });
+  assert.deepEqual(guides.files, ["SKILL.md"]);
+  await assert.rejects(call({ action: "read", skill: "ideas", path: "tests/setup.md" }), /relative file path/);
+  assert.equal((await call({ action: "read", skill: "project-resources", path: " chapter.md" })).content, "A leading space is part of the path.");
+  const first = await call({ action: "read", skill: "project-resources", limit: 10 });
+  const second = await call({ action: "read", skill: "project-resources", path: first.path, offset: first.nextOffset, limit: 12 });
+  assert.match(first.content + second.content, /^# Project resources/);
+  assert.equal((await call({ action: "read", skill: "project-resources", path: "SKILL.md" })).content, "Reference named SKILL.md");
+});
+
 test("LLM Bots expose project skills and respect an explicit tool denial", async t => {
   const { projectDir, workdir, runtimeInfo } = await fixture(t);
   const context = { runtimeInfo, projectId: projectDir, entryId: "main", metadata: { executionWorkdir: workdir } } as unknown as NodeContext;

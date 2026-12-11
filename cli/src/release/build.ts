@@ -125,7 +125,7 @@ async function copyAsset(sourceRoot: string, targetRoot: string, relative: strin
 async function selectedAssets(root: string, patterns: string[], includeResources = false): Promise<string[]> {
   if (!patterns.length && !includeResources) return [];
   const files = await sourceFiles(root);
-  const selected = new Set(includeResources ? files.filter(file => file.startsWith("resources/")) : []);
+  const selected = new Set(includeResources ? files.filter(isAutomaticResource) : []);
   for (const pattern of patterns) {
     releasePath(pattern, true);
     const matches = files.filter(file => path.matchesGlob(file, pattern) || file.startsWith(pattern + "/"));
@@ -134,6 +134,12 @@ async function selectedAssets(root: string, patterns: string[], includeResources
   }
   return [...selected].sort();
 }
+function isAutomaticResource(file: string): boolean {
+  if (!file.startsWith("resources/")) return false;
+  // Match the readable resource catalog. Explicit release.files patterns are validated when copied.
+  try { return !isForbiddenReleasePath(file); } catch { return false; }
+}
+
 function packageVersion(root: string, name: string): string {
   const require = createRequire(path.join(root, "package.json"));
   let filename: string;

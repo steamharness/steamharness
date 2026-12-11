@@ -97,6 +97,7 @@ export class ConversationMentions {
     }
     const changed = token.start !== this.token?.start || token.kind !== this.token?.kind || token.query !== this.token?.query;
     if (changed) this.active = 0;
+    if (this.token && token.start !== this.token.start) this.clearSkills();
     this.token = token;
     const categories = !token.kind && !token.query;
     const search = token.query.toLocaleLowerCase();
@@ -268,14 +269,22 @@ export class ConversationMentions {
     if (dismiss) this.dismissed = this.key();
     clearTimeout(this.searchTimer); this.searchTimer = undefined;
     if (!this.files && !this.filesRequest) this.fileQuery = undefined;
+    if (this.token) this.clearSkills();
     this.popup.hidden = true; this.token = undefined;
     if (this.textarea.getAttribute('aria-controls') === this.popup.id) {
       this.textarea.setAttribute('aria-expanded', 'false'); this.textarea.removeAttribute('aria-activedescendant');
     }
   }
+  private clearSkills(): void {
+    clearTimeout(this.skillsRequest?.timer);
+    this.skillsRequest = undefined;
+    this.skills = undefined;
+    this.skillsError = undefined;
+  }
+
   private reset(): void {
-    this.close(); clearTimeout(this.skillsRequest?.timer); clearTimeout(this.filesRequest?.timer);
-    this.skillsRequest = this.filesRequest = undefined; this.skills = this.files = undefined;
-    this.fileQuery = this.skillsError = this.filesError = this.dismissed = undefined;
+    this.close(); this.clearSkills(); clearTimeout(this.filesRequest?.timer);
+    this.filesRequest = this.files = undefined;
+    this.fileQuery = this.filesError = this.dismissed = undefined;
   }
 }

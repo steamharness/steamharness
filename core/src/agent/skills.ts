@@ -87,7 +87,7 @@ interface SkillEntry {
   name: string;
   description: string;
   directory: string;
-  resources?: true;
+  resourcePath?: string;
   source?: AgentSkillGuide["source"];
 }
 
@@ -203,8 +203,9 @@ export async function runSkillAction(
     const skills = await selectSkills(directories, selected, resources, includeBuiltins);
     const wanted = typeof args.skill === "string" ? args.skill.trim() : "";
     const skill = requireSkill(skills, wanted);
+    const virtual = skill.resourcePath === "resources";
     const relative = typeof args.path === "string" && args.path.trim() !== ""
-      ? args.path.trim()
+      ? (skill.resourcePath ? args.path : args.path.trim())
       : undefined;
     const content = await readEntry(skill, relative);
     if (offset > content.length || splitsSurrogate(content, offset)) {
@@ -213,7 +214,7 @@ export async function runSkillAction(
     const base = {
       action: "read" as const,
       skill: skill.name,
-      path: relative ?? SKILL_ENTRY_FILE,
+      ...(relative !== undefined ? { path: relative } : virtual ? {} : { path: SKILL_ENTRY_FILE }),
       offset,
       totalChars: content.length,
     };
@@ -243,7 +244,7 @@ async function listSkills(directories: readonly string[], resources?: string): P
   const roots = [...directories];
   const shared = resources && path.join(resources, PROJECT_RESOURCE_SKILLS);
   if (resources && shared && (await lstat(resources).catch(() => undefined))?.isDirectory()) {
-    const projectGuide: SkillEntry = { name: PROJECT_RESOURCE_SKILL, description: "List and read the project's reference files.", directory: resources, resources: true };
+    const projectGuide: SkillEntry = { name: PROJECT_RESOURCE_SKILL, description: "List and read the project's reference files.", directory: resources, resourcePath: "resources" };
     if ((await listSkillFiles(projectGuide, 0, 1)).files.length) skills.set(projectGuide.name, projectGuide);
     if ((await lstat(shared).catch(() => undefined))?.isDirectory()) roots.push(shared);
   }
@@ -254,7 +255,9 @@ async function listSkills(directories: readonly string[], resources?: string): P
 
       const directory = path.join(root, entry.name);
       const guideFile = path.join(directory, SKILL_ENTRY_FILE);
-      if (root === shared && !(await lstat(guideFile).catch(() => undefined))?.isFile()) continue;
+      const resourcePath = root === shared ? `resources/skills/${entry.name}` : undefined;
+      if (resourcePath && (!isReleaseResourceFile(`${resourcePath}/${SKILL_ENTRY_FILE}`)
+        || !(await lstat(guideFile).catch(() => undefined))?.isFile())) continue;
       const frontmatter = await readFrontmatter(guideFile);
       if (frontmatter === undefined) continue;
 
@@ -262,7 +265,7 @@ async function listSkills(directories: readonly string[], resources?: string): P
       // that copy to be the one used.
       const name = frontmatter.name ?? entry.name;
       if (skills.has(name)) continue;
-      skills.set(name, { name, description: frontmatter.description ?? "", directory });
+      skills.set(name, { name, description: frontmatter.description ?? "", directory, resourcePath });
     }
   }
 
@@ -292,7 +295,7 @@ async function listSkillFiles(
     for (const entry of await readDirectory(current)) {
       if (files.length > limit) return;
       const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-      if (skill.resources && !isProjectResourcePath(relative)) continue;
+      if (!allowsSkillPath(skill, entry.isDirectory() ? `${relative}/${SKILL_ENTRY_FILE}` : relative)) continue;
       if (entry.isDirectory()) {
         await collect(path.join(current, entry.name), relative);
       } else if (entry.isFile()) {
@@ -302,25 +305,30 @@ async function listSkillFiles(
   }
 }
 
-function isProjectResourcePath(relative: string): boolean {
-  const parts = relative.split("/");
-  if (parts[0]?.toLowerCase() === PROJECT_RESOURCE_SKILLS
-    || parts.some(part => part.startsWith("._") || part === ".DS_Store")) return false;
+function isReleaseResourceFile(relative: string): boolean {
+  if (relative.split("/").includes("dist")) return false;
   try { return !isForbiddenReleasePath(relative); } catch { return false; }
 }
 
+function allowsSkillPath(skill: SkillEntry, relative: string): boolean {
+  if (!skill.resourcePath) return true;
+  if (skill.resourcePath === "resources" && relative.split("/")[0]?.toLowerCase() === PROJECT_RESOURCE_SKILLS) return false;
+  return isReleaseResourceFile(`${skill.resourcePath}/${relative}`);
+}
+
 async function readEntry(skill: SkillEntry, relative?: string): Promise<string> {
-  if (!skill.resources) return readSkillFile(skill.directory, relative ?? SKILL_ENTRY_FILE);
-  if (relative === undefined) return projectResourcesGuide;
-  if (path.isAbsolute(relative) || path.win32.isAbsolute(relative) || !isProjectResourcePath(relative)) {
+  if (!skill.resourcePath) return readSkillFile(skill.directory, relative ?? SKILL_ENTRY_FILE);
+  if (skill.resourcePath === "resources" && relative === undefined) return projectResourcesGuide;
+  const filePath = relative ?? SKILL_ENTRY_FILE;
+  if (path.isAbsolute(filePath) || path.win32.isAbsolute(filePath) || !allowsSkillPath(skill, filePath)) {
     throw new Error("Choose a relative file path from the project resources list.");
   }
   let file = skill.directory;
-  for (const part of relative.split("/")) {
+  for (const part of filePath.split("/")) {
     file = path.join(file, part);
     if ((await lstat(file)).isSymbolicLink()) throw new Error("Project resource paths cannot contain symbolic links.");
   }
-  const bytes = await readSkillBytes(skill.directory, relative);
+  const bytes = await readSkillBytes(skill.directory, filePath);
   try {
     if (bytes.includes(0)) throw new Error("Binary file.");
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);

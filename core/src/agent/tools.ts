@@ -11,7 +11,7 @@ import type { AgentQuestion } from "./types";
 import { pageInteger } from "./result-pages";
 import { setTimeout as delay } from "node:timers/promises";
 import { readAgentRuntimeInfo, readRuntimeInfo, type ProjectRuntimeInfo } from "../runtime-info";
-import { assertProjectResourceWritable, botResourcesDirectory } from "../project-resources";
+import { assertProjectResourceWritable, botResourcesPath } from "../project-resources";
 import { BOT_FILE_AREAS, type BotFileArea, type BotFileWorkspace } from "../runtime-storage/bot-files";
 
 /**
@@ -154,7 +154,7 @@ export function createBuiltinAgentTools(input: {
   engine?: "llm";
   botFiles?: BotFileWorkspace;
 }): AgentTool[] {
-  const resources = botResourcesDirectory(input.runtimeInfo);
+  const resources = botResourcesPath(input.runtimeInfo);
   let readable = input;
   const uploads = input.runtimeInfo?.uploadDirectory;
   if (uploads) {

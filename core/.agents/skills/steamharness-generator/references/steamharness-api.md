@@ -1178,7 +1178,7 @@ Agent 和 LLM Bot 从项目根的 `resources/` 发现只读资料。把手册放
 
 手册用 `skill({ action: "list", skill: "project-resources" })` 浏览，用 `skill({ action: "read", skill: "project-resources", path: "handbook/faq.md" })` 读取 UTF-8 文本。用 `nextOffset` 继续分页。图片等二进制文件随包分发并列出。Bot 输入框用 `@skill:project-resources` 或 `@skill:<名称>` 选用，项目信息也能预览。运行时按技能选择和工具权限加载。
 
-`steamharness release` 自动把目录放入发行包根并校验文件。内置文件工具对资料只读，输出应写入工作目录或 Bot 文件区。`bash` 和自定义工具使用各自的权限。
+`steamharness release` 遵循已有发行文件规则，将符合规则的资料收录到发行包根的 `resources/` 并校验文件。内置文件工具保护项目根目录下的 `resources/`，输出应写入工作目录或 Bot 文件区。`bash` 和自定义工具使用各自的权限。
 
 Bot 在 `agent.skills.directories` 声明技能目录，Core 自动注册 skill 工具，并通过 `listLocalProjectSkills` / `readLocalProjectSkill` 提供宿主预览。
 
