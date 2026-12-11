@@ -305,6 +305,8 @@ resources/
 {"action":"read","skill":"project-resources","path":"handbook/faq.md"}
 ```
 
+指定技能的 `list` 返回 `absolutePaths`，可按 `files` 中的相对路径查到完整的绝对路径。读取成功时，`read` 返回当前文件的 `absolutePath`。传给工具的 `path` 仍使用相对路径。
+
 `read` 返回 UTF-8 文本。有 `nextOffset` 时用它继续读取。列表也会显示图片等二进制文件，发行包保留它们的相对路径。
 
 在 Bot 输入框键入 `@skill:`，可以选择 `project-resources` 或 `review`。选用时遵守当前工具权限和文件夹 Bot 的技能选择。

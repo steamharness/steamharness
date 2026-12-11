@@ -27,7 +27,7 @@ export async function listAgentSkillGuides(directories: readonly string[], resou
 export async function readAgentSkillGuide(directories: readonly string[], id: string, resources?: string): Promise<AgentSkillPreview> {
   const entry = (await discoverAgentSkillGuides(directories, resources)).find(guide => toGuide(guide).id === id);
   if (!entry) throw new Error("This skill is no longer available. Refresh the skill list.");
-  return { skill: toGuide(entry), content: await readEntry(entry) };
+  return { skill: toGuide(entry), content: (await readEntry(entry)).content };
 }
 
 function toGuide({ name, description, source = "project" }: SkillEntry): AgentSkillGuide {
@@ -116,7 +116,10 @@ export async function createSkillTools(options: SkillToolOptions): Promise<Agent
       '1. Call {"action":"list"} to get skill names, descriptions and relative file paths. Select a guide relevant to the user\'s task.',
       '2. Call {"action":"read","skill":"<listed name>"} to read that guide\'s SKILL.md before following its instructions.',
       '3. Read any needed reference with {"action":"read","skill":"<listed name>","path":"references/guide.md"}. Paths are relative to the selected skill directory.',
-      ...(options.resources ? [`Use the ${PROJECT_RESOURCE_SKILL} skill to list and read project resources by relative path.`] : []),
+      ...(options.resources ? [
+        `Use the ${PROJECT_RESOURCE_SKILL} skill to list and read project resources by relative path.`,
+        "For a project resource link in your reply, use the full value from absolutePaths (list with a skill selected) or absolutePath (read). Use the relative path in files for the read argument.",
+      ] : []),
       `Results are JSON and fit within 40,000 UTF-8 bytes. list returns skills with files and filesTruncated (at most ${MAX_SKILL_FILE_LISTING} paths per skill). Continue a truncated catalog with offset=nextOffset. For filesTruncated, call list with that skill and offset=nextFileOffset, then continue with nextOffset. Long descriptions have descriptionTruncated=true; read SKILL.md for the full description.`,
       "read returns skill, path, content, offset, totalChars and truncated. If truncated is true, read the same skill and path with offset=nextOffset until truncated is false. Concatenate content in order to read the complete file. Do not repeat the first page or stop the task because a page has more content.",
       "This tool reads guide and script contents. Carry out instructed file edits, commands or other actions with the appropriate tools and their permissions.",
@@ -179,7 +182,7 @@ export async function runSkillAction(
     const wanted = typeof args.skill === "string" ? args.skill.trim() : "";
     if (wanted !== "") {
       const skill = requireSkill(skills, wanted);
-      const listing = await listSkillFiles(skill, offset, Math.min(limit, MAX_SKILL_FILE_LISTING));
+      const listing = await listSkillFiles(skill, offset, Math.min(limit, MAX_SKILL_FILE_LISTING), true);
       return { action: "list", skill: skill.name, offset, ...listing,
         truncated: listing.filesTruncated, ...(listing.filesTruncated ? { nextOffset: listing.nextFileOffset } : {}) };
     }
@@ -207,7 +210,7 @@ export async function runSkillAction(
     const relative = typeof args.path === "string" && args.path.trim() !== ""
       ? (skill.resourcePath ? args.path : args.path.trim())
       : undefined;
-    const content = await readEntry(skill, relative);
+    const { content, absolutePath } = await readEntry(skill, relative);
     if (offset > content.length || splitsSurrogate(content, offset)) {
       throw new Error("skill offset must be within the file and at a complete character boundary.");
     }
@@ -215,6 +218,7 @@ export async function runSkillAction(
       action: "read" as const,
       skill: skill.name,
       ...(relative !== undefined ? { path: relative } : virtual ? {} : { path: SKILL_ENTRY_FILE }),
+      ...(absolutePath === undefined ? {} : { absolutePath }),
       offset,
       totalChars: content.length,
     };
@@ -236,6 +240,7 @@ const projectResourcesGuide = [
   "# Project resources",
   `Use skill with action=list and skill=${PROJECT_RESOURCE_SKILL} to find read-only project files.`,
   "Use action=read with the same skill name and a relative path from that list. Read UTF-8 text in pages when the result is truncated.",
+  "For file links in your reply, use the full link target from the absolutePaths map returned by list, or absolutePath from a successful read. A short link title can keep a long list easy to scan.",
   "Use the named skill directly to read a guide from the project's skills directory.",
 ].join("\n\n");
 
@@ -276,17 +281,30 @@ async function listSkillFiles(
   skill: SkillEntry,
   offset: number,
   limit: number,
-): Promise<{ files: string[]; filesTruncated: boolean; nextFileOffset?: number }> {
+  includeAbsolutePaths = false,
+) {
   const files: string[] = [];
   let seen = 0;
   await collect(skill.directory, "");
   if (seen < offset) throw new Error("skill offset is beyond its file listing.");
+  const absoluteRoot = skill.resourcePath ? path.resolve(skill.directory) : undefined;
+  function page(count: number) {
+    const listed = files.slice(0, count);
+    const filesTruncated = count < files.length;
+    return {
+      files: listed, filesTruncated,
+      ...(filesTruncated ? { nextFileOffset: offset + count } : {}),
+      ...(absoluteRoot ? { absoluteRoot } : {}),
+      ...(includeAbsolutePaths && absoluteRoot ? {
+        absolutePaths: Object.fromEntries(listed.map(file => [file, path.resolve(absoluteRoot, file)])),
+      } : {}),
+    };
+  }
   let count = Math.min(limit, files.length);
-  // Keep a single skill small enough to fit in a catalog page, even with long paths.
-  while (count > 1 && Buffer.byteLength(JSON.stringify(files.slice(0, count))) > 20_000) count--;
-  const truncated = count < files.length;
-  return { files: files.slice(0, count), filesTruncated: truncated,
-    ...(truncated ? { nextFileOffset: offset + count } : {}) };
+  let listing = page(count);
+  // Count the copied link targets against the page budget as well as the relative paths.
+  while (count > 1 && Buffer.byteLength(JSON.stringify(listing)) > 20_000) listing = page(--count);
+  return listing;
 
   async function collect(current: string, prefix: string): Promise<void> {
     // One past the cap: that extra entry is what makes truncation visible.
@@ -316,10 +334,13 @@ function allowsSkillPath(skill: SkillEntry, relative: string): boolean {
   return isReleaseResourceFile(`${skill.resourcePath}/${relative}`);
 }
 
-async function readEntry(skill: SkillEntry, relative?: string): Promise<string> {
-  if (!skill.resourcePath) return readSkillFile(skill.directory, relative ?? SKILL_ENTRY_FILE);
-  if (skill.resourcePath === "resources" && relative === undefined) return projectResourcesGuide;
+async function readEntry(skill: SkillEntry, relative?: string): Promise<{ content: string; absolutePath?: string }> {
   const filePath = relative ?? SKILL_ENTRY_FILE;
+  if (!skill.resourcePath) {
+    const { bytes } = await readSkillBytes(skill.directory, filePath);
+    return { content: bytes.toString("utf8") };
+  }
+  if (skill.resourcePath === "resources" && relative === undefined) return { content: projectResourcesGuide };
   if (path.isAbsolute(filePath) || path.win32.isAbsolute(filePath) || !allowsSkillPath(skill, filePath)) {
     throw new Error("Choose a relative file path from the project resources list.");
   }
@@ -328,23 +349,19 @@ async function readEntry(skill: SkillEntry, relative?: string): Promise<string> 
     file = path.join(file, part);
     if ((await lstat(file)).isSymbolicLink()) throw new Error("Project resource paths cannot contain symbolic links.");
   }
-  const bytes = await readSkillBytes(skill.directory, filePath);
+  const { bytes, absolutePath } = await readSkillBytes(skill.directory, filePath);
   try {
     if (bytes.includes(0)) throw new Error("Binary file.");
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return { content: new TextDecoder("utf-8", { fatal: true }).decode(bytes), absolutePath };
   } catch {
     throw new Error("The project resource is not a UTF-8 text file.");
   }
 }
 
-async function readSkillFile(directory: string, relative: string): Promise<string> {
-  return (await readSkillBytes(directory, relative)).toString("utf8");
-}
-
 async function readSkillBytes(
   directory: string,
   relative: string,
-): Promise<Buffer> {
+): Promise<{ bytes: Buffer; absolutePath: string }> {
   const target = path.resolve(directory, relative);
 
   // The model chooses `path`, so this is the one place it could name its way
@@ -363,7 +380,7 @@ async function readSkillBytes(
     throw new Error(`"${relative}" is not a file.`);
   }
 
-  return readFile(realTarget);
+  return { bytes: await readFile(realTarget), absolutePath: realTarget };
 }
 
 function requireSkill(skills: SkillEntry[], wanted: string): SkillEntry {

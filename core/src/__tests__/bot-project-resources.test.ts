@@ -46,12 +46,25 @@ test("project resources share discovery and precedence with guides and page only
     assert.equal(content?.type, "text");
     return JSON.parse(content.text);
   };
-  assert.deepEqual((await call({ action: "list", skill: "project-resources" })).files, ["handbook/chapter.md", "handbook/figure.png"]);
+  const listing = await call({ action: "list", skill: "project-resources", limit: 1 });
+  assert.deepEqual(listing.files, ["handbook/chapter.md"]);
+  assert.equal(listing.absoluteRoot, resources);
+  assert.deepEqual(listing.absolutePaths, { "handbook/chapter.md": path.join(resources, "handbook", "chapter.md") });
+  const next = await call({ action: "list", skill: "project-resources", offset: listing.nextOffset });
+  assert.deepEqual(next.absolutePaths, { "handbook/figure.png": path.join(resources, "handbook", "figure.png") });
+  const catalog = await call({ action: "list" });
+  const catalogResources = catalog.skills.find((entry: {name: string}) => entry.name === "project-resources");
+  assert.equal(catalogResources.absoluteRoot, resources);
+  assert.equal(catalogResources.absolutePaths, undefined);
+  assert.equal((await call({ action: "read", skill: "project-resources" })).absolutePath, undefined);
   assert.equal((await call({ action: "read", skill: "ideas" })).content, "# Explicit ideas");
   const read = { action: "read", skill: "project-resources", path: "handbook/chapter.md" };
   const first = await call(read);
   const second = await call({ ...read, offset: first.nextOffset });
   assert.equal(first.truncated, true);
+  assert.equal(first.path, "handbook/chapter.md");
+  assert.equal(first.absolutePath, listing.absolutePaths[first.path]);
+  assert.equal(second.absolutePath, first.absolutePath);
   assert.equal(second.offset, first.content.length);
   assert.equal((first.content + second.content).length, second.nextOffset);
   for (const rel of ["../only-in-project.txt", path.join(resources, "handbook/chapter.md"), "skills/ideas/SKILL.md"]) {
@@ -64,6 +77,34 @@ test("project resources share discovery and precedence with guides and page only
   }
   const [selected] = await createSkillTools({ directories, resources, Type, selected: ["ideas"] });
   await assert.rejects(selected!.execute("skills", { action: "read", skill: "project-resources" }), /Unknown skill/);
+});
+
+test("long resource names remain complete while absolute link targets are paged", async t => {
+  const { resources, write } = await fixture(t);
+  const names = Array.from({ length: 58 }, (_, index) => `目录/${index} ${"资料".repeat(29)} (参考).md`);
+  await Promise.all(names.map(name => write(`resources/${name}`, "reference")));
+  const [skill] = await createSkillTools({ directories: [], resources, Type });
+  const files: string[] = [];
+  let offset = 0;
+  for (;;) {
+    const result = await skill!.execute("skill", { action: "list", skill: "project-resources", offset });
+    const content = result.content[0];
+    assert.equal(content?.type, "text");
+    assert.ok(Buffer.byteLength(content.text) <= 40_000);
+    const page = JSON.parse(content.text);
+    assert.ok(page.files.length > 0);
+    assert.equal(page.offset, offset);
+    for (const name of page.files) {
+      assert.equal(page.absolutePaths[name], path.resolve(resources, name));
+      files.push(name);
+    }
+    if (!page.truncated) break;
+    assert.equal(page.nextOffset, offset + page.files.length);
+    offset = page.nextOffset;
+  }
+  assert.ok(offset > 0);
+  assert.deepEqual(new Set(files), new Set([...names, "handbook/chapter.md", "handbook/figure.png"]));
+  assert.equal(files.length, names.length + 2);
 });
 
 test("built-in file tools enforce read-only resources even with unrestricted paths and overlapping Bot files", async t => {

@@ -305,6 +305,8 @@ Choose guides in `resources/skills/` by skill name. An explicitly configured `ag
 {"action":"read","skill":"project-resources","path":"handbook/faq.md"}
 ```
 
+When `list` targets a named resource skill, use `absolutePaths` to look up the full path for an entry in `files`. A successful `read` returns the file’s `absolutePath`. Pass the relative `path` when calling the tool.
+
 `read` returns UTF-8 text. If it returns `nextOffset`, use that value to continue reading. The list also includes binary files such as illustrations. The release preserves their relative paths.
 
 Type `@skill:` in the Bot composer and choose `project-resources` or `review`. The Bot loads the guide according to its tool permissions and Folder Bot skill selections.
