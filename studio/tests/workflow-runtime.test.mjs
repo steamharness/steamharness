@@ -464,7 +464,8 @@ test('the tab contains a CLI frame and no second conversation renderer', () => {
 test('the project frame retains the latest native chrome reservation across iframe loads', () => {
   const listeners = new Map(), frameListeners = new Map(), controlListeners = new Map(), messages = [], native = [];
   const attributes = new Map(), style = new Map(), docked = new Set();
-  const control = { hidden: true, style: { setProperty: (name, value) => style.set(name, value) },
+  const label = { textContent: '' };
+  const control = { hidden: true, get offsetWidth() { return label.textContent ? 128 : 24; }, style: { setProperty: (name, value) => style.set(name, value) },
     addEventListener: (type, callback) => controlListeners.set(type, callback),
     setAttribute: (name, value) => attributes.set(name, value), getAttribute: name => attributes.get(name),
     click() { controlListeners.get('click')(); },
@@ -474,7 +475,7 @@ test('the project frame retains the latest native chrome reservation across ifra
   const html = projectFrameHtml('http://127.0.0.1:3000/', 'Project', initial.projectUri, 'dark', 'fixture', 'en', initial);
   runInNewContext(/<script nonce="fixture">([\s\S]*?)<\/script>/.exec(html)[1], {
     URL, acquireVsCodeApi: () => ({ setState() {}, postMessage: message => native.push(JSON.parse(JSON.stringify(message))) }),
-    document: { getElementById: id => id === 'workflow-frame' ? frame : control, documentElement: { dataset: {} },
+    document: { getElementById: id => id === 'workflow-frame' ? frame : id === 'legacy-store-update-label' ? label : control, documentElement: { dataset: {} },
       body: { toggleAttribute: (name, enabled) => enabled ? docked.add(name) : docked.delete(name),
         removeAttribute: name => docked.delete(name), style: { setProperty: (name, value) => style.set(name, value) } },
     },
@@ -498,17 +499,24 @@ test('the project frame retains the latest native chrome reservation across ifra
   assert.equal(messages.findLast(message => message.windowChrome).windowChrome.left, initial.left + 32);
   assert.deepEqual(native.at(-1).regions, [{ x: 228, y: 0, width: 4, height: 52 }, { x: 256, y: 0, width: 72, height: 52 }]);
   controlListeners.get('keydown')({ key: ' ', preventDefault() {} });
-  assert.deepEqual(native.at(-1), { type: 'workflow-store-update', version: 1, apply: true });
+  assert.deepEqual(native.at(-1), { type: 'workflow-store-update', version: 1, progress: true, apply: true, install: false });
+  assert.equal(label.textContent, 'Downloading update…');
   const sent = native.length;
   control.click();
   assert.equal(native.length, sent);
+  listeners.get('message')({ data: { type: 'workflow-host', storeUpdate: { version: '1.0.1', phase: 'ready' } } });
+  assert.equal(label.textContent, 'Downloaded · Install');
+  assert.equal(control.title, 'Install 1.0.1');
+  assert.equal(messages.findLast(message => message.windowChrome).windowChrome.left, initial.left + 136);
+  control.click();
+  assert.deepEqual(native.at(-1), { type: 'workflow-store-update', version: 1, progress: true, apply: false, install: true });
   listeners.get('message')({ ...event, data: { ...drag, regions: [] } });
   assert.equal(docked.size, 0);
   listeners.get('message')({ data: { type: 'workflow-host', windowChrome: { ...initial, right: 560 } } });
   assert(docked.has('data-store-upgrade-docked'));
   assert.equal(style.get('--store-upgrade-top'), '56px');
   assert.equal(style.get('--store-upgrade-inset'), '84px');
-  listeners.get('message')({ ...event, data: { type: 'workflow-store-update', version: 1 } });
+  listeners.get('message')({ ...event, data: { type: 'workflow-store-update', version: 1, progress: true } });
   assert.equal(control.hidden, true);
   assert.equal(docked.size, 0);
   const next = { ...initial, active: false, revision: 2 };

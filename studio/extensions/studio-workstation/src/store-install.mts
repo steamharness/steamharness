@@ -8,6 +8,13 @@ import { accountRequest, responseData, StudioHttpError } from './service-request
 export const storeId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 interface StoreRelease { id: string; version: string; size: number; sha256: string }
 
+export type StoreUpgradePhase = 'downloading' | 'ready' | 'confirming' | 'installing';
+
+export interface StoreUpgradeInteraction {
+  report(phase: StoreUpgradePhase, version: string): void;
+  waitForInstall?(signal: AbortSignal): Promise<void>;
+}
+
 type ImportStage = 'downloading' | 'verifying' | 'extracting' | 'preparing' | 'complete' | 'failed' | 'cancelled';
 type Report = (stage: ImportStage, received: number) => void;
 interface Installation { origin: string; entryId: string; releaseId: string }
@@ -175,7 +182,7 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
       row.cancel?.(); controls.delete(id);
     }
   });
-  async function transfer(entryId: string, target: Target, action: 'import' | 'save', retryId?: string, upgradeDirectory?: string) {
+  async function transfer(entryId: string, target: Target, action: 'import' | 'save', retryId?: string, upgradeDirectory?: string, upgrade?: StoreUpgradeInteraction) {
     const validTarget = 'releaseId' in target ? storeId.test(target.releaseId) : target.version === undefined || versionPattern.test(target.version);
     if (!storeId.test(entryId) || !validTarget) throw new StudioHttpError(400);
     const connection = account?.getConnection?.();
@@ -259,6 +266,7 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
       if (action === 'import') controls.set(id, { scope, serverUrl, cancel: () => controller.abort() });
       let folder: string | undefined;
       try {
+        upgrade?.report('downloading', release.version);
         report('downloading', 0);
         await updates;
         if (action === 'import') await mkdir(destination.fsPath, { recursive: true });
@@ -297,6 +305,20 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
           let uri;
           if (replacement) {
             const original = replacement.directory;
+            if (upgrading) {
+              upgrade?.report('ready', release.version);
+              if (upgrade?.waitForInstall) await upgrade.waitForInstall(controller.signal);
+              check();
+              upgrade?.report('confirming', release.version);
+              const install = zh ? '关闭并安装' : 'Close and Install';
+              const selection = await vscode.window.showWarningMessage(
+                  zh ? `「${item.title}」${release.version} 已下载` : `${item.title} ${release.version} is ready to install`,
+                  { modal: true, detail: zh ? '现在关闭项目并安装更新？' : 'Close the project and install the update now?' }, install,
+              );
+              if (selection !== install) controller.abort();
+              check();
+              upgrade?.report('installing', release.version);
+            }
             const lockPath = path.join(parent, `.${path.basename(original)}.studio-store.lock`);
             const lock = await open(lockPath, 'wx', 0o600);
             let hold: { dispose(): void } | undefined;
@@ -304,15 +326,6 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
             let moved = false;
             let installed = false;
             try {
-              if (upgrading) {
-                const install = zh ? '关闭并安装' : 'Close and Install';
-                const selection = await vscode.window.showWarningMessage(
-                  zh ? `「${item.title}」${release.version} 已下载` : `${item.title} ${release.version} is ready to install`,
-                  { modal: true, detail: zh ? '现在关闭项目并安装更新？' : 'Close the project and install the update now?' }, install,
-                );
-                if (selection !== install) controller.abort();
-                check();
-              }
               hold = await vscode.commands.executeCommand('studio.internalHoldProjectReplacement', original, controller.signal) as { dispose(): void } | undefined;
               if (!hold) throw new Error('Studio could not pause this installation for replacement');
               check();
@@ -384,12 +397,12 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
     },
     dispose() { changed?.dispose(); for (const row of controls.values()) row.cancel?.(); controls.clear(); },
     importVersion: (entryId: string, version?: string) => transfer(entryId, { version }, 'import'),
-    async upgrade(directory: string) {
+    async upgrade(directory: string, interaction?: StoreUpgradeInteraction) {
       const manifest = JSON.parse(await readFile(path.join(directory, 'steamharness.json'), 'utf8'));
       const selected = manifest.storeInstall;
       const connection = account?.getConnection?.();
       if (!selected || !connection || selected.origin !== accountRequest(account, connection).origin) throw new StudioHttpError(404);
-      return transfer(selected.entryId, {}, 'import', undefined, directory);
+      return transfer(selected.entryId, {}, 'import', undefined, directory, interaction);
     },
     savePackage: (entryId: string, releaseId: string) => transfer(entryId, { releaseId }, 'save'),
   });

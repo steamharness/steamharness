@@ -49,7 +49,11 @@ export function registerStoreImport(context: vscode.ExtensionContext, launcher: 
     },
     signedIn: () => Boolean(account.getConnection()),
     signIn: () => vscode.commands.executeCommand('studio.launchpadSignIn'),
-    upgrade: directory => install.upgrade(directory),
+    upgrade: install.upgrade,
+    publish: (target, status) => {
+      const { uri } = target as { uri: string };
+      void vscode.commands.executeCommand('studio.internalStoreProjectUpgradeChanged', uri, status).then(undefined, () => undefined);
+    },
     warn: error => vscode.window.showWarningMessage(error instanceof StoreDownloadError
       ? error.describe(vscode.env.language.startsWith('zh')) : error instanceof Error ? error.message : String(error)),
     register: (command, handler) => vscode.commands.registerCommand(command, handler),
