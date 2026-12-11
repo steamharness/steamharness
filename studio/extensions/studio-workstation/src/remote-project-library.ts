@@ -1,4 +1,5 @@
 import type * as VSCode from 'vscode';
+import { t } from './localization';
 import type { AccountController } from './workflow-auth';
 import { remoteProjectIdPattern, requestRemoteProject } from './remote-project-api.mjs';
 import type { RemoteProject, RemoteProjectClient, RemoteProjectConnection } from './remote-project-api.mjs';
@@ -32,7 +33,7 @@ export function registerRemoteProjectLibrary(
   context.subscriptions.push(listener, { dispose: closePanels });
   const openProject = async (connection: RemoteProjectConnection, project: Pick<RemoteProject, 'id'>, fromLaunchpad: boolean) => {
     if (!sameAccount(connection)) return;
-    if (!remoteProjectIdPattern.test(project.id)) throw new Error(vscode.l10n.t('Invalid remote project.'));
+    if (!remoteProjectIdPattern.test(project.id)) throw new Error(t('Invalid remote project.'));
     const external = vscode.env.uiKind === 2;
     const existing = external ? undefined : panels.get(project.id);
     if (existing) {
@@ -46,17 +47,17 @@ export function registerRemoteProjectLibrary(
       && url.hostname.endsWith('.localhost') && url.port === issuer.port;
     const projectHost = url.hostname.startsWith(`${project.id}-`) || url.hostname.startsWith(`${project.id}.`);
     if (!sameAccount(connection) || (url.protocol !== 'https:' && !localPreview) || !projectHost
-      || url.username || url.password || url.pathname !== '/_connect') throw new Error(vscode.l10n.t('Invalid remote project session.'));
+      || url.username || url.password || url.pathname !== '/_connect') throw new Error(t('Invalid remote project session.'));
     if (external) {
       if (!await vscode.env.openExternal(vscode.Uri.parse(url.href))) {
-        throw new Error(vscode.l10n.t('Could not open the remote project in the browser.'));
+        throw new Error(t('Could not open the remote project in the browser.'));
       }
       return;
     }
     let openingGroup: VSCode.TabGroup | undefined;
     const groups = vscode.window.tabGroups;
     if (fromLaunchpad) {
-      const windowError = vscode.l10n.t('Could not locate the new window for the remote project.');
+      const windowError = t('Could not locate the new window for the remote project.');
       if (!groups) throw new Error(windowError);
       const priorGroups = new Set(groups.all);
       await vscode.commands.executeCommand('workbench.action.newEmptyEditorWindow');
@@ -89,8 +90,8 @@ export function registerRemoteProjectLibrary(
     return pending;
   };
   const promptForLink = () => vscode.window.showInputBox({
-    title: vscode.l10n.t('Add Remote Project'),
-    prompt: vscode.l10n.t('Enter a project link or connection code'),
+    title: t('Add Remote Project'),
+    prompt: t('Enter a project link or connection code'),
     ignoreFocusOut: true,
   });
   const resolve = (connection: RemoteProjectConnection, value: string) =>
@@ -121,7 +122,7 @@ export function registerRemoteProjectLibrary(
       await account.waitForWorkspaceAccount();
       if (!sameAccount(connection)) return;
       const workspace = library();
-      if (!workspace) throw new Error(vscode.l10n.t('The project library for this account is unavailable.'));
+      if (!workspace) throw new Error(t('The project library for this account is unavailable.'));
       const project = await resolve(connection, value.trim());
       if (!sameAccount(connection) || library()?.owner !== workspace.owner) return;
       workspace.updateRemoteProjects(items => [

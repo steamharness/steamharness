@@ -94,6 +94,25 @@ test('public Studio handles Launchpad import with no internal extension layer', 
   assert.equal(run('ListRemoteLibraryProjects'), undefined);
 });
 
+test('the built-in Studio remote import uses the packaged Chinese prompt', async () => {
+  const { configureLocalization } = await import('../extensions/studio-workstation/src/localization.ts');
+  const { default: chinese } = await import('../extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json', { with: { type: 'json' } });
+  const commands = new Map();
+  configureLocalization(chinese, 'zh-cn');
+  try {
+    registerRemoteProjectLibrary({ subscriptions: [] }, {
+      commands: { registerCommand(name, handler) { commands.set(name, handler); } },
+      window: { async showInputBox({ title, prompt }) {
+        assert.equal(title, chinese['Add Remote Project']);
+        assert.equal(prompt, chinese['Enter a project link or connection code']);
+      } },
+    }, { getConnection() {}, onDidChange() {} });
+    await commands.get('studio.internalImportRemoteLibraryProject')();
+  } finally {
+    configureLocalization({}, 'en');
+  }
+});
+
 test('desktop Launchpad targets the newly created editor group even if the Launchpad keeps focus', async t => {
   const connection = { serverUrl: issuer, accessToken: 'actor-key' };
   const owner = 'first-account';
