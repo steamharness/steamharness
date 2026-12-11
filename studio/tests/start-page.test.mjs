@@ -45,6 +45,7 @@ function fixture(t, options = {}) {
         }
         if (name === 'typescript.reloadProjects') { return options.reloadTypeScript?.(); }
         if (name === 'studio.refreshProjectView') { return f.refreshProjectView?.(); }
+        if (name === 'studio.internalGetStoreProjectUpdate') { return f.storeVersion; }
         return name === 'vscode.openFolder' ? f.open?.(...args) : commands.get(name)?.(...args);
       } },
     workspace: { isTrusted: options.trusted ?? true, workspaceFolders: (options.folders ?? []).map(directory => workspaceFolder(uri(directory))),
@@ -135,6 +136,22 @@ test('only the visible launchpad polls, and its refresh still reconciles removed
   assert.deepEqual({ recent: state.recent, canCreate: state.canCreate, platform: state.platform }, { recent: [], canCreate: true, platform: true });
   assert.ok(!('summary' in state) && !('environment' in state));
   await f.execute('studio.internalStartPageVisibility', false); assert.equal(f.intervals.size, 0);
+});
+
+test('project details detect and clear Store updates with the launchpad closed', async t => {
+  const f = fixture(t, { platform: true });
+  const uri = 'file:///workspace';
+  f.setWorkspace([uri]);
+  f.projects = [{ id, uri, folderPath: '/workspace', aggregateName: 'Project', name: 'Project', entryId: 'main',
+    defaultEntry: 'main', projectType: 'kanban', entries: [{ entryId: 'main', name: 'Project', type: 'kanban' }], manifest: { version: '1.0.0' } }];
+  await f.execute('studio.internalStartPageVisibility', false);
+  f.storeVersion = '1.0.1';
+  await f.execute('studio.refreshStart');
+  assert.equal((await f.state()).projects[0].storeUpdate, '1.0.1');
+  assert.deepEqual([...f.intervals.values()].map(({ ms }) => ms), [60_000]);
+  f.storeVersion = undefined;
+  await f.execute('studio.refreshStart');
+  assert.equal((await f.state()).projects[0].storeUpdate, undefined);
 });
 
 test('overview groups current workspace projects and keeps entries in declaration order, including unavailable entries', async t => {

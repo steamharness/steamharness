@@ -98,6 +98,7 @@ export class StudioStartController implements vscode.Disposable {
   private recommendationsAbort?: AbortController;
   private visibilityRevision = 0;
   private interval?: ReturnType<typeof setInterval>;
+  private overviewStoreInterval?: ReturnType<typeof setInterval>;
   private timer?: ReturnType<typeof setTimeout>;
   private readonly creation = new AbortController();
   private installationLog?: { id: string; uri: vscode.Uri; text: string };
@@ -176,7 +177,7 @@ export class StudioStartController implements vscode.Disposable {
     const schedule = (): void => {
       ++this.revision;
       clearTimeout(this.timer);
-      this.timer = setTimeout(() => { this.publish(); if (this.launchpadVisible) { void this.refresh(); } }, 350);
+      this.timer = setTimeout(() => { this.publish(); if (this.launchpadVisible || this.overviewStoreInterval !== undefined) { void this.refresh(); } }, 350);
     };
     this.subscriptions.push(projects.onDidChangeProjects(schedule), recent.onDidChangeTreeData(schedule), account.onDidChange(schedule),
       onDidChangeStartRecommendations(schedule),
@@ -256,6 +257,7 @@ export class StudioStartController implements vscode.Disposable {
       const update = this.storeUpdates.get(project.uri);
       if (update?.installed === project.version) project.storeUpdate = update?.version;
     }
+    this.syncOverviewStorePolling();
     const projectUris = new Set([...roots, ...this.state.projects.map(project => project.uri)]);
     this.state.pending = this.pending().flatMap(({ id, name, directory, status, stage, error, dependenciesInstalled }) => {
       const uri = vscode.Uri.file(directory).toString();
@@ -265,9 +267,22 @@ export class StudioStartController implements vscode.Disposable {
     this.syncInstallationLogs(new Set(this.state.pending.map(project => project.id)));
   }
 
+  private syncOverviewStorePolling(): void {
+    const poll = !this.launchpadVisible && this.state.platform && this.state.projects.some(project => project.uri.startsWith('file:'));
+    if (poll && this.overviewStoreInterval === undefined) {
+      this.overviewStoreInterval = setInterval(() => {
+        if (vscode.window.state?.focused !== false) void this.refresh();
+      }, 60_000);
+    } else if (!poll && this.overviewStoreInterval !== undefined) {
+      clearInterval(this.overviewStoreInterval);
+      this.overviewStoreInterval = undefined;
+    }
+  }
+
   private setLaunchpadVisible(visible: boolean): void {
     if (this.disposed || this.launchpadVisible === visible) { return; }
     this.launchpadVisible = visible;
+    this.syncOverviewStorePolling();
     clearInterval(this.interval);
     if (visible) {
       void this.refresh();
@@ -303,12 +318,12 @@ export class StudioStartController implements vscode.Disposable {
             this.publish();
           }
         }
-        if (this.launchpadVisible) {
+        if (this.state.platform && this.state.projects.length) {
           const projects = this.state.projects.filter(project => project.uri.startsWith('file:'));
           const updates = await Promise.all(projects.map(async project => ({ project, version: await vscode.commands
             .executeCommand<string>('studio.internalGetStoreProjectUpdate', { uri: project.uri }).then(value => value, () => undefined) })));
           if (this.disposed) return;
-          if (revision === this.revision && this.launchpadVisible) {
+          if (revision === this.revision) {
             let changed = false;
             for (const { project, version } of updates) {
               const previous = this.storeUpdates.get(project.uri);
@@ -536,6 +551,7 @@ export class StudioStartController implements vscode.Disposable {
   }
 
   dispose(): void {
+    clearInterval(this.overviewStoreInterval);
     this.disposed = true; ++this.revision; this.creation.abort();
     this.setupLogReads.clear();
     this.recommendationsAbort?.abort();
