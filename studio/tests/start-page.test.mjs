@@ -34,7 +34,7 @@ function fixture(t, options = {}) {
     EventEmitter: Emitter, env: { language: options.language ?? 'en' }, ProgressLocation: { Notification: 15 },
     ThemeIcon: class { constructor(id) { this.id = id; } },
     extensions: { getExtension: name => name === 'vscode.typescript-language-features' ? { isActive: options.typescriptActive === true } : undefined },
-    Uri: { file: uri, parse: value => ({ fsPath: value.startsWith('file:') ? fileURLToPath(value) : value, toString: () => value }),
+    Uri: { file: uri, parse: value => ({ fsPath: value.startsWith('file:') ? fileURLToPath(value, { windows: /^file:\/\/\/[a-z]:\//i.test(value) ? undefined : false }) : value, toString: () => value }),
       joinPath: (parent, ...parts) => uri(path.join(parent.fsPath, ...parts)) },
     commands: { registerCommand: (name, callback) => { commands.set(name, callback); return { dispose: () => commands.delete(name) }; },
       executeCommand: async (name, ...args) => {

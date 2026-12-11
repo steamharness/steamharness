@@ -362,7 +362,33 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         && launcher.createRunDraft && bindDraftSave({ webview: panel.webview, project, address: () => session.ready.url,
           active: () => !closed && projectAvailable(project), create: launcher.createRunDraft, open: directory => openProjectFolder(vscode.Uri.file(directory), () => !disposed) });
       if (draft) listeners.push(draft);
+      let checkingStoreUpdate = false;
+      let requestingStoreUpdate = false;
+      const publishStoreUpdate = async () => {
+        if (checkingStoreUpdate || closed || project.assistant || !project.uri.startsWith('file:')) return;
+        checkingStoreUpdate = true;
+        try {
+          const version = await vscode.commands.executeCommand<string>('studio.internalGetStoreProjectUpdate', { uri: project.uri });
+          if (!closed) await panel.webview.postMessage({ type: 'workflow-host', storeUpdate: { version: version ?? null, busy: requestingStoreUpdate } });
+        } catch { /* Store upgrades are available in local Studio hosts. */ }
+        finally { checkingStoreUpdate = false; }
+      };
+      const storeUpdateTimer = setInterval(() => { if (panel.visible) void publishStoreUpdate(); }, 60_000);
+      listeners.push({ dispose: () => clearInterval(storeUpdateTimer) });
       listeners.push({ dispose: () => traceBinding.dispose() }, clipboardBinding, pickerBinding, pathOpenBinding, browserOpenBinding, downloadBinding, fileIconsBinding, resourceBinding, usageBinding, panel.webview.onDidReceiveMessage(message => {
+        if (message?.type === 'workflow-store-update' && message.version === 1) {
+          if (!closed && panel.visible && !project.assistant && project.uri.startsWith('file:')) {
+            if (message.apply === true && !requestingStoreUpdate) {
+              requestingStoreUpdate = true;
+              void publishStoreUpdate();
+              void Promise.resolve(vscode.commands.executeCommand('studio.upgradeStoreInstallation', { uri: project.uri })).catch(() => undefined).finally(() => {
+                requestingStoreUpdate = false;
+                void publishStoreUpdate();
+              });
+            } else { void publishStoreUpdate(); }
+          }
+          return;
+        }
         if (usageBinding.receive(message)) return;
         if (reconnect(message ?? {}, panel.webview)) return;
         if (account.platform && message?.type === 'workflow-server-project' && message.version === 1 && typeof message.projectId === 'string' && typeof message.requestId === 'string' && message.requestId.length <= 128) {
@@ -388,6 +414,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           return;
         }
         if (message?.type === 'workflow-frame-ready') {
+          void publishStoreUpdate();
           usageBinding.clear();
           frameLoaded = true;
           if (botPanelPending) openBotPanel(botPanelPending);

@@ -2,7 +2,8 @@ import * as vscode from 'vscode';
 import { serviceChannelFromServerUrl } from '../../../../shared/service-urls/index';
 import { hostedStoreOrigin } from './hosted-services';
 import { readProjectHistory } from './project-history';
-import { createStoreInstaller } from './store-install.mjs';
+import { createStoreInstaller, StoreDownloadError } from './store-install.mjs';
+import { registerStoreProjectUpdates } from './store-project-updates.mts';
 import { registerStoreView } from './store-view-node.mts';
 import { DEFAULT_STEAMHARNESS_SERVER_URL, normalizeProjectServerUrl } from './workflow-auth-client';
 import { storeVersionHandler } from './store-import.mjs';
@@ -39,6 +40,20 @@ export function registerStoreImport(context: vscode.ExtensionContext, launcher: 
     vscode.commands.registerCommand('studio.openStore', async () => {
       if (!await vscode.commands.executeCommand('studio.internalRevealStore').then(value => value, () => false)) await openStoreInBrowser();
     }));
+  context.subscriptions.push(...registerStoreProjectUpdates({
+    getServer,
+    directory: target => {
+      if (!vscode.workspace.isTrusted || !target || typeof target !== 'object' || !('uri' in target) || typeof target.uri !== 'string') return;
+      const uri = vscode.Uri.parse(target.uri);
+      return uri.scheme === 'file' ? uri.fsPath : undefined;
+    },
+    signedIn: () => Boolean(account.getConnection()),
+    signIn: () => vscode.commands.executeCommand('studio.launchpadSignIn'),
+    upgrade: directory => install.upgrade(directory),
+    warn: error => vscode.window.showWarningMessage(error instanceof StoreDownloadError
+      ? error.describe(vscode.env.language.startsWith('zh')) : error instanceof Error ? error.message : String(error)),
+    register: (command, handler) => vscode.commands.registerCommand(command, handler),
+  }));
   registerStoreView({
     context, vscode, account, install, getServer, openExternal,
     storeUrl: (server, surface, publish) => {

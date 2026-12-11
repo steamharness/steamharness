@@ -46,7 +46,7 @@ import { iconHtml as icon, escapeHtml as escape, iconButton, updateIcon } from '
 import { conversationHistoryStatus, updateHistoryStatus, updateConversationRunningCount } from './history-status';
 import { compareHistoryPins, historyItemPinned } from '../history-pins';
 import { HistoryMenu, historyMenuItems, placeHistoryRow } from './history-menu';
-import { bindProjectReload, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
+import { bindProjectReload, bindStoreUpdate, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
 import { updateProjectAvatar, updateUserAvatar } from './avatar';
 import './style.css';
 import {
@@ -1703,6 +1703,7 @@ function initialize(): void {
   });
   sendButton.addEventListener('click', () => { if (composerCanStop()) void stopCurrent(); else send(); });
   document.querySelector('#new')!.addEventListener('click', () => navigate());
+  bindStoreUpdate();
   bindProjectReload(vscode, showError, () => { if (draftTimer !== undefined && !readOnly()) saveDraft(false); });
   document.querySelector('#project-info')!.addEventListener('click', () => { if (state) { parameterActions.close(); dialogs.projectInfo(state.project); } });
   document.querySelector('#cancel-queue-edit')!.addEventListener('click', () => post({ type: 'queue-cancel-edit' }));

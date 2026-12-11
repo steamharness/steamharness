@@ -93,6 +93,7 @@ export class StudioStartController implements vscode.Disposable {
   private requested = false;
   private forceRecommendations = false;
   private refreshing?: Promise<void>;
+  private readonly storeUpdates = new Map<string, { installed?: string; version: string }>();
   private recommendationsKey?: string;
   private recommendationsAbort?: AbortController;
   private visibilityRevision = 0;
@@ -249,6 +250,12 @@ export class StudioStartController implements vscode.Disposable {
     if (vscode.workspace.workspaceFile) { currentUris.add(vscode.workspace.workspaceFile.toString()); }
     this.state.recent = this.state.workspaceRestoring ? [] : this.recent.getChildren().map(project => ({ ...project, current: currentUris.has(project.uri) }));
     this.state.projects = summarizeProjects(this.projects, roots, new Map(this.state.recent.map(project => [project.uri, project])));
+    const local = new Set(this.state.projects.map(project => project.uri));
+    for (const uri of this.storeUpdates.keys()) if (!local.has(uri)) this.storeUpdates.delete(uri);
+    for (const project of this.state.projects) {
+      const update = this.storeUpdates.get(project.uri);
+      if (update?.installed === project.version) project.storeUpdate = update?.version;
+    }
     const projectUris = new Set([...roots, ...this.state.projects.map(project => project.uri)]);
     this.state.pending = this.pending().flatMap(({ id, name, directory, status, stage, error, dependenciesInstalled }) => {
       const uri = vscode.Uri.file(directory).toString();
@@ -294,6 +301,22 @@ export class StudioStartController implements vscode.Disposable {
             if (items) { this.state.recommendations.items = items; }
             this.state.recommendations.message = !items ? provider.unavailableMessage : items.length ? undefined : provider.emptyMessage;
             this.publish();
+          }
+        }
+        if (this.launchpadVisible) {
+          const projects = this.state.projects.filter(project => project.uri.startsWith('file:'));
+          const updates = await Promise.all(projects.map(async project => ({ project, version: await vscode.commands
+            .executeCommand<string>('studio.internalGetStoreProjectUpdate', { uri: project.uri }).then(value => value, () => undefined) })));
+          if (this.disposed) return;
+          if (revision === this.revision && this.launchpadVisible) {
+            let changed = false;
+            for (const { project, version } of updates) {
+              const previous = this.storeUpdates.get(project.uri);
+              if (previous?.version !== version || (version && previous?.installed !== project.version)) changed = true;
+              if (version) this.storeUpdates.set(project.uri, { installed: project.version, version });
+              else this.storeUpdates.delete(project.uri);
+            }
+            if (changed) this.publish();
           }
         }
         this.resumeProjectSetup();

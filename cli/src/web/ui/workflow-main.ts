@@ -19,7 +19,7 @@ import { iconHtml, iconButton, escapeHtml } from './ui';
 import { runStatusLabels as statusLabels, workflowHistoryStatus, updateHistoryStatus, updateRunningCount } from './history-status';
 import { historyItemPinned } from '../history-pins';
 import { HistoryMenu, historyMenuItems, placeHistoryRow } from './history-menu';
-import { bindProjectReload, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
+import { bindProjectReload, bindStoreUpdate, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
 import { projectParameters, projectParamValue, type Project, type ParamState, type ParamValues, type Attachment } from '../workflow-types';
 import type { Draft, RunRecord } from '../workflow-workspace';
 import type { AccountState } from '../workflow-auth-client';
@@ -368,6 +368,7 @@ element('delete-run').onclick = () => { if (state?.run) void deleteRun(state.run
 for (const name of ['result', 'flow', 'logs']) { element(`tab-${name}`).onclick = () => changeTab(name); }
 element('zoom-in').onclick = () => zoom(scale + 0.1); element('zoom-out').onclick = () => zoom(scale - 0.1); element('fit-graph').onclick = fitGraph;
 element('close-node').onclick = () => element<HTMLDialogElement>('node-dialog').close();
+bindStoreUpdate();
 bindProjectReload(host, message => renderRequestError(element('error'), message), () => {
   if (!state || !editTimer) return;
   clearTimeout(editTimer);

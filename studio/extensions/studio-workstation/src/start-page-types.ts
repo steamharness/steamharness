@@ -31,6 +31,7 @@ export interface StartProjectEntry {
   available: boolean;
 }
 export interface StartProject {
+  storeUpdate?: string;
   storeImported?: boolean;
   uri: string;
   projectId?: string;

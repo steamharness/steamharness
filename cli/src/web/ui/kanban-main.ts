@@ -8,7 +8,7 @@ import { requestAction } from './action-dialog';
 import { ConversationTools } from './conversation-tools';
 import { updateProjectAvatar } from './avatar';
 import { iconHtml, iconButton } from './ui';
-import { bindProjectReload, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
+import { bindProjectReload, bindStoreUpdate, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
 import {
   createKanbanMethodSession, parseKanbanBridgeCall, createKanbanBridgeError,
   KANBAN_BRIDGE_MAX_PENDING_REQUESTS, KANBAN_PREVIEW_READY_MESSAGE, KANBAN_BRIDGE_REQUEST_MESSAGE, KANBAN_BRIDGE_RESPONSE_MESSAGE, KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS,
@@ -157,6 +157,7 @@ async function refreshPreview(): Promise<void> {
   finally { working = false; controls(); }
 }
 element('retry-preview').onclick = () => { void refreshPreview(); };
+bindStoreUpdate();
 bindProjectReload(host, showError);
 element('dimensions').onclick = () => { if (mode === 'fullscreen') { return; } element<HTMLInputElement>('preview-width').value = String(sizes[mode].width); element<HTMLInputElement>('preview-height').value = String(sizes[mode].height); element<HTMLDialogElement>('dimensions-dialog').showModal(); };
 element('close-dimensions').onclick = () => element<HTMLDialogElement>('dimensions-dialog').close();

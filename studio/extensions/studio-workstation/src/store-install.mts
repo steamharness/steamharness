@@ -130,6 +130,13 @@ async function findInstallations(parent: string, known: string[], installation: 
 }
 
 const versionPattern = /^\d+\.\d+\.\d+$/;
+export function isNewerStoreVersion(candidate: unknown, installed: unknown): candidate is string {
+  if (typeof candidate !== 'string' || candidate.length > 64 || !versionPattern.test(candidate)
+    || typeof installed !== 'string' || installed.length > 64 || !versionPattern.test(installed)) return false;
+  const next = candidate.split('.').map(BigInt), current = installed.split('.').map(BigInt);
+  const difference = next.findIndex((value, index) => value !== current[index]);
+  return difference >= 0 && next[difference] > current[difference];
+}
 type Target = { releaseId: string } | { version?: string };
 
 export class StoreDownloadError extends StudioHttpError {
@@ -207,13 +214,7 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
         if (upgradeDirectory) {
           replacement = existing.find(row => row.directory === upgradeDirectory);
           if (!replacement) throw new Error(zh ? '找不到选中的 Store 实例。' : 'The selected Store installation is unavailable.');
-          const installedVersion = JSON.parse(replacement.manifest).version;
-          const compare = (left: string, right: string) => {
-            const a = left.split('.').map(BigInt), b = right.split('.').map(BigInt);
-            const difference = a.findIndex((value, index) => value !== b[index]);
-            return difference >= 0 && a[difference] > b[difference];
-          };
-          if (typeof installedVersion !== 'string' || !versionPattern.test(installedVersion) || !compare(release.version, installedVersion)) {
+          if (!isNewerStoreVersion(release.version, JSON.parse(replacement.manifest).version)) {
             void vscode.window.showInformationMessage(zh ? '没有可用的新版本。' : 'No newer version is available.');
             return false;
           }
@@ -234,6 +235,7 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
         }
         auth.check();
       }
+      const upgrading = replacement && isNewerStoreVersion(release.version, JSON.parse(replacement.manifest).version);
       const id = retryId ?? randomUUID();
       let stage: ImportStage | undefined;
       let last = 0;
@@ -246,7 +248,7 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
         if (action !== 'import' || !scope) return;
         const now = Date.now();
         if (stage === next && now - last < 100 && bytes !== release.size) return;
-        const reveal = !stage;
+        const reveal = !stage && !upgrading;
         stage = next; last = now;
         const progress = { id, scope, title: item.title, version: release.version, stage, controllable: true, received: bytes, total: release.size, ...(failure ? { reason: failure } : {}) };
         updates = updates.then(() => vscode.commands.executeCommand('studio.internalProjectTransfer', progress, reveal)).then(() => undefined, () => undefined);
@@ -302,6 +304,15 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
             let moved = false;
             let installed = false;
             try {
+              if (upgrading) {
+                const install = zh ? '关闭并安装' : 'Close and Install';
+                const selection = await vscode.window.showWarningMessage(
+                  zh ? `「${item.title}」${release.version} 已下载` : `${item.title} ${release.version} is ready to install`,
+                  { modal: true, detail: zh ? '现在关闭项目并安装更新？' : 'Close the project and install the update now?' }, install,
+                );
+                if (selection !== install) controller.abort();
+                check();
+              }
               hold = await vscode.commands.executeCommand('studio.internalHoldProjectReplacement', original, controller.signal) as { dispose(): void } | undefined;
               if (!hold) throw new Error('Studio could not pause this installation for replacement');
               check();

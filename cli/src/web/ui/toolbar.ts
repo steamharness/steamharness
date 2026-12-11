@@ -18,6 +18,32 @@ export function projectToolbarButtons(refresh = true): string {
   return `<div class="project-toolbar-buttons"><button id="project-reload" type="button" class="icon-button" title="${label}" aria-label="${label}">${iconHtml('refresh')}</button>${projectInfoButton()}</div>`;
 }
 
+export function bindStoreUpdate(): void {
+  const title = document.querySelector('.toolbar .project-title');
+  if (!title || window.parent === window) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'icon-button project-store-upgrade';
+  button.hidden = true;
+  const send = (apply = false) => window.parent.postMessage({ type: 'workflow-store-update', version: 1, apply }, '*');
+  button.onclick = () => { button.disabled = true; send(true); };
+  title.append(button);
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || event.data?.type !== 'workflow-host') return;
+    if (event.data.storeUpdateProtocol === 1) send();
+    if (!event.data.storeUpdate) return;
+    const { version, busy } = event.data.storeUpdate;
+    button.hidden = typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version);
+    if (button.hidden) return;
+    button.textContent = t('Upgrade');
+    button.title = t('Upgrade to {0}', version);
+    button.setAttribute('aria-label', button.title);
+    button.disabled = busy === true;
+    button.setAttribute('aria-busy', String(button.disabled));
+  });
+  send();
+}
+
 export function bindProjectReload(host: Host, showError: (message: string) => void, saveDraft?: () => Record<string, unknown> | void): void {
   const button = document.getElementById('project-reload') as HTMLButtonElement | null;
   if (!button) return;
