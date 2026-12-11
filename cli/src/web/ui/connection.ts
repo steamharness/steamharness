@@ -49,6 +49,7 @@ export class ConnectionError extends Error {}
 
 export class BrowserConnection {
   private clientId = crypto.randomUUID();
+  private previousClientId?: string;
   private source?: EventSource;
   private banner?: HTMLElement;
   private connecting?: Promise<void>;
@@ -70,11 +71,13 @@ export class BrowserConnection {
   private token?: string | null;
 
   constructor(private readonly emit: (message: Message) => void, private readonly live = true, showBanner = true,
-    private readonly recoverHost?: () => Promise<string | undefined>, private returnTicket?: string, private readonly conversationPage = false) {
+    private readonly recoverHost?: () => Promise<string | undefined>, private returnTicket?: string,
+    private readonly conversationPage = false, private readonly studioViewId?: string) {
     const hash = new URLSearchParams(location.hash.slice(1));
     const query = new URLSearchParams(location.search);
     this.token = hash.get('session') ?? query.get('session') ?? sessionStorage.getItem(sessionKey());
     if (this.token) sessionStorage.setItem(sessionKey(), this.token);
+    this.rememberDocument();
     if (hash.has('session') || query.has('session')) {
       const url = new URL(location.href);
       if (query.has('session')) url.searchParams.delete('session');
@@ -104,9 +107,20 @@ export class BrowserConnection {
     addEventListener('pageshow', event => {
       if (!event.persisted) return;
       // A cached document resumes as a new view; an in-flight leave still refers to its old ID.
-      if (this.conversationPage) this.clientId = crypto.randomUUID();
+      if (this.conversationPage) {
+        this.clientId = crypto.randomUUID();
+        this.rememberDocument();
+      }
       this.closed = false; void this.connect();
     });
+  }
+
+  private rememberDocument(): void {
+    if (!this.conversationPage || !this.studioViewId) return;
+    // Each Studio view has its own ID. Only a new document of that view may resume its writer.
+    const key = `steamharness-web-document:${entryBase()}:${this.studioViewId}`;
+    this.previousClientId = sessionStorage.getItem(key) ?? undefined;
+    sessionStorage.setItem(key, this.clientId);
   }
 
   private presence(action: 'heartbeat' | 'leave'): void {
@@ -243,6 +257,7 @@ export class BrowserConnection {
         const eventsUrl = new URL(this.fileUrl(entryBase() + '/api/events'), location.href);
         eventsUrl.searchParams.set('clientId', this.clientId);
         if (this.conversationPage) eventsUrl.searchParams.set('conversationPage', '1');
+        if (this.previousClientId) eventsUrl.searchParams.set('previousClientId', this.previousClientId);
         if (this.returnTicket) eventsUrl.searchParams.set('returnTicket', this.returnTicket);
         await new Promise<void>(resolve => {
           const source = this.source = new EventSource(eventsUrl.href);
@@ -320,7 +335,8 @@ export class BrowserConnection {
       if (control && this.status !== 'connected' && this.recoverHost && await this.recoverHostSession()) { this.disconnect(); void this.connect(); }
       if (this.status === 'expired') { throw new ConnectionError(t("Project connection expired.")); }
       if (this.closed || signal.aborted) throw new ConnectionError(t('Connection changed.'));
-      const body = { ...message, ...(this.applicationId ? { applicationId: this.applicationId } : {}), clientId: this.clientId };
+      const body = { ...message, ...(this.applicationId ? { applicationId: this.applicationId } : {}), clientId: this.clientId,
+        ...(message.type === 'ready' && this.previousClientId && { previousClientId: this.previousClientId }) };
       // Navigation is independent of the event stream and must not wait on its handshake.
       const timeout = ['ready', 'navigate'].includes(message.type) ? 10_000
         : ['bot-credential-input', 'bot-credentials-manage'].includes(message.type) ? 310_000

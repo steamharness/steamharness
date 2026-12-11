@@ -61,6 +61,31 @@ it('fences late writes after disconnect and still lets a previously admitted edi
   expect(one.select('replacement', 'topic')).toEqual({ readOnly: false });
 });
 
+it.each(['before', 'after'])('finishes an edit admitted %s the previous document established its writer', async timing => {
+  const changed = vi.fn(), persistence = createMemoryRuntimePersistence();
+  const owner = new ConversationOwnership(() => persistence, undefined, changed); owners.push(owner);
+  const edit = () => owner.edit('conversation', 'previous', () => undefined);
+  let finish: () => void;
+  if (timing === 'before') {
+    const editing = edit();
+    expect(owner.select('previous', 'conversation')).toEqual({ readOnly: true, reason: 'pending' });
+    finish = await editing;
+  } else {
+    await owner.acquire('conversation');
+    expect(owner.select('previous', 'conversation')).toEqual({ readOnly: false });
+    finish = await edit();
+  }
+
+  owner.handoff('previous', 'replacement');
+  expect(owner.select('replacement', 'conversation')).toEqual({ readOnly: true, reason: 'pending' });
+  expect(owner.select('independent', 'conversation')).toMatchObject({ readOnly: true, reason: 'opened' });
+  await expect(owner.edit('conversation', 'replacement', () => undefined)).rejects.toThrow();
+  changed.mockClear();
+  finish();
+  expect(changed).toHaveBeenCalledOnce();
+  expect(owner.select('replacement', 'conversation')).toEqual({ readOnly: false });
+});
+
 it('does not pin an edit for a conversation the page did not select', async () => {
   const f = fixture(), one = f.owner(), other = f.owner();
   const release = await one.edit('previous-draft', 'page', () => {});

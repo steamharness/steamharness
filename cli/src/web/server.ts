@@ -321,6 +321,23 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     }
     broadcast();
   }) : undefined;
+  const leavePage = (clientId: string) => {
+    conversationPages?.leave(clientId);
+    selections.delete(clientId); navigationSequences.delete(clientId);
+  };
+  const openPage = (clientId: string, previousClientId: unknown) => {
+    const page = conversationPages?.touch(clientId);
+    if (page && hostKind === 'studio' && ownership && !selections.has(clientId)
+      && typeof previousClientId === 'string' && previousClientId !== clientId && sessionIdPattern.test(previousClientId)) {
+      // The old document's random client ID is only stored by the same view.
+      // Fence its delayed requests even if its keepalive leave arrives last.
+      const selectedId = selections.get(previousClientId);
+      ownership.handoff(previousClientId, clientId, selectedId ?? conversationController?.activeId);
+      leavePage(previousClientId);
+      if (selectedId) rememberSelection(clientId, selectedId);
+    }
+    return page;
+  };
   const publicFile = (file: Attachment) => ({ ...file, previewUrl: `${options.mount?.basePath ?? ""}/api/file/${encodeURIComponent(file.id)}` });
   const publicValue = (value: unknown): any => {
     if (Array.isArray(value)) { return value.map(publicValue); }
@@ -1317,13 +1334,13 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
             json(response, 400, { message: 'Invalid conversation page.' }); return;
           }
           if (action === 'heartbeat') conversationPages.heartbeat(clientId);
-          else { conversationPages.leave(clientId); selections.delete(clientId); navigationSequences.delete(clientId); }
+          else leavePage(clientId);
           response.writeHead(204).end(); return;
         }
         if (url.pathname === '/api/events' && request.method === 'GET') {
           const clientId = url.searchParams.get('clientId') ?? '';
           const tracked = conversationPages && sessionIdPattern.test(clientId);
-          const page = tracked ? conversationPages.touch(clientId) : undefined;
+          const page = tracked ? openPage(clientId, url.searchParams.get('conversationPage') === '1' ? url.searchParams.get('previousClientId') : undefined) : undefined;
           if (tracked && !page) { response.writeHead(204).end(); return; }
           if (signInHandoff && signInHandoff.ticket === url.searchParams.get('returnTicket')
             && clientId !== signInHandoff.previousClientId && sessionIdPattern.test(clientId)) {
@@ -1361,7 +1378,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           if (response.destroyed || response.socket?.destroyed) return;
           if (closing) { json(response, 503, { message: t('The project is already reloading. Try again shortly.') }); return; }
           const tracked = conversationPages && typeof message.clientId === 'string' && sessionIdPattern.test(message.clientId);
-          const page = tracked ? conversationPages.touch(message.clientId) : undefined;
+          const page = tracked ? openPage(message.clientId, message.type === 'ready' ? message.previousClientId : undefined) : undefined;
           if (tracked && !page) { json(response, 409, { message: t('Connection changed.') }); return; }
           if (message.type === 'project-reload') {
             json(response, 200, { messages: await handleMessage(message, false, false, page) }); return;

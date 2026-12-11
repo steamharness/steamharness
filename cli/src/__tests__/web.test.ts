@@ -360,6 +360,63 @@ describe('steamharness web', () => {
     }
   });
 
+  it.each(['ready', 'events'])('restores the writer when a Studio view reloads before its old page leaves (%s first)', async first => {
+    vi.stubEnv('STEAMHARNESS_WEB_HOST', 'studio');
+    const { app, cookie, post, runtime } = await fixture({ surface: 'editor' });
+    const original = randomUUID(), replacement = randomUUID(), other = randomUUID();
+    const ready = async (clientId: string, previousClientId?: string) => {
+      const response = await post({ type: 'ready', clientId, previousClientId });
+      expect(response.status).toBe(200);
+      return (await response.json()).messages[0];
+    };
+    const events = (clientId: string, previousClientId?: string) => fetch(`${app.origin}/api/events?${new URLSearchParams({
+      clientId, conversationPage: '1', ...(previousClientId && { previousClientId }),
+    })}`, { headers: { Cookie: cookie } });
+    const { activeId } = await ready(original);
+    expect((await post({ type: 'draft', clientId: original, sessionId: activeId, text: 'Saved draft' })).status).toBe(200);
+    expect((await ready(other)).conversationAccess).toMatchObject({ readOnly: true, reason: 'opened' });
+
+    const restored = first === 'ready' ? await ready(replacement, original) : await initialState(await events(replacement, original));
+    expect(restored).toMatchObject({ activeId, conversationAccess: { readOnly: false } });
+    expect(restored.sessions.find((session: ConversationSession) => session.id === activeId).draft.text).toBe('Saved draft');
+    expect((await post({ type: 'ready', clientId: original })).status).toBe(409);
+    expect((await events(original)).status).toBe(204);
+    expect((await fetch(`${app.origin}/api/conversation-page`, {
+      method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'leave', clientId: original }),
+    })).status).toBe(204);
+    expect((await ready(replacement, original)).conversationAccess).toEqual({ readOnly: false });
+    expect((await post({ type: 'resolve', clientId: replacement, sessionId: activeId, requestId: 1, params: {} })).status).toBe(200);
+    expect(runtime.resolveParams).toHaveBeenCalledOnce();
+    expect((await ready(other)).conversationAccess).toMatchObject({ readOnly: true, reason: 'opened', canTakeOver: true });
+  });
+
+  it('keeps a reloaded Studio view pending if the old page already left with an admitted edit', async () => {
+    vi.stubEnv('STEAMHARNESS_WEB_HOST', 'studio');
+    const { app, cookie, post, runtime } = await fixture({ surface: 'editor' });
+    const original = randomUUID(), replacement = randomUUID();
+    const sessionId = app.controller!.activeId;
+    await post({ type: 'ready', clientId: original });
+    let finish!: (result: { params: {} }) => void;
+    vi.mocked(runtime.resolveParams).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const resolution = post({ type: 'resolve', clientId: original, sessionId, requestId: 1, params: {} });
+    const ready = async () => {
+      const response = await post({ type: 'ready', clientId: replacement, previousClientId: original });
+      expect(response.status).toBe(200);
+      return (await response.json()).messages[0];
+    };
+    try {
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      expect((await fetch(`${app.origin}/api/conversation-page`, {
+        method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'leave', clientId: original }),
+      })).status).toBe(204);
+      expect((await ready()).conversationAccess).toEqual({ readOnly: true, reason: 'pending' });
+    } finally {
+      finish?.({ params: {} });
+      expect((await resolution).status).toBe(200);
+    }
+    expect((await ready()).conversationAccess).toEqual({ readOnly: false });
+  });
+
   it('releases an authorized page that closes after ready but before EventSource connects', async () => {
     const { app, cookie, post } = await fixture();
     const original = crypto.randomUUID(), replacement = crypto.randomUUID();

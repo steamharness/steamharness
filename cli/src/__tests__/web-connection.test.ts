@@ -6,7 +6,8 @@ import type { BrowserConnection } from '../web/ui/connection';
 
 const compiled = build({ entryPoints: ['src/web/ui/connection.ts'], bundle: true, platform: 'node', format: 'cjs', write: false, loader: { '.css': 'empty' } });
 
-async function connectionFixture(status: number, live = true, recoverHost?: () => Promise<string | undefined>) {
+async function connectionFixture(status: number, live = true, recoverHost?: () => Promise<string | undefined>,
+  view?: { id: string; storage: Map<string, string> }) {
   const listeners = new Map<string, (event?: { persisted: boolean }) => void>();
   const updates: string[] = [];
   const messages: Record<string, unknown>[] = [];
@@ -30,12 +31,14 @@ async function connectionFixture(status: number, live = true, recoverHost?: () =
   runInNewContext((await compiled).outputFiles[0].text, {
     module, exports: module.exports, URL, URLSearchParams, AbortSignal, AbortController, crypto: { randomUUID },
     location: { href: 'http://127.0.0.1:1234/', hash: '#session=test-capability', pathname: '/', search: '' },
-    navigator: navigatorState, sessionStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} },
+    navigator: navigatorState, sessionStorage: { getItem: (key: string) => view?.storage.get(key) ?? null, setItem: (key: string, value: string) => view?.storage.set(key, value) },
+    history: { replaceState() {} },
     queueMicrotask() {}, addEventListener: (name: string, callback: (event?: { persisted: boolean }) => void) => listeners.set(name, callback),
     setTimeout: retry, clearTimeout: clear, fetch: fetcher,
     EventSource: Source, document: { querySelector: () => null },
   });
-  const connection = new module.exports.BrowserConnection(message => { if (message.type === 'connection') updates.push(message.status); messages.push(message); }, live, false, recoverHost);
+  const connection = new module.exports.BrowserConnection(message => { if (message.type === 'connection') updates.push(message.status); messages.push(message); },
+    live, false, recoverHost, undefined, Boolean(view), view?.id);
   const fire = (delay: number) => {
     const timer = [...timers].find(([, timer]) => timer.delay === delay);
     expect(timer, `No timer scheduled for ${delay} ms`).toBeDefined();
@@ -46,6 +49,35 @@ async function connectionFixture(status: number, live = true, recoverHost?: () =
   };
   return { listeners, updates, messages, retry, clear, fetcher, connection, navigatorState, timers, fire, open, source: () => source };
 }
+
+it('resumes only the previous document of the same Studio view', async () => {
+  const view = { id: randomUUID(), storage: new Map<string, string>() };
+  const connect = async (target: typeof view) => {
+    const fixture = await connectionFixture(200, true, undefined, target);
+    fixture.listeners.get('online')!();
+    await vi.waitFor(() => expect(fixture.source()).toBeDefined());
+    fixture.open();
+    const query = new URL(fixture.source()!.url).searchParams;
+    return { ...fixture, query, id: query.get('clientId') };
+  };
+  const first = await connect(view);
+  const replacement = await connect(view);
+  const other = await connect({ ...view, id: randomUUID() });
+  try {
+    expect(first.query.has('previousClientId')).toBe(false);
+    expect(other.query.has('previousClientId')).toBe(false);
+    expect(replacement.id).not.toBe(first.id);
+    expect(replacement.query.get('previousClientId')).toBe(first.id);
+    replacement.fetcher.mockResolvedValueOnce(Response.json({ messages: [] }));
+    await replacement.connection.request({ type: 'ready' });
+    const [route, request] = replacement.fetcher.mock.lastCall!;
+    expect(route).toBe('/api/message');
+    expect(JSON.parse(request.body)).toMatchObject({ clientId: replacement.id, previousClientId: first.id });
+  } finally {
+    for (const fixture of [first, replacement, other]) fixture.listeners.get('pagehide')!();
+  }
+  expect(JSON.parse(first.fetcher.mock.lastCall![1].body)).toEqual({ action: 'leave', clientId: first.id });
+});
 
 it('sends Stop on a healthy connection without waiting for host recovery', async () => {
   const recover = vi.fn(() => new Promise<string | undefined>(() => {}));

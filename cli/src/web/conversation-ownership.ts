@@ -90,8 +90,13 @@ export class ConversationOwnership {
     }
     const owner = this.owners.get(this.scope(id))!;
     const current = owner.clients.get(id), writer = owner.edits.get(id)?.writer ?? current?.id;
-    if (writer && writer !== this.writer(clientId)) return { readOnly: true, reason: owner.running ? 'running' : 'opened', ...(current && { canTakeOver: true, writerVersion: current.version }) };
-    setWriter(owner, id, this.writer(clientId)); return { readOnly: false };
+    const requested = this.writer(clientId);
+    if (writer && writer !== requested) {
+      // A replaced document's admitted operation still fences writes until it settles.
+      if (current?.id === requested) return { readOnly: true, reason: 'pending' };
+      return { readOnly: true, reason: owner.running ? 'running' : 'opened', ...(current && { canTakeOver: true, writerVersion: current.version }) };
+    }
+    setWriter(owner, id, requested); return { readOnly: false };
   }
   selectHostHistory(clientId: string): ConversationAccess {
     clearTimeout(this.disconnects.get(clientId)); this.disconnects.delete(clientId);
@@ -122,7 +127,8 @@ export class ConversationOwnership {
       const current = edit?.owner ?? owner;
       current.retained--;
       if (edit && --edit.count === 0) current.edits.delete(id);
-      if (!current.clients.has(id)) this.changed();
+      const writer = current.clients.get(id);
+      if (!writer || edit && !edit.count && writer.id !== edit.writer) this.changed();
     };
   }
   takeOver(id: string, clientId: string, expectedVersion: unknown): void {
@@ -186,10 +192,10 @@ export class ConversationOwnership {
     }, 1_000));
   }
   /** Move a returning page's writer without releasing the lease to another window. */
-  handoff(previous: string, next: string): void {
-    const id = this.selections.get(previous);
+  handoff(previous: string, next: string, fallbackSelection?: string): void {
+    const id = this.selections.get(previous) ?? fallbackSelection;
     const owner = id ? this.owners.get(this.scope(id)) : undefined;
-    if (id && owner && owner.clients.get(id)?.id === previous) {
+    if (id && owner && (owner.clients.get(id)?.id ?? owner.edits.get(id)?.writer) === previous) {
       setWriter(owner, id, next);
       this.selections.set(next, id);
     }

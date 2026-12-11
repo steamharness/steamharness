@@ -204,6 +204,8 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     if (event.button !== 2) { contextInput = undefined; contextText = undefined; }
     if (event.target instanceof Element && !event.target.closest('textarea, input, [contenteditable=true]')) { lastInput = undefined; }
   });
+  const studioViewId = window.parent !== window && conversationView && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(conversationView)
+    ? conversationView : undefined;
   const recovery = new HostConnectionRecovery(message => window.parent.postMessage(message, '*'));
   addEventListener('pagehide', () => recovery.close());
   let applicationId: string | undefined;
@@ -215,7 +217,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     }
     if (!remoteProfile && message.type === 'state' && message.account) { accountPanel?.update(message.account); }
     emit(message);
-  }, options.live, options.connectionBanner, () => recovery.recover(), returnTicket, options.conversationPage);
+  }, options.live, options.connectionBanner, () => recovery.recover(), returnTicket, options.conversationPage, studioViewId);
   const request = async (message: Message) => {
     for (const entry of await connection.request(message)) { handleReply(entry); }
   };
