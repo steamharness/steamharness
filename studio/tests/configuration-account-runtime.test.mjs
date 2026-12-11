@@ -30,7 +30,15 @@ async function fixture(t, { restricted, platform = true, connection = first, ai,
     { entryId: 'app', name: 'Hosted app', type: 'kanban', root: '.', entry: 'index.html', webApp: { service: 'sample.app' } },
   ] : entries;
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-configuration-account-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const sessions = [];
+  let disposeRuntime;
+  t.after(async () => {
+    try { await Promise.all(sessions.map(session => session.close())); }
+    finally {
+      disposeRuntime?.();
+      await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
   const cli = path.join(directory, 'node_modules/@steamharness/cli');
   await mkdir(cli, { recursive: true });
   await writeFile(path.join(directory, 'package.json'), '{}');
@@ -77,10 +85,10 @@ async function fixture(t, { restricted, platform = true, connection = first, ai,
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports,
     require: name => name === 'vscode' ? vscode : require(name), process, structuredClone, AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask });
   const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } }, account);
-  t.after(() => runtime.dispose());
+  disposeRuntime = () => runtime.dispose();
   const start = async (embed = embedded) => {
     const session = await runtime.start({ id: 'configuration-project', folderPath: directory, uri: '', projectType: 'bot', entryId: 'main', entries: projectEntries }, 'editor', undefined, embed ? { embedded: true } : undefined);
-    t.after(() => session.close());
+    sessions.push(session);
     const read = () => fetch(session.ready.url).then(response => response.json());
     const auth = () => read().then(value => value.messages.filter(message => message.type === 'auth'));
     return { session, read, auth };

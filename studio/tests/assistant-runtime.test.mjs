@@ -35,6 +35,7 @@ test('new projects and Workflow drafts are local with or without a platform acco
   const module = { exports: {} };
   const disposable = { dispose() {} };
   const vscode = { env: { language: 'en', uiKind: 1 }, UIKind: { Desktop: 1 },
+    commands: { registerCommand: () => disposable },
     Uri: { joinPath: (base, part) => ({ fsPath: path.join(base.fsPath, part) }) }, window: { registerWebviewViewProvider: () => disposable },
     workspace: { onDidChangeConfiguration: () => disposable, isTrusted: true, getConfiguration: () => ({ get: () => '', inspect: () => ({ defaultValue: 'auto' }) }) } };
   runInNewContext(allocationRuntime.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
@@ -56,8 +57,17 @@ test('new projects and Workflow drafts are local with or without a platform acco
 // The built-in projects live in the monorepo, so the extension resolves the
 // assistant sources from the repository root rather than a vendored checkout.
 test('an installed extension symlink uses monorepo dependencies with tools scoped to the opened folder', async t => {
-  const source = await createAssistantDependencyFixture(); t.after(source.dispose);
-  const directory = await mkdtemp(path.join(tmpdir(), 'studio-assistant-runtime-')); t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = await createAssistantDependencyFixture();
+  let directory, disposeRuntime, closeSession;
+  t.after(async () => {
+    try { await closeSession?.(); }
+    finally {
+      disposeRuntime?.();
+      try { if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 5 }); }
+      finally { await source.dispose(); }
+    }
+  });
+  directory = await mkdtemp(path.join(tmpdir(), 'studio-assistant-runtime-'));
   const studio = path.join(directory, 'studio');
   const extension = path.join(studio, 'extensions/studio-workstation');
   const template = path.join(extension, 'dist/developer-assistant');
@@ -83,6 +93,7 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
     env: { language: 'en', appName: 'Studio', uiKind: 1 }, UIKind: { Desktop: 1 }, version: '1.140.0', extensions: { all: [] },
     Uri: { file: filename => ({ toString: () => pathToFileURL(filename).href }), joinPath: (base, part) => ({ fsPath: path.join(base.fsPath, part) }) },
     workspace: { onDidChangeConfiguration: () => disposable, isTrusted: true, workspaceFolders: [{ uri: { scheme: 'file', fsPath: workdir, toString: () => target.uri }, name: target.name }], getConfiguration: () => ({ get: () => '', inspect: () => ({ defaultValue: 'auto' }) }) },
+    commands: { registerCommand: () => disposable },
     window: { activeColorTheme: { kind: 2 }, registerWebviewViewProvider: () => disposable }, ColorThemeKind: { Light: 1, HighContrastLight: 4 },
   };
   const module = { exports: {} };
@@ -93,7 +104,7 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
   });
   const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: linked }, globalStorageUri: { fsPath: storage }, subscriptions: [] },
     { workspace: () => holder, getConnection: () => undefined, onDidChange: () => disposable });
-  t.after(() => runtime.dispose());
+  disposeRuntime = () => runtime.dispose();
   const failed = await runtime.inspectAssistant(target, [target]);
   assert.equal(failed.projects.length, 0); assert.match(failed.errors[0], /script validation failed/);
   const apps = path.join(storage, 'projects', manifest.id, 'builds');
@@ -112,7 +123,7 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
   assert.equal(assistant.assistant.workdir, workdir);
   assert.notEqual(assistant.folderPath, workdir, 'The opened folder must never supply the assistant executor.');
   const session = await runtime.start(assistant, 'assistant');
-  t.after(() => session.close());
+  closeSession = () => session.close();
   await assert.rejects(stat(path.join(workdir, 'node_modules')), { code: 'ENOENT' }, 'The Assistant must start before the new project has installed dependencies.');
   assert.equal(session.ready.project.id, assistant.id);
   const configuration = JSON.parse(await readFile(path.join(source.projectDir, 'assistant.json'), 'utf8'));
