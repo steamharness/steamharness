@@ -125,7 +125,8 @@ async function main() {
         const monorepo = await resolveMonorepoRoot();
         const pnpm = spawnSync('pnpm', ['--version'], { cwd: monorepo, shell: process.platform === 'win32', stdio: 'ignore' }).status === 0;
         const tool = pnpm ? 'pnpm' : 'corepack';
-        const invoke = (args) => run(tool, pnpm ? args : ['pnpm', ...args], monorepo);
+        const launcher = process.platform === 'win32' ? `${tool}.cmd` : tool;
+        const invoke = (args) => run(launcher, pnpm ? args : ['pnpm', ...args], monorepo);
         await invoke(['install', '--frozen-lockfile']);
         await invoke(['run', 'build']);
       }

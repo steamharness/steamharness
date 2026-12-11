@@ -20,7 +20,8 @@ const baseProduct = {
 test('all distribution patches have valid Git patch syntax', async () => {
   const directory = path.join(ROOT, 'patches');
   for (const name of (await fs.readdir(directory)).filter(name => name.endsWith('.patch'))) {
-    assert.doesNotThrow(() => git(['apply', '--numstat', path.join(directory, name)], ROOT), name);
+    const input = (await fs.readFile(path.join(directory, name), 'utf8')).replaceAll('\r\n', '\n');
+    assert.doesNotThrow(() => execFileSync('git', ['apply', '--numstat', '-'], { cwd: ROOT, input, stdio: ['pipe', 'pipe', 'pipe'] }), name);
   }
 });
 
@@ -71,6 +72,7 @@ async function fixture(t) {
   await fs.writeFile(path.join(source, 'dist/extension.js'), 'exports.activate = () => {};\n');
   await fs.writeFile(path.join(source, 'dist/extension-web.js'), 'exports.activate = () => {};\n');
   git(['init', '--quiet'], upstream);
+  git(['config', 'core.autocrlf', 'false'], upstream);
   git(['add', '.gitignore', 'product.json', 'package.json', 'core.txt'], upstream);
   git(['-c', 'user.name=Studio Test', '-c', 'user.email=studio@example.invalid', '-c', 'commit.gpgsign=false',
     '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'test fixture'], upstream);
@@ -385,7 +387,8 @@ test('the child environment drops npm prefix configuration that would break nvm'
   assert.equal(env.npm_config_prefix, undefined);
   assert.equal(env.NPM_CONFIG_PREFIX, undefined);
   assert.equal(env.KEEP, 'kept');
-  assert.equal(env.PATH, process.env.PATH);
+  const pathKey = process.platform === 'win32' ? Object.keys(process.env).find(key => key.toLowerCase() === 'path') : 'PATH';
+  assert.equal(env[pathKey], process.env.PATH);
   assert.equal(buildChildEnv({ npm_config_prefix: '/tmp/explicit' }).npm_config_prefix, undefined);
 });
 

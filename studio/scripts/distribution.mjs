@@ -83,7 +83,7 @@ export function run(command, args, cwd, env = {}) {
       cwd,
       env: buildChildEnv(env),
       stdio: 'inherit',
-      shell: process.platform === 'win32',
+      shell: process.platform === 'win32' && /\.(?:bat|cmd)$/iu.test(command),
     });
     const stop = (signal) => child.kill(signal);
     const interrupt = () => stop('SIGINT');

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ROOT, git, readJSON, run } from '../distribution.mjs';
 import { packProjectRuntime } from '../../../scripts/pack-project-runtime.mjs';
 import { stageWindowsToolchain } from './toolchain.mjs';
@@ -24,6 +25,41 @@ async function hash(file) {
   const digest = createHash('sha256');
   for await (const chunk of createReadStream(file)) digest.update(chunk);
   return digest.digest('hex');
+}
+
+const workbenchFiles = ['dist', 'l10n', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json'];
+
+export async function stageWindowsWorkbench(source, destination) {
+  if (!(await lstat(destination)).isSymbolicLink() || await realpath(destination) !== await realpath(source)) {
+    throw new Error('The staged extension is not the managed Studio link.');
+  }
+  await rm(destination, { recursive: true });
+  await mkdir(destination, { recursive: true });
+  for (const name of workbenchFiles) {
+    await cp(path.join(source, name), path.join(destination, name), { recursive: true });
+  }
+}
+
+export async function verifyWindowsWorkbench(app) {
+  const extension = path.join(app, 'extensions/studio-workstation');
+  const manifest = await readJSON(path.join(extension, 'package.json'));
+  if (manifest.main !== './dist/extension.js' || manifest.browser !== './dist/extension-web.js' || manifest.l10n !== './l10n') {
+    throw new Error('Unexpected public Studio extension entry point or localization directory.');
+  }
+  for (const file of [manifest.main, manifest.browser, 'package.nls.json', 'package.nls.zh-cn.json',
+    'l10n/bundle.l10n.json', 'l10n/bundle.l10n.zh-cn.json']) {
+    if (!await stat(path.join(extension, file)).then(value => value.isFile(), () => false)) {
+      throw new Error(`Missing Studio extension payload: ${file}`);
+    }
+  }
+}
+
+export async function stageWindowsSqliteRuntime(app) {
+  const backend = path.join(app, 'resources/app/extensions/yy0931.vscode-sqlite3-editor/bin');
+  if (!await stat(path.join(backend, 'sqlite3-editor-win32-x64.exe')).then(value => value.isFile(), () => false)) {
+    throw new Error('Missing bundled SQLite editor backend for Windows x64.');
+  }
+  await cp(path.join(app, 'tools/vcruntime140.dll'), path.join(backend, 'vcruntime140.dll'));
 }
 
 async function packageWindows() {
@@ -62,15 +98,12 @@ async function packageWindows() {
   await npm(['ci'], ROOT, env);
   await npm(['run', 'setup'], ROOT, { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS} --require=${path.join(ROOT, 'scripts/ci/limit-install.cjs').replaceAll('\\', '/')}` });
   const destination = path.join(kernel, 'extensions/studio-workstation');
-  await rm(destination, { recursive: true, force: true });
-  await mkdir(destination, { recursive: true });
-  for (const file of ['dist', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json']) {
-    await cp(path.join(workbench, file), path.join(destination, file), { recursive: true });
-  }
+  await stageWindowsWorkbench(workbench, destination);
   const gulp = task => run(process.execPath, [path.join(import.meta.dirname, 'windows-gulp.mjs'), task], kernel, env);
   const innoSetup = await stageInnoCompiler(kernel, path.join(ROOT, '.studio/downloads/inno'));
   const updater = await ensureWindowsInnoUpdater({ win32VersionedUpdate: false });
   await gulp('vscode-win32-x64-min');
+  await verifyWindowsWorkbench(packagedApp);
   const productFile = path.join(packagedApp, 'product.json');
   const packagedProduct = await readJSON(productFile);
   const applicationFile = path.join(packagedApp, 'package.json');
@@ -122,6 +155,7 @@ await import(pathToFileURL(path.join(root, ${JSON.stringify(main)})).href);
   }
   await cp(updater.file, path.join(kernel, 'build/win32/inno_updater.exe'));
   await gulp('vscode-win32-x64-inno-updater');
+  await stageWindowsSqliteRuntime(path.resolve(packagedApp, '../..'));
   await gulp('vscode-win32-x64-user-setup');
   await mkdir(output, { recursive: true });
   const file = `SteamHarness-Studio-${studioVersion}-win32-x64-user.exe`;
@@ -134,4 +168,6 @@ await import(pathToFileURL(path.join(root, ${JSON.stringify(main)})).href);
   });
 }
 
-await packageWindows();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await packageWindows();
+}
