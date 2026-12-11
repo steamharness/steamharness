@@ -14,7 +14,7 @@ const output = path.resolve(process.argv[2] || path.join(repo, '.release/studio'
 const workbench = path.join(ROOT, 'extensions/studio-workstation');
 const packagedApp = path.join(ROOT, 'upstream/VSCode-win32-x64/resources/app');
 const config = path.join(ROOT, 'config/product.json');
-const releaseNotes = 'https://pages.steamharness.yuhe.space/guides/releases/studio';
+const releaseNotes = 'https://docs.steamharness.yuhe.space/guides/releases/studio';
 const updateUrl = 'https://server.steamharness.yuhe.space';
 const npm = (args, cwd, env) => run('npm.cmd', args, cwd, env);
 const pnpm = (args, cwd, env) => run('corepack.cmd', ['pnpm', ...args], cwd, env);

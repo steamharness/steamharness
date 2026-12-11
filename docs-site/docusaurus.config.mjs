@@ -1,4 +1,4 @@
-const site = new URL(process.env.STEAMHARNESS_DOCS_URL || 'https://pages.steamharness.yuhe.space');
+const site = new URL(process.env.STEAMHARNESS_DOCS_URL || 'https://docs.steamharness.yuhe.space');
 if (process.env.GITHUB_ACTIONS === 'true') site.protocol = 'https:';
 const prefix = (process.env.STEAMHARNESS_DOCS_BASE_PATH || '').replace(/^\/+|\/+$/gu, '');
 
