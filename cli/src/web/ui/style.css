@@ -12,7 +12,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 #app.menu-open { grid-template-areas: "menu toolbar" "menu main"; grid-template-columns: 264px minmax(0, 1fr); }
 .toolbar { grid-area: toolbar; display: flex; min-height: 52px; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; }
 .project-title { display: flex; min-width: 0; align-items: center; gap: 8px; }
-.project-title .project-store-upgrade { flex: none; inline-size: auto; padding-inline: 8px; margin-inline-start: auto; white-space: nowrap; }
+.project-title .project-store-upgrade { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; inline-size: 24px; block-size: 24px; margin-inline-start: auto; border-radius: 4px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); cursor: pointer; }
+.project-title .project-store-upgrade:hover { background: var(--vscode-button-hoverBackground); }
+.project-title .project-store-upgrade:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.project-title .project-store-upgrade[aria-disabled=true] { opacity: .65; cursor: default; }
 .project-title .project-store-upgrade[hidden] { display: none; }
 .project-heading { min-width: 0; flex: 1; }
 .conversation-source { display: block; max-width: 100%; padding: 0; margin-top: 3px; border: 0; background: transparent; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }

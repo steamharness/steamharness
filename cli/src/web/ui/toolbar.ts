@@ -21,12 +21,27 @@ export function projectToolbarButtons(refresh = true): string {
 export function bindStoreUpdate(): void {
   const title = document.querySelector('.toolbar .project-title');
   if (!title || window.parent === window) return;
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'icon-button project-store-upgrade';
+  const button = document.createElement('span');
+  button.className = 'project-store-upgrade';
+  button.setAttribute('role', 'button');
+  button.tabIndex = 0;
+  button.innerHTML = iconHtml('arrow-up');
   button.hidden = true;
   const send = (apply = false) => window.parent.postMessage({ type: 'workflow-store-update', version: 1, apply }, '*');
-  button.onclick = () => { button.disabled = true; send(true); };
+  const setBusy = (busy: boolean) => {
+    button.setAttribute('aria-disabled', String(busy));
+    button.setAttribute('aria-busy', String(busy));
+  };
+  button.onclick = () => {
+    if (button.hidden || button.getAttribute('aria-disabled') === 'true') return;
+    setBusy(true);
+    send(true);
+  };
+  button.onkeydown = event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    if (!event.repeat) button.click();
+  };
   title.append(button);
   window.addEventListener('message', event => {
     if (event.source !== window.parent || event.data?.type !== 'workflow-host') return;
@@ -35,11 +50,9 @@ export function bindStoreUpdate(): void {
     const { version, busy } = event.data.storeUpdate;
     button.hidden = typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version);
     if (button.hidden) return;
-    button.textContent = t('Upgrade');
     button.title = t('Upgrade to {0}', version);
     button.setAttribute('aria-label', button.title);
-    button.disabled = busy === true;
-    button.setAttribute('aria-busy', String(button.disabled));
+    setBusy(busy === true);
   });
   send();
 }

@@ -30,20 +30,65 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
   const loadingLabel = features?.loadingLabel;
   return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src ${escape(address.origin)}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
-    <style nonce="${nonce}">html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:var(--vscode-editor-background)}body{display:flex;flex-direction:column}iframe{display:block;width:100%;min-height:0;flex:1;border:0}#legacy-store-update{padding:4px 8px;font:var(--vscode-font-size,13px) var(--vscode-font-family,sans-serif)}#legacy-store-update button{padding:3px 8px;font:inherit;color:var(--vscode-button-foreground);background:var(--vscode-button-background);border:1px solid var(--vscode-button-border,transparent);border-radius:3px;cursor:pointer}${loadingLabel ? openingStyle + 'iframe[inert]{visibility:hidden}' : ''}</style></head>
-    <body><div id="legacy-store-update" hidden><button type="button"></button></div><iframe id="workflow-frame" title="${escape(title)}"${loadingLabel ? ' inert' : ''} allow="clipboard-read; clipboard-write; microphone *" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals"></iframe>${loadingLabel ? openingLabel(loadingLabel) : ''}
+    <style nonce="${nonce}">html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:var(--vscode-editor-background)}iframe{display:block;width:100%;height:100%;border:0}
+    #legacy-store-update{position:absolute;z-index:2;top:var(--store-upgrade-top);left:var(--store-upgrade-left);box-sizing:border-box;display:grid;place-items:center;inline-size:24px;block-size:24px;border-radius:4px;color:var(--vscode-button-foreground);background:var(--vscode-button-background);cursor:pointer}
+    body[data-store-upgrade-docked] iframe{height:calc(100% - var(--store-upgrade-inset));margin-top:var(--store-upgrade-inset)}
+    #legacy-store-update[hidden]{display:none}#legacy-store-update:hover{background:var(--vscode-button-hoverBackground)}#legacy-store-update:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:2px}#legacy-store-update[aria-disabled=true]{opacity:.65;cursor:default}${loadingLabel ? openingStyle + 'iframe[inert]{visibility:hidden}' : ''}</style></head>
+    <body><span id="legacy-store-update" role="button" tabindex="0" hidden><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 13V3m-4 4 4-4 4 4"/></svg></span><iframe id="workflow-frame" title="${escape(title)}"${loadingLabel ? ' inert' : ''} allow="clipboard-read; clipboard-write; microphone *" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals"></iframe>${loadingLabel ? openingLabel(loadingLabel) : ''}
     <script nonce="${nonce}">
       const vscode=acquireVsCodeApi(),frame=document.getElementById('workflow-frame'),origin=${literal(address.origin)},projectDetails=${literal(features?.projectDetails)};
-      const legacyStoreUpdate=document.getElementById('legacy-store-update'),legacyUpgrade=legacyStoreUpdate.querySelector('button');
-      let storeUpdate,supportsStoreUpdate=false,storeUpdateTimer;
+      const legacyStoreUpdate=document.getElementById('legacy-store-update');
+      let storeUpdate,supportsStoreUpdate=false,storeUpdateTimer,dragSurface;
       const drawLegacyStoreUpdate=()=>{
         const version=storeUpdate?.version;
         legacyStoreUpdate.hidden=supportsStoreUpdate||typeof version!=='string'||!/^\\d+\\.\\d+\\.\\d+$/.test(version);
+        const chromeHeight=windowChrome?.active?windowChrome.height:0;
+        let left,top,regions=dragSurface?.regions,docked=false;
+        if(!legacyStoreUpdate.hidden){
+          // Older CLI pages cannot insert the action themselves. Use only space they declare empty.
+          const minX=(windowChrome?.left??0)+4,maxX=innerWidth-(windowChrome?.right??0)-4;
+          const gap=windowChrome?.active&&dragSurface?.width===innerWidth
+            ? regions.find(region=>region.height>=28&&Math.min(region.x+region.width,maxX)-Math.max(region.x,minX)>=32)
+            : undefined;
+          if(gap){
+            left=Math.max(gap.x,minX)+4;
+            top=gap.y+Math.floor((gap.height-24)/2);
+            // The native drag surface must also leave room for the icon's pointer target.
+            regions=regions.flatMap(region=>{
+              if(region.y>=top+24||region.y+region.height<=top||region.x>=left+24||region.x+region.width<=left)return [region];
+              return [{...region,width:left-region.x},{...region,x:left+24,width:region.x+region.width-left-24}].filter(part=>part.width>0);
+            }).slice(0,128);
+          }else{
+            // Leave a row below the native controls if the page supplies no safe gap.
+            left=Math.max(4,innerWidth-32);
+            top=chromeHeight+4;
+            docked=true;
+          }
+        }
+        document.body.toggleAttribute('data-store-upgrade-docked',docked);
+        if(windowChrome?.active&&dragSurface){
+          if(docked)clearDragRegions();
+          else vscode.postMessage({type:'studio-window-drag-regions',version:1,width:dragSurface.width,height:dragSurface.height,regions});
+        }
         if(legacyStoreUpdate.hidden)return;
-        legacyUpgrade.textContent=${literal(locale==='zh-CN'?'升级到 ':'Upgrade to ')}+version;
-        legacyUpgrade.disabled=storeUpdate.busy===true;
+        legacyStoreUpdate.style.setProperty('--store-upgrade-left',left+'px');
+        legacyStoreUpdate.style.setProperty('--store-upgrade-top',top+'px');
+        document.body.style.setProperty('--store-upgrade-inset',(chromeHeight+32)+'px');
+        legacyStoreUpdate.title=${literal(locale==='zh-CN'?'升级到 ':'Upgrade to ')}+version;
+        legacyStoreUpdate.setAttribute('aria-label',legacyStoreUpdate.title);
+        legacyStoreUpdate.setAttribute('aria-disabled',String(storeUpdate.busy===true));
       };
-      legacyUpgrade.addEventListener('click',()=>{legacyUpgrade.disabled=true;vscode.postMessage({type:'workflow-store-update',version:1,apply:true});});
+      legacyStoreUpdate.addEventListener('click',()=>{
+        if(legacyStoreUpdate.hidden||legacyStoreUpdate.getAttribute('aria-disabled')==='true')return;
+        storeUpdate={...storeUpdate,busy:true};
+        legacyStoreUpdate.setAttribute('aria-disabled','true');
+        vscode.postMessage({type:'workflow-store-update',version:1,apply:true});
+      });
+      legacyStoreUpdate.addEventListener('keydown',event=>{
+        if(event.key!=='Enter'&&event.key!==' ')return;
+        event.preventDefault();
+        if(!event.repeat)legacyStoreUpdate.click();
+      });
       const isNative=()=>document.documentElement.dataset.vscodeNativeClipboard==='1';
       const localFilePaths=()=>${features?.localFilePaths === true}&&isNative();
       let projectAppearance=${literal(features?.projectAppearance)};
@@ -54,6 +99,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         }else frame.contentWindow.postMessage(message,origin);
       };
       const clearDragRegions=()=>vscode.postMessage({type:'studio-window-drag-regions',version:1,width:1,height:1,regions:[]});
+      addEventListener('resize',drawLegacyStoreUpdate);
       const entryId=${literal(decodeURIComponent(address.pathname.match(/\/entries\/([^/]+)/)?.[1] ?? ''))};
       const saved=vscode.getState?.(),state={...(saved?.projectUri===${literal(projectUri)}&&saved?.entryId===entryId?saved:{}),projectUri:${literal(projectUri)},entryId};
       const validId=value=>typeof value==='string'&&${projectConversationPattern}.test(value);
@@ -82,7 +128,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         if(!editCommands||document.activeElement!==frame&&!contextMenu||!['paste','copy','cut','selectAll','undo','redo'].includes(command))return;
         event.preventDefault();postHost({type:'workflow-host',editCommand:command,...(contextMenu?{restoreFocus:true}:{}),...(command==='paste'&&event.detail?.clipboard?{clipboardData:event.detail.clipboard}:{})});contextMenu=false;
       });
-      frame.addEventListener('load',()=>{supportsStoreUpdate=false;legacyStoreUpdate.hidden=true;clearTimeout(storeUpdateTimer);storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);${loadingLabel ? "document.getElementById('workflow-opening').hidden=true;frame.inert=false;" : ''}if(windowChrome?.active)clearDragRegions();editCommands=false;contextMenu=false;clipboardImageRequestId=undefined;const paths=localFilePaths()?1:0;vscode.postMessage({type:'workflow-drop-target',version:1});postHost({type:'workflow-host',theme,windowChrome,projectDetails,projectAppearance,storeUpdateProtocol:1,locale:${literal(locale)},keyboardVersion:1,traceVersion:1,clipboardVersion:1,nativePasteVersion:isNative()?1:0,clipboardImageVersion:isNative()?1:0,resourceVersion:1,${platform ? 'serverProjectVersion:1,' : ''}${projectSetup ? 'projectSetupVersion:1,' : ''}${features?.workflowDraft ? 'workflowDraftVersion:1,' : ''}${features?.showScheduledRun ? `showScheduledRun:${literal(features.showScheduledRun)},` : ''}${features?.attachmentPreview ? 'attachmentPreviewVersion:1,' : ''}recoveryVersion:1,dropVersion:paths,pathPickerVersion:paths,pathOpenVersion:1,attachmentOpenVersion:paths,localFilePathsVersion:paths,browserOpenVersion:1,downloadVersion:${nativeDownload ? 1 : 0},userSettingsVersion:1,fileIconsVersion:1,entryWindowVersion:1});vscode.postMessage({type:'workflow-frame-ready'});});
+      frame.addEventListener('load',()=>{supportsStoreUpdate=false;dragSurface=undefined;legacyStoreUpdate.hidden=true;document.body.removeAttribute('data-store-upgrade-docked');clearTimeout(storeUpdateTimer);storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);${loadingLabel ? "document.getElementById('workflow-opening').hidden=true;frame.inert=false;" : ''}if(windowChrome?.active)clearDragRegions();editCommands=false;contextMenu=false;clipboardImageRequestId=undefined;const paths=localFilePaths()?1:0;vscode.postMessage({type:'workflow-drop-target',version:1});postHost({type:'workflow-host',theme,windowChrome,projectDetails,projectAppearance,storeUpdateProtocol:1,locale:${literal(locale)},keyboardVersion:1,traceVersion:1,clipboardVersion:1,nativePasteVersion:isNative()?1:0,clipboardImageVersion:isNative()?1:0,resourceVersion:1,${platform ? 'serverProjectVersion:1,' : ''}${projectSetup ? 'projectSetupVersion:1,' : ''}${features?.workflowDraft ? 'workflowDraftVersion:1,' : ''}${features?.showScheduledRun ? `showScheduledRun:${literal(features.showScheduledRun)},` : ''}${features?.attachmentPreview ? 'attachmentPreviewVersion:1,' : ''}recoveryVersion:1,dropVersion:paths,pathPickerVersion:paths,pathOpenVersion:1,attachmentOpenVersion:paths,localFilePathsVersion:paths,browserOpenVersion:1,downloadVersion:${nativeDownload ? 1 : 0},userSettingsVersion:1,fileIconsVersion:1,entryWindowVersion:1});vscode.postMessage({type:'workflow-frame-ready'});});
       addEventListener('message',event=>{
         if(event.source===frame.contentWindow){
           if(event.origin!==origin)return;
@@ -115,7 +161,14 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
             state.conversationView.conversation={id:message.id,create:message.create,...(linked?{linked:true}:{})};vscode.setState(state);
           }` : ''}
           if(message?.type==='workflow-window-drag'&&message.version===1&&windowChrome?.active===true){
-            const {width,height,regions}=message;vscode.postMessage({type:'studio-window-drag-regions',version:1,width,height,regions});
+            const {width,height,regions}=message;
+            const validSize=[width,height].every(n=>Number.isFinite(n)&&n>0&&n<=32768);
+            const validRegions=Array.isArray(regions)&&regions.length<=128&&regions.every(region=>
+              region&&[region.x,region.y,region.width,region.height].every(Number.isFinite)
+              &&region.x>=0&&region.y>=0&&region.width>0&&region.height>0
+              &&region.x+region.width<=width&&region.y+region.height<=Math.min(256,height));
+            if(validSize&&validRegions){dragSurface={width,height,regions};drawLegacyStoreUpdate();}
+            else{dragSurface=undefined;clearDragRegions();}
           }
           if(message?.type==='workflow-edit'&&message.version===1){editCommands=true;}
           if(message?.type==='workflow-edit'&&message.version===1&&message.command==='paste'&&document.activeElement===frame&&isNative()){
@@ -149,7 +202,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         if(event.data.storeUpdate){storeUpdate=event.data.storeUpdate;clearTimeout(storeUpdateTimer);storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);}
         if(event.data.projectAppearance)projectAppearance=event.data.projectAppearance;
         if(event.data.theme==='dark'||event.data.theme==='light')theme=event.data.theme;
-        if(event.data.windowChrome){windowChrome=event.data.windowChrome;if(!windowChrome.active)clearDragRegions();}
+        if(event.data.windowChrome){windowChrome=event.data.windowChrome;if(!windowChrome.active){dragSurface=undefined;clearDragRegions();}drawLegacyStoreUpdate();}
         postHost(event.data);
       });
       frame.src=address.href;
