@@ -497,6 +497,22 @@ export default executor;`);
       await loading.waitFor();
       assert.equal(await loading.innerText(), language === 'en' ? 'Loading project...' : '正在加载项目…');
       await until(() => frameHeld, Boolean, 'The project iframe was not requested', 90_000);
+      const spinner = loading.locator('.studio-mode-loading-spinner');
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const rotation = () => spinner.evaluate(element => getComputedStyle(element).transform);
+      const initialRotation = await rotation();
+      await until(rotation, value => value !== 'none' && value !== initialRotation, 'The project loading spinner remained still', 2_000);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      try {
+        await until(() => spinner.evaluate(element => getComputedStyle(element).animationName), name => name === 'none', 'The loading spinner ignored reduced motion', 2_000);
+        const track = await spinner.evaluate(element => {
+          const css = getComputedStyle(element);
+          return { style: css.borderBottomStyle, width: css.borderBottomWidth, color: css.borderBottomColor };
+        });
+        assert.equal(track.style, 'solid');
+        assert.equal(track.width, '2px');
+        assert.notEqual(track.color, 'rgba(0, 0, 0, 0)');
+      } finally { await page.emulateMedia({ reducedMotion: 'no-preference' }); }
       const loadingBounds = await loading.boundingBox();
       const editorBounds = await page.locator('.part.editor:not(.studio-steam-editors)').boundingBox();
       const chromeBounds = await page.locator('.studio-steam-window-chrome').boundingBox();
