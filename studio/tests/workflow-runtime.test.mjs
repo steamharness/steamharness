@@ -481,7 +481,7 @@ test('the project frame retains the latest native chrome reservation across ifra
   });
   frameListeners.get('load')();
   assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1).windowChrome)), initial);
-  const drag = { type: 'workflow-window-drag', version: 1, width: 800, height: 600, regions: [{ x: 300, y: 0, width: 100, height: 52 }] };
+  const drag = { type: 'workflow-window-drag', version: 1, width: 800, height: 600, regions: [{ x: 228, y: 0, width: 100, height: 52 }] };
   const event = { source: frame.contentWindow, origin: 'http://127.0.0.1:3000', data: drag };
   const before = native.length;
   listeners.get('message')({ ...event, origin: 'https://unrelated.example' });
@@ -492,14 +492,17 @@ test('the project frame retains the latest native chrome reservation across ifra
   assert.equal(control.hidden, false);
   assert.equal(control.title, 'Upgrade to 1.0.1');
   assert.equal(docked.size, 0);
-  assert.equal(style.get('--store-upgrade-left'), '304px');
-  assert.deepEqual(native.at(-1).regions, [{ x: 300, y: 0, width: 4, height: 52 }, { x: 328, y: 0, width: 72, height: 52 }]);
+  assert.equal(style.get('--store-upgrade-left'), '232px');
+  assert.equal(messages.findLast(message => message.windowChrome).windowChrome.left, initial.left + 32);
+  assert.deepEqual(native.at(-1).regions, [{ x: 228, y: 0, width: 4, height: 52 }, { x: 256, y: 0, width: 72, height: 52 }]);
   controlListeners.get('keydown')({ key: ' ', preventDefault() {} });
   assert.deepEqual(native.at(-1), { type: 'workflow-store-update', version: 1, apply: true });
   const sent = native.length;
   control.click();
   assert.equal(native.length, sent);
   listeners.get('message')({ ...event, data: { ...drag, regions: [] } });
+  assert.equal(docked.size, 0);
+  listeners.get('message')({ data: { type: 'workflow-host', windowChrome: { ...initial, right: 560 } } });
   assert(docked.has('data-store-upgrade-docked'));
   assert.equal(style.get('--store-upgrade-top'), '56px');
   assert.equal(style.get('--store-upgrade-inset'), '84px');

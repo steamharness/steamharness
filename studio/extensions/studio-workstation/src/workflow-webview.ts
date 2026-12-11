@@ -38,32 +38,28 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
     <script nonce="${nonce}">
       const vscode=acquireVsCodeApi(),frame=document.getElementById('workflow-frame'),origin=${literal(address.origin)},projectDetails=${literal(features?.projectDetails)};
       const legacyStoreUpdate=document.getElementById('legacy-store-update');
-      let storeUpdate,supportsStoreUpdate=false,storeUpdateTimer,dragSurface;
+      let storeUpdate,supportsStoreUpdate=false,storeUpdateTimer,dragSurface,reserveUpgradeSpace=false;
       const drawLegacyStoreUpdate=()=>{
         const version=storeUpdate?.version;
         legacyStoreUpdate.hidden=supportsStoreUpdate||typeof version!=='string'||!/^\\d+\\.\\d+\\.\\d+$/.test(version);
         const chromeHeight=windowChrome?.active?windowChrome.height:0;
-        let left,top,regions=dragSurface?.regions,docked=false;
-        if(!legacyStoreUpdate.hidden){
-          // Older CLI pages cannot insert the action themselves. Use only space they declare empty.
-          const minX=(windowChrome?.left??0)+4,maxX=innerWidth-(windowChrome?.right??0)-4;
-          const gap=windowChrome?.active&&dragSurface?.width===innerWidth
-            ? regions.find(region=>region.height>=28&&Math.min(region.x+region.width,maxX)-Math.max(region.x,minX)>=32)
-            : undefined;
-          if(gap){
-            left=Math.max(gap.x,minX)+4;
-            top=gap.y+Math.floor((gap.height-24)/2);
-            // The native drag surface must also leave room for the icon's pointer target.
-            regions=regions.flatMap(region=>{
-              if(region.y>=top+24||region.y+region.height<=top||region.x>=left+24||region.x+region.width<=left)return [region];
-              return [{...region,width:left-region.x},{...region,x:left+24,width:region.x+region.width-left-24}].filter(part=>part.width>0);
-            }).slice(0,128);
-          }else{
-            // Leave a row below the native controls if the page supplies no safe gap.
-            left=Math.max(4,innerWidth-32);
-            top=chromeHeight+4;
-            docked=true;
-          }
+        const nativeLeft=windowChrome?.left??0;
+        const nativeRight=windowChrome?.right??0;
+        const fitsTitlebar=!legacyStoreUpdate.hidden&&windowChrome?.active===true&&innerWidth-nativeLeft-nativeRight>=32;
+        const docked=!legacyStoreUpdate.hidden&&!fitsTitlebar;
+        const left=fitsTitlebar?nativeLeft+4:Math.max(4,innerWidth-32);
+        const top=fitsTitlebar?Math.max(0,Math.floor((chromeHeight-24)/2)):chromeHeight+4;
+        let regions=dragSurface?.regions;
+        if(fitsTitlebar&&regions){
+          // Leave the upgrade control out of the native drag surface.
+          regions=regions.flatMap(region=>{
+            if(region.y>=top+24||region.y+region.height<=top||region.x>=left+24||region.x+region.width<=left)return [region];
+            return [{...region,width:left-region.x},{...region,x:left+24,width:region.x+region.width-left-24}].filter(part=>part.width>0);
+          }).slice(0,128);
+        }
+        if(reserveUpgradeSpace!==fitsTitlebar){
+          reserveUpgradeSpace=fitsTitlebar;
+          postHost({type:'workflow-host',windowChrome});
         }
         document.body.toggleAttribute('data-store-upgrade-docked',docked);
         if(windowChrome?.active&&dragSurface){
@@ -94,6 +90,11 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       let projectAppearance=${literal(features?.projectAppearance)};
       let theme=${literal(theme)},windowChrome=${literal(windowChrome)},editCommands=false,contextMenu=false,clipboardImageRequestId;
       const postHost=message=>{
+        // The legacy page already reserves space for the native title and controls.
+        // Extend that same reservation so its title starts after the upgrade icon.
+        if(reserveUpgradeSpace&&message.windowChrome?.active){
+          message={...message,windowChrome:{...message.windowChrome,left:message.windowChrome.left+32}};
+        }
         if(${features?.isolateLegacyAppearance === true}&&message.projectAppearance){
           const {projectAppearance,...rest}=message;frame.contentWindow.postMessage({...rest,projectAppearanceV2:projectAppearance},origin);
         }else frame.contentWindow.postMessage(message,origin);
@@ -128,7 +129,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         if(!editCommands||document.activeElement!==frame&&!contextMenu||!['paste','copy','cut','selectAll','undo','redo'].includes(command))return;
         event.preventDefault();postHost({type:'workflow-host',editCommand:command,...(contextMenu?{restoreFocus:true}:{}),...(command==='paste'&&event.detail?.clipboard?{clipboardData:event.detail.clipboard}:{})});contextMenu=false;
       });
-      frame.addEventListener('load',()=>{supportsStoreUpdate=false;dragSurface=undefined;legacyStoreUpdate.hidden=true;document.body.removeAttribute('data-store-upgrade-docked');clearTimeout(storeUpdateTimer);storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);${loadingLabel ? "document.getElementById('workflow-opening').hidden=true;frame.inert=false;" : ''}if(windowChrome?.active)clearDragRegions();editCommands=false;contextMenu=false;clipboardImageRequestId=undefined;const paths=localFilePaths()?1:0;vscode.postMessage({type:'workflow-drop-target',version:1});postHost({type:'workflow-host',theme,windowChrome,projectDetails,projectAppearance,storeUpdateProtocol:1,locale:${literal(locale)},keyboardVersion:1,traceVersion:1,clipboardVersion:1,nativePasteVersion:isNative()?1:0,clipboardImageVersion:isNative()?1:0,resourceVersion:1,${platform ? 'serverProjectVersion:1,' : ''}${projectSetup ? 'projectSetupVersion:1,' : ''}${features?.workflowDraft ? 'workflowDraftVersion:1,' : ''}${features?.showScheduledRun ? `showScheduledRun:${literal(features.showScheduledRun)},` : ''}${features?.attachmentPreview ? 'attachmentPreviewVersion:1,' : ''}recoveryVersion:1,dropVersion:paths,pathPickerVersion:paths,pathOpenVersion:1,attachmentOpenVersion:paths,localFilePathsVersion:paths,browserOpenVersion:1,downloadVersion:${nativeDownload ? 1 : 0},userSettingsVersion:1,fileIconsVersion:1,entryWindowVersion:1});vscode.postMessage({type:'workflow-frame-ready'});});
+      frame.addEventListener('load',()=>{supportsStoreUpdate=false;dragSurface=undefined;reserveUpgradeSpace=false;legacyStoreUpdate.hidden=true;document.body.removeAttribute('data-store-upgrade-docked');clearTimeout(storeUpdateTimer);storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);${loadingLabel ? "document.getElementById('workflow-opening').hidden=true;frame.inert=false;" : ''}if(windowChrome?.active)clearDragRegions();editCommands=false;contextMenu=false;clipboardImageRequestId=undefined;const paths=localFilePaths()?1:0;vscode.postMessage({type:'workflow-drop-target',version:1});postHost({type:'workflow-host',theme,windowChrome,projectDetails,projectAppearance,storeUpdateProtocol:1,locale:${literal(locale)},keyboardVersion:1,traceVersion:1,clipboardVersion:1,nativePasteVersion:isNative()?1:0,clipboardImageVersion:isNative()?1:0,resourceVersion:1,${platform ? 'serverProjectVersion:1,' : ''}${projectSetup ? 'projectSetupVersion:1,' : ''}${features?.workflowDraft ? 'workflowDraftVersion:1,' : ''}${features?.showScheduledRun ? `showScheduledRun:${literal(features.showScheduledRun)},` : ''}${features?.attachmentPreview ? 'attachmentPreviewVersion:1,' : ''}recoveryVersion:1,dropVersion:paths,pathPickerVersion:paths,pathOpenVersion:1,attachmentOpenVersion:paths,localFilePathsVersion:paths,browserOpenVersion:1,downloadVersion:${nativeDownload ? 1 : 0},userSettingsVersion:1,fileIconsVersion:1,entryWindowVersion:1});vscode.postMessage({type:'workflow-frame-ready'});});
       addEventListener('message',event=>{
         if(event.source===frame.contentWindow){
           if(event.origin!==origin)return;
