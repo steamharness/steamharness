@@ -6,7 +6,7 @@ import { validateReleaseCatalog, withReleaseNavigation } from "./release-notes.m
 
 /**
  * 公开文档的内容校验器。这里不依赖 Docusaurus 或任何 npm 包：
- * 站点由私有工作区构建，公开仓只保证 Markdown/MDX 和导航
+ * 它校验目录中的 Markdown/MDX 和导航
  * 本身是完整且双语的。
  */
 const REMOVED_DESKTOP_WEB_TERMS = /\bWeb Studio\b|Web工作室|studio-web|localhost:7133|127\.0\.0\.1:7133|运行到 Web|Web 入口|Web entry/iu;
@@ -16,7 +16,7 @@ const REMOVED_PROJECT_MODEL = /steamHarness\.projectType|\bdataStorage\b|\brelat
 const REMOVED_BOT_DECLARATIONS = /\b(?:createAgentConversationProject|defineAgentConversationExecutor)\s*\(|projectType\s*:\s*["']conversation["']|\bdefineExecutor(?:<[^>]*>)?\s*\(\s*\{\s*projectType\s*:\s*["']bot["']/u;
 const RELEASE_PAGE_PATH = /^(?:en\/)?guides\/releases\/[^/]+\.mdx$/u;
 const ISO_DISPLAY_TIMESTAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/u;
-const GENERATED_MDX_DIRECTORIES = new Set(["reference", "en/reference"]);
+const GENERATED_MDX_DIRECTORIES = new Set(["reference", "en/reference", ".content", ".docusaurus", "build"]);
 const HISTORICAL_RELEASE_PAGE = /^(?:en\/)?guides\/releases\/[a-z-]+\/v[^/]+\.mdx$/u;
 
 export function validateStandaloneDocsSource(relativeFile, source, options = {}) {

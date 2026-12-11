@@ -33,13 +33,12 @@ test("public docs validate paired navigation, pages, and links", async () => {
   assert.ok(result.pages > 0);
 });
 
-test("public docs no longer ship a Docusaurus site", async () => {
+test("public docs bundle the site with public content only", async () => {
+  const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+  assert.match(manifest.scripts.build, /docusaurus build/u);
+  assert.ok((await lstat(path.join(root, "docusaurus.config.mjs"))).isFile());
+  await assert.rejects(lstat(path.join(root, "..", "docs-site", "package.json")), { code: "ENOENT" });
   for (const relativePath of [
-    "package.json",
-    "docusaurus.config.mjs",
-    "sidebars.zh.mjs",
-    "plugins",
-    "src",
     "openapi",
     "guides/server",
     "guides/releases/server",

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
-import { publicNotes, releaseCatalog, withReleaseNavigation } from '../../docs/scripts/release-notes.mjs';
+import { publicNotes, releaseCatalog, withReleaseNavigation } from '../scripts/release-notes.mjs';
 
 const docsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.content');
 const { navigation } = JSON.parse(readFileSync(path.join(docsRoot, 'docs.json'), 'utf8'));

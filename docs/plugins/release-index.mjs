@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { publicNotes, releaseCatalog, releaseNotePaths } from '../../docs/scripts/release-notes.mjs';
+import { publicNotes, releaseCatalog, releaseNotePaths } from '../scripts/release-notes.mjs';
 
 
 export function remarkReleaseIndex({ root, english }) {

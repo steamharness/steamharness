@@ -2,3 +2,5 @@
 node_modules
 reference
 en/reference
+.docusaurus/
+.content/

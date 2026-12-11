@@ -6,7 +6,7 @@
   },
   "scripts": {
     "build": "node stage-docs.mjs && docusaurus build",
-    "start": "node stage-docs.mjs && docusaurus start"
+    "start": "node stage-docs.mjs && docusaurus start --port 7135"
   },
   "dependencies": {
     "@docusaurus/core": "3.10.2",

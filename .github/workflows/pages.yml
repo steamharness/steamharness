@@ -3,7 +3,7 @@ name: Publish public docs
 on:
   push:
     branches: [main]
-    paths: ['docs/**', 'docs-site/**', '.github/workflows/pages.yml']
+    paths: ['docs/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -30,15 +30,15 @@ jobs:
       - run: node docs/scripts/validate-docs.mjs
       - run: node --test docs/scripts/__tests__/*.test.mjs
       - run: corepack pnpm --ignore-workspace install --frozen-lockfile
-        working-directory: docs-site
+        working-directory: docs
       - run: corepack pnpm --ignore-workspace build
-        working-directory: docs-site
+        working-directory: docs
         env:
           STEAMHARNESS_DOCS_URL: ${{ steps.pages.outputs.origin }}
           STEAMHARNESS_DOCS_BASE_PATH: ${{ steps.pages.outputs.base_path }}
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: docs-site/build
+          path: docs/build
   deploy:
     needs: build
     runs-on: ubuntu-latest

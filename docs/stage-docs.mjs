@@ -1,7 +1,7 @@
 import { cp, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
-const source = path.resolve(import.meta.dirname, '../docs');
+const source = import.meta.dirname;
 const target = path.join(import.meta.dirname, '.content');
 const pages = ['index.mdx', 'cli', 'concepts', 'core-api', 'guides'];
 await rm(target, { recursive: true, force: true });

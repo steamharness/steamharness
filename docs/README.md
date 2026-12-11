@@ -3,12 +3,12 @@
 在 `docs/` 更新 Markdown 或 MDX。用 Node 24 和 Corepack 在本机打开预览。
 
 ```sh
-cd docs-site
+cd docs
 corepack pnpm --ignore-workspace install --frozen-lockfile
 corepack pnpm --ignore-workspace start
 ```
 
-GitHub Actions 在 `main` 的文档更新后构建简体中文和英文站点。页面地址由仓库的 Pages 配置提供。站点产物只用 `docs/` 中的公开内容。
+GitHub Actions 在 `main` 的文档更新后构建简体中文和英文站点。页面地址由仓库的 Pages 配置提供。站点从本目录的公开内容构建。
 
 ## 发布 Studio
 

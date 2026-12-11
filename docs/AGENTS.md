@@ -1,8 +1,8 @@
-# Docs 内容仓规则
+# 公开文档规则
 
-本目录只维护 SteamHarness 的**公开文档内容**，不再包含 Docusaurus 站点、依赖或构建脚本。站点由独立工作区消费这些源文件生成。
+本目录维护 SteamHarness 公开文档及其 Docusaurus 站点。GitHub Pages 从本目录构建并发布站点。
 
-- 内容形态固定为 Markdown/MDX、`docs.json` 导航、`openapi/` 规范与 `images/` 静态图。不要在 `docs/` 下重新引入 `package.json`、Docusaurus 配置、主题、插件或构建产物。
+- 文档使用 Markdown/MDX，导航在 `docs.json`，图片在 `images/`。`package.json`、Docusaurus 配置和插件管理站点构建。提交文档源和构建配置，生成目录由 Git 忽略。
 - 简体中文使用根路径，英文使用 `/en/**` 镜像。新增、移动或删除 MDX 或 OpenAPI 时，必须同步两种语言及导航；版本页由文件生成导航，不手动登记。英文站内绝对链接必须带 `/en/` 前缀。
 - 公开文档只写用户可执行的功能、配置、API、限制和排查方法，不写内部 issue、MR、构建机、本机路径、私有域名、未脱敏凭据或过程性讨论。
 - 浏览器管理端的产品名称统一为「控制台」（Console），跳转入口用「去到控制台」（Go to Console）；Server 仍指后端服务。不得再描述 Desktop renderer Web Studio、`app/out/studio-web`、7133 端口或在浏览器执行 Electron 本地逻辑。
@@ -18,7 +18,7 @@ node --test --test-reporter=spec scripts/__tests__/*.test.mjs
 ```
 
 - `scripts/validate-docs.mjs` 同时校验日志、导航、双语页面、站内链接和 OpenAPI。文档站从公开仓的固定提交读取内容；修改正文不要求重发产品。
-- 发布与部署不在本目录进行。本目录的任何改动都不会生成或提交站点产物。
+- 本地预览和发布流程见 [README](README.md)。
 - 每轮修改验证后，按[仓库提交规则](../AGENTS.md#提交与推送)仅提交本轮相关改动并推送。
 - Issue 编号仅作为可选上下文；没有 issue 也可以直接分析、修改、测试、提交和说明。
 
