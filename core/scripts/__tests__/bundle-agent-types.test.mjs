@@ -9,8 +9,8 @@ import test from "node:test";
 import { bundleAgentTypes, sharedSourcePath } from "../bundle-agent-types.mjs";
 
 test("shared declarations resolve mixed Windows separators without accepting outside paths", () => {
-  const shared = "D:\\Release Source\\open-sources\\shared";
-  const type = "D:/Release Source/open-sources/shared/auth-config/index.ts";
+  const shared = "D:\\Release Source\\open-sources\\steamharness\\shared";
+  const type = "D:/Release Source/open-sources/steamharness/shared/auth-config/index.ts";
   assert.equal(sharedSourcePath(shared, type, path.win32), "auth-config/index.ts");
   for (const outside of [type.replace("/shared/", "/shared-other/"), type.replace("D:", "E:"), `${shared}/../src/index.ts`, `${shared}/index.js`]) {
     assert.equal(sharedSourcePath(shared, outside, path.win32), null);

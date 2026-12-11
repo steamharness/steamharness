@@ -6,13 +6,13 @@
 
 - 每轮修改（包括文档和配置）完成后，先执行涉及目录要求的验证。在所属仓库检查 `git status`，只暂存本轮相关路径，核对 `git diff --cached` 并执行 `git diff --cached --check`，再按独立逻辑提交。既有或并行改动仅在用户明确要求时一并处理；凭据、忽略文件、运行产物和私有实现不得入库。
 - 日常改动提交到 `dev` 并推送到 `origin/dev`。附加 Git worktree 首次修改时新建任务分支，后续继续提交并推送该分支。只有用户明确指定时才改动 `main`；用户明确要求暂不提交或推送时照办。不强推，也不绕过分支保护。
-- 修改 Studio 内核等 Git 子模块时，先按子仓规则提交和推送，确认提交能从配置的子仓远端取回，再在本仓单独提交并推送指针。在增强版工作区中完成跨仓改动时，本仓推送成功后，再到父仓更新 `open-sources` 指针。
+- 修改 Studio 内核等 Git 子模块时，先按子仓规则提交和推送，确认提交能从配置的子仓远端取回，再在本仓单独提交并推送指针。在增强版工作区中完成跨仓改动时，本仓推送成功后，再到父仓更新 `open-sources/steamharness` 指针。
 - 交付前核对远端目标分支，报告提交号和验证结果。要求的检查未通过或推送受阻时，说明实际结果和剩余操作，不把仅有本地提交当作已推送。提交和推送不等于发版或部署。
 
 ## 命名
 
 - 品牌统一为 **SteamHarness**。npm scope 为 `@steamharness`，运行时 SDK 是裸包 `steamharness`，CLI 命令是 `steamharness`。
-- 运行时 SDK 位于 `core/` 目录（包名 `steamharness`）；内部仓库通过 `open-sources/` 子模块引用本仓库。
+- 运行时 SDK 位于 `core/` 目录（包名 `steamharness`）；内部仓库通过 `open-sources/steamharness/` 子模块引用本仓库。
 
 ## Bot 图标
 
@@ -40,7 +40,7 @@ node --test scripts/__tests__/*.test.mjs
 
 - `core`、`cli`、`shared/*`、`studio/build-in/*` 属于根 pnpm workspace，共用一个 lockfile；`studio`（npm + Electron）独立安装，不进 workspace；`docs` 保存公开文档和站点工具链。Core 测试集中在 `core/src/__tests__`，文件系统集成测试按需生成并清理最小临时夹具，不维护嵌套示例 workspace。
 - Server、账号中心和 IM 服务在独立的私有仓库维护。Studio 可通过浏览器连接平台。Core 和独立 CLI 的平台客户端需要显式连接。
-- 内部专有内容不得进入本仓库。跨仓开发通过私有仓库的 `open-sources/` 子模块完成。
+- 内部专有内容不得进入本仓库。跨仓开发通过私有仓库的 `open-sources/steamharness/` 子模块完成。
 
 ## 发布
 
