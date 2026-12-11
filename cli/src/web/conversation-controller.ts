@@ -10,7 +10,7 @@ import { credentialUnavailable, credentialUseSupported, parseBotCredentialUse, p
 import { credentialCaptureCard } from './bot-credential-capture-card';
 import { HistoryUpdates } from './history-pins';
 import {
-  applyOutputChunk, outputText, validateProjectValues, projectParameters, projectParamArgs, projectParamValue, resolvedProjectValues, projectFormValue, sessionRunning, conversationModelName, conversationMessageRequestId, archivedConversation,
+  applyOutputChunk, outputText, validateProjectValues, projectParameters, projectParamArgs, projectParamValue, resolvedProjectValues, projectFormValue, sessionRunning, messageSettled, conversationModelName, conversationMessageRequestId, archivedConversation,
   type ConversationSession, type ConversationMessage, type ConversationQueuedInput, type ConversationDraftUpdate, type Attachment,
   type Project, type Runtime, type Run, type ParamValues,
   type InputRequest, type ResolvedInput,
@@ -34,7 +34,7 @@ interface ControllerOptions {
   log(message: string): void;
 }
 type CredentialPolicy = UserSettings['agent']['permissionPolicy'];
-interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; finished: Promise<void> }
+interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; agentReady?: true; finished: Promise<void> }
 interface PendingSave { promise: Promise<void>; resolve(): void; reject(error: unknown): void }
 const isLiveInput = (request?: InputRequest): boolean => !!(request?.credential || request?.credentialUse) || request?.metadata?.type === 'tool-approval' && request.metadata.live === true;
 type ForkIsolation = { replacements: { from: string; to: string }[]; files: Attachment[]; empty?: true };
@@ -155,6 +155,25 @@ export class ConversationController {
   get current(): ConversationSession { return this.sessions.find((entry) => entry.id === this.activeId)!; }
   get running(): boolean { return sessionRunning(this.current); }
   get hasRuns(): boolean { return this.tasks.size > 0; }
+  get reloadBusy(): boolean {
+    if (this.sessions.some(session => sessionRunning(session) || session.messages.some(message => message.pendingInput))) return true;
+    if (!this.project.conversation?.durable?.enabled || !this.project.conversation.recovery?.enabled) return this.hasRuns;
+    if (this.agentWaiters.size || this.draining.size || this.promoting.size || this.credentialPrompts.size) return true;
+
+    for (const [runId, task] of this.tasks) {
+      // The initial reply must have settled in this worker. A saved idle
+      // snapshot can still be present while a new worker is starting.
+      if (!task.agentReady || task.cancelled || task.stopping) return true;
+      const owner = this.sessions.find(session => session.id === task.sessionId);
+      const agent = owner?.agent;
+      const anchor = owner?.messages.find(message => message.runId === runId);
+      if (!agent || !anchor || !messageSettled(anchor) || anchor.recovering) return true;
+      if (agent.foreground || agent.contexts.some(context => context.foreground) || agent.tasks.length || agent.turns.some(pendingAgentInput)) return true;
+      if (this.sessions.some(session => (session.agentOwnerId ?? session.id) === task.sessionId
+        && (session.agentCommands?.length || session.messages.some(message => message.submittingInput || message.cancelRequested || message.recovering)))) return true;
+    }
+    return false;
+  }
   get executingIds(): Set<string> { return new Set([...this.tasks.values()].map(task => task.sessionId)); }
   private blank(id: string = globalThis.crypto.randomUUID()): ConversationSession {
     const now = Date.now();
@@ -508,8 +527,11 @@ export class ConversationController {
         if (!sessionFrame && !historical) (answer.events ??= []).push(event);
         if (event.type === 'node_chunk' && !historical) answer.recovering = false;
         if (event.type === 'node_chunk') {
-          if (chunk?.type === 'output_item_start' && chunk.item?.metadata?.kind === 'agent-session') this.projectAgent(entry, chunk.item.content);
-          else if (!historical && chunk?.itemId !== 'agent-session' && (!this.project.conversation?.durable?.enabled || !entry.agent || chunk?.item?.display)) {
+          if (chunk?.type === 'output_item_start' && chunk.item?.metadata?.kind === 'agent-session') {
+            const snapshot = chunk.item.content;
+            this.projectAgent(entry, snapshot);
+            if (snapshot && entry.agent === snapshot) task.agentReady = true;
+          } else if (!historical && chunk?.itemId !== 'agent-session' && (!this.project.conversation?.durable?.enabled || !entry.agent || chunk?.item?.display)) {
             applyOutputChunk(answer.items ??= [], event.chunk); answer.content = outputText(answer.items);
           }
         }

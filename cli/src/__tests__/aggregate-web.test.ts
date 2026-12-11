@@ -10,6 +10,7 @@ import { startWebServer, temporaryRuntimePersistence } from './web-test-storage'
 import { encodeSession } from '../web/conversation-history';
 import type { ConversationSession, InputRequest, Project, Report, ResolvedInput, Run, Runtime } from '../web/workflow-types';
 import type { BotCredentialHost } from '../web/bot-credential-host';
+import type { AgentSessionSnapshot } from 'steamharness/agent';
 import { parseBotCredentialUse } from 'steamharness';
 
 const apps: Awaited<ReturnType<typeof startWebServer>>[] = [], folders: string[] = [];
@@ -27,7 +28,7 @@ async function fixture(options: {
   configurationChanged?: Parameters<typeof startWebServer>[0]['onWebAppConfigurationChanged'];
   restrictedEntry?: string; botSettings?: boolean; botSettingsChildren?: boolean; localHistory?: ConversationSession[];
   folderHistory?: ConversationSession[];
-  recovery?: 'manual' | 'automatic';
+  recovery?: 'manual' | 'automatic'; durable?: boolean;
   credentials?: { host: BotCredentialHost; policy?: 'read-only' | 'workspace' | 'auto'; ceiling?: 'read-only' | 'workspace' | 'auto'; legacy?: boolean; previewKey?: string };
 } = {}) {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'aggregate-web-'))); folders.push(directory);
@@ -79,6 +80,7 @@ async function fixture(options: {
     try { await lease.write(encodeSession(session, 0)); } finally { await lease.close(); }
   }
   if (options.recovery) projects[0].conversation = { recovery: { enabled: true, startup: options.recovery } };
+  if (options.durable) projects[0].conversation = { ...projects[0].conversation, engine: 'agent', durable: { enabled: true } };
   if (options.credentials) {
     projects[0].conversation = { ...projects[0].conversation, engine: 'agent' };
     if (!options.credentials.legacy) Object.assign(projects[0], { runtime: { botCredentialInputVersion: 1, botCredentialUseVersion: 1, ...(options.botSettingsChildren && { botSettingsChildVersion: 1 }) } });
@@ -427,6 +429,55 @@ it('does not reload any entry while another entry is running or waiting for appr
   f.active.get('workflow')!.finish({ status: 'waiting_for_input', pendingUserInput: { requestId: 'gate', nodeName: 'gate', title: 'Approve?', params: [] } });
   await vi.waitFor(async () => expect((await f.state('workflow')).occupiedRun?.status).toBe('waiting_for_input'));
   await rejectReload();
+});
+
+it('reloads a durable Bot with a completed reply while its worker is still available', async () => {
+  const f = await fixture({ durable: true, recovery: 'manual' });
+  const before = await f.state('agent');
+  const sessionId = before.activeId;
+  await f.call('agent', { type: 'send', sessionId, text: 'First', params: {}, attachments: [] });
+  await vi.waitFor(() => expect(f.active.get('agent')).toBeDefined());
+  const worker = f.active.get('agent')!;
+  const state: AgentSessionSnapshot = { version: 1, ownerId: 'fixture-owner', revision: 1, conversationId: 1, foreground: false,
+    backgroundCount: 0, epoch: 0, configuration: { version: 0, provider: 'fixture', model: 'model', effort: 'off' },
+    prompt: { hash: 'digest', version: 1 }, plan: { version: 0, items: [] }, tasks: [], history: [], contexts: [], receipts: [],
+    records: [], usage: [], conversations: [{ id: 1, title: 'Main', background: false }], turns: [] };
+  const publish = (snapshot: AgentSessionSnapshot) => worker.emit({ type: 'node_chunk', chunk: { type: 'output_item_start',
+    item: { id: 'agent-session', content: snapshot, metadata: { kind: 'agent-session' } } } });
+  const rejectReload = async () => {
+    const reply = await f.post('board', { type: 'project-reload' });
+    expect(reply.status).toBe(400);
+    expect((await reply.json()).message).toContain('busy or waiting for input');
+    expect(f.runtime.dispose).not.toHaveBeenCalled();
+  };
+
+  publish(state);
+  await rejectReload();
+  const turn = { requestId: `${worker.runId}:agent:build`, conversationId: 1, prompt: 'First', mode: 'reject' as const,
+    status: 'placed' as const, epoch: 0, entryId: 1, items: [] };
+  publish({ ...state, revision: 2, foreground: true, turns: [turn] });
+  await rejectReload();
+  const completed: AgentSessionSnapshot['turns'][number] = { ...turn, status: 'done', answerId: 2,
+    items: [{ id: 'first-result', title: 'Output', content: 'Completed reply', contentType: 'markdown' }] };
+  const queued = { ...turn, requestId: 'later-input', mode: 'followUp' as const, status: 'queued' as const, entryId: undefined };
+  publish({ ...state, revision: 3, turns: [completed, queued] });
+  await rejectReload();
+
+  publish({ ...state, revision: 4, turns: [completed] });
+  const approval = { requestId: 'approval', nodeName: 'gate', title: 'Approve?', params: [], metadata: { type: 'tool-approval', live: true } };
+  worker.emit({ type: 'user_input_requested', ...approval });
+  await rejectReload();
+  worker.emit({ type: 'user_input_resolved', requestId: approval.requestId, nodeName: approval.nodeName, values: {}, submittedAt: new Date().toISOString() });
+  publish({ ...state, revision: 5, turns: [completed] });
+  const settled = await f.state('agent');
+  expect(settled.running).toBe(false);
+  expect(settled.sessions.find((session: ConversationSession) => session.id === sessionId).messages.at(-1))
+    .toMatchObject({ status: 'success', content: 'Completed reply' });
+  expect(await f.call('board', { type: 'project-reload' })).toEqual({ type: 'project-reloaded' });
+  const reloaded = await f.state('agent');
+  expect(reloaded.serverInstanceId).not.toBe(before.serverInstanceId);
+  expect(reloaded.sessions.find((session: ConversationSession) => session.id === sessionId).messages.at(-1))
+    .toMatchObject({ status: 'success', content: 'Completed reply' });
 });
 
 it('waits for an ordinary Web request to finish before reloading an idle project', async () => {

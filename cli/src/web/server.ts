@@ -1655,8 +1655,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     },
     get running() { return projectController?.runs.some(run => run.status === "running") || conversationController?.sessions.some(sessionRunning) || false; },
     get reloadBusy() {
-      return browserLogin.busy || !!projectController?.running || !!conversationController?.hasRuns
-        || !!conversationController?.sessions.some(session => sessionRunning(session) || session.messages.some(message => !!message.pendingInput));
+      return browserLogin.busy || !!projectController?.running || !!conversationController?.reloadBusy;
     },
     get pendingMessages() { return [...pendingMessages]; },
     origin, url: `${origin}${options.mount?.basePath ?? ""}/#session=${capability}`, project, configurations, controller, projectController, kanbanController,
