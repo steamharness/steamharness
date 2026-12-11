@@ -1280,5 +1280,12 @@
   "Could not confirm version {0}. Check the server’s Versions page before trying again.": "Could not confirm version {0}. Check the server’s Versions page before trying again.",
   "Packing project files": "Packing project files",
   "Uploading project files": "Uploading project files",
-  "The CLI returned an unexpected project archive.": "The CLI returned an unexpected project archive."
+  "The CLI returned an unexpected project archive.": "The CLI returned an unexpected project archive.",
+  "Could not open the remote project in the browser.": "Could not open the remote project in the browser.",
+  "Could not locate the new window for the remote project.": "Could not locate the new window for the remote project.",
+  "Add Remote Project": "Add Remote Project",
+  "Enter a project link or connection code": "Enter a project link or connection code",
+  "The project library for this account is unavailable.": "The project library for this account is unavailable.",
+  "Invalid remote project.": "Invalid remote project.",
+  "Invalid remote project session.": "Invalid remote project session."
 }

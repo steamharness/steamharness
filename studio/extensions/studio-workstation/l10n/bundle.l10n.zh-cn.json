@@ -1280,5 +1280,12 @@
   "Could not confirm version {0}. Check the server’s Versions page before trying again.": "未能确认版本 {0} 是否发布成功。请先到服务器的「版本」页面查看，再尝试重新上传。",
   "Packing project files": "正在打包项目文件",
   "Uploading project files": "正在上传项目文件",
-  "The CLI returned an unexpected project archive.": "CLI 返回的项目压缩包与预期不一致。"
+  "The CLI returned an unexpected project archive.": "CLI 返回的项目压缩包与预期不一致。",
+  "Could not open the remote project in the browser.": "无法在浏览器中打开远程项目。",
+  "Could not locate the new window for the remote project.": "无法定位远程项目的新窗口。",
+  "Add Remote Project": "添加远程项目",
+  "Enter a project link or connection code": "输入项目链接或连接码",
+  "The project library for this account is unavailable.": "无法访问当前账号的项目仓库。",
+  "Invalid remote project.": "远程项目无效。",
+  "Invalid remote project session.": "远程项目会话无效。"
 }

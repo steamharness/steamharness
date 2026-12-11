@@ -10,6 +10,7 @@ import { activateProjectAccount, type AccountController } from './workflow-auth'
 import { activateDocumentPreviews } from './document-preview';
 import { StudioStartController } from './start-page';
 import { activateInternalLayer } from './internal-layer';
+import { registerRemoteProjectLibrary } from './remote-project-library';
 import { registerHostedServices } from './hosted-services';
 import { openProjectFolder } from './project-window';
 import { bindProjectHistory, isMissingProject, pruneMissingProjectHistory, readProjectHistory, updateProjectHistory } from './project-history';
@@ -345,6 +346,7 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
   );
   const sidebar = new ProjectSidebar(context, launcher, output);
   account.setProjectSidebar(sidebar);
+  const remoteProjects = registerRemoteProjectLibrary(context, vscode, account);
   await activateInternalLayer(context, output, account, sidebar, {
     inspect: (paths, options) => launcher.inspect(paths, options),
     start: (...args) => launcher.start(...args),
@@ -363,7 +365,7 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
       return { avatarUrl: project?.avatarUrl, accentColor: project?.artwork?.accentColor };
     },
     recentFolderUris: () => readProjectHistory(context).recent.filter(project => project.kind === 'folder' && project.uri.startsWith('file:')).map(project => project.uri),
-  });
+  }, remoteProjects);
   const accountReady = account.waitForWorkspaceAccount();
   const restoreRecent = () => recent.reconcile().then(rememberCurrentWorkspace).catch(error => output.appendLine(`Recent projects: ${String(error)}`));
   if (accountReady) void accountReady.then(restoreRecent);

@@ -5,6 +5,7 @@ import type { UserModelCatalogProvider } from './user-model-types';
 import { registerStartRecommendationsProvider } from './start-page-recommendations';
 import type { ProjectSidebar } from './project-sidebar';
 import type { Launcher } from './workflow-cli-types';
+import type { RemoteProjectClient } from './remote-project-api.mjs';
 
 interface LayerAccount {
   getState?: () => { serverUrl: string };
@@ -38,6 +39,7 @@ interface InternalLayer {
     webApps: { registerProvider: typeof registerWebAppProvider };
     startPage: { registerRecommendationsProvider: typeof registerStartRecommendationsProvider };
     sidebar: LayerSidebar;
+    remoteProjects?: RemoteProjectClient;
   }) => Promise<void> | void;
 }
 
@@ -75,10 +77,11 @@ export async function activateInternalLayer(
   account: LayerAccount,
   sidebar: LayerSidebar,
   projects?: LayerProjects,
+  remoteProjects?: RemoteProjectClient,
 ): Promise<void> {
   try {
     const layer = await loadInternalLayer();
-    await layer?.activate?.({ context, vscode, output, account, sidebar, projects, webApps: { registerProvider: registerWebAppProvider }, startPage: { registerRecommendationsProvider: registerStartRecommendationsProvider } });
+    await layer?.activate?.({ context, vscode, output, account, sidebar, projects, remoteProjects, webApps: { registerProvider: registerWebAppProvider }, startPage: { registerRecommendationsProvider: registerStartRecommendationsProvider } });
   } catch (error) {
     output.appendLine(`[internal-layer] ${String(error)}`);
   }
