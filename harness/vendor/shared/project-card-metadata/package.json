@@ -14,7 +14,13 @@
       "types": "./avatar.ts",
       "import": "./avatar.ts",
       "default": "./avatar.ts"
-    }
+    },
+    "./presentation": {
+      "types": "./presentation.ts",
+      "import": "./presentation.ts",
+      "default": "./presentation.ts"
+    },
+    "./artwork.css": "./artwork.css"
   },
   "dependencies": {
     "lucide": "^0.468.0"

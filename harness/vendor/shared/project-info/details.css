@@ -17,7 +17,7 @@
 .lp-detail-mark .codicon { font-size: 28px; }
 .lp-detail-identity { min-width: 0; overflow-wrap: anywhere; }
 .lp-project-details .lp-section-kicker { color: var(--detail-muted); font-size: 12px; }
-.lp-project-details .lp-detail-title { margin: 0; color: var(--vscode-editor-foreground,var(--detail-fg)); font-size: 24px; line-height: 1.22; font-weight: 600; }
+.lp-project-details .lp-detail-title { margin: 0; color: var(--vscode-editor-foreground,var(--detail-fg)); font-size: 24px; line-height: 1.22; font-weight: 400; }
 .lp-detail-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; max-width: 100%; margin-inline-start: auto; }
 .lp-project-details .lp-detail-description { margin: 16px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lp-detail-facts { margin: 16px 0 22px; }
@@ -97,3 +97,7 @@
 .lp-project-details .studio-project-action.lp-primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground,#fff); padding-inline: 12px; }
 .lp-project-details .studio-project-action.lp-primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground,var(--vscode-button-background)); }
 .lp-project-details .studio-project-action.lp-primary > .codicon { color: inherit; }
+
+.lp-published-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--vscode-textLink-foreground); }
+
+.lp-store-glyph { width: 1.1em; height: 1.1em; display: inline-block; background-color: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10 5 4h14l2 6M3 10a3 3 0 0 0 5 2 3 3 0 0 0 4 0 3 3 0 0 0 4 0 3 3 0 0 0 5-2M5 13v7h14v-7M9 20v-5h5v5'/%3E%3C/svg%3E") center/contain no-repeat; }

@@ -14,7 +14,14 @@ export interface ProjectDetailsEntry {
 	available?: boolean;
 }
 
+export type ListingStatus = 'listed' | 'unlisted' | 'unknown';
+
 export interface ProjectDetailsData {
+	entryTypes?: readonly string[];
+	storeImported?: boolean;
+	listingStatus?: ListingStatus;
+	managed?: boolean;
+	published?: boolean;
 	kind: 'folder' | 'workspace';
 	uri: string;
 	name: string;
@@ -132,13 +139,32 @@ export function typeLabel(type: string | undefined, t: ProjectDetailsLabel): str
 	}
 }
 
+export function projectEntryTypes(project: Pick<ProjectDetailsData, 'entries' | 'entryTypes'>): string[] {
+	const types = project.entries?.map(entry => entry.type) ?? project.entryTypes ?? [];
+	return ['bot', 'workflow', 'kanban'].filter(kind => types.includes(kind));
+}
+
+export function projectPurpose(project: ProjectDetailsData, t: ProjectDetailsLabel): string {
+	if (project.managed && project.projectType === 'bot') { return t('Bot instance', 'Bot 分身'); }
+	const kinds = projectEntryTypes(project);
+	if (kinds.length) { return kinds.map(kind => typeLabel(kind, t)).join(' + '); }
+	if (project.projectType) { return typeLabel(project.projectType, t); }
+	if (project.distribution) { return t('Project', '项目'); }
+	return project.kind === 'workspace' ? t('Workspace', '工作区') : t('Folder', '文件夹');
+}
+
 export function edition(project: ProjectDetailsData, t: ProjectDetailsLabel): string {
 	switch (project.distribution) {
-		case 'download': return t('Downloaded source · Steam', '已下载源码 · Steam');
-		case 'release': return t('Release · Steam', '发行版 · Steam');
-		case 'source': return t('Source · IDE', '源码 · IDE');
-		default: return project.kind === 'workspace' ? t('Workspace', '工作区') : project.projectType ? t('Project', '项目') : t('Folder', '文件夹');
+		case 'download': return project.storeImported ? t('Store import · source', '商店导入 · 源码') : t('Downloaded copy', '下载副本');
+		case 'release': return project.storeImported ? t('Store import · release', '商店导入 · 发行包') : t('Release package', '发行包');
+		case 'source': return t('Development source', '开发源码');
+		default: return projectPurpose(project, t);
 	}
+}
+
+export function listingLabel(status: ListingStatus, t: ProjectDetailsLabel): string {
+	if (status === 'listed') { return t('Listed in Store', '商店已上架'); }
+	return status === 'unlisted' ? t('Not listed', '未上架') : t('Not confirmed', '暂未确认');
 }
 
 function addFact(list: HTMLDListElement, label: string, value?: string, className = ''): void {
@@ -207,6 +233,22 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
 	return facts;
 }
 
+export function publishedBadge(doc: Document, t: ProjectDetailsLabel, presentation: 'label' | 'icon' = 'label'): HTMLElement {
+	const badge = element(doc, 'span', 'lp-published-badge');
+	const mark = element(doc, 'span', 'lp-store-glyph');
+	mark.setAttribute('aria-hidden', 'true');
+	badge.append(mark);
+	const label = listingLabel('listed', t);
+	if (presentation === 'icon') {
+		badge.title = label;
+		badge.setAttribute('role', 'img');
+		badge.setAttribute('aria-label', label);
+	} else {
+		badge.append(element(doc, 'span', '', label));
+	}
+	return badge;
+}
+
 /** The shared details layout has no actions or host-only status unless supplied by its caller. */
 export function renderProjectDetails(doc: Document, project: ProjectDetailsData, t: ProjectDetailsLabel, options: ProjectDetailsOptions = {}): HTMLElement {
 	const page = element(doc, 'article', 'lp-project-details');
@@ -225,10 +267,12 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
 
 	if (project.description?.trim()) { page.append(element(doc, 'p', 'lp-detail-description', project.description)); }
 	const facts = element(doc, 'dl', 'lp-detail-facts');
-	addFact(facts, t('Format', '项目形式'), options.formatLabel ?? edition(project, t));
-	if (project.projectType) {
-		addFact(facts, t('Project type', '项目类型'), typeLabel((project.entries?.length ?? 0) > 1 ? 'aggregate' : project.projectType, t), 'lp-detail-type');
+	addFact(facts, t('Application type', '应用类型'), projectPurpose(project, t), 'lp-detail-type');
+	if (project.distribution || options.formatLabel) {
+		addFact(facts, t('Local copy', '本地副本'), options.formatLabel ?? edition(project, t), 'lp-detail-copy');
 	}
+	const status = project.published ? 'listed' : project.listingStatus;
+	if (status) { addFact(facts, t('Store status', '商店状态'), listingLabel(status, t), 'lp-detail-listing'); }
 	addFact(facts, t('Project version', '项目版本'), project.version);
 	for (const [label, value] of options.extraFacts ?? []) { addFact(facts, label, value); }
 	if (options.showWindowStatus) {
