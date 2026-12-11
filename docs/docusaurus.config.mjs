@@ -33,6 +33,7 @@ export default {
     ],
   ],
   themeConfig: {
+    colorMode: { respectPrefersColorScheme: true },
     image: 'brand/steamharness-icon.svg',
     navbar: {
       title: 'SteamHarness',

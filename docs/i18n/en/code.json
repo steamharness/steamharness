@@ -1,0 +1,5 @@
+{
+  "theme.colorToggle.ariaLabel": {
+    "message": "Switch color mode (currently {mode})"
+  }
+}
