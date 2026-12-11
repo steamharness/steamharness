@@ -459,7 +459,11 @@ it.each(['project', 'user-settings'] as const)('switches %s models in a durable 
     await symlink(await resolveHarnessRoot(), path.join(directory, 'node_modules/steamharness'), process.platform === 'win32' ? 'junction' : 'dir');
     await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({ id: applicationId, name: 'durable-model-switch', version: '1.0.0', type: 'module',  defaultEntry: 'main', entries: [{entryId:'main',name:'Main',type:'bot',root:'.',entry:'index.ts'}], devDependencies: { steamharness: await resolveHarnessVersion() } }));
     await writeFile(path.join(directory, 'index.ts'), `
-      export const executor = steamharness.defineBot({ engine: "agent", agent: { modelSource: '${modelSource}', tools: [], session: { compaction: { enabled: false } } } });
+      export const executor = steamharness.defineBot({
+        engine: "agent",
+        agent: { modelSource: '${modelSource}', tools: [], session: { compaction: { enabled: false } } },
+        prepareInput(input) { return { ...input, systemPrompt: 'Prepared by the project.' }; },
+      });
     `);
     const options = { projectDir: directory, dataDir: path.join(testDataDirectory(directory)), host: { surface: 'editor' as const, userSettings: { agent: { permissionPolicy: 'auto' as const, models: [] as import('steamharness').UserAgentModel[] } }, connection: {
       serverUrl: origin, accessToken: 'identity', aiServerUrl: origin, aiAccessToken: 'ai-identity',
@@ -480,21 +484,29 @@ it.each(['project', 'user-settings'] as const)('switches %s models in a durable 
     ];
     const expected: { status: string; content: string; model: string }[] = [];
     let sessionId: string | undefined;
-    for (const [index, model] of models.entries()) {
-      if (modelSource === 'user-settings') {
-        options.host.userSettings.agent.models = [model];
-        await app.setHostUserSettings(options.host.userSettings);
+    const sequence = [models[0], models[2], models[1], models[2]];
+    for (const [index, model] of sequence.entries()) {
+      // Start with both system models under the same credential. The second
+      // turn changes only the composer selection, with the owner still open.
+      if (index === 1) {
+        expect(app.controller!.hasRuns).toBe(true);
       } else {
-        const state = app.configurations!.state;
-        await post({ type: 'project-configuration', call: { action: 'save', revision: state.revision, id: state.activeConfigurationId, values: { [AGENT_MODELS_CONFIGURATION_KEY]: [model] } } });
+        const available = index ? [model] : [models[0], models[2]];
+        if (modelSource === 'user-settings') {
+          options.host.userSettings.agent.models = available;
+          await app.setHostUserSettings(options.host.userSettings);
+        } else {
+          const state = app.configurations!.state;
+          await post({ type: 'project-configuration', call: { action: 'save', revision: state.revision, id: state.activeConfigurationId, values: { [AGENT_MODELS_CONFIGURATION_KEY]: available } } });
+        }
+        if (index) await expect.poll(() => app!.controller!.hasRuns).toBe(false);
       }
-      if (index) await expect.poll(() => app!.controller!.hasRuns).toBe(false);
       expect(calls).toHaveLength(index);
       expect(app.controller!.current.messages.filter(message => message.role === 'assistant')).toMatchObject(expected);
-      // A stale selection is resolved against the new configuration, never used
-      // to restart the owner before the new input's parameters are available.
+      // After replacing the catalogue, the stale selection must resolve to the new default.
       const requestId = crypto.randomUUID();
-      const result = await post({ type: 'send', requestId, text: `Input ${index}`, params: index ? { model: models[index - 1].id } : {}, attachments: [] });
+      const params = index === 0 ? {} : { model: index === 1 ? model.id : sequence[index - 1].id };
+      const result = await post({ type: 'send', requestId, text: `Input ${index}`, params, attachments: [] });
       expect(result.some((message: { type: string }) => message.type === 'error'), JSON.stringify(result)).toBe(false);
       await expect.poll(() => {
         // Admission can precede the next durable snapshot. An old completed
@@ -504,10 +516,12 @@ it.each(['project', 'user-settings'] as const)('switches %s models in a durable 
         if (answer?.status === 'failed') throw new Error(`Turn ${index}: ${answer.error}`);
         return answer?.status;
       }, { timeout: 12_000 }).toBe('success');
+      expect(calls).toHaveLength(index + 1);
+      expect(calls.at(-1)?.model).toBe(model.model);
+      expect(app.controller!.current.agent?.configuration.model).toBe(model.model);
       expected.push({ status: 'success', model: model.name, content: `Reply ${index + 1} from ${model.model}` });
       expect(app.controller!.current.messages.filter(message => message.role === 'assistant')).toMatchObject(expected);
-      expect(app.controller!.current.messages.filter(message => message.role === 'user').map(message => message.content)).toEqual(models.slice(0, index + 1).map((_, i) => `Input ${i}`));
-      expect(calls).toHaveLength(index + 1); expect(calls.at(-1)?.model).toBe(model.model);
+      expect(app.controller!.current.messages.filter(message => message.role === 'user').map(message => message.content)).toEqual(sequence.slice(0, index + 1).map((_, i) => `Input ${i}`));
       expect(calls.at(-1)?.token).toBe(model.source === 'system' ? 'Bearer system-identity' : 'Bearer third-identity');
       if (index) expect(JSON.stringify(calls.at(-1)?.body)).toContain(expected[index - 1].content);
       if (sessionId) expect(app.controller!.current.id).toBe(sessionId); else sessionId = app.controller!.current.id;
@@ -516,7 +530,7 @@ it.each(['project', 'user-settings'] as const)('switches %s models in a durable 
     await waitForLogin();
     expect(app.controller!.current.id).toBe(sessionId);
     expect(app.controller!.current.messages.filter(message => message.role === 'assistant')).toMatchObject(expected);
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(sequence.length);
     expect(JSON.stringify(app.controller!.current)).not.toContain('third-identity');
     // Keep two choices available so the branch can select a different model.
     if (modelSource === 'user-settings') {
@@ -549,7 +563,7 @@ it.each(['project', 'user-settings'] as const)('switches %s models in a durable 
       }, { timeout: 12_000 }).toBe('success');
     };
     await continueFork('Continue the fork with more reasoning');
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(sequence.length + 1);
     expect(currentOwner().agentParameters).toEqual(committed);
     expect(currentOwner().agent!.configuration.effort).toBe('high');
     expect(currentFork().agent!.configuration.effort).toBe('medium');
@@ -559,7 +573,7 @@ it.each(['project', 'user-settings'] as const)('switches %s models in a durable 
     await app.close(); app = await startWebServer(options);
     await waitForLogin();
     await continueFork('Continue the reopened fork');
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(sequence.length + 2);
     expect(app.controller!.sessions.find(session => session.id === owner.id)!.agent!.configuration.effort).toBe('high');
     expect(currentFork().agent!.configuration).toMatchObject({ effort: 'medium', version: forkVersion });
     expect(calls.at(-1)?.model).toBe(models[1].model);

@@ -223,7 +223,7 @@ for (const agent of ["build", "plan"] as const) test(`Auto Approve runs all enab
   assert.equal(run.toolPermissions.getTool("restricted")?.enabled, false);
 });
 
-test("reconnect retries the notification with the saved working directory without preparing or calling the model again", { timeout: 10_000 }, async () => {
+for (const legacy of [false, true]) test(`reconnect reuses the ${legacy ? "legacy" : "current"} prepared input when retrying a completion notification`, { timeout: 10_000 }, async () => {
   const fake = await model(), run = context(), scope = run.conversation.conversationId!;
   let visible = false, notified = false;
   run.nodeHooks = { onNodeChunk(event) {
@@ -232,7 +232,8 @@ test("reconnect retries the notification with the saved working directory withou
   } };
   const input: AgentInput = { errCode: 0, errMessage: "", prompt: "Hello", requestId: "notification" };
   const first = defineBot({ engine: "agent", agent: { models: fake.models, resolvedModel: fake.resolvedModel, tools: [] },
-    prepareInput(value) { return { ...value, workdir: os.tmpdir() }; }, onCompleted() { throw new Error("Receipt unavailable"); } });
+    prepareInput(value) { return { ...value, workdir: os.tmpdir(), ...(legacy ? {} : { model: fake.resolvedModel.id }) }; },
+    onCompleted() { throw new Error("Receipt unavailable"); } });
   const host = createAgentSessionHost(scope);
   const running = Promise.resolve(first.workflow.run(input, run)).catch(error => error);
   const until = async (ready: () => boolean) => {
@@ -241,6 +242,12 @@ test("reconnect retries the notification with the saved working directory withou
   };
   try { await until(() => visible); assert.equal(fake.calls(), 1); }
   finally { host.suspend(); await running; }
+  if (legacy) {
+    const key = "steamharness.bot.input:notification";
+    const prepared = (await run.conversation.getValue()).values[key] as Record<string, unknown>;
+    const { "steamharness.bot.model-selection": _selection, ...previousFormat } = prepared;
+    await run.conversation.setValue(key, previousFormat);
+  }
   const second = defineBot({ engine: "agent", agent: { models: fake.models, resolvedModel: fake.resolvedModel, tools: [] },
     prepareInput() { return assert.fail('Recovery must reuse the prepared request'); },
     onCompleted({ output }) { assert.equal(output.workdir, path.resolve(os.tmpdir())); notified = true; } });

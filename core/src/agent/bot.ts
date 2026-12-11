@@ -46,6 +46,12 @@ async function initialBotWorkdir(context: NodeContext, base?: string, selected?:
   return path.resolve(root, ...paths);
 }
 
+const BOT_INPUT_MODEL_KEY = "steamharness.bot.model-selection";
+
+function botModelSelection({ provider, model }: AgentInput): string {
+  return JSON.stringify([provider, model]);
+}
+
 export interface BotInputContext extends NodeContext {
   readonly args: string[];
   readonly paramValues: ExecutorContext["paramValues"];
@@ -187,15 +193,23 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
     return tracker;
   }
   const completionKey = (requestId: string, context: NodeContext) => `steamharness.bot.completion:${JSON.stringify([context.projectId, context.entryId, context.actor?.userId, context.conversation.conversationId, requestId])}`;
-  async function readPreparedInput(requestId: string, context: NodeContext): Promise<Input | undefined> {
-    const saved = (await context.conversation.getValue()).values[`steamharness.bot.input:${requestId}`] as Input | undefined;
-    return saved && applyFolderAgentInput(applyAgentProjectFixedValues(saved, params) as Input, context, lockedModel);
+  async function readPreparedInput(requestId: string, context: NodeContext, expectedModel?: string): Promise<Input | undefined> {
+    const saved = (await context.conversation.getValue()).values[`steamharness.bot.input:${requestId}`] as
+      (Input & { [BOT_INPUT_MODEL_KEY]?: string }) | undefined;
+    if (!saved) return;
+    const { [BOT_INPUT_MODEL_KEY]: selection, ...input } = saved;
+    // Older prepared inputs record only the model that the hook returned.
+    if (expectedModel !== undefined && (selection ?? botModelSelection(input)) !== expectedModel) return;
+    return applyFolderAgentInput(applyAgentProjectFixedValues(input, params) as Input, context, lockedModel);
   }
   async function prepare(input: AgentInput, context: NodeContext, workdir: string, executor: ExecutorContext | undefined, reuse: boolean): Promise<Input> {
     const requestId = input.requestId ?? String(context.metadata?.runId ?? randomUUID());
     const key = `steamharness.bot.input:${requestId}`;
     const persist = !!options.prepareInput && input.hostInput === undefined;
-    const saved = persist && reuse ? await readPreparedInput(requestId, context) : undefined;
+    // The durable owner reuses the original request ID when the composer changes models.
+    // Compare the pre-hook selection so reconnecting to the same model keeps a hook's overrides.
+    const selection = persist ? botModelSelection(applyAgentProjectFixedValues(input, params)) : undefined;
+    const saved = persist && reuse ? await readPreparedInput(requestId, context, selection) : undefined;
     if (saved) return { ...saved, workdir: path.resolve(workdir, saved.workdir?.trim() || '.') };
     const scoped = { ...input, workdir, allowedDirectories: context.folderContext ? undefined : input.allowedDirectories?.slice() };
     const parsed = await resolveAgentImageFiles(scoped, context, `${options.name ?? "bot"}-input`);
@@ -205,7 +219,7 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
     context.abortSignal?.throwIfAborted();
     const result = applyFolderAgentInput({ ...applyAgentProjectFixedValues(prepared, params), requestId,
       workdir: path.resolve(workdir, prepared.workdir?.trim() || '.') } as Input, context, lockedModel);
-    if (persist) await context.conversation.setValue(key, result);
+    if (selection !== undefined) await context.conversation.setValue(key, { ...result, [BOT_INPUT_MODEL_KEY]: selection });
     return result;
   }
   async function complete(requestId: string, output: AgentOutputPayload, context: NodeContext, retry = false): Promise<void> {
