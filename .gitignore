@@ -27,8 +27,8 @@ studio/extensions/*/dist/
 .ci-artifacts/
 coverage/
 test-results/
-build-in/build-in-developer-assistant/.dev-userdata/
-build-in/build-in-developer-assistant/.workflow-dependencies-ready
+studio/build-in/build-in-developer-assistant/.dev-userdata/
+studio/build-in/build-in-developer-assistant/.workflow-dependencies-ready
 
 # 环境变量文件：只提交 *.example
 .env

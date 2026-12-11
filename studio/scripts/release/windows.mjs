@@ -84,7 +84,7 @@ async function packageWindows() {
   await cp(toolchain, path.join(vendor, 'node'), { recursive: true });
   const assistant = path.join(vendor, 'developer-assistant');
   await mkdir(assistant, { recursive: true });
-  const assistantSource = path.join(repo, 'build-in/build-in-developer-assistant');
+  const assistantSource = path.join(repo, 'studio/build-in/build-in-developer-assistant');
   await cp(path.join(assistantSource, 'steamharness.json'), path.join(assistant, 'steamharness.json'));
   const manifest = await readJSON(path.join(assistantSource, 'package.json'));
   const dependencies = { ...manifest.dependencies, ...manifest.devDependencies };

@@ -25,8 +25,8 @@ import { pathToFileURL } from "node:url";
 export const VENDOR_CONSUMERS = Object.freeze(["harness", "cli"]);
 
 export const BUILTIN_PROJECTS = Object.freeze([
-  "build-in/build-in-developer-assistant",
-  "build-in/build-in-analysis",
+  "studio/build-in/build-in-developer-assistant",
+  "studio/build-in/build-in-analysis",
 ]);
 
 /** `shared` 下的这些目录不是包，不参与 vendor 镜像。 */

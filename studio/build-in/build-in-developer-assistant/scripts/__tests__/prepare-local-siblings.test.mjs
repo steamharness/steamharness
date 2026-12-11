@@ -53,9 +53,12 @@ describe("local sibling preparation", () => {
     })).toBe("https://gitlab-ci-token:fresh@yuhe.space/workflow");
   });
 
-  it("resolves nested local references and pinned aggregate checkouts", async () => {
-    const manifest = { devDependencies: { "steamharness": "link:../../harness", "@steamharness/cli": "file:../../cli" } };
-    const { workspace, projectRoot } = await createWorkspace(manifest, "build-in/build-in-project");
+  it.each([
+    ["build-in/build-in-project", "../../"],
+    ["studio/build-in/build-in-project", "../../../"],
+  ])("resolves local and pinned dependencies in %s", async (project, relative) => {
+    const manifest = { devDependencies: { "steamharness": `link:${relative}harness`, "@steamharness/cli": `file:${relative}cli` } };
+    const { workspace, projectRoot } = await createWorkspace(manifest, project);
     expect(readLocalSiblingNames(manifest)).toEqual(["cli", "harness"]);
     expect(resolveSiblingWorkspaceRoot(projectRoot, manifest)).toBe(workspace);
     expect(resolveSiblingWorkspaceRoot(projectRoot, { devDependencies: { "steamharness": "0.2.4" } })).toBe(workspace);

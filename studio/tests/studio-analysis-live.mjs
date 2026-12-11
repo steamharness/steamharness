@@ -17,7 +17,7 @@ let runtime, session;
 try {
   const compiled = await build({ absWorkingDir: root, entryPoints: ['extensions/studio-workstation/src/workflow-runtime-node.ts'],
     bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
-  const source = path.join(workspace, 'build-in/build-in-analysis');
+  const source = path.join(workspace, 'studio/build-in/build-in-analysis');
   const manifest = JSON.parse(await readFile(path.join(source, 'steamharness.json'), 'utf8'));
   const reference = { id: manifest.id, uri: pathToFileURL(source).href, folderPath: source, name: manifest.name, projectType: 'kanban' };
   const vscode = {

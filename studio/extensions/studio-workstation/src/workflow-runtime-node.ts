@@ -192,7 +192,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         templateDir: path.join(extensionDirectory, 'dist', 'developer-assistant'),
         storageDir: data,
         dependencySources: [
-          path.join(process.env.STUDIO_STEAMHARNESS_SOURCE || path.resolve(studioRoot, '..'), 'build-in', 'build-in-developer-assistant'),
+          path.join(process.env.STUDIO_STEAMHARNESS_SOURCE || path.resolve(studioRoot, '..'), 'studio', 'build-in', 'build-in-developer-assistant'),
           path.join(process.env.STUDIO_STEAMHARNESS_SOURCE || path.join(studioRoot, '..', 'workflow'), 'build-in', 'build-in-developer-assistant'),
           path.join(studioRoot, 'vendor', 'developer-assistant')],
       });

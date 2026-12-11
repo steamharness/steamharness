@@ -86,17 +86,17 @@ Studio 默认内置 [SQLite3 Editor](https://github.com/yy0931/sqlite3-editor)�
 
 开源 Studio 不提供平台登录、上传或远端版本管理。要生成本地分发包，可在项目终端运行 `steamharness workspace pack`。
 
-打开 `examples/bot` 可以试用不需要模型凭据的本地对话演示。聚合仓库中的小助手位于 `../build-in/build-in-developer-assistant`；需要模型时，可在本地模型设置中配置自己的模型和凭据。
+打开 `examples/bot` 可以试用不需要模型凭据的本地对话演示。聚合仓库中的小助手位于 `build-in/build-in-developer-assistant`；需要模型时，可在本地模型设置中配置自己的模型和凭据。
 
 标题栏左侧可切换 **IDE / Steam** 模式，并为 macOS 原生窗口按钮预留随缩放调整的空间。IDE 保留编辑器布局；Steam 隐藏活动栏、文件侧栏和底部面板，左侧显示项目运行页面，右侧通过“打开工具”使用项目信息、小助手、版本管理和运行追踪。返回 IDE 会恢复原有布局和编辑器，运行页面及未保存文件会保留。模式按工作区记忆，工具位置只在当前窗口临时调整；普通文件夹不能进入 Steam 模式。过渡动画遵循系统的“减少动态效果”设置。
 
 Steam 工具区首次打开占窗口宽度的三分之一；拖动分隔线后的宽度按工作区保存，隐藏重开、模式往返及重载窗口都会恢复。窗口缩窄时临时限制宽度，保留用户选择的大小。
 
-小助手聚合项目注册默认的 `main` Conversation 和内置的 `studio-control` Workflow 两个入口，共用 projectId、依赖和分发。Studio Control 源码位于 `../build-in/build-in-developer-assistant/studio-control`；小助手通过自身的 `mcp --entry studio-control` 按需读取工作区和诊断、查询聚合入口、打开文件并定位行列、切换已安装主题、打开终端及常用视图。`get_entries` 返回 projectId、defaultEntry 与入口清单。控制工具跟随本轮 Permission，并沿用工具审批与 Build/Plan 规则；终端工具不执行命令。认证回环连接在最后一个运行标签关闭、移除工作区或撤销信任后失效。纯浏览器扩展不提供本地控制服务，需使用 Node 扩展宿主。
+小助手聚合项目注册默认的 `main` Conversation 和内置的 `studio-control` Workflow 两个入口，共用 projectId、依赖和分发。Studio Control 源码位于 `build-in/build-in-developer-assistant/studio-control`；小助手通过自身的 `mcp --entry studio-control` 按需读取工作区和诊断、查询聚合入口、打开文件并定位行列、切换已安装主题、打开终端及常用视图。`get_entries` 返回 projectId、defaultEntry 与入口清单。控制工具跟随本轮 Permission，并沿用工具审批与 Build/Plan 规则；终端工具不执行命令。认证回环连接在最后一个运行标签关闭、移除工作区或撤销信任后失效。纯浏览器扩展不提供本地控制服务，需使用 Node 扩展宿主。
 
-在 Studio 中打开 `../build-in/build-in-developer-assistant` 项目根目录，也可以选择并直接运行 `studio-control` 入口，无需启动对话或配置模型。默认目录为聚合项目根目录，文件访问限定在登记的工作区。控制入口随小助手统一安装，不再单独打开或安装 `studio-control/` 子目录。
+在 Studio 中打开 `build-in/build-in-developer-assistant` 项目根目录，也可以选择并直接运行 `studio-control` 入口，无需启动对话或配置模型。默认目录为聚合项目根目录，文件访问限定在登记的工作区。控制入口随小助手统一安装，不再单独打开或安装 `studio-control/` 子目录。
 
-执行 **Workflow: 打开 Studio 分析** 或点击 Workflow 项目列表标题栏的图表入口，可打开 `build-in/build-in-analysis` 源码提供的内置 Kanban。它汇总当前工作区和已导入本地项目的真实运行历史与活动状态，展示图表、项目表、运行明细、筛选及 CSV 导出，不读取服务器数据。聚合仓库中的 `../build-in/build-in-analysis` 也可以作为普通 Kanban 项目运行；修改页面源码后先执行 `pnpm build`。
+执行 **Workflow: 打开 Studio 分析** 或点击 Workflow 项目列表标题栏的图表入口，可打开 `build-in/build-in-analysis` 源码提供的内置 Kanban。它汇总当前工作区和已导入本地项目的真实运行历史与活动状态，展示图表、项目表、运行明细、筛选及 CSV 导出，不读取服务器数据。聚合仓库中的 `build-in/build-in-analysis` 也可以作为普通 Kanban 项目运行；修改页面源码后先执行 `pnpm build`。
 
 在完成扩展、同级 Core 和 CLI 构建后，`npm run test:analysis-live` 可使用隔离存储检验内置模板、真实项目 CLI 和项目范围更新；不会启动桌面窗口。
 

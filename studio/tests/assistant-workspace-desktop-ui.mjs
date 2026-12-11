@@ -27,9 +27,9 @@ for (const language of ['en', 'zh-cn']) {
   }
   const workspacePath = path.join(directory, 'scope.code-workspace');
   await writeFile(workspacePath, JSON.stringify({ folders: ['A', 'B'].map(folder => ({ path: path.join(directory, folder) })) }));
-  const runtimeSource = path.join(directory, 'source/build-in/build-in-developer-assistant'); await mkdir(runtimeSource, { recursive: true });
-  await cp(path.join(sourceRoot, 'build-in/build-in-developer-assistant/package.json'), path.join(runtimeSource, 'package.json'));
-  await symlink(await realpath(path.join(sourceRoot, 'build-in/build-in-developer-assistant/node_modules')), path.join(runtimeSource, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+  const runtimeSource = path.join(directory, 'source/studio/build-in/build-in-developer-assistant'); await mkdir(runtimeSource, { recursive: true });
+  await cp(path.join(sourceRoot, 'studio/build-in/build-in-developer-assistant/package.json'), path.join(runtimeSource, 'package.json'));
+  await symlink(await realpath(path.join(sourceRoot, 'studio/build-in/build-in-developer-assistant/node_modules')), path.join(runtimeSource, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   const desktop = await desktopLocaleLaunch(language, directory);
   const template = path.join(directory, 'extensions/studio-workstation/dist/developer-assistant');
   await rm(template, { recursive: true, force: true }); await mkdir(template);

@@ -10,7 +10,7 @@
     "test:performance": "node scripts/check-performance.mjs",
     "check": "pnpm check:skill-copies && pnpm check:vendor-copies && pnpm test:scripts && pnpm test:performance",
     "typecheck": "pnpm -r --filter \"./shared/*\" --filter \"./harness\" --filter \"./cli\" run typecheck",
-    "test": "pnpm -r --filter \"./shared/*\" --filter \"./harness\" --filter \"./cli\" --filter \"./build-in/*\" run test",
+    "test": "pnpm -r --filter \"./shared/*\" --filter \"./harness\" --filter \"./cli\" --filter \"./studio/build-in/*\" run test",
     "build": "pnpm -r --filter \"./shared/*\" --filter \"./harness\" --filter \"./cli\" run build",
     "studio:dev": "pnpm -C studio run dev",
     "studio:web": "pnpm -C studio run dev:web"

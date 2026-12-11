@@ -10,10 +10,10 @@ Studio 内置的独立小助手，基于 Core Agent 能力运行，使用宿主�
 
 本仓直接维护 `skills/steamharness-generator`，通过 `skill` 工具按需列出与读取，不安装到用户全局目录。实现 SteamHarness 时，小助手先读取该技能和相关 API 引用；其它任务仅选用相关技能。技能正文超过单页限制时，用返回的 `nextOffset` 继续读取，直至 `truncated: false`；外层截断可减小 `limit` 重试。仅在恢复后仍缺失、拒绝访问或不可读取时停止对应操作，并继续独立任务。小助手在同一轮内完成修改和相关验证，修正可恢复工具错误后继续。只读子代理包含 `skill`，默认继承当前模型和凭据；仅显式白名单允许模型覆盖。文件卡片使用 `target.filePath` 并省略 `preview`。
 
-在 **项目信息 → 技能** 中查看实际技能名称、数量和来源，点击技能可只读预览完整 `SKILL.md` 及 Markdown 源码，无需开关或自动批准设置。小助手通过统一的 `skill` 工具读取这些指南：`{"action":"list"}` 返回名称、用途和文件清单，`{"action":"read","skill":"steamharness-generator"}` 读取技能正文，`{"action":"read","skill":"steamharness-generator","path":"references/task-map.md"}` 读取引用。`path` 相对于所选技能目录。读取脚本会返回脚本文本，执行步骤由小助手使用相应工具完成。完整参数、返回值和读取限制见 [createSkillTools](../../docs/core-api/create-skill-tools.mdx)。
+在 **项目信息 → 技能** 中查看实际技能名称、数量和来源，点击技能可只读预览完整 `SKILL.md` 及 Markdown 源码，无需开关或自动批准设置。小助手通过统一的 `skill` 工具读取这些指南：`{"action":"list"}` 返回名称、用途和文件清单，`{"action":"read","skill":"steamharness-generator"}` 读取技能正文，`{"action":"read","skill":"steamharness-generator","path":"references/task-map.md"}` 读取引用。`path` 相对于所选技能目录。读取脚本会返回脚本文本，执行步骤由小助手使用相应工具完成。完整参数、返回值和读取限制见 [createSkillTools](../../../docs/core-api/create-skill-tools.mdx)。
 
 Studio 内置小助手使用固定的系统分发身份，所有用户均无需创建个人服务器项目或重新申请 ID。应用检查成功后自动隐藏提示。普通项目不能通过填写相同 ID 或声明内置项目来跳过注册；服务器 AI 仍按当前账号授权。
 
 会话历史保存在宿主用户数据目录。
 
-本项目位于 monorepo 的 `build-in/build-in-developer-assistant`，harness 与 CLI 通过 `link:../../harness`、`link:../../cli` 使用。Studio 构建时从 `build-in/build-in-developer-assistant` 读取内置小助手源码，开发依赖可从本仓解析。修改后执行 `pnpm typecheck`、`pnpm test`、`pnpm coverage`、`pnpm build` 和 `git diff --check`。Studio 的集成说明见其 `docs/workflow-workstation.md`。
+本项目位于 monorepo 的 `studio/build-in/build-in-developer-assistant`，harness 与 CLI 通过 `link:../../../harness`、`link:../../../cli` 使用。Studio 构建时从 `studio/build-in/build-in-developer-assistant` 读取内置小助手源码，开发依赖可从本仓解析。修改后执行 `pnpm typecheck`、`pnpm test`、`pnpm coverage`、`pnpm build` 和 `git diff --check`。Studio 的集成说明见其 `docs/workflow-workstation.md`。

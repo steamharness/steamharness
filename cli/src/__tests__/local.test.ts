@@ -251,20 +251,21 @@ it("local commands require an exact project Core version and allow patch changes
   }
 });
 
-it.each(["build-in", "ci-namespace"])("nested built-ins resolve Core from the aggregate root under %s without escaping it", async parent => {
+it.each(["build-in", "studio/build-in", "ci-namespace"])("nested built-ins resolve Core from the aggregate root under %s without escaping it", async parent => {
   const root = await mkdtemp(path.join(os.tmpdir(), "cli-nested-builtin-"));
   const directory = path.join(root, parent, "build-in-studio-control");
   await mkdir(directory, { recursive: true });
   await mkdir(path.join(root, "harness"));
   const packagePath = path.join(directory, "package.json");
-  const manifest = { devDependencies: { "steamharness": "link:../../harness" } };
+  const relativeCore = path.posix.relative(`${parent}/build-in-studio-control`, "harness");
+  const manifest = { devDependencies: { "steamharness": `link:${relativeCore}` } };
   const version = await resolveHarnessVersion();
   await writeProjectFixture(path.join(root, "harness/package.json"), JSON.stringify({ name: "steamharness", version }));
   await writeFile(packagePath, JSON.stringify(manifest));
   try {
     assert.equal((await assertLocalCliCoreCompatible(directory, version, { mode: "dev" })).projectRequiredCoreVersion, version);
     await assert.rejects(() => assertLocalCliCoreCompatible(directory, version, { mode: "main" }), /exact published version/);
-    manifest.devDependencies["steamharness"] = "link:../../../core";
+    manifest.devDependencies["steamharness"] = `link:../${relativeCore}`;
     await writeFile(packagePath, JSON.stringify(manifest));
     await assert.rejects(() => assertLocalCliCoreCompatible(directory, version, { mode: "dev" }), /inside the workspace root/);
   } finally { await rm(root, { recursive: true, force: true }); }

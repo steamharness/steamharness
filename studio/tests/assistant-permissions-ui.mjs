@@ -8,7 +8,7 @@ import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { inspectLocalProjectStructure } from '../../harness/dist/index.js';
 
 const require = createRequire(import.meta.url);
-const report = inspectLocalProjectStructure({ projectDir: fileURLToPath(new URL('../../build-in/build-in-developer-assistant/', import.meta.url)) });
+const report = inspectLocalProjectStructure({ projectDir: fileURLToPath(new URL('../build-in/build-in-developer-assistant/', import.meta.url)) });
 assert.deepEqual(report.diagnostics.violations, []);
 const [extension, frame, client] = await Promise.all([
   build({ entryPoints: ['extensions/studio-workstation/src/assistant-view.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false }),

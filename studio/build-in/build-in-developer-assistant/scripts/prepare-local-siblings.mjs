@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 /**
- * `dev` 和功能分支上，内置项目用 `link:../../harness` / `link:../../cli` 引用源码，
+ * `dev` 和功能分支上，内置项目用 `link:../../../harness` / `link:../../../cli` 引用源码，
  * 所以在 monorepo 之外的检出里，`pnpm install` 之前必须按清单的相对路径准备同级目录。
  *
  * Alpha 和 `main` 上的依赖是精确的已发布版本，安装走 npm，不需要同级目录；但生成物
@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
  */
 
 const root = path.resolve(import.meta.dirname, "..");
-const LOCAL_SIBLING_PATTERN = /^(?:file|link):((?:\.\.\/){1,2})([a-z0-9][a-z0-9-]*)$/u;
+const LOCAL_SIBLING_PATTERN = /^(?:file|link):((?:\.\.\/){1,3})([a-z0-9][a-z0-9-]*)$/u;
 const DEPENDENCY_SECTIONS = Object.freeze(["dependencies", "devDependencies", "optionalDependencies"]);
 const DEFAULT_BRANCH = "dev";
 
@@ -60,8 +60,12 @@ export function resolveSiblingWorkspaceRoot(projectRoot, manifest) {
     }
   }
   if (prefixes.size > 1) throw new Error("Local sibling references must share one workspace root.");
-  const relative = [...prefixes][0] ?? (path.basename(path.dirname(projectRoot)) === "build-in" ? "../.." : "..");
-  return path.resolve(projectRoot, relative);
+  const [relative] = prefixes;
+  if (relative) return path.resolve(projectRoot, relative);
+  const parent = path.dirname(path.resolve(projectRoot));
+  if (path.basename(parent) !== "build-in") return parent;
+  const owner = path.dirname(parent);
+  return path.basename(owner) === "studio" ? path.dirname(owner) : owner;
 }
 
 /**

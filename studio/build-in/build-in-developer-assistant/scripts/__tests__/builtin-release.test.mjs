@@ -1,4 +1,4 @@
-import { writeProjectFixture } from '../../../../scripts/test-project-fixture.mjs';
+import { writeProjectFixture } from '../../../../../scripts/test-project-fixture.mjs';
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -21,7 +21,7 @@ import {
 import { resolveVersionReference } from "../release-gate.mjs";
 import { prepareRelease } from "../prepare-release.mjs";
 import { resolveSiblingWorkspaceRoot } from "../prepare-local-siblings.mjs";
-import { writeReleaseFixture } from "../../../../docs/scripts/__tests__/release-fixture.mjs";
+import { writeReleaseFixture } from "../../../../../docs/scripts/__tests__/release-fixture.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const commit = "7316652cf77bcbf766084839971208f3399aecc9";

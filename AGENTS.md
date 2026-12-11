@@ -23,7 +23,7 @@
 
 同一份载荷在仓库内有多个副本，任何一份漂移都会让某个消费方更弱：
 
-- **skill 载荷**：真相源是 `build-in/build-in-developer-assistant/skills/steamharness-generator/`，开发副本是 `harness/.agents/skills/steamharness-generator/`。改动共享载荷（`SKILL.md`、`references/**`、`scripts/**`、`assets/**`）后必须运行 `node scripts/check-skill-copies.mjs --fix` 并把两份一起提交；`AGENTS.md`、`agents/openai.yaml`、`references/project-repair.md` 是目录特有文件，不参与同步。
+- **skill 载荷**：真相源是 `studio/build-in/build-in-developer-assistant/skills/steamharness-generator/`，开发副本是 `harness/.agents/skills/steamharness-generator/`。改动共享载荷（`SKILL.md`、`references/**`、`scripts/**`、`assets/**`）后必须运行 `node scripts/check-skill-copies.mjs --fix` 并把两份一起提交；`AGENTS.md`、`agents/openai.yaml`、`references/project-repair.md` 是目录特有文件，不参与同步。
 - **发布工具**：`shared/release-tools/` 在 `harness|cli/vendor/shared/release-tools/` 与两个内置项目的 `scripts/` 中有逐字节副本。改动后运行 `node scripts/check-vendor-copies.mjs --fix` 并一起提交。`builtin-release.mjs` 在 developer-assistant 里有意保留打包过滤，不参与守卫。
 
 改动 `.gitmodules`、上述两个守卫脚本或根 workspace 配置后，必须在本地依次运行：
@@ -38,7 +38,7 @@ node --test scripts/__tests__/*.test.mjs
 
 ## 工作区边界
 
-- `harness`、`cli`、`shared/*`、`build-in/*` 属于根 pnpm workspace，共用一个 lockfile；`studio`（npm + Electron）独立安装，不进 workspace；`docs` 保存开发文档和导航，不含站点工具链。Core 测试集中在 `harness/src/__tests__`，文件系统集成测试按需生成并清理最小临时夹具，不维护嵌套示例 workspace。
+- `harness`、`cli`、`shared/*`、`studio/build-in/*` 属于根 pnpm workspace，共用一个 lockfile；`studio`（npm + Electron）独立安装，不进 workspace；`docs` 保存公开文档和站点工具链。Core 测试集中在 `harness/src/__tests__`，文件系统集成测试按需生成并清理最小临时夹具，不维护嵌套示例 workspace。
 - Server、账号中心和 IM 服务在独立的私有仓库维护。Studio 可通过浏览器连接平台。Core 和独立 CLI 的平台客户端需要显式连接。
 - 内部专有内容不得进入本仓库。跨仓开发通过私有仓库的 `open-sources/` 子模块完成。
 

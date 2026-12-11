@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import semver from "semver";
-import { validateReleasePair } from "../../../docs/scripts/release-notes.mjs";
+import { validateReleasePair } from "../../../../docs/scripts/release-notes.mjs";
 
 /**
  * Which release channel this preparation targets. `alpha` publishes the same
@@ -38,7 +38,7 @@ export async function prepareRelease(options) {
   if (!semver.valid(manifest.version) || !semver.gt(version, manifest.version)) {
     throw new Error(`${version} must be greater than ${manifest.version}.`);
   }
-  const docsPaths = validateReleasePair(options.docsRoot ?? path.join(root, "../../docs"), `builtin-${projectId}`, version);
+  const docsPaths = validateReleasePair(options.docsRoot ?? path.join(root, "../../../docs"), `builtin-${projectId}`, version);
   await writeFile(manifestPath, `${JSON.stringify({ ...manifest, version }, null, 2)}\n`);
   return { docsPaths, projectId, version, channel, tag: releaseTag(projectId, version, channel) };
 }

@@ -17,7 +17,7 @@ Open the Assistant project root in Studio to run the `studio-control` entry and 
 | `open_terminal` | Open a terminal in a permitted directory without sending or executing commands |
 | `show_view` | Show Explorer, Search, Source Control, Terminal or Assistant |
 
-Configuration operations work with the panel closed. Pass a JSON `input` with `storage: "local"` plus `projectDir` and `entryId`, or `storage: "server"` plus `projectId`, `entryId` and `target`. Query first, then pass the returned `revision` and explicit profile `id` for value/profile changes. Import generates new IDs and preserves selection. Exports include all sensitive values. See [Project configurations](../../../docs/en/concepts/project-configuration.mdx).
+Configuration operations work with the panel closed. Pass a JSON `input` with `storage: "local"` plus `projectDir` and `entryId`, or `storage: "server"` plus `projectId`, `entryId` and `target`. Query first, then pass the returned `revision` and explicit profile `id` for value/profile changes. Import generates new IDs and preserves selection. Exports include all sensitive values. See [Project configurations](../../../../docs/en/concepts/project-configuration.mdx).
 
 The optional `projectDir` parameter of `get_entries` selects an aggregate project allowed by the current permission policy, defaulting to the running project or assistant working directory. It returns `projectId`, `projectDir`, `defaultEntry` and `entries`. Each entry includes its ID, type, name, code root, entry file and configuration definition. Entries belong to one aggregate project. The current Permission policy still controls file access.
 

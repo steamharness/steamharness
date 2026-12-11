@@ -17,7 +17,7 @@ Studio Control 是小助手聚合项目内的 `studio-control` Workflow 入口�
 | `open_terminal` | 在当前权限允许的目录打开终端，不发送或执行命令 |
 | `show_view` | 打开文件、搜索、源代码管理、终端或小助手视图 |
 
-配置操作不依赖面板打开。JSON `input` 指定 `storage: "local"` 和 `projectDir` 和 `entryId`，或 `storage: "server"`、`projectId`、`entryId`、`target`。先查询，再给写入操作传返回的 `revision`；值和配置修改显式指定 `id`。导入生成新 ID 并保留当前选择，导出包含全部敏感值。详见[项目配置](../../../docs/concepts/project-configuration.mdx)。
+配置操作不依赖面板打开。JSON `input` 指定 `storage: "local"` 和 `projectDir` 和 `entryId`，或 `storage: "server"`、`projectId`、`entryId`、`target`。先查询，再给写入操作传返回的 `revision`；值和配置修改显式指定 `id`。导入生成新 ID 并保留当前选择，导出包含全部敏感值。详见[项目配置](../../../../docs/concepts/project-configuration.mdx)。
 
 `get_entries` 的可选参数 `projectDir` 指定当前权限允许的聚合项目目录；省略时使用项目运行目录或小助手工作目录。返回 `projectId`、`projectDir`、`defaultEntry` 和 `entries`。每个入口包含 `entryId`、类型、名称、代码根目录、入口文件和配置定义。入口不再作为独立项目导入；文件访问仍受当前 Permission 限制。
 

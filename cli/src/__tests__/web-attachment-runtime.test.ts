@@ -10,7 +10,7 @@ import { startEntryWebServer } from '../web/server';
 
 it('runs the built-in Assistant and reads both an original and a browser upload through Core', async () => {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'assistant-attachment-runtime-')));
-  const projectDir = path.resolve(import.meta.dirname, '../../../build-in/build-in-developer-assistant');
+  const projectDir = path.resolve(import.meta.dirname, '../../../studio/build-in/build-in-developer-assistant');
   const workdir = path.join(directory, 'workspace');
   const original = path.join(workdir, 'original.txt');
   const markers = ['original-attachment-proof-197', 'browser-attachment-proof-482'];

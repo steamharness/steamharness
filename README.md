@@ -13,8 +13,8 @@ SteamHarness 提供开发、调试和运行本地 Kanban、Bot 与 Workflow 的 
 | `shared/` | 跨组件源码、发布工具与 i18n 资源（18 个子包） | `@steamharness/shared-workspace`、`@steamharness/*` |
 | `studio/` | 基于 VS Code OSS 的工作站 | `studio-workstation` |
 | `docs/` | 中英文公开文档与 GitHub Pages 站点 | [文档站](https://docs.steamharness.yuhe.space/) |
-| `build-in/build-in-developer-assistant/` | 内置小助手聚合项目（对话与 Studio Control 入口、skill 真相源） | 随 Studio 分发 |
-| `build-in/build-in-analysis/` | 内置本地与运行数据分析 | 随 Studio 分发 |
+| `studio/build-in/build-in-developer-assistant/` | 内置小助手聚合项目（对话与 Studio Control 入口、skill 真相源） | 随 Studio 分发 |
+| `studio/build-in/build-in-analysis/` | 内置本地与运行数据分析 | 随 Studio 分发 |
 
 ## 快速开始
 
@@ -48,7 +48,7 @@ pnpm -C cli test
 
 | 命令 | 行为 |
 | --- | --- |
-| `pnpm check:skill-copies` | 保证 `build-in/build-in-developer-assistant/skills/` 与 `harness/.agents/skills/` 的共享载荷不漂移（`--fix` 同步） |
+| `pnpm check:skill-copies` | 保证 `studio/build-in/build-in-developer-assistant/skills/` 与 `harness/.agents/skills/` 的共享载荷不漂移（`--fix` 同步） |
 | `pnpm check:vendor-copies` | 保证 `shared/release-tools` 在 vendor 目录与内置项目里的逐字节副本不漂移（`--fix` 同步） |
 | `pnpm test:performance` | 对照已提交基线检查 Core/CLI 的 P50/P95，明显变慢时失败；`-- --suite all` 包含 Studio，见[性能测试说明](scripts/performance/README.md) |
 | `pnpm studio:dev` / `pnpm studio:web` | 启动工作站 Electron / 浏览器端 |

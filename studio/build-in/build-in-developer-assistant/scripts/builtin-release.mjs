@@ -23,7 +23,7 @@ import { create as createTar, list as listTar } from "tar";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { resolveReleaseMode, resolveVersionReference } from "./release-gate.mjs";
 import { resolveSiblingWorkspaceRoot } from "./prepare-local-siblings.mjs";
-import { validateReleasePair, verifyReleaseNoteLinks } from "../../../docs/scripts/release-notes.mjs";
+import { validateReleasePair, verifyReleaseNoteLinks } from "../../../../docs/scripts/release-notes.mjs";
 
 const INDEX_SCHEMA_VERSION = 2;
 const RUNNER_SCHEMA_VERSION = 1;
@@ -180,7 +180,7 @@ export async function verifyBuiltinProject(options = {}) {
     await assertLockfileCurrent(definition.root, definition.packageJson, ["dependencies", "optionalDependencies"]);
   }
   await assertLocalizedProjectPresentation(definition.root, definition.projectDocument);
-  validateReleasePair(options.docsRoot ?? path.join(repoRoot, "../../docs"), definition.unit, definition.version);
+  validateReleasePair(options.docsRoot ?? path.join(repoRoot, "../../../docs"), definition.unit, definition.version);
   return definition;
 }
 
@@ -327,7 +327,7 @@ export async function publishDistribution(options = {}) {
     mode: options.mode,
   });
   const { definition, release } = verified;
-  const docsPaths = validateReleasePair(options.docsRoot ?? path.join(repoRoot, '../../docs'), definition.unit, definition.version);
+  const docsPaths = validateReleasePair(options.docsRoot ?? path.join(repoRoot, '../../../docs'), definition.unit, definition.version);
   const docsOrigin = `https://docs${definition.channel === 'alpha' ? '-alpha' : ''}.steamharness.yuhe.space`;
   await (options.verifyDocs ?? verifyReleaseNoteLinks)(docsOrigin, docsPaths);
   const publishRoot = path.resolve(options.publishRoot);

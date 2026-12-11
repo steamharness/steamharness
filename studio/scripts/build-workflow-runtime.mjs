@@ -48,7 +48,7 @@ export async function buildProjectRuntime(directory) {
   }, null, 2) + '\n');
   await fs.writeFile(path.join(runtime, 'versions.json'), JSON.stringify({
     harness: harnessManifest.version, cli: cliManifest.version, source: useSource ? source : 'npm',
-    assistant: 'build-in/build-in-developer-assistant',
+    assistant: 'studio/build-in/build-in-developer-assistant',
   }, null, 2) + '\n');
   await fs.cp(path.join(ROOT, 'examples/bot'), path.join(runtime, 'demo'), { recursive: true });
   console.log(`Workflow runtime: Harness ${harnessManifest.version}, CLI ${cliManifest.version} (${useSource ? source : 'npm'}).`);

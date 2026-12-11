@@ -93,12 +93,12 @@ test("drift is reported per copy and file", async () => {
   const root = await createFixture();
   try {
     await writeFile(
-      path.join(root, "build-in/build-in-analysis/scripts/release-gate.mjs"),
+      path.join(root, "studio/build-in/build-in-analysis/scripts/release-gate.mjs"),
       "export const gate = 2;\n",
     );
     const { drift, copies } = await checkVendorCopies(root);
     assert.deepEqual(drift, [{
-      copy: "build-in/build-in-analysis/scripts/release-gate.mjs",
+      copy: "studio/build-in/build-in-analysis/scripts/release-gate.mjs",
       source: "shared/release-tools/release-gate.mjs",
       kind: "different",
     }]);
@@ -168,9 +168,9 @@ test("a vendored file without a shared source is reported as an extra", async ()
 test("--fix rewrites every copy from its source", async () => {
   const root = await createFixture();
   try {
-    await writeFile(path.join(root, "build-in/build-in-analysis/scripts/release-gate.mjs"), "export const gate = 2;\n");
+    await writeFile(path.join(root, "studio/build-in/build-in-analysis/scripts/release-gate.mjs"), "export const gate = 2;\n");
     await writeFile(
-      path.join(root, "build-in/build-in-developer-assistant/scripts/prepare-local-siblings.mjs"),
+      path.join(root, "studio/build-in/build-in-developer-assistant/scripts/prepare-local-siblings.mjs"),
       "export const prepare = 2;\n",
     );
     await rm(path.join(root, "harness/vendor/shared/release-tools/release-gate.mjs"));
@@ -180,7 +180,7 @@ test("--fix rewrites every copy from its source", async () => {
     const { drift } = await checkVendorCopies(root);
     assert.deepEqual(drift, []);
     assert.equal(
-      await readFile(path.join(root, "build-in/build-in-analysis/scripts/release-gate.mjs"), "utf8"),
+      await readFile(path.join(root, "studio/build-in/build-in-analysis/scripts/release-gate.mjs"), "utf8"),
       "export const gate = 1;\n",
     );
     assert.equal(
@@ -195,10 +195,10 @@ test("--fix rewrites every copy from its source", async () => {
 test("files without a shared source are never touched by the guard", async () => {
   const root = await createFixture();
   try {
-    await writeFile(path.join(root, "build-in/build-in-developer-assistant/scripts/builtin-release.mjs"), "export const release = 9;\n");
+    await writeFile(path.join(root, "studio/build-in/build-in-developer-assistant/scripts/builtin-release.mjs"), "export const release = 9;\n");
     await syncVendorCopies(root);
     assert.equal(
-      await readFile(path.join(root, "build-in/build-in-developer-assistant/scripts/builtin-release.mjs"), "utf8"),
+      await readFile(path.join(root, "studio/build-in/build-in-developer-assistant/scripts/builtin-release.mjs"), "utf8"),
       "export const release = 9;\n",
     );
   } finally {

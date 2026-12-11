@@ -3,7 +3,7 @@ packages:
   - cli
   - shared
   - shared/*
-  - build-in/*
+  - studio/build-in/*
 
 # The published channels are dormant, so the exact version pins in the manifests
 # cannot resolve yet; the workspace packages are the source of truth here.

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 
 export async function createAssistantDependencyFixture({ '@steamharness/cli': cliVersion = '1.2.3', steamharness: harnessVersion = '2.3.4' } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'studio-assistant-runtime-'));
-  const projectDir = path.join(root, 'build-in', 'build-in-developer-assistant');
+  const projectDir = path.join(root, 'studio', 'build-in', 'build-in-developer-assistant');
   const cli = path.join(projectDir, 'node_modules/@steamharness/cli');
   const core = path.join(projectDir, 'node_modules/steamharness');
   await mkdir(path.join(cli, 'dist'), { recursive: true });

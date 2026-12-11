@@ -22,9 +22,9 @@ test('the built-in analysis prepares a runnable Kanban and connects its own CLI 
   await writeFile(path.join(assistant, 'package.json'), JSON.stringify({name:'assistant',type:'module'}));
   await writeFile(path.join(assistant, 'steamharness.json'), JSON.stringify({ id: 'a3aca697-b086-459b-84e4-d357ad2d9fb2', type: 'module' }));
   const template = path.join(extension, 'dist/analysis');
-  execFileSync(process.execPath, [fileURLToPath(new URL('../../build-in/build-in-analysis/scripts/build.mjs', import.meta.url))]);
+  execFileSync(process.execPath, [fileURLToPath(new URL('../build-in/build-in-analysis/scripts/build.mjs', import.meta.url))]);
   for (const name of ['package.json', 'steamharness.json', 'configuration.json', 'dist/steamharness/build/main']) {
-    await cp(new URL(`../../build-in/build-in-analysis/${name}`, import.meta.url), path.join(template, name), { recursive: true });
+    await cp(new URL(`../build-in/build-in-analysis/${name}`, import.meta.url), path.join(template, name), { recursive: true });
   }
   const cli = path.join(source.projectDir, 'node_modules/@steamharness/cli/dist'); await mkdir(path.join(cli, 'web'));
   await writeFile(path.join(cli, 'web/local-analysis.mjs'), `
@@ -75,6 +75,7 @@ test('the built-in analysis prepares a runnable Kanban and connects its own CLI 
   let imports = [{ id: current.id, name: 'Imported', uri: current.uri }, builtin];
   const vscode = {
     env: { language: 'zh-cn', uiKind: 1 }, UIKind: { Desktop: 1 },
+    commands: { registerCommand: () => ({ dispose() {} }) },
     window: { activeColorTheme: { kind: 2 }, registerWebviewViewProvider: () => ({ dispose() {} }) }, ColorThemeKind: { Light: 1, HighContrastLight: 4 },
     Uri: { file: filename => ({ fsPath: filename, toString: () => pathToFileURL(filename).href }),
       joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) }),

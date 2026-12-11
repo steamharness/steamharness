@@ -46,7 +46,7 @@ test('Built-in projects resolve inside the monorepo and fail loudly when absent'
     await fs.writeFile(path.join(directory, name, 'package.json'), '{}');
   }
   await assert.rejects(() => builtinProjectDirectory('analysis', root), /Built-in project analysis is missing/u);
-  const assistant = path.join(directory, 'build-in/build-in-developer-assistant');
+  const assistant = path.join(directory, 'studio/build-in/build-in-developer-assistant');
   await fs.mkdir(assistant, { recursive: true });
   await fs.writeFile(path.join(assistant, 'package.json'), '{}');
   assert.equal(await builtinProjectDirectory('developer-assistant', root), assistant);

@@ -454,12 +454,19 @@ export async function assertLocalCliCoreCompatible(
     }
     return { cliRequiredCoreVersion, projectRequiredCoreVersion: bundled };
   }
-  // 内置项目位于 monorepo 的 build-in/ 下；相对引用仍以开源源码根为边界。
+  // 内置项目的本地依赖以开源源码根为边界，兼容旧工作区的目录布局。
   const parentDirectory = path.dirname(projectDirectory);
   const reference = classifyVersionReference(projectManifest, "steamharness");
-  const workspaceRoot = reference.kind === "local" && path.posix.normalize(reference.relative).startsWith("../../")
-    && path.basename(projectDirectory).startsWith("build-in-")
-    ? path.dirname(parentDirectory) : parentDirectory;
+  let workspaceRoot = parentDirectory;
+  if (reference.kind === "local" && path.basename(projectDirectory).startsWith("build-in-")) {
+    const relative = path.posix.normalize(reference.relative);
+    const ownerDirectory = path.dirname(parentDirectory);
+    if (relative.startsWith("../../../") && path.basename(parentDirectory) === "build-in" && path.basename(ownerDirectory) === "studio") {
+      workspaceRoot = path.dirname(ownerDirectory);
+    } else if (relative.startsWith("../../")) {
+      workspaceRoot = ownerDirectory;
+    }
+  }
   // 项目在 dev 和功能分支上引用本地 Core，所以这里要解析相对路径；
   // 正式版本里不存在这种引用，走不到这条分支。
   const projectRequiredCoreVersion = resolveRequiredCoreVersion(projectManifest, {
