@@ -34,12 +34,12 @@ export const BUILTIN_PROJECTS = Object.freeze({
 export async function resolveMonorepoRoot(root = ROOT, env = process.env) {
   if (env.STUDIO_STEAMHARNESS_SOURCE) return path.resolve(env.STUDIO_STEAMHARNESS_SOURCE);
   const monorepo = path.resolve(root, '..');
-  if (await exists(path.join(monorepo, 'harness/package.json')) &&
+  if (await exists(path.join(monorepo, 'core/package.json')) &&
       await exists(path.join(monorepo, 'cli/package.json'))) {
     return monorepo;
   }
   throw new Error(
-    'SteamHarness monorepo source is missing. Studio reads harness/ and cli/ from the sibling directories of this '
+    'SteamHarness monorepo source is missing. Studio reads core/ and cli/ from the sibling directories of this '
     + 'repository, so studio/ has to be checked out inside the monorepo. Set STUDIO_STEAMHARNESS_SOURCE to point at '
     + 'the monorepo root when the layout differs.',
   );

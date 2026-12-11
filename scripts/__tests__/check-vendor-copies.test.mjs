@@ -115,13 +115,13 @@ test("nested source files are compared, and tests stay out of the mirror", async
   try {
     const { drift, copies } = await checkVendorCopies(root);
     assert.deepEqual(drift, []);
-    assert.ok(copies.some((copy) => copy.copy === "harness/vendor/shared/release-tools/resources/labels.ts"));
-    assert.ok(!copies.some((copy) => copy.copy.startsWith("harness/vendor/") && copy.copy.includes("__tests__")));
+    assert.ok(copies.some((copy) => copy.copy === "core/vendor/shared/release-tools/resources/labels.ts"));
+    assert.ok(!copies.some((copy) => copy.copy.startsWith("core/vendor/") && copy.copy.includes("__tests__")));
 
-    await writeFile(path.join(root, "harness/vendor/shared/release-tools/resources/labels.ts"), "stale\n", "utf8");
+    await writeFile(path.join(root, "core/vendor/shared/release-tools/resources/labels.ts"), "stale\n", "utf8");
     const afterEdit = await checkVendorCopies(root);
     assert.deepEqual(afterEdit.drift.map((entry) => entry.copy),
-      ["harness/vendor/shared/release-tools/resources/labels.ts"]);
+      ["core/vendor/shared/release-tools/resources/labels.ts"]);
     assert.equal(afterEdit.drift[0].kind, "different");
 
     await syncVendorCopies(root);
@@ -173,7 +173,7 @@ test("--fix rewrites every copy from its source", async () => {
       path.join(root, "studio/build-in/build-in-developer-assistant/scripts/prepare-local-siblings.mjs"),
       "export const prepare = 2;\n",
     );
-    await rm(path.join(root, "harness/vendor/shared/release-tools/release-gate.mjs"));
+    await rm(path.join(root, "core/vendor/shared/release-tools/release-gate.mjs"));
 
     await syncVendorCopies(root);
 
@@ -184,7 +184,7 @@ test("--fix rewrites every copy from its source", async () => {
       "export const gate = 1;\n",
     );
     assert.equal(
-      await readFile(path.join(root, "harness/vendor/shared/release-tools/release-gate.mjs"), "utf8"),
+      await readFile(path.join(root, "core/vendor/shared/release-tools/release-gate.mjs"), "utf8"),
       "export const gate = 1;\n",
     );
   } finally {

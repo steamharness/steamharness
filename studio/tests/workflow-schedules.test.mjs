@@ -113,7 +113,7 @@ test('scheduled Workflow uses the private desktop capability and resumes the sam
   const id = randomUUID(), target = { directory: project, projectId: id, entryId: 'main', version: '1.0.0' };
   await mkdir(path.join(project, 'node_modules/@steamharness'), { recursive: true });
   const link = (folder, destination) => symlink(path.resolve(import.meta.dirname, '..', '..', folder), path.join(project, 'node_modules', destination), process.platform === 'win32' ? 'junction' : 'dir');
-  await link('cli', '@steamharness/cli'); await link('harness', 'steamharness');
+  await link('cli', '@steamharness/cli'); await link('core', 'steamharness');
   await writeFile(path.join(project, 'package.json'), '{"type":"module","name":"schedule-fixture","version":"1.0.0","devDependencies":{"steamharness":"0.2.5","@steamharness/cli":"0.2.5"}}');
   await writeFile(path.join(project, 'steamharness.json'), JSON.stringify({ id, name: 'Review fixture', version: '1.0.0', defaultEntry: 'main',
     entries: [{ entryId: 'main', type: 'workflow', name: 'Main', root: '.', entry: 'index.ts' }] }));

@@ -36,12 +36,12 @@ test("the command resolves its repository root independently of the working dire
       registry.once("error", reject);
       registry.listen(0, "127.0.0.1", resolve);
     });
-    for (const name of ["harness", "cli", "scripts", "unrelated-cwd"]) {
+    for (const name of ["core", "cli", "scripts", "unrelated-cwd"]) {
       await mkdir(path.join(root, name));
     }
     await copyFile(new URL("../npm-release.mjs", import.meta.url), path.join(root, "scripts/npm-release.mjs"));
     await copyFile(new URL("../dev-versions.mjs", import.meta.url), path.join(root, "scripts/dev-versions.mjs"));
-    await writeFile(path.join(root, "harness/package.json"), JSON.stringify({ name: "steamharness", version: "0.2.0" }));
+    await writeFile(path.join(root, "core/package.json"), JSON.stringify({ name: "steamharness", version: "0.2.0" }));
     await writeFile(path.join(root, "cli/package.json"), JSON.stringify({ name: "@steamharness/cli", version: "0.2.0",
       devDependencies: { steamharness: "0.2.0" }, peerDependencies: { steamharness: "0.2.0" } }));
     const envPath = path.join(root, "github-env");
@@ -174,10 +174,10 @@ test("manual dev dispatch stages prerelease manifests for both packages", async 
   const root = await mkdtemp(path.join(os.tmpdir(), "npm-release-"));
   try {
     const version = "0.2.0";
-    await mkdir(path.join(root, "harness"), { recursive: true });
+    await mkdir(path.join(root, "core"), { recursive: true });
     await mkdir(path.join(root, "cli"), { recursive: true });
     await Promise.all([
-      writeFile(path.join(root, "harness/package.json"), `${JSON.stringify({ name: "steamharness", version })}\n`),
+      writeFile(path.join(root, "core/package.json"), `${JSON.stringify({ name: "steamharness", version })}\n`),
       writeFile(path.join(root, "cli/package.json"), `${JSON.stringify({
         name: "@steamharness/cli",
         version,
@@ -199,7 +199,7 @@ test("manual dev dispatch stages prerelease manifests for both packages", async 
     assert.equal(result.distTag, "dev");
     assert.equal(result.serviceChannel, "dev");
     assert.equal(result.version, "0.2.0-dev.20261130001");
-    const core = JSON.parse(await readFile(path.join(root, 'harness/package.json'), 'utf8'));
+    const core = JSON.parse(await readFile(path.join(root, 'core/package.json'), 'utf8'));
     const cli = JSON.parse(await readFile(path.join(root, 'cli/package.json'), 'utf8'));
     assert.equal(core.version, result.version);
     assert.equal(cli.version, result.version);
@@ -216,9 +216,9 @@ test("manual dev dispatch stages prerelease manifests for both packages", async 
 test("the entrypoint refuses to export for an already published stable version", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "npm-release-"));
   try {
-    await mkdir(path.join(root, "harness"), { recursive: true });
+    await mkdir(path.join(root, "core"), { recursive: true });
     await mkdir(path.join(root, "cli"), { recursive: true });
-    await writeFile(path.join(root, "harness/package.json"), `${JSON.stringify({ name: "steamharness", version: "0.2.0" })}\n`);
+    await writeFile(path.join(root, "core/package.json"), `${JSON.stringify({ name: "steamharness", version: "0.2.0" })}\n`);
     await writeFile(path.join(root, "cli/package.json"), `${JSON.stringify({
       name: "@steamharness/cli",
       version: "0.2.0",

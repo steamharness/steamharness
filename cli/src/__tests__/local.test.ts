@@ -255,12 +255,12 @@ it.each(["build-in", "studio/build-in", "ci-namespace"])("nested built-ins resol
   const root = await mkdtemp(path.join(os.tmpdir(), "cli-nested-builtin-"));
   const directory = path.join(root, parent, "build-in-studio-control");
   await mkdir(directory, { recursive: true });
-  await mkdir(path.join(root, "harness"));
+  await mkdir(path.join(root, "core"));
   const packagePath = path.join(directory, "package.json");
-  const relativeCore = path.posix.relative(`${parent}/build-in-studio-control`, "harness");
+  const relativeCore = path.posix.relative(`${parent}/build-in-studio-control`, "core");
   const manifest = { devDependencies: { "steamharness": `link:${relativeCore}` } };
   const version = await resolveHarnessVersion();
-  await writeProjectFixture(path.join(root, "harness/package.json"), JSON.stringify({ name: "steamharness", version }));
+  await writeProjectFixture(path.join(root, "core/package.json"), JSON.stringify({ name: "steamharness", version }));
   await writeFile(packagePath, JSON.stringify(manifest));
   try {
     assert.equal((await assertLocalCliCoreCompatible(directory, version, { mode: "dev" })).projectRequiredCoreVersion, version);

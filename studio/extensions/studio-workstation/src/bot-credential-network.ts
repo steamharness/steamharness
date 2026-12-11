@@ -1,6 +1,6 @@
 import { lookup, type LookupAddress } from 'node:dns';
 import { BlockList } from 'node:net';
-import type { BotCredentialQueryData } from '../../../../harness/src/types/bot-credential-use';
+import type { BotCredentialQueryData } from '../../../../core/src/types/bot-credential-use';
 
 // Intranet servers can be approved by the user. Loopback, link-local (including
 // cloud metadata), multicast and special-use addresses are not credential targets.

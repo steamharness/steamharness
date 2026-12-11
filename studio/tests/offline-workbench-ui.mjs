@@ -80,9 +80,9 @@ try {
   await writeFile(path.join(workspace, '.vscode/settings.json'), JSON.stringify({ 'studio.project.serverUrl': platformOrigin, 'workbench.startupEditor': 'none', 'git.enabled': false }));
   const modules = path.join(workspace, 'node_modules'); await mkdir(path.join(modules, '@steamharness'), { recursive: true });
   await symlink(path.join(tools, 'cli'), path.join(modules, '@steamharness/cli'), junction);
-  await symlink(path.join(tools, 'harness'), path.join(modules, 'steamharness'), junction);
+  await symlink(path.join(tools, 'core'), path.join(modules, 'steamharness'), junction);
   await symlink(path.join(ROOT, 'node_modules/esbuild'), path.join(modules, 'esbuild'), junction);
-  const linkedVersions = Object.fromEntries(await Promise.all([['steamharness', 'harness'], ['@steamharness/cli', 'cli']].map(async ([name, source]) => [
+  const linkedVersions = Object.fromEntries(await Promise.all([['steamharness', 'core'], ['@steamharness/cli', 'cli']].map(async ([name, source]) => [
     name, JSON.parse(await readFile(path.join(tools, source, 'package.json'), 'utf8')).version,
   ])));
   for (const entry of ['workflow', 'bot', 'kanban']) {

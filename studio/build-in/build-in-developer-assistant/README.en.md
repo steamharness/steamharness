@@ -16,4 +16,4 @@ Studio's built-in assistant uses a fixed distributed identity. Users do not need
 
 Session history remains in the host user data directory.
 
-This project lives at `studio/build-in/build-in-developer-assistant` in the monorepo and references the harness and the CLI through `link:../../../harness` and `link:../../../cli`. Studio builds the bundled assistant from `studio/build-in/build-in-developer-assistant` and can resolve development dependencies from this repository. Verify changes with `pnpm typecheck`, `pnpm test`, `pnpm coverage`, `pnpm build` and `git diff --check`. Studio documents its integration in `docs/workflow-workstation.md`.
+This project lives at `studio/build-in/build-in-developer-assistant` in the monorepo and references the harness and the CLI through `link:../../../core` and `link:../../../cli`. Studio builds the bundled assistant from `studio/build-in/build-in-developer-assistant` and can resolve development dependencies from this repository. Verify changes with `pnpm typecheck`, `pnpm test`, `pnpm coverage`, `pnpm build` and `git diff --check`. Studio documents its integration in `docs/workflow-workstation.md`.

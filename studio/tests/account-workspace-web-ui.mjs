@@ -109,7 +109,7 @@ try {
   const dependencies = path.join(project, 'node_modules');
   await mkdir(path.join(dependencies, '@steamharness'), { recursive: true });
   const packageFile = path.join(project, 'package.json'), packageJson = JSON.parse(await readFile(packageFile, 'utf8'));
-  for (const [target, folder] of [['@steamharness/cli', 'cli'], ['steamharness', 'harness'], ['esbuild', 'studio/node_modules/esbuild']]) {
+  for (const [target, folder] of [['@steamharness/cli', 'cli'], ['steamharness', 'core'], ['esbuild', 'studio/node_modules/esbuild']]) {
     await symlink(path.join(root, folder), path.join(dependencies, target), process.platform === 'win32' ? 'junction' : 'dir');
     if (target !== 'esbuild') packageJson.devDependencies[target] = JSON.parse(await readFile(path.join(root, folder, 'package.json'), 'utf8')).version;
   }

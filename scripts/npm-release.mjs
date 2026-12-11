@@ -120,7 +120,7 @@ export function verifyPublishState({plan,registry}) {
  */
 export async function runNpmRelease({root,env=process.env,fetchImpl=globalThis.fetch,append=appendFile,now=new Date()}={}) {
   const resolvedRoot=path.resolve(root??path.join(path.dirname(fileURLToPath(import.meta.url)),'..'));
-  const core=JSON.parse(await readFile(path.join(resolvedRoot,'harness/package.json'),'utf8'));
+  const core=JSON.parse(await readFile(path.join(resolvedRoot,'core/package.json'),'utf8'));
   const cli=JSON.parse(await readFile(path.join(resolvedRoot,'cli/package.json'),'utf8'));
   if(!env.GITHUB_ENV)throw new Error('GITHUB_ENV is required to export the release environment.');
   const planForManifests=()=>npmReleasePlan({eventName:env.GITHUB_EVENT_NAME,ref:env.GITHUB_REF,
@@ -139,7 +139,7 @@ export async function runNpmRelease({root,env=process.env,fetchImpl=globalThis.f
   const gate=verifyPublishState({plan,registry});
   const serviceChannel=serviceChannelForPlan(plan);
   if(dev) {
-    await writeVersionFile(resolvedRoot,'harness/package.json',core);
+    await writeVersionFile(resolvedRoot,'core/package.json',core);
     await writeVersionFile(resolvedRoot,'cli/package.json',cli);
   }
   await append(env.GITHUB_ENV,`NPM_DIST_TAG=${plan.distTag}\nSTEAMHARNESS_SERVICE_CHANNEL=${serviceChannel}\n`);

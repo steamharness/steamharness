@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 /**
- * `dev` 和功能分支上，内置项目用 `link:../../../harness` / `link:../../../cli` 引用源码，
+ * `dev` 和功能分支上，内置项目用 `link:../../../core` / `link:../../../cli` 引用源码，
  * 所以在 monorepo 之外的检出里，`pnpm install` 之前必须按清单的相对路径准备同级目录。
  *
  * Alpha 和 `main` 上的依赖是精确的已发布版本，安装走 npm，不需要同级目录；但生成物
@@ -156,16 +156,21 @@ export function prepareLocalSiblings(options = {}) {
   };
   const branch = resolveSiblingBranch(env);
   // In CI the sibling path is *another project's build directory*: the runner
-  // puts every project under one builds root, so `../harness` is whatever the
+  // puts every project under one builds root, so `../core` is whatever the
   // harness build left there — possibly a different commit, or one whose `dist`
   // was cleaned. Reusing it silently typechecks against the wrong sources, so
   // CI always starts from a fresh clone. Locally the monorepo already provides
   // the siblings and they are left alone.
   const refresh = options.refresh ?? isContinuousIntegration(env);
   const prepared = [];
+  const aggregate = existsSync(path.join(workspaceRoot, "pnpm-workspace.yaml"))
+    && isPrepared(path.join(workspaceRoot, "core"))
+    && existsSync(path.join(workspaceRoot, "studio", "package.json"));
   for (const name of linked.map((value) => ({ name: value, version: undefined })).concat(pinned)) {
-    const target = path.join(workspaceRoot, name.name);
-    if (!refresh && isPrepared(target)) {
+    const directory = aggregate && name.name === "harness" ? "core" : name.name;
+    const repository = directory === "core" ? "harness" : name.name;
+    const target = path.join(workspaceRoot, directory);
+    if ((aggregate || !refresh) && isPrepared(target)) {
       log(`[local-siblings] ${name.name} is already checked out.`);
       continue;
     }
@@ -173,7 +178,7 @@ export function prepareLocalSiblings(options = {}) {
     if (name.version !== undefined) {
       // 精确版本：只取源码给生成物用，装依赖与构建都按安装好的那一份来。
       const tag = resolveReleaseTag(name.version, {
-        sibling: name.name,
+        sibling: repository,
         repositoryPrefix: repositoryPrefix(),
         cwd: workspaceRoot,
         env,
@@ -184,12 +189,12 @@ export function prepareLocalSiblings(options = {}) {
       });
       if (tag === undefined) continue;
       log(`[local-siblings] checking out ${name.name} (${tag}) into ${target}`);
-      run("git", ["clone", "--quiet", "--depth", "1", "--branch", tag, `${repositoryPrefix()}/${name.name}.git`, target], { cwd: workspaceRoot, env });
+      run("git", ["clone", "--quiet", "--depth", "1", "--branch", tag, `${repositoryPrefix()}/${repository}.git`, target], { cwd: workspaceRoot, env });
       prepared.push({ name: name.name, target, tag });
       continue;
     }
     log(`[local-siblings] checking out ${name.name} (${branch}) into ${target}`);
-    run("git", ["clone", "--quiet", "--depth", "1", "--branch", branch, `${repositoryPrefix()}/${name.name}.git`, target], { cwd: workspaceRoot, env });
+    run("git", ["clone", "--quiet", "--depth", "1", "--branch", branch, `${repositoryPrefix()}/${repository}.git`, target], { cwd: workspaceRoot, env });
     const siblingManifest = JSON.parse(readFileSync(path.join(target, "package.json"), "utf8"));
     // 所有共享包都通过 workspace 解析，检出之后直接安装即可。
     const install = ["install", "--frozen-lockfile"];

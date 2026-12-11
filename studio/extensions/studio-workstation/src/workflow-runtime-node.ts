@@ -38,7 +38,7 @@ import { usingStudioWeb, studioPreview } from './remote-access-node';
 import { WorkflowScheduleRuntime } from './workflow-schedule-runtime';
 import { openProjectSchedules } from './workflow-schedule-view';
 import { createBotCredentialInteraction } from './bot-credentials';
-import { parseBotCredentialUse } from '../../../../harness/src/types/bot-credential-use';
+import { parseBotCredentialUse } from '../../../../core/src/types/bot-credential-use';
 import { registerDesktopCredentialManager } from './desktop-bot-credential-manager';
 import { canAccessBotCredentialStorage } from './bot-credential-metadata';
 import { createBotCredentialTargetResolver } from './bot-credential-list';

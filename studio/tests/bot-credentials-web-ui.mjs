@@ -18,7 +18,7 @@ import { ProjectProcessManager } from '../extensions/studio-workstation/src/work
 const kernel = process.env.STEAMHARNESS_TEST_STUDIO_KERNEL ?? (await assertUpstream()).directory;
 const root = await mkdtemp(path.join(os.tmpdir(), 'studio-web-bot-credentials-'));
 const home = path.join(root, 'home'), project = path.join(root, 'project'), serverData = path.join(root, 'server');
-const cli = path.resolve(ROOT, '../cli'), core = path.resolve(ROOT, '../harness'), extension = path.join(ROOT, 'extensions/studio-workstation');
+const cli = path.resolve(ROOT, '../cli'), core = path.resolve(ROOT, '../core'), extension = path.join(ROOT, 'extensions/studio-workstation');
 const secret = `fixture-only-${randomUUID()}`, digest = createHash('sha256').update(secret).digest('hex');
 const projectId = randomUUID(), slot = { name: 'fixture-service', kind: 'structured', fields: ['token'] };
 const list = { connector: 'host', operation: 'vault.list', args: {} };

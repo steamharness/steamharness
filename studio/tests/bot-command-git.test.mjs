@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildStudioNode as build } from '../scripts/node-extension-build.mjs';
 const run = promisify(execFile);
-const { outputFiles } = await build({ stdin: { resolveDir: fileURLToPath(new URL('../extensions/studio-workstation/src/', import.meta.url)), contents: `export {prepareBotCredentialOperation} from './bot-credential-operations'; export {applyBotBindings} from '../../../../harness/src/agent/bot-bindings'; export {openBotSettings,BOT_SETTINGS_SCHEMA} from '../../../../harness/src/runtime-storage/bot-settings';` }, bundle: true, format: 'esm', platform: 'node', write: false,
+const { outputFiles } = await build({ stdin: { resolveDir: fileURLToPath(new URL('../extensions/studio-workstation/src/', import.meta.url)), contents: `export {prepareBotCredentialOperation} from './bot-credential-operations'; export {applyBotBindings} from '../../../../core/src/agent/bot-bindings'; export {openBotSettings,BOT_SETTINGS_SCHEMA} from '../../../../core/src/runtime-storage/bot-settings';` }, bundle: true, format: 'esm', platform: 'node', write: false,
   banner: { js: "import {createRequire} from 'node:module'; const __dirname=process.cwd(); const require=createRequire(__dirname+'/package.json');" } });
 const { prepareBotCredentialOperation: prepare, applyBotBindings, openBotSettings, BOT_SETTINGS_SCHEMA } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 

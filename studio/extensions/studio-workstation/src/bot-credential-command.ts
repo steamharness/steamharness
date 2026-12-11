@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, open, rm, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { BotCredentialHostResult } from '../../../../harness/src/types/bot-credential-use';
+import type { BotCredentialHostResult } from '../../../../core/src/types/bot-credential-use';
 import type { StoredHttpCredential } from './bot-credential-http';
 import { containsCredentialValue } from './bot-credential-network';
 

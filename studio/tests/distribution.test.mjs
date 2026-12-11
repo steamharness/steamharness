@@ -28,7 +28,7 @@ test('Monorepo source resolves the sibling layout and rejects a checkout without
   const root = path.join(directory, 'studio');
   await fs.mkdir(root, { recursive: true });
   await assert.rejects(() => resolveMonorepoRoot(root, {}), /monorepo source is missing/u);
-  for (const name of ['harness', 'cli']) {
+  for (const name of ['core', 'cli']) {
     await fs.mkdir(path.join(directory, name), { recursive: true });
     await fs.writeFile(path.join(directory, name, 'package.json'), '{}');
   }
@@ -41,7 +41,7 @@ test('Built-in projects resolve inside the monorepo and fail loudly when absent'
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const root = path.join(directory, 'studio');
   await fs.mkdir(root, { recursive: true });
-  for (const name of ['harness', 'cli']) {
+  for (const name of ['core', 'cli']) {
     await fs.mkdir(path.join(directory, name), { recursive: true });
     await fs.writeFile(path.join(directory, name, 'package.json'), '{}');
   }

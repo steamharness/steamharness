@@ -13,7 +13,7 @@ import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { writeProjectFixture } from '../../cli/scripts/test-project-fixture.mjs';
 import { projectFrameHtml } from '../extensions/studio-workstation/src/workflow-webview.ts';
 
-const workspace = fileURLToPath(new URL('../../', import.meta.url)), core = path.join(workspace, 'harness');
+const workspace = fileURLToPath(new URL('../../', import.meta.url)), core = path.join(workspace, 'core');
 const { createLocalRuntimePersistence } = await import(pathToFileURL(path.join(core, 'dist/runtime-storage.js')).href);
 const coreVersion = JSON.parse(await readFile(path.join(core, 'package.json'), 'utf8')).version;
 const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-bot-memory-')));

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -145,7 +146,10 @@ function resolveLocalTargets(root, value) {
   const configured = parseLocalTargets(value ?? process.env.STEAMHARNESS_SHARED_LOCAL_TARGETS);
   const rawTargets = configured.length > 0
     ? configured.map((entry) => path.isAbsolute(entry) ? entry : path.resolve(root, entry))
-    : DEFAULT_TARGET_NAMES.map((name) => path.resolve(root, "..", name));
+    : DEFAULT_TARGET_NAMES.map((name) => {
+        const core = path.resolve(root, "..", "core");
+        return name === "harness" && existsSync(path.join(core, "package.json")) ? core : path.resolve(root, "..", name);
+      });
   return rawTargets.map((targetRoot) => ({
     name: path.basename(targetRoot),
     root: targetRoot,

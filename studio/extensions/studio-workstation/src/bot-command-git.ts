@@ -5,7 +5,7 @@ import { constants } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { BotCredentialHostResult } from '../../../../harness/src/types/bot-credential-use';
+import type { BotCredentialHostResult } from '../../../../core/src/types/bot-credential-use';
 
 export interface GitPushTarget { remote: string; url: string; username: string; tokenEnv: string; from?: string }
 const runFile = promisify(execFile);

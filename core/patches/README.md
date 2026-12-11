@@ -11,6 +11,6 @@ exhausted. Cancellation and host failures retain their existing terminal paths.
 An `afterResponse` hook can return `{ retry: false }` to enforce a shared budget
 that also includes process recovery and output continuations.
 
-Keep this patch registered in the root pnpm configuration and lockfile. Remove
+The workspace [pnpm configuration](../../package.json) and [lockfile](../../pnpm-lock.yaml) register this patch. Remove
 it only after the pinned upstream version supplies the same behavior. Core's
 agent session, compaction and process recovery tests exercise the patched paths.

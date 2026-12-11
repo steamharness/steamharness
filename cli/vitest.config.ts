@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 // The harness lives next to this package in the monorepo, so the tests always
 // run against the local sources unless a caller points them elsewhere.
 const localHarnessRoot = process.env.STEAMHARNESS_LOCAL_HARNESS_ROOT?.trim()
-  ?? path.resolve(import.meta.dirname, "..", "harness");
+  ?? path.resolve(import.meta.dirname, "..", "core");
 
 export default defineConfig({
   resolve: {

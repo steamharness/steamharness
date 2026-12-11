@@ -19,7 +19,7 @@ export async function buildExtension({ watch = false } = {}) {
   const directory = path.join(ROOT, 'extensions/studio-workstation');
   await buildProjectTemplateBundle(path.join(ROOT, 'vendor/project-templates'), path.join(directory, 'dist/project-templates.mjs'));
   const monorepo = await resolveMonorepoRoot();
-  const [harness, cli] = await Promise.all(['harness', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
+  const [harness, cli] = await Promise.all(['core', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
   await fs.writeFile(path.join(directory, 'dist/project-template-versions.json'), JSON.stringify({ harness: harness.version, cli: cli.version }));
   const shared = {
     absWorkingDir: directory,

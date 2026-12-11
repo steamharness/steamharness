@@ -30,7 +30,7 @@ async function repository(t) {
   git('init', '-b', 'main');
   git('config', 'user.name', 'Version Test');
   git('config', 'user.email', 'versions@example.invalid');
-  await save('harness/package.json', { version: '0.2.9' });
+  await save('core/package.json', { version: '0.2.9' });
   await save('cli/package.json', { version: '0.2.9', devDependencies: { steamharness: '0.2.9' },
     peerDependencies: { steamharness: '0.2.9' } });
   await save('studio/config/product.json', { studioVersion: '0.1.1', studioVersionSeries: 'studio', version: '1.141.0' });
@@ -66,11 +66,11 @@ test('check reports skew and advance refuses to write on main or a detached chec
   const cli = await read('cli/package.json');
   await save('cli/package.json', { ...cli, peerDependencies: { steamharness: '^0.2.9' } });
   await assert.rejects(prepareDevVersions({ directory, advance: true }), /peerDependency/);
-  assert.equal((await read('harness/package.json')).version, '0.2.9');
+  assert.equal((await read('core/package.json')).version, '0.2.9');
   await save('cli/package.json', cli);
   git('switch', 'main');
   await assert.rejects(prepareDevVersions({ directory, advance: true }), /not main/);
   git('switch', '--detach');
   await assert.rejects(prepareDevVersions({ directory, advance: true }), /detached/);
-  assert.equal((await read('harness/package.json')).version, '0.2.9');
+  assert.equal((await read('core/package.json')).version, '0.2.9');
 });

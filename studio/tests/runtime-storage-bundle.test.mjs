@@ -10,7 +10,7 @@ import { exists, resolveMonorepoRoot } from '../scripts/distribution.mjs';
 
 test('bundled CLI exposes runtime storage and preserves local Agent IDs across reopen', async t => {
   const source = await resolveMonorepoRoot();
-  if (!await exists(path.join(source, 'harness/dist/runtime-storage.js')) || !await exists(path.join(source, 'cli/dist/index.js'))) {
+  if (!await exists(path.join(source, 'core/dist/runtime-storage.js')) || !await exists(path.join(source, 'cli/dist/index.js'))) {
     t.skip('Build Core and CLI before checking the bundled runtime.'); return;
   }
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-local-runtime-bundle-'));

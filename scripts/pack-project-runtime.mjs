@@ -7,7 +7,7 @@ import path from 'node:path';
 const workspace = path.resolve(import.meta.dirname, '..');
 export const projectRuntimeBundleSchema = 2;
 const packageEntries = [
-  { key: 'core', directory: 'harness', name: 'steamharness', file: 'steamharness.tgz' },
+  { key: 'core', directory: 'core', name: 'steamharness', file: 'steamharness.tgz' },
   { key: 'cli', directory: 'cli', name: '@steamharness/cli', file: 'steamharness-cli.tgz' },
 ];
 const versionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;

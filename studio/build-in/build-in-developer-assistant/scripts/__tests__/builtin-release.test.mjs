@@ -197,13 +197,14 @@ describe("independent built-in project release", () => {
       await mkdir(fixture, { recursive: true });
       await writeFile(path.join(fixture, "config.json"), await readFile(path.join(root, "config.json")));
       for (const [name, version] of Object.entries(definition.components)) {
-        await mkdir(path.join(workspace, name));
-        await writeProjectFixture(path.join(workspace, name, "package.json"), JSON.stringify({
+        const directory = name === "harness" ? "core" : name;
+        await mkdir(path.join(workspace, directory));
+        await writeProjectFixture(path.join(workspace, directory, "package.json"), JSON.stringify({
           name: name === "harness" ? "steamharness" : "@steamharness/cli", version,
         }));
       }
       const manifest = releaseManifest(definition);
-      manifest.devDependencies["steamharness"] = "link:../../harness";
+      manifest.devDependencies["steamharness"] = "link:../../core";
       manifest.devDependencies["@steamharness/cli"] = "link:../../cli";
       await writeProjectFixture(path.join(fixture, "package.json"), JSON.stringify(manifest));
       expect((await readBuiltinDefinition(fixture, { mode: "dev" })).components).toEqual(definition.components);
@@ -217,7 +218,7 @@ describe("independent built-in project release", () => {
     const definition = await readBuiltinDefinition(root, { mode: 'dev' });
     const fixture = await mkdtemp(path.join(os.tmpdir(), `builtin-${definition.projectId}-release-reference-`));
     const manifest = releaseManifest(definition);
-    manifest.devDependencies["steamharness"] = "link:../../harness";
+    manifest.devDependencies["steamharness"] = "link:../../core";
     await writeProjectFixture(path.join(fixture, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 
     await expect(readBuiltinDefinition(fixture, { mode: "main" })).rejects.toThrow(
@@ -415,7 +416,7 @@ async function exists(filePath) {
 
 /**
  * Fixtures simulate a release checkout. The repository itself declares the
- * sibling checkouts through `link:../harness` on dev, and a release manifest never
+ * sibling checkouts through `link:../core` on dev, and a release manifest never
  * carries a relative reference, so pin the resolved component versions.
  */
 function releaseManifest(definition) {

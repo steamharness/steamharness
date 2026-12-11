@@ -14,7 +14,7 @@ import { writeProjectFixture } from '../../cli/scripts/test-project-fixture.mjs'
 import { projectFrameHtml } from '../extensions/studio-workstation/src/workflow-webview.ts';
 import { prepareBotCredentialOperation } from '../extensions/studio-workstation/src/bot-credential-operations.ts';
 
-const workspace = fileURLToPath(new URL('../../', import.meta.url)), core = path.join(workspace, 'harness');
+const workspace = fileURLToPath(new URL('../../', import.meta.url)), core = path.join(workspace, 'core');
 const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-test-bot-credentials-')));
 const directory = path.join(root, 'project'), projectId = randomUUID(), entryId = 'bot';
 const kind = 'api-key', name = 'fixture-service', forbidden = `fixture-only-${randomUUID()}`;

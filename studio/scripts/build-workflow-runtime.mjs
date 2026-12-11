@@ -10,8 +10,8 @@ const require = createRequire(import.meta.url);
 
 export async function buildProjectRuntime(directory) {
   const source = await resolveMonorepoRoot();
-  const useSource = await exists(path.join(source, 'harness/dist/index.js')) && await exists(path.join(source, 'cli/dist/index.js'));
-  const harnessEntry = useSource ? path.join(source, 'harness/dist/index.js') : fileURLToPath(import.meta.resolve('steamharness'));
+  const useSource = await exists(path.join(source, 'core/dist/index.js')) && await exists(path.join(source, 'cli/dist/index.js'));
+  const harnessEntry = useSource ? path.join(source, 'core/dist/index.js') : fileURLToPath(import.meta.resolve('steamharness'));
   const cliDirectory = useSource ? path.join(source, 'cli') : path.dirname(require.resolve('@steamharness/cli/package.json'));
   const harnessManifest = JSON.parse(await fs.readFile(path.resolve(harnessEntry, '../../package.json'), 'utf8'));
   const cliManifest = JSON.parse(await fs.readFile(path.join(cliDirectory, 'package.json'), 'utf8'));

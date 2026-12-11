@@ -9,7 +9,7 @@
 # 前置条件：在 npm 组织里把 steamharness/steamharness 与本文件登记为 Trusted
 # Publisher，否则 npm 会拒绝发布。
 #
-# 只发两个公开包：harness（SDK）与 cli。其余包都是 private: true，递归发布不会
+# 只发两个公开包：core（SDK）与 cli。其余包都是 private: true，递归发布不会
 # 带上它们。
 name: Publish npm (optional)
 
@@ -37,7 +37,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # harness 的 engines 下限是 22.19.0
+          # Core 的 engines 下限是 22.19.0
           node-version: 22
           cache: pnpm
 
@@ -54,10 +54,10 @@ jobs:
         run: node docs/scripts/check-npm-release-notes.mjs
 
       # pnpm pack 执行 prepack 构建并应用 publishConfig、workspace 版本替换。
-      # CLI 的构建依赖 harness 的 dist，顺序不能反；两个包均成功打包后才发布。
+      # CLI 的构建依赖 Core 的 dist，顺序不能反；两个包均成功打包后才发布。
       # SDK 的声明构建在默认 Node heap（约 2 GiB）下 OOM；显式 4 GiB 实测通过。
       - name: 打包 steamharness（SDK）
-        working-directory: harness
+        working-directory: core
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm pack --out "$RUNNER_TEMP/steamharness-core.tgz"
@@ -69,7 +69,7 @@ jobs:
         run: pnpm pack --out "$RUNNER_TEMP/steamharness-cli.tgz"
 
       - name: 发布 steamharness（SDK）
-        working-directory: harness
+        working-directory: core
         run: npm publish "$RUNNER_TEMP/steamharness-core.tgz" --provenance --access public --tag "$NPM_DIST_TAG"
 
       - name: 发布 @steamharness/cli

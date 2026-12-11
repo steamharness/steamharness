@@ -119,7 +119,7 @@ export function resolveReleaseMode(env: Record<string, string | undefined> = pro
 }
 
 /**
- * 把 `../harness` 这样的相对引用换算成相对 **workspace 根** 的目录名。
+ * 把 `../core` 这样的相对引用换算成相对 **workspace 根** 的目录名。
  *
  * 纯字符串运算，不依赖 `node:path`，同时保证引用不会走出 workspace 根：
  * `../..`、`../../etc`、`file:/abs` 都会在这里被拒绝。
@@ -146,7 +146,7 @@ export function resolveSiblingDirectory(relative: string, repositoryDirectory: s
 }
 
 /**
- * 解析清单声明的 Core 版本：发布通道要求精确版本，开发分支允许 `link:../harness`
+ * 解析清单声明的 Core 版本：发布通道要求精确版本，开发分支允许 `link:../core`
  * 并读取同级仓库 `package.json` 的版本。
  *
  * 同级清单的读取由调用方注入 —— 这个模块不能碰文件系统。`resolveSiblingDirectory`

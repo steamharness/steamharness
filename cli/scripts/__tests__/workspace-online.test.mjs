@@ -120,7 +120,7 @@ test('standalone resolve-params does not use inherited System AI credentials', {
   t.after(() => rm(root, { recursive: true, force: true }));
   const ai = await recorder(t, 'ai');
   await writeFile(path.join(root, 'steamharness.json'), JSON.stringify(manifest));
-  const { version } = JSON.parse(await readFile(new URL('../../../harness/package.json', import.meta.url), 'utf8'));
+  const { version } = JSON.parse(await readFile(new URL('../../../core/package.json', import.meta.url), 'utf8'));
   await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'param-fixture', version: '1.0.0', type: 'module',
     devDependencies: { steamharness: version } }));
   await writeFile(path.join(root, 'index.ts'), `

@@ -1,5 +1,5 @@
 import { request } from 'node:https';
-import { BOT_CREDENTIAL_USE_MAX_DATA_BYTES, validBotCredentialQueryData, type BotCredentialHostResult } from '../../../../harness/src/types/bot-credential-use';
+import { BOT_CREDENTIAL_USE_MAX_DATA_BYTES, validBotCredentialQueryData, type BotCredentialHostResult } from '../../../../core/src/types/bot-credential-use';
 import { containsCredentialValue, CredentialTargetBlocked, resolveCredentialAddress } from './bot-credential-network';
 import type { BotCredentialHttpRequest } from './bot-credential-operations';
 

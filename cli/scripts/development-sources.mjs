@@ -4,7 +4,7 @@ import { resolveRepositoryMode } from "./repository-mode.mjs";
 
 export async function prepareDevelopmentSources({
   root = path.resolve(import.meta.dirname, ".."),
-  harnessRoot = path.resolve(root, "..", "harness"),
+  harnessRoot = path.resolve(root, "..", "core"),
   sharedRoot = path.resolve(root, "..", "shared"),
 } = {}) {
   await Promise.all([

@@ -14,7 +14,7 @@ import { writeProjectFixture } from '../../cli/scripts/test-project-fixture.mjs'
 import { projectFrameHtml } from '../extensions/studio-workstation/src/workflow-webview.ts';
 
 const workspace = fileURLToPath(new URL('../../', import.meta.url));
-const core = path.join(workspace, 'harness'), cli = path.join(workspace, 'cli', 'dist');
+const core = path.join(workspace, 'core'), cli = path.join(workspace, 'cli', 'dist');
 const coreVersion = JSON.parse(await readFile(path.join(core, 'package.json'), 'utf8')).version;
 const { createLocalRuntimePersistence } = await import(pathToFileURL(path.join(core, 'dist/runtime-storage.js')).href);
 const agentLibrary = pathToFileURL(path.join(core, 'node_modules/@earendil-works/pi-ai/dist/index.js')).href;

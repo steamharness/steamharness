@@ -16,4 +16,4 @@ Studio 内置小助手使用固定的系统分发身份，所有用户均无需�
 
 会话历史保存在宿主用户数据目录。
 
-本项目位于 monorepo 的 `studio/build-in/build-in-developer-assistant`，harness 与 CLI 通过 `link:../../../harness`、`link:../../../cli` 使用。Studio 构建时从 `studio/build-in/build-in-developer-assistant` 读取内置小助手源码，开发依赖可从本仓解析。修改后执行 `pnpm typecheck`、`pnpm test`、`pnpm coverage`、`pnpm build` 和 `git diff --check`。Studio 的集成说明见其 `docs/workflow-workstation.md`。
+本项目位于 monorepo 的 `studio/build-in/build-in-developer-assistant`，harness 与 CLI 通过 `link:../../../core`、`link:../../../cli` 使用。Studio 构建时从 `studio/build-in/build-in-developer-assistant` 读取内置小助手源码，开发依赖可从本仓解析。修改后执行 `pnpm typecheck`、`pnpm test`、`pnpm coverage`、`pnpm build` 和 `git diff --check`。Studio 的集成说明见其 `docs/workflow-workstation.md`。

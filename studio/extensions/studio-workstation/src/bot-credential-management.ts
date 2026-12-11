@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { constants, createDecipheriv, createHash, generateKeyPair, privateDecrypt, randomUUID, type KeyObject } from 'node:crypto';
 import { localAccountDirectory } from '@steamharness/project-manifest/node';
-import { parseBotCredentialCaptureReceipt } from '../../../../harness/src/types/bot-credential';
+import { parseBotCredentialCaptureReceipt } from '../../../../core/src/types/bot-credential';
 import type { WebBotCredentialAccess, WebBotCredentialRequest } from '../../../upstream/vscode/src/vs/workbench/common/studioBotCredentialShape';
 import { t } from './localization';
 import type { BotCredentialTarget } from './bot-credential-list';

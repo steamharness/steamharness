@@ -27,7 +27,7 @@ async function fixture() {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "steamharness-release-test-"))); folders.push(directory);
   const host = await mkdtemp(path.join(os.tmpdir(), "release-test-user-")); folders.push(host); vi.spyOn(os, "homedir").mockReturnValue(host);
   await mkdir(path.join(directory, "node_modules/@steamharness"), { recursive: true });
-  await symlink(path.resolve("../harness"), path.join(directory, "node_modules/steamharness"), "dir");
+  await symlink(path.resolve("../core"), path.join(directory, "node_modules/steamharness"), "dir");
   await symlink(path.resolve("."), path.join(directory, "node_modules/@steamharness/cli"), "dir");
   const declaration = { id, name: "release-test", version: "1.0.0", defaultEntry: "main", entries: [{ entryId: "main", root: ".", name: "Main", type: "workflow", entry: "index.ts" }], release: {} };
   await writeFile(path.join(directory, "steamharness.json"), JSON.stringify(declaration));
@@ -284,7 +284,7 @@ it("releases multiple roots and shared roots and serves detached Kanban HTML, CS
   const detached = await mkdtemp(path.join(os.tmpdir(), "detached-release-")); folders.push(detached);
   await cp(release.directory, detached, { recursive: true });
   await mkdir(path.join(detached, "node_modules/@steamharness"), { recursive: true });
-  await symlink(path.resolve("../harness"), path.join(detached, "node_modules/steamharness"), "dir");
+  await symlink(path.resolve("../core"), path.join(detached, "node_modules/steamharness"), "dir");
   await symlink(path.resolve("."), path.join(detached, "node_modules/@steamharness/cli"), "dir");
   const app = await startWebServer({ projectDir: detached, entryId: "board", dataDir: path.join(os.homedir(), "web") });
   try {

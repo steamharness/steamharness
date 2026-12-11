@@ -5,14 +5,14 @@ import { pathToFileURL } from "node:url";
 
 // steamharness-generator skill 的发布资源与 harness 开发副本在同一仓库的两个目录：
 //   studio/build-in/build-in-developer-assistant/skills/  —— 发布资源，运行时小助手真正加载的副本（唯一真相源）
-//   harness/.agents/skills/                       —— harness 仓库开发时使用
+//   core/.agents/skills/                       —— harness 仓库开发时使用
 // 两份必须各自提交，所以用这个脚本保证共享载荷不漂移。仓库特有文件不参与同步。
 
 export const SKILL_RELATIVE_PATH = "skills/steamharness-generator";
 
 export const SKILL_COPY_ROOTS = Object.freeze({
   source: "studio/build-in/build-in-developer-assistant",
-  targets: Object.freeze(["harness/.agents"]),
+  targets: Object.freeze(["core/.agents"]),
 });
 
 // 仓库特有文件：发版管辖权、Agent 提示词与降级修复流程按仓库不同，永不参与同步。

@@ -32,12 +32,12 @@ describe("local sibling preparation", () => {
   it("reads only the relative sibling references", () => {
     expect(readLocalSiblingNames({
       devDependencies: {
-        "steamharness": "link:../harness",
+        "steamharness": "link:../core",
         "@steamharness/cli": "file:../cli",
         vitest: "^4.1.7",
       },
       dependencies: { "@opencode-ai/sdk": "1.18.3" },
-    })).toEqual(["cli", "harness"]);
+    })).toEqual(["cli", "core"]);
     expect(readLocalSiblingNames({ devDependencies: { "steamharness": "0.2.4-20260921001" } })).toEqual([]);
   });
 
@@ -54,22 +54,39 @@ describe("local sibling preparation", () => {
   });
 
   it.each([
-    ["build-in/build-in-project", "../../"],
-    ["studio/build-in/build-in-project", "../../../"],
-  ])("resolves local and pinned dependencies in %s", async (project, relative) => {
-    const manifest = { devDependencies: { "steamharness": `link:${relative}harness`, "@steamharness/cli": `file:${relative}cli` } };
+    ["build-in/build-in-project", "../../", "harness"],
+    ["studio/build-in/build-in-project", "../../../", "core"],
+  ])("resolves local and pinned dependencies in %s", async (project, relative, core) => {
+    const manifest = { devDependencies: { "steamharness": `link:${relative}${core}`, "@steamharness/cli": `file:${relative}cli` } };
     const { workspace, projectRoot } = await createWorkspace(manifest, project);
-    expect(readLocalSiblingNames(manifest)).toEqual(["cli", "harness"]);
+    expect(readLocalSiblingNames(manifest)).toEqual(["cli", core].sort());
     expect(resolveSiblingWorkspaceRoot(projectRoot, manifest)).toBe(workspace);
     expect(resolveSiblingWorkspaceRoot(projectRoot, { devDependencies: { "steamharness": "0.2.4" } })).toBe(workspace);
     expect(() => resolveSiblingWorkspaceRoot(projectRoot, {
-      devDependencies: { "steamharness": "link:../../harness", "@steamharness/cli": "link:../cli" },
+      devDependencies: { "steamharness": "link:../../core", "@steamharness/cli": "link:../cli" },
     })).toThrow(/share one workspace root/);
+  });
+
+  it("uses the aggregate checkout's Core and CLI during CI", async () => {
+    const { workspace, projectRoot } = await createWorkspace({
+      devDependencies: { steamharness: "link:../../../core", "@steamharness/cli": "link:../../../cli" },
+    }, "studio/build-in/build-in-project");
+    for (const name of ["core", "cli"]) {
+      await mkdir(path.join(workspace, name), { recursive: true });
+      await writeFile(path.join(workspace, name, "package.json"), "{}");
+    }
+    await writeFile(path.join(workspace, "pnpm-workspace.yaml"), "packages: []\n");
+    await writeFile(path.join(workspace, "studio", "package.json"), "{}");
+    const calls = [];
+    const result = prepareLocalSiblings({ root: projectRoot, refresh: true, run: (...args) => calls.push(args), log: () => {} });
+    expect(result.prepared).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(existsSync(path.join(workspace, "core", "package.json"))).toBe(true);
   });
 
   it("clones nested dependencies at the declared paths in a standalone CI checkout", async () => {
     const { workspace, projectRoot } = await createWorkspace({
-      devDependencies: { "steamharness": "link:../../harness", "@steamharness/cli": "link:../../cli" },
+      devDependencies: { "steamharness": "link:../../core", "@steamharness/cli": "link:../../cli" },
     }, "checkouts/build-in-project");
     const calls = [];
     const { prepared } = prepareLocalSiblings({
@@ -84,7 +101,7 @@ describe("local sibling preparation", () => {
         writeFileSync(path.join(target, "package.json"), JSON.stringify({ scripts: {} }));
       },
     });
-    expect(prepared.map(entry => entry.target)).toEqual([path.join(workspace, "cli"), path.join(workspace, "harness")]);
+    expect(prepared.map(entry => entry.target)).toEqual([path.join(workspace, "cli"), path.join(workspace, "core")]);
     expect(calls.filter(call => call.command === "git").map(call => call.cwd)).toEqual([workspace, workspace]);
   });
 
@@ -142,7 +159,7 @@ describe("local sibling preparation", () => {
         vitest: "^4.1.7",
       },
     })).toEqual([{ name: "harness", version: "0.2.4-20260922010" }]);
-    expect(readPinnedSiblings({ devDependencies: { "steamharness": "link:../harness" } })).toEqual([]);
+    expect(readPinnedSiblings({ devDependencies: { "steamharness": "link:../core" } })).toEqual([]);
   });
 
   it("prefers the channel tag that exists and says so when none does", () => {
@@ -173,12 +190,12 @@ describe("local sibling preparation", () => {
 
   it("refreshes an existing sibling in CI and leaves it alone locally", async () => {
     const { workspace, projectRoot } = await createWorkspace({
-      devDependencies: { "steamharness": "link:../harness" },
+      devDependencies: { "steamharness": "link:../core" },
     });
-    // On a shell runner `../harness` is the harness project's own build directory, so
+    // On a shell runner `../core` is the harness project's own build directory, so
     // whatever is there belongs to the harness project's last job — never assumed usable.
-    await mkdir(path.join(workspace, "harness"), { recursive: true });
-    await writeFile(path.join(workspace, "harness", "package.json"), JSON.stringify({
+    await mkdir(path.join(workspace, "core"), { recursive: true });
+    await writeFile(path.join(workspace, "core", "package.json"), JSON.stringify({
       name: "steamharness",
       version: "0.0.0-stale",
       scripts: {},
@@ -213,13 +230,13 @@ describe("local sibling preparation", () => {
     });
     expect(ciCalls).toEqual(["git clone", "pnpm install", "pnpm build"]);
     // The stale checkout was replaced, not reused.
-    const refreshed = JSON.parse(await readFile(path.join(workspace, "harness", "package.json"), "utf8"));
+    const refreshed = JSON.parse(await readFile(path.join(workspace, "core", "package.json"), "utf8"));
     expect(refreshed.version).toBe("0.2.4");
   });
 
   it("clones, installs and builds each missing sibling", async () => {
     const { projectRoot } = await createWorkspace({
-      devDependencies: { "steamharness": "link:../harness", "@steamharness/cli": "link:../cli" },
+      devDependencies: { "steamharness": "link:../core", "@steamharness/cli": "link:../cli" },
     });
 
     const calls = [];
@@ -239,10 +256,10 @@ describe("local sibling preparation", () => {
         const target = args.at(-1);
         mkdirSync(path.join(target, "dist"), { recursive: true });
         writeFileSync(path.join(target, "package.json"), JSON.stringify({
-          name: target.endsWith("harness") ? "steamharness" : "@steamharness/cli",
+          name: path.basename(target) === "core" ? "steamharness" : "@steamharness/cli",
           // Only the harness declares a build: its `dist/*.d.ts` is what the
           // built-in project's typecheck resolves against.
-          scripts: target.endsWith("harness") ? { build: "node scripts/build.mjs" } : {},
+          scripts: path.basename(target) === "core" ? { build: "node scripts/build.mjs" } : {},
         }));
       },
     });
@@ -260,11 +277,11 @@ describe("local sibling preparation", () => {
       expect(clone.cwd).toBe(path.dirname(projectRoot));
     }
     // `readLocalSiblingNames` sorts, so the clones follow that order.
-    expect(clones.map((clone) => path.basename(clone.args.at(-1)))).toEqual(["cli", "harness"]);
+    expect(clones.map((clone) => path.basename(clone.args.at(-1)))).toEqual(["cli", "core"]);
     // A sibling that declares a build is always rebuilt: a stale `dist` would
     // typecheck the project against types that no longer match Core's source.
     const builds = calls.filter((call) => call.command === "pnpm" && call.args[0] === "build");
-    expect(builds.map((call) => path.basename(call.cwd))).toEqual(["harness"]);
-    expect(prepared.prepared.map((entry) => entry.name)).toEqual(["cli", "harness"]);
+    expect(builds.map((call) => path.basename(call.cwd))).toEqual(["core"]);
+    expect(prepared.prepared.map((entry) => entry.name)).toEqual(["cli", "core"]);
   });
 });

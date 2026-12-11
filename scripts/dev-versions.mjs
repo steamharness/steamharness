@@ -69,7 +69,7 @@ export async function writeVersionFile(directory, file, value) {
 
 export async function prepareDevVersions({ directory = root, baseRef, advance = false } = {}) {
   const { baseline, documents: [core, cli, studio] } = await readVersionFiles(directory,
-    ['harness/package.json', 'cli/package.json', 'studio/config/product.json'], { baseRef, advance });
+    ['core/package.json', 'cli/package.json', 'studio/config/product.json'], { baseRef, advance });
   const sdk = sdkVersion(core.current, cli.current);
   const mainSdk = sdkVersion(core.main, cli.main);
   const versions = {

@@ -5,13 +5,13 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  steamharness: link:harness
+  steamharness: link:core
   '@steamharness/cli': link:cli
 
 patchedDependencies:
   '@earendil-works/pi-durable@1.2.0':
     hash: 221eba0d5aba5115389f307cd796d55bf6f746f0e14d42b4245597b9e4e17ce1
-    path: patches/@earendil-works__pi-durable@1.2.0.patch
+    path: core/patches/@earendil-works__pi-durable@1.2.0.patch
 
 importers:
 
@@ -29,8 +29,8 @@ importers:
         specifier: 4.2.0
         version: 4.2.0
       steamharness:
-        specifier: link:../harness
-        version: link:../harness
+        specifier: link:../core
+        version: link:../core
       tsx:
         specifier: ^4.21.0
         version: 4.23.15
@@ -126,7 +126,7 @@ importers:
         specifier: ^4.1.7
         version: 4.1.10(@opentelemetry/api@1.9.1)(@types/node@25.9.9)(@vitest/coverage-v8@4.1.10)(jsdom@29.1.1)(vite@6.4.4(@types/node@25.9.9)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.15)(yaml@2.9.1))
 
-  harness:
+  core:
     dependencies:
       '@date-fns/tz':
         specifier: 1.5.0
@@ -413,8 +413,8 @@ importers:
         specifier: 1.61.1
         version: 1.61.1
       steamharness:
-        specifier: link:../../../harness
-        version: link:../../../harness
+        specifier: link:../../../core
+        version: link:../../../core
       vitest:
         specifier: 4.1.10
         version: 4.1.10(@opentelemetry/api@1.9.1)(@types/node@25.9.9)(@vitest/coverage-v8@4.1.10)(jsdom@29.1.1)(vite@6.4.4(@types/node@25.9.9)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -440,8 +440,8 @@ importers:
         specifier: ^7.7.4
         version: 7.8.5
       steamharness:
-        specifier: link:../../../harness
-        version: link:../../../harness
+        specifier: link:../../../core
+        version: link:../../../core
       tar:
         specifier: ^7.5.14
         version: 7.5.22

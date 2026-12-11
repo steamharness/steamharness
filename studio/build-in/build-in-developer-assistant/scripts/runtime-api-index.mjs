@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -37,7 +38,8 @@ const CAPABILITIES_FILE = path.join(root, "runtime-capabilities.generated.ts");
 
 /** The harness source, which everything below is read from. */
 const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
-const HARNESS_SOURCE = path.join(resolveSiblingWorkspaceRoot(root, manifest), "harness", "src");
+const workspace = resolveSiblingWorkspaceRoot(root, manifest);
+const HARNESS_SOURCE = path.join(workspace, existsSync(path.join(workspace, "core", "src")) ? "core" : "harness", "src");
 
 const BEGIN_MARKER = "<!-- runtime-api-index:begin -->";
 const END_MARKER = "<!-- runtime-api-index:end -->";

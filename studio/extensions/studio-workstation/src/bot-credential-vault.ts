@@ -5,9 +5,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { setTimeout as wait } from 'node:timers/promises';
-import { isBotCredentialFieldName, parseBotCredentialSlot, type BotCredentialCaptureReceipt, type BotCredentialStructure } from '../../../../harness/src/types/bot-credential';
+import { isBotCredentialFieldName, parseBotCredentialSlot, type BotCredentialCaptureReceipt, type BotCredentialStructure } from '../../../../core/src/types/bot-credential';
 import { describeStudioCredentialShape } from '../../../upstream/vscode/src/vs/workbench/common/studioBotCredentialShape';
-import { parseBotCredentialUse, type BotCredentialUse, type BotCredentialUseResult } from '../../../../harness/src/types/bot-credential-use';
+import { parseBotCredentialUse, type BotCredentialUse, type BotCredentialUseResult } from '../../../../core/src/types/bot-credential-use';
 import { DEVELOPER_ASSISTANT_PROJECT_ID } from './assistant-workspace';
 
 export const botCredentialKinds = ['api-key', 'password', 'ssh-private-key', 'structured'] as const;

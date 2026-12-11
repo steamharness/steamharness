@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { createHmac, randomBytes } from 'node:crypto';
-import { parseBotCredentialUseResult } from '../../../../harness/src/types/bot-credential-use';
+import { parseBotCredentialUseResult } from '../../../../core/src/types/bot-credential-use';
 import { t } from './localization';
 import { resolveBotCredentialNamespaces, createBotCredentialVault, readPickedSshKey, structuredCredentialFields,
   type BotCredentialAction, type BotCredentialResult, type BotCredentialSlot } from './bot-credential-vault';

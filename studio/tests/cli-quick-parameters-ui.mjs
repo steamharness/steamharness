@@ -11,7 +11,7 @@ const workspace = path.dirname(studio);
 const cli = path.join(workspace, 'cli');
 const web = path.join(cli, 'dist/web');
 const proofDir = path.join(studio, '.studio/quick-parameters');
-const { inspectLocalProjectStructure } = await import(pathToFileURL(path.join(workspace, 'harness/dist/index.js')).href);
+const { inspectLocalProjectStructure } = await import(pathToFileURL(path.join(workspace, 'core/dist/index.js')).href);
 const report = inspectLocalProjectStructure({ projectDir: path.join(workspace, 'studio/build-in/build-in-developer-assistant') });
 assert.deepEqual(report.diagnostics.violations, []);
 assert.equal(report.params.some(field => field.name === 'contextWindow'), false);

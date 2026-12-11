@@ -1,5 +1,5 @@
 packages:
-  - harness
+  - core
   - cli
   - shared
   - shared/*

@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
-import { inspectLocalProjectStructure } from '../../harness/dist/index.js';
+import { inspectLocalProjectStructure } from '../../core/dist/index.js';
 
 const require = createRequire(import.meta.url);
 const report = inspectLocalProjectStructure({ projectDir: fileURLToPath(new URL('../build-in/build-in-developer-assistant/', import.meta.url)) });

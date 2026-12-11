@@ -3,7 +3,7 @@
 ```sh
 corepack pnpm test:performance                 # Core + CLI；也包含在根 pnpm check 中
 corepack pnpm test:performance -- --suite all  # 加上 Studio，需先安装 studio/ 的独立依赖
-corepack pnpm -C harness test:performance
+corepack pnpm -C core test:performance
 corepack pnpm -C cli test:performance
 npm --prefix studio run test:performance      # 也包含在 Studio npm run check 中
 ```

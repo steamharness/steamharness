@@ -9,19 +9,19 @@
     "release:next": "node scripts/dev-versions.mjs advance",
     "test:performance": "node scripts/check-performance.mjs",
     "check": "pnpm check:skill-copies && pnpm check:vendor-copies && pnpm test:scripts && pnpm test:performance",
-    "typecheck": "pnpm -r --filter \"./shared/*\" --filter \"./harness\" --filter \"./cli\" run typecheck",
-    "test": "pnpm -r --filter \"./shared/*\" --filter \"./harness\" --filter \"./cli\" --filter \"./studio/build-in/*\" run test",
-    "build": "pnpm -r --filter \"./shared/*\" --filter \"./harness\" --filter \"./cli\" run build",
+    "typecheck": "pnpm -r --filter \"./shared/*\" --filter \"./core\" --filter \"./cli\" run typecheck",
+    "test": "pnpm -r --filter \"./shared/*\" --filter \"./core\" --filter \"./cli\" --filter \"./studio/build-in/*\" run test",
+    "build": "pnpm -r --filter \"./shared/*\" --filter \"./core\" --filter \"./cli\" run build",
     "studio:dev": "pnpm -C studio run dev",
     "studio:web": "pnpm -C studio run dev:web"
   },
   "pnpm": {
     "overrides": {
-      "steamharness": "link:harness",
+      "steamharness": "link:core",
       "@steamharness/cli": "link:cli"
     },
     "patchedDependencies": {
-      "@earendil-works/pi-durable@1.2.0": "patches/@earendil-works__pi-durable@1.2.0.patch"
+      "@earendil-works/pi-durable@1.2.0": "core/patches/@earendil-works__pi-durable@1.2.0.patch"
     }
   }
 }

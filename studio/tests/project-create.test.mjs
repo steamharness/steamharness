@@ -230,7 +230,7 @@ test('the shipped template runtime uses the host locale and exact bundled versio
   await build({ entryPoints: ['vendor/project-templates/project-templates.ts'], bundle: true, platform: 'node', format: 'esm', outfile: path.join(extension, 'dist/project-templates.mjs') });
   await cp('vendor/project-templates/project-templates', path.join(extension, 'dist/project-templates'), { recursive: true });
   const monorepo = await resolveMonorepoRoot();
-  const [harness, cli] = await Promise.all(['harness', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
+  const [harness, cli] = await Promise.all(['core', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
   await writeFile(path.join(extension, 'dist/project-template-versions.json'), JSON.stringify({ harness: harness.version, cli: cli.version }));
   const runtime = projectTemplatesRuntime(extension, 'zh-cn');
   const templates = await runtime.templates();

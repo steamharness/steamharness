@@ -8,7 +8,7 @@ SteamHarness 提供开发、调试和运行本地 Kanban、Bot 与 Workflow 的 
 
 | 目录 | 内容 | 包名 |
 | --- | --- | --- |
-| `harness/` | Agent 运行时 SDK 与离线测试 | `steamharness` |
+| `core/` | Agent 运行时 SDK 与离线测试 | `steamharness` |
 | `cli/` | 本地、工作区与服务器管理 CLI（命令 `steamharness`） | `@steamharness/cli` |
 | `shared/` | 跨组件源码、发布工具与 i18n 资源（18 个子包） | `@steamharness/shared-workspace`、`@steamharness/*` |
 | `studio/` | 基于 VS Code OSS 的工作站 | `studio-workstation` |
@@ -40,7 +40,7 @@ git submodule update --init --depth 1 studio/upstream/vscode
 Core 的通用能力通过普通测试验证；加载器与 CLI 测试按需生成并清理最小临时夹具，共用根 workspace 的依赖：
 
 ```sh
-pnpm -C harness test
+pnpm -C core test
 pnpm -C cli test
 ```
 
@@ -48,7 +48,7 @@ pnpm -C cli test
 
 | 命令 | 行为 |
 | --- | --- |
-| `pnpm check:skill-copies` | 保证 `studio/build-in/build-in-developer-assistant/skills/` 与 `harness/.agents/skills/` 的共享载荷不漂移（`--fix` 同步） |
+| `pnpm check:skill-copies` | 保证 `studio/build-in/build-in-developer-assistant/skills/` 与 `core/.agents/skills/` 的共享载荷不漂移（`--fix` 同步） |
 | `pnpm check:vendor-copies` | 保证 `shared/release-tools` 在 vendor 目录与内置项目里的逐字节副本不漂移（`--fix` 同步） |
 | `pnpm test:performance` | 对照已提交基线检查 Core/CLI 的 P50/P95，明显变慢时失败；`-- --suite all` 包含 Studio，见[性能测试说明](scripts/performance/README.md) |
 | `pnpm studio:dev` / `pnpm studio:web` | 启动工作站 Electron / 浏览器端 |
@@ -59,7 +59,7 @@ pnpm -C cli test
 
 公开 npm 发布走 **npm Trusted Publishing**：
 
-1. 在普通提交里把 `harness/package.json` 与 `cli/package.json` 的版本号一起抬高（两个包同一条版本线）
+1. 在普通提交里把 `core/package.json` 与 `cli/package.json` 的版本号一起抬高（两个包同一条版本线）
 2. 打一个 Release，tag 以 `steamharness/v` 开头，例如 `steamharness/v0.1.0`
 3. 手动运行 `.github/workflows/release.yml` 并指定该 tag，用 OIDC 向 npm 换取短期发布凭证，带 provenance 依次发布 SDK 与 CLI
 

@@ -286,7 +286,7 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     model.listen(0, '127.0.0.1'); await once(model, 'listening');
     const project = path.join(folder, 'conversation'); await mkdir(project);
     await mkdir(path.join(project, 'node_modules/@steamharness'), { recursive: true });
-    await symlink(path.join(sourceRoot, 'harness'), path.join(project, 'node_modules/steamharness'), 'dir');
+    await symlink(path.join(sourceRoot, 'core'), path.join(project, 'node_modules/steamharness'), 'dir');
     await symlink(path.join(sourceRoot, 'cli'), path.join(project, 'node_modules/@steamharness/cli'), 'dir');
     await writeFile(path.join(project, 'index.ts'), `import type { RuntimeApi } from 'steamharness/runtime-api';
 declare const steamharness: RuntimeApi;
@@ -298,7 +298,7 @@ export default executor;`);
     };
     manifest.entries[0].configuration = 'configuration.json';
     manifest.devDependencies = {
-      steamharness: JSON.parse(await readFile(path.join(sourceRoot, 'harness/package.json'), 'utf8')).version,
+      steamharness: JSON.parse(await readFile(path.join(sourceRoot, 'core/package.json'), 'utf8')).version,
       '@steamharness/cli': JSON.parse(await readFile(path.join(sourceRoot, 'cli/package.json'), 'utf8')).version,
     };
     await writeProjectFixture(path.join(project, 'package.json'), JSON.stringify(manifest));
@@ -1694,7 +1694,7 @@ export default executor;`);
     await page.locator('.quick-input-widget').waitFor(); await page.locator('.quick-input-widget input').press('Escape');
     const otherProject = path.join(directory, 'external-project'); await mkdir(otherProject);
     await mkdir(path.join(otherProject, 'node_modules/@steamharness'), { recursive: true });
-    await symlink(path.join(sourceRoot, 'harness'), path.join(otherProject, 'node_modules/steamharness'), 'dir');
+    await symlink(path.join(sourceRoot, 'core'), path.join(otherProject, 'node_modules/steamharness'), 'dir');
     await symlink(path.join(sourceRoot, 'cli'), path.join(otherProject, 'node_modules/@steamharness/cli'), 'dir');
     await copyFile(path.join(project, 'index.ts'), path.join(otherProject, 'index.ts'));
     await copyFile(path.join(project, 'configuration.json'), path.join(otherProject, 'configuration.json'));

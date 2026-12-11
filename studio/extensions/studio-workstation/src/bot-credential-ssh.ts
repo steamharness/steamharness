@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { FileEntryWithStats, SFTPWrapper } from 'ssh2';
-import type { BotCredentialHostResult } from '../../../../harness/src/types/bot-credential-use';
+import type { BotCredentialHostResult } from '../../../../core/src/types/bot-credential-use';
 import { resolveCredentialAddress } from './bot-credential-network';
 import type { BotCredentialSshRequest } from './bot-credential-operations';
 

@@ -1,5 +1,5 @@
-import { parseBotCredentialSlot } from '../../../../harness/src/types/bot-credential';
-import type { BotCredentialHostResult, BotCredentialHostUse, BotCredentialUseOperation } from '../../../../harness/src/types/bot-credential-use';
+import { parseBotCredentialSlot } from '../../../../core/src/types/bot-credential';
+import type { BotCredentialHostResult, BotCredentialHostUse, BotCredentialUseOperation } from '../../../../core/src/types/bot-credential-use';
 import type { BotCredentialSlot } from './bot-credential-vault';
 import { runBotCredentialHttpQuery, type StoredHttpCredential } from './bot-credential-http';
 import { runBotCredentialSshQuery } from './bot-credential-ssh';

@@ -13,7 +13,7 @@ it('snapshots a folder Bot profile per turn and reloads a durable owner before i
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'folder-bot-runtime-profile-')));
   const directory = path.join(root, 'source'), dataDir = path.join(root, 'data'), entryId = 'agent';
   const instance = randomUUID(), projectId = randomUUID(), record = path.join(root, `${instance}.json`), release = path.join(root, 'release-held-turn');
-  const core = fileURLToPath(new URL('../../../harness/', import.meta.url));
+  const core = fileURLToPath(new URL('../../../core/', import.meta.url));
   const folderBot = { id: instance, projectId, directory, background: false, profileRecord: record };
   const save = async (profile: FolderBotProfile) => {
     await writeFile(`${record}.tmp`, JSON.stringify({ id: instance, directory, source: { kind: 'project', projectId, entryId }, profile }));
@@ -30,7 +30,7 @@ it('snapshots a folder Bot profile per turn and reloads a durable owner before i
       devDependencies: { steamharness: JSON.parse(version).version }, defaultEntry: entryId, entries: [{ entryId, name: 'Fixture', root: '.', type: 'bot', entry: 'index.ts', folderContext: true }] }));
     await writeFile(path.join(directory, 'index.ts'), `
       import * as steamharness from 'steamharness';
-      import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools, Type } from ${JSON.stringify(new URL('../../../harness/node_modules/@earendil-works/pi-ai/dist/index.js', import.meta.url).href)};
+      import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools, Type } from ${JSON.stringify(new URL('../../../core/node_modules/@earendil-works/pi-ai/dist/index.js', import.meta.url).href)};
       import { existsSync } from 'node:fs';
       const model = fauxProvider({ models: [{ id: 'fixture', contextWindow: 20000, maxTokens: 800 }] });
       const models = createModels(); models.setProvider(model.provider);

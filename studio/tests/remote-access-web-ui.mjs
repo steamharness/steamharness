@@ -553,10 +553,10 @@ regression: try {
     XDG_CACHE_HOME: path.join(home, '.cache'),
   });
   const cliManifest = await readJson(path.join(publicRoot, 'cli/package.json'));
-  const coreManifest = await readJson(path.join(publicRoot, 'harness/package.json'));
+  const coreManifest = await readJson(path.join(publicRoot, 'core/package.json'));
   await mkdir(path.join(directory, 'node_modules/@steamharness'), { recursive: true });
   const junction = process.platform === 'win32' ? 'junction' : 'dir';
-  for (const [name, source] of [['@steamharness/cli', path.join(publicRoot, 'cli')], ['steamharness', path.join(publicRoot, 'harness')], ['esbuild', path.join(ROOT, 'node_modules/esbuild')]]) {
+  for (const [name, source] of [['@steamharness/cli', path.join(publicRoot, 'cli')], ['steamharness', path.join(publicRoot, 'core')], ['esbuild', path.join(ROOT, 'node_modules/esbuild')]]) {
     await symlink(source, path.join(directory, 'node_modules', name), junction);
   }
   for (const example of examples) {

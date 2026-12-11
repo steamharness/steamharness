@@ -60,7 +60,7 @@ test("workflow generator rejects missing, misidentified and non-exact adjacent C
     await t.test(JSON.stringify(cli) ?? "missing CLI", async (t) => {
       const directory = await mkdtemp(path.join(os.tmpdir(), "steamharness-generator-version-"));
       t.after(() => rm(directory, { recursive: true, force: true }));
-      const fixtureRoot = path.join(directory, "harness");
+      const fixtureRoot = path.join(directory, "core");
       const fixtureGenerator = path.join(fixtureRoot, "scripts/create_workflow.py");
       await mkdir(path.dirname(fixtureGenerator), { recursive: true });
       await copyFile(generator, fixtureGenerator);
@@ -84,13 +84,13 @@ test("installed generator uses host dependencies instead of the host product ver
       await mkdir(path.dirname(fixtureGenerator), { recursive: true });
       await copyFile(generator, fixtureGenerator);
       if (linked) {
-        for (const [folder, name, version] of [["harness", "steamharness", "1.2.3"], ["cli", "@steamharness/cli", "7.8.9"]]) {
+        for (const [folder, name, version] of [["core", "steamharness", "1.2.3"], ["cli", "@steamharness/cli", "7.8.9"]]) {
           await mkdir(path.join(directory, folder));
           await writeFile(path.join(directory, folder, "package.json"), JSON.stringify({ name, version }));
         }
       }
       await writeFile(path.join(host, "package.json"), JSON.stringify({ name: "host", version: "99.0.0", devDependencies: {
-        steamharness: linked ? "link:../harness" : "1.2.3", "@steamharness/cli": linked ? "link:../cli" : "7.8.9",
+        steamharness: linked ? "link:../core" : "1.2.3", "@steamharness/cli": linked ? "link:../cli" : "7.8.9",
       } }));
       await execFileAsync("python3", [fixtureGenerator, "host-check", "--dir", target]);
       const generated = JSON.parse(await readFile(path.join(target, "package.json"), "utf8"));
