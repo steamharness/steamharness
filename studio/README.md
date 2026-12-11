@@ -167,7 +167,7 @@ GitLab CI 在推送后自动执行框架测试、Studio 类型检查和两端扩
 
 VS Code 源码使用 [GRCmade/vscode 的 steamharness-dev 分支](https://github.com/GRCmade/vscode/tree/steamharness-dev)进行日常开发；`steamharness-main` 维护正式通道，fork 原有的 `main` 保留其历史。`.gitmodules` 的远端更新默认跟随 `steamharness-dev`，普通子模块初始化仍按已提交的引用检出。拉取源码需要 GitHub SSH 访问权限。当前内核定制和品牌配置已提交到 fork，`patches` 中保留对应补丁，准备脚本会跳过已合并的补丁。内核提交只由子模块引用决定：在 fork 中提交并推送内核后，回到本仓库提交子模块指针即可，`config/upstream.json` 无需同步。
 
-品牌的持久配置是 `config/product.json`。上游 `product.json`、开发期 `product.overrides.json` 和 Studio 扩展链接由脚本生成；检测到手动改动或冲突会停止，避免覆盖。Web 配置注入品牌、扩展市场和正确的上游 API 版本。源码补丁放入 `patches/*.patch`，按文件名排序。
+修改品牌时编辑 `config/product.json`。准备脚本以上游 `product.json` 为基线，将合并的配置写入内核的 `.build/studio/product.json`，供开发和打包使用。脚本同时生成 Web 开发配置 `product.overrides.json` 和 Studio 扩展链接，遇到手动编辑或冲突时会停止。Web 配置包含品牌、扩展市场和上游 API 版本。源码补丁放入 `patches/*.patch`，按文件名排序。
 
 准备脚本通过 `config/patches.json` 记录的内核提交和补丁 SHA-256 跳过已合入的历史补丁，即使后续重构改写了原补丁内容，也不会重复应用。记录仅对对应提交或可验证的后代提交有效；在固定提交的浅克隆中无需下载历史。新增补丁不写入这份记录，修改补丁后原指纹自动失效。补丁合入 fork 后，再核验内核提交并更新对应记录；固定到不含该记录提交的内核时，不得沿用旧记录。
 

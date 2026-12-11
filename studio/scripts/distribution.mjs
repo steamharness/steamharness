@@ -1,7 +1,7 @@
 import { checkoutServiceChannel } from '../../shared/service-urls/node.mjs';
 import { studioProtocols } from '../../shared/server-auth/index.ts';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -180,13 +180,26 @@ export function mergeExtensionManifest(base, overlay) {
   } };
 }
 
+async function writeGeneratedFile(file, text, temporaryDirectory = path.dirname(file)) {
+  await fs.mkdir(temporaryDirectory, { recursive: true });
+  const temporary = path.join(temporaryDirectory, `${path.basename(file)}.${randomUUID()}.tmp`);
+  try {
+    await fs.writeFile(temporary, `${text}\n`);
+    await fs.rename(temporary, file);
+  } finally {
+    await fs.rm(temporary, { force: true });
+  }
+}
+
 export async function prepareDistribution(root = ROOT, { linkBuiltinExtension = true } = {}) {
   const upstream = await assertUpstream(root);
-  const productFile = path.join(upstream.directory, 'product.json');
+  const baseFile = path.join(upstream.directory, 'product.json');
+  const productFile = path.join(upstream.directory, '.build/studio/product.json');
   const stateFile = path.join(root, '.studio/product-state.json');
   const normalize = text => text.replaceAll('\r\n', '\n').trim();
+  const readNormalized = async file => await exists(file) ? normalize(await fs.readFile(file, 'utf8')) : undefined;
   const base = normalize(git(['show', `${upstream.commit}:product.json`], upstream.directory));
-  const current = normalize(await fs.readFile(productFile, 'utf8'));
+  const state = await exists(stateFile) ? await readJSON(stateFile) : undefined;
   const overrides = await readJSON(path.join(root, 'config/product.json'));
   const channel = checkoutServiceChannel({root});
   const identity = channelProductIdentity(channel, overrides);
@@ -217,17 +230,13 @@ export async function prepareDistribution(root = ROOT, { linkBuiltinExtension = 
     }
   }
   const generated = JSON.stringify(product, null, 2);
-  const state = await exists(stateFile) ? await readJSON(stateFile) : undefined;
   const packageJSON = JSON.parse(git(['show', `${upstream.commit}:package.json`], upstream.directory));
   const webOverridesFile = path.join(upstream.directory, 'product.overrides.json');
   const webProduct = { ...product, version: packageJSON.version };
   delete webProduct.workspaceTrustEnabledByDefault;
   const webGenerated = JSON.stringify(webProduct, null, 2);
-  const webCurrent = await exists(webOverridesFile) ? normalize(await fs.readFile(webOverridesFile, 'utf8')) : undefined;
+  const webCurrent = await readNormalized(webOverridesFile);
 
-  if (current !== base && current !== generated && digest(current) !== state?.sha256) {
-    throw new Error('upstream/vscode/product.json has local edits. Move your branding changes to config/product.json before preparing Studio.');
-  }
   if (webCurrent !== undefined && webCurrent !== webGenerated && digest(webCurrent) !== state?.webSha256) {
     throw new Error('upstream/vscode/product.overrides.json has local edits. Move your branding changes to config/product.json before preparing Studio.');
   }
@@ -266,24 +275,38 @@ export async function prepareDistribution(root = ROOT, { linkBuiltinExtension = 
     throw new Error('Studio extension is not built. Run npm run build:extension.');
   }
 
+  // Older versions wrote the generated product into the tracked path. Restore
+  // it only if the previous generator recorded these contents and the index is clean.
+  const current = normalize(await fs.readFile(baseFile, 'utf8'));
+  if (current !== base) {
+    if (digest(current) !== state?.sha256 ||
+        git(['diff', '--cached', '--name-only', '--', 'product.json'], upstream.directory) ||
+        git(['diff', '--summary', '--', 'product.json'], upstream.directory)) {
+      throw new Error('upstream/vscode/product.json has local edits. Move your branding changes to config/product.json before preparing Studio.');
+    }
+    git(['restore', '--worktree', '--', 'product.json'], upstream.directory);
+  }
+
   await applyPatches(root, upstream.directory);
   if (overlay) {
     await stageOverlayExtension(source, privateStage);
     const manifest = mergeExtensionManifest(await readJSON(path.join(source, 'package.json')), await readJSON(overlay));
     await fs.writeFile(path.join(privateStage, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   }
-  await fs.mkdir(path.dirname(stateFile), { recursive: true });
-  if (current !== generated) {
-    await fs.writeFile(productFile, `${generated}\n`);
+  if (await readNormalized(productFile) !== generated) {
+    await writeGeneratedFile(productFile, generated);
   }
   if (webCurrent !== webGenerated) {
-    await fs.writeFile(webOverridesFile, `${webGenerated}\n`);
+    await writeGeneratedFile(webOverridesFile, webGenerated, path.dirname(productFile));
   }
   if (linkBuiltinExtension && !linked) {
     if (linkExists) await fs.unlink(link);
     await fs.symlink(process.platform === 'win32' ? targetSource : path.relative(path.dirname(link), targetSource), link,
       process.platform === 'win32' ? 'junction' : 'dir');
   }
-  await fs.writeFile(stateFile, `${JSON.stringify({ commit: upstream.commit, sha256: digest(generated), webSha256: digest(webGenerated) }, null, 2)}\n`);
+  const webSha256 = digest(webGenerated);
+  if (state?.sha256 || state?.webSha256 !== webSha256) {
+    await writeGeneratedFile(stateFile, JSON.stringify({ webSha256 }, null, 2));
+  }
   return { upstream, product, extensionSource: targetSource };
 }

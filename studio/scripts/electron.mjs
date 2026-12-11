@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { readFile, rm, stat } from 'node:fs/promises';
+import { rm, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -16,7 +16,7 @@ const vfs = require('vinyl-fs');
 const { config } = await import(pathToFileURL(path.join(upstream.directory, 'build/lib/electron.ts')));
 const { filter, jsonEditor } = await import(pathToFileURL(path.join(upstream.directory, 'build/lib/gulp/facade.ts')));
 const { streamToPromise } = await import(pathToFileURL(path.join(upstream.directory, 'build/lib/util.ts')));
-const product = JSON.parse(await readFile(path.join(upstream.directory, 'product.json'), 'utf8'));
+const { product } = await import(pathToFileURL(path.join(upstream.directory, 'build/lib/product.ts')));
 const cache = path.join(upstream.directory, '.build/electron');
 const macBundle = process.platform === 'darwin' ? path.join(cache, `${product.nameLong}.app`) : undefined;
 const env = await electronEnvironment(upstream);

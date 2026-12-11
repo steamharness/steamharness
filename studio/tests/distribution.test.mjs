@@ -7,6 +7,8 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { ROOT, assertUpstream, buildChildEnv, builtinProjectDirectory, channelProductIdentity, git, mergeProduct, prepareDistribution, resolveMonorepoRoot, run } from '../scripts/distribution.mjs';
 
+const preparedProductPath = '.build/studio/product.json';
+
 const baseProduct = {
   nameShort: 'Code - OSS', nameLong: 'Code - OSS', applicationName: 'code-oss',
   dataFolderName: '.vscode-oss', urlProtocol: 'code-oss',
@@ -65,10 +67,11 @@ async function fixture(t) {
   await fs.writeFile(path.join(upstream, 'product.json'), `${JSON.stringify(baseProduct, null, 2)}\n`);
   await fs.writeFile(path.join(upstream, 'package.json'), '{"version":"1.141.0"}\n');
   await fs.writeFile(path.join(upstream, 'core.txt'), 'upstream\n');
+  await fs.writeFile(path.join(upstream, '.gitignore'), '.build/\nproduct.overrides.json\nextensions/studio-workstation\n');
   await fs.writeFile(path.join(source, 'dist/extension.js'), 'exports.activate = () => {};\n');
   await fs.writeFile(path.join(source, 'dist/extension-web.js'), 'exports.activate = () => {};\n');
   git(['init', '--quiet'], upstream);
-  git(['add', 'product.json', 'package.json', 'core.txt'], upstream);
+  git(['add', '.gitignore', 'product.json', 'package.json', 'core.txt'], upstream);
   git(['-c', 'user.name=Studio Test', '-c', 'user.email=studio@example.invalid', '-c', 'commit.gpgsign=false',
     '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', 'test fixture'], upstream);
   const lock = { path: 'upstream/vscode', ref: 'test' };
@@ -85,13 +88,40 @@ test('branding preserves upstream services and fixed artifacts', () => {
   assert.throws(() => mergeProduct(baseProduct, { nameShort: '' }), /nonempty/);
 });
 
-test('prepare is repeatable and links the desktop and web extension', async (t) => {
+test('repeated preparation creates the same product and leaves the kernel checkout clean', async (t) => {
   const { root, upstream, source } = await fixture(t);
+  const tracked = path.join(upstream, 'product.json');
+  const generated = path.join(upstream, preparedProductPath);
+  const before = await fs.readFile(tracked, 'utf8');
+  const { product } = await prepareDistribution(root);
+  const first = await fs.readFile(generated, 'utf8');
+  assert.deepEqual(JSON.parse(first), product);
   await prepareDistribution(root);
-  const first = await fs.readFile(path.join(upstream, 'product.json'), 'utf8');
-  await prepareDistribution(root);
-  assert.equal(await fs.readFile(path.join(upstream, 'product.json'), 'utf8'), first);
+  assert.equal(await fs.readFile(generated, 'utf8'), first);
+  assert.equal(await fs.readFile(tracked, 'utf8'), before);
+  assert.equal(git(['status', '--porcelain'], upstream), '');
   assert.equal(await fs.realpath(path.join(upstream, 'extensions/studio-workstation')), await fs.realpath(source));
+});
+
+test('preparation restores only the recorded, unstaged product from the previous generator', async (t) => {
+  const { root, upstream } = await fixture(t);
+  const tracked = path.join(upstream, 'product.json');
+  const before = await fs.readFile(tracked, 'utf8');
+  const oldProduct = JSON.stringify({ ...baseProduct, nameShort: 'Old Studio Dev' }, null, 2);
+  await fs.mkdir(path.join(root, '.studio'));
+  await fs.writeFile(path.join(root, '.studio/product-state.json'), JSON.stringify({
+    sha256: createHash('sha256').update(oldProduct).digest('hex'),
+  }));
+  await fs.writeFile(tracked, `${oldProduct}\n`);
+  git(['add', 'product.json'], upstream);
+  await assert.rejects(prepareDistribution(root), /product.json has local edits/);
+  assert.equal(await fs.readFile(tracked, 'utf8'), `${oldProduct}\n`);
+  assert.equal(git(['diff', '--cached', '--name-only'], upstream), 'product.json');
+
+  git(['restore', '--staged', '--', 'product.json'], upstream);
+  await prepareDistribution(root);
+  assert.equal((await fs.readFile(tracked, 'utf8')).replaceAll('\r\n', '\n'), before);
+  assert.equal(git(['status', '--porcelain'], upstream), '');
 });
 
 test('overlay entrypoints retain the registered extension identity when Node resolves their files', async t => {
@@ -156,9 +186,9 @@ test('default built-ins use verified VSIXs and retain packaging and localization
   await prepareDistribution(root);
   assert.deepEqual(await fs.readFile(path.resolve(upstream, bundled.vsix)), contents);
   await fs.writeFile(path.join(root, 'config/default-extensions.json'), JSON.stringify([{ ...extension, sha256: '0'.repeat(64) }]));
-  const before = await fs.readFile(path.join(upstream, 'product.json'), 'utf8');
+  const before = await fs.readFile(path.join(upstream, preparedProductPath), 'utf8');
   await assert.rejects(prepareDistribution(root), /does not match the pinned SHA-256/);
-  assert.equal(await fs.readFile(path.join(upstream, 'product.json'), 'utf8'), before);
+  assert.equal(await fs.readFile(path.join(upstream, preparedProductPath), 'utf8'), before);
 });
 
 test('branding changes update previously generated data', async (t) => {
@@ -167,7 +197,7 @@ test('branding changes update previously generated data', async (t) => {
   await fs.writeFile(path.join(root, 'config/product.json'), JSON.stringify({ nameShort: 'My Studio' }));
   const { product } = await prepareDistribution(root);
   assert.equal(product.nameShort, 'My Studio Dev');
-  assert.equal(JSON.parse(await fs.readFile(path.join(upstream, 'product.json'), 'utf8')).nameShort, 'My Studio Dev');
+  assert.equal(JSON.parse(await fs.readFile(path.join(upstream, preparedProductPath), 'utf8')).nameShort, 'My Studio Dev');
 });
 
 test('Web development receives Studio branding, gallery and the correct API version', async (t) => {
@@ -199,7 +229,7 @@ test('additional HTTPS trusted domains are opt-in and persist in desktop and web
   await fs.writeFile(file, JSON.stringify([...defaults, ...extra]));
   process.env[key] = file;
   await prepareDistribution(root);
-  const productFiles = ['product.json', 'product.overrides.json'];
+  const productFiles = [preparedProductPath, 'product.overrides.json'];
   for (const name of productFiles) {
     const product = JSON.parse(await fs.readFile(path.join(upstream, name), 'utf8'));
     assert.deepEqual(product.linkProtectionTrustedDomains, [...defaults, ...extra]);
@@ -227,12 +257,12 @@ test('Workspace Trust can default to off only in the opted-in desktop product', 
   process.env[key] = '1';
   await prepareDistribution(root);
   const readProduct = async name => JSON.parse(await fs.readFile(path.join(upstream, name), 'utf8'));
-  assert.equal((await readProduct('product.json')).workspaceTrustEnabledByDefault, false);
+  assert.equal((await readProduct(preparedProductPath)).workspaceTrustEnabledByDefault, false);
   assert.equal((await readProduct('product.overrides.json')).workspaceTrustEnabledByDefault, undefined);
 
   delete process.env[key];
   await prepareDistribution(root);
-  assert.equal((await readProduct('product.json')).workspaceTrustEnabledByDefault, undefined);
+  assert.equal((await readProduct(preparedProductPath)).workspaceTrustEnabledByDefault, undefined);
 });
 
 test('prepare preserves manual upstream branding changes', async (t) => {
