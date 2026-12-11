@@ -102,6 +102,7 @@ for (const language of ['en', 'zh-cn']) {
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
     for (let count = 0; count < 100; count++) { page = browser.contexts()[0].pages().find(candidate => candidate.url().includes('workbench')); if (page) { break; } await pause(100); }
     assert.ok(page); page.setDefaultTimeout(25_000); page.on('pageerror', error => proof.errors.push(error.message));
+    assert.ok(await (await assistant('A')).locator('#message').isEditable(), 'Assistant input is ready on first project open');
     await page.setViewportSize({ width: 1440, height: 1000 });
     await command('Test: Save clipboard'); clipboardSaved = true;
     await command('Test: Open account');

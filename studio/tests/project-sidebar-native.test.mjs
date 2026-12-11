@@ -14,7 +14,7 @@ const tab = (id, icon = 'layout') => ({ id, viewId: `studio.${id}`, title: id, i
 const assistant = { ...tab('studio-assistant', 'steamharness-bot'), viewId: 'studio.developerAssistant' };
 const board = tab('studio-sidebar.board'), bot = tab('studio-sidebar.bot', 'steamharness-bot');
 
-function fixture({ visible = true, saved, active, whenRestored = Promise.resolve() } = {}) {
+function fixture({ visible = true, saved, active, emptyContainer, whenRestored = Promise.resolve() } = {}) {
   const commands = new Map(), containers = new Map(), views = new Map(), opens = [], registered = [], events = new Set();
   const parts = { AUXILIARYBAR_PART: 'workbench.parts.auxiliarybar' };
   const registry = {
@@ -34,6 +34,7 @@ function fixture({ visible = true, saved, active, whenRestored = Promise.resolve
   let shownView;
   const services = {
     IViewsService: {
+      isViewContainerActive: id => id !== emptyContainer,
       isViewVisible: id => visible && shownView === id && views.get(active)?.some(view => view.id === id),
       openView: async (id, focus) => {
         opens.push({ id, focus });
@@ -111,6 +112,13 @@ test('pending restoration respects a sidebar closed during startup', async () =>
   restore.resolve();
   await restore.promise;
   assert.deepEqual(f.opens, []);
+});
+
+test('opening a project selects the Assistant when the restored Chat container has no views', async () => {
+  const chat = 'workbench.panel.chat';
+  const f = fixture({ active: chat, emptyContainer: chat });
+  await f.sync([assistant]);
+  assert.deepEqual(f.opens, [{ id: assistant.viewId, focus: false }]);
 });
 
 test('syncing Studio tabs leaves an active non-Studio view selected', async () => {

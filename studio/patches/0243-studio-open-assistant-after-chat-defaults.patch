@@ -1,0 +1,29 @@
+diff --git a/src/vs/workbench/browser/parts/auxiliarybar/studioSidebarTabs.ts b/src/vs/workbench/browser/parts/auxiliarybar/studioSidebarTabs.ts
+index 8986531d5ad..33034a9440f 100644
+--- a/src/vs/workbench/browser/parts/auxiliarybar/studioSidebarTabs.ts
++++ b/src/vs/workbench/browser/parts/auxiliarybar/studioSidebarTabs.ts
+@@ -85,7 +85,9 @@ CommandsRegistry.registerCommand('studio.internalSyncSidebarTabs', (accessor, ta
+ 	void layout.whenRestored.then(async () => {
+ 		if (!layout.isVisible(Parts.AUXILIARYBAR_PART)) { return; }
+ 		const active = panes.getActivePaneComposite(location)?.getId();
+-		const restore = active ?? (registered.has(lastActive) ? lastActive : 'studio-assistant');
++		// A disabled Chat container can still be selected even though it has no views.
++		const selected = active && viewsService.isViewContainerActive(active) ? active : undefined;
++		const restore = selected ?? (registered.has(lastActive) ? lastActive : 'studio-assistant');
+ 		const viewId = registered.get(restore)?.tab.viewId;
+ 		if (viewId && !viewsService.isViewVisible(viewId)) {
+ 			await viewsService.openView(viewId, false);
+diff --git a/src/vs/workbench/contrib/chat/browser/chatSetup/chatSetupContributions.ts b/src/vs/workbench/contrib/chat/browser/chatSetup/chatSetupContributions.ts
+index dafd354c00d..571ac487c95 100644
+--- a/src/vs/workbench/contrib/chat/browser/chatSetup/chatSetupContributions.ts
++++ b/src/vs/workbench/contrib/chat/browser/chatSetup/chatSetupContributions.ts
+@@ -825,7 +825,8 @@ export class ChatTeardownContribution extends Disposable implements IWorkbenchCo
+ 				return;
+ 			}
+ 
+-			this.handleChatDisabled(true);
++			// Extension defaults can arrive while the project sidebar is still registering its views.
++			this.handleChatDisabled(e.source !== ConfigurationTarget.DEFAULT);
+ 		}));
+ 
+ 		// Extension installation
