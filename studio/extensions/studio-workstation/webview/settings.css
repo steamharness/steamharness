@@ -203,6 +203,10 @@
 .settings-model-copy { flex: 1; min-width: 0; }
 .settings-model-copy strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; font-size: 12px; }
 .settings-model-name code { flex: 0 1 auto; min-width: 0; max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.settings-model-details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; margin-top: 3px; font-size: 11px; font-weight: 400; line-height: 1.5; }
+.settings-model-capabilities { display: flex; flex-wrap: wrap; gap: 3px; }
+.settings-model-capability { padding-inline: 4px; border: 1px solid var(--vscode-panel-border); border-radius: 3px; }
+.settings-model-token-limit { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .settings-model-default, .settings-model-source-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
 .settings-model-default { flex: 0 0 auto; padding: 0 5px; border-radius: 3px; white-space: nowrap; background: var(--vscode-badge-background, var(--vscode-button-secondaryBackground)); color: var(--vscode-badge-foreground, var(--vscode-foreground)); font-size: 10px; line-height: 18px; }
 .settings-model-default > .codicon { font-size: 12px; }

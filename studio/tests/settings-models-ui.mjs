@@ -82,7 +82,7 @@ try {
     assert.deepEqual(await pane.getByRole('columnheader').allTextContents(), zh ? ['模型', '服务商', '操作'] : ['Model', 'Provider', 'Actions']);
     const firstRow = pane.locator(`[data-model-id="${entry.id}"]`);
     assert.ok((await firstRow.innerText()).includes(zh ? '默认模型' : 'Default model'));
-    assert.equal(await firstRow.locator('.settings-model-brand-minimax').count(), 1, 'API compatibility must not misidentify the model brand');
+    assert.equal(await firstRow.locator('.model-brand-minimax').count(), 1, 'API compatibility must not misidentify the model brand');
     assert.ok((await firstRow.boundingBox()).height <= 40, 'Custom model details fit in a compact row');
     state = { ...state, systemAvailable: true };
     await send({ type: 'settings-models', state });
@@ -141,7 +141,11 @@ try {
 
     const brandModels = ['openai/gpt-6.1-sol', 'anthropic.claude-sonnet-4-5', 'gemini-2.5-pro', 'deepseek-chat', 'qwen3-coder', 'kimi-k2', 'MiniMax-M3', 'doubao-seed-1-6', 'grok-4', 'mistral-large', 'meta-llama/Llama-4', 'glm-4.5'];
     const builtins = brandModels.map((model, index) => ({ id: `system-${index}`, source: 'system', credentialId: 'plan-one', model, name: `Built-in Model ${index}` }));
-    state = { ...state, systemAvailable: true, entries: [...state.entries, ...builtins], providerNames: Object.fromEntries(builtins.map(model => [model.id, 'My AI account'])) };
+    state = {
+      ...state, systemAvailable: true, entries: [...state.entries, ...builtins],
+      providerNames: Object.fromEntries(builtins.map(model => [model.id, 'My AI account'])),
+      modelDetails: { 'system-0': { capabilities: { vision: true, webSearch: true, reasoning: true, toolCalling: true }, contextWindow: 1_048_576, maxTokens: 32_768 } },
+    };
     await send({ type: 'settings-models', state: { ...state, plans: withPlans.plans } });
     assert.equal(await plans.count(), 0, 'Available built-in models replace the offers');
     const systemGroup = pane.locator('[data-model-group="system"]'), customGroup = pane.locator('[data-model-group="third-party"]');
@@ -150,10 +154,19 @@ try {
     assert.equal(await systemGroup.getByRole('button', { name: zh ? '编辑' : 'Edit', exact: true }).count(), 0);
     assert.equal(await systemGroup.getByRole('button', { name: zh ? '删除' : 'Delete', exact: true }).count(), 0);
     assert.equal(await customGroup.locator('[data-model-id]').count(), 1);
-    assert.equal(await systemGroup.locator('.settings-model-brand').count(), brandModels.length, 'Common model families have brand icons');
-    assert.equal(await systemGroup.locator('.settings-model-brand').evaluateAll(icons => icons.every(icon => getComputedStyle(icon).maskImage.includes('data:image/svg+xml'))), true, 'Icons work offline from the bundled stylesheet');
-    assert.equal(await systemGroup.locator('[data-model-id]').evaluateAll(rows => rows.every(row => row.getBoundingClientRect().height <= 40)), true, 'Built-in rows remain compact');
+    assert.equal(await systemGroup.locator('.model-brand').count(), brandModels.length, 'Common model families have brand icons');
+    assert.equal(await systemGroup.locator('.model-brand').evaluateAll(icons => icons.every(icon => getComputedStyle(icon).maskImage.includes('data:image/svg+xml'))), true, 'Icons work offline from the bundled stylesheet');
+    const systemRow = systemGroup.locator('[data-model-id="system-0"]');
+    assert.equal(await systemRow.getByText('My AI account', { exact: true }).count(), 1);
+    assert.equal(await systemRow.getByText(builtins[0].model, { exact: true }).count(), 1);
+    assert.deepEqual(await systemRow.locator('.settings-model-capability').allTextContents(),
+      zh ? ['视觉', '联网搜索', '推理', '工具调用'] : ['Vision', 'Web search', 'Model reasoning', 'Tool calling']);
+    assert.equal(await systemRow.getByText(zh ? '上下文窗口 1,048,576' : 'Context window 1,048,576', { exact: true }).count(), 1);
+    assert.equal(await systemRow.getByText(zh ? '最大输出 32,768' : 'Max output 32,768', { exact: true }).count(), 1);
+    assert.equal(await systemRow.locator('.settings-model-details').evaluate(details => details.scrollWidth <= details.clientWidth), true, 'Details wrap within the model cell');
     const hoverRow = systemGroup.locator('[data-model-id="system-1"]');
+    assert.equal(await hoverRow.getByText(zh ? '上下文窗口 —' : 'Context window —', { exact: true }).count(), 1);
+    assert.equal(await hoverRow.locator('.settings-model-capability').count(), 0);
     await page.evaluate(() => document.documentElement.style.setProperty('--vscode-list-hoverBackground', 'rgba(127, 127, 127, .15)'));
     await hoverRow.hover();
     const hoverBackgrounds = await hoverRow.locator(':scope > *').evaluateAll(cells => cells.map(cell => {
@@ -182,16 +195,17 @@ try {
     assert.equal(await refresh.isDisabled(), true, 'An obsolete reply cannot finish the active refresh');
     await send({ type: 'settings-model-catalog', requestId: request.requestId, message: 'Catalogue offline', state: { ...state, catalogLoading: false, catalogError: 'Catalogue offline' } });
     assert.equal(await systemGroup.locator('[data-model-id]').count(), 12);
+    assert.equal(await systemRow.getByText(zh ? '最大输出 32,768' : 'Max output 32,768', { exact: true }).count(), 1);
     assert.ok((await pane.innerText()).includes('Catalogue offline'));
     await refresh.click(); const retry = await last(); assert.notEqual(retry.requestId, request.requestId);
     builtins[0] = { ...builtins[0], name: 'Updated built-in model' };
-    state = { ...state, entries: [state.entries[0], ...builtins] };
+    state = { ...state, entries: [state.entries[0], ...builtins], modelDetails: { 'system-0': { maxTokens: 65_536 } } };
     await send({ type: 'settings-models', state });
     await send({ type: 'settings-model-catalog', requestId: retry.requestId, catalog: { entries: [] } });
     assert.equal(await refresh.isDisabled(), false);
     assert.ok(!(await pane.innerText()).includes('Catalogue offline'));
-    const systemRow = pane.locator('[data-model-id="system-0"]');
     assert.ok((await systemRow.innerText()).includes('Updated built-in model'));
+    assert.equal(await systemRow.getByText(zh ? '最大输出 65,536' : 'Max output 65,536', { exact: true }).count(), 1);
     await systemRow.getByRole('button', { name: zh ? '设为默认' : 'Set as default', exact: true }).click();
     const preference = await last(); assert.equal(preference.action, 'default'); assert.equal(preference.id, 'system-0');
     state = { ...state, revision: 2, entries: [builtins[0], state.entries[0], ...builtins.slice(1)] };

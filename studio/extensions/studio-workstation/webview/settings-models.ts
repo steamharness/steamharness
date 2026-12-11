@@ -1,6 +1,7 @@
-import { t } from './localization';
+import { locale, t } from './localization';
 import { SettingsDropdown } from './settings-dropdown';
 import { modelIcon } from './model-icons';
+import type { UserModelCapability, UserModelDetails } from '../src/user-model-catalog-types';
 import type { UserModelEntry, UserModelsState } from '../src/user-model-types';
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className = ''): HTMLElementTagNameMap[K] {
@@ -13,13 +14,33 @@ function icon(name: string): HTMLElement {
   const result = node('span', undefined, `codicon codicon-${name}`); result.setAttribute('aria-hidden', 'true'); return result;
 }
 
+function builtInModelDetails(details?: UserModelDetails): HTMLElement {
+  const information = node('div', undefined, 'settings-model-details muted');
+  const capabilityLabels: [UserModelCapability, string][] = [
+    ['vision', t('Vision')], ['webSearch', t('Web search')], ['reasoning', t('Model reasoning')], ['toolCalling', t('Tool calling')],
+  ];
+  const capabilities = node('div', undefined, 'settings-model-capabilities');
+  for (const [key, label] of capabilityLabels) {
+    if (details?.capabilities?.[key]) capabilities.append(node('span', label, 'settings-model-capability'));
+  }
+  if (capabilities.childElementCount) information.append(capabilities);
+
+  const format = new Intl.NumberFormat(locale());
+  const tokens = (value?: number) => value === undefined ? '—' : format.format(value);
+  information.append(
+    node('span', t('Context window {0}', tokens(details?.contextWindow)), 'settings-model-token-limit'),
+    node('span', t('Max output {0}', tokens(details?.maxTokens)), 'settings-model-token-limit'),
+  );
+  return information;
+}
+
 const protocols = [
   { value: 'openai-responses', label: 'OpenAI Responses' },
   { value: 'openai-completions', label: 'OpenAI Chat Completions' },
   { value: 'anthropic-messages', label: 'Anthropic Messages' },
 ];
 
-/** The page receives model references only. Secrets live solely in a transient password input. */
+/** Secrets live solely in a transient password input. */
 export class SettingsModels {
   private state: UserModelsState = { revision: 0, entries: [], systemAvailable: false };
   private readonly list = node('div', undefined, 'settings-model-list');
@@ -265,6 +286,7 @@ export class SettingsModels {
         if (entry.id === defaultId) { const badge = node('span', undefined, 'settings-model-default'); badge.append(icon('check'), node('span', t('Default model'))); title.append(badge); }
         if (entry.name !== entry.model) { const id = node('code', entry.model, 'muted'); id.title = entry.model; title.append(id); }
         copy.append(title);
+        if (entry.source === 'system') copy.append(builtInModelDetails(this.state.modelDetails?.[entry.id]));
         identity.append(modelIcon(entry.model, entry.source === 'system' ? 'sparkle' : 'plug'), copy); name.append(identity);
         const source = node('td'); const provider = node('div', undefined, 'settings-model-provider');
         if (entry.source === 'system') {

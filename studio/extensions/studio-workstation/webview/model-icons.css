@@ -1,14 +1,14 @@
 /* Lobe Icons, MIT: ../../../../shared/model-icons/LICENSE. Resources are inlined by scripts/build-extension.mjs. */
-.settings-model-brand { display: inline-block; flex: 0 0 16px; width: 16px; height: 16px; background-color: currentColor; mask: center / contain no-repeat; }
-.settings-model-brand-openai { mask-image: url('${model:openai}'); }
-.settings-model-brand-claude { mask-image: url('${model:claude}'); }
-.settings-model-brand-gemini { mask-image: url('${model:gemini}'); }
-.settings-model-brand-deepseek { mask-image: url('${model:deepseek}'); }
-.settings-model-brand-qwen { mask-image: url('${model:qwen}'); }
-.settings-model-brand-kimi { mask-image: url('${model:kimi}'); }
-.settings-model-brand-minimax { mask-image: url('${model:minimax}'); }
-.settings-model-brand-doubao { mask-image: url('${model:doubao}'); }
-.settings-model-brand-grok { mask-image: url('${model:grok}'); }
-.settings-model-brand-mistral { mask-image: url('${model:mistral}'); }
-.settings-model-brand-meta { mask-image: url('${model:meta}'); }
-.settings-model-brand-zhipu { mask-image: url('${model:zhipu}'); }
+.model-brand { display: inline-block; flex: 0 0 16px; width: 16px; height: 16px; background-color: currentColor; mask: center / contain no-repeat; }
+.model-brand-openai { mask-image: url('${model:openai}'); }
+.model-brand-claude { mask-image: url('${model:claude}'); }
+.model-brand-gemini { mask-image: url('${model:gemini}'); }
+.model-brand-deepseek { mask-image: url('${model:deepseek}'); }
+.model-brand-qwen { mask-image: url('${model:qwen}'); }
+.model-brand-kimi { mask-image: url('${model:kimi}'); }
+.model-brand-minimax { mask-image: url('${model:minimax}'); }
+.model-brand-doubao { mask-image: url('${model:doubao}'); }
+.model-brand-grok { mask-image: url('${model:grok}'); }
+.model-brand-mistral { mask-image: url('${model:mistral}'); }
+.model-brand-meta { mask-image: url('${model:meta}'); }
+.model-brand-zhipu { mask-image: url('${model:zhipu}'); }

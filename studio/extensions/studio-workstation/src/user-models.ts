@@ -2,6 +2,7 @@ import type * as vscode from 'vscode';
 import { parseAgentModels } from '../../../../shared/project-configuration/agent-models';
 import { t } from './localization';
 import type { ConfiguredAgentModel, UserModelsState, UserModelCatalogProvider, UserModelCatalog, UserModelWriteLock } from './user-model-types';
+import type { UserModelDetails } from './user-model-catalog-types';
 import type { UserModelPlans } from './user-model-plan-types';
 
 export const USER_MODELS_SECRET = 'studio.agent.models';
@@ -26,6 +27,7 @@ export class UserModels implements vscode.Disposable {
   private provider?: UserModelCatalogProvider;
   private systemModels: Extract<ConfiguredAgentModel, { source: 'system' }>[] = [];
   private providerNames: Record<string, string> = {};
+  private modelDetails: Record<string, UserModelDetails> = {};
   private catalogError?: string;
   private catalogAbort?: AbortController;
   private catalogPending?: Promise<UserModelCatalog>;
@@ -74,6 +76,7 @@ export class UserModels implements vscode.Disposable {
   private clearCatalog(): void {
     this.catalogAbort?.abort(); this.catalogAbort = undefined; this.catalogPending = undefined;
     this.systemModels = []; this.providerNames = {}; this.catalogError = undefined; this.catalogValue = undefined;
+    this.modelDetails = {};
     this.invalidatePlans(); this.plansValue = undefined;
   }
   private invalidatePlans(): void {
@@ -94,6 +97,7 @@ export class UserModels implements vscode.Disposable {
     const controller = new AbortController(); this.catalogAbort = controller; this.catalogError = undefined;
     const pending = this.loadCatalog(controller.signal).then(async catalog => {
       const providers: Record<string, string> = {}, seen = new Set<string>();
+      const details: Record<string, UserModelDetails> = {};
       const models = await Promise.all(catalog.entries.flatMap(credential => credential.models.map(async model => {
         const reference = JSON.stringify([credential.id, model.id]);
         if (seen.has(reference)) return undefined;
@@ -101,10 +105,12 @@ export class UserModels implements vscode.Disposable {
         const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(reference));
         const id = `system_${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')}`;
         providers[id] = credential.name;
+        if (model.details) details[id] = structuredClone(model.details);
         return parseAgentModels([{ id, name: model.name, model: model.id, source: 'system', credentialId: credential.id }])[0] as Extract<ConfiguredAgentModel, { source: 'system' }>;
       })));
       if (controller.signal.aborted || this.disposed || this.catalogAbort !== controller) throw new Error(t('Model catalogue changed. Refresh and try again.'));
       this.systemModels = models.filter((model): model is NonNullable<typeof model> => !!model); this.providerNames = providers;
+      this.modelDetails = details;
       if (this.systemModels.length || catalog.unavailable) { this.invalidatePlans(); this.plansValue = undefined; }
       this.catalogValue = { value: structuredClone(catalog), checkedAt: Date.now() };
       return catalog;
@@ -154,12 +160,17 @@ export class UserModels implements vscode.Disposable {
   }
   state(): UserModelsState {
     const providerNames: Record<string, string> = {};
+    const modelDetails: Record<string, UserModelDetails> = Object.create(null);
     for (const model of this.effectiveModels()) if (model.source === 'system') {
       const reference = this.systemModels.find(entry => entry.credentialId === model.credentialId && entry.model === model.model);
-      if (reference) providerNames[model.id] = this.providerNames[reference.id]!;
+      if (reference) {
+        providerNames[model.id] = this.providerNames[reference.id]!;
+        const details = this.modelDetails[reference.id];
+        if (details) modelDetails[model.id] = structuredClone(details);
+      }
     }
     return { revision: this.stored.revision, systemAvailable: !!this.provider, error: this.error,
-      catalogLoading: !!this.catalogPending, catalogError: this.catalogError, providerNames,
+      catalogLoading: !!this.catalogPending, catalogError: this.catalogError, providerNames, modelDetails,
       ...(this.canShowPlans() && (this.plansAbort || this.plansValue || this.plansCheckedAt !== undefined) ? { plans: {
         loading: !!this.plansAbort, failed: this.plansFailed,
         catalog: this.plansValue && structuredClone(this.plansValue),

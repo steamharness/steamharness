@@ -153,22 +153,29 @@ test('all built-in models load without saving and only the default reference is 
   f.store.dispose(); other.dispose();
 });
 
-test('refresh is deduplicated, preserves available models on failure and updates names from the catalogue', async () => {
+test('refresh is deduplicated, keeps selected models and details on failure, and updates them from the catalogue', async () => {
   const f = fixture(); let calls = 0, fail = false, response = catalog();
   f.store.registerCatalogProvider({ load: async () => { calls++; if (fail) throw new Error('Offline'); return response; } });
   await Promise.all([f.store.refreshCatalog(), f.store.refreshCatalog()]);
   assert.equal(calls, 1);
   const id = f.store.models()[0].id;
-  response = catalog([{ id: system.model, name: 'New catalogue name' }, { id: system.model, name: 'Duplicate' }, { id: 'another-model', name: 'Second model' }]);
+  await f.update({ action: 'default', id });
+  const details = { capabilities: { reasoning: true }, contextWindow: 128_000, maxTokens: 32_000 };
+  response = catalog([{ id: 'another-model', name: 'Second model' }, { id: system.model, name: 'New catalogue name', details }, { id: system.model, name: 'Duplicate' }]);
   await f.store.refreshCatalog();
   assert.equal(f.store.models().length, 2);
   assert.equal(f.store.models()[0].id, id);
   assert.equal(f.store.models()[0].name, 'New catalogue name');
+  assert.equal(f.store.models()[0].details, undefined);
+  assert.deepEqual(f.store.state().modelDetails[id], details);
+  assert.ok(!f.values.get(USER_MODELS_SECRET).includes('contextWindow'));
   fail = true; await assert.rejects(f.store.refreshCatalog(), /Offline/);
   assert.equal(f.store.state().catalogError, 'Offline'); assert.equal(f.store.models().length, 2);
+  assert.deepEqual(f.store.state().modelDetails[id], details);
   assert.equal(f.store.state().catalogLoading, false);
   fail = false; response = catalog([]); await f.store.refreshCatalog();
   assert.equal(f.store.models().length, 0); assert.equal(f.store.state().catalogError, undefined);
+  assert.equal(Object.keys(f.store.state().modelDetails).length, 0);
   f.store.dispose();
 });
 
@@ -179,12 +186,15 @@ test('account switches, sign-out and provider replacement ignore late results an
   const first = f.store.refreshCatalog();
   f.store.setConnection({ serverUrl: 'https://server.test', accessToken: 'test-account-one' });
   const second = f.store.refreshCatalog();
-  requests[1].resolve(catalog()); await second;
+  requests[1].resolve(catalog([{ id: system.model, name: 'First account model', details: { contextWindow: 1_000_000 } }])); await second;
   assert.equal(f.store.models().length, 2);
+  const firstAccountModel = f.store.models().find(model => model.source === 'system');
+  assert.equal(f.store.state().modelDetails[firstAccountModel.id].contextWindow, 1_000_000);
   requests[0].resolve(catalog([{ id: 'obsolete', name: 'Obsolete' }])); await assert.rejects(first, /changed/);
   assert.ok(!JSON.stringify(f.store.models()).includes('Obsolete'));
   f.store.setConnection({ serverUrl: 'https://server.test', accessToken: 'test-account-two' });
   assert.equal(f.store.models().length, 1, 'Old account models disappear immediately');
+  assert.equal(Object.keys(f.store.state().modelDetails).length, 0);
   assert.equal(f.store.models()[0].id, third.id); assert.equal(requests[0].signal.aborted, true);
   const thirdRequest = f.store.refreshCatalog();
   f.store.setConnection(undefined);
@@ -204,8 +214,9 @@ test('legacy system IDs remain usable while names and availability come from the
   const f = fixture();
   f.values.set(USER_MODELS_SECRET, JSON.stringify({ version: 1, revision: 2, models: [system, third] }));
   await f.store.reload(); assert.deepEqual(f.store.models().map(model => model.id), ['custom']);
-  const registration = f.store.registerCatalogProvider({ load: async () => catalog() }); await f.store.refreshCatalog();
+  const registration = f.store.registerCatalogProvider({ load: async () => catalog([{ id: system.model, name: 'Subscribed model', details: { maxTokens: 8000 } }]) }); await f.store.refreshCatalog();
   assert.equal(f.store.models()[0].id, system.id); assert.equal(f.store.models()[0].name, 'Subscribed model');
+  assert.equal(f.store.state().modelDetails[system.id].maxTokens, 8000);
   await assert.rejects(f.update({ action: 'save', model: system }), /managed/);
   await assert.rejects(f.update({ action: 'save', model: { ...third, id: system.id } }), /managed/);
   registration.dispose(); await f.update({ action: 'save', model: { ...third, name: 'Edited custom' } });
