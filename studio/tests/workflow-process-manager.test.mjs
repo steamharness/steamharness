@@ -17,7 +17,7 @@ const { ProjectProcessManager } = await import('../extensions/studio-workstation
 const { startProjectCli } = await import('../extensions/studio-workstation/src/workflow-cli-process.ts');
 const { startStudioControlBridge } = await import('../extensions/studio-workstation/src/studio-control-bridge.ts');
 
-test('a detached project survives a host exit, shares compatible leases, and stops only on retirement', { timeout: 30_000 }, async t => {
+test('a detached project survives a host exit, shares compatible leases, and refreshes user models on reattach', { timeout: 30_000 }, async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-process-manager-')));
   const service = path.join(root, 'service.cjs'), client = path.join(root, 'client.cjs');
   const project = path.join(root, 'project'), cli = path.join(project, 'node_modules', '@steamharness', 'cli');
@@ -68,9 +68,15 @@ test('a detached project survives a host exit, shares compatible leases, and sto
   await writeFile(path.join(cli, 'package.json'), JSON.stringify({ name: '@steamharness/cli', version: '1.0.0', bin: './fixture.cjs' }));
   const id = 'f31ce55e-efd1-4d89-8b7a-bab252c0338d', entries = [{ entryId: 'main' }, { entryId: 'other' }];
   const completed = path.join(root, 'finished.txt'), gate = path.join(root, 'release.txt');
+  const settings = (...models) => ({ agent: { permissionPolicy: 'auto', models: models.map(model => ({
+    id: model, name: model, model, source: 'system', credentialId: 'system-provider',
+  })) } });
+  const originalSettings = settings('default-model', 'removed-model');
+  const refreshedSettings = settings('default-model', 'new-model');
   await writeFile(path.join(cli, 'fixture.cjs'), `const { createServer } = require('node:http'), { existsSync, appendFileSync } = require('node:fs');
-    let auth, work, status = 'idle';
+    let auth, work, userSettings, status = 'idle';
     const server = createServer(async (req, res) => {
+      if (req.url === '/user-settings') return res.end(JSON.stringify(userSettings));
       if (req.url === '/start' && status === 'idle') {
         status = 'running';
         work = setInterval(() => {
@@ -88,25 +94,45 @@ test('a detached project survives a host exit, shares compatible leases, and sto
     });
     const lines = require('node:readline').createInterface({ input: process.stdin });
     lines.once('line', () => server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ type: 'ready', protocolVersion: 1,
-      hostProtocolVersion: 1, localStorageVersion: 2, accountProtocolVersion: 1, entriesProtocolVersion: 1, url: 'http://127.0.0.1:' + server.address().port
+      hostProtocolVersion: 1, localStorageVersion: 2, accountProtocolVersion: 1, entriesProtocolVersion: 1, userSettingsProtocolVersion: 1,
+      url: 'http://127.0.0.1:' + server.address().port
       + '/entries/main/#session=' + 'a'.repeat(64), project: { id: ${JSON.stringify(id)}, entries: ${JSON.stringify(entries)} } }))));
     lines.on('line', line => { const msg = JSON.parse(line); if (msg.type === 'auth') auth = msg.connection?.accessToken;
+      if (msg.type === 'configure' || msg.type === 'user-settings') userSettings = msg.userSettings;
       if (msg.type === 'close') { clearInterval(work); server.close(); lines.close(); process.stdin.pause(); } });`);
   const options = { projectDir: project, dataDir: data, nodePath: process.execPath, theme: 'dark', surface: 'editor', expectedProjectId: id, entryId: 'main' };
   const managed = { key: 'project/editor', sources: [project], release: false, entries };
   const request = async (url, route = '/') => (await fetch(new URL(route, url), { signal })).json();
-  const until = async read => { for (;;) { signal.throwIfAborted(); const value = await read(); if (value) return value; await delay(50, undefined, { signal }); } };
+  const until = async (read, lifetime = signal) => {
+    for (;;) {
+      lifetime.throwIfAborted();
+      const value = await read();
+      if (value) return value;
+      await delay(50, undefined, { signal: lifetime });
+    }
+  };
+  const waitForSettings = async (url, expected) => {
+    const expectedIds = expected.agent.models.map(({ id }) => id);
+    const published = await until(async () => {
+      const current = await request(url, '/user-settings');
+      return JSON.stringify(current.agent.models.map(({ id }) => id)) === JSON.stringify(expectedIds) ? current : undefined;
+    }, AbortSignal.any([signal, AbortSignal.timeout(3_000)]));
+    assert.deepEqual(published, expected);
+  };
   // A separate process stands in for the native UI's Node extension host. Its
   // socket (including stdio to the test) disappears on a real abrupt exit.
   window = spawn(process.execPath, ['-e', `const { startProjectCli, ProjectProcessManager } = require(${JSON.stringify(client)});
-    startProjectCli({ ...${JSON.stringify(options)}, managed: { ...${JSON.stringify(managed)}, manager: new ProjectProcessManager(${JSON.stringify(data)}, ${JSON.stringify(service)}) } })
+    startProjectCli({ ...${JSON.stringify({ ...options, userSettings: originalSettings })}, managed: { ...${JSON.stringify(managed)}, manager: new ProjectProcessManager(${JSON.stringify(data)}, ${JSON.stringify(service)}) } })
       .then(session => process.send(session.ready.url)).catch(error => { console.error(error); process.exitCode = 1; });`],
     { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
   const [url] = await once(window, 'message', { signal });
-  const connect = async (manager, entryId = 'main', studioControl) => {
-    const session = await startProjectCli({ ...options, entryId, studioControl, dataDir: manager === other ? otherData : data, signal,
+  const connect = async (manager, entryId = 'main', studioControl, userSettings) => {
+    const session = await startProjectCli({ ...options, entryId, studioControl, userSettings, dataDir: manager === other ? otherData : data, signal,
       managed: { ...managed, key: studioControl ? 'project/control' : managed.key, manager } });
-    clients.push(session); return session;
+    clients.push(session);
+    // A workbench sends its current snapshot after each lease is ready.
+    if (userSettings) session.updateUserSettings(userSettings);
+    return session;
   };
   const attached = await connect(manager, 'other');
   assert.equal(new URL(attached.ready.url).pathname, '/entries/other/');
@@ -116,7 +142,14 @@ test('a detached project survives a host exit, shares compatible leases, and sto
   await until(async () => (await request(url)).auth === 'first-host');
   await attached.close();
   const exited = once(window, 'exit', { signal }); window.kill('SIGKILL'); await exited;
-  const resumed = await connect(manager);
+  assert.deepEqual(await request(url, '/user-settings'), originalSettings);
+  const resumed = await connect(manager, 'main', undefined, refreshedSettings);
+  await waitForSettings(resumed.ready.url, refreshedSettings);
+  const otherLease = await connect(manager, 'other', undefined, originalSettings);
+  await waitForSettings(resumed.ready.url, originalSettings);
+  await otherLease.close();
+  resumed.updateUserSettings(refreshedSettings);
+  await waitForSettings(resumed.ready.url, refreshedSettings);
   assert.deepEqual(await request(resumed.ready.url), { pid: original.pid, status: 'running', auth: 'first-host' });
   resumed.updateAuth({ serverUrl: 'https://test.invalid', accessToken: 'same-account-new-session' });
   await resumed.close();

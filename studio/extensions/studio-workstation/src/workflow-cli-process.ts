@@ -371,9 +371,13 @@ export async function startProjectCli(options: {
       }),
       updateUserSettings: settings => {
         if (closing || finished || ready.userSettingsProtocolVersion !== 1) { return; }
-        const key = JSON.stringify(settings);
-        if (key === userSettingsKey) { return; }
-        userSettingsKey = key;
+        // A managed CLI can retain settings after a workbench disconnects and accept updates from other leases.
+        // Its runtime deduplicates settings against the snapshot it actually holds.
+        if (!transport) {
+          const key = JSON.stringify(settings);
+          if (key === userSettingsKey) { return; }
+          userSettingsKey = key;
+        }
         rememberModels(settings);
         child.stdin?.write(`${JSON.stringify({ type: 'user-settings', userSettings: settings })}\n`);
       },
