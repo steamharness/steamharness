@@ -25,6 +25,7 @@ it('lists and previews the selected agent through the real worker and authentica
     devDependencies: { steamharness: version }, defaultEntry: 'main', entries: [
       { entryId: 'main', name: 'Main', type: 'bot', root: '.', entry: 'index.ts' },
       { entryId: 'child', name: 'Child', type: 'bot', root: 'child', entry: 'index.ts' },
+      { entryId: 'llm', name: 'LLM', type: 'bot', root: 'llm', entry: 'index.ts' },
       { entryId: 'plain', name: 'Plain workflow', type: 'workflow', root: 'plain', entry: 'index.ts' },
     ] }));
   await mkdir(path.join(root, 'guides', 'large'), { recursive: true });
@@ -56,6 +57,10 @@ prepareInput(input, ) { return {}; }
       steamharness.defineEntrypoint({ id: 'plain', title: 'Plain', workflow: plain, createInput() { return {}; } }),
     ] });
   `);
+  await mkdir(path.join(root, 'resources/skills/ideas'), { recursive: true });
+  await writeFile(path.join(root, 'resources/handbook.md'), 'Handbook');
+  await writeFile(path.join(root, 'resources/skills/ideas/SKILL.md'), '# Shared ideas');
+  await writeFile(path.join(root, 'llm/index.ts'), 'export const executor = steamharness.defineBot({ engine: "llm", llm: {} });');
   const runtime = createWebRuntime(root, path.join(testDataDirectory(root)), () => undefined);
   const app = await startEntryWebServer({ projectDir: root, dataDir: path.join(testDataDirectory(root)), runtime });
   try {
@@ -78,7 +83,9 @@ prepareInput(input, ) { return {}; }
       body: JSON.stringify({ type: 'project-mention-files', requestId: 'denied', query: '' }) });
     expect(deniedFiles.status).toBe(401);
     expect(guides).toEqual([
+      expect.objectContaining({ id: 'project:ideas', source: 'project' }),
       { id: 'project:large', name: 'large', description: 'Full project guide', source: 'project' },
+      expect.objectContaining({ id: 'project:project-resources', source: 'project' }),
       expect.objectContaining({ id: 'builtin:i-have-adhd', source: 'builtin' }),
     ]);
     expect(JSON.stringify(guides)).not.toContain(root);
@@ -92,8 +99,12 @@ prepareInput(input, ) { return {}; }
     expect(unauthorized.status).toBe(401);
     const inspection = await runtime.inspect([root]); expect(inspection.errors).toEqual([]);
     const wrapped = { ...inspection.projects.find(project => project.entryId === 'child')!, uri: 'file:///child' };
-    expect((await runtime.listSkills!(wrapped)).map(guide => guide.id)).toEqual(['project:child', 'builtin:i-have-adhd']);
+    expect((await runtime.listSkills!(wrapped)).map(guide => guide.id)).toEqual(['project:child', 'project:ideas', 'project:project-resources', 'builtin:i-have-adhd']);
     expect((await runtime.readSkill!(wrapped, 'project:child')).content).toContain('Child entry guide');
+    const llm = { ...inspection.projects.find(project => project.entryId === 'llm')!, uri: 'file:///llm' };
+    expect((await runtime.listSkills!(llm)).map(guide => guide.id)).toEqual(['project:ideas', 'project:project-resources', 'builtin:i-have-adhd']);
+    expect((await runtime.readSkill!(llm, 'project:ideas')).content).toBe('# Shared ideas');
+    expect((await runtime.readSkill!(llm, 'project:project-resources')).content).toMatch(/Project resources/);
     const workflow = { ...inspection.projects.find(project => project.entryId === 'plain')!, uri: 'file:///plain' };
     expect(await runtime.listSkills!(workflow, 'plain')).toEqual([]);
     await expect(runtime.readSkill!(workflow, 'project:child', 'plain')).rejects.toThrow('does not declare');

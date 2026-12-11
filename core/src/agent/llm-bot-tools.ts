@@ -4,6 +4,9 @@ import { createProjectToolPermissionContext, normalizeToolPermissionDefinitions,
 import type { NodeContext } from "../types/index";
 import { HarnessError } from "../workflow/errors";
 import { getHostUserSettings } from "../user-settings";
+import { addProjectResourceSkill, botResourcesDirectory } from "../project-resources";
+import { readFolderBotProfile } from "../executor/folder-context";
+import { createSkillTools, SKILL_TOOL_NAME } from "./skills";
 import { currentBotRequestId } from "./bot-lifecycle";
 import { BOT_FILES_SYSTEM_PROMPT, BOT_FILE_TOOL_DEFINITIONS, BOT_FILE_TOOL_NAMES, createBotFileTools, resolveBotFiles } from "./bot-files";
 import { BOT_ARTIFACT_GUIDANCE, BOT_ARTIFACT_TOOL, createBotArtifactTool } from "./bot-artifact";
@@ -35,6 +38,9 @@ export async function createLLMBotToolRunner(
   permissionPolicy?: unknown,
   localConversation = true,
 ) {
+  const resources = botResourcesDirectory(context.runtimeInfo);
+  definitions = addProjectResourceSkill(definitions, resources) ?? definitions;
+  const selectedSkills = readFolderBotProfile(context)?.skills;
   const selectedPolicy = permissionPolicy ?? (localConversation ? getHostUserSettings()?.agent.permissionPolicy : undefined);
   context = context.toolPermissions ? context : { ...context, toolPermissions: createProjectToolPermissionContext({ definitions, userInput: context.userInput,
     projectName: "bot", runId: String(context.metadata?.runId ?? "run") }) };
@@ -47,7 +53,13 @@ export async function createLLMBotToolRunner(
   const workdir = path.resolve(context.folderContext?.directory ?? String(context.metadata?.executionWorkdir ?? process.cwd()));
   const builtin = createBuiltinAgentTools({ Type, scope: { workdir, allowedDirectories: [workdir] }, engine: "llm", runtimeInfo: context.runtimeInfo,
     botFiles: readOnly ? undefined : files });
-  if (files) builtin.push(...createBotFileTools(files, readOnly));
+  if (resources) {
+    builtinNames.add(SKILL_TOOL_NAME);
+    if (enabled.has(SKILL_TOOL_NAME) && selectedSkills !== "off") {
+      builtin.push(...await createSkillTools({ directories: [], resources, includeBuiltins: true, selected: selectedSkills, Type }));
+    }
+  }
+  if (files) builtin.push(...createBotFileTools(files, readOnly, resources));
   const delivery = !readOnly && localConversation && enabled.has(BOT_ARTIFACT_TOOL.name) ? createBotArtifactTool(context) : undefined;
   if (delivery) builtin.push(delivery);
   const created = factory && [...enabled].some(name => !builtinNames.has(name)) ? await factory(context) : undefined;

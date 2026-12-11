@@ -49,6 +49,7 @@ import {
 } from "./plan";
 import { createAgentRuntime, resolveAgentWorkdir, type AgentRuntimeInternalOptions } from "./runtime";
 import { createSkillTools } from "./skills";
+import { botResourcesDirectory } from "../project-resources";
 import { BOT_SETTINGS_GUIDANCE, BOT_SETTINGS_TOOLS, botSettingsTools } from "./bot-settings";
 import { getUserSettings } from "../user-settings";
 import { BOT_MEMORY_SYSTEM_PROMPT, BOT_MEMORY_TOOL_NAMES, botMemoryDirectoryGuidance, createBotMemoryRecall, createBotMemoryTools, isBotMemoryEnabled } from "./memory";
@@ -258,8 +259,9 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
     // would fail on an "unknown model" before the bridge is ever considered.
     await retryAgentConfigurationAccess(assertCurrentProjectConfigurationAccess, { signal: context.abortSignal });
     const profile = readFolderBotProfile(context);
+    const resources = botResourcesDirectory(context.runtimeInfo);
     assertFolderBotModel(input, this.options, profile?.modelId);
-    if (Array.isArray(profile?.skills) && (!this.options.skills || context.toolPermissions?.getTool("skill")?.enabled === false)) {
+    if (Array.isArray(profile?.skills) && ((!this.options.skills && !resources) || context.toolPermissions?.getTool("skill")?.enabled === false)) {
       throw new HarnessError({ type: "input_validation", message: "The skills selected in this folder Bot profile are unavailable for the source project." });
     }
     const system = await resolveAgentSystemAIInput({ ...input,
@@ -302,10 +304,11 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
         const created = await this.options.createTools(context);
         toolSet = Array.isArray(created) ? { tools: created } : created;
       }
-      if (profile?.skills !== "off" && this.options.skills && context.toolPermissions?.getTool("skill")?.enabled !== false) {
+      if (profile?.skills !== "off" && (this.options.skills || resources) && context.toolPermissions?.getTool("skill")?.enabled !== false) {
         const gate = createToolApprovalGate();
-        const roots = this.options.skills.directories.map(directory => path.resolve(String(context.metadata?.entryRootDir ?? process.cwd()), directory));
-        const skills = await createSkillTools({ directories: roots, selected: profile?.skills, approve: async (name, args) => { await gate.approve({ name, arguments: args }, context); } });
+        const roots = (this.options.skills?.directories ?? []).map(directory => path.resolve(String(context.metadata?.entryRootDir ?? process.cwd()), directory));
+        const skills = await createSkillTools({ directories: roots, resources, includeBuiltins: !!resources, selected: profile?.skills,
+          approve: async (name, args) => { await gate.approve({ name, arguments: args }, context); } });
         toolSet = { ...toolSet, tools: [...(toolSet?.tools ?? []), ...skills] };
       }
       if (bot) {
@@ -326,7 +329,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
           })) : [];
         const memoryTools = isBotMemoryEnabled(context, bot.memoryDefaultEnabled)
           ? createBotMemoryTools({ context, defaultEnabled: bot.memoryDefaultEnabled, input: runInput, readOnly }) : [];
-        const fileTools = botFiles ? createBotFileTools(botFiles, readOnly) : [];
+        const fileTools = botFiles ? createBotFileTools(botFiles, readOnly, resources) : [];
         if (delivery) fileTools.push(delivery);
         if (delivery && botFiles && context.toolPermissions?.getTool(BOT_JSON_SUMMARY_DEFINITION.name)?.enabled !== false) fileTools.push(createBotJsonSummaryTool(botFiles));
         if (settingsTools.length || memoryTools.length || fileTools.length || credentialTool || credentialUseTool) toolSet = { ...toolSet, tools: [...(toolSet?.tools ?? []), ...settingsTools, ...memoryTools, ...fileTools, ...(credentialTool ? [credentialTool] : []), ...(credentialUseTool ? [credentialUseTool] : [])] };

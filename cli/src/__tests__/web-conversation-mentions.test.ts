@@ -116,6 +116,16 @@ describe('Conversation @ menu', () => {
     f.type('@skill:maint'); f.key('Enter'); expect(f.textarea.value).toBe('@skill:Maintain ');
   });
 
+  it('selects the fixed project resources guide and skills from the shared catalog', () => {
+    const f = fixture(); f.type('@skill:');
+    f.reply('project-skills', [
+      { id: 'project:project-resources', name: 'project-resources', description: 'List and read project resources', source: 'project' },
+      { id: 'project:ideas', name: 'ideas', description: 'Shared guide', source: 'project' },
+    ]);
+    f.type('@skill:project-res'); f.key('Enter'); expect(f.mentions.text()).toBe('@skill:project-resources ');
+    f.type('@skill:ideas'); f.key('Enter'); expect(f.mentions.text()).toBe('@skill:ideas ');
+  });
+
   it('shows project-relative paths for files with the same basename and inserts the selected reference', () => {
     const f = fixture(); f.type('@file:RECORD'); vi.advanceTimersByTime(150);
     const names = ['RECORD.md', 'docs/RECORD.md', 'benchmark/notes/RECORD.md'];

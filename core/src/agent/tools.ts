@@ -11,6 +11,7 @@ import type { AgentQuestion } from "./types";
 import { pageInteger } from "./result-pages";
 import { setTimeout as delay } from "node:timers/promises";
 import { readAgentRuntimeInfo, readRuntimeInfo, type ProjectRuntimeInfo } from "../runtime-info";
+import { assertProjectResourceWritable, botResourcesDirectory } from "../project-resources";
 import { BOT_FILE_AREAS, type BotFileArea, type BotFileWorkspace } from "../runtime-storage/bot-files";
 
 /**
@@ -153,6 +154,7 @@ export function createBuiltinAgentTools(input: {
   engine?: "llm";
   botFiles?: BotFileWorkspace;
 }): AgentTool[] {
+  const resources = botResourcesDirectory(input.runtimeInfo);
   let readable = input;
   const uploads = input.runtimeInfo?.uploadDirectory;
   if (uploads) {
@@ -162,8 +164,8 @@ export function createBuiltinAgentTools(input: {
   }
   return [
     createReadTool(readable),
-    createWriteTool(input),
-    createEditTool(input),
+    createWriteTool(input, resources),
+    createEditTool(input, resources),
     createBashTool(input),
     createGrepTool(readable),
     createFindTool(readable),
@@ -275,7 +277,7 @@ function createReadTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolSc
   };
 }
 
-function createWriteTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolScope }) {
+function createWriteTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolScope }, resources?: string) {
   return {
     name: "write",
     label: "Write",
@@ -287,6 +289,7 @@ function createWriteTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolS
     }),
     async execute(_toolCallId: string, params: { path: string; content: string }) {
       const file = await resolveInsideScope(scope, params.path);
+      await assertProjectResourceWritable(resources, file);
       await fs.mkdir(path.dirname(file), { recursive: true });
       await fs.writeFile(file, params.content, "utf8");
       return {
@@ -297,7 +300,7 @@ function createWriteTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolS
   };
 }
 
-function createEditTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolScope }) {
+function createEditTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolScope }, resources?: string) {
   return {
     name: "edit",
     label: "Edit",
@@ -318,6 +321,7 @@ function createEditTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolSc
       params: { path: string; edits: Array<{ oldText: string; newText: string }> },
     ) {
       const file = await resolveInsideScope(scope, params.path);
+      await assertProjectResourceWritable(resources, file);
       let text = await fs.readFile(file, "utf8");
       let applied = 0;
 

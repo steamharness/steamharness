@@ -122,8 +122,10 @@ async function copyAsset(sourceRoot: string, targetRoot: string, relative: strin
   }
   await writeFile(target, bytes, { mode: stat.mode & 0o777 });
 }
-async function selectedAssets(root: string, patterns: string[]): Promise<string[]> {
-  const files = await sourceFiles(root), selected = new Set<string>();
+async function selectedAssets(root: string, patterns: string[], includeResources = false): Promise<string[]> {
+  if (!patterns.length && !includeResources) return [];
+  const files = await sourceFiles(root);
+  const selected = new Set(includeResources ? files.filter(file => file.startsWith("resources/")) : []);
   for (const pattern of patterns) {
     releasePath(pattern, true);
     const matches = files.filter(file => path.matchesGlob(file, pattern) || file.startsWith(pattern + "/"));
@@ -239,7 +241,7 @@ export async function buildProjectRelease(directory: string, options: ReleaseOpt
       await writeJson(stage, `${targetRoot}/structure.json`, { version: 1, report: portable, scripts: sanitizeStructure(scripts, root, artifactFile), agentModels: inspectProjectAgentModelUsage(sourceRoot, module, root) });
       entries.push({ entryId, root: targetRoot, entry: targetEntry, structure: `${targetRoot}/structure.json`, ...(configuration ? { configuration: "configuration.json" } : {}), ...(override.profiles ? { profiles: override.profiles } : {}) });
     }
-    for (const file of await selectedAssets(root, config.files ?? [])) await copyAsset(root, stage, file);
+    for (const file of await selectedAssets(root, config.files ?? [], selected.some(entry => entry.type === "bot"))) await copyAsset(root, stage, file);
     if (await fingerprint(root) !== inputHash) throw new Error("Project inputs changed during release generation. Save the project and retry.");
     options.signal?.throwIfAborted();
     const buildId = releaseHash(inputHash + JSON.stringify(entries));

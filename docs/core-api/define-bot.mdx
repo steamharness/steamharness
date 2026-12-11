@@ -282,6 +282,35 @@ Bot 的内置说明会指引它把中间文件和成品分开放置，并在任�
 
 交付保存的是当时的内容。之后覆盖源文件或删除原对话，不会改变快照；删除对话后只不能跳回来源。用户确认移除交付件后，旧卡片会提示已移除，源文件仍保留。
 
+## 随 Bot 发布只读资料
+
+在 `steamharness.json` 所在的项目根目录创建 `resources/`。Agent 和 LLM Bot 都从这里读取资料，即使它们的工作目录在别处。
+
+```text
+resources/
+├── handbook/
+│   └── faq.md
+└── skills/
+    └── review/
+        └── SKILL.md
+```
+
+`resources/skills/` 下的技能按名称选用。显式配置的 `agent.skills.directories` 优先于共享技能目录。其他文件通过固定技能 `project-resources` 访问。
+
+```json
+{"action":"list","skill":"project-resources"}
+```
+
+```json
+{"action":"read","skill":"project-resources","path":"handbook/faq.md"}
+```
+
+`read` 返回 UTF-8 文本。有 `nextOffset` 时用它继续读取。列表也会显示图片等二进制文件，发行包保留它们的相对路径。
+
+在 Bot 输入框键入 `@skill:`，可以选择 `project-resources` 或 `review`。选用时遵守当前工具权限和文件夹 Bot 的技能选择。
+
+`steamharness release` 将资料目录保留在发行包根目录，并校验文件清单与哈希。内置文件工具对 `resources/` 只读。生成的文件可以放进 Bot 工作目录，`bash` 和自定义工具按各自的权限运行。
+
 ## 技能目录与宿主预览
 
 在 `agent.skills.directories` 中列出技能目录。相对路径按当前入口根目录解析；多个目录包含同名技能时，采用第一个。

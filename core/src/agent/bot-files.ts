@@ -36,7 +36,7 @@ export function resolveBotFiles(context: NodeContext): BotFileWorkspace | undefi
   return persistence?.botFiles?.({ projectId: context.projectId, entryId: context.entryId });
 }
 
-export function createBotFileTools(files: BotFileWorkspace, readOnly: boolean): AgentTool[] {
+export function createBotFileTools(files: BotFileWorkspace, readOnly: boolean, resources?: string): AgentTool[] {
   return toolDescriptors.filter(tool => !readOnly || tool.read).map(descriptor => ({
     name: descriptor.name, label: descriptor.label, description: descriptor.description,
     parameters: { type: "object", additionalProperties: false, properties: descriptor.properties, required: descriptor.required },
@@ -60,9 +60,9 @@ export function createBotFileTools(files: BotFileWorkspace, readOnly: boolean): 
           case "bot_files_read": result = await files.read(text("path"), pageInteger(params.byteOffset, 0, "byteOffset", 0, Number.MAX_SAFE_INTEGER)); break;
           case "bot_files_write":
             if (params.overwrite !== undefined && typeof params.overwrite !== "boolean") throw new Error("overwrite must be boolean.");
-            result = await files.write(text("path"), text("text"), params.overwrite === true); break;
-          case "bot_files_move": result = await files.move(text("path"), text("destination")); break;
-          case "bot_files_delete": result = await files.delete(text("path")); break;
+            result = await files.write(text("path"), text("text"), params.overwrite === true, resources); break;
+          case "bot_files_move": result = await files.move(text("path"), text("destination"), resources); break;
+          case "bot_files_delete": result = await files.delete(text("path"), resources); break;
         }
         return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: {} };
       } catch (error) {

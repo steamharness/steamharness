@@ -1172,6 +1172,14 @@ interface AgentToolResult<TDetails = any> {
 
 Bot 使用 `steamharness.defineBot`，参见本节的固定契约。
 
+### 随 Bot 发布只读资料
+
+Agent 和 LLM Bot 从项目根的 `resources/` 发现只读资料。把手册放到 `resources/handbook/`，把普通技能放到 `resources/skills/<名称>/SKILL.md`。显式配置的 `agent.skills.directories` 优先于共享目录。
+
+手册用 `skill({ action: "list", skill: "project-resources" })` 浏览，用 `skill({ action: "read", skill: "project-resources", path: "handbook/faq.md" })` 读取 UTF-8 文本。用 `nextOffset` 继续分页。图片等二进制文件随包分发并列出。Bot 输入框用 `@skill:project-resources` 或 `@skill:<名称>` 选用，项目信息也能预览。运行时按技能选择和工具权限加载。
+
+`steamharness release` 自动把目录放入发行包根并校验文件。内置文件工具对资料只读，输出应写入工作目录或 Bot 文件区。`bash` 和自定义工具使用各自的权限。
+
 Bot 在 `agent.skills.directories` 声明技能目录，Core 自动注册 skill 工具，并通过 `listLocalProjectSkills` / `readLocalProjectSkill` 提供宿主预览。
 
 **技能按需读取，不注入提示词。** `await steamharness.createSkillTools({ directories, approve? })` 返回一个 `skill` 工具：

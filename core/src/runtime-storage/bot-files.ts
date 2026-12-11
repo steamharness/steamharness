@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
+import { assertProjectResourceWritable } from "../project-resources";
 import { readBotArtifactSnapshot } from "./bot-artifact-reader";
 
 export const BOT_FILE_AREAS = ["temp", "artifacts"] as const;
@@ -73,8 +74,9 @@ export function createBotFileWorkspace(runtimeRoot: string, scopeKey: string, cl
     return current;
   }
 
-  async function target(ref: string, create = false) {
+  async function target(ref: string, create = false, resources?: string) {
     const parts = fileParts(ref, true);
+    await assertProjectResourceWritable(resources, path.join(root, ...parts));
     const parent = await directory(parts.slice(0, -1), create);
     if (!parent) throw fileMissing();
     return path.join(parent, parts.at(-1)!);
@@ -129,10 +131,10 @@ export function createBotFileWorkspace(runtimeRoot: string, scopeKey: string, cl
       return { name: parts.at(-1)!, bytes: await readSnapshot(ref, maxBytes, signal) };
     },
 
-    async write(ref: string, text: string, overwrite: boolean) {
+    async write(ref: string, text: string, overwrite: boolean, resources?: string) {
       const bytes = Buffer.byteLength(text);
       if (bytes > BOT_FILE_WRITE_LIMIT || text.includes("\0")) throw new Error("Write at most 128 KiB of UTF-8 text without NUL per file.");
-      const file = await target(ref, true);
+      const file = await target(ref, true, resources);
       const previous = await stat(file);
       if (previous && !overwrite) throw occupied();
       if (previous) assertRegularFile(previous);
@@ -146,9 +148,9 @@ export function createBotFileWorkspace(runtimeRoot: string, scopeKey: string, cl
       return { path: ref, absolutePath: file, bytes };
     },
 
-    async move(source: string, destination: string) {
-      fileParts(destination, true);
-      const file = await target(source);
+    async move(source: string, destination: string, resources?: string) {
+      await assertProjectResourceWritable(resources, path.join(root, ...fileParts(destination, true)));
+      const file = await target(source, false, resources);
       const before = assertRegularFile(await stat(file));
       const next = await target(destination, true);
       // A same-store link publishes a complete file without ever replacing an existing destination.
@@ -166,8 +168,8 @@ export function createBotFileWorkspace(runtimeRoot: string, scopeKey: string, cl
       return { path: destination, absolutePath: next };
     },
 
-    async delete(ref: string) {
-      const file = await target(ref);
+    async delete(ref: string, resources?: string) {
+      const file = await target(ref, false, resources);
       assertRegularFile(await stat(file));
       await fs.unlink(file);
       return { path: ref, deleted: true };

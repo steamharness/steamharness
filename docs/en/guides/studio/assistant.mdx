@@ -43,6 +43,8 @@ The assistant reads guides through the `skill` tool rather than installing them 
 
 Pass `path` to read a referenced file. File edits and commands described by a guide still use their normal tools and permissions. See [createSkillTools](/en/core-api/create-skill-tools).
 
+Type `@skill:` in a Bot's composer to choose a project skill. Select `@skill:project-resources` for reference files in `resources/`, or choose a guide in `resources/skills/` by name. Both appear under **Project information → Skills**. For the directory layout and packaging rules, see [Ship read-only resources with a Bot](/en/core-api/define-bot#ship-read-only-resources-with-a-bot).
+
 ## Control Studio
 
 The assistant project contains a default `main` Bot and a `studio-control` Workflow, installed together with shared dependencies. It connects through `mcp --entry studio-control` on demand. You can also open the assistant project root and run that entry directly.

@@ -282,6 +282,35 @@ Each delivery adds a file card to the conversation. Open **Project details → B
 
 Delivery keeps the file as it was at that moment. Overwriting the source file or deleting the original conversation does not change the snapshot; a deleted conversation can no longer be opened from its delivery. Confirming removal marks the old card as removed and leaves the source file intact.
 
+## Ship read-only resources with a Bot
+
+Create `resources/` next to `steamharness.json` at the project root. Agent and LLM Bots find their resources there even when they run from another working directory.
+
+```text
+resources/
+├── handbook/
+│   └── faq.md
+└── skills/
+    └── review/
+        └── SKILL.md
+```
+
+Choose guides in `resources/skills/` by skill name. An explicitly configured `agent.skills.directories` takes precedence over the shared skill directory. Use the `project-resources` skill for the other files.
+
+```json
+{"action":"list","skill":"project-resources"}
+```
+
+```json
+{"action":"read","skill":"project-resources","path":"handbook/faq.md"}
+```
+
+`read` returns UTF-8 text. If it returns `nextOffset`, use that value to continue reading. The list also includes binary files such as illustrations. The release preserves their relative paths.
+
+Type `@skill:` in the Bot composer and choose `project-resources` or `review`. The Bot loads the guide according to its tool permissions and Folder Bot skill selections.
+
+`steamharness release` keeps `resources/` at the root of the archive and verifies its inventory and hashes. The built-in file tools treat `resources/` as read-only. The Bot can save generated files in its working directory. Shell commands and custom tools use their own permissions.
+
 ## Skills and host previews
 
 List skill directories under `agent.skills.directories`. Relative paths resolve from the current entry root. When directories contain skills with the same name, the first one wins.

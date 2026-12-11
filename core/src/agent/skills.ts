@@ -1,10 +1,12 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { loadTypebox } from "./pi";
 import type { TypeboxLike } from "./tools";
 import { fitTextPage, MAX_TOOL_PAGE_BYTES, pageInteger, splitsSurrogate } from "./result-pages";
 import { BUILTIN_AGENT_SKILLS_DIRECTORY } from "./builtin-skills";
+import { containsPath, PROJECT_RESOURCE_SKILL, PROJECT_RESOURCE_SKILLS } from "../project-resources";
+import { isForbiddenReleasePath } from "@steamharness/project-manifest";
 
 /** Read-only guide metadata. IDs distinguish project guides from built-in instructions. */
 export interface AgentSkillGuide {
@@ -17,24 +19,26 @@ export interface AgentSkillGuide {
 export interface AgentSkillPreview { skill: AgentSkillGuide; content: string }
 
 /** Uses the same discovery and file containment rules as the skill tool. */
-export async function listAgentSkillGuides(directories: readonly string[]): Promise<AgentSkillGuide[]> {
-  return (await discoverAgentSkillGuides(directories)).map(({ directory: _directory, ...guide }) => guide);
+export async function listAgentSkillGuides(directories: readonly string[], resources?: string): Promise<AgentSkillGuide[]> {
+  return (await discoverAgentSkillGuides(directories, resources)).map(toGuide);
 }
 
 /** Only the entry document of a discovered guide can be previewed. */
-export async function readAgentSkillGuide(directories: readonly string[], id: string): Promise<AgentSkillPreview> {
-  const entry = (await discoverAgentSkillGuides(directories)).find(guide => guide.id === id);
+export async function readAgentSkillGuide(directories: readonly string[], id: string, resources?: string): Promise<AgentSkillPreview> {
+  const entry = (await discoverAgentSkillGuides(directories, resources)).find(guide => toGuide(guide).id === id);
   if (!entry) throw new Error("This skill is no longer available. Refresh the skill list.");
-  const { directory, ...skill } = entry;
-  return { skill, content: await readSkillFile(directory, SKILL_ENTRY_FILE) };
+  return { skill: toGuide(entry), content: await readEntry(entry) };
 }
 
-async function discoverAgentSkillGuides(directories: readonly string[]): Promise<(AgentSkillGuide & { directory: string })[]> {
-  const guides: (AgentSkillGuide & { directory: string })[] = [];
-  for (const [source, roots] of [["project", directories], ["builtin", [BUILTIN_AGENT_SKILLS_DIRECTORY]]] as const) {
-    for (const skill of await listSkills(roots)) guides.push({ ...skill, source, id: `${source}:${skill.name}` });
-  }
-  return guides;
+function toGuide({ name, description, source = "project" }: SkillEntry): AgentSkillGuide {
+  return { name, description, source, id: `${source}:${name}` };
+}
+
+async function discoverAgentSkillGuides(directories: readonly string[], resources?: string): Promise<SkillEntry[]> {
+  const project = await listSkills(directories, resources);
+  const names = new Set(project.map(skill => skill.name));
+  const builtin = (await listSkills([BUILTIN_AGENT_SKILLS_DIRECTORY])).filter(skill => !resources || !names.has(skill.name));
+  return [...project, ...builtin.map(skill => ({ ...skill, source: "builtin" as const }))];
 }
 
 /** The tool a project offers for discovering and reading its skills. */
@@ -68,6 +72,8 @@ export interface SkillToolOptions {
    */
   directories: readonly string[];
   selected?: readonly string[];
+  resources?: string;
+  includeBuiltins?: boolean;
   /**
    * Consulted before a call runs. Throwing blocks it; throwing
    * `user_input_required` parks the run instead.
@@ -81,6 +87,8 @@ interface SkillEntry {
   name: string;
   description: string;
   directory: string;
+  resources?: true;
+  source?: AgentSkillGuide["source"];
 }
 
 /**
@@ -97,7 +105,7 @@ interface SkillEntry {
  */
 export async function createSkillTools(options: SkillToolOptions): Promise<AgentTool[]> {
   const selected = options.selected && new Set(options.selected);
-  if (selected) await selectSkills(options.directories, selected);
+  if (selected) await selectSkills(options.directories, selected, options.resources, options.includeBuiltins);
   const Type = options.Type ?? await loadTypebox();
 
   const tool = {
@@ -108,6 +116,7 @@ export async function createSkillTools(options: SkillToolOptions): Promise<Agent
       '1. Call {"action":"list"} to get skill names, descriptions and relative file paths. Select a guide relevant to the user\'s task.',
       '2. Call {"action":"read","skill":"<listed name>"} to read that guide\'s SKILL.md before following its instructions.',
       '3. Read any needed reference with {"action":"read","skill":"<listed name>","path":"references/guide.md"}. Paths are relative to the selected skill directory.',
+      ...(options.resources ? [`Use the ${PROJECT_RESOURCE_SKILL} skill to list and read project resources by relative path.`] : []),
       `Results are JSON and fit within 40,000 UTF-8 bytes. list returns skills with files and filesTruncated (at most ${MAX_SKILL_FILE_LISTING} paths per skill). Continue a truncated catalog with offset=nextOffset. For filesTruncated, call list with that skill and offset=nextFileOffset, then continue with nextOffset. Long descriptions have descriptionTruncated=true; read SKILL.md for the full description.`,
       "read returns skill, path, content, offset, totalChars and truncated. If truncated is true, read the same skill and path with offset=nextOffset until truncated is false. Concatenate content in order to read the complete file. Do not repeat the first page or stop the task because a page has more content.",
       "This tool reads guide and script contents. Carry out instructed file edits, commands or other actions with the appropriate tools and their permissions.",
@@ -142,7 +151,7 @@ export async function createSkillTools(options: SkillToolOptions): Promise<Agent
     async execute(_toolCallId: string, params: unknown) {
       const args = (params ?? {}) as SkillActionArgs;
       await options.approve?.(SKILL_TOOL_NAME, args);
-      const payload = await runSkillAction(options.directories, args, selected);
+      const payload = await runSkillAction(options.directories, args, selected, options.resources, options.includeBuiltins);
       return { content: [{ type: "text" as const, text: JSON.stringify(payload) }], details: {} };
     },
   } as unknown as AgentTool;
@@ -160,15 +169,17 @@ export async function runSkillAction(
   directories: readonly string[],
   args: SkillActionArgs,
   selected?: ReadonlySet<string>,
+  resources?: string,
+  includeBuiltins = false,
 ): Promise<unknown> {
   const offset = pageInteger(args.offset, 0, "skill offset", 0, Number.MAX_SAFE_INTEGER);
   const limit = pageInteger(args.limit, MAX_SKILL_FILE_CHARS, "skill limit", 1, MAX_SKILL_FILE_CHARS);
   if (args.action === "list") {
-    const skills = await selectSkills(directories, selected);
+    const skills = await selectSkills(directories, selected, resources, includeBuiltins);
     const wanted = typeof args.skill === "string" ? args.skill.trim() : "";
     if (wanted !== "") {
       const skill = requireSkill(skills, wanted);
-      const listing = await listSkillFiles(skill.directory, offset, Math.min(limit, MAX_SKILL_FILE_LISTING));
+      const listing = await listSkillFiles(skill, offset, Math.min(limit, MAX_SKILL_FILE_LISTING));
       return { action: "list", skill: skill.name, offset, ...listing,
         truncated: listing.filesTruncated, ...(listing.filesTruncated ? { nextOffset: listing.nextFileOffset } : {}) };
     }
@@ -181,7 +192,7 @@ export async function runSkillAction(
       const description = skill.description.slice(0, splitsSurrogate(skill.description, 2000) ? 1999 : 2000);
       entries.push({ name: skill.name, description,
         ...(description.length < skill.description.length ? { descriptionTruncated: true } : {}),
-        ...(await listSkillFiles(skill.directory, 0, MAX_SKILL_FILE_LISTING)) });
+        ...(await listSkillFiles(skill, 0, MAX_SKILL_FILE_LISTING)) });
       if (Buffer.byteLength(JSON.stringify(result())) > MAX_TOOL_PAGE_BYTES) { entries.pop(); break; }
     }
     if (skills.length > offset && entries.length === 0) throw new Error("Skill metadata exceeds the page byte budget; shorten its name.");
@@ -189,20 +200,20 @@ export async function runSkillAction(
   }
 
   if (args.action === "read") {
-    const skills = await selectSkills(directories, selected);
+    const skills = await selectSkills(directories, selected, resources, includeBuiltins);
     const wanted = typeof args.skill === "string" ? args.skill.trim() : "";
     const skill = requireSkill(skills, wanted);
     const relative = typeof args.path === "string" && args.path.trim() !== ""
       ? args.path.trim()
-      : SKILL_ENTRY_FILE;
-    const content = await readSkillFile(skill.directory, relative);
+      : undefined;
+    const content = await readEntry(skill, relative);
     if (offset > content.length || splitsSurrogate(content, offset)) {
       throw new Error("skill offset must be within the file and at a complete character boundary.");
     }
     const base = {
       action: "read" as const,
       skill: skill.name,
-      path: relative,
+      path: relative ?? SKILL_ENTRY_FILE,
       offset,
       totalChars: content.length,
     };
@@ -212,23 +223,39 @@ export async function runSkillAction(
   throw new Error('skill action must be "list" or "read".');
 }
 
-async function selectSkills(directories: readonly string[], selected?: ReadonlySet<string>): Promise<SkillEntry[]> {
-  const skills = await listSkills(directories);
+async function selectSkills(directories: readonly string[], selected?: ReadonlySet<string>, resources?: string, includeBuiltins = false): Promise<SkillEntry[]> {
+  const skills = includeBuiltins ? await discoverAgentSkillGuides(directories, resources) : await listSkills(directories, resources);
   if (!selected) return skills;
   const available = skills.filter(skill => selected.has(skill.name));
   if (available.length !== selected.size) throw new Error("The skills selected in this folder Bot profile are unavailable for the source project.");
   return available;
 }
 
-async function listSkills(directories: readonly string[]): Promise<SkillEntry[]> {
-  const skills = new Map<string, SkillEntry>();
+const projectResourcesGuide = [
+  "# Project resources",
+  `Use skill with action=list and skill=${PROJECT_RESOURCE_SKILL} to find read-only project files.`,
+  "Use action=read with the same skill name and a relative path from that list. Read UTF-8 text in pages when the result is truncated.",
+  "Use the named skill directly to read a guide from the project's skills directory.",
+].join("\n\n");
 
-  for (const root of directories) {
+async function listSkills(directories: readonly string[], resources?: string): Promise<SkillEntry[]> {
+  const skills = new Map<string, SkillEntry>();
+  const roots = [...directories];
+  const shared = resources && path.join(resources, PROJECT_RESOURCE_SKILLS);
+  if (resources && shared && (await lstat(resources).catch(() => undefined))?.isDirectory()) {
+    const projectGuide: SkillEntry = { name: PROJECT_RESOURCE_SKILL, description: "List and read the project's reference files.", directory: resources, resources: true };
+    if ((await listSkillFiles(projectGuide, 0, 1)).files.length) skills.set(projectGuide.name, projectGuide);
+    if ((await lstat(shared).catch(() => undefined))?.isDirectory()) roots.push(shared);
+  }
+
+  for (const root of roots) {
     for (const entry of await readDirectory(root)) {
       if (!entry.isDirectory()) continue;
 
       const directory = path.join(root, entry.name);
-      const frontmatter = await readFrontmatter(path.join(directory, SKILL_ENTRY_FILE));
+      const guideFile = path.join(directory, SKILL_ENTRY_FILE);
+      if (root === shared && !(await lstat(guideFile).catch(() => undefined))?.isFile()) continue;
+      const frontmatter = await readFrontmatter(guideFile);
       if (frontmatter === undefined) continue;
 
       // First root wins: a project that ships its own copy of a skill means
@@ -243,13 +270,13 @@ async function listSkills(directories: readonly string[]): Promise<SkillEntry[]>
 }
 
 async function listSkillFiles(
-  directory: string,
+  skill: SkillEntry,
   offset: number,
   limit: number,
 ): Promise<{ files: string[]; filesTruncated: boolean; nextFileOffset?: number }> {
   const files: string[] = [];
   let seen = 0;
-  await collect(directory, "");
+  await collect(skill.directory, "");
   if (seen < offset) throw new Error("skill offset is beyond its file listing.");
   let count = Math.min(limit, files.length);
   // Keep a single skill small enough to fit in a catalog page, even with long paths.
@@ -265,6 +292,7 @@ async function listSkillFiles(
     for (const entry of await readDirectory(current)) {
       if (files.length > limit) return;
       const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+      if (skill.resources && !isProjectResourcePath(relative)) continue;
       if (entry.isDirectory()) {
         await collect(path.join(current, entry.name), relative);
       } else if (entry.isFile()) {
@@ -274,29 +302,60 @@ async function listSkillFiles(
   }
 }
 
-async function readSkillFile(
+function isProjectResourcePath(relative: string): boolean {
+  const parts = relative.split("/");
+  if (parts[0]?.toLowerCase() === PROJECT_RESOURCE_SKILLS
+    || parts.some(part => part.startsWith("._") || part === ".DS_Store")) return false;
+  try { return !isForbiddenReleasePath(relative); } catch { return false; }
+}
+
+async function readEntry(skill: SkillEntry, relative?: string): Promise<string> {
+  if (!skill.resources) return readSkillFile(skill.directory, relative ?? SKILL_ENTRY_FILE);
+  if (relative === undefined) return projectResourcesGuide;
+  if (path.isAbsolute(relative) || path.win32.isAbsolute(relative) || !isProjectResourcePath(relative)) {
+    throw new Error("Choose a relative file path from the project resources list.");
+  }
+  let file = skill.directory;
+  for (const part of relative.split("/")) {
+    file = path.join(file, part);
+    if ((await lstat(file)).isSymbolicLink()) throw new Error("Project resource paths cannot contain symbolic links.");
+  }
+  const bytes = await readSkillBytes(skill.directory, relative);
+  try {
+    if (bytes.includes(0)) throw new Error("Binary file.");
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error("The project resource is not a UTF-8 text file.");
+  }
+}
+
+async function readSkillFile(directory: string, relative: string): Promise<string> {
+  return (await readSkillBytes(directory, relative)).toString("utf8");
+}
+
+async function readSkillBytes(
   directory: string,
   relative: string,
-): Promise<string> {
+): Promise<Buffer> {
   const target = path.resolve(directory, relative);
 
   // The model chooses `path`, so this is the one place it could name its way
   // out of the skill. Both the lexical path and the real one are checked: a
   // symlink planted inside the directory would pass the first and fail the
   // second.
-  if (!isInside(directory, target)) {
+  if (!containsPath(directory, target)) {
     throw new Error(`"${relative}" is outside the skill directory.`);
   }
   const realTarget = await resolveRealPath(target, relative);
   const realRoot = await realpath(directory);
-  if (!isInside(realRoot, realTarget)) {
+  if (!containsPath(realRoot, realTarget)) {
     throw new Error(`"${relative}" is outside the skill directory.`);
   }
   if (!(await stat(realTarget)).isFile()) {
     throw new Error(`"${relative}" is not a file.`);
   }
 
-  return readFile(realTarget, "utf8");
+  return readFile(realTarget);
 }
 
 function requireSkill(skills: SkillEntry[], wanted: string): SkillEntry {
@@ -314,11 +373,6 @@ async function resolveRealPath(target: string, relative: string): Promise<string
     // file was missing is more use than an ENOENT stack.
     throw new Error(`"${relative}" does not exist in the skill directory.`);
   }
-}
-
-function isInside(root: string, target: string): boolean {
-  const resolvedRoot = path.resolve(root);
-  return target === resolvedRoot || target.startsWith(resolvedRoot + path.sep);
 }
 
 async function readDirectory(directory: string): Promise<import("node:fs").Dirent[]> {

@@ -71,6 +71,31 @@ it("preserves the archive pair and omits the legacy declaration when compiling a
   await rm(path.join(directory, cli));
   await expect(buildProjectRelease(directory)).rejects.toThrow(/steamharness-cli\.tgz/);
 });
+it("ships project resources for Bots once and seals their original paths", async () => {
+  const { directory, declaration } = await fixture();
+  await writeFile(path.join(directory, "steamharness.json"), JSON.stringify({ ...declaration,
+    entries: [{ ...declaration.entries[0], type: "bot" }], release: { files: ["resources"] } }));
+  await writeFile(path.join(directory, "index.ts"), 'export const executor = steamharness.defineBot({ engine: "agent" });');
+  const files = { "resources/handbook/guide.md": "Guide", "resources/handbook/figure.png": Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    "resources/skills/ideas/SKILL.md": "# Ideas" };
+  for (const [relative, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(directory, relative)), { recursive: true });
+    await writeFile(path.join(directory, relative), content);
+  }
+  const release = await buildProjectRelease(directory);
+  const packed = (await promisify(execFile)("tar", ["-tzf", release.archive])).stdout.split(/\r?\n/);
+  const manifest = readProjectReleaseSync(release.directory)!;
+  for (const [relative, content] of Object.entries(files)) {
+    expect(manifest.files.filter(file => file.path === relative)).toHaveLength(1);
+    expect(packed.filter(file => file.replace(/^\.\//, "") === relative)).toHaveLength(1);
+    expect(await readFile(path.join(release.directory, relative))).toEqual(typeof content === "string" ? Buffer.from(content) : content);
+  }
+  await writeFile(path.join(directory, "steamharness.json"), JSON.stringify({ ...declaration,
+    entries: [{ ...declaration.entries[0], type: "bot" }] }));
+  const automatic = await buildProjectRelease(directory);
+  expect(readProjectReleaseSync(automatic.directory)?.files.map(file => file.path)).toEqual(expect.arrayContaining(Object.keys(files)));
+});
+
 it.each([false, true])("prepares an LLM Bot release without Bot memory (has configuration: %s)", async hasConfiguration => {
   const { directory, declaration } = await fixture();
   const configuration = { version: 1, fields: [{ name: "greeting", type: "string", defaultValue: "Hello" }] };

@@ -43,6 +43,8 @@ Studio 小助手在独立工作目录中处理代码和项目任务。它作为�
 
 读取技能中的引用文件时传入 `path`。指南要求的文件修改或命令仍使用对应工具和权限，接入示例见 [createSkillTools](/core-api/create-skill-tools)。
 
+在 Bot 对话输入框中键入 `@skill:` 可以选用项目技能。项目把手册放进 `resources/` 时，选择 `@skill:project-resources`。把普通技能放进 `resources/skills/` 时，按技能名称选用。这两类技能也会出现在 **项目信息 → 技能**。目录示例和打包规则见 [随 Bot 发布只读资料](/core-api/define-bot#随-bot-发布只读资料)。
+
 ## 控制 Studio
 
 小助手项目包含默认 `main` Bot 和 `studio-control` Workflow，统一安装并共用依赖。通过 `mcp --entry studio-control` 按需连接控制入口；也可打开小助手项目根目录并直接运行该入口。

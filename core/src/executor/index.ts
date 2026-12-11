@@ -63,6 +63,7 @@ import {
 import { validateProjectParamResolveResult } from "./params";
 import { parseExecutorParamValues } from "../agent/project-executor";
 import { readAgentProjectContract } from "../agent/project-params";
+import { addProjectResourceSkill, projectResourcesDirectory } from "../project-resources";
 import { listAgentSkillGuides, readAgentSkillGuide, type AgentSkillGuide, type AgentSkillPreview } from "../agent/skills";
 import { STEAMHARNESS_ENTRYPOINT_ID_PATTERN } from "./definition";
 import { assertProjectParamDeclarations, normalizeProjectParamDeclarations } from "./param-definition";
@@ -404,7 +405,8 @@ async function runWorkspaceProjectWithReportInternal(
       tokenUsage,
       userInput,
       toolPermissions: options.inheritedToolPermissions ?? createProjectToolPermissionContext({
-        definitions: execution.tools,
+        definitions: addProjectResourceSkill(execution.tools, projectStorageDeclaration.registration.type === "bot"
+          ? projectResourcesDirectory(projectStorageDeclaration.projectDir) : undefined),
         policies: options.toolPermissionPolicies,
         userInput,
         projectName: options.projectName,
@@ -618,7 +620,8 @@ async function debugWorkspaceProjectNodeWithReportInternal(
       tokenUsage,
       userInput,
       toolPermissions: options.inheritedToolPermissions ?? createProjectToolPermissionContext({
-        definitions: execution.tools,
+        definitions: addProjectResourceSkill(execution.tools, projectStorageDeclaration.registration.type === "bot"
+          ? projectResourcesDirectory(projectStorageDeclaration.projectDir) : undefined),
         policies: options.toolPermissionPolicies,
         userInput,
         projectName: options.projectName,
@@ -1023,7 +1026,8 @@ async function runLocalProjectWithReportInternal(
       tokenUsage,
       userInput,
       toolPermissions: options.inheritedToolPermissions ?? createProjectToolPermissionContext({
-        definitions: execution.tools,
+        definitions: addProjectResourceSkill(execution.tools, projectStorageDeclaration.registration.type === "bot"
+          ? projectResourcesDirectory(projectStorageDeclaration.projectDir) : undefined),
         policies: options.toolPermissionPolicies,
         disabledTools: botProfile?.tools?.disabled,
         userInput,
@@ -1220,7 +1224,7 @@ export function inspectLocalProjectStructure(options: {
   if (projectType !== registration.type) throw new HarnessError({ type: "input_validation", message: `Entry "${registration.entryId}" is registered as ${registration.type}, but its executor declares ${projectType}.` });
   const schedulePresets = readSchedulePresetValue({ schedulePresets: registration.schedulePresets }, projectType, inspection.entrypoints ?? []);
   return { ...identity, projectType, workflow: inspection.workflow, definitions: inspection.definitions, configuration, diagnostics: inspection.diagnostics,
-    ...(projectType === "workflow" ? { defaultEntrypoint: inspection.defaultEntrypoint, entrypoints: inspection.entrypoints, schedulePresets } : { execution: inspection.execution, params: inspection.params, paramLayout: inspection.paramLayout, paramResolver: inspection.paramResolver, conversation: conversationPresentationDefaults(inspection.conversation, rootDir, modulePath, declaration.projectDir), tokenUsage: inspection.tokenUsage, tools: inspection.tools, registry: inspection.registry }) };
+    ...(projectType === "workflow" ? { defaultEntrypoint: inspection.defaultEntrypoint, entrypoints: inspection.entrypoints, schedulePresets } : { execution: inspection.execution, params: inspection.params, paramLayout: inspection.paramLayout, paramResolver: inspection.paramResolver, conversation: conversationPresentationDefaults(inspection.conversation, rootDir, modulePath, declaration.projectDir), tokenUsage: inspection.tokenUsage, tools: addProjectResourceSkill(inspection.tools, projectResourcesDirectory(declaration.projectDir)), registry: inspection.registry }) };
 }
 
 export function inspectAggregateProjectStructure(projectDir = ".") {
@@ -1232,23 +1236,18 @@ export interface LocalProjectSkillsOptions { projectDir?: string; entryId?: stri
 
 /** Lists the selected Core Agent's project guides and always-loaded built-in guides without running a task or tool factory. */
 export async function listLocalProjectSkills(options: LocalProjectSkillsOptions = {}): Promise<AgentSkillGuide[]> {
-  const directories = await localProjectSkillDirectories(options);
-  return directories ? listAgentSkillGuides(directories) : [];
+  const catalog = await localProjectSkillCatalog(options);
+  return catalog ? listAgentSkillGuides(catalog.directories, catalog.resources) : [];
 }
 
 /** Reads the complete SKILL.md for a catalog ID. Does not accept file paths or execute guide instructions. */
 export async function readLocalProjectSkill(options: LocalProjectSkillsOptions & { skillId: string }): Promise<AgentSkillPreview> {
-  const directories = await localProjectSkillDirectories(options);
-  if (!directories) throw new Error("This entry does not declare a Core Agent skill catalog.");
-  return readAgentSkillGuide(directories, options.skillId);
+  const catalog = await localProjectSkillCatalog(options);
+  if (!catalog) throw new Error("This entry does not declare a Core Agent skill catalog.");
+  return readAgentSkillGuide(catalog.directories, options.skillId, catalog.resources);
 }
 
-async function localProjectSkillDirectories(options: LocalProjectSkillsOptions): Promise<string[] | undefined> {
-  const selected = await localAgentProjectContract(options);
-  return selected?.contract.skillDirectories.map(directory => path.resolve(selected.rootDir, directory));
-}
-
-async function localAgentProjectContract(options: LocalProjectSkillsOptions) {
+async function localProjectSkillCatalog(options: LocalProjectSkillsOptions) {
   const projectDir = resolveLocalProjectDir(options.projectDir);
   const declaration = readProjectStorageDeclaration(projectDir, options.entryId);
   if (declaration.registration.type === "kanban") return undefined;
@@ -1257,9 +1256,11 @@ async function localAgentProjectContract(options: LocalProjectSkillsOptions) {
   const module = await import(pathToFileURL(declaration.modulePath).href);
   const definition = resolveExecutorDefinition(module as ExecutorModule, declaration.registration.name);
   const { execution } = resolveExecutorExecution(definition, options.entrypointId, declaration.registration.name);
-  const source = execution.workflow;
-  const contract = readAgentProjectContract(source);
-  return contract ? { contract, rootDir: declaration.rootDir } : undefined;
+  const contract = readAgentProjectContract(execution.workflow);
+  const resources = declaration.registration.type === "bot" ? projectResourcesDirectory(declaration.projectDir) : undefined;
+  if (!contract && !resources) return undefined;
+  const directories = (contract?.skillDirectories ?? []).map(directory => path.resolve(declaration.rootDir, directory));
+  return { directories, resources };
 }
 
 function conversationPresentationDefaults(conversation: StructureReport["conversation"], projectDir: string, entryFile: string, aggregateDir: string): StructureReport["conversation"] {
