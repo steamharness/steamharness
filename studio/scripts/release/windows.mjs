@@ -54,6 +54,15 @@ export async function verifyWindowsWorkbench(app) {
   }
 }
 
+export function verifyWindowsProduct(product, application, { sourceSha, studioVersion }) {
+  if (product.commit !== sourceSha || product.studioVersion !== studioVersion || product.updateUrl !== updateUrl || application.version !== studioVersion) {
+    throw new Error('Packaged Studio provenance does not match the tagged source.');
+  }
+  if (product.workspaceTrustEnabledByDefault !== false) {
+    throw new Error('The Windows desktop package is missing its Workspace Trust default.');
+  }
+}
+
 export async function stageWindowsSqliteRuntime(app) {
   const backend = path.join(app, 'resources/app/extensions/yy0931.vscode-sqlite3-editor/bin');
   if (!await stat(path.join(backend, 'sqlite3-editor-win32-x64.exe')).then(value => value.isFile(), () => false)) {
@@ -79,6 +88,7 @@ async function packageWindows() {
   await save(config, { ...product, quality: 'main', updateUrl, win32VersionedUpdate: false });
   const env = {
     STEAMHARNESS_SERVICE_CHANNEL: 'main',
+    STEAMHARNESS_STUDIO_DISABLE_WORKSPACE_TRUST_BY_DEFAULT: '1',
     BUILD_SOURCEVERSION: sourceSha,
     VSCODE_QUALITY: 'main',
     VSCODE_PUBLISH_COUNTER: '0',
@@ -108,9 +118,7 @@ async function packageWindows() {
   const packagedProduct = await readJSON(productFile);
   const applicationFile = path.join(packagedApp, 'package.json');
   const application = await readJSON(applicationFile);
-  if (packagedProduct.commit !== sourceSha || packagedProduct.studioVersion !== studioVersion || packagedProduct.updateUrl !== updateUrl || application.version !== studioVersion) {
-    throw new Error('Packaged Studio provenance does not match the tagged source.');
-  }
+  verifyWindowsProduct(packagedProduct, application, { sourceSha, studioVersion });
   await save(productFile, { ...packagedProduct, studioReleaseNotesBaseUrl: releaseNotes });
   const vendor = path.join(packagedApp, 'vendor');
   await cp(bundle, path.join(vendor, 'project-packages'), { recursive: true });

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { stageWindowsSqliteRuntime, stageWindowsWorkbench, verifyWindowsWorkbench } from '../scripts/release/windows.mjs';
+import { stageWindowsSqliteRuntime, stageWindowsWorkbench, verifyWindowsProduct, verifyWindowsWorkbench } from '../scripts/release/windows.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'studio-release-payload-'));
@@ -34,6 +34,15 @@ test('public Windows payload retains the packaged entry points and the declared 
   await assert.rejects(stageWindowsWorkbench(source, extension), /managed Studio link/);
   await rm(path.join(extension, 'l10n/bundle.l10n.zh-cn.json'));
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: l10n\/bundle\.l10n\.zh-cn\.json/);
+});
+
+test('public Windows releases reject a missing or enabled Workspace Trust default', () => {
+  const expected = { sourceSha: 'source-commit', studioVersion: '0.1.11' };
+  const product = { commit: expected.sourceSha, studioVersion: expected.studioVersion, updateUrl: 'https://server.steamharness.yuhe.space' };
+  const application = { version: expected.studioVersion };
+  assert.throws(() => verifyWindowsProduct(product, application, expected), /Workspace Trust default/);
+  assert.throws(() => verifyWindowsProduct({ ...product, workspaceTrustEnabledByDefault: true }, application, expected), /Workspace Trust default/);
+  assert.doesNotThrow(() => verifyWindowsProduct({ ...product, workspaceTrustEnabledByDefault: false }, application, expected));
 });
 
 test('public Windows SQLite editor ships the VC runtime beside its backend', async t => {
