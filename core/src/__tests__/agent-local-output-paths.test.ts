@@ -13,6 +13,9 @@ test("only conversation UI hosts ask for verified absolute output paths", () => 
   for (const kind of ["cli-web", "studio"] as const) {
     const guidance = localOutputPathGuidance({ host: { kind }, project });
     assert.match(guidance ?? "", /verified absolute filesystem path/);
+    assert.match(guidance ?? "", /Give every file you mention its own Markdown link, including entries in lists and tables and filenames you give as examples/);
+    assert.match(guidance ?? "", /Link each file even when you also link the containing folder/);
+    assert.match(guidance ?? "", /call list with the specific skill name, such as project-resources, to get its absolutePaths/);
     assert.match(guidance ?? "", /complete filename, including any extension/);
     assert.match(guidance ?? "", /absolutePaths from list for a named skill or absolutePath from read/);
     assert.match(guidance ?? "", /relative path when calling the skill read action/);
