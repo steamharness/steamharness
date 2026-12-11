@@ -4,6 +4,7 @@ import { context } from 'esbuild';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { overlayExtensionBuildPlugin, stageOverlayExtension } from '../scripts/extension-overlay.mjs';
 
 async function fixture(t) {
@@ -30,6 +31,42 @@ test('overlay migration keeps executable paths owned and preview assets linked t
   await fs.writeFile(path.join(source, 'dist/document-preview/main.js'), 'updated renderer');
   assert.equal(await fs.readFile(path.join(stage, 'dist/document-preview/main.js'), 'utf8'), 'updated renderer');
   assert.equal(await fs.readFile(path.join(stage, 'package.json'), 'utf8'), '{"edition":"overlay"}');
+});
+
+test('restaging repairs legacy template, localization and preview links after the source moves', async t => {
+  const { root, source, stage } = await fixture(t);
+  await fs.writeFile(path.join(source, 'dist/project-templates.mjs'), 'export default ["workflow-starter"];');
+  await fs.writeFile(path.join(source, 'package.nls.json'), '{"displayName":"Studio"}');
+  await fs.mkdir(path.join(stage, 'dist'));
+  await fs.symlink(path.join(source, 'package.nls.json'), path.join(stage, 'package.nls.json'), 'file');
+  await fs.symlink(path.join(source, 'dist/project-templates.mjs'), path.join(stage, 'dist/project-templates.mjs'), 'file');
+  await fs.symlink(path.join(source, 'dist/document-preview'), path.join(stage, 'dist/document-preview'), process.platform === 'win32' ? 'junction' : 'dir');
+  const moved = path.join(root, 'moved-source');
+  await fs.rename(source, moved);
+  // One old link still resolves, but it belongs to a different checkout now.
+  await fs.mkdir(source);
+  await fs.writeFile(path.join(source, 'package.nls.json'), '{"displayName":"Old"}');
+
+  await Promise.all(['extension.js', 'extension-web.js'].map(entry => stageOverlayExtension(moved, stage, [entry])));
+  assert.deepEqual((await import(pathToFileURL(path.join(stage, 'dist/project-templates.mjs')).href)).default, ['workflow-starter']);
+  assert.equal(JSON.parse(await fs.readFile(path.join(stage, 'package.nls.json'), 'utf8')).displayName, 'Studio');
+  assert.equal(await fs.readFile(path.join(stage, 'dist/document-preview/main.js'), 'utf8'), 'first renderer');
+  assert.equal(JSON.parse(await fs.readFile(path.join(source, 'package.nls.json'), 'utf8')).displayName, 'Old');
+});
+
+test('new overlay asset links survive moving the checkout', async t => {
+  const { root, source, stage } = await fixture(t);
+  await fs.writeFile(path.join(source, 'package.nls.json'), '{"displayName":"Studio"}');
+  await stageOverlayExtension(source, stage);
+  const checkout = path.join(root, 'moved-checkout');
+  await fs.mkdir(checkout);
+  await fs.rename(source, path.join(checkout, 'source'));
+  const movedStage = path.join(checkout, 'stage');
+  await fs.rename(stage, movedStage);
+  // Windows directory junctions are absolute and get refreshed during prepare.
+  if (process.platform === 'win32') await stageOverlayExtension(path.join(checkout, 'source'), movedStage);
+  assert.equal(await fs.readFile(path.join(movedStage, 'package.nls.json'), 'utf8'), '{"displayName":"Studio"}');
+  assert.equal(await fs.readFile(path.join(movedStage, 'dist/document-preview/main.js'), 'utf8'), 'first renderer');
 });
 
 test('successful extension rebuilds update the staged entry while a failed rebuild preserves its last working bundle', async t => {

@@ -2,10 +2,24 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 
 const entrypoints = ['extension.js', 'extension-web.js'];
-const stat = file => fs.lstat(file).catch(error => { if (error.code !== 'ENOENT') throw error; });
-const link = async (source, target, directory) => {
-  if (!await stat(target)) await fs.symlink(source, target, directory ? (process.platform === 'win32' ? 'junction' : 'dir') : 'file');
-};
+const ignoreMissing = error => { if (error.code !== 'ENOENT') throw error; };
+const stat = file => fs.lstat(file).catch(ignoreMissing);
+
+async function link(source, target, directory) {
+  const type = directory ? (process.platform === 'win32' ? 'junction' : 'dir') : 'file';
+  const reference = type === 'junction' ? path.resolve(source) : path.relative(path.dirname(target), source);
+  const current = await stat(target);
+  if (current) {
+    // Compare the link itself: a previous checkout can be missing or still readable.
+    if (!current.isSymbolicLink() || await fs.readlink(target).catch(ignoreMissing) === reference) return;
+    await fs.unlink(target).catch(ignoreMissing);
+  }
+  try { await fs.symlink(reference, target, type); }
+  catch (error) {
+    // Desktop and web watchers may stage the same asset concurrently.
+    if (error.code !== 'EEXIST' || await fs.readlink(target) !== reference) throw error;
+  }
+}
 
 /** Keep executable entrypoints inside the extension's registered real path. */
 export async function stageOverlayExtension(source, destination, updated = entrypoints) {
