@@ -53,6 +53,7 @@ export class Controller {
   get runs(): RunRecord[] { return this.workspace.runs; }
   get current(): RunRecord | undefined { return this.runs.find(record => record.id === this.workspace.selectedId); }
   get running(): boolean { return !!this.workspace.occupiedId; }
+  isExecuting(runId: string): boolean { return this.task?.record.id === runId; }
   get occupied(): RunRecord | undefined { return this.runs.find(record => record.id === this.workspace.occupiedId); }
   draft(entrypointId?: string): Draft {
     return this.workspace.drafts[entrypointId ?? ''] ??= { scopeId: globalThis.crypto.randomUUID(), values: {}, rawArgs: '[]', inputMode: 'form', policies: {} };

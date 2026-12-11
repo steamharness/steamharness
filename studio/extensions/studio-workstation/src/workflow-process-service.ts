@@ -265,8 +265,12 @@ async function serve(directory: string) {
     socket.setNoDelay(true); sockets.add(socket);
     const challenge = nonce(), timeout = setTimeout(() => socket.destroy(), 3000);
     let state: 'hello' | 'authenticate' | 'operation' | 'attached' | 'control' = 'hello';
+    let activityQuery = false;
     let host: ProjectProcess | undefined;
-    socket.once('close', () => { clearTimeout(timeout); sockets.delete(socket); holds.delete(socket); emptySince = Date.now(); });
+    socket.once('close', () => {
+      clearTimeout(timeout); sockets.delete(socket); holds.delete(socket);
+      if (!activityQuery) emptySince = Date.now();
+    });
     readFrames(socket, value => {
       if (state === 'hello' && value.type === 'hello' && isNonce(value.nonce)) {
         state = 'authenticate';
@@ -287,6 +291,13 @@ async function serve(directory: string) {
             holds.set(socket, value.directory);
             await stopMatching(sources => sources.some(source => overlaps(source, value.directory)));
             send(socket, { type: 'ok' });
+          } else if (value.type === 'activity-origins') {
+            activityQuery = true;
+            const origins = [...hosts.values()].flatMap(host => {
+              const { projectId, directory } = host.launch, pid = host.child.pid;
+              return host.ready && !host.stopping && projectId && pid ? [{ projectId, directory, pid }] : [];
+            });
+            send(socket, { type: 'ok', origins });
           } else if (value.type === 'attach') {
             const launch = value.launch as ProcessLaunch, configuration = value.configuration;
             if (!launch || !isNonce(launch.key) || !path.isAbsolute(launch.command) || !path.isAbsolute(launch.directory)

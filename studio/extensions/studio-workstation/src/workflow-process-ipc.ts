@@ -18,6 +18,7 @@ export interface ProcessLaunch {
   controlUnavailable?: string;
 }
 export interface ProcessEndpoint { version: number; port: number; secret: string }
+export interface ProjectProcessOrigin { pid: number; projectId: string; directory: string }
 
 export async function processDirectory(data: string, create: boolean): Promise<string> {
   if (create) await mkdir(data, { recursive: true, mode: 0o700 });

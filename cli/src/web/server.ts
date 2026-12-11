@@ -1404,11 +1404,19 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   try { if (!options.mount) await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(options.port ?? 0, '127.0.0.1', () => { server.off('error', reject); resolve(); }); }); }
   catch (error) { ownership?.close(); configurations.close(); resources.close(); conversationController?.dispose(); projectController?.dispose(); await kanbanController?.close(); runtime.dispose(); throw error; }
   origin = options.mount?.origin ?? `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  activity = createLocalActivityWriter(activityDirectory, project, () => ({
-    identity: connection && account.user ? `${connection.serverUrl}\n${account.user.userId}` : '', runs: summarizeLocalRuns(projectController?.runs, conversationController?.sessions),
-    queued: (conversationController?.sessions ?? []).reduce((total, session) => total + (session.queuedInputs?.length ?? 0), 0),
-    queuedInputIds: (conversationController?.sessions ?? []).flatMap(session => (session.queuedInputs ?? []).map(input => input.id)),
-  }), message => process.stderr.write(`${message}\n`));
+  activity = createLocalActivityWriter(activityDirectory, { ...project, projectDirectory: projectDir }, () => {
+    const sessions = conversationController?.sessions ?? [];
+    const executing = conversationController?.executingIds;
+    // Durable child turns can be displayed in another session of the same local worker.
+    const localSessions = new Set(executing?.size ? sessions.filter(session => executing.has(session.agentOwnerId ?? session.id)).map(session => session.id) : []);
+    return {
+      identity: connection && account.user ? `${connection.serverUrl}\n${account.user.userId}` : '',
+      runs: summarizeLocalRuns(projectController?.runs, conversationController?.sessions),
+      isExecuting: run => projectController?.isExecuting(run.id) ?? (run.sessionId !== undefined && localSessions.has(run.sessionId)),
+      queued: sessions.reduce((total, session) => total + (session.queuedInputs?.length ?? 0), 0),
+      queuedInputIds: sessions.flatMap(session => (session.queuedInputs ?? []).map(input => input.id)),
+    };
+  }, message => process.stderr.write(`${message}\n`));
   await activity.publish().catch(error => process.stderr.write(`Local activity: ${String(error)}\n`));
   conversationController?.recover();
   let refreshingHistory = false;

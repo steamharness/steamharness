@@ -430,7 +430,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     readSidebarEntries: vscode.env.remoteName && !browser ? undefined : readSidebarProjectEntries,
     readLibraryActivity: vscode.env.remoteName && !browser ? undefined : async projects => {
       const scope = await captureScope();
-      const result = await readRunningLibraryProjects(scope.data, projects);
+      const processes = scope.processes;
+      const result = await readRunningLibraryProjects(scope.data, projects, Date.now(), processes
+        ? () => processes.activityOrigins(scope.lifetime.signal) : undefined);
       return scope.lifetime.signal.aborted ? [] : result;
     },
     readProjectUsage: browser || desktop ? async input => (await captureScope()).usage.request(input) : undefined,

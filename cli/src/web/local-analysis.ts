@@ -13,7 +13,7 @@ import type { RunRecord } from './workflow-workspace';
 export interface LocalRunSummary {
   id: string; title: string; status: string; createdAt?: number; durationMs?: number; entrypointId?: string; sessionId?: string;
 }
-interface Activity { version: 1; projectId: string; entryId: string; projectType: string; pid: number; updatedAt: number; runs: Array<LocalRunSummary & { changedAt?: number }>; queued: number; queuedInputIds?: string[]; identity?: string }
+interface Activity { version: 1; projectId: string; entryId: string; projectType: string; projectDirectory?: string; pid: number; updatedAt: number; runs: Array<LocalRunSummary & { changedAt?: number }>; queued: number; queuedInputIds?: string[]; identity?: string }
 export interface LocalAnalysisProject { id: string; name: string; folderPath: string; uri: string; inWorkspace?: boolean; projectType?: string; entryId?: string }
 type AnalysisReference = { reference: LocalAnalysisProject } & (
   { manifest: ProjectDeclaration; entry: ProjectEntryDeclaration } | { error: unknown }
@@ -42,13 +42,23 @@ export function summarizeLocalRuns(runs?: RunRecord[], sessions?: ConversationSe
     : [{ ...summary({ ...message, createdAt: message.createdAt ?? session.createdAt }, `legacy-${session.id}-${index}`), id: message.runId ?? message.id ?? `legacy-${session.id}-${index}`, title: session.title, sessionId: session.id }]));
 }
 
+interface ActivityState {
+  runs: LocalRunSummary[];
+  queued: number;
+  queuedInputIds?: string[];
+  identity?: string;
+  isExecuting?(run: LocalRunSummary): boolean;
+}
+
 // A separate lease per service keeps another Studio window's live status intact.
-export function createLocalActivityWriter(directory: string, project: Pick<Project, 'id' | 'entryId' | 'projectType'>,
-  state: () => { runs: LocalRunSummary[]; queued: number; queuedInputIds?: string[]; identity?: string }, log: (message: string) => void) {
+export function createLocalActivityWriter(directory: string, project: Pick<Project, 'id' | 'entryId' | 'projectType'> & { projectDirectory?: string },
+  state: () => ActivityState, log: (message: string) => void) {
   const filename = path.join(directory, 'activity', `${randomUUID()}.json`);
-  // Idle windows must not republish runs completed or deleted by another window.
-  const runVersion = (run: LocalRunSummary): string => JSON.stringify([run.status, run.durationMs]);
-  const runVersions = new Map(state().runs.map(run => [run.id, runVersion(run)]));
+  // Shared history may contain a run started by another copy of this project.
+  const observed = (current: ActivityState, run: LocalRunSummary): boolean => run.status !== 'running' || (current.isExecuting?.(run) ?? true);
+  const runVersion = (current: ActivityState, run: LocalRunSummary): string => JSON.stringify([run.status, run.durationMs, observed(current, run)]);
+  const initial = state();
+  const runVersions = new Map(initial.runs.map(run => [run.id, runVersion(initial, run)]));
   const changedRuns = new Map<string, number>();
   let closed = false, metadataPublished = false, pending = Promise.resolve();
   let changeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -56,13 +66,14 @@ export function createLocalActivityWriter(directory: string, project: Pick<Proje
     if (closed) { return pending; }
     const current = state();
     for (const run of current.runs) {
-      const version = runVersion(run);
+      const version = runVersion(current, run);
       if (runVersions.get(run.id) !== version) { changedRuns.set(run.id, performance.timeOrigin + performance.now()); runVersions.set(run.id, version); }
     }
-    const value: Activity = { version: 1, projectId: project.id, entryId: project.entryId, projectType: project.projectType, pid: process.pid, updatedAt: Date.now(),
+    const value: Activity = { version: 1, projectId: project.id, entryId: project.entryId, projectType: project.projectType,
+      projectDirectory: project.projectDirectory, pid: process.pid, updatedAt: Date.now(),
       runs: current.runs.filter(run => activeStatus(run.status) || changedRuns.has(run.id))
         .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).filter((run, index) => index < 100 || activeStatus(run.status))
-        .map(run => ({ ...run, changedAt: changedRuns.get(run.id) })),
+        .map(run => ({ ...run, changedAt: observed(current, run) ? changedRuns.get(run.id) : undefined })),
       queued: current.queued, queuedInputIds: current.queuedInputIds, identity: current.identity };
     pending = pending.catch(() => undefined).then(async () => {
       await mkdir(path.dirname(filename), { recursive: true });

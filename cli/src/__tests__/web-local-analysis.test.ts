@@ -72,6 +72,31 @@ describe('local Studio analysis', () => {
     await writer.close(); expect(await readdir(path.join(f.directory, 'activity'))).toEqual([]);
     expect(JSON.parse(await readFile(path.join(f.directory, 'project.json'), 'utf8')).projectType).toBe('workflow');
   });
+  it('identifies the copy and only reports running transitions for its own executions', async () => {
+    const f = await fixture();
+    const projectDirectory = f.reference.folderPath;
+    let runs: LocalRunSummary[] = [], executing = false;
+    const writer = createLocalActivityWriter(f.directory, { id: f.reference.id, entryId: 'main', projectType: 'bot', projectDirectory },
+      () => ({ runs, queued: 0, isExecuting: run => executing && run.sessionId === 'child' }), () => {});
+    cleanup.push(writer.close);
+    await writer.publish();
+    const [filename] = await readdir(path.join(f.directory, 'activity'));
+    const readLease = async () => JSON.parse(await readFile(path.join(f.directory, 'activity', filename), 'utf8'));
+    runs = [{ id: 'shared', sessionId: 'child', title: 'Shared run', status: 'running' }];
+    await writer.publish();
+    expect(await readLease()).toMatchObject({ projectDirectory, runs });
+    expect((await readLease()).runs[0]).not.toHaveProperty('changedAt');
+    executing = true;
+    await writer.publish();
+    expect((await readLease()).runs[0].changedAt).toEqual(expect.any(Number));
+    executing = false;
+    await writer.publish();
+    expect((await readLease()).runs[0]).not.toHaveProperty('changedAt');
+    runs[0].status = 'success';
+    await writer.publish();
+    expect((await readLease()).runs[0]).toMatchObject({ status: 'success', changedAt: expect.any(Number) });
+  });
+
   it('another idle Studio window cannot overwrite a live run with its stale copy', async () => {
     const f = await fixture(); await f.history([]);
     const states: LocalRunSummary[][] = [[{ id: 'shared', title: 'Active', status: 'running' }], [{ id: 'shared', title: 'Stale', status: 'interrupted' }]];

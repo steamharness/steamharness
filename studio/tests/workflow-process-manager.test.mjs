@@ -138,6 +138,7 @@ test('a detached project survives a host exit, shares compatible leases, and ref
   assert.equal(new URL(attached.ready.url).pathname, '/entries/other/');
   const original = await request(attached.ready.url, '/start');
   assert.equal(original.pid, (await request(url)).pid);
+  assert.deepEqual(await manager.activityOrigins(signal), [{ pid: original.pid, projectId: id, directory: project }]);
   attached.updateAuth({ serverUrl: 'https://test.invalid', accessToken: 'first-host' });
   await until(async () => (await request(url)).auth === 'first-host');
   await attached.close();
@@ -156,7 +157,9 @@ test('a detached project survives a host exit, shares compatible leases, and ref
   await writeFile(gate, 'go');
   assert.equal(await until(() => readFile(completed, 'utf8').catch(() => '')), `${original.pid}\n`);
   const isolated = await connect(other);
-  assert.notEqual((await request(isolated.ready.url)).pid, original.pid);
+  const isolatedPid = (await request(isolated.ready.url)).pid;
+  assert.notEqual(isolatedPid, original.pid);
+  assert.deepEqual(await other.activityOrigins(signal), [{ pid: isolatedPid, projectId: id, directory: project }]);
   assert.equal((await request(isolated.ready.url)).auth, undefined);
   const retained = await connect(manager);
   assert.equal((await request(retained.ready.url)).status, 'done');

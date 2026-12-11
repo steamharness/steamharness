@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { sanitizeProjectEnvironment } from './workflow-auth-client';
 import { t } from './localization';
 import { isWindowsFileInUse } from './filesystem-node';
-import { isNonce, matches, processDirectory, processProtocol, proof, readFrames, send, type ProcessEndpoint, type ProcessLaunch } from './workflow-process-ipc';
+import { isNonce, matches, processDirectory, processProtocol, proof, readFrames, send, type ProcessEndpoint, type ProcessLaunch, type ProjectProcessOrigin } from './workflow-process-ipc';
 
 async function open(directory: string, signal: AbortSignal, receive: (value: Record<string, any>) => void, recover: boolean): Promise<Socket | undefined> {
   const file = path.join(directory, 'endpoint.json');
@@ -124,10 +124,21 @@ export class ProjectProcessManager {
     return { dispose: () => socket?.end() };
   }
 
-  private async control(frame: object, signal: AbortSignal, start: boolean) {
+  async activityOrigins(signal: AbortSignal): Promise<ProjectProcessOrigin[]> {
+    let origins: ProjectProcessOrigin[] = [];
+    const socket = await this.control({ type: 'activity-origins' }, AbortSignal.any([signal, AbortSignal.timeout(1_000)]), false, value => {
+      if (!Array.isArray(value.origins)) return;
+      origins = value.origins.filter((item): item is ProjectProcessOrigin => Number.isSafeInteger(item?.pid) && item.pid > 0
+        && typeof item.projectId === 'string' && typeof item.directory === 'string' && path.isAbsolute(item.directory));
+    });
+    socket?.end();
+    return origins;
+  }
+
+  private async control(frame: object, signal: AbortSignal, start: boolean, reply?: (value: Record<string, any>) => void) {
     let done!: () => void;
     const completed = new Promise<void>(resolve => { done = resolve; });
-    const socket = await this.connect(signal, value => { if (value.type === 'ok') done(); }, start);
+    const socket = await this.connect(signal, value => { if (value.type === 'ok') { reply?.(value); done(); } }, start);
     if (!socket) return;
     const lifetime = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
     try {
