@@ -24,8 +24,6 @@ Choose a component to inspect version changes and migration requirements. This s
 | --- | --- | --- |
 | Core SDK | Workflow and Agent runtime | [Core](/en/guides/releases/core) |
 | CLI | Local execution and project transfer | [CLI](/en/guides/releases/cli) |
-| Server | Account, project, and data services | [Server](https://docs.steamharness.yuhe.space/en/guides/releases/server) |
-| Server Web | Browser management console | [Server Web](https://docs.steamharness.yuhe.space/en/guides/releases/server-web) |
 | Studio | Desktop workstation | [Studio](/en/guides/releases/studio) |
 | Analysis | Project analysis | [Analysis](/en/guides/releases/builtin-analysis) |
 | Developer Assistant | Studio development tasks | [Developer Assistant](/en/guides/releases/builtin-developer-assistant) |
@@ -48,11 +46,11 @@ Projects pin exact versions. Check [compatibility](/en/guides/releases/compatibi
 
 ## Current deployment
 
-Read the target Server's `/health` to check the product version, `deploymentId`, and `commitSha`. A product version can be deployed more than once. Follow `currentRelease.docsUrl` for the Server notes or `deployment.serverWeb.docsUrl` for Server Web notes.
+Read `/health` on the target Server to check the product version, `deploymentId`, and `commitSha`. A single product version can have multiple deployments.
 
 ## Public entry points
 
-Use the service addresses configured by your Server and Studio. See [environments and updates](https://docs.steamharness.yuhe.space/en/enhanced/management/deployment) for the enhanced edition or [deployment](https://docs.steamharness.yuhe.space/en/guides/server/deployment) for self-hosting.
+Use the service addresses configured by your Server and Studio.
 
 ## Stable artifacts
 

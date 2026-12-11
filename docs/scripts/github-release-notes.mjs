@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { publicNotes, validateReleasePair, verifyReleaseNoteLinks } from './release-notes.mjs';
 
 const docs = path.resolve(import.meta.dirname, '..');
-const origin = 'https://pages.steamharness.yuhe.space';
+const origin = 'https://docs.steamharness.yuhe.space';
 const plans = { studio: ['studio'], steamharness: ['core', 'cli'] };
 const titles = { studio: 'Studio', core: 'Core', cli: 'CLI' };
 
