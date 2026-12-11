@@ -18,7 +18,7 @@ test('stable components compare numerically and only an equal base advances', ()
   }
 });
 
-async function repository(t) {
+async function repository(t, coreDirectory = 'core') {
   const directory = await mkdtemp(path.join(tmpdir(), 'dev-versions-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd: directory, stdio: 'ignore' });
@@ -30,7 +30,7 @@ async function repository(t) {
   git('init', '-b', 'main');
   git('config', 'user.name', 'Version Test');
   git('config', 'user.email', 'versions@example.invalid');
-  await save('core/package.json', { version: '0.2.9' });
+  await save(`${coreDirectory}/package.json`, { version: '0.2.9' });
   await save('cli/package.json', { version: '0.2.9', devDependencies: { steamharness: '0.2.9' },
     peerDependencies: { steamharness: '0.2.9' } });
   await save('studio/config/product.json', { studioVersion: '0.1.1', studioVersionSeries: 'studio', version: '1.141.0' });
@@ -73,4 +73,15 @@ test('check reports skew and advance refuses to write on main or a detached chec
   git('switch', '--detach');
   await assert.rejects(prepareDevVersions({ directory, advance: true }), /detached/);
   assert.equal((await read('core/package.json')).version, '0.2.9');
+});
+
+test('a pre-rename main supplies the historical SDK version while dev reads and advances core', async t => {
+  const { directory, git, read } = await repository(t, 'harness');
+  git('mv', 'harness', 'core');
+  await assert.rejects(prepareDevVersions({ directory }), /must be higher/);
+  const result = await prepareDevVersions({ directory, advance: true });
+  assert.equal(result.main.sdk, '0.2.9');
+  assert.equal((await read('core/package.json')).version, '0.2.10');
+  assert.deepEqual(await prepareDevVersions({ directory }), result);
+  await assert.rejects(read('harness/package.json'), { code: 'ENOENT' });
 });

@@ -46,7 +46,7 @@ export function setSdkVersion(core, cli, version) {
   cli.devDependencies.steamharness = cli.peerDependencies.steamharness = version;
 }
 
-export async function readVersionFiles(directory, files, { baseRef = 'refs/remotes/origin/main', advance = false } = {}) {
+export async function readVersionFiles(directory, files, { baseRef = 'refs/remotes/origin/main', advance = false, previousPaths = {} } = {}) {
   if (advance) {
     let branch;
     try { branch = git(directory, ['symbolic-ref', '--short', 'HEAD']).trim(); } catch { /* A detached checkout cannot be advanced. */ }
@@ -57,7 +57,10 @@ export async function readVersionFiles(directory, files, { baseRef = 'refs/remot
   catch { throw new Error(`Cannot read ${baseRef}. Fetch origin main before checking dev versions.`); }
   const documents = await Promise.all(files.map(async file => {
     const current = JSON.parse(await readFile(path.join(directory, file), 'utf8'));
-    const main = JSON.parse(git(directory, ['show', `${baseline}:${file}`]));
+    // A stable release may still have the old layout. Always prefer its canonical file when present.
+    const historicalPath = previousPaths[file] && !git(directory, ['ls-tree', '--name-only', baseline, '--', file]).trim()
+      ? previousPaths[file] : file;
+    const main = JSON.parse(git(directory, ['show', `${baseline}:${historicalPath}`]));
     return { file, current, main };
   }));
   return { baseline, documents };
@@ -69,7 +72,7 @@ export async function writeVersionFile(directory, file, value) {
 
 export async function prepareDevVersions({ directory = root, baseRef, advance = false } = {}) {
   const { baseline, documents: [core, cli, studio] } = await readVersionFiles(directory,
-    ['core/package.json', 'cli/package.json', 'studio/config/product.json'], { baseRef, advance });
+    ['core/package.json', 'cli/package.json', 'studio/config/product.json'], { baseRef, advance, previousPaths: { 'core/package.json': 'harness/package.json' } });
   const sdk = sdkVersion(core.current, cli.current);
   const mainSdk = sdkVersion(core.main, cli.main);
   const versions = {
