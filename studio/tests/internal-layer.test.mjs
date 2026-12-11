@@ -31,7 +31,7 @@ async function fixture(t, source, env = { uiKind: 1 }) {
       return process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME;
     }`,
     './workflow-runtime-node': 'export function createProjectRuntime() { return {}; }',
-    './workflow-auth': 'export const studioAuthChannel="dev"; export async function activateProjectAccount(context, ...options) { context.usesLocalSessions = !!options[5]; return {}; }',
+    './workflow-auth': 'export const studioAuthChannel="dev"; export async function activateProjectAccount(context, ...options) { context.usesLocalSessions = !!options[5]; return { getConnection() {}, getState() { return { status: "signed-out" }; } }; }',
     './user-models-node': 'export function withUserModelWriteLock() {}',
     './node-runtime-host': `export async function activateNodeRuntime() {
       if (process.env.STEAMHARNESS_STUDIO_INTERNAL === '1' && process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME !== 'prepared') throw new Error('Runtime resolved before preparation');
@@ -47,7 +47,8 @@ async function fixture(t, source, env = { uiKind: 1 }) {
       });
       builder.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path === 'l10n' ? 'export function config() {} export function t(value) { return value; }' : args.path === 'vscode'
           ? `export const env = ${JSON.stringify({ language: 'en', ...env })}; export const UIKind = { Desktop: 1 }; export class EventEmitter {};
-            export const workspace = {}; export const window = {}; export const Uri = {};
+            export const workspace = {}; export const Uri = {};
+            export const window = { registerWebviewViewProvider(id, provider) { return { id, provider, dispose() {} }; } };
             export const commands = { async executeCommand() { return false; }, registerCommand(id, run) { return { id, run, dispose() {} }; } };`
           : stubs[args.path] ?? '' }));
     },
@@ -67,6 +68,27 @@ test('public desktop initialization stays independent of optional layers and bun
   assert.equal(process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME, undefined);
   assert.ok(context.subscriptions.some(command => command.id === 'studio.internalImportStoreVersion'));
   assert.ok(context.subscriptions.some(command => command.id === 'studio.internalControlProjectTransfer'));
+  assert.ok(context.subscriptions.some(command => command.id === 'studio.openStoreInBrowser'));
+  const store = context.subscriptions.find(entry => entry.id === 'studio.launchpadStore');
+  assert.ok(store?.provider, 'The public Store tab must have a provider');
+  let receive, reply;
+  const view = {
+    visible: true,
+    webview: {
+      onDidReceiveMessage(callback) { receive = callback; return { dispose() {} }; },
+      async postMessage(value) { reply = value; return true; },
+    },
+    onDidChangeVisibility() {}, onDidDispose() {},
+  };
+  store.provider.resolveWebviewView(view, undefined, { isCancellationRequested: false });
+  assert.match(view.webview.html, /surface=studio/);
+  const fetcher = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(options.credentials, 'omit');
+    return Response.json({ errCode: 0, data: { items: [] } });
+  });
+  await receive({ type: 'store-request', requestId: '11111111-1111-4111-8111-111111111111', method: 'GET', path: '/api/store/entries' });
+  assert.equal(reply.status, 200);
+  assert.equal(fetcher.mock.callCount(), 1);
 });
 
 test('enhanced Studio keeps a single Store import handler', async t => {
@@ -74,6 +96,7 @@ test('enhanced Studio keeps a single Store import handler', async t => {
   const context = { subscriptions: [] };
   await host.activate(context);
   assert.equal(context.subscriptions.some(command => command.id === 'studio.internalImportStoreVersion'), false);
+  assert.equal(context.subscriptions.some(entry => entry.id === 'studio.launchpadStore'), false);
 });
 
 for (const [label, env, expectLocal] of [

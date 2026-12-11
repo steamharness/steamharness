@@ -30,6 +30,8 @@
     "onCommand:studio.internalRunProjectEntry",
     "onCommand:studio.internalProjectUsage",
     "onCommand:studio.internalImportStoreVersion",
+    "onCommand:studio.openStoreInBrowser",
+    "onView:studio.launchpadStore",
     "onCommand:studio.internalOpenBotCredentials"
   ],
   "extensionKind": [

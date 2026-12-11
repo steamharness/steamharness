@@ -3,6 +3,8 @@ import { serviceChannelFromServerUrl } from '../../../../shared/service-urls/ind
 import { hostedStoreOrigin } from './hosted-services';
 import { readProjectHistory } from './project-history';
 import { createStoreInstaller } from './store-install.mjs';
+import { registerStoreView } from './store-view-node';
+import { DEFAULT_STEAMHARNESS_SERVER_URL, normalizeProjectServerUrl } from './workflow-auth-client';
 import { storeVersionHandler } from './store-import.mjs';
 import type { AccountController } from './workflow-auth';
 import type { Launcher } from './workflow-cli-types';
@@ -18,11 +20,12 @@ export function registerStoreImport(context: vscode.ExtensionContext, launcher: 
         .map(item => vscode.Uri.parse(item.uri).fsPath),
     },
   });
+  const getServer = () => normalizeProjectServerUrl(account.getConnection()?.serverUrl ?? account.getState?.()?.serverUrl ?? DEFAULT_STEAMHARNESS_SERVER_URL);
+  const storeOrigin = (server: string) => serviceChannelFromServerUrl(server) === 'dev' ? 'http://localhost:7129' : hostedStoreOrigin;
+  const openExternal = (url: string) => vscode.env.openExternal(vscode.Uri.parse(url));
+  const openStoreInBrowser = () => openExternal(new URL('/', storeOrigin(getServer())).href);
   const importVersion = storeVersionHandler({
-    currentStore: () => {
-      const server = account.getConnection()?.serverUrl ?? account.getState().serverUrl;
-      return serviceChannelFromServerUrl(server) === 'dev' ? 'http://localhost:7129' : hostedStoreOrigin;
-    },
+    currentStore: () => storeOrigin(getServer()),
     signedIn: () => Boolean(account.getConnection()),
     signIn: () => vscode.commands.executeCommand('studio.launchpadSignIn'),
     importVersion: install.importVersion,
@@ -31,5 +34,17 @@ export function registerStoreImport(context: vscode.ExtensionContext, launcher: 
   });
   context.subscriptions.push(install,
     vscode.commands.registerCommand('studio.internalControlProjectTransfer', install.control),
-    vscode.commands.registerCommand('studio.internalImportStoreVersion', importVersion));
+    vscode.commands.registerCommand('studio.internalImportStoreVersion', importVersion),
+    vscode.commands.registerCommand('studio.openStoreInBrowser', openStoreInBrowser),
+    vscode.commands.registerCommand('studio.openStore', async () => {
+      if (!await vscode.commands.executeCommand('studio.internalRevealStore').then(value => value, () => false)) await openStoreInBrowser();
+    }));
+  registerStoreView({
+    context, vscode, account, install, getServer, openExternal,
+    storeUrl: (server, surface, publish) => {
+      const url = new URL(publish ? '/publish' : '/', storeOrigin(server));
+      if (surface === 'studio') url.searchParams.set('surface', 'studio');
+      return url.href;
+    },
+  });
 }
