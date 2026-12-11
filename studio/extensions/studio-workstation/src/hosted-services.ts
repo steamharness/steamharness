@@ -1,9 +1,11 @@
 import * as vscode from 'vscode';
 
+export const hostedStoreOrigin = 'https://store.steamharness.yuhe.space';
+
 // Each hosted service authenticates in the user's browser. These URLs carry no session state.
 const services = {
   'studio.openImWeb': 'https://steamharensss-im.serverless.yuhe.space/',
-  'studio.openStoreWeb': 'https://store.steamharness.yuhe.space/',
+  'studio.openStoreWeb': `${hostedStoreOrigin}/`,
   'studio.openSystemAiWeb': 'https://server.steamharness.yuhe.space/settings/ai',
 } as const;
 

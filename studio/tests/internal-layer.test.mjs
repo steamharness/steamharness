@@ -26,7 +26,10 @@ async function fixture(t, source, env = { uiKind: 1 }) {
   const entry = path.resolve('extensions/studio-workstation/src/extension-node.ts');
   const stubs = {
     './localization-host': '',
-    './extension': 'export function activate() { return process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME; }',
+    './extension': `export function activate(context, _runtime, _account, registerStoreImport) {
+      if (context.subscriptions) registerStoreImport?.({ appendLine() {} });
+      return process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME;
+    }`,
     './workflow-runtime-node': 'export function createProjectRuntime() { return {}; }',
     './workflow-auth': 'export const studioAuthChannel="dev"; export async function activateProjectAccount(context, ...options) { context.usesLocalSessions = !!options[5]; return {}; }',
     './user-models-node': 'export function withUserModelWriteLock() {}',
@@ -43,7 +46,9 @@ async function fixture(t, source, env = { uiKind: 1 }) {
         if (args.importer === entry && args.path in stubs) return { path: args.path, namespace: 'fixture' };
       });
       builder.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path === 'l10n' ? 'export function config() {} export function t(value) { return value; }' : args.path === 'vscode'
-          ? `export const env = ${JSON.stringify(env)}; export const UIKind = { Desktop: 1 }; export class EventEmitter {} export const commands = { async executeCommand() { return false; } };`
+          ? `export const env = ${JSON.stringify({ language: 'en', ...env })}; export const UIKind = { Desktop: 1 }; export class EventEmitter {};
+            export const workspace = {}; export const window = {}; export const Uri = {};
+            export const commands = { async executeCommand() { return false; }, registerCommand(id, run) { return { id, run, dispose() {} }; } };`
           : stubs[args.path] ?? '' }));
     },
   }] });
@@ -57,8 +62,18 @@ test('optional layer preparation completes before desktop runtime initialization
 
 test('public desktop initialization stays independent of optional layers and bundled Node', async t => {
   const { host } = await fixture(t);
-  assert.equal(await host.activate({}), undefined);
+  const context = { subscriptions: [] };
+  assert.equal(await host.activate(context), undefined);
   assert.equal(process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME, undefined);
+  assert.ok(context.subscriptions.some(command => command.id === 'studio.internalImportStoreVersion'));
+  assert.ok(context.subscriptions.some(command => command.id === 'studio.internalControlProjectTransfer'));
+});
+
+test('enhanced Studio keeps a single Store import handler', async t => {
+  const { host } = await fixture(t, 'export const platform = true; export function prepare() { process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME = "prepared"; }');
+  const context = { subscriptions: [] };
+  await host.activate(context);
+  assert.equal(context.subscriptions.some(command => command.id === 'studio.internalImportStoreVersion'), false);
 });
 
 for (const [label, env, expectLocal] of [

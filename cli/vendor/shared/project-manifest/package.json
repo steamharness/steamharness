@@ -10,7 +10,8 @@
     "./node": "./node.ts",
     "./filesystem": { "types": "./filesystem.d.mts", "default": "./filesystem.mjs" },
     "./release": "./release.ts",
-    "./release-node": "./release-node.ts"
+    "./release-node": "./release-node.ts",
+    "./archive-node": "./archive-node.ts"
   },
   "dependencies": {
     "@steamharness/project-types": "workspace:*"

@@ -54,7 +54,12 @@ class RecentProjectsProvider {
   }
 }
 
-export async function activate(context: vscode.ExtensionContext, runtime?: Launcher, suppliedAccount?: AccountController): Promise<void> {
+export async function activate(
+  context: vscode.ExtensionContext,
+  runtime?: Launcher,
+  suppliedAccount?: AccountController,
+  registerLocalStoreImport?: (output: vscode.OutputChannel) => void,
+): Promise<void> {
   activateDocumentPreviews(context);
   const account = suppliedAccount ?? await activateProjectAccount(context);
   registerHostedServices(context);
@@ -347,6 +352,7 @@ export async function activate(context: vscode.ExtensionContext, runtime?: Launc
   const sidebar = new ProjectSidebar(context, launcher, output);
   account.setProjectSidebar(sidebar);
   const remoteProjects = registerRemoteProjectLibrary(context, vscode, account);
+  registerLocalStoreImport?.(output);
   await activateInternalLayer(context, output, account, sidebar, {
     inspect: (paths, options) => launcher.inspect(paths, options),
     start: (...args) => launcher.start(...args),
