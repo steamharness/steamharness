@@ -19,3 +19,8 @@ jobs:
           node-version: 22
       - run: node docs/scripts/validate-docs.mjs
       - run: node --test docs/scripts/__tests__/*.test.mjs
+      - name: Build both documentation locales
+        working-directory: docs
+        run: |
+          corepack pnpm --ignore-workspace install --frozen-lockfile
+          corepack pnpm --ignore-workspace build
