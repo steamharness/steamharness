@@ -26,33 +26,51 @@ export function bindStoreUpdate(): void {
   button.setAttribute('role', 'button');
   button.tabIndex = 0;
   button.innerHTML = iconHtml('arrow-up');
+  const label = document.createElement('span');
+  const status = document.createElement('span');
+  status.className = 'project-store-upgrade-status';
+  status.setAttribute('role', 'status');
+  button.append(label);
   button.hidden = true;
-  const send = (apply = false) => window.parent.postMessage({ type: 'workflow-store-update', version: 1, apply }, '*');
-  const setBusy = (busy: boolean) => {
+  const send = (apply = false, install = false) => window.parent.postMessage({ type: 'workflow-store-update', version: 1, progress: true, apply, install }, '*');
+  let version: string | undefined;
+  let ready = false;
+  const draw = (phase?: string, legacyBusy = false) => {
+    button.hidden = !version;
+    if (!version) { status.textContent = ''; return; }
+    ready = phase === 'ready';
+    const busy = phase === 'downloading' || phase === 'installing' || phase === 'confirming' || (!phase && legacyBusy);
+    const feedback = phase === 'downloading' || (!phase && legacyBusy) ? t('Downloading update…')
+      : phase === 'ready' ? t('Download complete')
+        : phase === 'confirming' ? t('Waiting for installation confirmation…')
+          : phase === 'installing' ? t('Installing update…') : '';
+    if (status.textContent !== feedback) status.textContent = feedback;
+    label.textContent = ready ? t('Install update') : '';
+    button.classList.toggle('project-store-install', ready);
+    button.title = ready ? t('Install {0}', version) : t('Upgrade to {0}', version);
+    button.setAttribute('aria-label', button.title);
     button.setAttribute('aria-disabled', String(busy));
     button.setAttribute('aria-busy', String(busy));
   };
   button.onclick = () => {
     if (button.hidden || button.getAttribute('aria-disabled') === 'true') return;
-    setBusy(true);
-    send(true);
+    const install = ready;
+    draw(install ? 'confirming' : 'downloading');
+    send(!install, install);
   };
   button.onkeydown = event => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     if (!event.repeat) button.click();
   };
-  title.append(button);
+  title.append(button, status);
   window.addEventListener('message', event => {
     if (event.source !== window.parent || event.data?.type !== 'workflow-host') return;
     if (event.data.storeUpdateProtocol === 1) send();
     if (!event.data.storeUpdate) return;
-    const { version, busy } = event.data.storeUpdate;
-    button.hidden = typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version);
-    if (button.hidden) return;
-    button.title = t('Upgrade to {0}', version);
-    button.setAttribute('aria-label', button.title);
-    setBusy(busy === true);
+    const update = event.data.storeUpdate;
+    version = typeof update.version === 'string' && /^\d+\.\d+\.\d+$/.test(update.version) ? update.version : undefined;
+    draw(update.phase, update.busy === true);
   });
   send();
 }

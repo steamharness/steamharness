@@ -1,3 +1,4 @@
+import type { StoreUpgradeStatus } from './store-project-updates.mts';
 import { readProjectHistory } from './project-history';
 import { wasImportedFromStore } from './projects';
 import { t } from './localization';
@@ -364,28 +365,85 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       if (draft) listeners.push(draft);
       let checkingStoreUpdate = false;
       let requestingStoreUpdate = false;
+      let storeVersion: string | undefined;
+      let storeUpgradeStatus: StoreUpgradeStatus | undefined;
+      let upgradePoll: ReturnType<typeof setInterval> | undefined;
+      let pollingUpgrade = false;
+      let storeRequestRevision = 0;
+      const storeTarget = { uri: project.uri };
+      const publishUpgrade = () => {
+        if (!closed) return panel.webview.postMessage({ type: 'workflow-host', storeUpdate: {
+          version: storeUpgradeStatus?.version ?? storeVersion ?? null,
+          phase: storeUpgradeStatus?.phase,
+          busy: !!storeUpgradeStatus,
+        } });
+      };
+      const pollUpgrade = async () => {
+        if (pollingUpgrade || closed || (!requestingStoreUpdate && !storeUpgradeStatus)) return;
+        pollingUpgrade = true;
+        const revision = storeRequestRevision;
+        try {
+          const status = await vscode.commands.executeCommand<StoreUpgradeStatus>('studio.internalGetStoreProjectUpgradeStatus', storeTarget);
+          if (revision !== storeRequestRevision || (!status && requestingStoreUpdate)) return;
+          if (status?.phase === 'ready' && storeUpgradeStatus?.phase === 'confirming') return;
+          if (status?.phase === storeUpgradeStatus?.phase && status?.version === storeUpgradeStatus?.version) return;
+          storeUpgradeStatus = status;
+          if (!status) {
+            clearInterval(upgradePoll);
+            upgradePoll = undefined;
+            void publishStoreUpdate();
+          } else { await publishUpgrade(); }
+        } catch { /* Older Studio hosts have only the upgrade command. */ }
+        finally { pollingUpgrade = false; }
+      };
       const publishStoreUpdate = async () => {
         if (checkingStoreUpdate || closed || project.assistant || !project.uri.startsWith('file:')) return;
         checkingStoreUpdate = true;
         try {
-          const version = await vscode.commands.executeCommand<string>('studio.internalGetStoreProjectUpdate', { uri: project.uri });
-          if (!closed) await panel.webview.postMessage({ type: 'workflow-host', storeUpdate: { version: version ?? null, busy: requestingStoreUpdate } });
+          const revision = storeRequestRevision;
+          const [version, status] = await Promise.all([
+            vscode.commands.executeCommand<string>('studio.internalGetStoreProjectUpdate', storeTarget),
+            vscode.commands.executeCommand<StoreUpgradeStatus>('studio.internalGetStoreProjectUpgradeStatus', storeTarget).then(value => value, () => undefined),
+          ]);
+          if (closed || revision !== storeRequestRevision) return;
+          storeVersion = version;
+          if (!requestingStoreUpdate && !storeUpgradeStatus) storeUpgradeStatus = status;
+          await publishUpgrade();
         } catch { /* Store upgrades are available in local Studio hosts. */ }
         finally { checkingStoreUpdate = false; }
       };
       const storeUpdateTimer = setInterval(() => { if (panel.visible) void publishStoreUpdate(); }, 60_000);
-      listeners.push({ dispose: () => clearInterval(storeUpdateTimer) });
+      listeners.push({ dispose: () => { clearInterval(storeUpdateTimer); clearInterval(upgradePoll); } });
       listeners.push({ dispose: () => traceBinding.dispose() }, clipboardBinding, pickerBinding, pathOpenBinding, browserOpenBinding, downloadBinding, fileIconsBinding, resourceBinding, usageBinding, panel.webview.onDidReceiveMessage(message => {
         if (message?.type === 'workflow-store-update' && message.version === 1) {
           if (!closed && panel.visible && !project.assistant && project.uri.startsWith('file:')) {
-            if (message.apply === true && !requestingStoreUpdate) {
+            if (message.install === true && storeUpgradeStatus?.phase === 'ready') {
+              storeRequestRevision++;
+              storeUpgradeStatus = { ...storeUpgradeStatus, phase: 'confirming' };
+              void publishUpgrade();
+              void vscode.commands.executeCommand('studio.upgradeStoreInstallation', { ...storeTarget, install: true }).then(undefined, () => undefined);
+              if (!upgradePoll) upgradePoll = setInterval(() => { void pollUpgrade(); }, 500);
+            } else if (message.apply === true && !requestingStoreUpdate && !storeUpgradeStatus) {
+              storeRequestRevision++;
               requestingStoreUpdate = true;
-              void publishStoreUpdate();
-              void Promise.resolve(vscode.commands.executeCommand('studio.upgradeStoreInstallation', { uri: project.uri })).catch(() => undefined).finally(() => {
+              storeUpgradeStatus = { phase: 'downloading' };
+              void publishUpgrade();
+              if (!upgradePoll) upgradePoll = setInterval(() => { void pollUpgrade(); }, 500);
+              void Promise.resolve(vscode.commands.executeCommand('studio.upgradeStoreInstallation', {
+                ...storeTarget, waitForInstall: message.progress === true,
+              })).then(applied => {
+                if (applied === true) storeVersion = undefined;
+              }, () => undefined).finally(() => {
+                clearInterval(upgradePoll);
+                upgradePoll = undefined;
+                storeRequestRevision++;
                 requestingStoreUpdate = false;
+                storeUpgradeStatus = undefined;
+                void publishUpgrade();
                 void publishStoreUpdate();
               });
-            } else { void publishStoreUpdate(); }
+            } else if (requestingStoreUpdate) { void publishUpgrade(); }
+            else { void publishStoreUpdate(); }
           }
           return;
         }

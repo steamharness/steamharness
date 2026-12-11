@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isNewerStoreVersion, storeId } from './store-install.mts';
+import { isNewerStoreVersion, storeId, type StoreUpgradeInteraction, type StoreUpgradePhase } from './store-install.mts';
 import { responseData } from './service-request.mts';
 
 export function createStoreUpdateDetector(getServer: () => string, fetcher = fetch) {
@@ -29,30 +29,74 @@ export function createStoreUpdateDetector(getServer: () => string, fetcher = fet
   };
 }
 
+export interface StoreUpgradeStatus {
+  phase: StoreUpgradePhase;
+  version?: string;
+}
+
 interface StoreUpdateHost<Registration> {
   getServer(): string;
   directory(target: unknown): string | undefined;
   signedIn(): boolean;
   signIn(): PromiseLike<unknown>;
-  upgrade(directory: string): Promise<boolean>;
+  upgrade(directory: string, interaction: StoreUpgradeInteraction): Promise<boolean>;
+  publish(target: unknown, status: StoreUpgradeStatus | null): void;
   warn(error: unknown): unknown;
   register(command: string, handler: (target?: unknown) => unknown): Registration;
 }
 
 export function registerStoreProjectUpdates<Registration>(host: StoreUpdateHost<Registration>) {
   const detect = createStoreUpdateDetector(host.getServer);
+  const active = new Map<string, { status: StoreUpgradeStatus; resume?: () => void }>();
   return [
     host.register('studio.internalGetStoreProjectUpdate', async target => {
       const directory = host.directory(target);
       return directory ? await detect(directory).catch(() => undefined) : undefined;
     }),
+    host.register('studio.internalGetStoreProjectUpgradeStatus', target => {
+      const directory = host.directory(target);
+      return directory ? active.get(directory)?.status : undefined;
+    }),
     host.register('studio.upgradeStoreInstallation', async target => {
       const directory = host.directory(target);
       if (!directory) return false;
+      const options = target as { waitForInstall?: boolean; install?: boolean };
+      const previous = active.get(directory);
+      if (options.install === true) {
+        previous?.resume?.();
+        return false;
+      }
+      if (previous) return false;
+      const job: { status: StoreUpgradeStatus; resume?: () => void } = { status: { phase: 'downloading' } };
+      const report = (phase: StoreUpgradePhase, version?: string) => {
+        job.status = { phase, version };
+        host.publish(target, job.status);
+      };
+      active.set(directory, job);
       try {
+        report('downloading');
         if (!host.signedIn()) await host.signIn();
-        return host.signedIn() && await host.upgrade(directory);
+        if (!host.signedIn()) return false;
+        return await host.upgrade(directory, {
+          report,
+          waitForInstall: options.waitForInstall === true ? async signal => {
+            signal.throwIfAborted();
+            await new Promise<void>((resolve, reject) => {
+              const abort = () => reject(signal.reason);
+              signal.addEventListener('abort', abort, { once: true });
+              job.resume = () => {
+                job.resume = undefined;
+                signal.removeEventListener('abort', abort);
+                resolve();
+              };
+            });
+          } : undefined,
+        });
       } catch (error) { host.warn(error); return false; }
+      finally {
+        active.delete(directory);
+        host.publish(target, null);
+      }
     }),
   ];
 }

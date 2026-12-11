@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createStoreUpdateDetector } from '../extensions/studio-workstation/src/store-project-updates.mts';
+import { createStoreUpdateDetector, registerStoreProjectUpdates } from '../extensions/studio-workstation/src/store-project-updates.mts';
 
 const entryId = '11111111-1111-4111-8111-111111111111';
 const origin = 'https://store-server.example';
@@ -48,4 +48,41 @@ test('Store update detection hides paused versions and disregards catalog respon
     return Response.json({ errCode: 0, data: { id: entryId, version: '1.0.1' } });
   });
   assert.equal(await changed(directory), undefined);
+});
+
+test('Store upgrades publish progress and wait for a separate install action', async () => {
+  const commands = new Map();
+  const published = [];
+  const target = { uri: 'file:///project', waitForInstall: true };
+  let attempts = 0;
+  const controller = new AbortController();
+  registerStoreProjectUpdates({
+    getServer: () => origin,
+    directory: input => input?.uri === target.uri ? '/project' : undefined,
+    signedIn: () => true,
+    signIn: async () => assert.fail('Should already be signed in'),
+    upgrade: async (_directory, { report, waitForInstall }) => {
+      attempts++;
+      report('ready', '1.0.1');
+      await waitForInstall(controller.signal);
+      report('confirming', '1.0.1');
+      report('installing', '1.0.1');
+      return true;
+    },
+    warn: error => assert.fail(error),
+    publish: (_target, status) => published.push(status?.phase ?? null),
+    register: (name, run) => commands.set(name, run),
+  });
+  const status = commands.get('studio.internalGetStoreProjectUpgradeStatus');
+  const upgrade = commands.get('studio.upgradeStoreInstallation');
+  const operation = upgrade(target);
+  assert.deepEqual(status(target), { phase: 'ready', version: '1.0.1' });
+  assert.equal(await upgrade(target), false);
+  assert.equal(await upgrade({ uri: 'file:///other', install: true }), false);
+  assert.equal(attempts, 1);
+  assert.deepEqual(published, ['downloading', 'ready']);
+  await upgrade({ ...target, install: true });
+  assert.equal(await operation, true);
+  assert.deepEqual(published, ['downloading', 'ready', 'confirming', 'installing', null]);
+  assert.equal(status(target), undefined);
 });

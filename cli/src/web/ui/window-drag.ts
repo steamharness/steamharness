@@ -65,7 +65,7 @@ export class ProjectWindowDragRegions {
       const header = { x: Math.max(0, rect.left), y: Math.max(0, rect.top),
         width: Math.min(innerWidth, rect.right) - Math.max(0, rect.left), height: Math.min(innerHeight, 256, rect.bottom) - Math.max(0, rect.top) };
       // Keep text selection, input, menus and disabled controls out of the native drag surface.
-      const exclusions = [...toolbar.querySelectorAll<HTMLElement>('button, a, input, textarea, select, summary, [role=button], [role=tab], [contenteditable], [tabindex], .project-heading, h1, .project-name, .running-count, .studio-window-controls-slot')]
+      const exclusions = [...toolbar.querySelectorAll<HTMLElement>('button, a, input, textarea, select, summary, [role=button], [role=tab], [contenteditable], [tabindex], .project-heading, h1, .project-name, .running-count, .project-store-upgrade-status, .studio-window-controls-slot')]
         .map(element => element.getBoundingClientRect()).filter(rect => rect.width > 0 && rect.height > 0);
       if (header.width > 0 && header.height > 0) { regions = emptyHeaderRegions(header, exclusions); }
     }

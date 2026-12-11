@@ -1,6 +1,12 @@
 {
   "Upgrade": "升级",
   "Upgrade to {0}": "升级到 {0}",
+  "Downloading update…": "正在下载更新…",
+  "Download complete": "下载完成",
+  "Waiting for installation confirmation…": "等待安装确认…",
+  "Installing update…": "正在安装更新…",
+  "Install update": "安装更新",
+  "Install {0}": "安装 {0}",
   "Task plan": "任务计划",
   "Plan progress": "计划进度",
   "Plan items": "计划任务",
