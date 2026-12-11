@@ -69,6 +69,19 @@ test('new overlay asset links survive moving the checkout', async t => {
   assert.equal(await fs.readFile(path.join(movedStage, 'dist/document-preview/main.js'), 'utf8'), 'first renderer');
 });
 
+test('assets resolve when the staging directory is reached through a directory alias', async t => {
+  const { root, source, stage } = await fixture(t);
+  const physical = path.join(root, 'nested', 'checkout', 'stage');
+  await fs.mkdir(path.dirname(physical), { recursive: true });
+  await fs.rename(stage, physical);
+  await fs.symlink(physical, stage, process.platform === 'win32' ? 'junction' : 'dir');
+  await fs.writeFile(path.join(source, 'package.nls.json'), '{"displayName":"Studio"}');
+  await stageOverlayExtension(source, stage);
+  for (const file of ['package.nls.json', 'dist/document-preview/main.js']) {
+    assert.equal(await fs.realpath(path.join(stage, file)), await fs.realpath(path.join(source, file)));
+  }
+});
+
 test('successful extension rebuilds update the staged entry while a failed rebuild preserves its last working bundle', async t => {
   const { source, stage } = await fixture(t);
   await stageOverlayExtension(source, stage);

@@ -22,8 +22,10 @@ async function link(source, target, directory) {
 }
 
 /** Keep executable entrypoints inside the extension's registered real path. */
-export async function stageOverlayExtension(source, destination, updated = entrypoints) {
-  await fs.mkdir(destination, { recursive: true });
+export async function stageOverlayExtension(sourcePath, destinationPath, updated = entrypoints) {
+  await fs.mkdir(destinationPath, { recursive: true });
+  // Relative links are interpreted from the physical parent, including under macOS /var or a directory junction.
+  const [source, destination] = await Promise.all([fs.realpath(sourcePath), fs.realpath(destinationPath)]);
   for (const entry of await fs.readdir(source, { withFileTypes: true })) {
     if (['package.json', 'dist'].includes(entry.name)) continue;
     await link(path.join(source, entry.name), path.join(destination, entry.name), entry.isDirectory());

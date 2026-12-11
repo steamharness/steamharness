@@ -140,6 +140,7 @@
   "Invalid file line or column.": "Invalid file line or column.",
   "Only local file or folder paths can be opened.": "Only local file or folder paths can be opened.",
   "Paste a Store link or a project share link.": "Paste a Store link or a project share link.",
+  "Could not load project templates: {0}": "Could not load project templates: {0}",
   "No project templates are available.": "No project templates are available.",
   "Import from Link": "Import from Link",
   "Project Share Link": "Project Share Link",

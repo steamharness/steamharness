@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { ROOT, assertRuntime, assertUpstream, builtinProjectDirectory, exists, git, prepareDistribution, readJSON, resolveMonorepoRoot, run } from './distribution.mjs';
+import { verifyWorkbenchPayload } from './workbench-payload.mjs';
 import { buildExtension } from './build-extension.mjs';
 import { builtinProjectCompiler } from './builtin-project-release.mjs';
 import { electronEnvironment, electronVersion, ensureElectronTypes } from './downloads.mjs';
@@ -20,6 +21,8 @@ async function prepare(options) {
   await assertRuntime();
   await buildExtension();
   const result = await prepareDistribution(ROOT, options);
+  const registered = options?.linkBuiltinExtension === false ? result.extensionSource : path.join(result.upstream.directory, 'extensions/studio-workstation');
+  await verifyWorkbenchPayload(registered);
   console.log(`Prepared ${result.product.nameLong} on VS Code ${result.upstream.ref}.`);
   return result;
 }
@@ -85,12 +88,10 @@ async function doctor() {
     return `${upstream.ref} (${upstream.commit.slice(0, 12)})`;
   });
   await check('Studio extension', async () => {
-    for (const target of ['extension.js', 'extension-web.js']) {
-      if (!await exists(path.join(ROOT, 'extensions/studio-workstation/dist', target))) {
-        throw new Error('Run npm run build:extension.');
-      }
-    }
-    return 'desktop + web';
+    const upstream = await assertUpstream();
+    const registered = path.join(upstream.directory, 'extensions/studio-workstation');
+    const count = await verifyWorkbenchPayload(registered, { createProjects: true });
+    return `desktop + web, ${count} project templates (${registered})`;
   });
   await check('VS Code dependencies', async () => {
     await requireDependencies(await assertUpstream());

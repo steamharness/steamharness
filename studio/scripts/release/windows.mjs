@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOT, git, readJSON, run } from '../distribution.mjs';
 import { packProjectRuntime } from '../../../scripts/pack-project-runtime.mjs';
+import { verifyWorkbenchPayload } from '../workbench-payload.mjs';
 import { stageWindowsToolchain } from './toolchain.mjs';
 import { ensureWindowsInnoUpdater } from '../windows-updater.mjs';
 import { stageInnoCompiler } from './windows-inno-setup.mjs';
@@ -46,12 +47,7 @@ export async function verifyWindowsWorkbench(app) {
   if (manifest.main !== './dist/extension.js' || manifest.browser !== './dist/extension-web.js' || manifest.l10n !== './l10n') {
     throw new Error('Unexpected public Studio extension entry point or localization directory.');
   }
-  for (const file of [manifest.main, manifest.browser, 'package.nls.json', 'package.nls.zh-cn.json',
-    'l10n/bundle.l10n.json', 'l10n/bundle.l10n.zh-cn.json']) {
-    if (!await stat(path.join(extension, file)).then(value => value.isFile(), () => false)) {
-      throw new Error(`Missing Studio extension payload: ${file}`);
-    }
-  }
+  await verifyWorkbenchPayload(extension, { createProjects: true });
 }
 
 export function verifyWindowsProduct(product, application, { sourceSha, studioVersion }) {

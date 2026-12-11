@@ -5,8 +5,10 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { homedir } from 'node:os';
-import { readFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { buildProjectTemplateBundle } from '../scripts/project-template-bundle.mjs';
+import { stageOverlayExtension } from '../scripts/extension-overlay.mjs';
 
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/start-page.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const require = createRequire(import.meta.url);
@@ -26,7 +28,7 @@ function fixture(t, options = {}) {
   const f = { calls, storage, intervals, projectsChanged, accountChanged, projects: [], recent: [], warnings: [], errors: [], installs: [], progress: [], dependencyTasks: [],
     name: 'New project', parent: path.resolve('/projects'), newWindow: true, inspectedId: id, manifestId: options.manifestId ?? id,
     files, install: options.install, inspect: options.inspect, create: options.create,
-    projectId: options.projectId ?? id, idAllocationError: options.idAllocationError,
+    projectId: options.projectId ?? id,
     account: options.account ?? { status: 'signed-out', serverUrl: 'http://localhost:7126' } };
   const vscode = {
     EventEmitter: Emitter, env: { language: options.language ?? 'en' }, ProgressLocation: { Notification: 15 },
@@ -64,9 +66,9 @@ function fixture(t, options = {}) {
   };
   const launcher = {
     projectCreationDirectory: path.join(homedir(), 'Documents', 'steamharness-projects'),
-    templates: async () => options.templates ?? [ { id: 'workflow-starter', projectType: 'workflow', kind: 'starter', name: 'Workflow', description: 'Minimal' },
-      { id: 'workflow-hello', projectType: 'workflow', kind: 'example', name: 'Hello', description: 'Offline' } ],
-    createProject: async input => { f.created = (f.created ?? 0) + 1; await f.create?.(); return { id: f.projectId, idAllocationError: f.idAllocationError, name: input.name, directory: path.join(input.parentDirectory, input.name), projectType: options.projectType ?? 'workflow', entryFile: options.templates?.find(template => template.id === input.templateId)?.entryFile ?? (options.projectType === 'kanban' ? 'index.html' : 'index.ts') }; },
+    templates: options.runtime?.templates ?? (async () => options.templates ?? [ { id: 'workflow-starter', projectType: 'workflow', kind: 'starter', name: 'Workflow', description: 'Minimal' },
+      { id: 'workflow-hello', projectType: 'workflow', kind: 'example', name: 'Hello', description: 'Offline' } ]),
+    createProject: options.runtime?.create ?? (async input => { f.created = (f.created ?? 0) + 1; await f.create?.(); return { id: f.projectId, name: input.name, directory: path.join(input.parentDirectory, input.name), projectType: options.projectType ?? 'workflow', entryFile: options.templates?.find(template => template.id === input.templateId)?.entryFile ?? (options.projectType === 'kanban' ? 'index.html' : 'index.ts') }; }),
     validateProjectCreation: async input => { await f.validate?.(input); },
     installDependencies: async (directory, signal, log) => { f.installs.push(directory); log('install log'); await f.install?.(signal, log); },
     hasProjectDependencies: async () => f.dependenciesPresent !== false,
@@ -341,16 +343,18 @@ for (const template of templateCatalog) for (const newWindow of [true, false]) {
   });
 }
 
-test('failed registration warns once and does not block installation or validation', async t => {
-  const f = fixture(t, { projectId: '', manifestId: '', idAllocationError: 'Server offline' });
+test('a signed-out user can install and validate a new local project with its authored identity', async t => {
+  const f = fixture(t);
   await f.execute('studio.createProject');
   const pending = f.savedSetups()[0];
-  const target = fixture(t, { storage: f.storage, folders: [pending.directory], manifestId: '' });
-  await until(async () => !(await target.state()).busy, 'Registration failure did not settle');
-  assert.equal(target.manifestId, ''); assert.equal(target.installs.length, 1);
-  assert.equal(target.warnings.length, 1); assert.match(target.warnings[0], /run it locally.*Server offline/);
+  assert.equal(pending.id, id);
+  const target = fixture(t, { storage: f.storage, folders: [pending.directory] });
+  await until(async () => !(await target.state()).busy, 'Local project setup did not settle');
+  assert.equal(target.installs.length, 1);
+  assert.deepEqual(target.warnings, []);
   assert.match(target.dependencyTasks[0].log, /Project validation succeeded/);
-  assert.equal((await target.state()).pending.length, 0); assert.equal(target.remembered.id, '');
+  assert.equal((await target.state()).pending.length, 0);
+  assert.equal(target.remembered.id, id);
 });
 
 test('the setup key and inspected local ID never become authored project IDs', async t => {
@@ -546,4 +550,34 @@ test('recommendations ignore responses from previous servers and preserve the la
   fail = true; await f.execute('studio.refreshStart');
   const state = await f.state(); assert.deepEqual(state.recommendations.items.map(item => item.id), ['new']);
   assert.equal(state.recommendations.message, 'Unavailable');
+});
+
+test('New Project uses the registered extension after migration and reports an unreadable catalog', async t => {
+  const { register } = await import('tsx/esm/api');
+  const unregister = register(); t.after(unregister);
+  const { projectTemplatesRuntime } = await import('../extensions/studio-workstation/src/project-create-node.ts');
+  const root = await mkdtemp(path.join(tmpdir(), 'studio-new-project-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, 'moved', 'extensions/studio-workstation');
+  const stage = path.join(root, 'overlay');
+  const registered = path.join(root, 'registered');
+  const bundle = 'dist/project-templates.mjs';
+  await buildProjectTemplateBundle(fileURLToPath(new URL('../vendor/project-templates', import.meta.url)), path.join(source, bundle));
+  await writeFile(path.join(source, 'dist/project-template-versions.json'), JSON.stringify({ harness: '1.2.3', cli: '1.2.3' }));
+  await mkdir(path.join(stage, 'dist'), { recursive: true });
+  await symlink(path.join(root, 'previous', bundle), path.join(stage, bundle), 'file');
+  await symlink(stage, registered, process.platform === 'win32' ? 'junction' : 'dir');
+  const f = fixture(t, { runtime: projectTemplatesRuntime(registered, 'zh-CN') });
+  f.parent = root;
+  await f.execute('studio.createProject', 'workflow');
+  assert.match(f.errors.pop(), /project-templates\.mjs/i);
+  assert.equal(f.dialog, undefined);
+
+  await stageOverlayExtension(source, stage);
+  await f.execute('studio.createProject', 'workflow');
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(Array.from(f.dialog.templates, template => template.id), templateCatalog.map(template => template.id));
+  const project = JSON.parse(await readFile(path.join(root, f.name, 'steamharness.json'), 'utf8'));
+  assert.equal(project.entries[0].type, 'workflow');
+  assert.ok((await readFile(path.join(root, f.name, project.entries[0].entry), 'utf8')).trim());
 });

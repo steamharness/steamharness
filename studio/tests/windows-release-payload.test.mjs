@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { buildProjectTemplateBundle } from '../scripts/project-template-bundle.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -23,15 +25,23 @@ test('public Windows payload retains the packaged entry points and the declared 
   const extension = path.join(root, 'resources/app/extensions/studio-workstation');
   await write(source, 'package.json', JSON.stringify({ main: './dist/extension.js', browser: './dist/extension-web.js', l10n: './l10n' }));
   for (const file of ['dist/extension.js', 'dist/extension-web.js', 'package.nls.json', 'package.nls.zh-cn.json',
-    'l10n/bundle.l10n.json', 'l10n/bundle.l10n.zh-cn.json']) {
+    'l10n/bundle.l10n.json', 'l10n/bundle.l10n.zh-cn.json', 'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs',
+    'dist/bot-management-worker.mjs', 'dist/document-preview/main.js', 'dist/document-preview/main.css',
+    'dist/developer-assistant/project/steamharness.release.json', 'dist/analysis/steamharness.release.json']) {
     await write(source, file, '{}');
   }
+  await buildProjectTemplateBundle(fileURLToPath(new URL('../vendor/project-templates', import.meta.url)), path.join(source, 'dist/project-templates.mjs'));
+  await write(source, 'dist/project-template-versions.json', JSON.stringify({ harness: '1.2.3', cli: '1.2.3' }));
   await mkdir(path.dirname(extension), { recursive: true });
   await symlink(source, extension, process.platform === 'win32' ? 'junction' : 'dir');
   await stageWindowsWorkbench(source, extension);
   await verifyWindowsWorkbench(path.join(root, 'resources/app'));
   assert.equal(await readFile(path.join(source, 'l10n/bundle.l10n.zh-cn.json'), 'utf8'), '{}');
   await assert.rejects(stageWindowsWorkbench(source, extension), /managed Studio link/);
+  const bundle = 'dist/project-templates.mjs';
+  await rm(path.join(extension, bundle));
+  await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: dist\/project-templates\.mjs/);
+  await write(extension, bundle, await readFile(path.join(source, bundle)));
   await rm(path.join(extension, 'l10n/bundle.l10n.zh-cn.json'));
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: l10n\/bundle\.l10n\.zh-cn\.json/);
 });

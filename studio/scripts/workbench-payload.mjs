@@ -1,0 +1,43 @@
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// Read through the same extension directory that VS Code registers (or ships).
+export async function verifyWorkbenchPayload(extension, { createProjects = false } = {}) {
+  const json = async file => JSON.parse(await readFile(path.join(extension, file), 'utf8'));
+  const manifest = await json('package.json');
+  const files = [manifest.main, manifest.browser, 'dist/extension.js', 'dist/project-templates.mjs', 'dist/project-template-versions.json',
+    'package.nls.json', 'package.nls.zh-cn.json', path.posix.join(manifest.l10n, 'bundle.l10n.json'), path.posix.join(manifest.l10n, 'bundle.l10n.zh-cn.json'),
+    'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs', 'dist/bot-management-worker.mjs',
+    'dist/document-preview/main.js', 'dist/document-preview/main.css', 'dist/developer-assistant/project/steamharness.release.json',
+    'dist/analysis/steamharness.release.json'];
+  for (const file of new Set(files)) {
+    const info = typeof file === 'string' && await stat(path.join(extension, file)).catch(error => {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    });
+    if (!info || !info.isFile() || !info.size) throw new Error(`Missing Studio extension payload: ${file} (${extension})`);
+  }
+  const bundle = await import(pathToFileURL(path.join(extension, 'dist/project-templates.mjs')).href);
+  const templates = await bundle.listProjectTemplates();
+  for (const type of ['workflow', 'bot', 'kanban']) {
+    if (!templates.some(item => item.projectType === type && item.kind === 'starter')) throw new Error(`Missing Studio starter template: ${type}`);
+  }
+  if (createProjects) {
+    const versions = await json('dist/project-template-versions.json');
+    const parentDirectory = await mkdtemp(path.join(tmpdir(), 'studio-payload-'));
+    try {
+      for (const template of templates) {
+        const project = await bundle.createProjectFromTemplate({ name: template.id, templateId: template.id, versions, parentDirectory });
+        const declaration = JSON.parse(await readFile(path.join(project.directory, 'steamharness.json'), 'utf8'));
+        if (!declaration.entries.some(entry => entry.type === template.projectType && entry.entry === template.entryFile)) {
+          throw new Error(`Invalid generated Studio project: ${template.id}`);
+        }
+        for (const file of template.files) {
+          if (!(await stat(path.join(project.directory, file))).isFile()) throw new Error(`Missing generated template file: ${template.id}/${file}`);
+        }
+      }
+    } finally { await rm(parentDirectory, { recursive: true, force: true }); }
+  }
+  return templates.length;
+}

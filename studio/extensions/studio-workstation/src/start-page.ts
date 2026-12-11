@@ -319,9 +319,9 @@ export class StudioStartController implements vscode.Disposable {
 
   private create(kind: 'starter' | 'example', selector?: string): Promise<void> {
     return this.runCreation(async () => {
-      let templates: ProjectCreationDialog['templates'] = [];
+      let templates: ProjectCreationDialog['templates'];
       try { templates = await this.launcher.templates!(); }
-      catch (error) { this.output.appendLine(`Project templates: ${this.errorMessage(error)}`); }
+      catch (error) { throw new Error(t('Could not load project templates: {0}', this.errorMessage(error)), { cause: error }); }
       if (!templates.length) throw new Error(t('No project templates are available.'));
       const request: ProjectCreationDialog = { templates, labels: startPageLabels(),
         parentDirectory: this.launcher.projectCreationDirectory ?? '', projectType: kind === 'starter' ? selector : undefined,
