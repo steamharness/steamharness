@@ -11,9 +11,10 @@ const compile = async file => ts.transpileModule(await readFile(new URL(file, ro
 const [model, registration] = await Promise.all([compile('common/studioSidebar.ts'), compile('browser/parts/auxiliarybar/studioSidebarTabs.ts')]);
 const ids = values => Array.from(values, value => value.id);
 const tab = (id, icon = 'layout') => ({ id, viewId: `studio.${id}`, title: id, icon });
-const assistant = tab('studio-assistant', 'steamharness-bot'), board = tab('studio-sidebar.board'), bot = tab('studio-sidebar.bot', 'steamharness-bot');
+const assistant = { ...tab('studio-assistant', 'steamharness-bot'), viewId: 'studio.developerAssistant' };
+const board = tab('studio-sidebar.board'), bot = tab('studio-sidebar.bot', 'steamharness-bot');
 
-function fixture({ visible = true, saved } = {}) {
+function fixture({ visible = true, saved, active, whenRestored = Promise.resolve() } = {}) {
   const commands = new Map(), containers = new Map(), views = new Map(), opens = [], registered = [], events = new Set();
   const parts = { AUXILIARYBAR_PART: 'workbench.parts.auxiliarybar' };
   const registry = {
@@ -30,11 +31,21 @@ function fixture({ visible = true, saved } = {}) {
     registerViews(descriptors, container) { views.set(container.id, descriptors); },
     deregisterViews(_descriptors, container) { views.delete(container.id); },
   };
-  let active;
+  let shownView;
   const services = {
-    IViewsService: { openViewContainer: async (id, focus) => { opens.push({ id, focus }); active = id; } },
-    IWorkbenchLayoutService: { isVisible: part => part === parts.AUXILIARYBAR_PART && visible },
-    IPaneCompositePartService: { getLastActivePaneCompositeId: () => active ?? saved, getActivePaneComposite: () => active },
+    IViewsService: {
+      isViewVisible: id => visible && shownView === id && views.get(active)?.some(view => view.id === id),
+      openView: async (id, focus) => {
+        opens.push({ id, focus });
+        active = [...views].find(([, descriptors]) => descriptors.some(view => view.id === id))?.[0];
+        shownView = id;
+      },
+    },
+    IWorkbenchLayoutService: { isVisible: part => part === parts.AUXILIARYBAR_PART && visible, whenRestored },
+    IPaneCompositePartService: {
+      getLastActivePaneCompositeId: () => active ?? saved,
+      getActivePaneComposite: () => active ? { getId: () => active } : undefined,
+    },
   };
   const models = {}, globals = {
     Emitter: class { event = listener => events.add(listener); fire() { for (const listener of events) listener(); } },
@@ -42,6 +53,7 @@ function fixture({ visible = true, saved } = {}) {
     Registry: { as: extension => extension === 'containers' ? registry : viewRegistry },
     Extensions: { ViewContainersRegistry: 'containers', ViewsRegistry: 'views' },
     ViewContainerLocation: { AuxiliaryBar: 2 },
+    onUnexpectedError: assert.fail,
     ThemeIcon: { fromId: id => ({ id }) }, Parts: parts,
     ExtensionIdentifier: class { constructor(value) { this.value = value; } },
     SyncDescriptor: class {}, ViewPaneContainer: class {}, WebviewViewPane: class {},
@@ -50,42 +62,73 @@ function fixture({ visible = true, saved } = {}) {
   runInNewContext(model, { exports: models, require: () => globals });
   runInNewContext(registration, { exports: {}, require: id => id.endsWith('/studioSidebar.js') ? models : globals });
   return {
+    hideSidebar() { visible = false; },
     sync(tabs) { commands.get('studio.internalSyncSidebarTabs')({ get: service => services[service] }, tabs); },
     listed: () => models.applyStudioSidebarOrder([{ id: 'other-view', pinned: false }, ...[...containers.keys()].map(id => ({ id, pinned: false }))]),
     opens, views, registered,
   };
 }
 
-test('native project tabs restore the previous selection and reorder without recreating the views', () => {
+test('native project tabs restore the previous selection and reorder without recreating the views', async () => {
   const f = fixture({ saved: board.id });
-  f.sync([assistant, board, bot]);
-  assert.deepEqual(f.opens, [{ id: board.id, focus: false }]);
+  await f.sync([assistant, board, bot]);
+  assert.deepEqual(f.opens, [{ id: board.viewId, focus: false }]);
   assert.deepEqual(Array.from(f.views.get(board.id), view => [view.type, view.canMoveView, view.canToggleVisibility]), [['webview', false, false]]);
-  f.sync([bot, assistant, board]);
+  await f.sync([bot, assistant, board]);
   assert.deepEqual(f.registered, [assistant.id, board.id, bot.id]);
   assert.deepEqual(Array.from(f.listed(), value => [value.id, value.pinned]), [[bot.id, true], [assistant.id, true], [board.id, true], ['other-view', false]]);
-  f.sync([bot, assistant]);
-  assert.deepEqual(f.opens, [{ id: board.id, focus: false }, { id: assistant.id, focus: false }]);
+  await f.sync([bot, assistant]);
+  assert.deepEqual(f.opens, [{ id: board.viewId, focus: false }, { id: assistant.viewId, focus: false }]);
   assert.deepEqual(ids(f.listed()), [bot.id, assistant.id, 'other-view']);
 });
 
-test('native project tab registration does not reopen a collapsed sidebar', () => {
+test('native project tab registration does not reopen a collapsed sidebar', async () => {
   const f = fixture({ visible: false, saved: board.id });
-  f.sync([assistant, board, bot]);
+  await f.sync([assistant, board, bot]);
   assert.deepEqual(f.opens, []);
   assert.deepEqual(ids(f.listed()), [assistant.id, board.id, bot.id, 'other-view']);
 });
 
-test('native workspace projects keep their supplied order and fall back to the assistant after removal', () => {
+test('a restored Assistant tab expands its view even when the container is already active', async () => {
+  const restore = Promise.withResolvers();
+  const f = fixture({ active: assistant.id, whenRestored: restore.promise });
+  await f.sync([assistant, board]);
+  assert.deepEqual(f.opens, []);
+
+  restore.resolve();
+  await restore.promise;
+  assert.deepEqual(f.opens, [{ id: assistant.viewId, focus: false }]);
+
+  await f.sync([board, assistant]);
+  assert.equal(f.opens.length, 1, 'Reordering does not reopen the mounted Assistant');
+});
+
+test('pending restoration respects a sidebar closed during startup', async () => {
+  const restore = Promise.withResolvers();
+  const f = fixture({ active: assistant.id, whenRestored: restore.promise });
+  await f.sync([assistant]);
+  f.hideSidebar();
+  restore.resolve();
+  await restore.promise;
+  assert.deepEqual(f.opens, []);
+});
+
+test('syncing Studio tabs leaves an active non-Studio view selected', async () => {
+  const f = fixture({ active: 'other-view' });
+  await f.sync([assistant]);
+  assert.deepEqual(f.opens, []);
+});
+
+test('native workspace projects keep their supplied order and fall back to the assistant after removal', async () => {
   const first = { ...tab('studio-sidebar.workspace-first', 'steamharness-bot'), title: 'First Bot' };
   const second = { ...tab('studio-sidebar.workspace-second', 'steamharness-bot'), title: 'Second Bot' };
   const f = fixture({ saved: second.id });
-  f.sync([assistant, first, second]);
+  await f.sync([assistant, first, second]);
   assert.deepEqual(ids(f.listed()), [assistant.id, first.id, second.id, 'other-view']);
-  assert.deepEqual(f.opens, [{ id: second.id, focus: false }]);
-  f.sync([assistant, first]);
+  assert.deepEqual(f.opens, [{ id: second.viewId, focus: false }]);
+  await f.sync([assistant, first]);
   assert.deepEqual(ids(f.listed()), [assistant.id, first.id, 'other-view']);
-  assert.deepEqual(f.opens.at(-1), { id: assistant.id, focus: false });
+  assert.deepEqual(f.opens.at(-1), { id: assistant.viewId, focus: false });
   assert.deepEqual(f.registered, [assistant.id, first.id, second.id]);
 });
 

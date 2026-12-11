@@ -166,6 +166,4 @@ test('desktop bootstrap selects release mode before constructing the workbench',
   assert.ok(init >= 0 && init < desktop.indexOf('new Workbench('));
   const contribution = await read('src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts');
   assert.match(contribution, /registerWorkbenchContribution2\(StudioModeContribution.ID, StudioModeContribution, WorkbenchPhase.BlockRestore\)/);
-  const sidebar = await read('src/vs/workbench/browser/parts/auxiliarybar/studioSidebarTabs.ts');
-  assert.match(sidebar, /if \(layout\.isVisible\(Parts\.AUXILIARYBAR_PART\) && !panes\.getActivePaneComposite\(location\)\)/);
 });

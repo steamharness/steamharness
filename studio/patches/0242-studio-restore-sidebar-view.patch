@@ -1,0 +1,34 @@
+diff --git a/src/vs/workbench/browser/parts/auxiliarybar/studioSidebarTabs.ts b/src/vs/workbench/browser/parts/auxiliarybar/studioSidebarTabs.ts
+index bf01c605fe0..8986531d5ad 100644
+--- a/src/vs/workbench/browser/parts/auxiliarybar/studioSidebarTabs.ts
++++ b/src/vs/workbench/browser/parts/auxiliarybar/studioSidebarTabs.ts
+@@ -4,6 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { ExtensionIdentifier } from '../../../../platform/extensions/common/extensions.js';
++import { onUnexpectedError } from '../../../../base/common/errors.js';
+ import { Event } from '../../../../base/common/event.js';
+ import { ThemeIcon } from '../../../../base/common/themables.js';
+ import { URI } from '../../../../base/common/uri.js';
+@@ -80,11 +81,16 @@ CommandsRegistry.registerCommand('studio.internalSyncSidebarTabs', (accessor, ta
+ 		views.registerViews([view], container);
+ 	}
+ 	setStudioSidebarOrder([...next.keys()].filter(id => registered.has(id)));
+-	// Restore an already visible sidebar without revealing a collapsed one or taking editor focus.
+-	if (layout.isVisible(Parts.AUXILIARYBAR_PART) && !panes.getActivePaneComposite(location)) {
+-		const restore = registered.has(lastActive) ? lastActive : 'studio-assistant';
+-		if (registered.has(restore)) { void viewsService.openViewContainer(restore, false).catch(() => undefined); }
+-	}
++	// The layout can restore the container before its webview pane is expanded.
++	void layout.whenRestored.then(async () => {
++		if (!layout.isVisible(Parts.AUXILIARYBAR_PART)) { return; }
++		const active = panes.getActivePaneComposite(location)?.getId();
++		const restore = active ?? (registered.has(lastActive) ? lastActive : 'studio-assistant');
++		const viewId = registered.get(restore)?.tab.viewId;
++		if (viewId && !viewsService.isViewVisible(viewId)) {
++			await viewsService.openView(viewId, false);
++		}
++	}).catch(onUnexpectedError);
+ });
+ 
+ CommandsRegistry.registerCommand('studio.internalSidebarHistory', async accessor => {

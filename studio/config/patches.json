@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "e8532c6debc3b567b126e41af26a7937f10f44a6",
+  "commit": "b4ee79e6ffb0b6991f646bcbb6cee08b83081349",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -233,6 +233,7 @@
     "0238-studio-launchpad-remote-projects.patch": "2e87faabe9e7648c748c61c52e79ed0cf5485735927403b5d596d111310245d6",
     "0239-studio-remote-project-library.patch": "8fa85888e023eb4f97b5203b609c7a95c294b198286637d9f781f7578cd64de6",
     "0240-studio-web-launchpad-wheel.patch": "a24a34a4e6ce8e09fdbdbab812726e31aa019d7cfba2220008906fade9ba6fa7",
-    "0241-studio-keep-auxiliary-editor-visible.patch": "94b97773a9374274d3aa40c3013f33fc2bc9f7942323385c5973505baf714dd8"
+    "0241-studio-keep-auxiliary-editor-visible.patch": "94b97773a9374274d3aa40c3013f33fc2bc9f7942323385c5973505baf714dd8",
+    "0242-studio-restore-sidebar-view.patch": "642d7e69a87783fb5ee5dbe15a4bcd2a08fe1e834d68683c7a7c5e99f7979aab"
   }
 }
