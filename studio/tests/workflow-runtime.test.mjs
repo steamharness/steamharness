@@ -456,6 +456,8 @@ test('the tab contains a CLI frame and no second conversation renderer', () => {
   assert.match(html, /<iframe/); assert.match(html, /frame-src http:\/\/127.0.0.1:3000/);
   assert.match(html, /&lt;User project&gt;/); assert.match(html, /vscode.setState/);
   assert.doesNotMatch(html, /workflow-ui\.js|id="app"|core\.mjs/);
+  assert.match(html, /pathOpenVersion:1,pathCheckVersion:1/);
+  assert.match(html, /'workflow-path-open','workflow-path-check'/);
   assert.throws(() => projectFrameHtml('javascript:alert(1)', 'Project', 'user', 'dark', 'fixture'), /Invalid/);
 });
 

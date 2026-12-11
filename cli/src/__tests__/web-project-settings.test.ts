@@ -46,6 +46,7 @@ beforeEach(() => {
   });
   dialogs = new ConversationTools({
     path: target => host.postMessage({ type: 'open-path', ...target }),
+    checkPaths: async paths => new Set(paths),
     account: () => host.postMessage({ type: 'open-account' }),
     configurations,
     artifacts: { available: () => botManagementAvailable, open: openArtifacts },
@@ -78,9 +79,10 @@ it.each(['en', 'zh-CN'] as const)('shows file information instead of the image d
   click(zh ? '关闭' : 'Close', dialog); expect(document.activeElement).toBe(trigger);
 });
 
-it('opens plan file references through the same editor callback as answer links', () => {
+it('opens verified plan file references through the same editor callback as answer links', async () => {
   dialogs.plan('[configuration](file:///work/configuration.json#L12C3) and `src/main.ts`');
-  const links = document.querySelectorAll<HTMLAnchorElement>('.message-content a');
+  await Promise.resolve();
+  const links = document.querySelectorAll<HTMLAnchorElement>('.message-content a[href]');
   expect(links).toHaveLength(2);
   links[0].click(); expect(host.postMessage).toHaveBeenLastCalledWith({ type: 'open-path', path: '/work/configuration.json', line: 12, column: 3 });
   links[1].click(); expect(host.postMessage).toHaveBeenLastCalledWith({ type: 'open-path', path: 'src/main.ts' });

@@ -154,3 +154,34 @@ test('deduplicates in-flight requests and does not open or reply after a view is
   f.binding.dispose(); finish({ type: 1 }); await tick();
   assert.equal(f.commands.length, 0); assert.equal(f.replies.length, 0); assert.equal(f.binding.receive(request()), false);
 });
+
+
+test('checks paths against the editor base without opening anything or returning filesystem errors', async () => {
+  const f = fixture({ basePath: '/workspace/snapshot/main', stat: async uri => {
+    if (uri.path.endsWith('/missing.md')) throw new Error('ENOENT');
+    if (uri.path.endsWith('/folder')) return { type: 2 | 64 };
+    if (uri.path.endsWith('/special')) return { type: 0 };
+    return { type: 1 };
+  } });
+  const absolute = '/workspace/source/报告.md';
+  const paths = ['src/main.ts', absolute, '../folder', 'missing.md', 'special', absolute,
+    '\\\\server\\share\\file.md', '//server/share/file.md', 'file:///tmp/file', 'https://example.com/', 'a\0b', {}];
+  assert.equal(f.binding.receive({ type: 'workflow-path-check', version: 1, requestId: 'check', paths }), true);
+  await tick();
+  assert.deepEqual(f.stats.map(uri => uri.path), ['/workspace/snapshot/main/src/main.ts', absolute, '/workspace/snapshot/folder',
+    '/workspace/snapshot/main/missing.md', '/workspace/snapshot/main/special']);
+  assert.deepEqual(f.replies, [{ type: 'workflow-host', pathsChecked: { version: 1, requestId: 'check', available: ['src/main.ts', absolute, '../folder'] } }]);
+  assert.deepEqual([f.commands, f.external, f.editors], [[], [], []]);
+});
+
+test('bounds path checks and drops in-flight results after disposal', async () => {
+  let finish;
+  const f = fixture({ stat: () => new Promise(resolve => { finish = resolve; }) });
+  const check = { type: 'workflow-path-check', version: 1, requestId: 'check', paths: ['/work/main.ts'] };
+  f.binding.receive({ ...check, paths: Array(33).fill('/work/main.ts') });
+  assert.equal(f.stats.length, 0);
+  f.binding.receive(check); f.binding.receive({ ...check, requestId: 'other' });
+  assert.equal(f.stats.length, 1);
+  f.binding.dispose(); finish({ type: 1 }); await tick();
+  assert.deepEqual(f.replies, []);
+});

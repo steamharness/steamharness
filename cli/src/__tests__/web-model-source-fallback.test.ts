@@ -96,7 +96,8 @@ it.each(['agent', 'llm'] as const)('%s Bot uses project models in standalone Web
       const { id: messageId, modelRequest } = app.controller.current.messages.filter(message => message.role === 'assistant')[1]!;
       const executionId = modelRequest!.executionId;
       const trace = app.readModelRequest(sessionId, messageId!, executionId);
-      expect(trace).toMatchObject({ systemPrompt, provider: 'host', model: 'host-model', messages: [
+      expect(trace).toMatchObject({ provider: 'host', model: 'host-model',
+        systemPrompt: expect.stringContaining(`${systemPrompt}\n\nWhen referencing a local file or folder for the user to open in your answer, use its verified absolute filesystem path`), messages: [
         { role: 'user', content: 'Standalone' }, { role: 'assistant', content: 'Answer project-model' }, { role: 'user', content: 'Studio' },
       ] });
       expect(app.readModelRequest('another-session', messageId!, executionId)).toBeUndefined();

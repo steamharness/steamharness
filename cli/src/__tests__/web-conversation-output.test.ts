@@ -101,18 +101,29 @@ it.each(['en', 'zh-CN'] as const)('shows sleep end times during the wait and aft
   } finally { initI18n({ preference: 'en' }); }
 });
 
-it('keeps file links actionable through streaming, collapsed output and history replay', () => {
-  const root = document.createElement('div'), path = vi.fn(); document.body.append(root);
-  const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, path, image() {}, resource() {} }); outputs.push(output);
-  for (const status of ['running', 'success', 'success'] as const) {
+it('checks file links through streaming, collapsed output and history replay', async () => {
+  const path = vi.fn();
+  const checkPaths = async (paths: readonly string[]) => new Set(paths.filter(path => path !== './missing.md'));
+  const render = () => {
+    const root = document.createElement('div'); document.body.append(root);
+    const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, path, checkPaths, image() {}, resource() {} });
+    outputs.push(output);
+    return { root, output };
+  };
+  let view = render();
+  for (const [index, status] of (['running', 'success', 'success'] as const).entries()) {
+    if (index === 2) view = render();
+    const { root, output } = view;
     output.update({ role: 'assistant', status, content: '', items: [
-      { id: 'body', content: '[configuration](./configuration.json:5:2)', contentType: 'markdown' },
+      { id: 'body', content: '[configuration](./configuration.json:5:2) [missing](./missing.md)', contentType: 'markdown' },
       { id: 'detail', content: '`src/main.ts`', contentType: 'markdown', collapsed: true },
       { id: 'plain', content: 'File: /work/main.ts:8', contentType: 'text' },
     ] }, 'project', 'main', 'session', []);
-    root.querySelector<HTMLAnchorElement>('a')!.click(); expect(path).toHaveBeenLastCalledWith({ path: './configuration.json', line: 5, column: 2 });
-    root.querySelector<HTMLAnchorElement>('details a')!.click(); expect(path).toHaveBeenLastCalledWith({ path: 'src/main.ts' });
-    root.querySelector<HTMLAnchorElement>('.plain-output a')!.click(); expect(path).toHaveBeenLastCalledWith({ path: '/work/main.ts', line: 8 });
+    await Promise.resolve();
+    root.querySelector<HTMLAnchorElement>('a[href]')!.click(); expect(path).toHaveBeenLastCalledWith({ path: './configuration.json', line: 5, column: 2 });
+    root.querySelector<HTMLAnchorElement>('details a[href]')!.click(); expect(path).toHaveBeenLastCalledWith({ path: 'src/main.ts' });
+    root.querySelector<HTMLAnchorElement>('.plain-output a[href]')!.click(); expect(path).toHaveBeenLastCalledWith({ path: '/work/main.ts', line: 8 });
+    expect(root.querySelector('a:not([href])')?.textContent).toBe('missing');
   }
   expect(path).toHaveBeenCalledTimes(9);
 });

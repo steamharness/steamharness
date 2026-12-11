@@ -207,6 +207,26 @@ it('opens referenced paths through the authenticated Studio bridge and reports s
   expect(f.messages().at(-1).message).toContain('Open this conversation in Studio');
 });
 
+it('checks reply paths through the advertised Studio bridge and ignores an unrelated sender', async () => {
+  vi.useFakeTimers();
+  const f = hostFixture();
+  try {
+    f.receive({ pathOpenVersion: 1 });
+    expect(await f.host.checkOutputPaths!(['a.md'])).toEqual(new Set());
+    expect(f.sent).toHaveLength(0);
+    f.receive({ pathCheckVersion: 1 });
+    const checking = f.host.checkOutputPaths!(['a.md', 'missing.md']);
+    await vi.advanceTimersByTimeAsync(100);
+    const request = f.sent.at(-1);
+    expect(request).toMatchObject({ type: 'workflow-path-check', version: 1, paths: ['a.md', 'missing.md'] });
+    const reply = { version: 1, requestId: request.requestId };
+    f.receive({ pathsChecked: { ...reply, available: ['missing.md'] } }, {});
+    f.receive({ pathsChecked: { ...reply, available: ['a.md'] } });
+    expect(await checking).toEqual(new Set(['a.md']));
+    expect(f.messages()).toHaveLength(0);
+  } finally { f.close(); vi.useRealTimers(); }
+});
+
 it('only uses the attachment open mode with a parent that supports it', async () => {
   const f = hostFixture(), request = { type: 'open-path', path: '/tmp/sample.xlsx', attachment: true };
   expect(f.host.canOpenAttachments).toBe(false);

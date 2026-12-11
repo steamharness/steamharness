@@ -6,7 +6,7 @@ import { captureSelection, escapeHtml, iconHtml, iconButton, markdownHtml, media
 import { agentActivity, activeAgentActivity, activityGroupSummary, activityValueText, isSilentAgentRetry, type AgentActivity } from './agent-activity';
 import { RingOutput, isComposerOutputItem, ringOutputContent } from './output-display';
 import { attachmentSignature } from './attachment-state';
-import { bindOutputFileLinks, type FileLinkTarget } from './output-file-links';
+import { bindOutputFileLinks, type CheckOutputPaths, type FileLinkTarget } from './output-file-links';
 import { ConversationSubagents, type ConversationSubagentsState } from './conversation-subagents';
 import { ConversationPlan, conversationPlan, type ConversationPlanState } from './conversation-plan';
 import { renderResultCard } from './result-card';
@@ -20,6 +20,7 @@ interface OutputOptions {
   file(id: string): void;
   artifact?(item: OutputItem): HTMLElement;
   path?(target: FileLinkTarget): void;
+  checkPaths?: CheckOutputPaths;
   browser?(url: string): void;
   subagent?(conversationId: number, ownerId: string): void;
   image(src: string, title: string): void;

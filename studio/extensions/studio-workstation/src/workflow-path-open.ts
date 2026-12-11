@@ -2,30 +2,57 @@ import * as vscode from 'vscode';
 import { t } from './localization';
 import { DOCUMENT_PREVIEW_LIMIT, LATEX_PREVIEW_LIMIT, documentPreviewKind, documentPreviewView } from './document-preview-types';
 
+function resolvePathUri(path: unknown, baseUri?: vscode.Uri): vscode.Uri {
+  if (typeof path !== 'string' || !path || path.length > 4096 || /[\0-\x1f\x7f]/.test(path)
+    || !/^[a-z]:[\\/]/i.test(path) && /^[a-z][a-z\d+.-]*:/i.test(path)) {
+    throw new Error(t('Only local file or folder paths can be opened.'));
+  }
+  const absolute = /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path);
+  if (absolute) return vscode.Uri.file(path);
+  if (!baseUri) throw new Error(t('Only absolute local file or folder paths can be opened.'));
+  return vscode.Uri.joinPath(baseUri, path.replaceAll('\\', '/'));
+}
+
 export function bindProjectPathOpen(webview: vscode.Webview, baseUri?: vscode.Uri, nativeFileManager = true) {
   let disposed = false;
   const pending = new Set<string>();
+  let checking = false;
+  async function pathAvailable(path: string): Promise<boolean> {
+    try {
+      // Opening a network share requires deliberate user action. Do not connect while rendering Markdown.
+      if (/^[\\/]{2}/.test(path)) return false;
+      const uri = resolvePathUri(path, baseUri);
+      if (uri.scheme !== 'file' || uri.authority) return false;
+      const { type } = await vscode.workspace.fs.stat(uri);
+      return !!(type & (vscode.FileType.File | vscode.FileType.Directory));
+    } catch { return false; }
+  }
   return {
     receive(message: Record<string, unknown> | undefined): boolean {
-      if (disposed || message?.type !== 'workflow-path-open' || message.version !== 1
-        || typeof message.requestId !== 'string' || !message.requestId || message.requestId.length > 128) return false;
-      const { requestId, path, line, column, attachment } = message;
+      if (disposed || message?.version !== 1 || typeof message.requestId !== 'string' || !message.requestId || message.requestId.length > 128) return false;
+      const { requestId } = message;
+      if (message.type === 'workflow-path-check') {
+        if (checking || !Array.isArray(message.paths) || message.paths.length > 32) return true;
+        const paths = [...new Set(message.paths.filter((path): path is string => typeof path === 'string'))];
+        checking = true;
+        void Promise.all(paths.map(async path => await pathAvailable(path) ? path : undefined)).then(found => {
+          if (!disposed) return webview.postMessage({ type: 'workflow-host', pathsChecked: { version: 1, requestId,
+            available: found.filter(path => path !== undefined) } });
+        }).catch(() => undefined).finally(() => { checking = false; });
+        return true;
+      }
+      if (message.type !== 'workflow-path-open') return false;
+      const { path, line, column, attachment } = message;
       if (pending.has(requestId)) return true;
       pending.add(requestId);
       void (async () => {
         let error: string | undefined, previewUnavailable = false;
         try {
-          if (typeof path !== 'string' || !path || path.length > 4096 || /[\0-\x1f\x7f]/.test(path)
-            || !/^[a-z]:[\\/]/i.test(path) && /^[a-z][a-z\d+.-]*:/i.test(path)) {
-            throw new Error(t('Only local file or folder paths can be opened.'));
-          }
-          const absolute = /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path);
-          if (!absolute && !baseUri) throw new Error(t('Only absolute local file or folder paths can be opened.'));
+          const uri = resolvePathUri(path, baseUri);
           if (line !== undefined && (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1)
             || column !== undefined && (line === undefined || typeof column !== 'number' || !Number.isSafeInteger(column) || column < 1)) {
             throw new Error(t('Invalid file line or column.'));
           }
-          const uri = absolute ? vscode.Uri.file(path) : vscode.Uri.joinPath(baseUri!, path.replaceAll('\\', '/'));
           const stat = await vscode.workspace.fs.stat(uri);
           if (disposed) return;
           if (stat.type & vscode.FileType.Directory) {

@@ -52,6 +52,7 @@ import { createSkillTools } from "./skills";
 import { BOT_SETTINGS_GUIDANCE, BOT_SETTINGS_TOOLS, botSettingsTools } from "./bot-settings";
 import { getUserSettings } from "../user-settings";
 import { BOT_MEMORY_SYSTEM_PROMPT, BOT_MEMORY_TOOL_NAMES, botMemoryDirectoryGuidance, createBotMemoryRecall, createBotMemoryTools, isBotMemoryEnabled } from "./memory";
+import { localOutputPathGuidance } from "./local-output-paths";
 import { BOT_FILES_SYSTEM_PROMPT, BOT_FILE_TOOL_NAMES, createBotFileTools, resolveBotFiles } from "./bot-files";
 import { BOT_ARTIFACT_GUIDANCE, BOT_ARTIFACT_TOOL, botArtifactChunks, createBotArtifactTool } from "./bot-artifact";
 import { BOT_CREDENTIAL_GUIDANCE, BOT_CREDENTIAL_MANAGEMENT_GUIDANCE, BOT_CREDENTIAL_TOOL, BOT_CREDENTIAL_USE_GUIDANCE, BOT_CREDENTIAL_USE_TOOL, createBotCredentialTool, createBotCredentialUseTool } from "./bot-credential";
@@ -745,6 +746,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
       ...this.options,
       runtimeInfo: context.runtimeInfo,
       botGuidance: [
+        localOutputPathGuidance(context.runtimeInfo),
         memoryEnabled && BOT_MEMORY_SYSTEM_PROMPT,
         memoryEnabled && botMemoryDirectoryGuidance(persistence),
         botFiles && BOT_FILES_SYSTEM_PROMPT,

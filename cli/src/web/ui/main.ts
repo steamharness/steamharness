@@ -334,7 +334,7 @@ function initialize(): void {
     }
   }
   const dialogs = new ConversationTools({
-    path: target => post({ type: 'open-path', ...target }),
+    path: target => post({ type: 'open-path', ...target }), checkPaths: vscode.checkOutputPaths,
     browser: url => post({ type: 'open-url', url }),
     copyText: vscode.copyText, embeddedConversation: !!embeddedConversation,
     account: () => post({ type: 'open-account' }),
@@ -1206,7 +1206,7 @@ function initialize(): void {
         runningIconOnly: state?.project.projectType === 'bot',
         artifact: item => library.card(item, !hostHistory() && !embeddedConversation),
         copy, plan: (text) => dialogs.plan(text), file: (id) => post({ type: 'open-file', id }),
-        path: target => post({ type: 'open-path', ...target }),
+        path: target => post({ type: 'open-path', ...target }), checkPaths: vscode.checkOutputPaths,
         browser: url => post({ type: 'open-url', url }),
         subagent: (conversationId, ownerId) => post({ type: 'agent-open', conversationId, agentOwner: ownerId, requestId: beginAgentNavigation('open') }),
         image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => post({ type: 'resource', messageId: view.message.id, cardId: card.id, action, requestId }),

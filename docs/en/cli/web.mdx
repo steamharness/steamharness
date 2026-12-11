@@ -53,7 +53,9 @@ When an Agent calls `sleep`, the activity row shows its expected end time. Expan
 
 When all subagents have ended and their queue is empty, an internal status input resumes the parent and can end sleep early. It creates no user bubble or pending input row, including after history replay. Normal assistant continuations remain visible. The notification does not independently unpause the user queue.
 
-In Studio, click local file links, inline code paths or plain absolute paths in Agent replies and plans to open the file in the editor. Relative paths, `file://` links and locations such as `src/main.ts:12:3` or `src/main.ts#L12C3` are supported. Relative paths resolve from the aggregate project root or Assistant's bound working directory. Web links open in the browser. Standalone CLI Web cannot open the local editor and prompts you to use Studio when opening a local path.
+In Studio, a file or folder reference in a reply or plan becomes a link once Studio verifies the path. Relative paths resolve from the current project or the Assistant's bound working directory. File references also support `file://` and line and column positions such as `src/main.ts:12:3` and `src/main.ts#L12C3`.
+
+If Studio cannot find the file or folder, you can still copy the path as text. Standalone CLI Web displays local paths as text. Web links open in the browser.
 
 Exporting a conversation, message or workflow record in Studio opens the native save dialog, defaulting to the Downloads folder in your home directory. You can choose another location. After you confirm a location and the file is written successfully, a notification in the lower-right corner shows the saved path. Cancellation shows no success notification; save failures show an error. Standalone CLI Web uses browser downloads.
 

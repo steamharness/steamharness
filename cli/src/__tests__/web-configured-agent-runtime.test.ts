@@ -108,6 +108,10 @@ it.each(['agent', 'llm'] as const)('%s Bot uses Studio host user models without 
     await expect.poll(() => calls.length).toBe(3);
     await expect.poll(() => app!.controller.current.messages.filter(message => message.role === 'assistant' && message.status === 'success').length).toBe(3);
     expect(calls).toEqual([{ model: 'actual-one', token: 'Bearer test-only-first-key' }, { model: 'actual-two', token: 'Bearer test-only-next-key' }, { model: 'actual-two', token: 'Bearer test-only-next-key' }]);
+    for (const transcript of transcripts) {
+      expect(transcript.match(/verified absolute filesystem path/g)).toHaveLength(1);
+      expect(transcript).toContain('directory where you actually found the item');
+    }
     expect(app.controller.current.parameterValues?.['']?.model).toBeUndefined();
     const view = JSON.stringify(await post({ type: 'ready' }));
     const exported = JSON.stringify(await post({ type: 'session-action', action: 'export', id: app.controller.current.id }));

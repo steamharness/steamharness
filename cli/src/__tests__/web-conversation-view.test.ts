@@ -4,7 +4,8 @@ import type { ConversationAccess } from '../web/conversation-ownership';
 import type { ConversationSession, Project } from '../web/workflow-types';
 import type { KanbanConversationUi } from '@steamharness/kanban-project';
 
-const host = vi.hoisted(() => ({ postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn() }));
+const host = vi.hoisted(() => ({ postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn(),
+  checkOutputPaths: vi.fn(async (paths: readonly string[]) => new Set(paths)), }));
 vi.mock('../web/ui/host', () => ({ acquireProjectHost: () => host }));
 vi.mock('../web/ui/conversation-tools', () => ({ ConversationTools: class { open = false; close() {} closeUsage() {} } }));
 const listeners: { target: EventTarget; type: string; listener: EventListenerOrEventListenerObject; options?: boolean | AddEventListenerOptions }[] = [];
@@ -574,6 +575,7 @@ it('forwards file links in restored assistant replies with the current project a
   f.receive([{ ...session('running'), messages: [
     { id: 'reply', role: 'assistant', content: '[configuration](file:///work/a%20b.json#L12C3)', status: 'success' },
   ] }]);
-  document.querySelector<HTMLAnchorElement>('.message-content a')!.click();
+  await Promise.resolve();
+  document.querySelector<HTMLAnchorElement>('.message-content a[href]')!.click();
   expect(host.postMessage).toHaveBeenCalledWith({ type: 'open-path', path: '/work/a b.json', line: 12, column: 3, projectUri: project.uri, sessionId: 'running' });
 });

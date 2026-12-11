@@ -11,13 +11,14 @@ import { toolsAndSkills } from './tools-and-skills';
 import { SkillGuides, type SkillGuidesLoader } from './skill-guides';
 import type { ProjectConfigurationsPanel } from './project-configurations';
 import './project-settings.css';
-import { bindOutputFileLinks, type FileLinkTarget } from './output-file-links';
+import { bindOutputFileLinks, type CheckOutputPaths, type FileLinkTarget } from './output-file-links';
 import { projectDetailsHost } from './project-details-host';
 import { requestProjectRuntimeDependencies } from './connection';
 
 export type ProjectSettingsSection = 'overview' | 'configurations' | 'tools' | 'skills' | 'usage';
 export interface ProjectSettingsOptions {
   path?(target: FileLinkTarget): void;
+  checkPaths?: CheckOutputPaths;
   browser?(url: string): void;
   copyText?(text: string): Promise<boolean>;
   embeddedConversation?: boolean;
@@ -92,7 +93,7 @@ export class ConversationTools {
 
   plan(content: string): void {
     this.show(t("Plan")); const article = document.createElement('article'); article.className = 'message-content'; article.innerHTML = markdownHtml(content);
-    bindOutputFileLinks(article, { file() {}, path: this.settings.path, browser: this.settings.browser }); this.body.append(article);
+    bindOutputFileLinks(article, { file() {}, path: this.settings.path, checkPaths: this.settings.checkPaths, browser: this.settings.browser }); this.body.append(article);
   }
 
   image(src: string, title: string): void {

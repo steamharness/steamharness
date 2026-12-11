@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { bindOutputFileLinks, fileLinkTarget, webLinkTarget } from '../web/ui/output-file-links';
+import { bindOutputFileLinks, fileLinkTarget, webLinkTarget, type CheckOutputPaths } from '../web/ui/output-file-links';
 import { markdownHtml } from '../web/ui/ui';
 
 afterEach(() => { document.body.replaceChildren(); window.getSelection()?.removeAllRanges(); });
+const checkPaths: CheckOutputPaths = async paths => new Set(paths);
 
 it.each([
   ['configuration.json', { path: 'configuration.json' }],
@@ -27,13 +28,14 @@ it.each([
   '/tmp/bad%escape', '/tmp/a.ts:0', '/tmp/a.ts:1:0', '/tmp/a.ts#L9007199254740992', '/'.repeat(4097),
 ])('does not treat %s as an editor file link', href => { expect(fileLinkTarget(href)).toBeUndefined(); });
 
-it('retains sanitized file URI targets, opens managed attachments first, and keeps Web links external', () => {
+it('retains sanitized file URI targets, opens managed attachments first, and keeps Web links external', async () => {
   const root = document.createElement('div'), file = vi.fn(), path = vi.fn(); document.body.append(root);
   root.innerHTML = markdownHtml('[config](file:///work/a%20b.json#L2C4) [managed](/work/attachment.pdf) [web](https://example.com/a.ts) [bad](javascript:alert%281%29)', [
     { id: 'wf_' + 'a'.repeat(32), path: '/work/attachment.pdf', name: 'attachment.pdf', mimeType: 'application/pdf',
       size: 1, kind: 'file', storage: 'local', createdAt: '', previewUrl: '/api/file/attachment' },
   ]);
-  bindOutputFileLinks(root, { file, path });
+  bindOutputFileLinks(root, { file, path, checkPaths });
+  await Promise.resolve();
   const [local, managed, web, bad] = Array.from(root.querySelectorAll('a'));
   expect(local.hasAttribute('href')).toBe(true); local.click();
   expect(path).toHaveBeenLastCalledWith({ path: '/work/a b.json', line: 2, column: 4 });
@@ -42,11 +44,12 @@ it('retains sanitized file URI targets, opens managed attachments first, and kee
   expect(root.querySelector('script')).toBeNull();
 });
 
-it('links inline filenames and plain absolute paths while preserving code blocks, nested links and copied text', () => {
+it('links inline filenames and plain absolute paths while preserving code blocks, nested links and copied text', async () => {
   const text = '`configuration.json` and `src/main.ts:12:3` and `C:\\Work\\a b.ts`\n\nFile: /work/main.ts:4, 报告 /work/报告.md。\n\n`npm run build`\n\n```sh\ncat /work/main.ts\n```\n\n[already linked `src/main.ts`](/work/main.ts)';
   const root = document.createElement('div'), file = vi.fn(), path = vi.fn(); document.body.append(root);
   root.innerHTML = markdownHtml(text); const original = root.textContent;
-  bindOutputFileLinks(root, { file, path });
+  bindOutputFileLinks(root, { file, path, checkPaths });
+  await Promise.resolve();
   expect(root.textContent).toBe(original); expect(root.querySelectorAll('a a')).toHaveLength(0);
   expect(root.querySelector('pre a')).toBeNull(); expect(root.querySelectorAll('a')).toHaveLength(6);
   root.querySelectorAll('a')[1].click(); expect(path).toHaveBeenLastCalledWith({ path: 'src/main.ts', line: 12, column: 3 });
@@ -62,7 +65,8 @@ it('links inline filenames and plain absolute paths while preserving code blocks
 it('keeps Markdown rendering reusable by consumers without an editor callback', () => {
   const root = document.createElement('div'); root.innerHTML = markdownHtml('`configuration.json` [file](./configuration.json)');
   bindOutputFileLinks(root, { file() {} });
-  expect(root.querySelectorAll('a')).toHaveLength(1); expect(root.querySelector('a')?.target).toBe('_blank');
+  expect(root.querySelectorAll('a[href]')).toHaveLength(0);
+  expect(root.textContent?.trim()).toBe('configuration.json file');
 });
 
 it.each([
@@ -90,11 +94,12 @@ it.each([
   'javascript%3Aalert(1)', 'https://example.com/a\nfile', 'https://', 'https://example.com:invalid',
 ])('does not turn %s into a website', value => { expect(webLinkTarget(value)).toBeUndefined(); });
 
-it('opens inline and Markdown websites through the browser callback while retaining files, copying and code blocks', () => {
+it('opens inline and Markdown websites through the browser callback while retaining files, copying and code blocks', async () => {
   const root = document.createElement('div'), file = vi.fn(), path = vi.fn(), browser = vi.fn(); document.body.append(root);
   root.innerHTML = markdownHtml('`raw.communitydragon.org` [wiki](wiki.leagueoflegends.com) `op.gg/lol` `README.md` `./example.com` https://example.com/path\n\n```text\nraw.communitydragon.org\n```');
   const text = root.textContent;
-  bindOutputFileLinks(root, { file, path, browser });
+  bindOutputFileLinks(root, { file, path, checkPaths, browser });
+  await Promise.resolve();
   expect(root.textContent).toBe(text);
   expect(root.querySelector('pre a')).toBeNull();
   const links = Array.from(root.querySelectorAll('a'));
@@ -122,4 +127,43 @@ it('normalizes website links without an editor callback and keeps managed attach
   const links = root.querySelectorAll('a');
   expect(links[0].href).toBe('https://raw.communitydragon.org/'); links[0].click();
   links[1].click(); expect(file).toHaveBeenCalledWith('wf_' + 'b'.repeat(32)); expect(browser).toHaveBeenCalledOnce();
+});
+
+
+it('links only confirmed paths in an older reply and keeps unresolved references as copyable text', async () => {
+  const root = document.createElement('div'), open = vi.fn(); document.body.append(root);
+  const absolute = '/work/handbook/01_入门.md';
+  root.innerHTML = markdownHtml([
+    '- `handbook/01_入门.md`', '- `2.1_只给文件名.md`', '- `handbook/`',
+    `- [第一章](${absolute}#L3C2)`, `- ${absolute}:4`, '- [档案](/work/missing.pdf)', '- https://example.com/',
+  ].join('\n'));
+  const original = root.textContent;
+  let respond!: (paths: ReadonlySet<string>) => void;
+  const checkPaths = vi.fn((_paths: readonly string[]) => new Promise<ReadonlySet<string>>(resolve => { respond = resolve; }));
+  bindOutputFileLinks(root, { file() {}, path: open, checkPaths });
+  expect(checkPaths).toHaveBeenCalledOnce();
+  expect(new Set(checkPaths.mock.lastCall?.[0])).toEqual(new Set(['handbook/01_入门.md', '2.1_只给文件名.md', 'handbook/', absolute, '/work/missing.pdf']));
+  expect([...root.querySelectorAll('a[href]')].map(link => link.textContent)).toEqual(['https://example.com/']);
+  const selection = window.getSelection()!, first = root.querySelector('a:not([href]) code')!.firstChild!;
+  selection.setBaseAndExtent(first, 0, first, 3);
+  respond(new Set([absolute, 'handbook/'])); await Promise.resolve();
+  const links = [...root.querySelectorAll<HTMLAnchorElement>('a[href]')];
+  expect(links.map(link => link.textContent)).toEqual(['handbook/', '第一章', `${absolute}:4`, 'https://example.com/']);
+  expect(root.textContent).toBe(original);
+  expect(selection.anchorNode).toBe(first); expect(selection.toString()).toBe('han');
+  selection.removeAllRanges(); links[0].click(); links[1].click(); links[2].click();
+  expect(open.mock.calls).toEqual([[{ path: 'handbook/' }], [{ path: absolute, line: 3, column: 2 }], [{ path: absolute, line: 4 }]]);
+});
+
+it('ignores availability results for replaced streaming output and leaves host failures as text', async () => {
+  const root = document.createElement('div'), open = vi.fn(); document.body.append(root);
+  root.innerHTML = markdownHtml('[old](/work/old.md)');
+  const old = root.querySelector('a')!;
+  bindOutputFileLinks(root, { file() {}, path: open, checkPaths });
+  root.innerHTML = markdownHtml('[new](/work/new.md)');
+  bindOutputFileLinks(root, { file() {}, path: open, checkPaths: async () => { throw new Error('unavailable'); } });
+  await Promise.resolve();
+  expect(old.hasAttribute('href')).toBe(false);
+  expect(root.querySelector('a[href]')).toBeNull();
+  root.querySelector('a')!.click(); expect(open).not.toHaveBeenCalled();
 });

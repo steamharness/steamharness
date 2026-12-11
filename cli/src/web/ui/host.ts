@@ -13,12 +13,13 @@ import { editText, pasteHostClipboard, selectedText, textEditShortcut, type Text
 import { ProjectWindowChrome } from './window-chrome';
 import { chooseConversationFiles } from './conversation-file-picker';
 import { captureHostPaths, type FileImport } from './conversation-drop';
-import { webLinkTarget } from './output-file-links';
+import { webLinkTarget, type CheckOutputPaths } from './output-file-links';
+import { createOutputPathChecks } from './output-path-checks';
 import { acquireHostKeyboard } from './host-keyboard';
 import { prepareImageFiles } from './image-cropper';
 
 type Message = Record<string, any>;
-export interface Host { requestBotSettings?(sessionId: string, collection: import('steamharness/runtime-storage').BotSettingCollection, input: object): Promise<import('steamharness/runtime-storage').BotSettingsResult>; postMessage(message: Message): void | Promise<void | boolean>; getState(): unknown; setState(state: unknown): void; fileUrl?(id: string): string; keyboard?: ReturnType<typeof acquireHostKeyboard>; editing?: { readonly enabled: boolean }; readonly canOpenAttachments?: boolean; readonly canRevealAttachments?: boolean; readonly resolveLocalFiles?: (files: File[]) => Promise<string[] | undefined>; copyText?(text: string): Promise<boolean>; reloadProject?(draft?: Message): Promise<void> }
+export interface Host { requestBotSettings?(sessionId: string, collection: import('steamharness/runtime-storage').BotSettingCollection, input: object): Promise<import('steamharness/runtime-storage').BotSettingsResult>; postMessage(message: Message): void | Promise<void | boolean>; getState(): unknown; setState(state: unknown): void; fileUrl?(id: string): string; keyboard?: ReturnType<typeof acquireHostKeyboard>; editing?: { readonly enabled: boolean }; readonly canOpenAttachments?: boolean; checkOutputPaths?: CheckOutputPaths; readonly canRevealAttachments?: boolean; readonly resolveLocalFiles?: (files: File[]) => Promise<string[] | undefined>; copyText?(text: string): Promise<boolean>; reloadProject?(draft?: Message): Promise<void> }
 interface EditTarget { element: HTMLElement; selection?: { start: number; end: number; direction: 'forward' | 'backward' | 'none'; value: string } }
 
 export function acquireProjectHost(options: { live?: boolean; connectionBanner?: boolean; conversationPage?: boolean } = {}): Host {
@@ -88,6 +89,9 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
   let dropTarget: string | undefined;
   const pathPickers = new Map<string, Message>();
   const pathOpens = new Map<string, Message>();
+  const outputPaths = createOutputPathChecks(message => window.parent.postMessage(message, '*'));
+  if (window.parent === window) outputPaths.enable(0);
+  addEventListener('pagehide', () => outputPaths.dispose());
   const browserOpens = new Map<string, Message>();
   const fileIconRequests = new Set<string>();
   const localFileRequests = new Map<string, { target: string; count: number; finish(paths?: string[]): void }>();
@@ -234,6 +238,10 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     if (event.data.dropVersion === 1) advertiseDropTarget();
     if (event.data.pathPickerVersion !== undefined) pathPickerHost = event.data.pathPickerVersion === 1;
     if (event.data.pathOpenVersion !== undefined) pathOpenHost = event.data.pathOpenVersion === 1;
+    if (event.data.pathOpenVersion !== undefined || event.data.pathCheckVersion !== undefined) {
+      outputPaths.enable(pathOpenHost && event.data.pathCheckVersion === 1 ? 1 : 0);
+    }
+    outputPaths.receive(event.data.pathsChecked);
     if (event.data.attachmentOpenVersion !== undefined) attachmentOpenHost = event.data.attachmentOpenVersion === 1;
     if (event.data.attachmentPreviewVersion !== undefined) attachmentPreviewHost = event.data.attachmentPreviewVersion === 1;
     if (event.data.localFilePathsVersion !== undefined) {
@@ -530,6 +538,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
       void request(message).catch(error => emit({ type: 'error', errorSource: 'request', silent: error instanceof ConnectionError, connectionError: error instanceof ConnectionError, requestType: message.type, projectUri: message.projectUri, sessionId: message.sessionId, messageId: message.messageId, requestId: message.requestId, errorScope: message.errorScope, message: error.message }));
     },
     fileUrl: id => connection.fileUrl(`/api/file/${encodeURIComponent(id)}`),
+    checkOutputPaths: outputPaths.check,
     get canOpenAttachments() { return canOpenAttachments(); },
     get canRevealAttachments() { return pathOpenHost && attachmentOpenHost; },
     get resolveLocalFiles() { return localFilePathsHost ? resolveLocalFiles : undefined; },

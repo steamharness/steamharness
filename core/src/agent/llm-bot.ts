@@ -20,6 +20,7 @@ import { readRuntimeLocaleSafe } from "./plan";
 import { createAgentProjectInput, resolveAgentImageFiles } from "./project";
 import { inheritConversationModelParams } from "./project-executor";
 import { applyAgentProjectFixedValues, fixedAgentModel } from "./project-params";
+import { localOutputPathGuidance } from "./local-output-paths";
 import { applyFolderAgentInput, folderBotResponsibilities, readFolderBotProfile } from "../executor/folder-context";
 import { readAgentSystemCredentials, selectAgentSystemLLM } from "./system-llm";
 import type { AgentInput, AgentOutputPayload } from "./types";
@@ -116,7 +117,8 @@ export function createLLMBot<Input extends AgentInput>(
         async *stream(_input, nodeContext) {
           yield { type: "output_item_start", item: answer("") };
           const runner = await createLLMBotToolRunner(tools, nodeContext, llm.createTools && (toolContext => llm.createTools!(toolContext, finalInput as Input)), finalInput.permissionPolicy, !host);
-          const system = [llm.systemPrompt, finalInput.systemPrompt, host?.instructions, runner.botFileGuidance, folderBotResponsibilities(context)].filter(Boolean).join("\n\n") || undefined;
+          const system = [llm.systemPrompt, finalInput.systemPrompt, host?.instructions, localOutputPathGuidance(context.runtimeInfo),
+            runner.botFileGuidance, folderBotResponsibilities(context)].filter(Boolean).join("\n\n") || undefined;
           const round: LLMBotToolRound = { tools: runner.tools, transcript: [] };
           const callIds = new Set<string>();
           try {
