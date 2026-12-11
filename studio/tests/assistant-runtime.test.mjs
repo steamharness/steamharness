@@ -13,7 +13,7 @@ import { createAssistantDependencyFixture } from './assistant-dependency-fixture
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-runtime-node.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const require = createRequire(import.meta.url);
 
-test('new projects and Workflow drafts are local with or without a platform account', async t => {
+test('new projects are local with or without a platform account', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-allocation-account-')); t.after(() => rm(directory, { recursive: true, force: true }));
   const allocationRuntime = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-runtime-node.ts'], bundle: true,
     platform: 'node', format: 'cjs', external: ['vscode'], write: false,
@@ -28,7 +28,7 @@ test('new projects and Workflow drafts are local with or without a platform acco
           signal.throwIfAborted();
           if (allocate) throw new Error('unexpected network allocator');
           return { ...input, id: require('node:crypto').randomUUID(), projectType: 'workflow', directory: input.parentDirectory };
-        }; export const projectTemplatesRuntime = () => ({ create, createRunDraft: create });` }));
+        }; export const projectTemplatesRuntime = () => ({ create });` }));
     } }] });
   const requests = []; let connection;
   const account = { platform: true, getConnection: () => connection, onDidChange: () => ({ dispose() {} }), connect: () => assert.fail('Do not initiate login on creation') };
@@ -44,11 +44,11 @@ test('new projects and Workflow drafts are local with or without a platform acco
   });
   const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: directory }, subscriptions: [] }, account); t.after(() => runtime.dispose());
   const input = { name: 'Created', templateId: 'workflow-starter', parentDirectory: directory };
-  const offline = [(await runtime.createProject(input)).id, (await runtime.createRunDraft(input)).id];
+  const offline = (await runtime.createProject(input)).id;
   connection = { serverUrl: 'http://127.0.0.1:7126', accessToken: 'test' };
-  const online = [(await runtime.createProject(input)).id, (await runtime.createRunDraft(input)).id];
-  assert.equal(new Set([...offline, ...online]).size, 4);
-  for (const id of [...offline, ...online]) assert.match(id, /^[a-f0-9-]{36}$/);
+  const online = (await runtime.createProject(input)).id;
+  assert.notEqual(offline, online);
+  for (const id of [offline, online]) assert.match(id, /^[a-f0-9-]{36}$/);
   assert.deepEqual(requests, []);
   const cancelled = new AbortController(); cancelled.abort();
   await assert.rejects(runtime.createProject(input, cancelled.signal), /abort/i);

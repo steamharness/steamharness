@@ -366,13 +366,6 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       const combined = AbortSignal.any([signal, controller.signal]);
       return templates.create(input, combined);
     },
-    createRunDraft: !desktop ? undefined : async (input, signal = controller.signal) => {
-      assertAvailable();
-      const combined = AbortSignal.any([signal, controller.signal]);
-      const project = await templates.createRunDraft(input, combined);
-      if (runtimeModulesDirectory && (await selectedRuntime()).source === 'bundled') await installFromBundle(project.directory, combined);
-      return project;
-    },
     openProjectSchedules: !desktop ? undefined : async (project, openRun) => {
       const scope = await captureScope();
       const workflowSchedules = scope.schedules;

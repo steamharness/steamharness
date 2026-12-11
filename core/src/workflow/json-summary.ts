@@ -1,16 +1,8 @@
 export const JSON_SUMMARY_MAX_BYTES = 2 * 1024 * 1024;
 export const BOT_JSON_SUMMARY_TOOL = 'bot_json_summary';
-export const JSON_SUMMARY_KIND = 'json-summary-v1';
 
 export interface JsonSummaryOptions { groupBy?: string; outputName: string }
-export interface JsonSummaryDraftStep extends JsonSummaryOptions { kind: typeof JSON_SUMMARY_KIND; id: string }
 
-export function parseJsonSummaryDraftStep(value: unknown): JsonSummaryDraftStep {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid workflow draft step.');
-  const { kind, id, ...options } = value as Record<string, unknown>;
-  if (kind !== JSON_SUMMARY_KIND || typeof id !== 'string' || !/^[a-f0-9]{24}$/u.test(id)) throw new Error('Invalid workflow draft step.');
-  return { kind, id, ...parseJsonSummaryOptions(options) };
-}
 export function parseJsonSummaryOptions(value: unknown): JsonSummaryOptions {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid JSON summary options.');
   const data = value as Record<string, unknown>;
@@ -25,7 +17,6 @@ export function parseJsonSummaryOptions(value: unknown): JsonSummaryOptions {
   return { ...(typeof groupBy === 'string' && { groupBy }), outputName };
 }
 
-/** The Bot operation and saved Workflow use the same bounded transformation. */
 export function summarizeJsonRows(bytes: Uint8Array, groupBy?: string) {
   if (bytes.byteLength > JSON_SUMMARY_MAX_BYTES) throw new Error('The input JSON file exceeds 2 MiB.');
   const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));

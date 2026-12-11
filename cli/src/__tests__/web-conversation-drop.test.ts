@@ -45,8 +45,8 @@ async function fixture(language = 'en', currentProject = project, canOpenAttachm
   vi.stubGlobal('cancelAnimationFrame', () => {});
   document.body.innerHTML = '<div id="app"></div>'; await import('../web/ui/main');
   const emit = (message: object) => window.dispatchEvent(new MessageEvent('message', { data: message }));
-  const receive = (activeId = 'first', readOnly = false, sessions = [session('first'), session('second')]) => {
-    emit({ type: 'state', project: currentProject, sessions, activeId, running: false, conversationAccess: { readOnly } });
+  const receive = (activeId = 'first', readOnly = false, sessions = [session('first'), session('second')], extraState: Record<string, unknown> = {}) => {
+    emit({ type: 'state', project: currentProject, sessions, activeId, running: false, conversationAccess: { readOnly }, ...extraState });
     for (const frame of frames.splice(0)) frame(0);
   };
   const requests = (type: string) => host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === type);
@@ -200,6 +200,20 @@ it('restores compact reference tags above the text in the same user bubble witho
   expect(document.querySelector('[data-message-id=plain] .attachments')!.hasAttribute('hidden')).toBe(true);
   expect(document.querySelector('[data-message-id=plain] .message-bubble')!.textContent).toBe('Also check the folder');
   expect(document.querySelector('[data-message-id=reply] .message-bubble')).toBeNull();
+});
+
+it.each(['en', 'zh-CN'])('keeps reply actions without offering Workflow conversion to older Studio hosts (%s)', async language => {
+  const f = await fixture(language);
+  const parent = document.body.appendChild(document.createElement('iframe')).contentWindow!;
+  vi.spyOn(window, 'parent', 'get').mockReturnValue(parent);
+  window.dispatchEvent(new MessageEvent('message', { source: parent, data: { type: 'workflow-host', workflowDraftVersion: 1 } }));
+  f.receive('first', false, [{ ...session('first'), messages: [
+    { id: 'reply', role: 'assistant', content: 'Summary complete', status: 'success' },
+  ] }], { workflowDrafts: true });
+  const actions = document.querySelector<HTMLElement>('[data-message-id=reply] .message-actions')!;
+  expect(actions.hidden).toBe(false);
+  expect(actions.querySelector('.copy-message')).not.toBeNull();
+  expect(actions.querySelector('.save-workflow-draft')).toBeNull();
 });
 
 it.each(['en', 'zh-CN'])('opens typed path cards in drafts and messages while keeping removal and text selection independent (%s)', async language => {

@@ -9,7 +9,6 @@ import { projectDisplayName, projectWindowKey, type Project } from './workflow-t
 import type { AccountController } from './workflow-auth';
 import type { Launcher, WebSession } from './workflow-cli-types';
 import { projectFrameHtml, projectOpeningHtml, projectConversationId, type ProjectWindowChrome } from './workflow-webview';
-import { bindDraftSave } from './workflow-draft-host';
 import { AssistantViewProvider, type AssistantConversation, type BotManagementPanel } from './assistant-view';
 import { ToolInstances } from './tool-instances';
 import { TraceView } from './workflow-trace-view';
@@ -359,10 +358,6 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         });
         return true;
       };
-      const draft = project.projectType === 'bot' && !project.assistant && !launcher.previewWeb && !vscode.env.remoteName && !project.folderBot?.background
-        && launcher.createRunDraft && bindDraftSave({ webview: panel.webview, project, address: () => session.ready.url,
-          active: () => !closed && projectAvailable(project), create: launcher.createRunDraft, open: directory => openProjectFolder(vscode.Uri.file(directory), () => !disposed) });
-      if (draft) listeners.push(draft);
       let checkingStoreUpdate = false;
       let requestingStoreUpdate = false;
       let storeVersion: string | undefined;
@@ -518,7 +513,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const renderFrame = () => {
         previousAppearance = readAppearance();
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, 'viewType' in panel && panel.viewType === 'studio.project'), conversationView, false, account.platform, !launcher.previewWeb, selection, { workflowDraft: !!draft, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, 'viewType' in panel && panel.viewType === 'studio.project'), conversationView, false, account.platform, !launcher.previewWeb, selection, { projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;

@@ -51,7 +51,6 @@ import { defaultServerUrl } from '../service-url';
 import { projectServerBrowserLink } from './project-server-link';
 import { botMemoryDirectoryError, botMemoryDirectoryScope, createWebBotMemoryDirectories, runtimeDataDirectory } from './project-data-directory';
 import { readFolderBotProfile } from './folder-bot-profile';
-import { previewRunDraft } from './workflow-draft';
 import { workflowScheduleHandler } from './workflow-schedule';
 import { EntryConversations, conversationProjection, type AggregateEntryCall } from './entry-conversations';
 import { hostConversation } from './host-conversation';
@@ -260,7 +259,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const artifactStore = localBot && descriptor.tools?.some(tool => tool.name === 'bot_files_publish') ? runtimePersistence.botArtifacts?.(botScope) : undefined;
   const settingsHost = hostKind === 'studio' && !projectOnline && !folderBot?.background && project.conversation?.engine === 'agent' && (localBot || !!credentialHost);
   const settingsAvailable = settingsHost && !!runtimePersistence.botSettings && descriptor.tools?.some(tool => tool.name === 'bot_vars');
-  const workflowDrafts = localBot && project.conversation?.engine === 'agent' && descriptor.tools?.some(tool => tool.name === 'bot_json_summary');
   let artifactRemovalRevision: number | undefined;
   const memoryStore = localBot && project.conversation?.engine === 'agent' && descriptor.runtime?.botMemoryManagementVersion === 1
     ? runtimePersistence.botMemory?.(botScope) : undefined;
@@ -363,7 +361,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     authenticationRevision: authRevision, parameterRevision, resourceRevision: resources.revision, botCredentials: !!credentialHost,
     ...(settingsHost && { botSettings: settingsAvailable ? 'ready' : 'upgrade', botSettingsChildren: descriptor.runtime?.botSettingsChildVersion === 1 }),
     ...(localBot || settingsHost ? { botArtifactScope: { instance: !!folderBot, label: options.host?.localBotArtifactLabel || project.name } } : {}),
-    ...(localBot ? { botArtifacts: artifactStore ? 'ready' : 'upgrade', artifactRemovalRevision, workflowDrafts: !!workflowDrafts,
+    ...(localBot ? { botArtifacts: artifactStore ? 'ready' : 'upgrade', artifactRemovalRevision,
       botMemory: project.conversation?.engine === 'llm' ? 'unsupported' : memoryStore?.manage ? 'ready' : 'upgrade',
       botMemoryDirectories: memoryScope && { ...memoryScope, selectable: !!memoryDirectories },
       botArtifactScope: { instance: !!folderBot, label: folderBot ? options.host?.localBotArtifactLabel || project.name : project.name } } : {}) });
@@ -1274,21 +1272,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const pending = runtimeDependencies ??= readProjectRuntimeDependencies(projectDir).finally(() => { runtimeDependencies = undefined; });
           const dependencies = await pending;
           json(response, 200, publicState({ dependencies })); return;
-        }
-        if (url.pathname === '/api/workflow-draft') {
-          if (!workflowDrafts || studioPreviewMount(request) || host.host !== new URL(origin).host) { json(response, 404, { code: 'WORKFLOW_DRAFT_UNAVAILABLE' }); return; }
-          if (request.method !== 'POST') { json(response, 405, { code: 'METHOD_NOT_ALLOWED' }); return; }
-          try {
-            const requestBody = await readBody(request, 4096);
-            const { sessionId, messageId } = requestBody;
-            if (Object.keys(requestBody).some(key => key !== 'messageId' && key !== 'sessionId') || typeof sessionId !== 'string' || sessionId.length > 128
-              || typeof messageId !== 'string' || messageId.length > 300) { json(response, 400, { code: 'INVALID_WORKFLOW_DRAFT_REQUEST' }); return; }
-            await refreshHistory();
-            const session = controller.sessions.find(item => item.id === sessionId);
-            const draft = previewRunDraft(session, session?.messages.find(item => item.id === messageId));
-            if (draft) json(response, 200, draft); else json(response, 404, { code: 'WORKFLOW_DRAFT_UNAVAILABLE' });
-          } catch { json(response, 400, { code: 'INVALID_WORKFLOW_DRAFT_REQUEST' }); }
-          return;
         }
         if (url.pathname === '/api/bot-memory') {
           if (!memoryStore?.manage || studioPreviewMount(request) || host.host !== new URL(origin).host) { json(response, 404, { code: 'BOT_MEMORY_UNAVAILABLE' }); return; }

@@ -15,7 +15,7 @@ async function fixture(t) {
   return { root, outfile: path.join(root, 'dist/project-templates.mjs') };
 }
 
-test('Studio creates projects and Workflow drafts from the standalone template bundle', async t => {
+test('Studio creates projects from the standalone template bundle', async t => {
   const { root, outfile } = await fixture(t);
   await buildProjectTemplateBundle(snapshot, outfile);
   assert.deepEqual(await readdir(path.dirname(outfile)), [path.basename(outfile)]);
@@ -29,8 +29,6 @@ test('Studio creates projects and Workflow drafts from the standalone template b
       assert((await stat(path.join(project.directory, filename))).size > 0, filename);
     }
   }
-  const draft = await runtime.createJsonSummaryDraft({ name: 'Workflow draft', parentDirectory: root, versions, options: { outputName: 'summary.json' } });
-  assert((await stat(path.join(draft.directory, 'json-summary.ts'))).size > 0);
 });
 
 test('an incomplete template snapshot leaves the existing bundle in place', async t => {

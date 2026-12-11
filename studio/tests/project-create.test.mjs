@@ -316,7 +316,6 @@ test('the shipped template runtime uses the host locale and exact bundled versio
   for (const { id } of await local.templates()) {
     await verifyPortableDependencies(await local.create({ ...localInput, templateId: id, name: `Portable ${id}` }));
   }
-  await verifyPortableDependencies(await local.createRunDraft({ name: 'Portable draft', parentDirectory: directory, options: { outputName: 'summary.json' } }));
   await writeFile(path.join(bundled, 'steamharness-cli.tgz'), 'damaged');
   await assert.rejects(local.create({ ...localInput, name: 'Damaged' }, undefined,
     async () => { assert.fail('Validation must precede Server id allocation'); }), { code: 'runtime-packages-unavailable' });

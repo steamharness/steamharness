@@ -22,7 +22,6 @@ import { ConversationTools } from './conversation-tools';
 import { BotArtifactLibrary, type ArtifactAvailability } from './bot-artifacts';
 import { BotMemoryPanel, type MemoryAvailability, type MemoryDirectoryScope } from './bot-memory';
 import { openBotSettings } from './bot-settings';
-import { openRunDraft } from './workflow-draft';
 import { requestAction } from './action-dialog';
 import { fileSelectionOptions } from './image-cropper';
 import { ConversationForkDialog } from './conversation-fork-dialog';
@@ -125,7 +124,7 @@ function initialize(): void {
   });
   mountAggregateToolbar();
 
-  interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; workflowDrafts?: boolean; botArtifactScope?: { instance: boolean; label: string } }
+  interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
   interface FieldView {
     field: Field; root: HTMLDivElement;
     controls: (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement)[];
@@ -1286,13 +1285,6 @@ function initialize(): void {
     else { updateProjectAvatar(view.avatar, state!.project); }
     view.root.classList.toggle('streaming', message.status === 'running' || message.status === 'sending');
     view.root.querySelector<HTMLElement>('.message-actions')!.hidden = message.role === 'assistant' && !messageSettled(message);
-    const draft = view.root.querySelector('.save-workflow-draft');
-    const canSaveDraft = state?.workflowDrafts && workflowDraftHost && !embeddedConversation && !hostHistory() && !currentSession()?.origin && message.role === 'assistant' && message.status === 'success' && !!message.id;
-    if (!canSaveDraft) draft?.remove();
-    else if (!draft) {
-      const save = iconButton('save-as', t('Save as Workflow draft'), () => { if (state && view.message.id) openRunDraft(state.activeId, view.message.id); });
-      save.classList.add('save-workflow-draft'); view.root.querySelector('.message-actions')!.append(save);
-    }
     for (const action of view.root.querySelectorAll<HTMLButtonElement>('.trace-message, .export-message')) action.hidden = submissions.local(message) || !!embeddedConversation && action.classList.contains('export-message');
     updateMessageMetadata(view);
     if (message.role === 'user') {
@@ -1824,7 +1816,6 @@ function initialize(): void {
     void applyFileImport(captureFileDrop(event.dataTransfer));
   });
   let pendingState: State | undefined;
-  let workflowDraftHost = false;
   const stateRevisions = new StateRevisions();
   let renderScheduled = false;
   window.addEventListener('message', (event) => {
@@ -1838,10 +1829,6 @@ function initialize(): void {
       if (event.source === null && state && message.projectUri === state.project.uri && message.sessionId === state.activeId
         && typeof message.attachment?.name === 'string' && typeof message.attachment.details === 'string') showAttachmentDetails(message.attachment);
       return;
-    }
-    if (message?.type === 'workflow-host' && message.workflowDraftVersion === 1 && !workflowDraftHost && event.source && event.source === window.parent && window.parent !== window) {
-      workflowDraftHost = true;
-      if (state) render(state, false);
     }
     if (event.source === window.parent && message?.type === 'workflow-host' && message.openBotMemory === true && !embeddedConversation) {
       if (state?.project.projectType === 'bot') memoryPanel.open(); else openMemory = true;

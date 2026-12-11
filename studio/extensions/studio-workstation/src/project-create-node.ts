@@ -23,7 +23,6 @@ interface TemplateModule {
   validateProjectName(value: string): string;
   listProjectTemplates(): Promise<Array<Omit<StartTemplate, 'name' | 'description'> & { name: Record<string, string>; description: Record<string, string> }>>;
   createProjectFromTemplate(input: CreateProjectFromTemplateRequest): Promise<CreatedProject>;
-  createJsonSummaryDraft(input: Omit<CreateProjectFromTemplateRequest, 'templateId'> & { options: unknown }): Promise<CreatedProject>;
 }
 
 export { defaultProjectParentDirectory };
@@ -63,9 +62,6 @@ export function projectTemplatesRuntime(extensionDirectory: string, locale: stri
       const dependencySource = await dependencies();
       if (input.parentDirectory === defaultProjectParentDirectory()) { await mkdir(input.parentDirectory, { recursive: true }); }
       return (await module()).createProjectFromTemplate({ ...input, ...dependencySource, signal });
-    },
-    createRunDraft: async (input: { name: string; parentDirectory: string; options: unknown }, signal?: AbortSignal): Promise<CreatedProject> => {
-      return (await module()).createJsonSummaryDraft({ ...input, ...await dependencies(), signal });
     },
     prepare: async (projectDirectory: string, nodePath: string, signal: AbortSignal, runtime?: NodeRuntime): Promise<boolean> => {
       // Use a fresh process so a long-lived extension host cannot retain an SDK from before a reinstall.

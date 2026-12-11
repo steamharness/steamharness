@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { BotFileWorkspace } from '../runtime-storage/bot-files';
-import { BOT_JSON_SUMMARY_TOOL, JSON_SUMMARY_KIND, JSON_SUMMARY_MAX_BYTES, parseJsonSummaryOptions, summarizeJsonRows } from '../workflow/json-summary';
+import { BOT_JSON_SUMMARY_TOOL, JSON_SUMMARY_MAX_BYTES, parseJsonSummaryOptions, summarizeJsonRows } from '../workflow/json-summary';
 import { currentBotToolCallId } from './bot-lifecycle';
 
 export const BOT_JSON_SUMMARY_DEFINITION = { name: BOT_JSON_SUMMARY_TOOL, label: 'Summarize JSON rows', enabled: true, autoApprove: true, approvalMode: 'always' as const };
-export const BOT_JSON_SUMMARY_GUIDANCE = 'For deterministic row counts or grouping of a JSON array of objects, use bot_json_summary on the selected input in your Bot file workspace. Deliver the resulting file separately if the user asks. This operation can be saved as a Workflow; unrelated model or shell steps are not replayable.';
+export const BOT_JSON_SUMMARY_GUIDANCE = 'For deterministic row counts or grouping of a JSON array of objects, use bot_json_summary on the selected input in your Bot file workspace. Deliver the resulting file separately if the user asks.';
 
 export function createBotJsonSummaryTool(workspace: BotFileWorkspace): AgentTool {
   return {
@@ -28,7 +28,7 @@ export function createBotJsonSummaryTool(workspace: BotFileWorkspace): AgentTool
         signal?.throwIfAborted();
         await workspace.write(report, JSON.stringify(summary, null, 2) + '\n', true);
         return { content: [{ type: 'text' as const, text: JSON.stringify({ report, rowCount: summary.rowCount }) }],
-          details: { workflowDraftOperation: { kind: JSON_SUMMARY_KIND, id: receiptId, ...options } } };
+          details: {} };
       } catch (error) {
         signal?.throwIfAborted();
         // Never return failing filesystem paths or unparsed source contents to the model.

@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } f
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createJsonSummaryDraft, createProjectFromTemplate, listProjectTemplates, prepareProjectTemplateRuntime, validateProjectName } from '../project-templates';
+import { createProjectFromTemplate, listProjectTemplates, prepareProjectTemplateRuntime, validateProjectName } from '../project-templates';
 import { createWebRuntime } from '../web/runtime';
 import { resolveHarnessRoot } from './harness-source';
 import { defaultProjectCardIcon, getProjectCardColorContrastRatio } from '@steamharness/project-card-metadata';
@@ -153,15 +153,4 @@ describe('project templates', () => {
     await expect(createProjectFromTemplate({ ...input, signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' });
     expect(await readdir(parentDirectory)).toEqual([]);
   });
-});
-
-it('creates Workflow drafts with independent local IDs and saved options', async () => {
-  const parentDirectory = await parent();
-  const options = { outputName: 'summary.json' };
-  const template = { parentDirectory, versions, options };
-  const first = await createJsonSummaryDraft({ ...template, name: 'first-draft' });
-  const second = await createJsonSummaryDraft({ ...template, name: 'second-draft' });
-  expect(first.id).toMatch(/^[a-f0-9-]{36}$/);
-  expect(second.id).not.toBe(first.id);
-  expect(JSON.parse(await readFile(path.join(first.directory, 'steamharness.json'), 'utf8')).id).toBe(first.id);
 });

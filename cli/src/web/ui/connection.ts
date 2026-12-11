@@ -14,10 +14,6 @@ export function requestBotMemory(input: object, signal?: AbortSignal): Promise<R
   return requestLocalManagement('/api/bot-memory', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal });
 }
 
-export function requestRunDraft(sessionId: string, messageId: string, signal?: AbortSignal): Promise<Response> {
-  return requestLocalManagement('/api/workflow-draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, messageId }), signal });
-}
-
 export async function requestProjectRuntimeDependencies(signal: AbortSignal): Promise<ProjectRuntimeDependency[] | undefined> {
   const response = await requestLocalManagement('/api/project-runtime-dependencies', { signal });
   if (response.ok) return (await response.json()).dependencies;

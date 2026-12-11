@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { generateProjectCardMetadata } from '@steamharness/project-card-metadata';
 import type { DeclaredProjectInfo } from '@steamharness/project-info';
 import { copyProjectRuntimeArchives, projectRuntimeSpec, readProjectRuntimeArchives } from './project-runtime-packages';
-import { parseJsonSummaryOptions } from './project-templates/workflow-draft/json-summary';
 
 export type ProjectTemplateType = 'workflow' | 'bot' | 'kanban';
 export interface ProjectTemplateDefinition {
@@ -92,19 +91,7 @@ export async function createProjectFromTemplate(request: CreateProjectFromTempla
   return createProject(request, template);
 }
 
-/** The draft is a fixed Workflow, not a template that can supply arbitrary project source. */
-export async function createJsonSummaryDraft(request: Omit<CreateProjectFromTemplateRequest, 'templateId'> & { options: unknown }): Promise<CreatedTemplateProject> {
-  const options = parseJsonSummaryOptions(request.options);
-  const template: ProjectTemplateDefinition = {
-    id: 'workflow-draft', projectType: 'workflow', kind: 'starter', name: { en: 'JSON summary', 'zh-CN': 'JSON 汇总' },
-    description: { en: '', 'zh-CN': '' }, entryFile: 'index.ts', files: ['index.ts', 'json-summary.ts'],
-  };
-  const { name, parentDirectory, signal, versions, runtimePackageDirectory } = request;
-  return createProject({ name, parentDirectory, signal, ...(runtimePackageDirectory === undefined ? { versions: versions! } : { runtimePackageDirectory }) }, template,
-    { filename: 'draft-options.json', content: JSON.stringify(options, null, 2) + '\n' });
-}
-
-async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'templateId'>, template: ProjectTemplateDefinition, extra?: { filename: string; content: string }): Promise<CreatedTemplateProject> {
+async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'templateId'>, template: ProjectTemplateDefinition): Promise<CreatedTemplateProject> {
   request.signal?.throwIfAborted();
   const name = validateProjectName(request.name);
   const { versions, runtimePackageDirectory } = request;
@@ -145,7 +132,6 @@ async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'te
     const content = await readTemplateAsset(template.sources?.[filename] ?? `${template.id}/${filename}`);
     return { filename, content: content.replaceAll('__PROJECT_NAME_HTML__', () => escapeHtml(name)).replaceAll('__PROJECT_TITLE__', () => name) };
   }));
-  if (extra) files.push(extra);
   request.signal?.throwIfAborted();
   try { await mkdir(directory); }
   catch (error) {

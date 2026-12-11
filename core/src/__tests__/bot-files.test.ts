@@ -6,6 +6,7 @@ import test from "node:test";
 import { getCurrentTools, fauxAssistantMessage, fauxProvider, fauxToolCall, createModels } from "@earendil-works/pi-ai";
 import { defineBot } from "../agent/bot";
 import { BOT_FILE_TOOL_NAMES } from "../agent/bot-files";
+import { createBotJsonSummaryTool } from "../agent/bot-json-summary";
 import { createLLMBotToolRunner, llmBotTools } from "../agent/llm-bot-tools";
 import { createProjectConversationContext } from "../conversation";
 import { createLocalRuntimePersistence } from "../runtime-storage";
@@ -50,6 +51,27 @@ test("Bot files are lazy and persist across conversations but not across instanc
   for (const scope of [{ ...resources, entryId: "another-entry" }, { ...resources, projectId: "another-project" }]) {
     await assert.rejects(reopened.botFiles!(scope)!.read(ref, 0), /does not exist/);
   }
+});
+
+test("Bot JSON summary returns its report without a Workflow conversion receipt", async t => {
+  const directory = await fixture(t);
+  const files = createBotFileWorkspace(directory, "scope", () => new Date(2026, 10, 24));
+  const { temp } = await files.list(undefined, 0, 1);
+  const input = `${temp}/input.json`;
+  await files.write(input, '[{"status":"ready"},{"status":"ready"},{}]', false);
+
+  const summary = await createBotJsonSummaryTool(files).execute("summary-test", { path: input, groupBy: "status" });
+  assert.deepEqual(summary.details, {});
+  const output = summary.content[0];
+  assert(output?.type === "text");
+  const { report, rowCount } = JSON.parse(output.text);
+  assert.equal(rowCount, 3);
+  assert.match(report, /^artifacts\/.+\/summary-[a-f0-9]{24}\.json$/u);
+  assert.deepEqual(JSON.parse((await files.read(report, 0)).text), {
+    rowCount: 3,
+    groupBy: "status",
+    groups: [{ value: "ready", count: 2 }, { missing: true, count: 1 }],
+  });
 });
 
 test("dated folders support paged UTF-8 reads, guarded updates, and binary moves", async t => {

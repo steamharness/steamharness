@@ -5,7 +5,7 @@ import path from 'node:path';
 export async function buildProjectTemplateBundle(source, outfile) {
   const assetsDirectory = path.join(source, 'project-templates');
   const catalog = await readFile(path.join(assetsDirectory, 'catalog.json'), 'utf8');
-  const required = new Set(['workflow-draft/index.ts', 'workflow-draft/json-summary.ts']);
+  const required = new Set();
   for (const template of JSON.parse(catalog)) {
     for (const filename of template.files) {
       required.add(template.sources?.[filename] ?? `${template.id}/${filename}`);
