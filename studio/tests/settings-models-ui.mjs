@@ -79,8 +79,8 @@ try {
     let state = { revision: 1, entries: [{ ...entry, hasApiKey: true }], systemAvailable: false };
     await send({ type: 'settings-models-result', requestId: saved.requestId, state });
     assert.equal(await dialog.count(), 0); assert.equal(await pane.getByRole('table').count(), 1);
-    assert.equal(await pane.getByRole('columnheader').count(), 3);
-    assert.deepEqual(await pane.getByRole('columnheader').allTextContents(), zh ? ['模型', '服务商', '操作'] : ['Model', 'Provider', 'Actions']);
+    assert.equal(await pane.getByRole('columnheader').count(), 5);
+    assert.deepEqual(await pane.getByRole('columnheader').allTextContents(), zh ? ['模型', '服务商', '上下文窗口', '最大输出', '操作'] : ['Model', 'Provider', 'Context window', 'Max output', 'Actions']);
     const firstRow = pane.locator(`[data-model-id="${entry.id}"]`);
     assert.ok((await firstRow.innerText()).includes(zh ? '默认模型' : 'Default model'));
     assert.equal(await firstRow.locator('.model-brand-minimax').count(), 1, 'API compatibility must not misidentify the model brand');
@@ -162,11 +162,11 @@ try {
     assert.equal(await systemRow.getByText(builtins[0].model, { exact: true }).count(), 1);
     assert.deepEqual(await systemRow.locator('.settings-model-capability').allTextContents(),
       zh ? ['视觉', '联网搜索', '推理', '工具调用'] : ['Vision', 'Web search', 'Model reasoning', 'Tool calling']);
-    assert.equal(await systemRow.getByText(zh ? '上下文窗口 1,048,576' : 'Context window 1,048,576', { exact: true }).count(), 1);
-    assert.equal(await systemRow.getByText(zh ? '最大输出 32,768' : 'Max output 32,768', { exact: true }).count(), 1);
-    assert.equal(await systemRow.locator('.settings-model-details').evaluate(details => details.scrollWidth <= details.clientWidth), true, 'Details wrap within the model cell');
+    assert.equal(await systemRow.getByRole('cell', { name: '1,048,576', exact: true }).count(), 1);
+    assert.equal(await systemRow.getByRole('cell', { name: '32,768', exact: true }).count(), 1);
+    assert.equal(await systemRow.locator('.settings-model-capabilities').evaluate(details => details.scrollWidth <= details.clientWidth), true, 'Details wrap within the model cell');
     const hoverRow = systemGroup.locator('[data-model-id="system-1"]');
-    assert.equal(await hoverRow.getByText(zh ? '上下文窗口 —' : 'Context window —', { exact: true }).count(), 1);
+    assert.deepEqual((await hoverRow.getByRole('cell').allTextContents()).slice(1, 3), Array(2).fill(zh ? '未提供' : 'Not provided'));
     assert.equal(await hoverRow.locator('.settings-model-capability').count(), 0);
     await page.evaluate(() => document.documentElement.style.setProperty('--vscode-list-hoverBackground', 'rgba(127, 127, 127, .15)'));
     await hoverRow.hover();
@@ -196,7 +196,7 @@ try {
     assert.equal(await refresh.isDisabled(), true, 'An obsolete reply cannot finish the active refresh');
     await send({ type: 'settings-model-catalog', requestId: request.requestId, message: 'Catalogue offline', state: { ...state, catalogLoading: false, catalogError: 'Catalogue offline' } });
     assert.equal(await systemGroup.locator('[data-model-id]').count(), 12);
-    assert.equal(await systemRow.getByText(zh ? '最大输出 32,768' : 'Max output 32,768', { exact: true }).count(), 1);
+    assert.equal(await systemRow.getByRole('cell', { name: '32,768', exact: true }).count(), 1);
     assert.ok((await pane.innerText()).includes('Catalogue offline'));
     await refresh.click(); const retry = await last(); assert.notEqual(retry.requestId, request.requestId);
     builtins[0] = { ...builtins[0], name: 'Updated built-in model' };
@@ -206,7 +206,7 @@ try {
     assert.equal(await refresh.isDisabled(), false);
     assert.ok(!(await pane.innerText()).includes('Catalogue offline'));
     assert.ok((await systemRow.innerText()).includes('Updated built-in model'));
-    assert.equal(await systemRow.getByText(zh ? '最大输出 65,536' : 'Max output 65,536', { exact: true }).count(), 1);
+    assert.equal(await systemRow.getByRole('cell', { name: '65,536', exact: true }).count(), 1);
     await systemRow.getByRole('button', { name: zh ? '设为默认' : 'Set as default', exact: true }).click();
     const preference = await last(); assert.equal(preference.action, 'default'); assert.equal(preference.id, 'system-0');
     state = { ...state, revision: 2, entries: [builtins[0], state.entries[0], ...builtins.slice(1)] };

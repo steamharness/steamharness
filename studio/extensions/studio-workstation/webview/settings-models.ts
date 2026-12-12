@@ -14,8 +14,7 @@ function icon(name: string): HTMLElement {
   const result = node('span', undefined, `codicon codicon-${name}`); result.setAttribute('aria-hidden', 'true'); return result;
 }
 
-function builtInModelDetails(details?: UserModelDetails): HTMLElement {
-  const information = node('div', undefined, 'settings-model-details muted');
+function modelCapabilities(details?: UserModelDetails): HTMLElement {
   const capabilityLabels: [UserModelCapability, string][] = [
     ['vision', t('Vision')], ['webSearch', t('Web search')], ['reasoning', t('Model reasoning')], ['toolCalling', t('Tool calling')],
   ];
@@ -23,15 +22,7 @@ function builtInModelDetails(details?: UserModelDetails): HTMLElement {
   for (const [key, label] of capabilityLabels) {
     if (details?.capabilities?.[key]) capabilities.append(node('span', label, 'settings-model-capability'));
   }
-  if (capabilities.childElementCount) information.append(capabilities);
-
-  const format = new Intl.NumberFormat(locale());
-  const tokens = (value?: number) => value === undefined ? '—' : format.format(value);
-  information.append(
-    node('span', t('Context window {0}', tokens(details?.contextWindow)), 'settings-model-token-limit'),
-    node('span', t('Max output {0}', tokens(details?.maxTokens)), 'settings-model-token-limit'),
-  );
-  return information;
+  return capabilities;
 }
 
 const protocols = [
@@ -253,12 +244,14 @@ export class SettingsModels {
     viewport.setAttribute('role', 'region'); viewport.setAttribute('aria-label', t('Your models'));
     const table = node('table', undefined, 'settings-model-table'); table.setAttribute('aria-label', t('Your models'));
     const head = node('thead'), headings = node('tr');
-    for (const label of [t('Model'), t('Provider'), t('Actions')]) { const cell = node('th', label); cell.scope = 'col'; headings.append(cell); }
+    const columns = [t('Model'), t('Provider'), t('Context window'), t('Max output'), t('Actions')];
+    const numbers = new Intl.NumberFormat(locale());
+    for (const label of columns) { const cell = node('th', label); cell.scope = 'col'; headings.append(cell); }
     head.append(headings); table.append(head); viewport.append(table); this.list.append(viewport);
     const defaultId = this.state.entries[0]?.id;
     for (const sourceKind of this.state.systemAvailable ? ['system', 'third-party'] : ['third-party']) {
       const body = node('tbody'); body.dataset.modelGroup = sourceKind;
-      const group = node('tr', undefined, 'settings-model-group'); const heading = node('th'); heading.colSpan = 3; heading.scope = 'rowgroup';
+      const group = node('tr', undefined, 'settings-model-group'); const heading = node('th'); heading.colSpan = columns.length; heading.scope = 'rowgroup';
       const label = sourceKind === 'system' ? t('Built-in models') : t('Custom models');
       const entries = this.state.entries.filter(entry => entry.source === sourceKind);
       const toggle = node('button'); toggle.type = 'button'; toggle.setAttribute('aria-expanded', String(!this.collapsed.has(sourceKind)));
@@ -274,7 +267,7 @@ export class SettingsModels {
         const row = node('tr'), empty = node('td');
         if (sourceKind === 'system') this.renderBuiltInEmpty(empty);
         else { empty.textContent = t('No custom models configured.'); empty.className = 'muted'; }
-        empty.colSpan = 3; row.append(empty); body.append(row);
+        empty.colSpan = columns.length; row.append(empty); body.append(row);
       }
       for (const entry of entries) {
         const row = node('tr', undefined, 'settings-model-row'); row.dataset.modelId = entry.id;
@@ -286,7 +279,11 @@ export class SettingsModels {
         if (entry.id === defaultId) { const badge = node('span', undefined, 'settings-model-default'); badge.append(icon('check'), node('span', t('Default model'))); title.append(badge); }
         if (entry.name !== entry.model) { const id = node('code', entry.model, 'muted'); id.title = entry.model; title.append(id); }
         copy.append(title);
-        if (entry.source === 'system') copy.append(builtInModelDetails(this.state.modelDetails?.[entry.id]));
+        const details = entry.source === 'system' ? this.state.modelDetails?.[entry.id] : undefined;
+        if (details?.capabilities) {
+          const badges = modelCapabilities(details);
+          if (badges.childElementCount) copy.append(badges);
+        }
         identity.append(modelIcon(entry.model, entry.source === 'system' ? 'sparkle' : 'plug'), copy); name.append(identity);
         const source = node('td'); const provider = node('div', undefined, 'settings-model-provider');
         if (entry.source === 'system') {
@@ -314,7 +311,11 @@ export class SettingsModels {
           }, true);
           if (this.confirmation === entry.id) { deletion.append(node('span', t('Confirm delete'))); deletion.classList.add('settings-model-confirm'); }
         }
-        controls.append(actions); row.append(name, source, controls); body.append(row);
+        controls.append(actions); row.append(name, source);
+        for (const limit of [details?.contextWindow, details?.maxTokens]) {
+          row.append(limit === undefined ? node('td', t('Not provided'), 'muted') : node('td', numbers.format(limit), 'settings-model-token-limit'));
+        }
+        row.append(controls); body.append(row);
       }
     }
     viewport.scrollLeft = previousScroll;
