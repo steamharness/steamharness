@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "ff3c741ca92579aa1cf6910de50bf1b61bfeb2a0",
+  "commit": "d6474c01efdee5249e4e59db0b21fad68663736f",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -225,8 +225,10 @@
     "0228-studio-manual-project-publication.patch": "421043f0cd64cd8b50babd808610668a1520f2c73e0d89d7795508c92b204fbc",
     "0229-studio-store-submission-visibility.patch": "dfef4c994e972973008f1a9ee00ba75623aeba4f73e4ab0b98e33f1900215fbb",
     "0230-studio-project-store-details.patch": "db146b90e4d1d46838a74af006dc19d6d401c7c8f4f0f3ea4a4411da4002ebc6",
+    "0231-studio-windows-steam-controls.patch": "a8766d96825b46c58010f9379204dd604a3a678578e269e5fad66cfe73f6e326",
     "0232-studio-split-store-review-status.patch": "67d1c0906f2e1a3a05296619d3d0533ff7d6222dcb880b2fcc47bb0868129ba1",
     "0233-studio-edit-store-profile.patch": "c32e814718d8140057e7bff751bcfceb69c599111d37e87079aeda7e02aa1088",
+    "0234-studio-remove-project-details-source-action.patch": "b5c31cc77c14728fdde61156bac10d66103d0a4aa40e0e6abd225c5d68497363",
     "0235-studio-separate-store-profile-actions.patch": "6bea972c1064d7410ece5869ffdc7323d23b943447c19e12db4128e3f6b5e38b",
     "0236-studio-view-pending-code-review.patch": "513c3b246ab8b963bf7f5ea0c7a2f6e0f6d408713b6a663e54c7189aafe5cf3d",
     "0237-studio-launchpad-resource-label-fit.patch": "422b6c047b68647e32c6642ce74037ad5ed9f0d58186cf033fe96fd66beaa8f7",
