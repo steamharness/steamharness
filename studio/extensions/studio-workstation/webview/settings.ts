@@ -1,3 +1,4 @@
+import { resolvePrincipalAvatarUrl } from '../../../../shared/avatar-fallback/index';
 import { SettingsModels } from './settings-models';
 import { SettingsSidebar } from './settings-sidebar';
 import { SettingsRemoteAccess } from './settings-remote-access';
@@ -582,7 +583,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       const name = find('settings-account-name'), label = find('settings-account-label');
       name.textContent = state.user?.displayName || state.user?.email || 'SteamHarness'; name.title = name.textContent;
       label.textContent = state.user ? state.user.email : t('Signed Out'); label.title = label.textContent;
-      updateAvatar(state.user?.avatarUrl);
+      updateAvatar(resolvePrincipalAvatarUrl(state.user));
       if (!state.aiConfigured) { providers = []; sections.replaceChildren(); }
       filter();
     },

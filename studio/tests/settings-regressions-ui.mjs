@@ -65,6 +65,14 @@ try {
     await setup(language, 'account');
     await waitForAvatar(account.user.avatarUrl, false);
     await assertAvatars(false);
+    await send('account', { state: { ...account, user: { ...account.user, avatarUrl: undefined } } });
+    const generated = await page.locator('#avatar-image').getAttribute('src');
+    assert.ok(generated?.startsWith('data:image/svg+xml,'));
+    assert.equal(await page.locator('#settings-avatar-image').getAttribute('src'), generated);
+    await waitForAvatar(generated, true);
+    await assertAvatars(true);
+    checks.push(`${language}: accounts without an uploaded avatar use the same generated image in settings and profile`);
+
     const withAvatar = { ...account, user: { ...account.user, avatarUrl: transparentAvatar } };
     await send('account', { state: withAvatar });
     await waitForAvatar(transparentAvatar, true);
