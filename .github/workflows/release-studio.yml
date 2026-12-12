@@ -78,6 +78,26 @@ jobs:
           corepack enable pnpm
           if ($LASTEXITCODE -ne 0) { throw 'Corepack setup failed.' }
           Get-PSDrive C,D | Select-Object Name,Free
+      - name: Check out the pinned Microsoft updater
+        uses: actions/checkout@v6
+        with:
+          repository: microsoft/vscode
+          ref: 9fddeff5003cbbd63241ee5d19f5c9481648e354
+          path: studio/.studio/pinned-updater-source
+          sparse-checkout: build/win32/inno_updater.exe
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify and cache the Windows updater
+        shell: pwsh
+        run: |
+          @'
+          import { copyFile } from 'node:fs/promises';
+          import { ensureWindowsInnoUpdater } from './studio/scripts/windows-updater.mjs';
+          await ensureWindowsInnoUpdater({ win32VersionedUpdate: false }, {
+            download: (_, output) => copyFile('studio/.studio/pinned-updater-source/build/win32/inno_updater.exe', output),
+          });
+          '@ | node --input-type=module
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build the installer from the public checkout
         run: node studio/scripts/release/windows.mjs
       - uses: actions/upload-artifact@v4
