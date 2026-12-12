@@ -1,0 +1,22 @@
+---
+title: "CLI v0.2.17"
+---
+
+# CLI v0.2.17
+
+#### Added
+
+- The CLI can host remote projects scoped to an account. Once connected, you can open a project from an authorized workbench. {/* note: account-remote-projects */}
+- When CLI Web starts with `--online project`, browser sign-in returns you to the original project and conversation. {/* note: cli-web-one-click-sign-in */}
+- CLI Web supports streaming replies, tool approvals, queued messages, stop, and retry for LLM Bots. {/* note: llm-bot-web-controls */}
+
+#### Changed
+
+- Local development starts without a platform session. Pass `--online project` for managed project configuration or `--online ai` for system AI. {/* note: explicit-platform-connection */}
+
+#### Fixed
+
+- Retry a failed Studio project entry from its recovery page. Recovery APIs continue to reject cross-origin requests. {/* note: hosted-entry-recovery-origin */}
+- When CLI Web runs in Studio, verified local file links in Bot replies open the corresponding files. {/* note: cli-local-file-links */}
+- Fixed project reloads blocked by idle Agent workers and lost write access after a Studio view reload. {/* note: cli-web-reload-and-writer */}
+- Windows project archiving handles drive-letter paths even when GNU tar precedes the system utility on PATH. {/* note: windows-project-archive */}

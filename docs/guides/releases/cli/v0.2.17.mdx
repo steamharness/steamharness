@@ -1,0 +1,22 @@
+---
+title: "CLI v0.2.17"
+---
+
+# CLI v0.2.17
+
+#### 新增
+
+- CLI 支持按账号托管远程项目。连接后，可从已授权的工作站打开项目。 {/* note: account-remote-projects */}
+- 以 `--online project` 启动 CLI Web 后，可通过「浏览器登录」授权并返回原项目和会话。 {/* note: cli-web-one-click-sign-in */}
+- CLI Web 支持 LLM Bot 的流式回答、工具审批、消息队列、停止和重试。 {/* note: llm-bot-web-controls */}
+
+#### 变更
+
+- 开发本地项目默认不建立平台会话。需要受控项目配置或系统 AI 时，指定 `--online project` 或 `--online ai`。 {/* note: explicit-platform-connection */}
+
+#### 修复
+
+- Studio 项目入口启动失败时，可从恢复页面重试。恢复接口仍拒绝跨站请求。 {/* note: hosted-entry-recovery-origin */}
+- 在 Studio 中运行 CLI Web 时，Bot 回答中的本地文件链接经核验后可打开对应文件。 {/* note: cli-local-file-links */}
+- 修复空闲 Agent 阻止重载项目，以及 Studio 刷新视图后无法继续输入的问题。 {/* note: cli-web-reload-and-writer */}
+- Windows 项目归档支持含盘符的路径，即使 PATH 中的 GNU tar 排在系统工具之前。 {/* note: windows-project-archive */}

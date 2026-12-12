@@ -1,0 +1,27 @@
+---
+title: "Core v0.2.17"
+---
+
+# Core v0.2.17
+
+#### Added
+
+- Agents can use the read-only `runtime_info` tool to inspect the project, host, runtime version, and working directory. {/* note: agent-runtime-info */}
+- LLM Bots can use built-in and project tools under the project’s existing tool and approval settings. {/* note: llm-bot-tools */}
+- Bots can browse and read the project’s `resources/` directory through the `project-resources` skill. Compiled Bot releases also include eligible resource files. {/* note: bot-project-resources */}
+
+#### Breaking Changes
+
+- `defineBot` requires an explicit `engine: "agent"` or `engine: "llm"`. {/* note: explicit-bot-engine */}
+  Migration: Add `engine: "agent"` to existing Bots to retain Agent behavior. Use `"llm"` for model conversations that do not need an Agent.
+- Built-in Workflow LLM providers now use pi-ai. AI SDK-specific options have been removed. {/* note: workflow-llm-provider */}
+  Migration: Remove the old provider-specific options and confirm that the model endpoint supports SSE. `createLLMNode` still returns the complete result.
+
+#### Changed
+
+- Generated files stay local by default. Explicitly connect to the platform to use remote files, remote run storage, or system AI. {/* note: explicit-platform-connection */}
+
+#### Fixed
+
+- Fixed an incorrect Bot engine change error when a Bot calls a Workflow in the same project. {/* note: bot-nested-workflow-engine-check */}
+- After a model change, a durable Bot conversation uses the newly selected model on the next turn and retains its history. {/* note: durable-bot-model-selection */}
