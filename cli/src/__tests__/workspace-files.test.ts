@@ -94,7 +94,7 @@ it("can create a project-root archive suitable for local distribution", async ()
   vi.stubGlobal("fetch", fetch);
   await main(["pack", projectId, "--layout", "project", "--mode", "source", "--path", directory, "--output", archive]);
   {
-    const files = execFileSync(tarCommand, ["-tzf", archive], { encoding: "utf8" }).split("\n");
+    const files = execFileSync(tarCommand, ["-tzf", archive], { encoding: "utf8" }).split(/\r?\n/);
     expect(files.some(p => p.replace(/^\.\//, "") === "steamharness.json")).toBe(true);
     expect(files.some(p => p.includes("workspace/workflow"))).toBe(false);
   }
