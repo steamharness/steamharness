@@ -18,8 +18,6 @@ const packagedApp = path.join(ROOT, 'upstream/VSCode-win32-x64/resources/app');
 const config = path.join(ROOT, 'config/product.json');
 const releaseNotes = 'https://docs.steamharness.yuhe.space/guides/releases/studio';
 const updateUrl = 'https://server.steamharness.yuhe.space';
-const npm = (args, cwd, env) => run('npm.cmd', args, cwd, env);
-const pnpm = (args, cwd, env) => run('corepack.cmd', ['pnpm', ...args], cwd, env);
 const save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
 
 async function hash(file) {
@@ -67,6 +65,16 @@ export async function stageWindowsSqliteRuntime(app) {
   await cp(path.join(app, 'tools/vcruntime140.dll'), path.join(backend, 'vcruntime140.dll'));
 }
 
+// Run the pinned JavaScript entry points directly so cmd.exe cannot split Windows paths.
+export async function windowsReleasePackageManagers(toolchain) {
+  const { node, npm, pnpm } = await readJSON(path.join(toolchain, 'runtime.json'));
+  const launch = (entry, args, cwd, env) => run(path.join(toolchain, node), [path.join(toolchain, entry), ...args], cwd, env);
+  return {
+    npm: (args, cwd, env) => launch(npm, args, cwd, env),
+    pnpm: (args, cwd, env) => launch(pnpm, args, cwd, env),
+  };
+}
+
 async function packageWindows() {
   if (process.platform !== 'win32' || process.arch !== 'x64') {
     throw new Error('The Windows x64 installer requires a Windows x64 runner.');
@@ -97,12 +105,13 @@ async function packageWindows() {
   };
   const toolchain = path.join(ROOT, '.studio/release-node');
   await stageWindowsToolchain(toolchain);
+  const { npm, pnpm } = await windowsReleasePackageManagers(toolchain);
   await pnpm(['install', '--frozen-lockfile'], repo, env);
   const bundle = path.join(ROOT, '.studio/release-runtime');
   await packProjectRuntime({ sourceRoot: repo, destination: bundle,
     npm: (args, cwd) => npm(args, cwd, env), pnpm: (args, cwd) => pnpm(args, cwd, env) });
   await npm(['ci'], ROOT, env);
-  await npm(['run', 'setup'], ROOT, { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS} --require=${path.join(ROOT, 'scripts/ci/limit-install.cjs').replaceAll('\\', '/')}` });
+  await npm(['run', 'setup'], ROOT, { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS} --require="${path.join(ROOT, 'scripts/ci/limit-install.cjs').replaceAll('\\', '/')}"` });
   const destination = path.join(kernel, 'extensions/studio-workstation');
   await stageWindowsWorkbench(workbench, destination);
   const gulp = task => run(process.execPath, [path.join(import.meta.dirname, 'windows-gulp.mjs'), task], kernel, env);

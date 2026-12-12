@@ -109,7 +109,7 @@ test('Studio Web can preview an attachment but never sends unpreviewable files o
     size: uri.path.endsWith('large.xlsx') ? 51 * 1024 * 1024 : 128 }) });
   const names = ['table.xlsx', 'archive.zip', 'large.xlsx', 'directory'];
   for (const name of names) { f.binding.receive({ ...request(name, name), attachment: true }); await tick(); }
-  assert.deepEqual(f.commands.map(([command, uri, view]) => [command, uri.path, view]), [['vscode.openWith', request('table.xlsx').path, 'studio.documentPreview']]);
+  assert.deepEqual(f.commands.map(([command, uri, view]) => [command, uri.fsPath, view]), [['vscode.openWith', request('table.xlsx').path, 'studio.documentPreview']]);
   assert.deepEqual(f.external, []);
   assert.deepEqual(f.replies.map(reply => reply.pathOpened), names.map((requestId, index) => ({ version: 1, requestId, ...(index ? { previewUnavailable: true } : {}) })));
 });

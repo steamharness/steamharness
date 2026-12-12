@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { buildProjectTemplateBundle } from '../scripts/project-template-bundle.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { stageWindowsSqliteRuntime, stageWindowsWorkbench, verifyWindowsProduct, verifyWindowsWorkbench } from '../scripts/release/windows.mjs';
+import { stageWindowsSqliteRuntime, stageWindowsWorkbench, verifyWindowsProduct, verifyWindowsWorkbench, windowsReleasePackageManagers } from '../scripts/release/windows.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'studio-release-payload-'));
@@ -63,4 +63,23 @@ test('public Windows SQLite editor ships the VC runtime beside its backend', asy
   await write(root, 'tools/vcruntime140.dll', 'VC runtime');
   await stageWindowsSqliteRuntime(root);
   assert.equal(await readFile(path.join(root, backend, 'vcruntime140.dll'), 'utf8'), 'VC runtime');
+});
+
+
+test('the Windows release package managers preserve archive paths with spaces and parentheses', { skip: process.platform !== 'win32' }, async t => {
+  const root = await fixture(t);
+  const toolchain = path.join(root, 'release tools (x64)');
+  const node = 'node.exe', npm = 'node_modules/npm/bin/npm-cli.js', pnpm = 'pnpm/bin/pnpm.cjs';
+  await write(toolchain, 'runtime.json', JSON.stringify({ node, npm, pnpm }));
+  await copyFile(process.execPath, path.join(toolchain, node));
+  const script = `require('node:fs').writeFileSync('argv.json', JSON.stringify(process.argv.slice(2)));`;
+  await write(toolchain, npm, script);
+  await write(toolchain, pnpm, script);
+  const managers = await windowsReleasePackageManagers(toolchain);
+  const destination = path.join(root, 'project runtime (staging)');
+  const argumentsByManager = { npm: ['pack', '--pack-destination', destination], pnpm: ['-C', destination, 'build'] };
+  for (const [manager, args] of Object.entries(argumentsByManager)) {
+    await managers[manager](args, root);
+    assert.deepEqual(JSON.parse(await readFile(path.join(root, 'argv.json'), 'utf8')), args);
+  }
 });

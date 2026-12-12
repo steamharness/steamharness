@@ -10,6 +10,10 @@ import { pipeline } from 'node:stream/promises';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const toolchainLock = JSON.parse(await readFile(path.join(root, 'config/node-toolchain.json'), 'utf8'));
 const npmConfig = 'etc/npmrc';
+// Use Windows' bundled bsdtar even when GNU tar from Git/MSYS is earlier on PATH.
+export const toolchainTar = process.platform === 'win32'
+  ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+  : '/usr/bin/tar';
 const npmDefaults = `registry=${toolchainLock.npmRegistry}\n`;
 export async function hashFile(file) {
   const hash = createHash('sha256');
@@ -161,7 +165,7 @@ async function ensureToolchain(directory, { cacheDirectory = path.join(root, '.s
       const archive = await downloadVerified(asset, path.join(cacheDirectory, `node-v${toolchainLock.nodeVersion}-${platform}.${windows ? 'zip' : 'tar.gz'}`));
       const stage = await mkdtemp(`${directory}.npm.partial-`);
       try {
-        await run(windows ? 'tar.exe' : '/usr/bin/tar', ['-xf', archive, '-C', stage, '--strip-components=1']);
+        await run(toolchainTar, ['-xf', archive, '-C', stage, '--strip-components=1']);
         // Repair from the verified Node archive, including npm's modules and
         // terminal wrappers. Keep the running Node binary in place on Windows.
         await accessPackage(stage, layout.npmDirectory, layout.npm);
@@ -176,7 +180,7 @@ async function ensureToolchain(directory, { cacheDirectory = path.join(root, '.s
       const archive = await downloadVerified(assets.pnpm, path.join(cacheDirectory, `pnpm-${toolchainLock.pnpmVersion}.tgz`));
       const stage = await mkdtemp(`${directory}.pnpm.partial-`);
       try {
-        await run(windows ? 'tar.exe' : '/usr/bin/tar', ['-xzf', archive, '-C', stage, '--strip-components=1']);
+        await run(toolchainTar, ['-xzf', archive, '-C', stage, '--strip-components=1']);
         if (JSON.parse(await readFile(path.join(stage, 'package.json'), 'utf8')).version !== toolchainLock.pnpmVersion) throw new Error('pnpm version mismatch.');
         await replaceDirectory(stage, path.join(directory, 'pnpm'));
       } finally { await rm(stage, { recursive: true, force: true }); }
@@ -217,7 +221,7 @@ export async function stageWindowsToolchain(directory) {
   const archive = await downloadVerified(toolchainLock.archives[platform],
     path.join(cache, `node-v${toolchainLock.nodeVersion}-${platform}.zip`));
   await mkdir(directory, { recursive: true });
-  await run('tar.exe', ['-xf', archive, '-C', directory, '--strip-components=1', `${archiveRoot}/node.exe`]);
+  await run(toolchainTar, ['-xf', archive, '-C', directory, '--strip-components=1', `${archiveRoot}/node.exe`]);
   const node = path.join(directory, 'node.exe');
   await writeFile(path.join(directory, 'node.sha256'), `${await hashFile(node)}\n`);
   await run(node, [fileURLToPath(import.meta.url), directory]);
