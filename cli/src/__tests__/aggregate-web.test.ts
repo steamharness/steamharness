@@ -1,7 +1,8 @@
+import { initI18n } from '@steamharness/i18n';
 import { readProjectManifestFromDirectory } from '@steamharness/project-manifest/node';
 import type { WebConnection } from '../web/runtime';
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -14,6 +15,7 @@ import type { AgentSessionSnapshot } from 'steamharness/agent';
 import { parseBotCredentialUse } from 'steamharness';
 
 const apps: Awaited<ReturnType<typeof startWebServer>>[] = [], folders: string[] = [];
+beforeEach(() => { initI18n({ preference: 'en' }); });
 afterEach(async () => {
   try {
     for (const app of apps.splice(0)) await app.close();
