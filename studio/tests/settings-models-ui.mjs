@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsFixture, settingsThemeCss } from './settings-ui-fixture.mjs';
 
@@ -37,7 +38,7 @@ try {
       assert.equal(await menu.isVisible(), true, 'Dropdowns belong to the active modal and remain interactive');
       await menu.getByRole('option', { name: label, exact: true }).click();
     };
-    const screenshot = async suffix => { if (theme !== 'contrast') await page.screenshot({ path: new URL(`${language}-${theme}-${width}-${suffix}.png`, output).pathname }); };
+    const screenshot = async suffix => { if (theme !== 'contrast') await page.screenshot({ path: fileURLToPath(new URL(`${language}-${theme}-${width}-${suffix}.png`, output)) }); };
     await send({ type: 'settings', state: settingsFixture(language) });
     await send({ type: 'settings-models', state: { revision: 0, entries: [], systemAvailable: false } });
     await send({ type: 'settings-navigate', state: { section: 'models' } });
@@ -259,5 +260,5 @@ try {
     checks.push(`${language}/${theme}/${width}: plan offers and links, compact rows, offline brand icons, translucent hover, modal focus, save errors, secrets, built-in refresh races, grouped actions, search and short-window scrolling`);
     await page.close();
   }
-  assert.deepEqual(errors, []); console.log(JSON.stringify({ checks, errors, screenshots: output.pathname }, null, 2));
+  assert.deepEqual(errors, []); console.log(JSON.stringify({ checks, errors, screenshots: fileURLToPath(output) }, null, 2));
 } finally { await browser.close(); }

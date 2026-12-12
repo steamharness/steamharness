@@ -582,7 +582,7 @@ test('New Project uses the registered extension after migration and reports an u
   await buildProjectTemplateBundle(fileURLToPath(new URL('../vendor/project-templates', import.meta.url)), path.join(source, bundle));
   await writeFile(path.join(source, 'dist/project-template-versions.json'), JSON.stringify({ harness: '1.2.3', cli: '1.2.3' }));
   await mkdir(path.join(stage, 'dist'), { recursive: true });
-  await symlink(path.join(root, 'previous', bundle), path.join(stage, bundle), 'file');
+  if (process.platform !== 'win32') await symlink(path.join(root, 'previous', bundle), path.join(stage, bundle), 'file');
   await symlink(stage, registered, process.platform === 'win32' ? 'junction' : 'dir');
   const f = fixture(t, { runtime: projectTemplatesRuntime(registered, 'zh-CN') });
   f.parent = root;

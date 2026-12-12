@@ -38,8 +38,10 @@ test('restaging repairs legacy template, localization and preview links after th
   await fs.writeFile(path.join(source, 'dist/project-templates.mjs'), 'export default ["workflow-starter"];');
   await fs.writeFile(path.join(source, 'package.nls.json'), '{"displayName":"Studio"}');
   await fs.mkdir(path.join(stage, 'dist'));
-  await fs.symlink(path.join(source, 'package.nls.json'), path.join(stage, 'package.nls.json'), 'file');
-  await fs.symlink(path.join(source, 'dist/project-templates.mjs'), path.join(stage, 'dist/project-templates.mjs'), 'file');
+  for (const file of ['package.nls.json', 'dist/project-templates.mjs']) {
+    if (process.platform === 'win32') await fs.link(path.join(source, file), path.join(stage, file));
+    else await fs.symlink(path.join(source, file), path.join(stage, file), 'file');
+  }
   await fs.symlink(path.join(source, 'dist/document-preview'), path.join(stage, 'dist/document-preview'), process.platform === 'win32' ? 'junction' : 'dir');
   const moved = path.join(root, 'moved-source');
   await fs.rename(source, moved);
@@ -76,10 +78,22 @@ test('assets resolve when the staging directory is reached through a directory a
   await fs.rename(stage, physical);
   await fs.symlink(physical, stage, process.platform === 'win32' ? 'junction' : 'dir');
   await fs.writeFile(path.join(source, 'package.nls.json'), '{"displayName":"Studio"}');
+  // Read the actual registered path, rather than realpath() first. On Windows
+  // the kernel can reject a relative file symlink opened through a junction.
+  const accountScript = 'dist/account-ui.js';
+  await fs.writeFile(path.join(source, accountScript), 'initial settings');
+  await fs.writeFile(path.join(source, 'dist/account-ui.css'), 'initial styles');
   await stageOverlayExtension(source, stage);
-  for (const file of ['package.nls.json', 'dist/document-preview/main.js']) {
-    assert.equal(await fs.realpath(path.join(stage, file)), await fs.realpath(path.join(source, file)));
+  for (const file of ['package.nls.json', accountScript, 'dist/account-ui.css', 'dist/document-preview/main.js']) {
+    assert.deepEqual(await fs.readFile(path.join(stage, file)), await fs.readFile(path.join(source, file)));
   }
+  const script = path.join(source, accountScript);
+  await fs.writeFile(script, 'watched settings');
+  assert.equal(await fs.readFile(path.join(stage, accountScript), 'utf8'), 'watched settings');
+  await fs.writeFile(`${script}.next`, 'rebuilt settings');
+  await fs.rename(`${script}.next`, script);
+  await stageOverlayExtension(source, physical, []);
+  assert.equal(await fs.readFile(path.join(stage, accountScript), 'utf8'), 'rebuilt settings');
 });
 
 test('successful extension rebuilds update the staged entry while a failed rebuild preserves its last working bundle', async t => {
