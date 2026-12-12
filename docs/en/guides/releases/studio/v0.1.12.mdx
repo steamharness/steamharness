@@ -1,0 +1,26 @@
+---
+title: "Studio v0.1.12"
+---
+
+# Studio v0.1.12
+
+#### Added
+
+- Import a specific project version from the Launchpad Store or open it through a Store link. {/* note: store-project-versions */}
+- Project details and CLI Web flag available Store updates. Keep using the project while the update downloads, then click Install and confirm that Studio can close the project. {/* note: store-upgrade-status */}
+- Add a remote project from Import Project → Remote Project in the Launchpad. {/* note: remote-project-library */}
+
+#### Changed
+
+- The Windows desktop installer disables Workspace Trust prompts by default. You can enable Workspace Trust in Settings. {/* note: windows-default-trust */}
+
+#### Fixed
+
+- Fixed initial project opens on Windows where the assistant or sidebar did not load correctly. {/* note: windows-studio-startup */}
+- The loading ring spins while the project opens. With reduced motion enabled, it appears as a complete static ring. {/* note: project-load-indicator */}
+- Improved the upgrade arrow’s contrast in project details and kept the upgrade control clear of native window controls in older CLI versions. {/* note: store-toolbar-and-details */}
+- When the library contains multiple copies of a project, the running indicator appears on the copy that is executing. {/* note: studio-running-project-copy */}
+
+#### Removed
+
+- The Bot reply menu no longer includes Save as Workflow Draft. {/* note: bot-reply-workflow-draft */}

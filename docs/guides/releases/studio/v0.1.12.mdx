@@ -1,0 +1,26 @@
+---
+title: "Studio v0.1.12"
+---
+
+# Studio v0.1.12
+
+#### 新增
+
+- 可从启动台商店导入指定版本，也可用商店链接打开对应版本。 {/* note: store-project-versions */}
+- 项目详情和运行中的 CLI Web 会提示商店项目有新版本。下载期间可以继续使用项目，待下载完成后点击「安装」并确认关闭项目。 {/* note: store-upgrade-status */}
+- 可在启动台的「导入项目 → 远程项目」中添加远程项目。 {/* note: remote-project-library */}
+
+#### 变更
+
+- Windows 桌面安装版默认关闭工作区信任提示。可在设置中重新启用工作区信任。 {/* note: windows-default-trust */}
+
+#### 修复
+
+- 修复 Windows 上首次打开项目时小助手或侧栏未正确加载的问题。 {/* note: windows-studio-startup */}
+- 加载项目时圆环持续旋转。启用「减少动态效果」时，显示完整的静态圆环。 {/* note: project-load-indicator */}
+- 修复项目详情中升级箭头对比度不足的问题，并避免旧版 CLI 的升级按钮覆盖原生窗口控件。 {/* note: store-toolbar-and-details */}
+- 仓库里有同一项目的多个副本时，运行状态显示在实际执行的副本上。 {/* note: studio-running-project-copy */}
+
+#### 移除
+
+- Bot 回答菜单移除了「保存为 Workflow 草稿」。 {/* note: bot-reply-workflow-draft */}
