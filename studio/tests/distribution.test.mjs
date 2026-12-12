@@ -8,6 +8,15 @@ import { test } from 'node:test';
 import { ROOT, assertUpstream, buildChildEnv, builtinProjectDirectory, channelProductIdentity, git, mergeProduct, prepareDistribution, resolveMonorepoRoot, run } from '../scripts/distribution.mjs';
 
 const preparedProductPath = '.build/studio/product.json';
+function useDevChannel(t) {
+  const key = 'STEAMHARNESS_SERVICE_CHANNEL';
+  const previous = process.env[key];
+  t.after(() => {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  });
+  process.env[key] = 'dev';
+}
 
 const baseProduct = {
   nameShort: 'Code - OSS', nameLong: 'Code - OSS', applicationName: 'code-oss',
@@ -194,6 +203,7 @@ test('default built-ins use verified VSIXs and retain packaging and localization
 });
 
 test('branding changes update previously generated data', async (t) => {
+  useDevChannel(t);
   const { root, upstream } = await fixture(t);
   await prepareDistribution(root);
   await fs.writeFile(path.join(root, 'config/product.json'), JSON.stringify({ nameShort: 'My Studio' }));
@@ -203,6 +213,7 @@ test('branding changes update previously generated data', async (t) => {
 });
 
 test('Web development receives Studio branding, gallery and the correct API version', async (t) => {
+  useDevChannel(t);
   const { root, upstream } = await fixture(t);
   const gallery = { serviceUrl: 'https://open-vsx.org/vscode/gallery' };
   await fs.writeFile(path.join(root, 'config/product.json'), JSON.stringify({ nameShort: 'Studio', studioVersion: '1.141.1', extensionsGallery: gallery }));
