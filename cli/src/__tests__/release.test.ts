@@ -1,3 +1,4 @@
+import { tarCommand } from "../tar-command";
 import { projectDataDirectorySync } from "../web/project-data-directory";
 import { main as runWebCommand } from "../web";
 import { afterEach, expect, it, vi } from "vitest";
@@ -27,8 +28,8 @@ async function fixture() {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "steamharness-release-test-"))); folders.push(directory);
   const host = await mkdtemp(path.join(os.tmpdir(), "release-test-user-")); folders.push(host); vi.spyOn(os, "homedir").mockReturnValue(host);
   await mkdir(path.join(directory, "node_modules/@steamharness"), { recursive: true });
-  await symlink(path.resolve("../core"), path.join(directory, "node_modules/steamharness"), "dir");
-  await symlink(path.resolve("."), path.join(directory, "node_modules/@steamharness/cli"), "dir");
+  await symlink(path.resolve("../core"), path.join(directory, "node_modules/steamharness"), process.platform === "win32" ? "junction" : "dir");
+  await symlink(path.resolve("."), path.join(directory, "node_modules/@steamharness/cli"), process.platform === "win32" ? "junction" : "dir");
   const declaration = { id, name: "release-test", version: "1.0.0", defaultEntry: "main", entries: [{ entryId: "main", root: ".", name: "Main", type: "workflow", entry: "index.ts" }], release: {} };
   await writeFile(path.join(directory, "steamharness.json"), JSON.stringify(declaration));
   await writeFile(path.join(directory, "package.json"), JSON.stringify({ name: "release-test", type: "module", version: "1.0.0" }));
@@ -53,7 +54,7 @@ it("preserves the archive pair and omits the legacy declaration when compiling a
   const version = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")).version;
   const pack = async (file: string, name: string, compatible = false) => {
     await writeFile(path.join(staging, "package/package.json"), JSON.stringify({ name, version, ...(compatible && { steamharnessProjectRuntime: "archive-manifest" }) }));
-    await promisify(execFile)("tar", ["-czf", path.join(directory, file), "-C", staging, "package"]);
+    await promisify(execFile)(tarCommand, ["-czf", path.join(directory, file), "-C", staging, "package"]);
   };
   await pack(core, "steamharness");
   await pack(cli, "@steamharness/cli");
@@ -83,7 +84,7 @@ it("ships project resources for Bots once and seals their original paths", async
     await writeFile(path.join(directory, relative), content);
   }
   const release = await buildProjectRelease(directory);
-  const packed = (await promisify(execFile)("tar", ["-tzf", release.archive])).stdout.split(/\r?\n/);
+  const packed = (await promisify(execFile)(tarCommand, ["-tzf", release.archive])).stdout.split(/\r?\n/);
   const manifest = readProjectReleaseSync(release.directory)!;
   for (const [relative, content] of Object.entries(files)) {
     expect(manifest.files.filter(file => file.path === relative)).toHaveLength(1);
@@ -326,8 +327,8 @@ it("releases multiple roots and shared roots and serves detached Kanban HTML, CS
   const detached = await mkdtemp(path.join(os.tmpdir(), "detached-release-")); folders.push(detached);
   await cp(release.directory, detached, { recursive: true });
   await mkdir(path.join(detached, "node_modules/@steamharness"), { recursive: true });
-  await symlink(path.resolve("../core"), path.join(detached, "node_modules/steamharness"), "dir");
-  await symlink(path.resolve("."), path.join(detached, "node_modules/@steamharness/cli"), "dir");
+  await symlink(path.resolve("../core"), path.join(detached, "node_modules/steamharness"), process.platform === "win32" ? "junction" : "dir");
+  await symlink(path.resolve("."), path.join(detached, "node_modules/@steamharness/cli"), process.platform === "win32" ? "junction" : "dir");
   const app = await startWebServer({ projectDir: detached, entryId: "board", dataDir: path.join(os.homedir(), "web") });
   try {
     const url = new URL(app.url), token = new URLSearchParams(url.hash.slice(1)).get("session");

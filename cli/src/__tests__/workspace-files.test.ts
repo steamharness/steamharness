@@ -1,3 +1,4 @@
+import { tarCommand } from "../tar-command";
 // @vitest-environment node
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
@@ -93,7 +94,7 @@ it("can create a project-root archive suitable for local distribution", async ()
   vi.stubGlobal("fetch", fetch);
   await main(["pack", projectId, "--layout", "project", "--mode", "source", "--path", directory, "--output", archive]);
   {
-    const files = execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }).split("\n");
+    const files = execFileSync(tarCommand, ["-tzf", archive], { encoding: "utf8" }).split("\n");
     expect(files.some(p => p.replace(/^\.\//, "") === "steamharness.json")).toBe(true);
     expect(files.some(p => p.includes("workspace/workflow"))).toBe(false);
   }

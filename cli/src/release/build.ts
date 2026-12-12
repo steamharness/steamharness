@@ -10,6 +10,7 @@ import { resolve as resolveModule } from "import-meta-resolve";
 import { createHash, randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { tarCommand } from "../tar-command";
 import { setTimeout as delay } from "node:timers/promises";
 import { build, transform } from "esbuild";
 import { BOT_MEMORY_CONFIGURATION_KEY, inspectLocalProjectStructure, inspectProjectAgentModelUsage, readProjectConfigurationDefinition } from "steamharness";
@@ -253,7 +254,7 @@ export async function buildProjectRelease(directory: string, options: ReleaseOpt
     const buildId = releaseHash(inputHash + JSON.stringify(entries));
     sealProjectRelease(stage, { kind: "steamharness.project.release", version: 1, projectId: declaration.projectId, projectVersion: declaration.version, inputHash, buildId, entries });
     const stagedArchive = `${stage}.tgz`;
-    await command(["tar", "-czf", stagedArchive, "-C", stage, "."], root, options);
+    await command([tarCommand, "-czf", stagedArchive, "-C", stage, "."], root, options);
     options.signal?.throwIfAborted();
     const oldArchive = `${backup}.tgz`;
     let archiveBackedUp = false, installed = false;

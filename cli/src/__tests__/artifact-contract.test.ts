@@ -1,3 +1,4 @@
+import { tarCommand } from "../tar-command";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -30,7 +31,7 @@ it.skipIf(process.platform !== "darwin")("packs extended-attribute files without
   const archive = await packProject("artifacts", undefined, project);
   expect(archive.startsWith(path.join(project, 'dist/steamharness/release') + path.sep)).toBe(true);
   expect(await readdir(path.join(project, 'dist'))).toEqual(['steamharness']);
-  const { stdout } = await execute("tar", ["-tzf", archive]);
+  const { stdout } = await execute(tarCommand, ["-tzf", archive]);
   expect(stdout).toContain("/index.ts");
   expect(stdout.split("\n").some(filename => filename.split("/").some(part => part.startsWith("._")))).toBe(false);
 });

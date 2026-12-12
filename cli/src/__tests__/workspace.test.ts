@@ -1,3 +1,4 @@
+import { tarCommand } from "../tar-command";
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -782,7 +783,7 @@ function createJsonResponse(payload: unknown): Response {
 
 function runTarList(archivePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn("tar", ["-tzf", archivePath], {
+    const child = spawn(tarCommand, ["-tzf", archivePath], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     const stdout: Buffer[] = [];

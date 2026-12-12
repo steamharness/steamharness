@@ -16,6 +16,7 @@ import { writeProjectIdentity } from './project-identity';
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { tarCommand } from "./tar-command";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isProjectAuthExpiringSoon } from "@steamharness/auth-config";
 import { isProjectUuid } from "@steamharness/workflow-ids";
@@ -538,7 +539,7 @@ async function packProject(
     await mkdir(path.dirname(archivePath), { recursive: true });
     const distribution = await resolveProjectDistribution(projectDir, mode, { progress: message => process.stderr.write(message + "\n") });
     await stageProjectSource({ projectDir: distribution.directory, projectName, stagingRoot: sourceRoot });
-    const result = await runCommand("tar", ["-czf", archivePath, "-C", stagingDir, "."], {
+    const result = await runCommand(tarCommand, ["-czf", archivePath, "-C", stagingDir, "."], {
       cwd: repoRoot,
       env: { ...withoutPlatformEnvironment(process.env), COPYFILE_DISABLE: "1" },
     });
