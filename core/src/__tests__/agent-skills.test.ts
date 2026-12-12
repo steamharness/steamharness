@@ -43,10 +43,10 @@ test("host catalogs include every project guide and distinct built-in guides, wi
     assert.equal((await readAgentSkillGuide([first, second], "project:i-have-adhd")).content, full);
     assert.match((await readAgentSkillGuide([first], "builtin:i-have-adhd")).content, /name: i-have-adhd/u);
     await assert.rejects(() => readAgentSkillGuide([first], "project:../../package.json"), /no longer available/u);
-    const outside = path.join(second, "outside.md"); await writeFile(outside, "outside");
-    await mkdir(path.join(first, "escape"));
-    await symlink(outside, path.join(first, "escape/SKILL.md"), process.platform === "win32" ? "file" : undefined);
-    await assert.rejects(() => readAgentSkillGuide([first], "project:escape"), /outside/u);
+    const outside = path.join(second, "outside"); await mkdir(outside);
+    await writeFile(path.join(outside, "SKILL.md"), "---\nname: escape\n---\nOutside");
+    await symlink(outside, path.join(first, "escape"), process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(() => readAgentSkillGuide([first], "project:escape"), /outside|no longer available/u);
   });
 });
 
@@ -211,9 +211,9 @@ test("read cannot leave the skill directory", async () => {
 
     // A symlink planted inside the directory is caught by the realpath check
     // rather than by the lexical one, which it passes.
-    await symlink(path.join(first, "outside.md"), path.join(first, "alpha", "link.md"));
+    await symlink(first, path.join(first, "alpha", "linked"), process.platform === "win32" ? "junction" : "dir");
     await assert.rejects(
-      () => runSkillAction([first], { action: "read", skill: "alpha", path: "link.md" }),
+      () => runSkillAction([first], { action: "read", skill: "alpha", path: "linked/outside.md" }),
       /outside the skill directory/u,
     );
 

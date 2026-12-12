@@ -21,15 +21,20 @@ import { testConversationStorage } from "./runtime-test-storage";
 
 async function fixture(t: { after(fn: () => Promise<void>): void }) {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "steamharness-bot-files-")));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
+  const cleanup: Array<() => void | Promise<void>> = [];
+  t.after(async () => {
+    try { for (const close of cleanup.reverse()) await close(); }
+    finally { await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
+  });
+  return { directory, after: (close: () => void | Promise<void>) => { cleanup.push(close); } };
 }
 
 test("Bot files are lazy and persist across conversations but not across instance roots or entries", async t => {
-  const directory = await fixture(t), resources = createTestResources();
+  const { directory, after } = await fixture(t);
+  const resources = createTestResources();
   const open = (name: string) => createLocalRuntimePersistence({ directory: path.join(directory, name) });
   const persistence = open("original"), clone = open("folder-bots/clone"), reopened = open("original");
-  t.after(async () => { await persistence.close(); await clone.close(); await reopened.close(); });
+  after(async () => { await persistence.close(); await clone.close(); await reopened.close(); });
   const run = createRuntimeStateStorage({ ...resources, runId: "one", conversationId: "first", rootDir: directory, persistence });
   const files = run.persistence.botFiles!(resources)!;
   const original = await files.list(undefined, 0, 40);
@@ -54,7 +59,7 @@ test("Bot files are lazy and persist across conversations but not across instanc
 });
 
 test("Bot JSON summary returns its report without a Workflow conversion receipt", async t => {
-  const directory = await fixture(t);
+  const { directory } = await fixture(t);
   const files = createBotFileWorkspace(directory, "scope", () => new Date(2026, 10, 24));
   const { temp } = await files.list(undefined, 0, 1);
   const input = `${temp}/input.json`;
@@ -75,7 +80,7 @@ test("Bot JSON summary returns its report without a Workflow conversion receipt"
 });
 
 test("dated folders support paged UTF-8 reads, guarded updates, and binary moves", async t => {
-  const directory = await fixture(t);
+  const { directory } = await fixture(t);
   let now = new Date(2026, 10, 24, 23, 50);
   const files = createBotFileWorkspace(directory, "scope", () => now);
   const { root, temp } = await files.list(undefined, 0, 1);
@@ -115,7 +120,7 @@ test("dated folders support paged UTF-8 reads, guarded updates, and binary moves
 });
 
 test("dedicated tools reject outside paths, unsafe filenames and filesystem aliases", async t => {
-  const directory = await fixture(t);
+  const { directory } = await fixture(t);
   const files = createBotFileWorkspace(directory, "scope");
   const { root, temp } = await files.list(undefined, 0, 40);
   const outside = path.join(directory, "outside.txt");
@@ -143,12 +148,13 @@ function context(metadata: RunContext["metadata"], resources = createTestResourc
 }
 
 test('Agent Bot shell, hooks and output use the account project directory unless a working directory was selected', async t => {
-  const root = await fixture(t), source = path.join(root, 'source'), selected = path.join(root, 'selected');
+  const { directory: root, after } = await fixture(t);
+  const source = path.join(root, 'source'), selected = path.join(root, 'selected');
   const nested = path.join(selected, 'nested');
   await Promise.all([mkdir(source), mkdir(nested, { recursive: true })]);
   const previous = process.cwd(), previousOwner = process.env.STEAMHARNESS_LOCAL_ACCOUNT_KEY;
   t.mock.method(os, 'homedir', () => root);
-  t.after(() => { process.chdir(previous); if (previousOwner === undefined) delete process.env.STEAMHARNESS_LOCAL_ACCOUNT_KEY; else process.env.STEAMHARNESS_LOCAL_ACCOUNT_KEY = previousOwner; });
+  after(() => { process.chdir(previous); if (previousOwner === undefined) delete process.env.STEAMHARNESS_LOCAL_ACCOUNT_KEY; else process.env.STEAMHARNESS_LOCAL_ACCOUNT_KEY = previousOwner; });
   process.chdir(source);
   const resources = createTestResources(), account = 'a'.repeat(64);
   const cwdFor = (owner: string) => path.join(root, '.steamharness', 'accounts', owner, 'projects', resources.projectId);
@@ -159,7 +165,7 @@ test('Agent Bot shell, hooks and output use the account project directory unless
   ]) {
     process.env.STEAMHARNESS_LOCAL_ACCOUNT_KEY = owner;
     const persistence = createLocalRuntimePersistence({ directory: path.join(root, 'store', owner, kind) });
-    t.after(() => persistence.close());
+    after(() => persistence.close());
     const run = context({ runtimePersistence: persistence, entryRootDir: source, ...(kind === 'host' && { executionWorkdir: selected }) }, resources);
     const bound = kind === 'bound' ? { ...run, folderContext: { directory: selected } } : run;
     const provider = fauxProvider({ models: [{ id: 'cwd', contextWindow: 4096, maxTokens: 100 }] });
@@ -191,10 +197,10 @@ test('Agent Bot shell, hooks and output use the account project directory unless
 });
 
 test("Agent Bot receives file guidance with a prepared persona and actually routes Shell temporary files", { timeout: 15_000 }, async t => {
-  const directory = await fixture(t);
+  const { directory, after } = await fixture(t);
   const workspace = path.join(directory, "project"); await mkdir(workspace);
   const persistence = createLocalRuntimePersistence({ directory: path.join(directory, "runtime") });
-  t.after(() => persistence.close());
+  after(() => persistence.close());
   const mock = fauxProvider({ models: [{ id: "bot-files", contextWindow: 100_000, maxTokens: 1000 }] });
   const models = createModels(); models.setProvider(mock.provider);
   const bot = defineBot({ engine: "agent", memory: { enabled: false }, agent: {
@@ -240,8 +246,9 @@ test("Agent Bot receives file guidance with a prepared persona and actually rout
 });
 
 test("Agent plan, read-only mode and host policies hide the matching Bot file mutations", { timeout: 15_000 }, async t => {
-  const dir = await fixture(t), persistence = createLocalRuntimePersistence({ directory: dir });
-  t.after(() => persistence.close());
+  const { directory: dir, after } = await fixture(t);
+  const persistence = createLocalRuntimePersistence({ directory: dir });
+  after(() => persistence.close());
   const mock = fauxProvider({ models: [{ id: "file-policy", contextWindow: 100_000, maxTokens: 1000 }] });
   const models = createModels(); models.setProvider(mock.provider);
   const bot = defineBot({ engine: "agent", agent: { models, resolvedModel: models.getModel("faux", "file-policy")!, tools: ["bash"], ...{ retryDelayMs: 0 } } });
@@ -265,8 +272,9 @@ test("Agent plan, read-only mode and host policies hide the matching Bot file mu
 });
 
 test("a Workspace Bot file write with auto-approve off parks without creating a file", { timeout: 15_000 }, async t => {
-  const directory = await fixture(t), persistence = createLocalRuntimePersistence({ directory });
-  t.after(() => persistence.close());
+  const { directory, after } = await fixture(t);
+  const persistence = createLocalRuntimePersistence({ directory });
+  after(() => persistence.close());
   const mock = fauxProvider({ models: [{ id: "file-approval", contextWindow: 100_000, maxTokens: 1000 }] });
   const models = createModels(); models.setProvider(mock.provider);
   const bot = defineBot({ engine: "agent", agent: { models, resolvedModel: models.getModel("faux", "file-approval")!, tools: [], ...{ retryDelayMs: 0 } } });
@@ -285,10 +293,11 @@ test("a Workspace Bot file write with auto-approve off parks without creating a 
 });
 
 test("artifact delivery is lazy, immutable, separately scoped, and fenced by a durable call receipt", async t => {
-  const directory = await fixture(t), scope = createTestResources();
+  const { directory, after } = await fixture(t);
+  const scope = createTestResources();
   const persistence = createLocalRuntimePersistence({ directory });
   const isolate = createLocalRuntimePersistence({ directory: path.join(directory, 'folder-bots', 'copy') });
-  t.after(async () => { await isolate.close(); await persistence.close(); });
+  after(async () => { await isolate.close(); await persistence.close(); });
   const store = persistence.botArtifacts!(scope)!;
   assert.deepEqual(store.list(), { artifacts: [] });
   await assert.rejects(stat(path.join(directory, 'bot-deliveries')), { code: 'ENOENT' });
@@ -318,7 +327,7 @@ test("artifact delivery is lazy, immutable, separately scoped, and fenced by a d
   assert.equal(isolate.botArtifacts!(scope)!.get(first.id), undefined);
   assert.equal(persistence.botArtifacts!({ ...scope, entryId: 'another' })!.get(first.id), undefined);
   await persistence.close();
-  const reopened = createLocalRuntimePersistence({ directory }); t.after(() => reopened.close());
+  const reopened = createLocalRuntimePersistence({ directory }); after(() => reopened.close());
   const saved = reopened.botArtifacts!(scope)!;
   assert.equal(Buffer.from(saved.read(first.id)!.bytes).toString(), 'original');
   assert.equal(saved.delete(first.id), true);
@@ -330,10 +339,10 @@ test("artifact delivery is lazy, immutable, separately scoped, and fenced by a d
 });
 
 test("an admitted Agent Bot publishes a dedicated card; Plan and non-admitted hosts never offer delivery", { timeout: 15_000 }, async t => {
-  const directory = await fixture(t);
+  const { directory, after } = await fixture(t);
   const allowed = createLocalRuntimePersistence({ directory, allowBotArtifactPublish: true });
   const denied = createLocalRuntimePersistence({ directory });
-  t.after(async () => { await allowed.close(); await denied.close(); });
+  after(async () => { await allowed.close(); await denied.close(); });
   const mock = fauxProvider({ models: [{ id: "delivery", contextWindow: 100_000, maxTokens: 1000 }] });
   const models = createModels(); models.setProvider(mock.provider);
   const bot = defineBot({ engine: "agent", memory: { enabled: false }, agent: { models, resolvedModel: models.getModel("faux", "delivery")!, tools: [], ...{ retryDelayMs: 0 } } });
@@ -367,8 +376,9 @@ test("an admitted Agent Bot publishes a dedicated card; Plan and non-admitted ho
 });
 
 test("LLM Bot file tools are opt-in, respect read-only, and use the same host storage", async t => {
-  const dir = await fixture(t), persistence = createLocalRuntimePersistence({ directory: dir });
-  t.after(() => persistence.close());
+  const { directory: dir, after } = await fixture(t);
+  const persistence = createLocalRuntimePersistence({ directory: dir });
+  after(() => persistence.close());
   const current = context({ runtimePersistence: persistence });
   assert.deepEqual((await createLLMBotToolRunner(llmBotTools(), current)).tools.map(tool => tool.name), ["runtime_info"]);
   const definitions = llmBotTools(["bot_files_list", "bot_files_write"].map(name => ({ name, enabled: true, autoApprove: true })));

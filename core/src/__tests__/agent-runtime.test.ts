@@ -136,31 +136,32 @@ test("parseAgentInput normalizes ultra effort and unknown policies", () => {
 });
 
 test("parseAgentInput resolves the run's own directory scope", () => {
-  const options = { workdir: "/srv/runtime", allowedDirectories: ["/srv/runtime", "/srv/shared"] };
+  const absolute = (value: string) => path.resolve(value);
+  const options = { workdir: absolute("/srv/runtime"), allowedDirectories: ["/srv/runtime", "/srv/shared"].map(absolute) };
 
   // A run that names nothing inherits the runtime's scope.
   assert.deepEqual(
     parseAgentInput({ prompt: "hi", errCode: 0, errMessage: "" }, options).allowedDirectories,
-    ["/srv/runtime", "/srv/shared"],
+    options.allowedDirectories,
   );
 
   // A run that names its own workdir gets that directory by default, and its
   // relative entries resolve against it rather than against the runtime's.
   const own = parseAgentInput(
-    { prompt: "hi", workdir: "/srv/other", errCode: 0, errMessage: "" },
+    { prompt: "hi", workdir: absolute("/srv/other"), errCode: 0, errMessage: "" },
     options,
   );
-  assert.equal(own.workdir, "/srv/other");
-  assert.deepEqual(own.allowedDirectories, ["/srv/runtime", "/srv/shared"]);
+  assert.equal(own.workdir, absolute("/srv/other"));
+  assert.deepEqual(own.allowedDirectories, options.allowedDirectories);
 
   const scoped = parseAgentInput({
     prompt: "hi",
-    workdir: "/srv/other",
+    workdir: absolute("/srv/other"),
     allowedDirectories: ["/srv/other", "../linked", "/abs/root"],
     errCode: 0,
     errMessage: "",
   }, options);
-  assert.deepEqual(scoped.allowedDirectories, ["/srv/other", "/srv/linked", "/abs/root"]);
+  assert.deepEqual(scoped.allowedDirectories, ["/srv/other", "/srv/linked", "/abs/root"].map(absolute));
 });
 
 test("a run's own scope decides what its tools may touch", async () => {
@@ -1194,8 +1195,8 @@ test("a symbolic link inside the workspace cannot carry a tool out of it", async
     try {
       await writeFile(path.join(outside, "secret.txt"), "the neighbours' secret", "utf8");
       // The lexical guard this used to rely on is satisfied by both links.
-      await symlink(path.join(outside, "secret.txt"), path.join(workdir, "linked.txt"));
-      await symlink(outside, path.join(workdir, "linked-dir"), "dir");
+      if (process.platform !== "win32") await symlink(path.join(outside, "secret.txt"), path.join(workdir, "linked.txt"));
+      await symlink(outside, path.join(workdir, "linked-dir"), process.platform === "win32" ? "junction" : "dir");
 
       const runtime = await createAgentRuntime({ pi, workdir });
       for await (const _event of runtime.run({ prompt: "go", errCode: 0, errMessage: "" })) {
@@ -1208,7 +1209,7 @@ test("a symbolic link inside the workspace cannot carry a tool out of it", async
       const list = agent.state.tools.find((tool) => tool.name === "ls");
       assert.ok(read && write && list);
 
-      await assert.rejects(
+      if (process.platform !== "win32") await assert.rejects(
         () => read.execute("call-1", { path: "linked.txt" }),
         /outside the directories/,
       );

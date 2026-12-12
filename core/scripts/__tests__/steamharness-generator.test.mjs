@@ -8,6 +8,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
+const python = process.platform === 'win32' ? 'python' : 'python3';
 const root = path.resolve(import.meta.dirname, "..", "..");
 const generator = path.join(
   root,
@@ -32,7 +33,7 @@ test("workflow generator reads independent SDK and adjacent CLI versions without
     await writeProjectFixture(path.join(fixtureRoot, "package.json"), JSON.stringify({ name: core.name, version: core.version }));
     const cliVersion = "7.8.9";
     await writeFile(path.join(temporaryRoot, "cli/package.json"), JSON.stringify({ name: "@steamharness/cli", version: cliVersion }));
-    await execFileAsync("python3", [fixtureGenerator, "standalone-check", "--dir", target]);
+    await execFileAsync(python, [fixtureGenerator, "standalone-check", "--dir", target]);
     const generated = JSON.parse(await readFile(path.join(target, "package.json"), "utf8"));
     const outputTypes = await readFile(path.join(target, "interface.ts"), "utf8");
     assert.ok(outputTypes.includes('display?: OutputDisplay;'));
@@ -69,7 +70,7 @@ test("workflow generator rejects missing, misidentified and non-exact adjacent C
         await mkdir(path.join(directory, "cli"));
         await writeFile(path.join(directory, "cli/package.json"), JSON.stringify(cli));
       }
-      await assert.rejects(execFileAsync("python3", [fixtureGenerator, "invalid-version", "--dir", path.join(directory, "generated")]), /@steamharness\/cli.*SemVer/);
+      await assert.rejects(execFileAsync(python, [fixtureGenerator, "invalid-version", "--dir", path.join(directory, "generated")]), /@steamharness\/cli.*SemVer/);
     });
   }
 });
@@ -92,7 +93,7 @@ test("installed generator uses host dependencies instead of the host product ver
       await writeFile(path.join(host, "package.json"), JSON.stringify({ name: "host", version: "99.0.0", devDependencies: {
         steamharness: linked ? "link:../core" : "1.2.3", "@steamharness/cli": linked ? "link:../cli" : "7.8.9",
       } }));
-      await execFileAsync("python3", [fixtureGenerator, "host-check", "--dir", target]);
+      await execFileAsync(python, [fixtureGenerator, "host-check", "--dir", target]);
       const generated = JSON.parse(await readFile(path.join(target, "package.json"), "utf8"));
       assert.equal(generated.devDependencies.steamharness, "1.2.3");
       assert.equal(generated.devDependencies["@steamharness/cli"], "7.8.9");
