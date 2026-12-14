@@ -1,0 +1,60 @@
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { ROOT } from './distribution.mjs';
+import { packagePreview } from './package-preview.mjs';
+import catalog from '../extensions/professional-preview/catalog.json' with { type: 'json' };
+import metadata from '../extensions/professional-preview/package.json' with { type: 'json' };
+
+const source = path.join(ROOT, 'extensions/professional-preview');
+const dependencies = path.join(source, 'node_modules');
+const require = createRequire(path.join(source, 'package.json'));
+const licenses = {
+  visio: ['ooxml-core', 'ooxml-ui', '@xmldom/xmldom', 'fflate', 'jpeg-js', 'xpath', '@lit/reactive-element', 'lit-html', 'lit-element', 'lit'],
+  matlab: ['mat-for-js', 'pako', '@shikijs/langs'],
+  cad: ['dxf-parser', 'three'],
+};
+for (const [id, entry] of Object.entries(catalog)) {
+  const matlab = id === 'matlab';
+  const manifest = {
+    name: `${id}-preview`, publisher: 'steamharness', version: metadata.version,
+    displayName: '%displayName%', description: '%description%',
+    license: matlab ? 'GPL-3.0-or-later' : 'MIT', files: ['dist/**', 'package.nls*.json', 'LICENSE'],
+    repository: { type: 'git', url: 'https://github.com/steamharness/steamharness.git' },
+    engines: { vscode: '^1.100.0' }, categories: ['Other'], main: './dist/extension.js', browser: './dist/extension.js',
+    extensionKind: ['workspace'], capabilities: { untrustedWorkspaces: { supported: true }, virtualWorkspaces: { supported: true } },
+    contributes: { customEditors: [{ viewType: `steamharness.${id}Preview`, displayName: '%editor%', priority: 'default',
+      selector: [{ filenamePattern: `*.${entry.format}` }] }] },
+  };
+  if (matlab) {
+    manifest.activationEvents = ['onLanguage:objective-c'];
+    manifest.contributes.languages = [{ id: 'matlab', aliases: ['MATLAB', 'matlab'] }];
+    manifest.contributes.grammars = [{ language: 'matlab', scopeName: 'source.matlab', path: './dist/matlab.tmLanguage.json' }];
+  }
+  const labels = {
+    '': { displayName: `SteamHarness ${entry.label}`, description: entry.description, editor: entry.label },
+    '.zh-cn': { displayName: `SteamHarness ${entry.zh}`, description: entry.descriptionZh, editor: entry.zh },
+  };
+  await packagePreview({ source, manifest, labels, main: `${id}/main.ts`, worker: `${id}/parser.ts`,
+    host: matlab ? 'matlab/extension.ts' : 'extension.ts', prepare: async ({ cwd, dist, licenses: directory, notice }) => {
+      for (const dep of licenses[id]) await notice(path.join(dependencies, dep, 'LICENSE'), `${dep.replace('/', '-')}.txt`);
+      if (id === 'visio') {
+        for (const dep of ['ooxml-core', 'ooxml-ui']) await notice(path.join(dependencies, dep, 'NOTICE'), `${dep}-NOTICE.txt`);
+        await notice(path.join(dependencies, 'ooxml-core/THIRD-PARTY-LICENSES'), 'ooxml-dependencies.txt');
+        await notice(path.join(dependencies, 'jszip/LICENSE.markdown'), 'jszip.txt');
+      } else if (id === 'cad') {
+        await notice(path.join(dependencies, 'loglevel/LICENSE-MIT'), 'loglevel.txt');
+        // @aspicio/core's npm package omits its upstream MIT notice.
+        const mit = await readFile(path.join(ROOT, '../LICENSE'), 'utf8');
+        await writeFile(path.join(directory, 'aspicio.txt'), mit.replace('2026 SteamHarness', '2026 Dmitri Kochelorov'));
+      } else {
+        const [grammar] = (await import(pathToFileURL(require.resolve('@shikijs/langs/matlab')))).default;
+        await writeFile(path.join(dist, 'matlab.tmLanguage.json'), JSON.stringify(grammar));
+        await notice('node_modules/chart.js/LICENSE.md', 'chart-js.txt');
+        await notice('node_modules/@kurkle/color/LICENSE.md', 'kurkle-color.txt');
+        await notice('../LICENSE', 'steamharness.txt');
+        await copyFile(path.join(dependencies, 'mat-for-js/LICENSE'), path.join(cwd, 'LICENSE'));
+      }
+    } });
+}

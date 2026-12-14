@@ -1,0 +1,12 @@
+.mat-view { height: 100%; display: flex; flex-direction: column; }
+.mat-plot { flex: none; height: min(46%, 440px); position: relative; margin: 10px 15px 4px; }
+.mat-nav { display: flex; align-items: center; gap: 3px; padding: 4px 10px; border-top: 1px solid var(--vscode-panel-border); }
+.mat-nav .preview-format { margin-right: auto; }
+.mat-view .preview-scroll { flex: 1; min-height: 0; }
+.mat-view .sheet-grid { width: 100%; font-family: var(--vscode-editor-font-family); text-align: right; }
+.mat-view .sheet-grid th:first-child { width: 72px; min-width: 48px; }
+.mat-view .sheet-grid td { max-width: none; }
+.mat-view .sheet-grid tr:hover { background-color: var(--vscode-list-hoverBackground); }
+.mat-axis { display: flex; gap: 7px; align-items: center; white-space: nowrap; min-width: 0; }
+.preview-tools select { height: 25px; max-width: min(100%, 250px); min-width: 0; }
+@media (max-width: 520px) { .preview-tools { order: 3; flex-basis: 100%; } .preview-readonly { margin-left: auto; } }

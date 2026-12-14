@@ -1,0 +1,7 @@
+.drawing-scroll { display: flex; padding: 16px; background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-editor-background)); }
+.drawing-page { margin: auto; flex: none; color-scheme: light; background: white; box-shadow: 0 1px 5px #0002; }
+.drawing-page > svg { display: block; width: 100%; height: 100%; user-select: text; }
+.preview-tools select { max-width: min(220px, 100%); height: 25px; }
+.preview-tools .preview-pager { flex-wrap: nowrap; }
+.preview-tools .preview-zoom { flex-wrap: nowrap; }
+@media (max-width: 460px) { .preview-tools { order: 3; flex-basis: 100%; } .preview-readonly { margin-left: auto; } }

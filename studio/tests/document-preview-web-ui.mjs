@@ -14,19 +14,30 @@ import { startGateway } from '../scripts/web/gateway.mjs';
 
 const source = process.env.STUDIO_TEST_PREVIEW_FILES;
 const modelVsix = process.env.STUDIO_TEST_MODEL_VSIX;
+const professional = process.env.STUDIO_TEST_PROFESSIONAL_VSIX;
 const softwareView = modelVsix && process.env.STUDIO_TEST_MODEL_NO_GPU === '1';
 assert.ok(source, 'Set STUDIO_TEST_PREVIEW_FILES to a folder containing the sample files.');
 const languages = process.env.STUDIO_TEST_UI_LANGUAGE ? [process.env.STUDIO_TEST_UI_LANGUAGE] : ['en', 'zh-cn'];
 assert.ok(languages.every(language => ['en', 'zh-cn'].includes(language)));
 const upstream = await assertUpstream();
-const proofDir = path.join(ROOT, softwareView ? '.studio/model-preview-software' : modelVsix ? '.studio/model-preview-web' : '.studio/document-preview-web');
+const proofDir = path.join(ROOT, professional ? '.studio/professional-preview-web' : softwareView ? '.studio/model-preview-software' : modelVsix ? '.studio/model-preview-web' : '.studio/document-preview-web');
 await mkdir(proofDir, { recursive: true });
 const names = await readdir(source), originals = new Map(), proof = { checks: [], screenshots: [] };
-for (const extension of modelVsix ? ['glb', 'stl'] : ['pdf', 'docx', 'pptx', 'xlsx', 'tex', 'heic']) {
-  const name = names.find(name => name.toLowerCase().endsWith(`.${extension}`));
+const formats = professional ? ['vsdx', 'mat', 'dxf', 'm', 'tex', 'glb', 'stl'] : modelVsix ? ['glb', 'stl'] : ['pdf', 'docx', 'pptx', 'xlsx', 'tex', 'heic'];
+for (const extension of formats) {
+  const name = names.find(name => name.toLowerCase().endsWith(`.${extension}`)) ?? (professional && extension === 'tex' ? '01-LaTeX/main.tex' : undefined);
   assert.ok(name, `Missing ${extension} sample`);
   const bytes = await readFile(path.join(source, name));
-  originals.set(extension, { name, hash: createHash('sha256').update(bytes).digest('hex') });
+  originals.set(extension, { name: path.basename(name), sourceName: name, hash: createHash('sha256').update(bytes).digest('hex') });
+}
+const vsixs = modelVsix ? [modelVsix] : [];
+if (professional) {
+  const packages = await readdir(professional);
+  for (const kind of ['visio', 'matlab', 'cad', 'model']) {
+    const matches = packages.filter(n => n.startsWith(`steamharness.${kind}-preview-`) && n.endsWith('.vsix'));
+    assert.equal(matches.length, 1, `Expected a single ${kind} package`);
+    vsixs.push(path.resolve(professional, matches[0]));
+  }
 }
 async function until(read, message, timeout = 60_000) {
   for (const deadline = Date.now() + timeout; Date.now() < deadline;) {
@@ -126,12 +137,13 @@ for (const language of languages) {
       version: '0.0.1', engines: { vscode: '^1.140.0' }, main: './extension.cjs', extensionKind: ['workspace'], activationEvents: ['onStartupFinished'] }));
     await writeFile(path.join(companion, 'extension.cjs'), `const vscode=require('vscode'),fs=require('node:fs/promises');
       exports.activate=async()=>{let result;try{const extension=vscode.extensions.getExtension('studio.studio-workstation');
+        vscode.workspace.onDidOpenTextDocument(d=>{if(d.languageId==='matlab')void fs.writeFile(process.env.STUDIO_TEST_PREVIEW_READY+'.matlab',d.uri.path);});
         if(!extension)throw new Error('Studio extension is unavailable');await extension.activate();result={ready:true,language:vscode.env.language};
       }catch(error){result={error:error.message};}await fs.writeFile(process.env.STUDIO_TEST_PREVIEW_READY,JSON.stringify(result));};`);
-    for (const { name } of originals.values()) await copyFile(path.join(source, name), path.join(folder, name));
-    if (modelVsix) {
+    for (const { sourceName, name } of originals.values()) await copyFile(path.join(source, sourceName), path.join(folder, name));
+    if (vsixs.length) {
       execFileSync(process.execPath, ['out/server-main.js', '--server-data-dir', path.join(directory, 'server'),
-        '--extensions-dir', extensions, '--install-extension', path.resolve(modelVsix)], {
+        '--extensions-dir', extensions, ...vsixs.flatMap(vsix => ['--install-extension', path.resolve(vsix)])], {
         cwd: upstream.directory, env: { ...process.env, HOME: directory, USERPROFILE: directory, VSCODE_DEV: '1', NODE_ENV: 'development' },
       });
     }
@@ -151,7 +163,8 @@ for (const language of languages) {
       '--builtin-extensions-dir', path.join(upstream.directory, 'extensions'), '--disable-workspace-trust', '--force-disable-user-env',
       '--telemetry-level', 'off', '--default-folder', folder], {
       cwd: upstream.directory, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, NODE_ENV: 'development', VSCODE_DEV: '1', STEAMHARNESS_STUDIO_INTERNAL: '',
+      env: { ...process.env, NODE_ENV: 'development', VSCODE_DEV: '1',
+        STEAMHARNESS_STUDIO_INTERNAL: professional ? process.env.STEAMHARNESS_STUDIO_INTERNAL ?? '' : '',
         HOME: directory, USERPROFILE: directory, STUDIO_TEST_PREVIEW_READY: readyFile,
         STEAMHARNESS_STUDIO_WEB_REGISTRY: registry, STEAMHARNESS_STUDIO_WEB_BACKEND_KEY: backendKey,
         STEAMHARNESS_CLI_AUTH_DIR: path.join(directory, 'auth'), STEAMHARNESS_DESKTOP_CONFIG_DIR: path.join(directory, 'desktop'),
@@ -168,8 +181,8 @@ for (const language of languages) {
     await writeFile(registry, JSON.stringify(gateway.registry), { mode: 0o600 });
     const [origin] = gateway.getStatus().localUrls;
     browser = await chromium.launch({ channel: process.env.STEAMHARNESS_UI_BROWSER ?? 'chrome', headless: true,
-      args: ['--disable-features=LocalNetworkAccessChecks', ...(modelVsix ? [softwareView ? '--disable-webgl' : '--enable-unsafe-swiftshader'] : [])] });
-    const context = await browser.newContext({ locale: language === 'zh-cn' ? 'zh-CN' : 'en-US', viewport: { width: 1440, height: modelVsix ? 900 : 1220 } });
+      args: ['--disable-features=LocalNetworkAccessChecks', ...(vsixs.length ? [softwareView ? '--disable-webgl' : '--enable-unsafe-swiftshader'] : [])] });
+    const context = await browser.newContext({ locale: language === 'zh-cn' ? 'zh-CN' : 'en-US', viewport: { width: 1440, height: vsixs.length ? 900 : 1220 } });
     await context.addCookies([{ name: 'vscode.nls.locale', value: language, domain: '127.0.0.1', path: '/' }]);
     await context.addInitScript(locale => { globalThis._VSCODE_NLS_LANGUAGE = locale; }, language);
     page = await context.newPage(); page.setDefaultTimeout(45_000);
@@ -181,6 +194,13 @@ for (const language of languages) {
       const row = page.locator('.explorer-viewlet .monaco-list-row').filter({ has: page.locator('.label-name', { hasText: name }) }).first();
       const opened = Date.now();
       await row.dblclick();
+      if (extension === 'm') {
+        await until(async () => (await readFile(readyFile + '.matlab', 'utf8').catch(() => '')).endsWith(name), 'MATLAB script did not get MATLAB syntax', 12_000);
+        await page.locator('.part.editor .monaco-editor .view-lines').first().waitFor();
+        await page.screenshot({ path: path.join(proofDir, `${language}-script.png`) });
+        proof.checks.push(`${language}: MATLAB source opened without executing it`); console.log(`[OK] ${proof.checks.at(-1)}`);
+        continue;
+      }
       const frame = await until(async () => {
         for (const candidate of page.frames()) {
           if (!await candidate.locator('#preview-app').isVisible().catch(() => false)) continue;
@@ -193,8 +213,39 @@ for (const language of languages) {
       assert.equal(await frame.locator('#preview-app').getAttribute('data-kind'), kind);
       assert.equal(await frame.locator('.preview-readonly').innerText(), language === 'en' ? 'Read-only' : '只读');
       assert.equal(await frame.locator('#preview-content [contenteditable=true]').count(), 0);
-      if (modelVsix) {
+      if (extension === 'glb' || extension === 'stl') {
         await checkModel(page, frame, extension, language);
+      } else if (extension === 'vsdx' || extension === 'dxf') {
+        const drawing = frame.locator('.drawing-page svg').first();
+        await drawing.waitFor(); assert.ok(await drawing.locator('path').count());
+        if (extension === 'vsdx') {
+          const pager = frame.locator('.preview-pager input');
+          assert.equal(await pager.getAttribute('max'), '2');
+          const before = await drawing.textContent();
+          assert.ok(before?.trim());
+          await frame.locator('.codicon-chevron-right').click();
+          assert.notEqual(await drawing.textContent(), before);
+          await frame.locator('#preview-app').screenshot({ path: path.join(proofDir, `${language}-vsdx-page2.png`) });
+          await frame.locator('.codicon-chevron-left').click();
+        } else {
+          const layers = frame.locator('.preview-tools select');
+          await layers.selectOption({ index: 1 }); assert.equal(await drawing.locator('g[display=inline]').count(), 1);
+          await layers.selectOption({ index: 0 }); assert.ok(await drawing.locator('g[display=inline]').count() > 1);
+        }
+        await frame.locator('.codicon-zoom-in').click(); assert.equal(await frame.locator('.zoom-label').innerText(), '125%');
+        await frame.locator('.codicon-screen-full').click();
+      } else if (extension === 'mat') {
+        const select = frame.locator('.preview-tools select').first();
+        await painted(frame.locator('.mat-plot canvas'));
+        const initial = await select.inputValue();
+        await select.selectOption('peak_Hz_V');
+        assert.deepEqual(await frame.locator('.mat-view tbody td').allTextContents(), ['48', '0.85', '120', '0.3']);
+        await select.selectOption('amplitude_V'); await painted(frame.locator('.mat-plot canvas'));
+        assert.equal(await frame.locator('.mat-axis select').inputValue(), 'frequency_Hz');
+        await frame.locator('#preview-app').screenshot({ path: path.join(proofDir, `${language}-mat-spectrum.png`) });
+        await frame.locator('.mat-nav .codicon-chevron-right').click();
+        assert.equal(await frame.locator('.mat-view tbody th').first().innerText(), '101');
+        await select.selectOption(initial);
       } else if (extension === 'pdf') {
         await painted(frame.locator('.preview-page canvas').first());
         await frame.locator('.textLayer span').first().waitFor();
@@ -223,6 +274,18 @@ for (const language of languages) {
       await frame.locator('.preview-status[role=alert]').waitFor({ state: 'hidden' });
       const screenshot = `${language}-${extension}.png`;
       await frame.locator('#preview-app').screenshot({ path: path.join(proofDir, screenshot) });
+      if (professional) {
+        await page.screenshot({ path: path.join(proofDir, `${language}-${extension}-workbench.png`) });
+        if (['vsdx', 'mat', 'dxf'].includes(extension)) {
+          const size = page.viewportSize();
+          const width = await frame.evaluate(() => innerWidth);
+          await page.setViewportSize({ width: size.width - width + 320, height: size.height });
+          await frame.waitForFunction(() => innerWidth <= 400 && innerWidth > 0, null, { timeout: 5_000 });
+          assert.ok(await frame.locator('.preview-toolbar').evaluate(bar => bar.scrollWidth <= bar.clientWidth));
+          await frame.locator('#preview-app').screenshot({ path: path.join(proofDir, `${language}-${extension}-narrow.png`) });
+          await page.setViewportSize(size);
+        }
+      }
       proof.screenshots.push(screenshot); proof.checks.push(`${language}: ${extension} renders through the registered extension and refreshes`);
       console.log(`[OK] ${proof.checks.at(-1)}`);
       if (extension === 'tex') {
@@ -283,5 +346,5 @@ for (const language of languages) {
     await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
-for (const { name, hash } of originals.values()) assert.equal(createHash('sha256').update(await readFile(path.join(source, name))).digest('hex'), hash);
+for (const { sourceName, hash } of originals.values()) assert.equal(createHash('sha256').update(await readFile(path.join(source, sourceName))).digest('hex'), hash);
 await writeFile(path.join(proofDir, 'proof.json'), `${JSON.stringify(proof, null, 2)}\n`);

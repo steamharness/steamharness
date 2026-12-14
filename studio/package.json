@@ -15,6 +15,7 @@
     "electron": "node scripts/studio.mjs electron",
     "build:extension": "node scripts/build-extension.mjs",
     "package:model-preview": "node scripts/package-model-preview.mjs",
+    "package:professional-previews": "npm --prefix extensions/professional-preview ci --ignore-scripts --no-audit --no-fund && npm --prefix extensions/professional-preview run check && npm --prefix extensions/professional-preview run package && npm run package:model-preview",
     "watch:extension": "node scripts/build-extension.mjs --watch",
     "build": "node scripts/studio.mjs build",
     "watch": "node scripts/studio.mjs watch",

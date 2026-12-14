@@ -1,0 +1,23 @@
+{
+  "visio": {
+    "format": "vsdx",
+    "label": "Visio Preview",
+    "zh": "Visio 预览",
+    "description": "Preview Visio VSDX pages and diagrams offline.",
+    "descriptionZh": "离线查看 Visio VSDX 页、图形和连接线。"
+  },
+  "matlab": {
+    "format": "mat",
+    "label": "MATLAB Data Preview",
+    "zh": "MATLAB 数据预览",
+    "description": "Inspect Level 5 MAT variables, tables and plots without executing scripts.",
+    "descriptionZh": "查看 Level 5 MAT 变量、数据表和图表，不执行脚本。"
+  },
+  "cad": {
+    "format": "dxf",
+    "label": "CAD Drawing Preview",
+    "zh": "CAD 图纸预览",
+    "description": "Preview two-dimensional DXF drawings and their layers offline.",
+    "descriptionZh": "离线查看二维 DXF 图纸和图层。"
+  }
+}
