@@ -15,7 +15,7 @@ const chinese = JSON.parse(await readFile(new URL('../extensions/studio-workstat
 const source = ts.createSourceFile('workflow.ts', await readFile(new URL('../extensions/studio-workstation/src/workflow.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
 const initializers = new Map();
 function visit(node) {
-  if (ts.isVariableDeclaration(node) && ['findProject', 'findWorkspace', 'currentProject', 'syncPanelChrome', 'projectSerializer', 'revealProject', 'createProjectPanel', 'trackProjectOpening', 'createWorkspace', 'openProject', 'openProjectWindow', 'openCard'].includes(node.name.getText(source))) {
+  if (ts.isVariableDeclaration(node) && ['findProject', 'findWorkspace', 'currentProject', 'chromeFor', 'syncPanelChrome', 'projectSerializer', 'revealProject', 'createProjectPanel', 'trackProjectOpening', 'createWorkspace', 'openProject', 'openProjectWindow', 'openCard'].includes(node.name.getText(source))) {
     initializers.set(node.name.getText(source), node.initializer.getText(source));
   }
   ts.forEachChild(node, visit);
@@ -46,11 +46,14 @@ test('Steam targets its primary project while a different tool has focus and res
 
 test('only visible primary frames reserve space for Studio window controls', () => {
   const active = [];
-  const sync = load('syncPanelChrome', { chromeFor: (_uri, primary) => ({ active: primary }) });
+  const chromeFor = load('chromeFor', { windowChrome: { active: true, projectUri: 'main' } });
+  const sync = load('syncPanelChrome', { chromeFor });
   const panel = { visible: false, viewType: 'studio.project', webview: { postMessage: message => active.push(message.windowChrome.active) } };
+  assert.equal(chromeFor('main', panel).active, false);
   sync(panel, 'main'); panel.visible = true; sync(panel, 'main');
+  sync(panel, 'other');
   panel.viewType = 'studio.projectTool'; sync(panel, 'main');
-  assert.deepEqual(active, [false, true, false]);
+  assert.deepEqual(active, [false, true, false, false]);
 });
 
 test('Steam preparation selects the main project panel even when a matching tool tab is active', () => {

@@ -54,7 +54,8 @@ try {
       const module = { exports: {} }, require = () => new Proxy(common, { get: (values, key) => key in values ? values[key] : () => {} });
       new Function('module', 'exports', 'require', nativeCode)(module, module.exports, require);
       const native = module.exports, visibility = new Emitter(); let visible = false;
-      const layout = { mainContainer: document.querySelector('.monaco-workbench'), isVisible: () => visible, getContainer: () => undefined, onDidChangePartVisibility: visibility.event, onDidLayoutMainContainer: event };
+      const layout = { mainContainer: document.querySelector('.monaco-workbench'), isVisible: () => visible, getContainer: () => undefined,
+        onDidChangePartVisibility: visibility.event, onDidChangePanelPosition: event, onDidChangePanelAlignment: event, onDidLayoutMainContainer: event };
       const commands = { executeCommand: async (command, value) => { if (command === 'studio.internalUpdateWindowChrome') document.querySelector('iframe').contentWindow.chromeFixture.update(value); else if (command === 'workbench.action.toggleAuxiliaryBar') { visible = !visible; visibility.fire(); } } };
       if (release) native.initializeStudioReleaseProject({ projectUri: 'file:///release', name: '三角洲', avatarUrl: avatar });
       else native.studioModeState.state = { available: true, labels: {} };
