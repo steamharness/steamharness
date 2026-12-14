@@ -43,18 +43,36 @@
   #app[data-studio-window-chrome] > .toolbar:has(.studio-window-controls-slot) > .toolbar-actions { margin-left: auto; }
 }
 
-/* Native controls sit above the iframe's top layer. Center every modal below them,
-   including dialogs appended to body and nested configuration/action dialogs. */
+/* Native controls sit above the iframe's top layer. The slot moves to the
+   project title when the sidebar closes or turns into a narrow popup. */
+:root[data-studio-window-chrome] {
+  --studio-dialog-top: var(--studio-window-chrome-height);
+}
+:root[data-studio-window-chrome]:has(#app > .project-menu > .studio-window-controls-slot) {
+  --studio-dialog-top: var(--studio-window-rail-height, var(--studio-window-chrome-height));
+}
 :root[data-studio-window-chrome] .conversation-dialog {
-  inset-block: calc(var(--studio-window-chrome-height) + 12px) 12px;
-  max-height: max(0px, calc(100dvh - var(--studio-window-chrome-height) - 24px));
+  inset-block: calc(var(--studio-dialog-top) + 12px) 12px;
+  max-height: max(0px, calc(100dvh - var(--studio-dialog-top) - 24px));
 }
 :root[data-studio-window-chrome] .conversation-dialog[open] { display: flex; flex-direction: column; overflow: clip; }
 :root[data-studio-window-chrome] .conversation-dialog > header { flex-shrink: 0; }
 :root[data-studio-window-chrome] .conversation-dialog .dialog-body { flex: 1 1 auto; min-height: 0; max-height: none; }
 :root[data-studio-window-chrome] .conversation-dialog.image-dialog {
-  inset-block: var(--studio-window-chrome-height) 0;
-  max-height: calc(100dvh - var(--studio-window-chrome-height));
+  inset-block: var(--studio-dialog-top) 0;
+  max-height: calc(100dvh - var(--studio-dialog-top));
+}
+
+/* At short heights the active tab already names the section. Keep its form
+   actions outside the scrolling field list, including nested profile editors. */
+@media (max-height: 480px) {
+  :root[data-studio-window-chrome] .project-information-dialog > header { min-height: 40px; padding: 4px 12px; }
+  :root[data-studio-window-chrome] .project-information-tabs { padding-block: 3px; }
+  :root[data-studio-window-chrome] .project-information-tabs > button { min-height: 30px; padding-block: 4px; }
+  :root[data-studio-window-chrome] .project-settings-panel[data-section=configurations] { padding: 4px 12px; }
+  :root[data-studio-window-chrome] .project-settings-panel[data-section=configurations] > .project-settings-heading { display: none; }
+  :root[data-studio-window-chrome] .project-configurations-embedded :is(.configuration-profiles, .configuration-view-tabs, .configuration-footer) { padding-block: 3px; }
+  :root[data-studio-window-chrome] .project-configurations-embedded > .dialog-body { padding-block: 4px; }
 }
 
 @media (max-width: 480px) {

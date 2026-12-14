@@ -1,0 +1,607 @@
+diff --git a/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts b/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
+index d2dac81e383a7dd2503087e96023957fba9cba36..77113f317f860ce11909dd52c2910e2b492681be 100644
+--- a/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
++++ b/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
+@@ -35,7 +35,7 @@ import { IHoverService } from '../../../../platform/hover/browser/hover.js';
+ import { VisibleViewContainersTracker } from '../visibleViewContainersTracker.js';
+ import { Extensions } from '../../panecomposite.js';
+ import { IToolBarResponsiveBehaviorOptions } from '../../../../base/browser/ui/toolbar/toolbar.js';
+-import { StudioSteamTabs, studioModeState } from '../studioMode.js';
++import { StudioSteamTabs, studioModeState, studioSteamWorkspaceState } from '../studioMode.js';
+ import './studioSidebarTabs.js';
+ 
+ interface IAuxiliaryBarPartConfiguration {
+@@ -104,7 +104,7 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
+ 			Parts.AUXILIARYBAR_PART,
+ 			{
+ 				hasTitle: true,
+-				titleHeight: () => studioModeState.steam ? 52 : undefined,
++				titleHeight: () => studioModeState.steam ? studioSteamWorkspaceState.headerHeight : undefined,
+ 				trailingSeparator: true,
+ 				borderWidth: () => (this.getColor(SIDE_BAR_BORDER) || this.getColor(contrastBorder)) ? 1 : 0,
+ 			},
+@@ -143,6 +143,7 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
+ 			const position = this.contentPosition;
+ 			if (dimension && position) { this.layout(dimension.width, dimension.height, position.top, position.left); }
+ 		};
++		this._register(studioSteamWorkspaceState.onDidChangeHeaderHeight(relayoutSteamNavigation));
+ 		this._register(studioModeState.onDidChangeMode(() => {
+ 			this.updateCompositeBar();
+ 			relayoutSteamNavigation();
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index feeb78aa9efac2011fdabadce55da253f6569ec3..c09429076398fecc49c5de0b86b6fd896c01583a 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -1,5 +1,5 @@
+ .monaco-workbench .studio-mode-slot { height: 100%; flex: 0 1 365px; min-width: 0; }
+-.monaco-workbench .studio-mode-slot.studio-rail-open { flex: none; }
++.monaco-workbench .studio-mode-slot.studio-rail-open { flex: 0 1 auto; }
+ .monaco-workbench .studio-editor-strip-slot { flex: 1 1 auto; min-width: 0; height: 100%; margin: 0 38px 0 5px; }
+ .monaco-workbench.studio-steam-mode .studio-editor-strip-slot { display: none; }
+ .monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .tabs-and-actions-container.studio-title-tabs {
+@@ -16,7 +16,7 @@
+ .monaco-workbench .studio-title-tabs :is(.tab, .editor-actions, .scrollbar, .tabs-bar-add-tab) { -webkit-app-region: no-drag; }
+ .monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .studio-title-tabs > .monaco-scrollable-element { align-self: center; height: calc(var(--editor-group-tab-height) + 8px) !important; }
+ .monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .studio-title-tabs { background-color: var(--vscode-titleBar-activeBackground) !important; }
+-.monaco-workbench.studio-project-window .titlebar-container:has(.studio-mode-slot.studio-rail-open) .studio-global-action { display: none !important; }
++.monaco-workbench.studio-project-window .titlebar-container:has(.studio-mode-slot.studio-has-footer) .studio-global-action { display: none !important; }
+ .monaco-workbench .part.sidebar .studio-project-footer { padding: 0 12px; border-top: 1px solid var(--vscode-panel-border); }
+ .monaco-workbench .studio-project-footer > div { flex: 1; }
+ .monaco-workbench .studio-project-footer .actions-container { justify-content: space-between; }
+@@ -37,7 +37,6 @@
+ 	color: var(--vscode-foreground);
+ 	container: studio-caption / inline-size;
+ }
+-.monaco-workbench .studio-steam-window-chrome:not(.studio-mode-in-ide, .studio-rail-open) { width: min(340px, 42vw); }
+ .monaco-workbench .studio-steam-window-chrome.studio-rail-open {
+ 	flex-direction: column;
+ 	align-items: stretch;
+@@ -60,8 +59,16 @@
+ 	gap: 6px;
+ }
+ .monaco-workbench .studio-project-caption { flex: 1; }
+-.monaco-workbench .studio-rail-open .studio-project-caption { flex: 0 0 calc(var(--studio-caption-height, 52px) - 6px); }
+-.monaco-workbench .studio-rail-open:not(.studio-mode-in-ide) .studio-project-caption { flex-basis: 46px; }
++.monaco-workbench .studio-rail-open .studio-project-caption { flex: 0 0 46px; }
++.monaco-workbench .studio-mode-in-ide.studio-rail-open .studio-project-caption { flex-basis: 100%; }
++.monaco-workbench .studio-mode-in-ide.studio-rail-open :is(.studio-mode-switcher, .studio-project-search) {
++	position: absolute;
++	box-sizing: border-box;
++	left: var(--studio-rail-left);
++	width: var(--studio-rail-width);
++	top: calc(var(--studio-rail-start) + 4px);
++}
++.monaco-workbench .studio-mode-in-ide.studio-rail-open .studio-project-search { top: calc(var(--studio-rail-start) + 52px); }
+ .monaco-workbench.mac:not(.web):not(.fullscreen) .studio-steam-window-chrome :is(.studio-project-caption,.studio-release-project) {
+ 	margin-left: calc(70px / var(--zoom-factor, 1));
+ }
+@@ -307,7 +314,7 @@
+ /* This part shares the auxiliary card; it must not inherit main-editor floating margins. */
+ .monaco-workbench .part.auxiliarybar > .studio-steam-editor-workspace {
+ 	position: absolute;
+-	inset: var(--vscode-spacing-size400) 0 0;
++	inset: var(--studio-tools-header-height, 52px) 0 0;
+ 	margin: 0;
+ 	border: 0;
+ 	border-radius: 0;
+@@ -523,9 +530,17 @@
+ .monaco-workbench.fullscreen .studio-steam-tools-chrome > .window-controls-container { display: none; }
+ .monaco-workbench.studio-steam-mode > .monaco-grid-view .part.editor:not(.modal-editor-part) { border: 0; border-radius: 0; }
+ /* Keep these row heights in sync with the auxiliary PartLayout title metric. */
+-.monaco-workbench.studio-steam-mode .part.auxiliarybar > .title { height: 52px; container: steam-tools / inline-size; }
++.monaco-workbench.studio-steam-mode .part.auxiliarybar > .title { height: var(--studio-tools-header-height, 52px); container: steam-tools / inline-size; }
+ .monaco-workbench.studio-steam-mode .part.auxiliarybar > .title > .studio-steam-tools-chrome { height: 52px; }
+-.monaco-workbench.studio-steam-mode .part.auxiliarybar > .studio-steam-editor-workspace { top: 52px; }
++.monaco-workbench.studio-steam-mode.studio-stacked-tools .part.auxiliarybar > .title:has(> .studio-steam-tools-chrome) {
++	position: relative;
++	padding-top: 52px !important;
++}
++.monaco-workbench.studio-steam-mode.studio-stacked-tools .part.auxiliarybar > .title > .studio-steam-tools-chrome > .window-controls-container {
++	position: absolute;
++	inset: 0 0 auto auto;
++	height: 52px;
++}
+ .monaco-workbench.studio-steam-mode .studio-steam-tab .studio-steam-tab-select > .codicon { color: inherit; }
+ @container steam-tools (max-width: 380px) {
+ 	.monaco-workbench .studio-steam-tabs { gap: 2px; padding-right: 2px; }
+diff --git a/src/vs/workbench/browser/parts/paneCompositeBar.ts b/src/vs/workbench/browser/parts/paneCompositeBar.ts
+index 455af1dd3029bdf0ae6f72c9d6c63607d8f47f8a..5c6a8f0f93071ded504fd7e05afc86f0e57c29f0 100644
+--- a/src/vs/workbench/browser/parts/paneCompositeBar.ts
++++ b/src/vs/workbench/browser/parts/paneCompositeBar.ts
+@@ -520,6 +520,10 @@ export class PaneCompositeBar extends Disposable {
+ 		this.compositeBar.focus(index);
+ 	}
+ 
++	recomputeSizes(): void {
++		this.compositeBar.recomputeSizes();
++	}
++
+ 	layout(width: number, height: number): void {
+ 		this.compositeBar.layout(new Dimension(width, height));
+ 	}
+diff --git a/src/vs/workbench/browser/parts/paneCompositePart.ts b/src/vs/workbench/browser/parts/paneCompositePart.ts
+index d53ce07924a64e25f1a4eb199cf86e0ff3978ff3..a74b483170aaa79de248335e870f4d8b6a17dce5 100644
+--- a/src/vs/workbench/browser/parts/paneCompositePart.ts
++++ b/src/vs/workbench/browser/parts/paneCompositePart.ts
+@@ -693,6 +693,10 @@ export abstract class AbstractPaneCompositePart extends CompositePart<PaneCompos
+ 		};
+ 	}
+ 
++	protected recomputeCompositeSizes(): void {
++		this.paneCompositeBar.value?.recomputeSizes();
++	}
++
+ 	private layoutCompositeBar(): void {
+ 		this.pendingCompositeBarLayout.clear();
+ 
+diff --git a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+index 71bd7fc939994577a73e733178aad4e99e33cea0..cc3b504ae1a66a32155dd9e32da185279ada0b43 100644
+--- a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
++++ b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+@@ -223,9 +223,13 @@ export class SidebarPart extends AbstractPaneCompositePart {
+ 			return;
+ 		}
+ 
+-		this.projectHeader?.classList.toggle('studio-project-header', !this.embedded && height >= 280 && width >= 198 &&
++		const expanded = !this.embedded && height >= 280 && width >= 198 &&
+ 			this.layoutService.getSideBarPosition() === SideBarPosition.LEFT && this.layoutService.mainContainer.classList.contains('studio-project-window') &&
+-			this.layoutService.isVisible(Parts.TITLEBAR_PART, this.element.ownerDocument.defaultView!));
++			this.layoutService.isVisible(Parts.TITLEBAR_PART, this.element.ownerDocument.defaultView!);
++		if (this.projectHeader && this.projectHeader.classList.contains('studio-project-header') !== expanded) {
++			this.projectHeader.classList.toggle('studio-project-header', expanded);
++			this.recomputeCompositeSizes();
++		}
+ 		super.layout(width, height, top, left);
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index d81a0e218c3dbecb4ed110767ad5ed6e5ac015d5..3136c1c866b597685c3b515393ef54405dfc103d 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -50,7 +50,16 @@ export const studioSteamToolDefinitions = [
+ 
+ export interface StudioSteamTab { id: string; label: string; icon: string; dirty?: boolean }
+ const workspaceChange = new Emitter<void>();
++const toolsHeightChange = new Emitter<void>();
+ export const studioSteamWorkspaceState = {
++	headerHeight: 52,
++	onDidChangeHeaderHeight: toolsHeightChange.event,
++	setHeaderHeight(height: number): void {
++		if (this.headerHeight !== height) {
++			this.headerHeight = height;
++			toolsHeightChange.fire();
++		}
++	},
+ 	tabs: [] as StudioSteamTab[], active: undefined as string | undefined,
+ 	instances: [] as StudioSteamTab[], activeInstance: undefined as string | undefined, tool: undefined as string | undefined,
+ 	onDidChange: workspaceChange.event,
+@@ -193,24 +202,55 @@ export class StudioModeSwitcher extends Disposable {
+ 		};
+ 		this._register(studioSteamWorkspaceState.onDidChange(updateFiles));
+ 		this._register(addDisposableListener(files, 'click', () => {
+-			void this.commands.executeCommand('workbench.action.toggleSidebarVisibility').catch(error => this.notifications.error(error));
++			void this.commands.executeCommand('studio.internalToggleSteamFiles').catch(error => this.notifications.error(error));
+ 		}));
+ 		toolsDock.hidden = true;
+ 		let lastChrome = '', timer: number | undefined, menuWidth: number | undefined;
+-		let observedRail: HTMLElement | undefined;
+-		const positionMode = () => {
++		let observedSide: HTMLElement | undefined;
++		let observedEditor: HTMLElement | undefined;
++		let observedControls: HTMLElement | undefined;
++		const layoutTools = () => {
++			const title = toolsDock.parentElement !== layout.mainContainer ? toolsDock.parentElement : undefined;
++			const controls = title ? toolsDock.querySelector<HTMLElement>('.window-controls-container') ?? undefined : undefined;
++			if (observedControls !== controls) {
++				if (observedControls) { observer.unobserve(observedControls); }
++				if (controls) { observer.observe(controls); }
++				observedControls = controls;
++			}
++			// The overlay keeps its physical width when the workbench is zoomed. Allow
++			// room for the active tab, add, files and collapse actions beside it.
++			const nativeWidth = controls?.offsetWidth ?? 0;
++			const stacked = !!title && nativeWidth > 0 && title.clientWidth - nativeWidth < 196;
++			const height = stacked ? 96 : 52;
++			layout.mainContainer.classList.toggle('studio-stacked-tools', stacked);
++			layout.mainContainer.style.setProperty('--studio-tools-header-height', `${height}px`);
++			studioSteamWorkspaceState.setHeaderHeight(height);
++		};
++		const positionMode = (): number => {
+ 			const active = studioModeState.steam;
+ 			const win = getWindow(dock);
+-			const rail = !active && layout.isVisible(Parts.SIDEBAR_PART) ? layout.getContainer(win, Parts.SIDEBAR_PART)?.querySelector<HTMLElement>(':scope > .studio-project-header > .studio-rail-slot') ?? undefined : undefined;
+-			if (rail !== observedRail) {
+-				if (observedRail) { observer.unobserve(observedRail); }
+-				if (rail) { observer.observe(rail); }
+-				observedRail = rail;
++			const side = !active && layout.isVisible(Parts.SIDEBAR_PART) ? layout.getContainer(win, Parts.SIDEBAR_PART) : undefined;
++			const editor = active ? layout.getContainer(win, Parts.EDITOR_PART) : undefined;
++			if (side !== observedSide) {
++				sideChildren.disconnect();
++				if (observedSide) { observer.unobserve(observedSide); }
++				if (side) {
++					observer.observe(side);
++					// Moving the activity bar replaces the header and footer without resizing the part.
++					sideChildren.observe(side, { childList: true });
++				}
++				observedSide = side;
++			}
++			if (editor !== observedEditor) {
++				if (observedEditor) { observer.unobserve(observedEditor); }
++				if (editor) { observer.observe(editor); }
++				observedEditor = editor;
+ 			}
+-			const railRect = rail?.getBoundingClientRect();
++			const railRect = side?.querySelector<HTMLElement>(':scope > .studio-project-header > .studio-rail-slot')?.getBoundingClientRect();
+ 			const expanded = !studioModeState.state.releaseOnly && (active ? !!menuWidth : !!railRect?.width && railRect.height > 0);
+ 			dock.classList.toggle('studio-rail-open', expanded);
+ 			slot.classList.toggle('studio-rail-open', expanded);
++			slot.classList.toggle('studio-has-footer', !!side?.querySelector(':scope > .studio-project-footer'));
+ 			sidebar.hidden = active;
+ 			sidebar.setAttribute('aria-expanded', String(layout.isVisible(Parts.SIDEBAR_PART)));
+ 			sidebarIcon.className = `codicon codicon-layout-sidebar-left${layout.isVisible(Parts.SIDEBAR_PART) ? '' : '-off'}`;
+@@ -219,12 +259,14 @@ export class StudioModeSwitcher extends Disposable {
+ 				dock.hidden = false;
+ 				dock.style.left = dock.style.top = '0px';
+ 				dock.style.height = `${expanded ? studioWindowChrome.railHeight : studioWindowChrome.height}px`;
+-				// Old projects reserve one title row and cannot report whether their 248px menu is open.
+-				dock.style.width = expanded && menuWidth ? `${menuWidth - 1}px` : menuWidth === undefined ? 'min(244px, 55vw)' : '';
+ 				const rightInset = toolsDock.parentElement === layout.mainContainer ? toolsDock.offsetWidth : 0;
+-				const projectWidth = layout.getContainer(win, Parts.EDITOR_PART)?.clientWidth || layout.mainContainer.clientWidth;
+-				dock.style.maxWidth = `${Math.max(0, projectWidth - rightInset - 8)}px`;
+-				dock.style.zoom = '';
++				const projectWidth = editor?.clientWidth || layout.mainContainer.clientWidth;
++				// Always advertise the title-row inset, even while the menu owns the controls.
++				// The frame can then collapse immediately without waiting for a round trip.
++				const preferred = menuWidth === undefined ? 244 : 340;
++				const compactWidth = Math.max(0, Math.min(preferred, projectWidth - rightInset - 8, Math.floor(projectWidth * 0.55)));
++				dock.style.width = `${expanded && menuWidth ? menuWidth - 1 : compactWidth}px`;
++				return compactWidth;
+ 			} else {
+ 				const parent = layout.mainContainer.getBoundingClientRect();
+ 				const bar = left.parentElement!;
+@@ -233,21 +275,25 @@ export class StudioModeSwitcher extends Disposable {
+ 				slot.style.width = expanded && railRect ? `${Math.max(0, (railRect.right - parent.left - inset) / scale)}px` : '';
+ 				const rect = slot.getBoundingClientRect();
+ 				dock.hidden = !rect.width || !rect.height;
+-				if (dock.hidden) { return; }
+-				dock.style.zoom = '';
+-				dock.style.maxWidth = '';
+-				dock.style.left = `${(expanded && railRect ? railRect.left : rect.left) - parent.left}px`;
++				if (dock.hidden) { return 0; }
++				dock.style.left = `${rect.left - parent.left}px`;
+ 				dock.style.top = `${rect.top - parent.top}px`;
+-				dock.style.width = `${expanded && railRect ? railRect.width : rect.width}px`;
+-				dock.style.height = `${expanded && railRect ? railRect.bottom - rect.top : rect.height}px`;
+-				dock.style.setProperty('--studio-caption-height', `${rect.height}px`);
++				dock.style.width = `${rect.width}px`;
++				dock.style.height = `${rect.height}px`;
++				if (expanded && railRect) {
++					// A top panel or banner may separate the sidebar from the title bar.
++					dock.style.setProperty('--studio-rail-start', `${railRect.top - rect.top}px`);
++					dock.style.setProperty('--studio-rail-left', `${railRect.left - rect.left + 13}px`);
++					dock.style.setProperty('--studio-rail-width', `${Math.max(0, railRect.width - 26)}px`);
++				}
++				return dock.offsetWidth;
+ 			}
+ 		};
+ 		const publishChrome = () => {
++			layoutTools();
+ 			studioWindowChrome.railHeight = studioModeState.steam && !studioModeState.state.releaseOnly ? 152 : 0;
+-			positionMode();
++			studioWindowChrome.left = positionMode();
+ 			studioWindowChrome.active = studioModeState.steam;
+-			studioWindowChrome.left = dock.offsetWidth;
+ 			studioWindowChrome.right = studioWindowChrome.active && toolsDock.parentElement === layout.mainContainer ? toolsDock.offsetWidth : 0;
+ 			const { revision, ...geometry } = studioWindowChrome;
+ 			const serialized = JSON.stringify(geometry);
+@@ -265,13 +311,15 @@ export class StudioModeSwitcher extends Disposable {
+ 			timer = getWindow(dock).setTimeout(publishChrome, 0);
+ 		};
+ 		const observer = new (getWindow(dock).ResizeObserver)(scheduleChrome);
++		const sideChildren = new (getWindow(dock).MutationObserver)(scheduleChrome);
+ 		this._register(projectMenuWidth.event(width => {
+ 			if (width !== menuWidth) { menuWidth = width; scheduleChrome(); }
+ 		}));
+ 		observer.observe(dock); observer.observe(toolsDock); observer.observe(slot); observer.observe(left);
+ 		this._register(toDisposable(() => {
+-			layout.mainContainer.classList.remove('studio-project-window');
+-			observer.disconnect(); getWindow(dock).clearTimeout(timer);
++			layout.mainContainer.classList.remove('studio-project-window', 'studio-stacked-tools');
++			layout.mainContainer.style.removeProperty('--studio-tools-header-height');
++			observer.disconnect(); sideChildren.disconnect(); getWindow(dock).clearTimeout(timer);
+ 			layout.mainContainer.style.removeProperty('--studio-window-chrome-height');
+ 			layout.mainContainer.style.removeProperty('--studio-window-chrome-left');
+ 			layout.mainContainer.style.removeProperty('--studio-window-chrome-right');
+@@ -330,8 +378,13 @@ export class StudioModeSwitcher extends Disposable {
+ 		}
+ 		this._register(studioModeState.onDidChangeState(update));
+ 		this._register(studioModeState.onDidChangeMode(update));
+-		this._register(layout.onDidChangePartVisibility(event => { if (event.partId === Parts.AUXILIARYBAR_PART || event.partId === Parts.SIDEBAR_PART) { update(); } }));
++		this._register(layout.onDidChangePartVisibility(event => {
++			if (event.partId === Parts.AUXILIARYBAR_PART || event.partId === Parts.SIDEBAR_PART) { update(); }
++			else { scheduleChrome(); }
++		}));
+ 		this._register(layout.onDidLayoutMainContainer(scheduleChrome));
++		this._register(layout.onDidChangePanelPosition(scheduleChrome));
++		this._register(layout.onDidChangePanelAlignment(scheduleChrome));
+ 		this._register(onDidChangeFullscreen(scheduleChrome));
+ 		this._register(onDidChangeZoomLevel(scheduleChrome));
+ 		update();
+@@ -459,7 +512,7 @@ export class StudioSteamTabs extends Disposable {
+ 		for (const [index, tab] of tabs.entries()) {
+ 			const item = append(list, $('.studio-steam-tab', { 'data-tab': tab.id, 'data-icon': tab.icon }));
+ 			item.classList.toggle('active', tab.id === active); item.classList.toggle('dirty', !!tab.dirty);
+-			const button = append(item, $('button.studio-steam-tab-select', { type: 'button', role: 'tab', 'aria-selected': String(tab.id === active), title: tab.label })) as HTMLButtonElement;
++			const button = append(item, $('button.studio-steam-tab-select', { type: 'button', role: 'tab', 'aria-label': tab.label, 'aria-selected': String(tab.id === active), title: tab.label })) as HTMLButtonElement;
+ 			button.tabIndex = tab.id === (active ?? tabs[0]?.id) ? 0 : -1;
+ 			const icon = getIconRegistry().getIcon(`${tab.icon}-compact`)?.id ?? tab.icon;
+ 			append(button, studioIcon(icon));
+diff --git a/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts b/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
+index 3e851ad9767ff5516142183c48cb7aa1e0ffc911..8b08964695ecb43934e6c6d576bc4731a78f1b9e 100644
+--- a/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
++++ b/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
+@@ -1034,7 +1034,8 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 
+ 	private get activityActionsEnabled(): boolean {
+ 		const activityBarPosition = this.configurationService.getValue<ActivityBarPosition>(LayoutSettings.ACTIVITY_BAR_LOCATION);
+-		return !this.isCompact && !this.isAuxiliary && (activityBarPosition === ActivityBarPosition.TOP || activityBarPosition === ActivityBarPosition.BOTTOM);
++		return !this.isCompact && !this.isAuxiliary && (activityBarPosition === ActivityBarPosition.TOP || activityBarPosition === ActivityBarPosition.BOTTOM
++			|| (this.hasStudioModeSwitcher && activityBarPosition === ActivityBarPosition.HIDDEN));
+ 	}
+ 
+ 	private get globalActionsEnabled(): boolean {
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts b/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
+index db0f281abbba4bc27bfca96e9ad199d1fff6cd22..3b4d6d56b4c24d887ece60e46ad8531e5da57f62 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
+@@ -168,6 +168,7 @@ export class StudioModeContribution extends Disposable {
+ 		this._register(CommandsRegistry.registerCommand('studio.internalLaunchProjectEntry', (_accessor, entry: IStudioProjectEntry) => launchEntry(entry)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalOpenSteamTools', () => this.sequencer.queue(() => this.openTools())));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalOpenSteamTool', (_accessor, id: string) => this.openTool(id)));
++		this._register(CommandsRegistry.registerCommand('studio.internalToggleSteamFiles', () => this.workspace.toggleFiles()));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalSelectSteamTab', (_accessor, id: string) => this.workspace.select(id)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalCloseSteamTab', (_accessor, id: string) => this.workspace.close(id)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalCloseOtherSteamTabs', (_accessor, id: string) => this.workspace.closeTabs(id, 'others')));
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts b/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
+index 95470d3ff970053429c503f73db60675f0d2e451..81b33f5e48e9852e28a46ffdf2c4c72f43b1c394 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
+@@ -114,17 +114,35 @@ export class StudioSteamWorkspace extends Disposable {
+ 			}
+ 		}));
+ 		this._register(studioModeState.onDidChangeState(() => this.publish()));
++		// Both events can fire inside TerminalService.createTerminal or TerminalView.focus.
++		// Detaching synchronously breaks creation; replacing the view before focus
++		// completes makes showPanel reopen it recursively. Coalesce both in one turn.
++		let terminalRequest: number | undefined;
++		const attachTerminals = this._register(new RunOnceScheduler(() => {
++			const reveal = terminalRequest === this.visibilityRevision;
++			terminalRequest = undefined;
++			if (!this.enabled || this.movingTerminals) { return; }
++			if (reveal) { void this.openTool('terminal').catch(onUnexpectedError); }
++			else if (this.tools.has('terminal') && this.terminalGroups.instances.length) {
++				this.retainTerminals(studioSteamWorkspaceState.tool !== 'terminal');
++			}
++		}, 0));
+ 		this._register(this.views.onDidChangeViewVisibility(event => {
+ 			if (!this.enabled || !event.visible || this.movingTerminals) { return; }
+ 			const tool = studioSteamToolDefinitions.find(tool => 'view' in tool && tool.view === event.id);
+ 			if (!tool) { return; }
++			if (tool.id === 'terminal') {
++				terminalRequest = this.visibilityRevision;
++				attachTerminals.schedule();
++				return;
++			}
+ 			const input = this.parts.get(tool.id)?.part.activeGroup.activeEditor;
+ 			if (input instanceof StudioToolViewInput && input.viewId === event.id) { return; }
+ 			void this.openTool(tool.id).catch(onUnexpectedError);
+ 		}));
+ 		this._register(registerEditorOpenTarget((editor, preferred) => this.target(editor, preferred)));
+ 		this._register(this.terminalGroups.onDidChangeInstances(() => {
+-			if (this.enabled && !this.movingTerminals && this.tools.has('terminal') && this.terminalGroups.instances.length) { this.retainTerminals(); }
++			if (this.enabled && !this.movingTerminals) { attachTerminals.schedule(); }
+ 		}));
+ 		const observer = new (getWindow(parent).ResizeObserver)(() => this.layoutEditors());
+ 		observer.observe(parent);
+@@ -211,7 +229,7 @@ export class StudioSteamWorkspace extends Disposable {
+ 		this.sidebarOpened = false;
+ 		this.sidebar.value = this.layout.createEmbeddedSideBar(this.sidebarHost, visible => {
+ 			this.sidebarRequested = visible;
+-			if (visible && isStudioSteamToolAvailable('editor')) { void this.openTool('editor', true).catch(onUnexpectedError); } else { this.layoutEditors(); }
++			if (visible && studioSteamWorkspaceState.tool !== 'editor' && isStudioSteamToolAvailable('editor')) { void this.openTool('editor', true).catch(onUnexpectedError); } else { this.layoutEditors(); }
+ 		});
+ 		for (const id of restoreDefaultViews) {
+ 			const tool = studioSteamToolDefinitions.find(tool => tool.id === id);
+@@ -240,7 +258,7 @@ export class StudioSteamWorkspace extends Disposable {
+ 			for (const editor of [...group.getEditors(EditorsOrder.SEQUENTIAL)]) {
+ 				if (editor instanceof StudioToolViewInput) { await group.closeEditor(editor, { preserveFocus: true }); continue; }
+ 				if (editor instanceof TerminalEditorInput && editor.terminalInstance && !this.ideGroups.has(editor)) {
+-					await this.terminals.moveToTerminalView(editor.terminalInstance); continue;
++					await this.terminals.moveToTerminalView(editor.terminalInstance, true); continue;
+ 				}
+ 				const original = this.ideGroups.get(editor);
+ 				const destination = original && this.groups.mainPart.getGroup(original.id) === original ? original : target;
+@@ -260,10 +278,29 @@ export class StudioSteamWorkspace extends Disposable {
+ 		await this.views.openView(HOME_VIEW, true);
+ 	}
+ 
++	async toggleFiles(): Promise<void> {
++		if (!this.enabled || studioSteamWorkspaceState.tool !== 'editor' || !isStudioSteamToolAvailable('editor')) { return; }
++		const hide = this.layout.isVisible(Parts.SIDEBAR_PART);
++		this.layout.setPartHidden(hide, Parts.SIDEBAR_PART);
++		if (hide) { return; }
++		// The toolbar button takes focus outside the embedded editor. Resolve the file
++		// from the selected tab, not the global editor (which may be the project).
++		const tab = this.tabs.find(candidate => candidate.id === this.active);
++		const resource = tab && EditorResourceAccessor.getOriginalUri(tab.editor, { supportSideBySide: SideBySideEditor.PRIMARY });
++		if (resource && resource.scheme !== 'untitled') {
++			await this.commands.executeCommand('revealInExplorer', resource);
++		}
++	}
++
+ 	async openTool(id: string, preserveFocus = false): Promise<void> {
+ 		if (!this.enabled || !isStudioSteamToolAvailable(id)) { return; }
+ 		const tool = studioSteamToolDefinitions.find(tool => tool.id === id);
+ 		if (!tool && !this.parts.has(id)) { return; }
++		if (id === 'terminal' && this.terminalGroups.instances.length) {
++			this.tools.add(id);
++			this.retainTerminals(preserveFocus);
++			return;
++		}
+ 		const candidates = this.tabs.filter(tab => this.category(tab) === id);
+ 		if (candidates.length) {
+ 			this.tools.add(id);
+@@ -277,9 +314,7 @@ export class StudioSteamWorkspace extends Disposable {
+ 		if (tool && 'view' in tool && !this.descriptors.getViewContainerByViewId(tool.view)) { return; }
+ 		this.tools.add(id);
+ 		if (tool?.id === 'terminal') {
+-			const hasTerminals = this.terminals.instances.length > 0;
+-			this.retainTerminals();
+-			if (!hasTerminals) { await this.newInstance('terminal'); }
++			if (!this.terminals.instances.length) { await this.newInstance('terminal'); }
+ 			return;
+ 		}
+ 		if (tool && 'view' in tool) {
+@@ -302,11 +337,15 @@ export class StudioSteamWorkspace extends Disposable {
+ 		await this.views.openView(HOME_VIEW, false);
+ 	}
+ 
+-	private retainTerminals(): void {
++	private retainTerminals(preserveFocus = false): void {
+ 		const part = this.ensurePart('terminal');
++		const active = this.terminalGroups.activeInstance;
+ 		++this.movingTerminals;
+ 		try {
+-			for (const terminal of [...this.terminalGroups.instances]) { this.terminals.moveToEditor(terminal, part.activeGroup.id); }
++			for (const terminal of [...this.terminalGroups.instances]) { this.terminals.moveToEditor(terminal, part.activeGroup.id, preserveFocus); }
++			// Removing the last panel instance clears the active terminal. Keep it
++			// addressable by follow-up commands while its editor is still opening.
++			if (active && !preserveFocus) { this.terminals.setActiveInstance(active); }
+ 		} finally { --this.movingTerminals; }
+ 	}
+ 
+@@ -345,7 +384,7 @@ export class StudioSteamWorkspace extends Disposable {
+ 		if (category && id === 'terminal') { ++this.movingTerminals; }
+ 		try {
+ 			for (const tab of closing) {
+-				if (category && tab.editor instanceof TerminalEditorInput && tab.editor.terminalInstance) { await this.terminals.moveToTerminalView(tab.editor.terminalInstance); }
++				if (category && tab.editor instanceof TerminalEditorInput && tab.editor.terminalInstance) { await this.terminals.moveToTerminalView(tab.editor.terminalInstance, true); }
+ 				else if (!await tab.group.closeEditor(tab.editor, { preserveFocus: true })) { this.syncEditors(); return false; }
+ 				if (!this.enabled || !this.nativeGroups.includes(tab.group)) { return false; }
+ 			}
+@@ -386,7 +425,11 @@ export class StudioSteamWorkspace extends Disposable {
+ 		// Primary panels can be recreated while an old serialized input is still alive.
+ 		// Their identity is the project root, never the first restored input object.
+ 		if (editor.webview.providedViewType === 'studio.projectTool') { return editor === this.project; }
+-		try { const uri = JSON.parse(editor.webview.state ?? '{}').projectUri; return !uri || uri === (this.projectUri ?? studioModeState.state.projectUri); }
++		try {
++			const uri = JSON.parse(editor.webview.state ?? '{}').projectUri;
++			// Before the frame publishes its root, only an empty main group can claim it.
++			return uri ? uri === (this.projectUri ?? studioModeState.state.projectUri) : editor === this.project || !this.hasProject;
++		}
+ 		catch { return false; }
+ 	}
+ 
+@@ -457,7 +500,8 @@ export class StudioSteamWorkspace extends Disposable {
+ 			const tool = studioSteamToolDefinitions.find(tool => tool.id === id);
+ 			const children = this.tabs.filter(tab => this.category(tab) === id);
+ 			if (!children.length && id !== 'editor') { continue; }
+-			tabs.push({ id, label: tool ? labels[id] ?? id : children[0].editor.getName(), icon: tool?.icon ?? 'file', dirty: children.some(tab => tab.editor.isDirty()) });
++			const label = tool && id !== 'project' ? labels[id] ?? id : (children.find(tab => tab.editor === this.selectedEditors.get(id)) ?? children[0]).editor.getName();
++			tabs.push({ id, label, icon: tool?.icon ?? 'file', dirty: children.some(tab => tab.editor.isDirty()) });
+ 		}
+ 		studioSteamWorkspaceState.update(tabs, category, this.enabled ? this.tabs.filter(tab => this.category(tab) === category).map(describe) : [], category ? this.active : undefined, category);
+ 		if (this.enabled) {
+@@ -478,7 +522,7 @@ export class StudioSteamWorkspace extends Disposable {
+ 		if (editor instanceof StudioToolViewInput) { id = editor.toolId; }
+ 		else if (editor instanceof WebviewInput) {
+ 			const type = editor.webview.providedViewType;
+-			id = type === 'studio.settings' ? 'settings' : type === 'studio.login' ? 'login' : type?.startsWith('studio.tool.') ? type.slice('studio.tool.'.length) : type === 'simpleBrowser.view' ? 'browser' : type === 'studio.projectTool' ? 'project' : editor instanceof CustomEditorInput ? 'editor' : undefined;
++			id = type === 'studio.settings' ? 'settings' : type === 'studio.login' ? 'login' : type?.startsWith('studio.tool.') ? type.slice('studio.tool.'.length) : type === 'simpleBrowser.view' ? 'browser' : type === 'studio.projectTool' || type === 'studio.project' ? 'project' : editor instanceof CustomEditorInput ? 'editor' : undefined;
+ 		} else if (editor instanceof EditorInput && editor.typeId === 'workbench.editors.terminal') { id = 'terminal'; }
+ 		else if (editor instanceof EditorInput && editor.typeId === 'workbench.editorinputs.browser') { id = 'browser'; }
+ 		else if (EditorResourceAccessor.getOriginalUri(editor, { supportSideBySide: SideBySideEditor.PRIMARY })) { id = 'editor'; }
+@@ -505,8 +549,6 @@ export class StudioSteamWorkspace extends Disposable {
+ 		}
+ 		this.split.setViewVisible(1, showFiles);
+ 		if (visible) {
+-			const title = this.surface.parentElement?.querySelector(':scope > .title');
+-			if (title) { this.surface.style.top = `${title.getBoundingClientRect().height}px`; }
+ 			this.split.layout(this.surface.clientWidth);
+ 			if (this.split.isViewVisible(1)) { this.split.resizeView(1, Math.min(this.sidebarWidth, Math.max(140, this.surface.clientWidth - 120))); }
+ 		}
+diff --git a/src/vs/workbench/contrib/terminal/browser/terminal.ts b/src/vs/workbench/contrib/terminal/browser/terminal.ts
+index 156b980ca7c71cfab0cfc73931f47d0a93e25688..11b0d23c1b67c6181dc46f6d53e606ba01706b9d 100644
+--- a/src/vs/workbench/contrib/terminal/browser/terminal.ts
++++ b/src/vs/workbench/contrib/terminal/browser/terminal.ts
+@@ -608,9 +608,9 @@ export interface ITerminalService extends ITerminalInstanceHost {
+ 	 */
+ 	moveToBackground(instance: ITerminalInstance): void;
+ 	revealActiveTerminal(preserveFocus?: boolean): Promise<void>;
+-	moveToEditor(source: ITerminalInstance, group?: GroupIdentifier | SIDE_GROUP_TYPE | ACTIVE_GROUP_TYPE | AUX_WINDOW_GROUP_TYPE): void;
++	moveToEditor(source: ITerminalInstance, group?: GroupIdentifier | SIDE_GROUP_TYPE | ACTIVE_GROUP_TYPE | AUX_WINDOW_GROUP_TYPE, preserveFocus?: boolean): void;
+ 	moveIntoNewEditor(source: ITerminalInstance): void;
+-	moveToTerminalView(source: ITerminalInstance | URI): Promise<void>;
++	moveToTerminalView(source: ITerminalInstance | URI, preserveFocus?: boolean): Promise<void>;
+ 	getPrimaryBackend(): ITerminalBackend | undefined;
+ 	setNextCommandId(id: number, commandLine: string, commandId: string): Promise<void>;
+ 
+diff --git a/src/vs/workbench/contrib/terminal/browser/terminalService.ts b/src/vs/workbench/contrib/terminal/browser/terminalService.ts
+index 83ac3261b33ffa606a837cfb77b8a75745fd36b0..aec8fe61fe0c255c19d56cc4902f7e05ddc12094 100644
+--- a/src/vs/workbench/contrib/terminal/browser/terminalService.ts
++++ b/src/vs/workbench/contrib/terminal/browser/terminalService.ts
+@@ -797,7 +797,7 @@ export class TerminalService extends Disposable implements ITerminalService {
+ 		return this.instances.some(term => term.processId === remoteTerm.pid);
+ 	}
+ 
+-	moveToEditor(source: ITerminalInstance, group?: GroupIdentifier | SIDE_GROUP_TYPE | ACTIVE_GROUP_TYPE | AUX_WINDOW_GROUP_TYPE): void {
++	moveToEditor(source: ITerminalInstance, group?: GroupIdentifier | SIDE_GROUP_TYPE | ACTIVE_GROUP_TYPE | AUX_WINDOW_GROUP_TYPE, preserveFocus?: boolean): void {
+ 		if (source.target === TerminalLocation.Editor) {
+ 			return;
+ 		}
+@@ -806,7 +806,7 @@ export class TerminalService extends Disposable implements ITerminalService {
+ 			return;
+ 		}
+ 		sourceGroup.removeInstance(source);
+-		this._terminalEditorService.openEditor(source, group ? { viewColumn: group } : undefined);
++		this._terminalEditorService.openEditor(source, group ? { viewColumn: group, preserveFocus } : undefined);
+ 
+ 	}
+ 
+@@ -814,7 +814,7 @@ export class TerminalService extends Disposable implements ITerminalService {
+ 		this.moveToEditor(source, AUX_WINDOW_GROUP);
+ 	}
+ 
+-	async moveToTerminalView(source?: ITerminalInstance | URI, target?: ITerminalInstance, side?: 'before' | 'after'): Promise<void> {
++	async moveToTerminalView(source?: ITerminalInstance | URI, preserveFocus = false, target?: ITerminalInstance, side?: 'before' | 'after'): Promise<void> {
+ 		if (URI.isUri(source)) {
+ 			source = this.getInstanceFromResource(source);
+ 		}
+@@ -826,7 +826,7 @@ export class TerminalService extends Disposable implements ITerminalService {
+ 		this._terminalEditorService.detachInstance(source);
+ 
+ 		if (source.target !== TerminalLocation.Editor) {
+-			await this._terminalGroupService.showPanel(true);
++			if (!preserveFocus) { await this._terminalGroupService.showPanel(true); }
+ 			return;
+ 		}
+ 		source.target = TerminalLocation.Panel;
+@@ -842,7 +842,7 @@ export class TerminalService extends Disposable implements ITerminalService {
+ 
+ 		group.addInstance(source);
+ 		this.setActiveInstance(source);
+-		await this._terminalGroupService.showPanel(true);
++		if (!preserveFocus) { await this._terminalGroupService.showPanel(true); }
+ 
+ 		if (target && side) {
+ 			const index = group.terminalInstances.indexOf(target) + (side === 'after' ? 1 : 0);
+@@ -904,7 +904,7 @@ export class TerminalService extends Disposable implements ITerminalService {
+ 		// Terminal editors
+ 		sourceInstance = this._terminalEditorService.getInstanceFromResource(e.uri);
+ 		if (sourceInstance) {
+-			this.moveToTerminalView(sourceInstance, instance, e.side);
++			this.moveToTerminalView(sourceInstance, false, instance, e.side);
+ 			return;
+ 		}
+ 		return;

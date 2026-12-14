@@ -42,7 +42,7 @@ async function useCachedLanguagePack(directory, language) {
     extensions: [{ extensionIdentifier: { id: `${manifest.publisher}.${manifest.name}` }, version: manifest.version }],
     translations: Object.fromEntries(localization.translations.map(entry => [entry.id, path.resolve(location, entry.path)])),
   } }));
-  if (titlebarOnly) {
+  if (titlebarOnly || process.env.STEAMHARNESS_UI_FOCUS === 'project-window') {
     const main = localization.translations.find(entry => entry.id === 'vscode');
     const pack = JSON.parse(await readFile(path.resolve(location, main.path), 'utf8'));
     return Object.fromEntries(Object.entries(pack.contents).flatMap(([moduleId, translations]) =>
@@ -350,6 +350,27 @@ export default executor;`);
       }));
       assert.deepEqual(clipped, []);
       await page.locator('.studio-title-tabs .tab.active').click({ trial: true, timeout: 5000 });
+      await command('workbench.action.positionPanelTop');
+      await command('workbench.action.alignPanelJustify');
+      if (!(await partState()).panel.visible) await command('workbench.action.togglePanel');
+      const panel = page.locator('.part.panel');
+      await panel.waitFor();
+      await shot('ide-panel');
+      const panelRect = await panel.boundingBox();
+      const panelHit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.part')?.classList.contains('panel'),
+        { x: panelRect.x + 60, y: panelRect.y + 16 });
+      assert.equal(panelHit, true, 'Project navigation must not mask the upper panel');
+      await command('workbench.action.alignPanelCenter');
+      await command('workbench.action.positionPanelBottom');
+      await command('workbench.action.closePanel');
+      await expectRail(true);
+      for (const position of ['bottom', 'hide', 'top']) {
+        await command(`workbench.action.activityBarLocation.${position}`);
+        await expectRail(position === 'top');
+        const actions = page.locator(position === 'top' ? '.studio-project-footer .studio-global-action' : '.part.titlebar .studio-global-action');
+        await actions.last().click({ trial: true, timeout: 5000 });
+        assert.equal(await page.locator('.studio-project-footer').count(), position === 'top' ? 1 : 0);
+      }
       await command('workbench.action.splitEditorRight');
       await until(() => page.locator('.part.editor .editor-group-container:visible').count(), count => count === 2, 'Could not split the editor');
       await page.locator('.studio-title-tabs').waitFor({ state: 'detached' });
@@ -386,9 +407,49 @@ export default executor;`);
       await files.click();
       await page.locator('.studio-steam-code-sidebar .part.sidebar').waitFor({ state: 'hidden' });
       await shot('tools');
+      await page.setViewportSize({ width: 1100, height: 560 });
+      await expectRail(true);
+      await frame.locator('#project-info').click();
+      const info = frame.locator('dialog.project-information-dialog[open]');
+      await info.waitFor();
+      const infoBox = await info.boundingBox(), railBox = await dock.boundingBox();
+      await shot('steam-dialog');
+      assert.ok(infoBox.y >= railBox.y + railBox.height || infoBox.x >= railBox.x + railBox.width, JSON.stringify({ infoBox, railBox }));
+      await info.locator(':scope > header > button').last().click();
+      await info.waitFor({ state: 'hidden' });
       await page.setViewportSize({ width: 810, height: 640 });
       await expectRail(false);
       await shot('narrow');
+      // The browser workbench has no Electron overlay. Mount the same reserved
+      // rectangle inside the real tools row, without driving any desktop UI.
+      const toolsTitle = page.locator('.part.auxiliarybar > .title');
+      await toolsTitle.evaluate(node => {
+        const system = document.createElement('div');
+        system.className = 'window-controls-container';
+        system.dataset.testControls = 'true';
+        system.style.width = '138px';
+        // Playwright's viewport can match screen.height (browser fullscreen).
+        system.style.display = 'flex';
+        node.querySelector('.studio-steam-tools-chrome').appendChild(system);
+      });
+      const reserved = toolsTitle.locator('[data-test-controls]');
+      const activeTool = toolsTitle.locator('.studio-steam-tab.active');
+      await until(async () => {
+        const system = await reserved.boundingBox(), active = await activeTool.boundingBox();
+        return system && active && active.y >= system.y + system.height - 1;
+      }, Boolean, 'Native buttons must have a separate row in a narrow Steam tool area', 3000);
+      for (const button of [activeTool.locator('[role=tab]'), toolsTitle.locator('.studio-steam-add-tab'), files, toggleTools]) {
+        await button.click({ trial: true, timeout: 3000 });
+      }
+      const fileBar = await page.locator('.studio-steam-editors:visible .tabs-container').first().boundingBox();
+      const header = await toolsTitle.boundingBox();
+      assert.ok(fileBar.y >= header.y + header.height - 1, 'The second tools row must not cover the file tabs');
+      await shot('windows-tools');
+      await page.setViewportSize({ width: 1440, height: 800 });
+      await until(async () => (await toolsTitle.boundingBox())?.height, height => height === 52, 'The wide tools row did not return');
+      await reserved.evaluate(node => node.remove());
+      await page.setViewportSize({ width: 810, height: 640 });
+      await expectRail(false);
       await toggleTools.click();
       await expectRail(true);
       await call({ action: 'theme', theme: 'Default Dark Modern' });
@@ -396,6 +457,7 @@ export default executor;`);
       await shot('dark');
       await ide.click();
       await page.locator('.studio-mode-switcher:not(.steam)[aria-busy=false]').waitFor();
+      await page.setViewportSize({ width: 1440, height: 960 });
       await expectRail(true);
       await page.locator('.studio-project-footer .studio-global-action').last().click({ trial: true });
       assert.ok((await call({ action: 'state' })).groups.flatMap(group => group.tabs).some(tab => tab.dirty));
@@ -1242,16 +1304,18 @@ export default executor;`);
           await closeDialog(projectInformation);
         }
       }
-      for (const selector of ['#project-info', '#tools']) {
-        await frame.locator(selector).click();
-        const dialog = frame.locator('dialog[open]'); await assertDialogFits(dialog); await closeDialog(dialog);
-      }
+      await frame.locator('#project-info').click();
+      await assertDialogFits(projectInformation);
+      await projectInformation.locator('button[data-tab=tools]').click();
+      await projectInformation.locator('[data-section=tools]:visible').waitFor();
+      await assertDialogFits(projectInformation);
+      await closeDialog(projectInformation);
     }
     check(`${language}: configurations, nested field editors, rename, information and permissions clear window controls with menus and tools open or closed at short and narrow sizes`);
     await page.setViewportSize({ width: 1440, height: 960 });
     if (await toggleTools.getAttribute('aria-expanded') !== 'true') { await toggleTools.click(); }
     if (await frame.locator('#hide-menu').isVisible()) { await frame.locator('#hide-menu').click(); }
-    await page.setViewportSize({ width: 1100, height: 960 });
+    await page.setViewportSize({ width: 960, height: 960 });
     await frame.locator('#menu-toggle').click();
     await assertChromeSlot('.project-title');
     await page.setViewportSize({ width: 1440, height: 960 });
@@ -1392,12 +1456,12 @@ export default executor;`);
     assert.equal(await page.locator('.studio-steam-tab.active').getAttribute('data-tab'), 'info');
     check(`${language}: the trailing toggle hides and restores tools without losing tabs, the selected tool or the live runtime`);
 
-    const tabStyle = await toolTabs.first().evaluate(element => {
-      const style = getComputedStyle(element), next = element.nextElementSibling;
-      return { radius: parseFloat(style.borderRadius), gap: next.getBoundingClientRect().left - element.getBoundingClientRect().right,
-        filled: style.backgroundColor !== 'rgba(0, 0, 0, 0)', height: element.getBoundingClientRect().height };
+    const tabStyle = await tabList.locator('.studio-steam-tab.active').evaluate(element => {
+      const style = getComputedStyle(element);
+      return { underline: parseFloat(style.borderBottomWidth), color: style.borderBottomColor,
+        selected: element.querySelector('[role=tab]').getAttribute('aria-selected'), height: element.getBoundingClientRect().height };
     });
-    assert.ok(tabStyle.radius >= 4 && tabStyle.gap >= 6 && tabStyle.filled && tabStyle.height >= 24, JSON.stringify(tabStyle));
+    assert.ok(tabStyle.underline >= 2 && tabStyle.color !== 'rgba(0, 0, 0, 0)' && tabStyle.selected === 'true' && tabStyle.height >= 44, JSON.stringify(tabStyle));
     const headerSpace = await page.locator('.part.auxiliarybar > .title').evaluate(element => ({
       width: element.clientWidth, tabs: element.querySelector('.studio-steam-tabs').getBoundingClientRect().width,
       actions: element.querySelector('.title-actions').getBoundingClientRect().width,
@@ -1407,10 +1471,13 @@ export default executor;`);
     const tabIds = await tabList.locator('.studio-steam-tab').evaluateAll(elements => elements.map(element => element.dataset.tab));
     for (const width of [1024, 800]) {
       await page.setViewportSize({ width, height: 960 });
-      const labels = await tabList.locator('.studio-steam-tab-label').evaluateAll(elements => elements.map(element => ({
-        width: element.clientWidth, scroll: element.scrollWidth, overflow: getComputedStyle(element).textOverflow,
-      })));
-      assert.ok(labels.some(label => label.scroll > label.width && label.overflow === 'ellipsis'), JSON.stringify(labels));
+      const labels = await tabList.locator('[role=tab]').evaluateAll(elements => elements.map(button => {
+        const label = button.querySelector('.studio-steam-tab-label');
+        return { active: button.getAttribute('aria-selected') === 'true', name: button.getAttribute('aria-label'),
+          width: label.clientWidth, scroll: label.scrollWidth, overflow: getComputedStyle(label).textOverflow };
+      }));
+      assert.ok(labels.length > 1 && labels.every(label => label.name && (!label.active || label.width > 0)
+        && (label.scroll <= label.width || label.overflow === 'ellipsis')), JSON.stringify(labels));
       await until(() => page.locator('.part.auxiliarybar').evaluate(sidebar => {
         const add = sidebar.querySelector('.studio-steam-add-tab').getBoundingClientRect();
         const chrome = sidebar.querySelector('.studio-steam-tools-chrome').getBoundingClientRect();
@@ -1424,8 +1491,8 @@ export default executor;`);
     }
     await page.setViewportSize({ width: 1440, height: 960 });
     await command('studio.internalOpenSteamTool', 'info');
-    await page.screenshot({ path: path.join(proof, `${language}-rounded-tabs.png`) });
-    check(`${language}: rounded tool tabs retain spacing, truncate dense labels and keep the add button and keyboard navigation usable`);
+    await page.screenshot({ path: path.join(proof, `${language}-tool-tabs.png`) });
+    check(`${language}: tool tabs retain the active underline, accessible names, add button and keyboard navigation`);
 
     const projectGroupBefore = (await call({ action: 'state' })).groups.find(group => group.column === 1);
     assert.ok(projectGroupBefore.tabs.some(tab => tab.active && tab.viewType?.endsWith('studio.project')));
@@ -1437,7 +1504,8 @@ export default executor;`);
       assert.equal(await page.locator('.studio-steam-editors:visible').isVisible(), true);
       await until(() => page.locator('.studio-steam-editors:visible').evaluate(element => {
         const rect = element.getBoundingClientRect(), parent = element.parentElement.getBoundingClientRect();
-        return getComputedStyle(element).position === 'absolute' && rect.width > 200 && rect.height > 300
+        return getComputedStyle(element).position === 'absolute' && rect.width >= 120 && rect.height > 300
+          && Math.abs(rect.width - parent.width) <= 1 && Math.abs(rect.height - parent.height) <= 1
           && rect.left >= parent.left && rect.right <= parent.right + 1
           && rect.top >= parent.top && rect.bottom <= parent.bottom + 1;
       }), Boolean, 'The tool editor must fill the visible right workspace below its tabs');
@@ -1653,6 +1721,8 @@ export default executor;`);
     bridge = await until(readReady, value => value.port || value.error, 'Studio extension restart timed out', 120_000);
     assert.equal(bridge.error, undefined, bridge.error);
     await until(() => steam.getAttribute('aria-pressed').catch(() => undefined), value => value === 'true', 'Saved Steam mode was not restored after reload', 120_000);
+    await page.locator('.studio-mode-switcher.steam[aria-busy=false]').waitFor();
+    if (await toggleTools.getAttribute('aria-expanded') === 'false') await toggleTools.click();
     await instanceList.locator('.tab').filter({ hasText: 'tools-only.txt' }).waitFor();
     await page.locator('.studio-steam-editors:visible .view-line').first().click({ trial: true });
     await command('studio.internalOpenSteamTool', 'info');
@@ -1813,6 +1883,7 @@ export default executor;`);
     await until(() => otherFrame.locator('.message.assistant').allTextContents(), values => values.join('').includes(`other-project-${language}`), 'The other project did not run');
     const otherRect = await otherFrame.locator('#message').boundingBox(); assert.ok(otherRect.x >= browserToolsRect.x);
     const leftProjectFrame = await findProjectFrame(pathToFileURL(project).href);
+    assert.equal(await page.locator('.studio-project-name > span:first-child').textContent(), manifest.projectInfo.localizedNames[language === 'en' ? 'en' : 'zh-CN']);
     const leftRect = await leftProjectFrame.locator('#message').boundingBox(); assert.ok(leftRect.x < browserToolsRect.x);
     await command('studio.openProjectInTab', otherProject);
     assert.deepEqual((await call({ action: 'state' })).folders, foldersBeforeOther);
@@ -1820,8 +1891,11 @@ export default executor;`);
     const otherReloaded = page.waitForEvent('domcontentloaded', { timeout: 60_000 }); await call({ action: 'reload' }); await otherReloaded;
     bridge = await until(readReady, value => value.port || value.error, 'Studio extension restart timed out', 120_000); assert.equal(bridge.error, undefined);
     await until(() => steam.getAttribute('aria-pressed').catch(() => undefined), value => value === 'true', 'Steam mode did not restore', 120_000);
+    await page.locator('.studio-mode-switcher.steam[aria-busy=false]').waitFor();
+    if (await toggleTools.getAttribute('aria-expanded') === 'false') await toggleTools.click();
     const restoredOther = await findProjectFrame(pathToFileURL(otherProject).href), restoredLeft = await findProjectFrame(pathToFileURL(project).href);
     const restoredToolsRect = await page.locator('.part.auxiliarybar').boundingBox();
+    assert.equal(await page.locator('.studio-project-name > span:first-child').textContent(), manifest.projectInfo.localizedNames[language === 'en' ? 'en' : 'zh-CN']);
     assert.equal(await restoredOther.locator('#app').getAttribute('data-studio-window-chrome'), null);
     await restoredLeft.locator('#app[data-studio-window-chrome]').waitFor();
     assert.ok((await restoredOther.locator('#message').boundingBox()).x >= restoredToolsRect.x);

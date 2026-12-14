@@ -87,7 +87,8 @@ test('release chrome displays project identity and filters authoring tools', asy
   const module = { exports: {} }, service = () => {};
   runInNewContext(code, { module, exports: module.exports, require: () => new Proxy(common, { get: (value, key) => key in value ? value[key] : service }) });
   const native = module.exports;
-  const layout = { mainContainer: document.querySelector('.monaco-workbench'), isVisible: () => false, getContainer: () => undefined, onDidChangePartVisibility: event, onDidLayoutMainContainer: event };
+  const layout = { mainContainer: document.querySelector('.monaco-workbench'), isVisible: () => false, getContainer: () => undefined,
+    onDidChangePartVisibility: event, onDidChangePanelPosition: event, onDidChangePanelAlignment: event, onDidLayoutMainContainer: event };
   const commands = { executeCommand: async () => {} }, notifications = { error: error => { throw error; } }, hover = { setupManagedHover: () => ({ update() {}, dispose() {} }) };
   const caption = new native.StudioModeSwitcher(document.querySelector('#left'), document.querySelector('#right'), commands, notifications, layout, hover,
     { lookupKeybinding: () => undefined, onDidUpdateKeybindings: event });

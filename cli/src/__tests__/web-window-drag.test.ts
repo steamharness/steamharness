@@ -36,7 +36,7 @@ function fixture() {
   vi.stubGlobal('Element', Element);
   vi.stubGlobal('document', { body: new Element(), querySelector: () => popup ? {} : null,
     addEventListener: (type: string, callback: () => void) => events.set(type, callback), removeEventListener: (type: string) => events.delete(type) });
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect = resizeDisconnect; });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect = resizeDisconnect; });
   vi.stubGlobal('MutationObserver', class { constructor(callback: MutationCallback) { mutation = callback; } observe() {} disconnect = mutationDisconnect; });
   vi.stubGlobal('innerWidth', 800); vi.stubGlobal('innerHeight', 600);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++sequence, callback); return sequence; });
@@ -59,6 +59,19 @@ it('coalesces header updates, ignores transcript mutations and clears native reg
   f.mutation(); f.flush(); expect(f.sent).toHaveLength(1);
   f.popup(true); f.flush(); expect(f.sent.at(-1)?.regions).toEqual([]);
   f.popup(false); f.flush(); expect(f.sent.at(-1)?.regions.length).toBeGreaterThan(0);
+  f.drag.dispose();
+});
+
+it('reports a menu width change even if the draggable rectangles are unchanged', () => {
+  const f = fixture();
+  let width = 264;
+  const menu = { getBoundingClientRect: () => ({ width }) } as Element;
+  f.drag.update(true, menu); f.flush();
+  f.drag.update(true, menu); f.flush();
+  width = 248;
+  f.drag.update(true, menu); f.flush();
+  f.drag.update(true); f.flush();
+  expect(f.sent.map(message => message.menuWidth)).toEqual([264, 248, 0]);
   f.drag.dispose();
 });
 
