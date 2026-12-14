@@ -97,6 +97,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       });
       const isNative=()=>document.documentElement.dataset.vscodeNativeClipboard==='1';
       const localFilePaths=()=>${features?.localFilePaths === true}&&isNative();
+      let previewTarget;
       let projectAppearance=${literal(features?.projectAppearance)};
       let theme=${literal(theme)},windowChrome=${literal(windowChrome)},editCommands=false,contextMenu=false,clipboardImageRequestId;
       const postHost=message=>{
@@ -201,7 +202,12 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
               contextMenu=true;frame.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:rect.left+x,clientY:rect.top+y}));
             }
           }
-          if(['workflow-drop-target','workflow-path-picker'].includes(message?.type)&&message.version===1){if(localFilePaths())vscode.postMessage(message);}
+          if(['workflow-drop-target','workflow-path-picker'].includes(message?.type)&&message.version===1){
+            if(localFilePaths()){
+              if(message.type==='workflow-drop-target')previewTarget=message.draftPreviews===true?message.target:undefined;
+              vscode.postMessage(message);
+            }
+          }
           else if(message?.type==='workflow-resolve-local-files'&&message.version===1&&localFilePaths()){
             const {type,version,target,requestId,files}=message;
             if(typeof target==='string'&&typeof requestId==='string'&&Array.isArray(files)&&files.length>0&&files.length<=32&&files.every(file=>file instanceof File))vscode.postMessage({type,version,target,requestId,files});
@@ -210,7 +216,15 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
           return;
         }
         if(event.data?.type!=='workflow-host')return;
-        if((event.data.drop||event.data.pathSelection||event.data.localFilePaths)&&!localFilePaths())return;
+        if((event.data.drop||event.data.pathSelection||event.data.localFilePaths||event.data.draftFilePreview)&&!localFilePaths())return;
+        // Only accept native selections delivered by the workbench. The project iframe
+        // must not be able to request bytes for a path by sending a message of its own.
+        const nativeDrop=event.data.drop;
+        if(nativeDrop&&previewTarget&&nativeDrop.target===previewTarget&&event.origin===window.origin&&event.origin!=='null'
+          &&event.source!==window&&Array.isArray(nativeDrop.paths)&&nativeDrop.paths.length){
+          vscode.postMessage({type:'workflow-native-drop-preview',version:1,target:previewTarget,paths:nativeDrop.paths});
+        }
+        if(event.data.draftFilePreview&&event.data.draftFilePreview.target!==previewTarget)return;
         if(event.data.projectUsage&&event.data.projectUsage.revision!==projectDetails?.revision)return;
         if(event.data.storeUpdate){storeUpdate=event.data.storeUpdate;clearTimeout(storeUpdateTimer);if(storeUpdate.phase)drawLegacyStoreUpdate();else storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);}
         if(event.data.projectAppearance)projectAppearance=event.data.projectAppearance;

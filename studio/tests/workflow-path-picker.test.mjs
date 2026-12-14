@@ -10,15 +10,32 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const request = (kind = 'files', requestId = 'picker-1') => ({ type: 'workflow-path-picker', version: 1, kind, requestId, target: 'conversation:1' });
 const uri = (value, scheme = 'file') => ({ scheme, toString: () => value });
 
-function fixture(showOpenDialog, language = 'en') {
+function fixture(showOpenDialog, language = 'en', extra = {}) {
   const module = { exports: {} }, replies = [], defaultUri = uri('file:///workspace');
   runInNewContext(compiled.outputFiles[0].text, {
     module, exports: module.exports, Error,
-    require: name => name === 'vscode' ? { window: { showOpenDialog } } : { t: text => language === 'en' ? text : chinese[text] ?? text },
+    require: name => name === 'vscode' ? { window: { showOpenDialog }, ...extra } : { t: text => language === 'en' ? text : chinese[text] ?? text },
   });
   const binding = module.exports.bindProjectPathPicker({ postMessage: async message => { replies.push(JSON.parse(JSON.stringify(message))); } }, defaultUri);
   return { binding, replies, defaultUri };
 }
+
+test('only local selected documents and images get preview bytes, after paths have been delivered', async () => {
+  const files = ['image.png', 'notes.md', 'app.exe', 'too-big.xlsx', 'folder.docx', 'other.pptx'];
+  const reads = [];
+  const { binding, replies } = fixture(async () => files.map(name => uri('file:///' + name)), 'en', {
+    FileType: { File: 1 }, Uri: { parse: value => ({ fsPath: value.slice(7), scheme: value.includes('other') ? 'remote' : 'file' }) },
+    workspace: { fs: {
+      stat: async uri => ({ type: uri.fsPath.includes('folder') ? 2 : 1, size: uri.fsPath.includes('too-big') ? 11 * 1024 * 1024 : 3 }),
+      readFile: async uri => { reads.push(uri.fsPath); return new Uint8Array([1, 2, 3]); },
+    } },
+  });
+  binding.receive({ ...request(), draftPreviews: true }); await tick();
+  assert.deepEqual(reads, ['/image.png', '/notes.md']);
+  assert.equal(replies[0].pathSelection.paths.length, files.length);
+  assert.equal(replies[1].draftFilePreview.target, 'conversation:1');
+  assert.equal(replies[2].draftFilePreview.path, '/notes.md');
+});
 
 for (const language of ['en', 'zh-cn']) {
   test(`${language}: native selection keeps file/folder paths and uses separate unrestricted multi-select dialogs`, async () => {

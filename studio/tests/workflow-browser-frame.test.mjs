@@ -92,6 +92,14 @@ test('only the same-host desktop frame can use the native picker, drop and path 
       }
       assert.equal(received.filter(message => message.drop).length, paths);
       assert.equal(received.filter(message => message.pathSelection).length, paths);
+      send(origin, { type: 'workflow-drop-target', version: 1, target: request.target, draftPreviews: true });
+      const previews = () => posted.filter(message => message.type === 'workflow-native-drop-preview');
+      send(origin, { type: 'workflow-native-drop-preview', version: 1, ...drop });
+      send(origin, { type: 'workflow-host', drop });
+      window.dispatchEvent(new window.MessageEvent('message', { origin: 'https://other.test', data: { type: 'workflow-host', drop } }));
+      assert.equal(previews().length, 0);
+      window.dispatchEvent(new window.MessageEvent('message', { origin: window.origin, data: { type: 'workflow-host', drop } }));
+      assert.equal(previews().length, paths);
     } finally { dom.window.close(); }
   }
 });
