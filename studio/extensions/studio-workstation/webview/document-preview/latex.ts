@@ -1,24 +1,42 @@
 import { isLatexDocument } from '../../src/document-preview-types';
 import { t } from '../localization';
 import type { LatexResult } from './latex-compiler';
+import type { LatexWorkerMessage } from './latex-worker';
 import { element, previewWorker, rememberScroll, type PreviewRenderer } from './view';
+
+// Only the Webview frame has the id the VS Code service worker needs to route resource requests.
+async function sendAsset(asset: string, port: MessagePort, signal: AbortSignal): Promise<void> {
+  try {
+    if (!/^(?:tectonic_wasm\.wasm|tectonic-bundle\.tar\.gz|packs\/(?:packs-index\.json|pack-[\w-]+\.tar\.gz))$/.test(asset)) {
+      throw new Error('Invalid TeX asset');
+    }
+    const response = await fetch(new URL(`./tex/${asset}`, import.meta.url), { signal });
+    if (!response.ok) throw new Error('Missing TeX asset');
+    const bytes = await response.arrayBuffer();
+    port.postMessage(bytes, [bytes]);
+  } finally { port.close(); }
+}
 
 async function compile(source: string, signal: AbortSignal): Promise<Extract<LatexResult, { pdf: Uint8Array }>> {
   const resource = await previewWorker('./latex-worker.js', signal);
+  const lifetime = new AbortController();
   try {
     signal.throwIfAborted();
     const result = await new Promise<LatexResult | { unavailable: true }>((resolve, reject) => {
-      const abort = () => reject(signal.reason);
-      signal.addEventListener('abort', abort, { once: true });
-      resource.worker.onmessage = event => { signal.removeEventListener('abort', abort); resolve(event.data); };
-      resource.worker.onerror = () => { signal.removeEventListener('abort', abort); resolve({ unavailable: true }); };
-      resource.worker.postMessage({ source, base: new URL('./tex/', import.meta.url).href });
+      const unavailable = () => resolve({ unavailable: true });
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true, signal: lifetime.signal });
+      resource.worker.onmessage = ({ data }: MessageEvent<LatexWorkerMessage>) => {
+        if ('asset' in data) { void sendAsset(data.asset, data.port, lifetime.signal).catch(unavailable); }
+        else { resolve(data); }
+      };
+      resource.worker.onerror = resource.worker.onmessageerror = unavailable;
+      resource.worker.postMessage({ source });
     });
     if ('unavailable' in result) throw new Error(t('Unable to load preview resources.'));
     if ('tooLarge' in result) throw new Error(t('Preview is limited to {0}.', '50 MB'));
     if ('error' in result) throw new Error(result.line ? t('LaTeX error on line {0}: {1}', result.line, result.error) : t('LaTeX compilation failed: {0}', result.error));
     return result;
-  } finally { resource.dispose(); }
+  } finally { lifetime.abort(); resource.dispose(); }
 }
 
 const render: PreviewRenderer = async (bytes, context, signal, name) => {

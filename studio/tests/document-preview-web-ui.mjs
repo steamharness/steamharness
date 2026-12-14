@@ -10,7 +10,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { ROOT, assertUpstream } from '../scripts/distribution.mjs';
-import { serveLocalWebviewAssets } from './local-webview-assets.mjs';
+import { startGateway } from '../scripts/web/gateway.mjs';
 
 const source = process.env.STUDIO_TEST_PREVIEW_FILES;
 assert.ok(source, 'Set STUDIO_TEST_PREVIEW_FILES to a folder containing PDF, DOCX, PPTX, XLSX, TEX and HEIC samples.');
@@ -55,8 +55,9 @@ for (const language of languages) {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-preview-web-')));
   const folder = path.join(directory, 'files'), extensions = path.join(directory, 'extensions');
   const readyFile = path.join(directory, 'ready.json');
-  const token = randomBytes(24).toString('hex');
-  let browser, child, page, log = '';
+  const token = randomBytes(24).toString('hex'), backendKey = randomBytes(32).toString('hex');
+  const registry = path.join(directory, 'previews.json');
+  let browser, child, gateway, page, log = '';
   try {
     await mkdir(path.join(folder, '.vscode'), { recursive: true }); await mkdir(extensions);
     const companion = path.join(extensions, 'preview-test'); await mkdir(companion);
@@ -67,8 +68,11 @@ for (const language of languages) {
         if(!extension)throw new Error('Studio extension is unavailable');await extension.activate();result={ready:true,language:vscode.env.language};
       }catch(error){result={error:error.message};}await fs.writeFile(process.env.STUDIO_TEST_PREVIEW_READY,JSON.stringify(result));};`);
     for (const { name } of originals.values()) await copyFile(path.join(source, name), path.join(folder, name));
+    const settings = path.join(directory, '.steamharness/studio/User');
+    await mkdir(settings, { recursive: true });
+    await writeFile(path.join(settings, 'settings.json'), JSON.stringify({ 'extensions.autoUpdate': false }));
     await writeFile(path.join(folder, '.vscode/settings.json'), JSON.stringify({ 'workbench.startupEditor': 'none',
-      'workbench.colorTheme': 'Light Modern', 'git.enabled': false, 'extensions.autoUpdate': false,
+      'workbench.colorTheme': 'Light Modern', 'git.enabled': false,
       'workbench.secondarySideBar.defaultVisibility': 'hidden' }));
     if (language !== 'en') {
       const data = path.join(directory, 'server/data'); await mkdir(data, { recursive: true });
@@ -81,26 +85,34 @@ for (const language of languages) {
       '--telemetry-level', 'off', '--default-folder', folder], {
       cwd: upstream.directory, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, NODE_ENV: 'development', VSCODE_DEV: '1', STEAMHARNESS_STUDIO_INTERNAL: '',
-        STUDIO_TEST_PREVIEW_READY: readyFile,
+        HOME: directory, USERPROFILE: directory, STUDIO_TEST_PREVIEW_READY: readyFile,
+        STEAMHARNESS_STUDIO_WEB_REGISTRY: registry, STEAMHARNESS_STUDIO_WEB_BACKEND_KEY: backendKey,
         STEAMHARNESS_CLI_AUTH_DIR: path.join(directory, 'auth'), STEAMHARNESS_DESKTOP_CONFIG_DIR: path.join(directory, 'desktop'),
         VSCODE_SKIP_BUILTIN_EXTENSIONS: 'vscode.vscode-api-tests,GitHub.copilot,GitHub.copilot-chat' },
     });
-    for (const stream of [child.stdout, child.stderr]) stream.on('data', bytes => { log += bytes.toString().replaceAll(token, '[redacted]'); });
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', bytes => {
+      log += bytes.toString().replaceAll(token, '[redacted]').replaceAll(backendKey, '[redacted]');
+    });
     child.on('error', error => { log += `\n${error.message}`; });
     const port = await until(() => /(?:Web UI available at http:\/\/[^:/\s]+:|Extension host agent listening on )(\d+)/.exec(log)?.[1], 'Studio Web did not start');
+    // Serve the real Webview service worker. Fulfilling resource URLs directly masks blob-worker timeouts.
+    gateway = await startGateway({ config: { local: { first: 0, last: 0 } }, directory, workbench: Number(port),
+      webviewDirectory: path.join(upstream.directory, 'out/vs/workbench/contrib/webview/browser/pre'), proof: backendKey });
+    await writeFile(registry, JSON.stringify(gateway.registry), { mode: 0o600 });
+    const [origin] = gateway.getStatus().localUrls;
     browser = await chromium.launch({ channel: process.env.STEAMHARNESS_UI_BROWSER ?? 'chrome', headless: true,
       args: ['--disable-features=LocalNetworkAccessChecks'] });
-    const context = await browser.newContext({ locale: language === 'zh-cn' ? 'zh-CN' : 'en-US', viewport: { width: 1440, height: 1000 } });
+    const context = await browser.newContext({ locale: language === 'zh-cn' ? 'zh-CN' : 'en-US', viewport: { width: 1440, height: 1220 } });
     await context.addCookies([{ name: 'vscode.nls.locale', value: language, domain: '127.0.0.1', path: '/' }]);
     await context.addInitScript(locale => { globalThis._VSCODE_NLS_LANGUAGE = locale; }, language);
-    await serveLocalWebviewAssets(context, upstream);
     page = await context.newPage(); page.setDefaultTimeout(45_000);
     page.on('pageerror', error => { log += `\n[browser] ${error.message}`; });
-    await page.goto(`http://127.0.0.1:${port}/?${new URLSearchParams({ tkn: token, folder })}`, { waitUntil: 'commit', timeout: 60_000 });
+    await page.goto(`${origin}/?${new URLSearchParams({ tkn: token, folder })}`, { waitUntil: 'commit', timeout: 60_000 });
     const ready = await until(async () => JSON.parse(await readFile(readyFile, 'utf8').catch(() => 'null')), 'Studio extension did not activate', 120_000);
     assert.equal(ready.ready, true, ready.error); assert.equal(ready.language, language);
     for (const [extension, { name }] of originals) {
       const row = page.locator('.explorer-viewlet .monaco-list-row').filter({ has: page.locator('.label-name', { hasText: name }) }).first();
+      const opened = Date.now();
       await row.dblclick();
       const frame = await until(async () => {
         for (const candidate of page.frames()) {
@@ -127,7 +139,10 @@ for (const language of languages) {
         await frame.locator('[data-cell]').first().waitFor();
         assert.ok((await frame.locator('[data-cell]').allTextContents()).join('').trim());
       } else if (extension === 'tex') {
+        assert.ok(await frame.evaluate(() => navigator.serviceWorker.controller?.scriptURL.includes('/_studio/webview/service-worker.js')));
         await painted(frame.locator('.preview-pdf .preview-page canvas').first());
+        proof.checks.push(`${language}: ${name} first page painted in ${Date.now() - opened} ms through the Webview service worker`);
+        console.log(`[OK] ${proof.checks.at(-1)}`);
         await frame.locator('.textLayer span').first().waitFor();
         assert.ok((await frame.locator('.textLayer').allTextContents()).join('').trim());
       } else {
@@ -142,6 +157,8 @@ for (const language of languages) {
       proof.screenshots.push(screenshot); proof.checks.push(`${language}: ${extension} renders through the registered extension and refreshes`);
       console.log(`[OK] ${proof.checks.at(-1)}`);
       if (extension === 'tex') {
+        const workbench = `${language}-tex-workbench.png`;
+        await page.screenshot({ path: path.join(proofDir, workbench) }); proof.screenshots.push(workbench);
         const file = path.join(folder, name), original = await readFile(file);
         const pages = frame.locator('.preview-pdf .preview-page');
         const count = await pages.count();
@@ -154,16 +171,22 @@ for (const language of languages) {
         }
         await frame.locator('.codicon-zoom-in').click();
         assert.equal(await frame.locator('.zoom-label').innerText(), '125%');
+        await writeFile(file, '\\documentclass{article}\n\\usepackage{fancyhdr}\n\\begin{document}Optional package loaded.\\end{document}');
+        await frame.locator('.textLayer').filter({ hasText: 'Optional package loaded.' }).first().waitFor();
+        const assets = await frame.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));
+        for (const asset of ['tectonic_wasm.wasm', 'tectonic-bundle.tar.gz', 'packs/packs-index.json', 'packs/pack-writing.tar.gz']) {
+          assert.ok(assets.some(url => url.endsWith(`/document-preview/tex/${asset}`)), `Expected Webview request for ${asset}`);
+        }
         await writeFile(file, '\\documentclass{article}\n\\begin{document}\n\\badcommand\n\\end{document}');
         await frame.locator('.preview-status[role=alert]').filter({ hasText: 'Undefined control sequence' }).waitFor();
-        assert.equal(await pages.count(), count, 'A TeX error must not discard the last successful preview');
+        assert.match(await pages.first().innerText(), /Optional package loaded\./, 'A TeX error must not discard the last successful preview');
         await writeFile(file, '$$z = 2026$$');
         await frame.locator('.formula .katex').first().waitFor();
         assert.equal(await pages.count(), 0);
         await writeFile(file, original);
         await frame.locator('.preview-pdf .textLayer span').first().waitFor();
         assert.equal(await pages.count(), count);
-        proof.checks.push(`${language}: LaTeX zoom, compile errors, standalone math and recovery`);
+        proof.checks.push(`${language}: LaTeX zoom, on-demand packages, compile errors, standalone math and recovery`);
         console.log(`[OK] ${proof.checks.at(-1)}`);
       }
     }
@@ -176,6 +199,7 @@ for (const language of languages) {
   } finally {
     await writeFile(path.join(proofDir, `${language}.log`), log);
     await browser?.close();
+    await gateway?.close();
     if (child && child.exitCode === null && child.signalCode === null) {
       const exited = once(child, 'exit');
       try { if (process.platform === 'win32') child.kill(); else process.kill(-child.pid, 'SIGTERM'); }

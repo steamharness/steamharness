@@ -9,7 +9,8 @@ const render: PreviewRenderer = async (bytes, context, signal, name) => {
   // PDF.js types infer `port` as null; its runtime accepts a Worker.
   const worker = new PDFWorker({ port: resource.worker } as unknown as ConstructorParameters<typeof PDFWorker>[0]);
   const base = new URL('./pdf/', import.meta.url).href;
-  const loading = getDocument({ data: bytes.slice(), cMapUrl: `${base}cmaps/`, cMapPacked: true,
+  // Resolve fonts, CMaps and codecs in the owning Webview, not its anonymous blob worker.
+  const loading = getDocument({ data: bytes.slice(), useWorkerFetch: false, cMapUrl: `${base}cmaps/`, cMapPacked: true,
     standardFontDataUrl: `${base}standard_fonts/`, wasmUrl: `${base}wasm/`, worker });
   let disposed = false, pdf: PDFDocumentProxy | undefined, resize: ResizeObserver | undefined, visible: IntersectionObserver | undefined;
   let resizeTimer: ReturnType<typeof setTimeout> | undefined, renderedWidth = 0;
