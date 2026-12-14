@@ -1,6 +1,6 @@
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -21,6 +21,7 @@ const titlebarOnly = process.env.STEAMHARNESS_UI_FOCUS === 'titlebar';
 const toolsToggleOnly = process.env.STEAMHARNESS_UI_FOCUS === 'tools-toggle';
 const steamChromeOnly = process.env.STEAMHARNESS_UI_FOCUS === 'steam-chrome';
 const attachmentPreviewOnly = process.argv.includes('--attachment-preview');
+const projectDependencyLink = process.platform === 'win32' ? 'junction' : 'dir';
 const sourceRoot = path.resolve(process.env.STUDIO_STEAMHARNESS_SOURCE ?? path.join(ROOT, '..'));
 const proof = path.resolve(ROOT, process.env.STEAMHARNESS_UI_PROOF ?? '.studio/studio-mode-ui');
 await mkdir(proof, { recursive: true });
@@ -145,10 +146,10 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     check(`${language}: ordinary folder stays in IDE mode`);
 
     if (language === 'en') {
-      const geometry = await page.locator('.studio-mode-switcher').evaluate(switcher => {
+      const geometry = await page.locator('.studio-steam-window-chrome').evaluate(dock => {
         const shell = document.createElement('div'); shell.className = 'monaco-workbench mac';
         shell.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:35px;';
-        const left = switcher.parentElement.cloneNode(true);
+        const left = dock.cloneNode(true);
         left.style.cssText = 'width:360px;height:152px;';
         shell.append(left);
         const slot = left.querySelector('.studio-project-caption');
@@ -287,8 +288,8 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     model.listen(0, '127.0.0.1'); await once(model, 'listening');
     const project = path.join(folder, 'conversation'); await mkdir(project);
     await mkdir(path.join(project, 'node_modules/@steamharness'), { recursive: true });
-    await symlink(path.join(sourceRoot, 'core'), path.join(project, 'node_modules/steamharness'), 'dir');
-    await symlink(path.join(sourceRoot, 'cli'), path.join(project, 'node_modules/@steamharness/cli'), 'dir');
+    await symlink(path.join(sourceRoot, 'core'), path.join(project, 'node_modules/steamharness'), projectDependencyLink);
+    await symlink(path.join(sourceRoot, 'cli'), path.join(project, 'node_modules/@steamharness/cli'), projectDependencyLink);
     await writeFile(path.join(project, 'index.ts'), `import type { RuntimeApi } from 'steamharness/runtime-api';
 declare const steamharness: RuntimeApi;
 export const executor = steamharness.defineBot({ engine: 'agent', agent: { modelSource: 'project', model: 'mode-fixture', tools: [] } });
@@ -326,11 +327,26 @@ export default executor;`);
     if (process.env.STEAMHARNESS_UI_FOCUS === 'project-window') {
       const dock = page.locator('.studio-steam-window-chrome');
       const title = dock.locator('.studio-project-name > span:first-child');
+      const search = page.locator('.studio-project-search');
       const shot = name => page.screenshot({ path: path.join(proof, `${language}-project-${name}.png`) });
       const expectRail = async expanded => {
         await page.waitForFunction(expanded => document.querySelector('.studio-steam-window-chrome').classList.contains('studio-rail-open') === expanded, expanded);
-        for (const button of [ide, steam, dock.locator('.studio-project-search'), dock.locator('.studio-project-name')]) {
+        const inSidebar = expanded && !(await dock.locator('.studio-mode-switcher.steam').count());
+        const controls = page.locator(inSidebar ? '.studio-project-header > .studio-rail-slot' : '.studio-steam-window-chrome');
+        await controls.locator('.studio-mode-switcher').waitFor();
+        await controls.locator('.studio-project-search').waitFor();
+        for (const button of [ide, steam, search, dock.locator('.studio-project-name')]) {
           await button.click({ trial: true, timeout: 5000 });
+        }
+        if (inSidebar) {
+          const activities = page.locator('.studio-project-header > .composite-bar-container');
+          const [modeBounds, searchBounds, activityBounds] = await Promise.all(
+            [controls.locator('.studio-mode-switcher'), search, activities].map(locator => locator.boundingBox()));
+          assert.ok(modeBounds && searchBounds && activityBounds);
+          assert.ok(modeBounds.y + modeBounds.height <= searchBounds.y);
+          assert.ok(searchBounds.y + searchBounds.height <= activityBounds.y,
+            'The switcher and search must leave the native activity bar unobstructed');
+          await activities.locator('.action-item[data-studio-label]:visible').first().click({ trial: true, timeout: 5000 });
         }
       };
       await command('workbench.view.explorer');
@@ -376,7 +392,7 @@ export default executor;`);
       await page.locator('.studio-title-tabs').waitFor({ state: 'detached' });
       await command('workbench.action.joinAllGroups');
       await page.locator('.studio-title-tabs .tab.active').waitFor();
-      await dock.locator('.studio-project-search').click();
+      await search.click();
       await page.locator('.quick-input-widget input').first().waitFor();
       await page.keyboard.press('Escape');
       await dock.locator('.studio-sidebar-toggle').click();
@@ -1868,8 +1884,8 @@ export default executor;`);
     await page.locator('.quick-input-widget').waitFor(); await page.locator('.quick-input-widget input').press('Escape');
     const otherProject = path.join(directory, 'external-project'); await mkdir(otherProject);
     await mkdir(path.join(otherProject, 'node_modules/@steamharness'), { recursive: true });
-    await symlink(path.join(sourceRoot, 'core'), path.join(otherProject, 'node_modules/steamharness'), 'dir');
-    await symlink(path.join(sourceRoot, 'cli'), path.join(otherProject, 'node_modules/@steamharness/cli'), 'dir');
+    await symlink(path.join(sourceRoot, 'core'), path.join(otherProject, 'node_modules/steamharness'), projectDependencyLink);
+    await symlink(path.join(sourceRoot, 'cli'), path.join(otherProject, 'node_modules/@steamharness/cli'), projectDependencyLink);
     await copyFile(path.join(project, 'index.ts'), path.join(otherProject, 'index.ts'));
     await copyFile(path.join(project, 'configuration.json'), path.join(otherProject, 'configuration.json'));
     const otherManifest = structuredClone(manifest); otherManifest.id = '71d1bc8c-7701-4a75-9ab0-1e301c353239'; otherManifest.name = 'external-tool-project';
@@ -1934,7 +1950,15 @@ export default executor;`);
   } finally {
     await writeFile(path.join(proof, `${language}-console.json`), JSON.stringify({ consoleMessages }, null, 2));
     await browser?.close();
-    if (child?.pid) { try { process.kill(-child.pid, 'SIGTERM'); } catch {} }
+    if (child?.pid) {
+      try {
+        if (process.platform === 'win32') {
+          execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        } else {
+          process.kill(-child.pid, 'SIGTERM');
+        }
+      } catch {}
+    }
     if (model) { model.closeAllConnections(); await new Promise(resolve => model.close(resolve)); }
     await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
