@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "de013798762939eeade1dc650bb049f2d79ac398",
+  "commit": "09e9655ae925faf6e1d9244378a6d7411bea29ad",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -241,6 +241,7 @@
     "0244-studio-project-window.patch": "f14281de1c292213fe7a0e9bec0b3737cdec9a715bd48148d86e5db66c302348",
     "0245-studio-project-window-review.patch": "0796b1a91c8b4d1dff422d79cc64f511fb0089a64005511cdb5d2baade10232d",
     "0246-studio-project-rail-layout.patch": "f4ff248d4f52c28293589972835013add3c0b5f9ba4021ff3677633b284dd159",
-    "0247-studio-mode-transition-controls.patch": "f60c10de77df4d90d1d532d32757f3ff2613b43d3de9bc08dde795e67cba7fbd"
+    "0247-studio-mode-transition-controls.patch": "f60c10de77df4d90d1d532d32757f3ff2613b43d3de9bc08dde795e67cba7fbd",
+    "0248-studio-project-navigation-and-split-tabs.patch": "0d4a47d35e191b89e44ddeef3ad867c5d12ffaf8e415c0d2cfc871483f9b127d"
   }
 }

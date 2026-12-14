@@ -3,7 +3,6 @@ import { t } from './localization';
 import type { Project } from './workflow-types';
 
 const toolTitles = {
-  info: 'Project Information',
   assistant: 'Assistant', versions: 'Versions', trace: 'Run Trace',
 } as const;
 export type InstanceTool = keyof typeof toolTitles;
@@ -26,8 +25,10 @@ export class ToolInstances implements vscode.Disposable {
       vscode.commands.registerCommand('studio.selectToolInstanceProject', async (kind?: string) => {
         const active = [...this.panels].find(([panel]) => panel.active && (!kind || panel.viewType === `studio.tool.${kind}`))?.[1];
         if (active?.tool.selectProject) { await active.tool.selectProject(); }
-        else { await vscode.commands.executeCommand(kind === 'versions' ? 'studio.selectVersionsProject' : 'studio.selectInfoProject'); }
+        else if (kind === 'versions') { await vscode.commands.executeCommand('studio.selectVersionsProject'); }
       }),
+      // A saved secondary information tab from an older version has no view provider now.
+      vscode.window.registerWebviewPanelSerializer('studio.tool.info', { deserializeWebviewPanel: async panel => panel.dispose() }),
       ...Object.keys(toolTitles).filter(kind => kind !== 'versions' || platform).map(kind => vscode.window.registerWebviewPanelSerializer(`studio.tool.${kind}`, {
         deserializeWebviewPanel: (panel, state) => this.attach(kind as InstanceTool, panel,
           state && typeof state === 'object' && 'projectUri' in state && typeof state.projectUri === 'string' ? { projectUri: state.projectUri } : undefined, true),

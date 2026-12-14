@@ -105,7 +105,7 @@ try {
     if (request.url().includes('/api/message')) requests.push(request.postDataJSON()?.type);
   });
   await page.goto(`${origin}/?folder=${encodeURIComponent(project)}`, { waitUntil: 'domcontentloaded' });
-  await page.locator('.studio-titlebar-primary-run').click({ timeout: 60_000 });
+  await page.locator('.studio-mode-toggle:enabled').click({ timeout: 60_000 });
   const botFrame = async () => until(async () => {
     for (const frame of page.frames()) {
       if (frame.url().includes('/entries/main/') && await frame.locator('#message:enabled').isVisible().catch(() => false)) return frame;

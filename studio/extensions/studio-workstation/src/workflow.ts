@@ -12,7 +12,6 @@ import { projectFrameHtml, projectOpeningHtml, projectConversationId, type Proje
 import { AssistantViewProvider, type AssistantConversation, type BotManagementPanel } from './assistant-view';
 import { ToolInstances } from './tool-instances';
 import { TraceView } from './workflow-trace-view';
-import { InfoView } from './workflow-info-view';
 import { resourceProjectDirectories } from './project-catalog';
 import { assistantWorkspaceAvailable } from './assistant-workspace';
 import { bindProjectClipboard } from './workflow-clipboard';
@@ -170,7 +169,6 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     projectWindows.update(provider.projects, activeProject());
     const target = currentProject();
     trace.update(provider.projects, target);
-    void info.update(provider.projects, target);
     toolInstances.update(provider.projects, target);
     updateRuntimeDependencyStatus?.();
     void vscode.commands.executeCommand('setContext', 'studio.projectAvailable', !!target);
@@ -747,7 +745,6 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       return release;
     } catch (error) { release.dispose(); throw error; }
   };
-  const info = new InfoView(context, true, context.subscriptions, appearance);
   const toolInstances = new ToolInstances(context, (kind, subscriptions, restored) => {
     if (kind === 'trace') {
       const instance = new TraceView(context, openProject, output, trace, subscriptions);
@@ -758,9 +755,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, restored ? 'restore' : 'new'), false, subscriptions);
       return { update() {}, resolve: view => instance.resolveWebviewView(view) };
     }
-    const instance = new InfoView(context, false, subscriptions, appearance);
-    return { update: (projects, preferred) => instance.update(projects, preferred), resolve: view => instance.resolveWebviewView(view),
-      selectProject: () => instance.selectProject() };
+    throw new Error(t('The project entry has changed or is no longer available.'));
   }, false);
   const inspectProjects = async (epoch: number): Promise<void> => {
     if (upgrading.size) { return; }

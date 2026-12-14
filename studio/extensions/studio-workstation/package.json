@@ -418,24 +418,6 @@
         "icon": "$(refresh)"
       },
       {
-        "command": "studio.selectInfoProject",
-        "title": "%command.selectInfoProject%",
-        "category": "Project",
-        "icon": "$(list-selection)"
-      },
-      {
-        "command": "studio.openInfoProjectSource",
-        "title": "%command.openInfoProjectSource%",
-        "category": "Project",
-        "icon": "$(json)"
-      },
-      {
-        "command": "studio.copyProjectInfoValue",
-        "title": "%command.copyProjectInfoValue%",
-        "category": "Project",
-        "icon": "$(copy)"
-      },
-      {
         "command": "studio.openProjectSource",
         "title": "%command.openProjectSource%",
         "category": "Project",
@@ -470,13 +452,6 @@
       }
     ],
     "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "studio-info",
-          "title": "%container.studio-info%",
-          "icon": "$(package)"
-        }
-      ],
       "panel": [
         {
           "id": "studio-trace",
@@ -491,14 +466,6 @@
           "id": "studio.projects",
           "name": "%view.studio.projects%",
           "when": "workspaceFolderCount != 0"
-        }
-      ],
-      "studio-info": [
-        {
-          "id": "studio.projectInfo",
-          "name": "%container.studio-info%",
-          "type": "webview",
-          "when": "studio.projectInfoAvailable"
         }
       ],
       "studio-trace": [
@@ -771,18 +738,8 @@
       ],
       "view/title": [
         {
-          "command": "studio.selectInfoProject",
-          "when": "view == studio.projectInfo && studio.projectInfoMultipleProjects",
-          "group": "navigation@1"
-        },
-        {
-          "command": "studio.openInfoProjectSource",
-          "when": "view == studio.projectInfo",
-          "group": "navigation@2"
-        },
-        {
           "command": "studio.refreshProjectView",
-          "when": "view == studio.projectInfo || view == studio.projects",
+          "when": "view == studio.projects",
           "group": "navigation@3"
         }
       ],
