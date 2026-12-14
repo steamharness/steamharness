@@ -122,6 +122,25 @@ it.each(['agent', 'llm'] as const)('%s Bot uses Studio host user models without 
     for (const secret of ['test-only-first-key', 'test-only-next-key']) {
       expect(view).not.toContain(secret); expect(exported).not.toContain(secret); expect(history).not.toContain(secret);
     }
+    if (engine === 'agent') {
+      // A new Studio build can start a second CLI before the old service exits.
+      const previous = app, sessionId = app.controller.current.id;
+      expect((await post({ type: 'ready', clientId: crypto.randomUUID() }))[0].conversationAccess.readOnly).toBe(false);
+      expect(previous.controller.hasRuns).toBe(true);
+      previous.hostDetached();
+      try {
+        app = await startWebServer({ ...options, host: { ...options.host, userSettings: updated } });
+        const clientId = crypto.randomUUID();
+        await expect.poll(async () => (await post({ type: 'ready', clientId }))[0], { timeout: 10_000 })
+          .toMatchObject({ activeId: sessionId, conversationAccess: { readOnly: false } });
+        expect(previous.controller.hasRuns).toBe(false);
+        await post({ type: 'send', clientId, sessionId, text: 'After reopen', params: {}, attachments: [] });
+        await expect.poll(() => app!.controller.current.messages.filter(message => message.role === 'assistant' && message.status === 'success').length,
+          { timeout: 12_000 }).toBe(4);
+        expect(calls).toHaveLength(4);
+        expect(transcripts.at(-1)).toMatch(/Follow-up.*Answer actual-two.*After reopen/);
+      } finally { await previous.close(); }
+    }
     if (engine === 'llm') {
       expect(app.controller!.current.agent).toBeUndefined();
       expect(app.controller!.current.messages.at(-1)?.tokenUsage?.run).toMatchObject({ calls: 1, totalTokens: 12 });

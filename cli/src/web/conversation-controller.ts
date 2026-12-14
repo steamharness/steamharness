@@ -34,7 +34,7 @@ interface ControllerOptions {
   log(message: string): void;
 }
 type CredentialPolicy = UserSettings['agent']['permissionPolicy'];
-interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; agentReady?: true; finished: Promise<void> }
+interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; parking?: true; agentReady?: true; finished: Promise<void> }
 interface PendingSave { promise: Promise<void>; resolve(): void; reject(error: unknown): void }
 const isLiveInput = (request?: InputRequest): boolean => !!(request?.credential || request?.credentialUse) || request?.metadata?.type === 'tool-approval' && request.metadata.live === true;
 type ForkIsolation = { replacements: { from: string; to: string }[]; files: Attachment[]; empty?: true };
@@ -160,19 +160,35 @@ export class ConversationController {
     if (!this.project.conversation?.durable?.enabled || !this.project.conversation.recovery?.enabled) return this.hasRuns;
     if (this.agentWaiters.size || this.draining.size || this.promoting.size || this.credentialPrompts.size) return true;
 
-    for (const [runId, task] of this.tasks) {
-      // The initial reply must have settled in this worker. A saved idle
-      // snapshot can still be present while a new worker is starting.
-      if (!task.agentReady || task.cancelled || task.stopping) return true;
-      const owner = this.sessions.find(session => session.id === task.sessionId);
-      const agent = owner?.agent;
-      const anchor = owner?.messages.find(message => message.runId === runId);
-      if (!agent || !anchor || !messageSettled(anchor) || anchor.recovering) return true;
-      if (agent.foreground || agent.contexts.some(context => context.foreground) || agent.tasks.length || agent.turns.some(pendingAgentInput)) return true;
-      if (this.sessions.some(session => (session.agentOwnerId ?? session.id) === task.sessionId
-        && (session.agentCommands?.length || session.messages.some(message => message.submittingInput || message.cancelRequested || message.recovering)))) return true;
-    }
+    for (const [runId, task] of this.tasks) if (!this.idleAgent(runId, task)) return true;
     return false;
+  }
+  private idleAgent(runId: string, task: RunTask): boolean {
+    // An idle snapshot from storage is not proof that the new worker has settled.
+    if (!task.agentReady || task.cancelled || task.stopping || task.parking) return false;
+    const owner = this.sessions.find(session => session.id === task.sessionId);
+    const agent = owner?.agent;
+    const anchor = owner?.messages.find(message => message.runId === runId);
+    if (!agent || !anchor || !messageSettled(anchor) || anchor.recovering) return false;
+    if (agent.foreground || agent.contexts.some(context => context.foreground) || agent.tasks.length || agent.turns.some(pendingAgentInput)) return false;
+    return !this.sessions.some(session => (session.agentOwnerId ?? session.id) === task.sessionId
+      && (session.agentCommands?.length || session.messages.some(message => message.pendingInput || message.submittingInput || message.cancelRequested || message.recovering)));
+  }
+  /** Park only idle, resumable workers. Their final save still needs the execution lease. */
+  parkIdleAgent(id: string): Promise<void> | undefined {
+    if (this.disposed || !this.runtime.suspend || !this.project.conversation?.durable?.enabled || !this.project.conversation.recovery?.enabled) return;
+    const owner = this.sessions.find(session => session.id === id);
+    const runId = owner?.activeRunId;
+    if (!runId || owner.origin || this.reloading.has(id)) return;
+    const task = this.tasks.get(runId);
+    if (!task || !this.idleAgent(runId, task)) return;
+    if ([...this.agentWaiters.values()].some(waiter => waiter.ownerId === id)
+      || [...this.credentialPrompts.values()].some(prompt => prompt.runId === runId)
+      || this.sessions.some(session => (session.agentOwnerId ?? session.id) === id && (session.queuedInputs?.length
+        || this.draining.has(session.id) || this.promoting.has(session.id) || this.isolating.has(session.id) || this.removing.has(session.id)))) return;
+    task.parking = true;
+    this.runtime.suspend(runId);
+    return task.finished;
   }
   get executingIds(): Set<string> { return new Set([...this.tasks.values()].map(task => task.sessionId)); }
   private blank(id: string = globalThis.crypto.randomUUID()): ConversationSession {
@@ -571,6 +587,7 @@ export class ConversationController {
         answer.modelRequest = modelRequests = { executionId: modelExecutionId, snapshot, ...(previous && { previous }) };
         this.changed();
       }) : this.runtime.run(request, onEvent));
+      if (task.parking) return;
       if (task.cancelled || this.disposed) { throw new Error(t("Stopped")); }
       for (const resolved of report.resolvedUserInputs ?? []) this.resolveUserInput(entry, answer, resolved);
       if (report.status === 'waiting_for_input' && report.pendingUserInput) {
@@ -615,6 +632,7 @@ export class ConversationController {
       if (answer.submittingInput && pending && report.status === 'failed') { answer.status = 'waiting_for_input'; answer.pendingInput = pending; }
       if (!answer.content && !answer.items?.length && report.status === 'success') { answer.content = report.result?.data === undefined ? t("Completed") : JSON.stringify(report.result.data, null, 2); }
     } catch (error) {
+      if (task.parking) return;
       const setupRequired = (error as { code?: string }).code === 'PROJECT_SERVER_SETUP_REQUIRED';
       const interrupted = this.project.conversation?.recovery?.enabled && !task.cancelled
         && (this.disposed || (error as { code?: string }).code === 'STEAMHARNESS_WORKER_INTERRUPTED');

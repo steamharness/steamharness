@@ -74,9 +74,10 @@ test('a detached project survives a host exit, shares compatible leases, and ref
   const originalSettings = settings('default-model', 'removed-model');
   const refreshedSettings = settings('default-model', 'new-model');
   await writeFile(path.join(cli, 'fixture.cjs'), `const { createServer } = require('node:http'), { existsSync, appendFileSync } = require('node:fs');
-    let auth, work, userSettings, status = 'idle';
+    let auth, work, userSettings, status = 'idle', detachments = 0;
     const server = createServer(async (req, res) => {
       if (req.url === '/user-settings') return res.end(JSON.stringify(userSettings));
+      if (req.url === '/detachments') return res.end(JSON.stringify(detachments));
       if (req.url === '/start' && status === 'idle') {
         status = 'running';
         work = setInterval(() => {
@@ -95,9 +96,11 @@ test('a detached project survives a host exit, shares compatible leases, and ref
     const lines = require('node:readline').createInterface({ input: process.stdin });
     lines.once('line', () => server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ type: 'ready', protocolVersion: 1,
       hostProtocolVersion: 1, localStorageVersion: 2, accountProtocolVersion: 1, entriesProtocolVersion: 1, userSettingsProtocolVersion: 1,
+      studioDetachProtocolVersion: process.env.STEAMHARNESS_STUDIO_CONTROL_BRIDGE_URL ? undefined : 1,
       url: 'http://127.0.0.1:' + server.address().port
       + '/entries/main/#session=' + 'a'.repeat(64), project: { id: ${JSON.stringify(id)}, entries: ${JSON.stringify(entries)} } }))));
     lines.on('line', line => { const msg = JSON.parse(line); if (msg.type === 'auth') auth = msg.connection?.accessToken;
+      if (msg.type === 'studio-detached') detachments++;
       if (msg.type === 'configure' || msg.type === 'user-settings') userSettings = msg.userSettings;
       if (msg.type === 'close') { clearInterval(work); server.close(); lines.close(); process.stdin.pause(); } });`);
   const options = { projectDir: project, dataDir: data, nodePath: process.execPath, theme: 'dark', surface: 'editor', expectedProjectId: id, entryId: 'main' };
@@ -142,7 +145,9 @@ test('a detached project survives a host exit, shares compatible leases, and ref
   attached.updateAuth({ serverUrl: 'https://test.invalid', accessToken: 'first-host' });
   await until(async () => (await request(url)).auth === 'first-host');
   await attached.close();
+  assert.equal(await request(url, '/detachments'), 0);
   const exited = once(window, 'exit', { signal }); window.kill('SIGKILL'); await exited;
+  assert.equal(await until(() => request(url, '/detachments')), 1);
   assert.deepEqual(await request(url, '/user-settings'), originalSettings);
   const resumed = await connect(manager, 'main', undefined, refreshedSettings);
   await waitForSettings(resumed.ready.url, refreshedSettings);
@@ -181,6 +186,7 @@ test('a detached project survives a host exit, shares compatible leases, and ref
   const secondBridge = await startStudioControlBridge(async () => 'reopened window', signal);
   const second = await connect(manager, 'main', secondBridge);
   assert.equal(new URL(first.ready.url).origin, new URL(second.ready.url).origin);
+  assert.equal(await request(second.ready.url, '/detachments'), 0);
   assert.deepEqual(await request(second.ready.url, '/control'), { ok: true, value: 'reopened window' });
   await manager.stop(signal); await second.closed; await secondBridge.close();
   assert.equal((await request(isolated.ready.url)).status, 'idle');

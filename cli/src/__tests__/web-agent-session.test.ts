@@ -35,6 +35,30 @@ function fixture(configurationRevision?: () => number, userSettings?: () => impo
   return { controller, runtime, runs, snapshot, emit, start, finish, save };
 }
 
+it('parks only settled workers and preserves their answer across a normal suspension disconnect', async () => {
+  const f = fixture();
+  f.runtime.suspend = vi.fn(() => f.runs[0].fail(Object.assign(new Error('Parked'), { code: 'STEAMHARNESS_WORKER_INTERRUPTED' })));
+  await f.start('placed');
+  const owner = f.controller.current;
+  expect(f.controller.parkIdleAgent(owner.id)).toBeUndefined();
+  f.emit({ ...f.snapshot(), revision: 2 });
+  const child: ConversationSession = { id: 'child', agentOwnerId: owner.id, title: 'Child', messages: [{ role: 'assistant', content: '',
+    pendingInput: { requestId: 'approval', nodeName: 'gate', title: 'Approve?', params: [] } }] };
+  f.controller.sessions.push(child);
+  expect(f.controller.parkIdleAgent(owner.id)).toBeUndefined();
+  delete child.messages[0].pendingInput;
+  child.queuedInputs = [{ id: 'queued', text: 'Next', params: {}, attachments: [], createdAt: 1 }];
+  expect(f.controller.parkIdleAgent(owner.id)).toBeUndefined();
+  child.queuedInputs = [];
+  expect(f.runtime.suspend).not.toHaveBeenCalled();
+  const answer = structuredClone(owner.messages.at(-1));
+  await f.controller.parkIdleAgent(owner.id);
+  expect(f.runtime.suspend).toHaveBeenCalledOnce();
+  expect(owner.messages.at(-1)).toEqual(answer);
+  expect(owner.activeRunId).toBeUndefined();
+  expect(f.runtime.run).toHaveBeenCalledOnce();
+});
+
 it('routes successive credential receipts to the durable follow-up that requested them', async () => {
   const f = fixture(); await f.start('done', true);
   const entry = f.controller.current, initial = f.snapshot(), anchor = entry.messages[1];

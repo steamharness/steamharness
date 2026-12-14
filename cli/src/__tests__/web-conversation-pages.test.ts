@@ -31,6 +31,26 @@ it('expires a silent page even if a relay keeps its event stream connected', () 
   expect(detach).toHaveBeenCalledExactlyOnceWith('page');
 });
 
+it('skips the reconnect grace only when both Studio and the page have disconnected', () => {
+  const { pages, detach } = fixture();
+  const before = pages.touch('before', 'heartbeat')!;
+  const after = pages.touch('after', 'heartbeat')!;
+  const live = pages.touch('live', 'heartbeat')!;
+  pages.disconnect('before', before);
+  expect(before.aborted).toBe(false);
+  pages.hostDetached();
+  expect(before.aborted).toBe(true);
+  expect(after.aborted).toBe(false);
+  pages.disconnect('after', after);
+  expect(after.aborted).toBe(true);
+  pages.heartbeat('live');
+  pages.disconnect('live', live);
+  vi.advanceTimersByTime(2500);
+  expect(pages.touch('live', 'heartbeat')).toBe(live);
+  expect(detach.mock.calls).toEqual([['before'], ['after']]);
+  pages.close();
+});
+
 it('preserves short reconnects and ignores delayed requests from a closed document', () => {
   const { pages, detach } = fixture();
   const first = pages.touch('first', 'heartbeat')!;

@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import { startEntryWebServer } from '../web/server';
-import type { Project, Runtime } from '../web/workflow-types';
+import type { AgentSessionSnapshot } from 'steamharness/agent';
+import type { Project, Report, Runtime } from '../web/workflow-types';
 
 const services: Awaited<ReturnType<typeof startEntryWebServer>>[] = [];
 const directories: { directory: string; projectId: string }[] = [];
@@ -19,10 +20,10 @@ afterEach(async () => {
     await rm(path.join(os.homedir(), '.steamharness', 'configurations', 'snapshots', key), { recursive: true, force: true });
     await rm(directory, { recursive: true, force: true });
   }
-  vi.restoreAllMocks();
+  vi.restoreAllMocks(); vi.unstubAllEnvs();
 });
 
-it('persists and reopens offline history through the default host backend without runtime-storage HTTP requests', async () => {
+async function fixture() {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'steamharness-local-history-'));
   const projectId = randomUUID();
   directories.push({ directory, projectId });
@@ -55,8 +56,13 @@ it('persists and reopens offline history through the default host backend withou
     const auth = await fetch(`${app.origin}/api/session`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
     const cookie = auth.headers.get('set-cookie')!.split(';')[0];
     const post = (message: object) => fetch(`${app.origin}/api/message`, { method: 'POST', headers: { Cookie: cookie, Origin: app.origin, 'Content-Type': 'application/json' }, body: JSON.stringify(message) });
-    return { app, post };
+    return { app, post, cookie };
   };
+  return { directory, projectId, project, runtime, remoteRequests, start };
+}
+
+it('persists and reopens offline history through the default host backend without runtime-storage HTTP requests', async () => {
+  const { directory, projectId, runtime, remoteRequests, start } = await fixture();
   const first = await start();
   const sessionId = first.app.controller!.current.id;
   const response = await first.post({ type: 'send', sessionId, requestId: randomUUID(), text: 'Local message', params: {}, attachments: [] });
@@ -80,4 +86,79 @@ it('persists and reopens offline history through the default host backend withou
   await second.app.setHostConnection(undefined);
   expect(second.app.controller!.sessions.find(session => session.id === sessionId)?.draft?.text).toBe('Saved offline draft');
   expect(remoteRequests.some(url => url.includes('/api/runtime-storage'))).toBe(false);
+});
+
+async function writableState(events: Response) {
+  const reader = events.body!.getReader(), decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error('Stream closed before the conversation became writable.');
+      const lines = (buffer + decoder.decode(chunk.value, { stream: true })).split('\n');
+      buffer = lines.pop()!;
+      for (const line of lines) if (line.startsWith('data: ')) {
+        const state = JSON.parse(line.slice(6));
+        if (state.conversationAccess?.readOnly === false) return state;
+      }
+    }
+  } finally { await reader.cancel(); }
+}
+
+it.each(['leave', 'host exit during reply'])('returns a Studio conversation to a new service without refreshing (%s)', async exit => {
+  vi.stubEnv('STEAMHARNESS_WEB_HOST', 'studio');
+  const { project, runtime, start } = await fixture();
+  project.conversation = { engine: 'agent', durable: { enabled: true }, recovery: { enabled: true, startup: 'manual' } };
+  let finish!: (report: Report) => void, complete!: () => void;
+  vi.mocked(runtime.run).mockImplementation((request, emit) => new Promise(resolve => {
+    finish = resolve;
+    const snapshot: AgentSessionSnapshot = { version: 1, ownerId: 'owner', revision: 1, conversationId: 1, foreground: false,
+      backgroundCount: 0, epoch: 0, configuration: { version: 0, provider: 'fixture', model: 'model', effort: 'off' },
+      prompt: { hash: 'digest', version: 1 }, plan: { version: 0, items: [] }, tasks: [], history: [], contexts: [], receipts: [],
+      records: [], usage: [], conversations: [{ id: 1, title: 'Main', background: false }],
+      turns: [{ requestId: `${request.runId}:agent:build`, conversationId: 1, prompt: 'First', mode: 'reject', status: 'done',
+        epoch: 0, entryId: 1, answerId: 2, items: [{ id: 'result', title: 'Answer', content: 'Completed reply', contentType: 'markdown' }] }] };
+    const publish = (content: AgentSessionSnapshot) => emit({ type: 'node_chunk', chunk: { type: 'output_item_start',
+      item: { id: 'agent-session', content, metadata: { kind: 'agent-session' } } } });
+    publish({ ...snapshot, foreground: true, turns: snapshot.turns.map(turn => ({ ...turn, status: 'placed', items: [] })) });
+    complete = () => publish({ ...snapshot, revision: 2 });
+  }));
+  runtime.suspend = vi.fn(() => finish({ status: 'aborted' }));
+  const first = await start(), original = randomUUID(), replacement = randomUUID();
+  const sessionId = first.app.controller!.activeId;
+  const ready = async (service: typeof first, clientId: string) => (await (await service.post({ type: 'ready', clientId })).json()).messages[0];
+  const events = (service: typeof first, clientId: string) => fetch(`${service.app.origin}/api/events?clientId=${clientId}&conversationPage=1`,
+    { headers: { Cookie: service.cookie }, signal: AbortSignal.timeout(4000) });
+  try {
+    await ready(first, original);
+    const originalStream = await events(first, original);
+    expect((await first.post({ type: 'send', clientId: original, sessionId, requestId: randomUUID(), text: 'First', params: {}, attachments: [] })).status).toBe(200);
+    await vi.waitFor(() => expect(complete).toBeDefined());
+    if (exit === 'leave') complete();
+    expect((await first.post({ type: 'draft', clientId: original, sessionId, text: 'Next draft', attachments: [] })).status).toBe(200);
+    const second = await start();
+    expect((await ready(second, replacement)).conversationAccess).toEqual({ readOnly: true, reason: 'opened' });
+    const stream = await events(second, replacement);
+    if (exit === 'leave') {
+      expect((await fetch(`${first.app.origin}/api/conversation-page`, { method: 'POST', headers: { Cookie: first.cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'leave', clientId: original }) })).status).toBe(204);
+      await originalStream.body!.cancel();
+    } else {
+      first.app.hostDetached();
+      await originalStream.body!.cancel();
+      expect((await ready(second, replacement)).conversationAccess.readOnly).toBe(true);
+      expect(runtime.suspend).not.toHaveBeenCalled();
+      complete();
+    }
+    const restored = await writableState(stream);
+    expect(restored.activeId).toBe(sessionId);
+    expect(restored.sessions[0].draft.text).toBe('Next draft');
+    expect(restored.sessions[0].messages.at(-1)).toMatchObject({ status: 'success', content: 'Completed reply' });
+    expect((await second.post({ type: 'draft', clientId: replacement, sessionId, text: 'Continued' })).status).toBe(200);
+    expect(second.app.controller!.current.draft?.text).toBe('Continued');
+    expect(runtime.suspend).toHaveBeenCalledOnce();
+    expect(runtime.cancel).not.toHaveBeenCalled();
+    expect(runtime.run).toHaveBeenCalledOnce();
+    expect(runtime.dispose).not.toHaveBeenCalled();
+  } finally { finish?.({ status: 'success' }); }
 });

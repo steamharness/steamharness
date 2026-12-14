@@ -156,7 +156,11 @@ class ProjectProcess {
     this.control?.attach(socket, env);
     socket.once('close', () => {
       this.clients.delete(socket);
-      if (!this.clients.size) this.detachedAt = Date.now();
+      if (!this.clients.size) {
+        this.detachedAt = Date.now();
+        // Older CLIs close on unknown stdio messages. Keep the normal idle sweep for them.
+        if (this.ready?.studioDetachProtocolVersion === 1) this.write({ type: 'studio-detached' });
+      }
       if (this.webAppOwner === socket) { this.webAppOwner = undefined; this.write({ type: 'web-apps', webApps: {} }); }
       if (this.authOwner === socket) this.authOwner = undefined;
       if (this.pendingAuth?.socket === socket) this.pendingAuth = undefined;

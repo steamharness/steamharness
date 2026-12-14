@@ -260,6 +260,7 @@ export interface Runtime {
   deleteConversation(project: Project, conversationId: string): Promise<void>;
   cancelConversation(project: Project, conversationId: string): Promise<void>;
   cancel(runId?: string): void;
+  suspend?(runId: string): void;
   dispose(): void;
 }
 

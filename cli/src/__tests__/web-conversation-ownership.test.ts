@@ -195,6 +195,28 @@ it('shares only a trusted page writer while keeping view state and other pages i
   expect(one.select('foreign-view', 'topic').readOnly).toBe(true);
   one.detach('bot-view'); await one.assertWritable('topic', 'foreign-view');
 });
+
+it('keeps the scope while another page or edit is present and fences a returning page until the final save', async () => {
+  const f = fixture(id => id === 'child' ? 'root' : id), local = f.owner(), other = f.owner();
+  let saved!: () => void;
+  const park = vi.fn(() => new Promise<void>(resolve => { saved = resolve; }));
+  const update = () => local.update(new Set(['root']), new Set(), park);
+  await local.assertWritable('root', 'writer'); local.select('writer', 'root');
+  local.select('child-page', 'child');
+  const finish = await local.edit('root', 'writer', () => {});
+  local.execute('root'); local.detach('writer'); update();
+  local.detach('child-page'); update();
+  expect(park).not.toHaveBeenCalled();
+  finish(); update(); update();
+  expect(park).toHaveBeenCalledExactlyOnceWith('root');
+  expect(local.select('returning', 'root')).toEqual({ readOnly: true, reason: 'pending' });
+  const editing = local.edit('root', 'returning', () => {});
+  await expect(other.assertWritable('root')).rejects.toMatchObject({ code: 'CONVERSATION_OWNED_ELSEWHERE' });
+  saved(); (await editing)();
+  local.update(new Set(), new Set());
+  expect(local.select('returning', 'root')).toEqual({ readOnly: false });
+  local.detach('returning'); await other.assertWritable('root');
+});
 it('groups child execution with its root and retains an independent scope through its save', async () => {
   const f = fixture(id => id === 'child' ? 'root' : id), one = f.owner(), two = f.owner();
   await one.assertWritable('root', 'root-page'); one.select('root-page', 'root');

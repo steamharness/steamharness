@@ -202,6 +202,7 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
       return trackCall(() => target.hostTurn(input));
     },
     get manifest() { return manifest; }, get project() { return project(); },
+    hostDetached: () => { for (const entry of entries.values()) entry.hostDetached(); },
     get configurations() { return current()?.configurations; }, get controller() { return current()?.controller; },
     get restrictedConfigurationEntries() { return [...entries].filter(([, entry]) => entry.configurations?.state.profilePolicy).map(([id]) => id); },
     get webAppConfigurations() { return Object.fromEntries([...entries].filter(([, entry]) => entry.project.kanban?.webApp).map(([id, entry]) => [id, entry.kanbanController!.configuration()])); },

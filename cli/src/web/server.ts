@@ -100,6 +100,7 @@ export async function startEntryWebServer(options: WebOptions, sharedCredentials
     get running() { return current.running; },
     get reloadBusy() { return current.reloadBusy; },
     get pendingMessages() { return current.pendingMessages; },
+    hostDetached: () => current.hostDetached(),
     get origin() { return current.origin; }, get url() { return current.url; }, get project() { return current.project; },
     get configurations() { return current.configurations; }, get controller() { return current.controller; },
     readModelRequest: (sessionId: string, messageId: string, executionId: string) => restarting ? undefined : current.readModelRequest(sessionId, messageId, executionId),
@@ -401,7 +402,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       broadcastTimer = undefined;
       conversationRevision++;
       for (const listener of entryObservers) listener();
-      if (ownership && conversationController) ownership.update(conversationController.executingIds, new Set(conversationController.sessions.filter(sessionRunning).map(session => session.id)));
+      if (ownership && conversationController) ownership.update(conversationController.executingIds,
+        new Set(conversationController.sessions.filter(sessionRunning).map(session => session.id)),
+        hostKind === 'studio' && !closing && storageReady ? id => controller.parkIdleAgent(id) : undefined);
       activity?.changed();
       const writable = [...clients].filter(client => {
         if (blockedClients.has(client)) { pendingStates.add(client); return false; }
@@ -1677,6 +1680,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       return browserLogin.busy || !!projectController?.running || !!conversationController?.reloadBusy;
     },
     get pendingMessages() { return [...pendingMessages]; },
+    hostDetached: () => { if (hostKind === 'studio' && ownership) conversationPages?.hostDetached(); },
     origin, url: `${origin}${options.mount?.basePath ?? ""}/#session=${capability}`, project, configurations, controller, projectController, kanbanController,
     setHostUserSettings: async (value: UserSettings) => {
       const settings = parseUserSettings(value);

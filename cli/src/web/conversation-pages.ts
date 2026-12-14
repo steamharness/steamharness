@@ -6,7 +6,7 @@ const RECONNECT_GRACE_MS = 15_000;
 const CLOSED_PAGE_MS = 2 * HEARTBEAT_TIMEOUT_MS;
 
 type Stream = 'socket' | 'heartbeat';
-interface Page { lifetime: AbortController; stream?: Stream; timer?: ReturnType<typeof setTimeout> }
+interface Page { lifetime: AbortController; stream?: Stream; hostDetached?: boolean; timer?: ReturnType<typeof setTimeout> }
 
 /** Page presence is separate from the lease that protects an executing Bot. */
 export class ConversationPages {
@@ -23,18 +23,28 @@ export class ConversationPages {
     const page: Page = this.pages.get(id) ?? { lifetime: new AbortController() };
     this.pages.set(id, page);
     page.stream = stream ?? page.stream;
+    if (stream) page.hostDetached = false;
     this.arm(id, page);
     return page.lifetime.signal;
   }
 
   heartbeat(id: string): void {
     const page = this.pages.get(id);
-    if (page?.stream === 'heartbeat') this.arm(id, page);
+    if (page?.stream === 'heartbeat') { page.hostDetached = false; this.arm(id, page); }
+  }
+
+  /** Studio and its renderer can disconnect in either order. A live stream still counts. */
+  hostDetached(): void {
+    for (const [id, page] of this.pages) {
+      if (page.stream) page.hostDetached = true;
+      else this.remove(id);
+    }
   }
 
   disconnect(id: string, signal: AbortSignal): void {
     const page = this.pages.get(id);
     if (page?.lifetime.signal !== signal) return;
+    if (page.hostDetached) { this.remove(id); return; }
     page.stream = undefined;
     this.arm(id, page, RECONNECT_GRACE_MS);
   }

@@ -207,6 +207,14 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
       await delay(500, undefined, { signal });
     }
   };
+  const suspendWorker = (child: ChildProcess) => {
+    // Let the worker close IPC after parking. Closing both ends concurrently
+    // can leave ChildProcess's close event pending.
+    if (child.connected) child.send({ type: 'shutdown' }, error => { if (error) child.kill('SIGTERM'); });
+    else child.kill('SIGTERM');
+    const timer = setTimeout(() => { if (children.has(child)) child.kill('SIGKILL'); }, 5_000); timer.unref();
+    child.once('close', () => clearTimeout(timer));
+  };
   return {
     available: true,
     listSkills: (project, entrypointId) => invoke({ method: 'skills', project, entrypointId }),
@@ -253,18 +261,15 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
       const running = runId ? [active.get(runId)].filter((child): child is ChildProcess => !!child) : [...active.values()];
       for (const child of running) { child.kill('SIGTERM'); const timer = setTimeout(() => { if (children.has(child)) { child.kill('SIGKILL'); } }, 5_000); timer.unref(); }
     },
+    suspend: runId => {
+      const child = active.get(runId);
+      if (child) suspendWorker(child);
+    },
     dispose: () => {
       if (disposed) return;
       disposed = true;
       for (const cancellation of runCancellation.values()) cancellation.abort(new Error('Web runtime has stopped.'));
-      for (const child of children) {
-        // Let the worker close its IPC channel after parking the run. Closing
-        // both ends concurrently can leave ChildProcess's close event pending.
-        if (child.connected) child.send({ type: 'shutdown' }, error => { if (error) child.kill('SIGTERM'); });
-        else child.kill('SIGTERM');
-        const timer = setTimeout(() => { if (children.has(child)) child.kill('SIGKILL'); }, 5_000); timer.unref();
-        child.once('close', () => clearTimeout(timer));
-      }
+      for (const child of children) suspendWorker(child);
     },
   };
 }

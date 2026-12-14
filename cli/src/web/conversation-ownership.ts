@@ -4,9 +4,10 @@ import { t } from './localization';
 export interface ConversationAccess { readOnly: boolean; reason?: 'pending' | 'opened' | 'running' | 'host'; canTakeOver?: true; writerVersion?: string }
 interface Writer { id: string; version: string }
 interface Edit { writer: string; count: number; owner: Owner }
-interface Owner { lease: RuntimeHistoryLease; clients: Map<string, Writer>; edits: Map<string, Edit>; executing: boolean; running: boolean; retained: number }
+interface Owner { lease: RuntimeHistoryLease; clients: Map<string, Writer>; edits: Map<string, Edit>; executing: boolean; running: boolean; retained: number; viewed?: true; parking?: Promise<void> }
 const ownershipConflict = () => Object.assign(new Error(t('This conversation is open or running in another window. You can read it here or start a new conversation.')), { code: 'CONVERSATION_OWNED_ELSEWHERE' });
 function setWriter(owner: Owner, id: string, writer: string): void {
+  owner.viewed = true;
   if (owner.clients.get(id)?.id !== writer) owner.clients.set(id, { id: writer, version: crypto.randomUUID() });
 }
 
@@ -96,7 +97,8 @@ export class ConversationOwnership {
       if (current?.id === requested) return { readOnly: true, reason: 'pending' };
       return { readOnly: true, reason: owner.running ? 'running' : 'opened', ...(current && { canTakeOver: true, writerVersion: current.version }) };
     }
-    setWriter(owner, id, requested); return { readOnly: false };
+    setWriter(owner, id, requested);
+    return owner.parking ? { readOnly: true, reason: 'pending' } : { readOnly: false };
   }
   selectHostHistory(clientId: string): ConversationAccess {
     clearTimeout(this.disconnects.get(clientId)); this.disconnects.delete(clientId);
@@ -107,6 +109,7 @@ export class ConversationOwnership {
   }
   async assertWritable(id: string, clientId?: string): Promise<void> {
     const owner = await this.acquire(id);
+    if (owner?.parking) await owner.parking;
     this.assertWriter(owner, id, clientId);
     if (clientId) setWriter(owner, id, this.writer(clientId));
   }
@@ -119,6 +122,7 @@ export class ConversationOwnership {
   async edit(id: string, clientId: string | undefined, check: () => void): Promise<() => void> {
     check();
     const owner = await this.acquire(id);
+    if (owner?.parking) await owner.parking;
     check(); this.assertWriter(owner, id, clientId);
     const edit = clientId ? owner.edits.get(id) ?? { writer: this.writer(clientId), count: 0, owner } : undefined;
     if (edit) { edit.count++; owner.edits.set(id, edit); }
@@ -147,7 +151,7 @@ export class ConversationOwnership {
     owner.retained++;
     return () => {
       owner.retained--;
-      if (!owner.retained && !owner.executing && !owner.clients.size) this.changed();
+      if (!owner.retained && !owner.clients.size) this.changed();
     };
   }
   execute(id: string): boolean {
@@ -175,13 +179,21 @@ export class ConversationOwnership {
       if (!owner.retained && !owner.executing && !owner.clients.size && this.owners.get(id) === owner) this.release(id);
     };
   }
-  update(executing: Set<string>, running: Set<string>): void {
+  update(executing: Set<string>, running: Set<string>, parkIdle?: (scope: string) => Promise<void> | undefined): void {
     const executingScopes = new Set([...executing].map(id => this.scope(id)));
     const runningScopes = new Set([...running].map(id => this.scope(id)));
     for (const [id, owner] of this.owners) {
       if (!this.owns(id)) continue;
       owner.executing = executingScopes.has(id); owner.running = runningScopes.has(id);
-      if (!owner.retained && !owner.executing && !owner.clients.size) this.release(id);
+      if (owner.retained || owner.clients.size || owner.parking) continue;
+      if (!owner.executing) { this.release(id); continue; }
+      // Another page may still be observing this scope and about to become its writer.
+      if (!parkIdle || !owner.viewed || owner.running || [...this.selections.values()].some(selected => this.scope(selected) === id)) continue;
+      const parking = parkIdle(id);
+      if (parking) owner.parking = parking.finally(() => {
+        owner.parking = undefined;
+        if (this.owners.get(id) === owner) this.changed();
+      });
     }
   }
   disconnect(clientId: string, changed: () => void): void {
