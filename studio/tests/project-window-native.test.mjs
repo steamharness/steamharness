@@ -172,7 +172,8 @@ test('the project-window patch reproduces the kernel changes repeatedly without 
   const upstream = await kernelLock();
   const files = ['src/vs/platform/window/common/studioProjectWindow.ts', 'src/vs/platform/windows/electron-main/studioProjectWindow.ts',
     'src/vs/platform/native/electron-main/nativeHostMainService.ts', 'src/vs/platform/menubar/electron-main/menubar.ts',
-    'src/vs/workbench/services/host/browser/browserHostService.ts'];
+    'src/vs/workbench/services/host/browser/browserHostService.ts', 'src/vs/workbench/browser/parts/media/studioMode.css',
+    'src/vs/workbench/browser/parts/sidebar/sidebarPart.ts', 'src/vs/workbench/browser/parts/studioMode.ts'];
   const source = path.join(ROOT, upstream.path);
   const present = execFileSync('git', ['ls-tree', '-r', '--name-only', upstream.commit, '--', ...files], { cwd: source, encoding: 'utf8' }).trim().split('\n');
   for (const file of present.filter(Boolean)) {
@@ -194,8 +195,8 @@ test('the project-window patch reproduces the kernel changes repeatedly without 
     await writeFile(patch, relevant);
     patches.push(patch);
   }
-  const bytes = () => Promise.all(files.map(file => readFile(path.join(kernel, file), 'utf8')));
-  const expected = await Promise.all(files.map(file => readFile(path.join(source, file), 'utf8')));
+  const sources = directory => Promise.all(files.map(async file => (await readFile(path.join(directory, file), 'utf8')).replaceAll('\r\n', '\n')));
+  const expected = await sources(source);
   for (const patch of patches.reverse()) {
     try { git(['apply', '--reverse', '--check', patch]); }
     catch {
@@ -211,7 +212,7 @@ test('the project-window patch reproduces the kernel changes repeatedly without 
   const index = git(['write-tree']);
   for (let attempt = 0; attempt < 2; attempt++) {
     await applyPatches(fixture, kernel);
-    assert.deepEqual(await bytes(), expected);
+    assert.deepEqual(await sources(kernel), expected);
     assert.equal(git(['write-tree']), index);
   }
 });
