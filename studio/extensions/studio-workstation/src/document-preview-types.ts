@@ -26,9 +26,9 @@ export function isLatexDocument(source: string): boolean {
   return /\\(?:documentclass\b|documentstyle\b|begin\s*\{document\})/.test(uncommented);
 }
 
-export type PreviewMessage =
+export type PreviewMessage<Kind extends string = DocumentPreviewKind> =
   | { type: 'loading'; generation: number }
-  | { type: 'document'; generation: number; kind: DocumentPreviewKind; name: string; bytes: Uint8Array }
+  | { type: 'document'; generation: number; kind: Kind; name: string; bytes: Uint8Array }
   | { type: 'error'; generation: number; error: string };
 
 export function samePreviewBytes(previous: Uint8Array | undefined, next: Uint8Array): boolean {

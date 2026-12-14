@@ -1,7 +1,7 @@
 // Exercise the registered extension and its native Webview transport in a
 // headless workbench; renderer-only tests cannot detect extension identity loss.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { copyFile, glob, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
@@ -13,14 +13,16 @@ import { ROOT, assertUpstream } from '../scripts/distribution.mjs';
 import { startGateway } from '../scripts/web/gateway.mjs';
 
 const source = process.env.STUDIO_TEST_PREVIEW_FILES;
-assert.ok(source, 'Set STUDIO_TEST_PREVIEW_FILES to a folder containing PDF, DOCX, PPTX, XLSX, TEX and HEIC samples.');
+const modelVsix = process.env.STUDIO_TEST_MODEL_VSIX;
+const softwareView = modelVsix && process.env.STUDIO_TEST_MODEL_NO_GPU === '1';
+assert.ok(source, 'Set STUDIO_TEST_PREVIEW_FILES to a folder containing the sample files.');
 const languages = process.env.STUDIO_TEST_UI_LANGUAGE ? [process.env.STUDIO_TEST_UI_LANGUAGE] : ['en', 'zh-cn'];
 assert.ok(languages.every(language => ['en', 'zh-cn'].includes(language)));
 const upstream = await assertUpstream();
-const proofDir = path.join(ROOT, '.studio/document-preview-web');
+const proofDir = path.join(ROOT, softwareView ? '.studio/model-preview-software' : modelVsix ? '.studio/model-preview-web' : '.studio/document-preview-web');
 await mkdir(proofDir, { recursive: true });
 const names = await readdir(source), originals = new Map(), proof = { checks: [], screenshots: [] };
-for (const extension of ['pdf', 'docx', 'pptx', 'xlsx', 'tex', 'heic']) {
+for (const extension of modelVsix ? ['glb', 'stl'] : ['pdf', 'docx', 'pptx', 'xlsx', 'tex', 'heic']) {
   const name = names.find(name => name.toLowerCase().endsWith(`.${extension}`));
   assert.ok(name, `Missing ${extension} sample`);
   const bytes = await readFile(path.join(source, name));
@@ -51,6 +53,65 @@ async function painted(canvas) {
   }));
 }
 
+async function checkModel(page, frame, extension, language) {
+  const surface = frame.locator(softwareView ? '.model-view > svg' : '.model-view > canvas');
+  await surface.waitFor();
+  // Read rendered pixels from a screenshot: WebGL doesn't preserve its back buffer.
+  const pixels = async () => page.evaluate(async base64 => {
+    const png = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([png]));
+    const ctx = new OffscreenCanvas(160, 120).getContext('2d');
+    ctx.drawImage(image, 0, 0, 160, 120); image.close();
+    const { data } = ctx.getImageData(0, 0, 160, 120);
+    let painted = 0, edge = 0, hash = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const x = i / 4 % 160, y = Math.floor(i / 640);
+      if (Math.abs(data[i] - data[0]) + Math.abs(data[i+1] - data[1]) + Math.abs(data[i+2] - data[2]) > 40) {
+        ++painted; if (!x || x === 159 || !y || y === 119) ++edge;
+        hash += i * data[i + 1];
+      }
+    }
+    return painted > 150 && !edge ? hash : undefined;
+  }, (await surface.screenshot()).toString('base64'));
+  const original = page.viewportSize();
+  const toggled = [];
+  async function toggle(key) {
+    await page.locator('.part.editor .tab.active').first().click();
+    await page.keyboard.press(key);
+  }
+  for (const [mode, size] of [['desktop', original], ['narrow', { width: 390, height: 810 }]]) {
+    if (mode === 'narrow') {
+      for (const [part, key] of [['auxiliarybar', 'ControlOrMeta+Alt+b'], ['sidebar', 'ControlOrMeta+b']]) {
+        const sidebar = page.locator(`.part.${part}`);
+        if (await sidebar.isVisible()) {
+          await toggle(key); toggled.push(key);
+          await sidebar.waitFor({ state: 'hidden', timeout: 4_000 });
+        }
+      }
+    }
+    await page.setViewportSize(size);
+    const initial = await until(pixels, 'Expected a non-empty framed model', 10_000);
+    const shot = `${language}-${extension}-${mode}.png`;
+    await page.screenshot({ path: path.join(proofDir, shot) }); proof.screenshots.push(shot);
+    const box = await surface.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down(); await page.mouse.move(box.x + box.width * 0.61, box.y + box.height * 0.56, { steps: 5 }); await page.mouse.up();
+    await until(async () => { const next = await pixels(); return next && next !== initial; }, 'Drag did not rotate the model', 5_000);
+    const reset = frame.getByRole('button', { name: language === 'zh-cn' ? '重置视角' : 'Reset view' });
+    await reset.click(); await frame.locator('.codicon-zoom-out').click();
+    await until(async () => { const next = await pixels(); return next && next < initial; }, 'Zoom out did not change the model', 5_000);
+    await reset.click();
+  }
+  await page.setViewportSize(original);
+  for (const key of toggled.reverse()) await toggle(key);
+  if (softwareView) {
+    assert.match(await frame.locator('.model-tools').innerText(), /WebGL/);
+  } else {
+    const wire = frame.getByRole('button', { name: language === 'zh-cn' ? '线框' : 'Wireframe' });
+    await wire.click(); assert.equal(await wire.getAttribute('aria-pressed'), 'true'); await wire.click();
+  }
+}
+
 for (const language of languages) {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-preview-web-')));
   const folder = path.join(directory, 'files'), extensions = path.join(directory, 'extensions');
@@ -68,6 +129,12 @@ for (const language of languages) {
         if(!extension)throw new Error('Studio extension is unavailable');await extension.activate();result={ready:true,language:vscode.env.language};
       }catch(error){result={error:error.message};}await fs.writeFile(process.env.STUDIO_TEST_PREVIEW_READY,JSON.stringify(result));};`);
     for (const { name } of originals.values()) await copyFile(path.join(source, name), path.join(folder, name));
+    if (modelVsix) {
+      execFileSync(process.execPath, ['out/server-main.js', '--server-data-dir', path.join(directory, 'server'),
+        '--extensions-dir', extensions, '--install-extension', path.resolve(modelVsix)], {
+        cwd: upstream.directory, env: { ...process.env, HOME: directory, USERPROFILE: directory, VSCODE_DEV: '1', NODE_ENV: 'development' },
+      });
+    }
     const settings = path.join(directory, '.steamharness/studio/User');
     await mkdir(settings, { recursive: true });
     await writeFile(path.join(settings, 'settings.json'), JSON.stringify({ 'extensions.autoUpdate': false }));
@@ -101,8 +168,8 @@ for (const language of languages) {
     await writeFile(registry, JSON.stringify(gateway.registry), { mode: 0o600 });
     const [origin] = gateway.getStatus().localUrls;
     browser = await chromium.launch({ channel: process.env.STEAMHARNESS_UI_BROWSER ?? 'chrome', headless: true,
-      args: ['--disable-features=LocalNetworkAccessChecks'] });
-    const context = await browser.newContext({ locale: language === 'zh-cn' ? 'zh-CN' : 'en-US', viewport: { width: 1440, height: 1220 } });
+      args: ['--disable-features=LocalNetworkAccessChecks', ...(modelVsix ? [softwareView ? '--disable-webgl' : '--enable-unsafe-swiftshader'] : [])] });
+    const context = await browser.newContext({ locale: language === 'zh-cn' ? 'zh-CN' : 'en-US', viewport: { width: 1440, height: modelVsix ? 900 : 1220 } });
     await context.addCookies([{ name: 'vscode.nls.locale', value: language, domain: '127.0.0.1', path: '/' }]);
     await context.addInitScript(locale => { globalThis._VSCODE_NLS_LANGUAGE = locale; }, language);
     page = await context.newPage(); page.setDefaultTimeout(45_000);
@@ -126,7 +193,9 @@ for (const language of languages) {
       assert.equal(await frame.locator('#preview-app').getAttribute('data-kind'), kind);
       assert.equal(await frame.locator('.preview-readonly').innerText(), language === 'en' ? 'Read-only' : '只读');
       assert.equal(await frame.locator('#preview-content [contenteditable=true]').count(), 0);
-      if (extension === 'pdf') {
+      if (modelVsix) {
+        await checkModel(page, frame, extension, language);
+      } else if (extension === 'pdf') {
         await painted(frame.locator('.preview-page canvas').first());
         await frame.locator('.textLayer span').first().waitFor();
         assert.ok((await frame.locator('.textLayer').allTextContents()).join('').trim());

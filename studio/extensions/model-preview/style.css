@@ -1,0 +1,11 @@
+.model-view {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--vscode-editor-background) 95%, var(--vscode-editor-foreground));
+}
+.model-view > canvas, .model-view > svg { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.model-view > :active { cursor: grabbing; }
+.preview-tools > .model-tools { gap: 4px; justify-content: center; }
+.model-tools .icon-button[aria-pressed=true] { color: var(--vscode-inputOption-activeForeground); background: var(--vscode-inputOption-activeBackground); }
+.model-tools .preview-format { white-space: normal; }

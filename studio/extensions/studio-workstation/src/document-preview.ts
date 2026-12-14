@@ -3,7 +3,7 @@ import { t } from './localization';
 import { localizationHtml } from './localization-host';
 import { webviewContextMenu } from './webview-context-menu';
 import { DOCUMENT_PREVIEW_LIMIT, LATEX_PREVIEW_LIMIT, DOCUMENT_PREVIEW_VIEW, FORMULA_PREVIEW_VIEW,
-  documentPreviewKind, documentPreviewView, type DocumentPreviewKind, type PreviewMessage } from './document-preview-types';
+  documentPreviewKind, documentPreviewView, type PreviewMessage } from './document-preview-types';
 
 class PreviewDocument implements vscode.CustomDocument {
   private readonly changed = new vscode.EventEmitter<void>();
@@ -13,7 +13,7 @@ class PreviewDocument implements vscode.CustomDocument {
   private disposed = false;
   revision = 0;
 
-  constructor(readonly uri: vscode.Uri, readonly kind: DocumentPreviewKind, private readonly onDispose: () => void) {
+  constructor(readonly uri: vscode.Uri, readonly kind: string, private readonly onDispose: () => void) {
     // Watch the parent so an editor's atomic rename/save does not detach the watch.
     this.watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.joinPath(uri, '..'), '*'));
     const invalidate = (changed: vscode.Uri): void => {
@@ -45,11 +45,15 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
   private readonly documents = new Set<PreviewDocument>();
   private readonly sessions = new Set<PreviewSession>();
 
-  constructor(private readonly context: vscode.ExtensionContext) {}
+  // Optional VSIXs have their own selectors and must not register the built-in extension's menu commands.
+  constructor(private readonly context: vscode.ExtensionContext, private readonly editor: {
+    kind(path: string): string | undefined;
+    menu?: typeof webviewContextMenu;
+  } = { kind: documentPreviewKind, menu: webviewContextMenu }) {}
 
   async openCustomDocument(uri: vscode.Uri, _context: vscode.CustomDocumentOpenContext, token: vscode.CancellationToken): Promise<PreviewDocument> {
     if (token.isCancellationRequested) { throw new vscode.CancellationError(); }
-    const kind = documentPreviewKind(uri.path);
+    const kind = this.editor.kind(uri.path);
     if (!kind) { throw new Error(t('This file format cannot be previewed.')); }
     const document = new PreviewDocument(uri, kind, () => this.documents.delete(document));
     this.documents.add(document);
@@ -62,7 +66,7 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
     panel.webview.options = { enableScripts: true, localResourceRoots: [root] };
     const nonce = globalThis.crypto.randomUUID().replace(/-/g, '');
     const asset = (name: string): string => panel.webview.asWebviewUri(vscode.Uri.joinPath(root, name)).toString();
-    panel.webview.html = `<!DOCTYPE html><html lang="${vscode.env.language}"><head>${webviewContextMenu(this.context, panel)}<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    panel.webview.html = `<!DOCTYPE html><html lang="${vscode.env.language}"><head>${this.editor.menu?.(this.context, panel) ?? ''}<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data: blob:; style-src ${panel.webview.cspSource} 'unsafe-inline'; font-src ${panel.webview.cspSource} data:; script-src 'nonce-${nonce}' ${panel.webview.cspSource} 'wasm-unsafe-eval'; worker-src ${panel.webview.cspSource} blob:; connect-src ${panel.webview.cspSource} data: blob:; frame-src 'self' blob:;">
       <link rel="stylesheet" href="${asset('codicons/codicon.css')}"><link rel="stylesheet" href="${asset('document-preview/main.css')}">
       </head><body><div id="preview-app"></div>${localizationHtml(nonce)}<script type="module" nonce="${nonce}" src="${asset('document-preview/main.js')}"></script></body></html>`;
@@ -71,7 +75,7 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
     let renderedRevision: number | undefined, loadingRevision: number | undefined;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const listeners: vscode.Disposable[] = [];
-    const send = (message: PreviewMessage): Thenable<boolean> => disposed ? Promise.resolve(false) : panel.webview.postMessage(message);
+    const send = (message: PreviewMessage<string>): Thenable<boolean> => disposed ? Promise.resolve(false) : panel.webview.postMessage(message);
     const refresh = async (force = true): Promise<void> => {
       clearTimeout(refreshTimer); refreshTimer = undefined;
       if (!ready || disposed || !panel.visible) { return; }

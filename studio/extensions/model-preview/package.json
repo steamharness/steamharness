@@ -1,0 +1,27 @@
+{
+  "name": "model-preview",
+  "publisher": "steamharness",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "0.1.0",
+  "license": "MIT",
+  "files": ["dist/**", "package.nls*.json", "LICENSE"],
+  "repository": { "type": "git", "url": "https://github.com/steamharness/steamharness.git" },
+  "engines": { "vscode": "^1.100.0" },
+  "categories": ["Other"],
+  "main": "./dist/extension.js",
+  "browser": "./dist/extension.js",
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": { "supported": true }
+  },
+  "contributes": {
+    "customEditors": [{
+      "viewType": "steamharness.modelPreview",
+      "displayName": "%editor%",
+      "priority": "default",
+      "selector": [{ "filenamePattern": "*.glb" }, { "filenamePattern": "*.stl" }]
+    }]
+  }
+}
