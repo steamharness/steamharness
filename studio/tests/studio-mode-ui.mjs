@@ -22,6 +22,12 @@ const toolsToggleOnly = process.env.STEAMHARNESS_UI_FOCUS === 'tools-toggle';
 const steamChromeOnly = process.env.STEAMHARNESS_UI_FOCUS === 'steam-chrome';
 const attachmentPreviewOnly = process.argv.includes('--attachment-preview');
 const projectDependencyLink = process.platform === 'win32' ? 'junction' : 'dir';
+const windows = process.platform === 'win32';
+const setTerminalProbe = value => windows ? `$env:STEAMHARNESS_MODE_TEST = '${value}'` : `export STEAMHARNESS_MODE_TEST='${value}'`;
+const writeTerminalProbe = filename => {
+  if (windows) { return `[IO.File]::WriteAllText('${filename.replaceAll("'", "''")}', $env:STEAMHARNESS_MODE_TEST)`; }
+  return `printf '%s' "$STEAMHARNESS_MODE_TEST" > '${filename.replaceAll("'", "'\\''")}'`;
+};
 const sourceRoot = path.resolve(process.env.STUDIO_STEAMHARNESS_SOURCE ?? path.join(ROOT, '..'));
 const proof = path.resolve(ROOT, process.env.STEAMHARNESS_UI_PROOF ?? '.studio/studio-mode-ui');
 await mkdir(proof, { recursive: true });
@@ -66,6 +72,7 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     await mkdir(folder); await mkdir(home); await mkdir(extension, { recursive: true }); await mkdir(path.join(folder, '.vscode'));
     await writeFile(path.join(folder, '.vscode/settings.json'), JSON.stringify({ 'editor.editContext': false,
       'window.autoDetectColorScheme': false, 'workbench.startupEditor': 'none', 'files.autoSave': 'off', 'git.enabled': false,
+      ...(windows ? { 'terminal.integrated.defaultProfile.windows': 'PowerShell' } : {}),
       ...(titlebarOnly ? { 'workbench.notifications.position': 'top-right', 'workbench.notifications.showInTitleBar': true, 'workbench.layoutControl.type': 'both' } : {}) }));
     await writeProjectFixture(path.join(extension, 'package.json'), JSON.stringify({ name: 'mode-test', publisher: 'studio-test', version: '0.0.1',
       engines: { vscode: '^1.140.0' }, main: './extension.cjs', extensionKind: ['workspace'], activationEvents: ['onStartupFinished'] }));
@@ -1004,7 +1011,7 @@ export default executor;`);
       await until(async () => (await call({ action: 'state' })).terminals.length, count => count === 0, 'The shell regression must start without existing terminals');
       await command('workbench.action.terminal.new');
       await page.locator('.part.panel .integrated-terminal').waitFor();
-      await call({ action: 'terminalInput', text: `export STEAMHARNESS_MODE_TEST='native-${language}'` });
+      await call({ action: 'terminalInput', text: setTerminalProbe(`native-${language}`) });
       await command('studio.enterSteamMode'); await command('studio.internalOpenSteamTool', 'terminal');
       await native('terminal').locator('.terminal-editor').waitFor();
       await until(() => native('terminal').locator('.tab').count(), count => count === 1, 'The panel terminal did not become a native tool tab');
@@ -1021,8 +1028,7 @@ export default executor;`);
       await command('studio.enterIdeMode'); await command('workbench.action.terminal.focus');
       await page.locator('.part.panel .integrated-terminal').waitFor();
       const terminalProbe = path.join(directory, 'native-terminal.txt');
-      const quotedProbe = `'${terminalProbe.replaceAll("'", "'\\''")}'`;
-      await call({ action: 'terminalInput', text: `printf '%s' "$STEAMHARNESS_MODE_TEST" > ${quotedProbe}` });
+      await call({ action: 'terminalInput', text: writeTerminalProbe(terminalProbe) });
       await until(async () => await exists(terminalProbe) ? readFile(terminalProbe, 'utf8') : undefined, value => value === `native-${language}`, 'Native tool tabs lost the existing shell session');
       await command('workbench.action.terminal.killAll');
       check(`${language}: native terminal children create and end sessions while category close and IDE round trips retain the original shell`);
@@ -1812,7 +1818,7 @@ export default executor;`);
 
     await command('workbench.action.terminal.focus');
     await page.locator('.part.panel .integrated-terminal').waitFor();
-    await call({ action: 'terminalInput', text: `export STEAMHARNESS_MODE_TEST='mode-${language}'` });
+    await call({ action: 'terminalInput', text: setTerminalProbe(`mode-${language}`) });
     await command('studio.enterSteamMode');
     await command('workbench.action.terminal.focus');
     await page.locator('.studio-steam-editors[data-tool=terminal]:visible .terminal-editor').first().waitFor();
@@ -1841,8 +1847,7 @@ export default executor;`);
     await command('workbench.action.terminal.focus');
     await page.locator('.part.panel .integrated-terminal').waitFor();
     const terminalProbe = path.join(directory, 'terminal-session.txt');
-    const quotedProbe = `'${terminalProbe.replaceAll("'", "'\\''")}'`;
-    await call({ action: 'terminalInput', text: `printf '%s' "$STEAMHARNESS_MODE_TEST" > ${quotedProbe}` });
+    await call({ action: 'terminalInput', text: writeTerminalProbe(terminalProbe) });
     await until(async () => await exists(terminalProbe) ? readFile(terminalProbe, 'utf8') : undefined,
       value => value === `mode-${language}`, 'Mode changes lost the existing shell session');
     await command('workbench.action.terminal.killAll');
