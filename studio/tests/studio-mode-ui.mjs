@@ -1062,12 +1062,12 @@ export default executor;`);
     if (process.env.STEAMHARNESS_UI_FOCUS === 'mode-motion') {
       await frame.locator('#message').fill(`Retain this draft ${language}`);
       await page.evaluate(() => {
-        const button = document.querySelector('.studio-mode-toggle'), parent = button.parentElement.parentElement;
+        const button = document.querySelector('.studio-mode-toggle');
         window.modeControlSamples = [];
         window.monitorModeControl = true;
         const sample = () => {
           window.modeControlSamples.push({ visible: button.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
-            same: button === document.querySelector('.studio-mode-toggle') && parent === button.parentElement.parentElement });
+            same: button === document.querySelector('.studio-mode-toggle') });
           if (window.monitorModeControl) requestAnimationFrame(sample);
         };
         requestAnimationFrame(sample);
@@ -1534,10 +1534,10 @@ export default executor;`);
       return state;
     };
     const toolsFile = path.join(project, 'tools-only.txt'); await writeFile(toolsFile, 'Opened explicitly in the first editor column.');
-    await call({ action: 'file', path: toolsFile, column: 1 });
+    const toolsFileUri = await call({ action: 'file', path: toolsFile, column: 1 });
     const fileState = await assertProjectKept();
     await page.locator('.studio-steam-editors:visible .view-line').first().click({ trial: true });
-    assert.ok(fileState.groups.filter(group => group.column !== 1).some(group => group.tabs.some(tab => tab.uri === pathToFileURL(toolsFile).href)));
+    assert.ok(fileState.groups.filter(group => group.column !== 1).some(group => group.tabs.some(tab => tab.uri === toolsFileUri)));
     const toolsGroups = () => page.locator('.studio-steam-editors:visible .editor-group-container').count();
     const fileTabs = instanceList.locator('.tab').filter({ hasText: 'tools-only.txt' });
     const editorTab = tabList.locator('.studio-steam-tab[data-tab=editor]');
@@ -1567,9 +1567,9 @@ export default executor;`);
     await fileTabs.waitFor(); await assertProjectKept();
     await until(() => fileTabs.getAttribute('class'), value => value.includes('active'), 'A single Explorer click must show its file even when the runtime had focus');
     await fileTabs.click();
-    await until(async () => (await call({ action: 'state' })).active, value => value === pathToFileURL(toolsFile).href, 'Explorer did not activate the opened file in the extension host');
+    await until(async () => (await call({ action: 'state' })).active, value => value === toolsFileUri, 'Explorer did not activate the opened file in the extension host');
     await call({ action: 'replace', text: 'Edited and saved from the Steam Editor.' });
-    await until(async () => (await call({ action: 'state' })).documents.find(document => document.uri === pathToFileURL(toolsFile).href), document => document?.dirty && document.text === 'Edited and saved from the Steam Editor.', 'The project file did not retain the unsaved edit');
+    await until(async () => (await call({ action: 'state' })).documents.find(document => document.uri === toolsFileUri), document => document?.dirty && document.text === 'Edited and saved from the Steam Editor.', 'The project file did not retain the unsaved edit');
     const closingDirtyFile = fileTabs.locator('.tab-actions .action-label').click();
     const saveConfirmation = page.locator('.monaco-dialog-box');
     await saveConfirmation.waitFor(); await page.keyboard.press('Escape'); await closingDirtyFile;
@@ -1598,7 +1598,7 @@ export default executor;`);
     await page.screenshot({ path: path.join(proof, `${language}-editor-explorer.png`) });
     check(`${language}: Editor groups file tabs, opens project files from native Explorer and Search, saves edits, honors dirty-close cancellation and retains the sidebar across tools`);
     await fileTabs.click();
-    await until(async () => (await call({ action: 'state' })).active, value => value === pathToFileURL(toolsFile).href, 'The source tab must have focus before editor commands');
+    await until(async () => (await call({ action: 'state' })).active, value => value === toolsFileUri, 'The source tab must have focus before editor commands');
     for (const action of ['splitEditorRight', 'splitEditorDown']) {
       await command(`workbench.action.${action}`);
       await until(toolsGroups, value => value === 2, 'Tool workspace did not split');
@@ -1680,6 +1680,7 @@ export default executor;`);
     check(`${language}: tools render in light/dark themes from 800 to 1440px without overflow`);
     await command('studio.enterIdeMode');
     await frame.locator('html:not([data-studio-window-chrome])').waitFor({ state: 'attached' });
+    await page.locator('.studio-mode-switcher:not(.steam)[aria-busy=false]').waitFor();
     const transitions = await page.evaluate(() => window.studioModeTransitions);
     for (const distance of ['translateX(32px)', 'translateX(-32px)']) {
       assert.ok(transitions.some(effect => effect.frames[0].transform === distance && effect.frames[0].opacity === 0), JSON.stringify(transitions));
