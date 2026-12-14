@@ -797,8 +797,13 @@ export default executor;`);
     };
     const assertChromeSlot = async parent => {
       await until(() => frame.locator('.studio-window-controls-slot').evaluate((slot, parent) => slot.parentElement.matches(parent), parent), Boolean, `Native controls slot did not move to ${parent}`);
+      // The iframe reports its menu width on the next animation frame. Wait for
+      // the host to process that message before comparing the two rectangles.
+      await page.waitForFunction(open => document.querySelector('.studio-steam-window-chrome')?.classList.contains('studio-rail-open') === open,
+        parent === '#project-menu', { timeout: 2000 });
       const slot = await frame.locator('.studio-window-controls-slot').boundingBox();
       const controls = await page.locator('.studio-steam-window-chrome').boundingBox();
+      assert.ok(Math.abs(slot.height - controls.height) <= 1, JSON.stringify({ slot, controls }));
       // The title slot has a small inset; it only needs to reserve all space up to the end of the native controls.
       assert.ok(slot.x >= controls.x - 1 && slot.x <= controls.x + 9 && Math.abs(slot.y - controls.y) <= 1 && slot.x + slot.width >= controls.x + controls.width - 1, JSON.stringify({ slot, controls }));
       await assertDragRegions();
