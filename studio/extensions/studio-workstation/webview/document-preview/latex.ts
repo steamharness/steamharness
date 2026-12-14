@@ -1,12 +1,40 @@
-import katex from 'katex';
-import renderMathInElement from 'katex/contrib/auto-render';
-import 'katex/dist/katex.min.css';
+import { isLatexDocument } from '../../src/document-preview-types';
 import { t } from '../localization';
-import { element, rememberScroll, type PreviewRenderer } from './view';
+import type { LatexResult } from './latex-compiler';
+import { element, previewWorker, rememberScroll, type PreviewRenderer } from './view';
 
-const render: PreviewRenderer = async (bytes, context, signal) => {
+async function compile(source: string, signal: AbortSignal): Promise<Extract<LatexResult, { pdf: Uint8Array }>> {
+  const resource = await previewWorker('./latex-worker.js', signal);
+  try {
+    signal.throwIfAborted();
+    const result = await new Promise<LatexResult | { unavailable: true }>((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      resource.worker.onmessage = event => { signal.removeEventListener('abort', abort); resolve(event.data); };
+      resource.worker.onerror = () => { signal.removeEventListener('abort', abort); resolve({ unavailable: true }); };
+      resource.worker.postMessage({ source, base: new URL('./tex/', import.meta.url).href });
+    });
+    if ('unavailable' in result) throw new Error(t('Unable to load preview resources.'));
+    if ('tooLarge' in result) throw new Error(t('Preview is limited to {0}.', '50 MB'));
+    if ('error' in result) throw new Error(result.line ? t('LaTeX error on line {0}: {1}', result.line, result.error) : t('LaTeX compilation failed: {0}', result.error));
+    return result;
+  } finally { resource.dispose(); }
+}
+
+const render: PreviewRenderer = async (bytes, context, signal, name) => {
   signal.throwIfAborted();
-  const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes), root = element('div'); root.textContent = source;
+  const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  if (isLatexDocument(source)) {
+    const [{ pdf, missingGlyph }, renderer] = await Promise.all([compile(source, signal), import('./pdf')]);
+    signal.throwIfAborted();
+    const view = await renderer.default(pdf, context, signal, name);
+    if (missingGlyph) view.tools?.append(element('span', 'preview-format', t('Missing font glyph: {0}', missingGlyph)));
+    return view;
+  }
+  const { default: katex } = await import('katex');
+  const { default: renderMathInElement } = await import('katex/contrib/auto-render');
+  signal.throwIfAborted();
+  const root = element('div'); root.textContent = source;
   const errors: string[] = [];
   renderMathInElement(root, {
     delimiters: [{ left: '$$', right: '$$', display: true }, { left: '\\[', right: '\\]', display: true }, { left: '\\(', right: '\\)', display: false },
@@ -15,7 +43,7 @@ const render: PreviewRenderer = async (bytes, context, signal) => {
     errorCallback: (_message, error) => errors.push(error.message),
   });
   const formulas = Array.from(root.querySelectorAll<HTMLElement>('.katex-display, .katex')).filter(node => !node.parentElement?.closest('.katex-display, .katex'));
-  if (!formulas.length && !errors.length && source.trim() && !/\\(?:documentclass|begin\{document\})/.test(source)) {
+  if (!formulas.length && !errors.length && source.trim()) {
     const formula = element('div');
     try { katex.render(source, formula, { displayMode: true, trust: false, maxExpand: 1000, strict: 'ignore' }); formulas.push(formula); }
     catch (error) { errors.push(error instanceof Error ? error.message : String(error)); }

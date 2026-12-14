@@ -127,7 +127,9 @@ for (const language of languages) {
         await frame.locator('[data-cell]').first().waitFor();
         assert.ok((await frame.locator('[data-cell]').allTextContents()).join('').trim());
       } else if (extension === 'tex') {
-        await frame.locator('.formula .katex').first().waitFor();
+        await painted(frame.locator('.preview-pdf .preview-page canvas').first());
+        await frame.locator('.textLayer span').first().waitFor();
+        assert.ok((await frame.locator('.textLayer').allTextContents()).join('').trim());
       } else {
         assert.ok(await frame.locator('.preview-image img').evaluate(image => image.naturalWidth > 0 && image.naturalHeight > 0));
       }
@@ -139,6 +141,31 @@ for (const language of languages) {
       await frame.locator('#preview-app').screenshot({ path: path.join(proofDir, screenshot) });
       proof.screenshots.push(screenshot); proof.checks.push(`${language}: ${extension} renders through the registered extension and refreshes`);
       console.log(`[OK] ${proof.checks.at(-1)}`);
+      if (extension === 'tex') {
+        const file = path.join(folder, name), original = await readFile(file);
+        const pages = frame.locator('.preview-pdf .preview-page');
+        const count = await pages.count();
+        if (count > 1) {
+          await frame.locator('.preview-pager input').fill('2');
+          await frame.locator('.preview-pager input').dispatchEvent('change');
+          await painted(pages.nth(1).locator('canvas'));
+          assert.ok((await pages.nth(1).locator('.textLayer').innerText()).trim());
+          assert.ok(await frame.locator('.preview-pdf').evaluate(node => node.scrollTop > 0));
+        }
+        await frame.locator('.codicon-zoom-in').click();
+        assert.equal(await frame.locator('.zoom-label').innerText(), '125%');
+        await writeFile(file, '\\documentclass{article}\n\\begin{document}\n\\badcommand\n\\end{document}');
+        await frame.locator('.preview-status[role=alert]').filter({ hasText: 'Undefined control sequence' }).waitFor();
+        assert.equal(await pages.count(), count, 'A TeX error must not discard the last successful preview');
+        await writeFile(file, '$$z = 2026$$');
+        await frame.locator('.formula .katex').first().waitFor();
+        assert.equal(await pages.count(), 0);
+        await writeFile(file, original);
+        await frame.locator('.preview-pdf .textLayer span').first().waitFor();
+        assert.equal(await pages.count(), count);
+        proof.checks.push(`${language}: LaTeX zoom, compile errors, standalone math and recovery`);
+        console.log(`[OK] ${proof.checks.at(-1)}`);
+      }
     }
     for await (const filename of glob('server/logs/**/exthost.log', { cwd: directory })) {
       assert.doesNotMatch(await readFile(path.join(directory, filename), 'utf8'), /Could not identify extension for 'vscode' require call.*studio-workstation|No bundle location found for extension studio.studio-workstation/);

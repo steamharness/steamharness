@@ -74,6 +74,7 @@
     "chart.js": "4.5.1",
     "dompurify": "3.3.1",
     "docx-preview": "0.4.1",
+    "glyphtex-engine": "0.1.7",
     "import-meta-resolve": "4.2.0",
     "jsonc-parser": "3.3.1",
     "marked": "17.0.1",

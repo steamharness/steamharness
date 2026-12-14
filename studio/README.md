@@ -149,7 +149,7 @@ npm run test:offline-ui  # 构建 Studio 与本地 Core/CLI 后，无头验证�
 
 `test:desktop` 使用独立测试数据目录，运行后自动退出。
 
-Studio 内置 PDF、DOCX、PPTX、XLSX、图片（含 HEIC / HEIF）及 LaTeX 公式的只读预览，源文件修改后自动更新。使用方式和验证入口见 [文件预览](docs/document-preview.md) / [File Previews](docs/document-preview.en.md)。
+Studio 内置 PDF、DOCX、PPTX、XLSX、图片（含 HEIC / HEIF）及 LaTeX 的只读预览。完整的单文件 LaTeX 文档会在本地编译成 PDF，公式片段可单独预览。源文件保存后自动更新。使用方式和验证入口见 [文件预览](docs/document-preview.md) / [File Previews](docs/document-preview.en.md)。
 
 `watch` 使用上游 `watch-transpile` 和 Studio 扩展监听；需要检查上游内核类型时，单独执行 `npm --prefix upstream/vscode run typecheck-client`。修改内核后重新运行 `npm run dev` 或 `npm run dev:web` 会自动检查并构建；也可先使用 `npm run build` 或 `watch`，再重启桌面应用或 Web 服务。仅在应用内重载窗口不会运行启动脚本。
 

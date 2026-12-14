@@ -8,7 +8,7 @@ import { register } from 'tsx/esm/api';
 import * as XLSX from 'xlsx';
 register();
 const require = createRequire(import.meta.url);
-const { documentPreviewKind, documentPreviewView, samePreviewBytes } = await import('../extensions/studio-workstation/src/document-preview-types.ts');
+const { documentPreviewKind, documentPreviewView, isLatexDocument, samePreviewBytes } = await import('../extensions/studio-workstation/src/document-preview-types.ts');
 const { parseSpreadsheet } = await import('../extensions/studio-workstation/webview/document-preview/spreadsheet-model.ts');
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/document-preview.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const messaging = await build({ entryPoints: ['upstream/vscode/src/vs/workbench/api/common/extHostWebviewMessaging.ts'],
@@ -80,13 +80,20 @@ function fixture(t, language = 'en') {
     reads: () => reads, latest: panel => panel.messages.at(-1) };
 }
 
-test('preview formats are case insensitive and LaTeX routes to its formula editor', () => {
+test('preview formats are case insensitive and LaTeX keeps its registered editor ID', () => {
   assert.equal(documentPreviewKind('/files/IMG_0895.HEIC'), 'image');
   for (const extension of ['pdf', 'docx', 'pptx', 'xlsx', 'tex', 'latex', 'svg', 'heif']) { assert.ok(documentPreviewKind(`file.${extension}`)); }
   for (const extension of ['exe', 'constructor', '__proto__']) { assert.equal(documentPreviewKind(`file.${extension}`), undefined); }
   assert.equal(documentPreviewView('file.tex'), 'studio.formulaPreview');
   assert.equal(samePreviewBytes(new Uint8Array([1]), new Uint8Array([1])), true);
   assert.equal(samePreviewBytes(new Uint8Array([1]), new Uint8Array([2])), false);
+});
+
+test('LaTeX documents use the compiler even without formulas; comments and math fragments do not', () => {
+  assert.ok(isLatexDocument(String.raw`\documentclass[11pt]{article}`));
+  assert.ok(isLatexDocument('\\begin {document}\nText only\\end{document}'));
+  for (const input of ['% \\documentclass{article}\n$$x$$', String.raw`\begin{align}a&=b\end{align}`,
+    String.raw`\frac{a}{b}`, String.raw`\\documentclass{article}`]) assert.equal(isLatexDocument(input), false);
 });
 
 test('the host reads only its document URI through workspace.fs and watches atomic saves in the parent', async t => {

@@ -3,6 +3,7 @@ import { samePreviewBytes, type DocumentPreviewKind, type PreviewMessage } from 
 import { button, element, type PreviewContext, type PreviewRenderer, type PreviewState, type PreviewView } from './view';
 import '../scrollbars.css';
 import './style.css';
+import 'katex/dist/katex.min.css';
 import { installContextMenu } from '../context-menu';
 
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void; getState(): Partial<PreviewState> | undefined; setState(state: PreviewState): void };

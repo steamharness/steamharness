@@ -57,7 +57,7 @@ async function preview(extension) {
       }
       if (await frame.locator(`#preview-app[data-name="${name}"][data-kind="${kind}"]`).isVisible().catch(() => false)) {
         await frame.locator('.preview-status[role="alert"]').waitFor({ state: 'hidden' });
-        if (extension === 'tex') { proof.checks.push('LaTeX opens in its read-only formula preview by default'); }
+        if (extension === 'tex') { proof.checks.push('LaTeX opens in its read-only document preview by default'); }
         return frame;
       }
     }
@@ -138,13 +138,14 @@ try {
       await frame.locator('.sheet-scroll').evaluate(node => { node.scrollTop = 0; }); await frame.locator('[data-cell=A1]').waitFor();
       proof.checks.push('A 5,000-row worksheet scrolls to its last row with a bounded DOM');
     } else if (extension === 'tex') {
-      const count = await frame.locator('.formula').count(); assert.ok(count >= 5);
+      await pixels(frame.locator('.preview-pdf .preview-page canvas').first());
       const file = path.join(folder, files.get(extension)), before = await fs.readFile(file);
-      await atomicWrite(files.get(extension), Buffer.concat([before, Buffer.from('\n$$z = 2026$$\n')]));
-      await frame.waitForFunction(expected => document.querySelectorAll('.formula').length === expected, count + 1);
+      const marker = 'Updated document';
+      await atomicWrite(files.get(extension), Buffer.from(before.toString('utf8').replace(/\\begin\s*\{document\}/, `$&\n${marker}\\par\n`)));
+      await frame.locator('.textLayer').filter({ hasText: marker }).first().waitFor();
       const good = await fs.readFile(file); await fs.unlink(file);
       await frame.locator('.preview-status[role=alert]').filter({ hasText: t('File does not exist.') }).waitFor();
-      assert.equal(await frame.locator('.formula').count(), count + 1); await atomicWrite(files.get(extension), good);
+      assert.ok((await frame.locator('.textLayer').allTextContents()).join('').includes(marker)); await atomicWrite(files.get(extension), good);
       await frame.locator('.preview-status[role=alert]').waitFor({ state: 'hidden' });
       proof.checks.push('LaTeX refresh follows atomic saves and recovers from deletion without closing its tab');
     } else {
