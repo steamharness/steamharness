@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import corePackage from "../../package.json" with { type: "json" };
 import { defineBot } from "../agent/bot";
@@ -127,6 +130,32 @@ for (const [apiKind, wire] of [["openai-responses", "openai-responses"], ["opena
     });
   });
 }
+
+test("a Web LLM Bot shows an approved image read before its answer without adding tool output to later prompts", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "bot-web-image-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const file = path.join(directory, "preview.png");
+  await writeFile(file, data, "base64");
+  const bodies: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    bodies.push(String(init?.body));
+    return bodies.length === 1 ? llmToolSSE("openai-responses", "read", { path: file }) : llmSSE("openai-responses", "Done");
+  });
+  const run = context("view-image");
+  run.metadata = { executionWorkdir: directory };
+  run.runtimeInfo = { host: { kind: "cli-web" }, project: { name: "Test", directory, entry: { entryId: "main", name: "Main", type: "bot" } } };
+  const bot = defineBot({ engine: "llm", llm: {}, tools: [{ name: "read", enabled: true, autoApprove: true }] });
+  await withProjectConfiguration(snapshot, async () => {
+    const output = await bot.workflow.run(input("image"), run);
+    assert.match(bodies[0]!, /Markdown image syntax/);
+    assert.equal(output.items[0]?.metadata?.partType, "tool");
+    assert.deepEqual((output.items[0]?.content as any).output.content, [{ type: "image", data, mimeType: "image/png" }]);
+    assert.equal(output.items[1]?.content, "Done");
+    await bot.workflow.run(input("next"), run);
+    assert.ok(!bodies[2]!.includes(data));
+  });
+});
 
 test("project tools obey permission, validated arguments and live approval without restarting the turn", async t => {
   const bodies: string[] = [];

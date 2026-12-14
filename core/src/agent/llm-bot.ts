@@ -15,7 +15,7 @@ import { withBotRequest } from "./bot-lifecycle";
 import { botArtifactChunks } from "./bot-artifact";
 import { createLLMBotToolRunner, llmBotTools } from "./llm-bot-tools";
 import { assertFolderBotModel, selectConfiguredConversationModel } from "./model-resolution";
-import { AGENT_ANSWER_ITEM_ID } from "./output-items";
+import { AGENT_ANSWER_ITEM_ID, createAgentToolChunks } from "./output-items";
 import { readRuntimeLocaleSafe } from "./plan";
 import { createAgentProjectInput, resolveAgentImageFiles } from "./project";
 import { inheritConversationModelParams } from "./project-executor";
@@ -115,7 +115,7 @@ export function createLLMBot<Input extends AgentInput>(
       let executed = 0;
       const node = createOutputNode<typeof nodeInput, AgentOutputPayload>({ name: NODE, metadata: { type: "llm-stream" },
         async *stream(_input, nodeContext) {
-          yield { type: "output_item_start", item: answer("") };
+          let answerStarted = false;
           const runner = await createLLMBotToolRunner(tools, nodeContext, llm.createTools && (toolContext => llm.createTools!(toolContext, finalInput as Input)), finalInput.permissionPolicy, !host);
           const system = [llm.systemPrompt, finalInput.systemPrompt, host?.instructions, localOutputPathGuidance(context.runtimeInfo),
             runner.botFileGuidance, folderBotResponsibilities(context)].filter(Boolean).join("\n\n") || undefined;
@@ -133,13 +133,17 @@ export function createLLMBot<Input extends AgentInput>(
               }
               let response;
               for await (const chunk of provider.streamTurn(request, round)) {
-                if (chunk.type === "text-delta") yield { type: "output_item_delta", itemId: AGENT_ANSWER_ITEM_ID, delta: chunk.text };
+                if (chunk.type === "text-delta") {
+                  if (!answerStarted) { yield { type: "output_item_start", item: answer("") }; answerStarted = true; }
+                  yield { type: "output_item_delta", itemId: AGENT_ANSWER_ITEM_ID, delta: chunk.text };
+                }
                 else response = chunk;
               }
               nodeContext.abortSignal?.throwIfAborted();
               if (!response) throw new HarnessError({ type: "provider_call", message: "LLM Bot did not receive a completed answer." });
               if (response.usage) usages.push(response.usage);
               if (response.finishReason !== "tool-calls") {
+                if (!answerStarted) yield { type: "output_item_start", item: answer("") };
                 yield { type: "output_item_delta", itemId: AGENT_ANSWER_ITEM_ID, delta: "", item: { metadata: answer("", response.finishReason).metadata } };
                 yield { type: "output_item_end", itemId: AGENT_ANSWER_ITEM_ID };
                 return;
@@ -157,6 +161,12 @@ export function createLLMBot<Input extends AgentInput>(
               for (const call of calls) {
                 const { result, executed: ran, delivery } = await runner.execute(call);
                 if (ran) executed++;
+                // Keep other tool arguments and text results out of the LLM Bot's public transcript.
+                if (!host && !result.isError && call.name === "read" && (context.runtimeInfo?.host?.kind === "cli-web" || context.runtimeInfo?.host?.kind === "studio")) {
+                  const images = result.content.filter(part => part.type === "image");
+                  if (images.length) yield* createAgentToolChunks({ itemId: `llm-image-${executed}`, toolName: "read", status: "success",
+                    input: { path: call.arguments["path"] }, output: { content: images } });
+                }
                 if (delivery) yield* botArtifactChunks(delivery);
                 round.transcript.push(result);
               }

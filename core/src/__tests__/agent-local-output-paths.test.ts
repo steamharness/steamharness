@@ -17,6 +17,9 @@ test("only conversation UI hosts ask for verified absolute output paths", () => 
     assert.match(guidance ?? "", /Link each file even when you also link the containing folder/);
     assert.match(guidance ?? "", /call list with the specific skill name, such as project-resources, to get its absolutePaths/);
     assert.match(guidance ?? "", /complete filename, including any extension/);
+    assert.match(guidance ?? "", /final answer, use Markdown image syntax instead of a regular link or bare path/);
+    assert.ok(guidance?.includes("![Preview](</project/screenshots/Light mode (final).png>)"));
+    assert.match(guidance ?? "", /forward slashes for Windows paths/);
     assert.match(guidance ?? "", /absolutePaths from list for a named skill or absolutePath from read/);
     assert.match(guidance ?? "", /relative path when calling the skill read action/);
     assert.match(guidance ?? "", /Keep web URLs and managed attachment links/);

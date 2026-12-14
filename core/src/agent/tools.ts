@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createReadStream, promises as fs, realpathSync } from "node:fs";
 import path from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { OPENAI_IMAGE_MAX_BYTES, validateOpenAIImage } from "@steamharness/openai-responses/node-images";
 import {
   AGENT_ASK_TOOL_NAME,
   createAgentAskRequestId,
@@ -78,7 +79,7 @@ export interface BuiltinAgentToolDescriptor {
 }
 
 export const BUILTIN_AGENT_TOOL_CATALOG: readonly BuiltinAgentToolDescriptor[] = [
-  { name: "read", label: "Read", description: "读取工作目录中的文本文件。" },
+  { name: "read", label: "Read", description: "读取工作目录中的文本文件或图片。" },
   { name: "write", label: "Write", description: "创建或覆盖工作目录中的文件。" },
   { name: "edit", label: "Edit", description: "按精确文本块修改工作目录中的文件。" },
   // The built-in projects declare this catalogue inline and compare the two
@@ -241,7 +242,7 @@ function createReadTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolSc
     name: "read",
     label: "Read",
     description:
-      "Read a text file. Paths are relative to the working directory. Returns numbered lines; use offset and limit for line ranges. Results are byte-bounded. Continue with the returned nextOffset, or byteOffset=nextByteOffset for a long line. byteOffset mode returns unnumbered text and supports reading an entire long line without bash.",
+      "Read a text file or view a PNG, JPEG, GIF or WebP image. Paths are relative to the working directory. For images, supply only the path. Text returns numbered lines; use offset and limit for line ranges. Results are byte-bounded. Continue with the returned nextOffset, or byteOffset=nextByteOffset for a long line. byteOffset mode returns unnumbered text and supports reading an entire long line without bash.",
     parameters: Type.Object({
       path: Type.String({ description: "File path to read." }),
       offset: Type.Optional(Type.Number({ description: "1-based first line to return." })),
@@ -253,6 +254,18 @@ function createReadTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolSc
       const stats = await fs.stat(file);
       if (stats.isDirectory()) {
         throw new Error(`${params.path} is a directory; use the ls tool.`);
+      }
+      if (/\.(?:png|jpe?g|gif|webp)$/i.test(file)) {
+        if (params.byteOffset !== undefined || params.offset !== undefined || params.limit !== undefined) throw new Error("Read images without offset, limit or byteOffset.");
+        if (!stats.isFile() || stats.size > OPENAI_IMAGE_MAX_BYTES) throw new Error(`Read a regular image file of at most ${OPENAI_IMAGE_MAX_BYTES / 1024 / 1024} MiB.`);
+        const handle = await fs.open(file, "r");
+        try {
+          const bytes = Buffer.alloc(stats.size);
+          const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+          if (bytesRead !== bytes.length || (await handle.stat()).size !== bytesRead) throw new Error("The image changed while reading it.");
+          const mimeType = validateOpenAIImage(bytes);
+          return { content: [{ type: "image" as const, mimeType, data: bytes.toString("base64") }], details: { path: file, bytes: bytesRead } };
+        } finally { await handle.close(); }
       }
 
       const offset = pageInteger(params.offset, 1, "offset", 1, Number.MAX_SAFE_INTEGER);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -35,6 +35,24 @@ test("sleep waits without shell access, validates its duration and cancels immed
     abort.abort();
     await assert.rejects(waiting, /abort/i);
     await assert.rejects(sleep.execute("already-stopped", { seconds: 180 }, abort.signal), /abort/i);
+  });
+});
+
+test("read returns a scoped raster as an image block, never binary text or an unbounded file", async () => {
+  await fixture(async (tools, directory) => {
+    const read = tools.find(tool => tool.name === "read")!;
+    const file = path.join(directory, "Light mode (final).PNG");
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    await writeFile(file, data, "base64");
+    const result = await read.execute("image", { path: path.basename(file) });
+    assert.deepEqual(result.content, [{ type: "image", mimeType: "image/png", data }]);
+    assert.deepEqual(result.details, { path: file, bytes: Buffer.byteLength(data, "base64") });
+    await assert.rejects(read.execute("outside", { path: "../outside.png" }), /outside the directories/);
+    await assert.rejects(read.execute("page", { path: file, byteOffset: 0 }), /without offset/);
+    await writeFile(file, "not an image");
+    await assert.rejects(read.execute("invalid", { path: file }), /not a supported/);
+    await truncate(file, 11 * 1024 * 1024);
+    await assert.rejects(read.execute("large", { path: file }), /at most/);
   });
 });
 
