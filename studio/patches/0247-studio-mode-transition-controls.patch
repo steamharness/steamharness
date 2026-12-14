@@ -1,0 +1,15 @@
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index 7caccdd524f917c773e0471a23c80a3c250db9bd..1b6bde0ad0162d0de9b8891469d2586dea9a9f89 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -248,7 +248,9 @@ export class StudioModeSwitcher extends Disposable {
+ 			}
+ 			const rail = side?.querySelector<HTMLElement>(':scope > .studio-project-header > .studio-rail-slot');
+ 			const railRect = rail?.getBoundingClientRect();
+-			const expanded = !studioModeState.state.releaseOnly && (active ? !!menuWidth : !!railRect?.width && railRect.height > 0);
++			// Keep the controls outside the sidebar while the workbench fades and restores its parts.
++			const expanded = !studioModeState.state.releaseOnly &&
++				(active ? !!menuWidth : !studioModeState.busy && !!railRect?.width && railRect.height > 0);
+ 			const controlsParent = !active && expanded && rail ? rail : dock;
+ 			if (element.parentElement !== controlsParent) {
+ 				const focused = dock.ownerDocument.activeElement;
