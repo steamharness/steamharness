@@ -1110,6 +1110,7 @@
   "Refresh built-in models": "刷新内置可用模型",
   "Built-in models": "内置模型",
   "Vision": "视觉",
+  "Capabilities": "能力",
   "Web search": "联网搜索",
   "Model reasoning": "推理",
   "Tool calling": "工具调用",

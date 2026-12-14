@@ -282,9 +282,20 @@ export class SettingsModels {
     viewport.setAttribute('role', 'region'); viewport.setAttribute('aria-label', t('Your models'));
     const table = node('table', undefined, 'settings-model-table'); table.setAttribute('aria-label', t('Your models'));
     const head = node('thead'), headings = node('tr');
-    const columns = [t('Model'), t('Provider'), t('Context window'), t('Max output'), t('Actions')];
+    const columns = [
+      [t('Model'), 'settings-model-column-name'],
+      [t('Capabilities'), 'settings-model-column-capabilities'],
+      [t('Provider'), 'settings-model-column-provider'],
+      [t('Context window')],
+      [t('Max output')],
+      [t('Actions'), 'settings-model-column-actions'],
+    ];
     const numbers = new Intl.NumberFormat(locale());
-    for (const label of columns) { const cell = node('th', label); cell.scope = 'col'; headings.append(cell); }
+    for (const [label, className] of columns) {
+      const cell = node('th', label, className);
+      cell.scope = 'col';
+      headings.append(cell);
+    }
     head.append(headings); table.append(head); viewport.append(table); this.list.append(viewport);
     const defaultId = this.state.entries[0]?.id;
     for (const sourceKind of this.state.systemAvailable ? ['system', 'third-party'] : ['third-party']) {
@@ -315,17 +326,20 @@ export class SettingsModels {
         const title = node('div', undefined, 'settings-model-name');
         const label = node('strong', entry.name); label.title = entry.name; title.append(label);
         if (entry.id === defaultId) { const badge = node('span', undefined, 'settings-model-default'); badge.append(icon('check'), node('span', t('Default model'))); title.append(badge); }
-        if (entry.name !== entry.model) { const id = node('code', entry.model, 'muted'); id.title = entry.model; title.append(id); }
         copy.append(title);
+        if (entry.name !== entry.model) {
+          const id = node('code', entry.model, 'settings-model-id muted');
+          id.title = entry.model;
+          copy.append(id);
+        }
         const custom = entry.source === 'third-party' ? this.state.customModelAttributes?.[entry.id] : undefined;
         const details = entry.source === 'system' ? this.state.modelDetails?.[entry.id] : custom && {
           capabilities: { vision: custom.vision ?? custom.input?.includes('image'), reasoning: custom.reasoning, webSearch: custom.webSearch, toolCalling: custom.toolCalling },
           contextWindow: custom.contextWindow, maxTokens: custom.maxTokens,
         };
-        if (details?.capabilities) {
-          const badges = modelCapabilities(details);
-          if (badges.childElementCount) copy.append(badges);
-        }
+        const capabilities = node('td');
+        const badges = modelCapabilities(details);
+        capabilities.append(badges.childElementCount ? badges : node('span', '—', 'muted'));
         identity.append(modelIcon(entry.model, entry.source === 'system' ? 'sparkle' : 'plug'), copy); name.append(identity);
         const source = node('td'); const provider = node('div', undefined, 'settings-model-provider');
         if (entry.source === 'system') {
@@ -353,7 +367,7 @@ export class SettingsModels {
           }, true);
           if (this.confirmation === entry.id) { deletion.append(node('span', t('Confirm delete'))); deletion.classList.add('settings-model-confirm'); }
         }
-        controls.append(actions); row.append(name, source);
+        controls.append(actions); row.append(name, capabilities, source);
         for (const limit of [details?.contextWindow, details?.maxTokens]) {
           row.append(limit === undefined ? node('td', t('Not provided'), 'muted') : node('td', numbers.format(limit), 'settings-model-token-limit'));
         }
