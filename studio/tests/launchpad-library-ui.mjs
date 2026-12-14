@@ -61,10 +61,12 @@ export async function checkFolderBotStartup({ page, enhanced }) {
     await page.evaluate(() => { window.holdFolderBotStartup = false; window.resumeFolderBotStartup(); });
     const branch = index.locator('.lp-index-branch').filter({ has: page.getByRole('button', { name: 'Project 2', exact: true }) });
     const bot = branch.locator('.lp-index-children').getByRole('button', { name: 'Project 2 · Local assistant', exact: true });
-    await bot.waitFor();
-    assert.equal(await bot.locator(':scope > img, :scope > .codicon').count(), 0);
-    assert.ok(await bot.locator('.lp-purpose').isVisible());
     const toggle = branch.locator('.lp-index-toggle');
+    await toggle.click();
+    await bot.waitFor();
+    assert.equal(await bot.locator(':scope > .codicon-steamharness-bot').count(), 1);
+    assert.equal(await bot.locator('.lp-project-name').textContent(), 'Local assistant');
+    assert.ok(await bot.locator('.lp-purpose').isVisible());
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
     await toggle.click();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
@@ -142,8 +144,12 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(await row(botName(1)).count(), 0);
   assert.equal(await opens(), before);
+  assert.ok(await detail.isVisible(), 'the arrow leaves the current details in place');
+  await row('Project 2').click();
   await library.locator('.lp-group').getByRole('heading', { name: 'Project 2', exact: true }).waitFor();
   assert.deepEqual(await library.locator('.lp-group .lp-library-card .lp-project-name').allTextContents(), ['Project 2', botName(1), botName(2)]);
+  await screenshot('project-group');
+  await toggle.click();
 
   await create('Project 8', 3);
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false', 'unrelated updates preserve the collapsed branch');
@@ -165,11 +171,20 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   await libraryTab.click();
   const filter = (en, zh) => library.getByRole('button', { name: t(en, zh), exact: true });
   await filter('Folders', '文件夹').click();
-  assert.ok(await row(botName(1)).isVisible());
+  assert.ok(await row('Project 2').isVisible());
+  assert.equal(await row(botName(1)).count(), 0);
   assert.equal(await row('Folder Bot 3').count(), 0);
   await filter('Source', '源码').click();
-  assert.ok(await row('Folder Bot 3').isVisible());
+  assert.ok(await row('Project 8').isVisible());
+  assert.equal(await row('Folder Bot 3').count(), 0);
   assert.equal(await row(botName(1)).count(), 0);
+  await library.locator('.lp-quick-filter').click();
+  await page.getByRole('menuitemcheckbox', { name: t('Bot instances', 'Bot 分身') }).click({ delay: 150 });
+  assert.equal(await index.locator('.lp-instance-context').count(), 3);
+  await find.fill('Project 2');
+  assert.deepEqual(await index.locator('.lp-instance-context small').allTextContents(), ['Project 2', 'Project 2']);
+  await find.fill('');
+  await screenshot('bot-instances');
 
   await page.evaluate(name => {
     window.updateAccount({ status: 'authenticated', hasAccount: true, scopeKey: 'a'.repeat(64) });
@@ -177,9 +192,10 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   }, botName(1));
   await filter('Linked projects', '已关联项目').click();
   await library.locator('.lp-product .lp-library-card').getByText(botName(1), { exact: true }).waitFor();
-  assert.deepEqual(await index.locator('.lp-index-row .lp-project-name').allTextContents(), ['Project 2', botName(1)]);
+  assert.deepEqual(await index.locator('.lp-project-name').allTextContents(), ['Project 2', botName(1)]);
   assert.equal(await library.locator('.lp-product .lp-library-card').count(), 1, 'the parent is context, not itself linked');
   await filter('All', '全部').click();
+  if (await row(botName(2)).isHidden()) await toggle.click();
 
   await row(botName(2)).click();
   await imGroup.getByRole('button', { name: t('Add to IM contacts', '添加到 IM 通讯录'), exact: true }).waitFor();
@@ -200,7 +216,8 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   await choose('Remove from history…', '移除打开记录…');
   await page.locator('.native-message').getByRole('button', { name: t('Remove record', '移除记录'), exact: true }).click();
   await row('Project 2').waitFor({ state: 'detached' });
-  for (const number of [1, 2]) assert.ok(await index.locator(':scope > .lp-index-line > .lp-index-row').getByText(botName(number), { exact: true }).isVisible());
+  for (const number of [1, 2]) assert.ok(await index.locator('.lp-index-projects .lp-index-list > .lp-index-line > .lp-index-row').getByText(botName(number), { exact: true }).isVisible());
+  if (await row(botName(3)).isHidden()) await row('Project 8').click();
   for (const number of [1, 2, 3]) {
     await row(botName(number)).click({ button: 'right' });
     await choose('Remove folder Bot…', '移除分身…');

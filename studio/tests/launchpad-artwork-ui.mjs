@@ -89,12 +89,12 @@ async function checkPublishedIdentity(page) {
   assert.equal((await toggle.boundingBox()).height, 29);
   assert.equal(await toggle.locator('.lp-project-name').evaluate(el => getComputedStyle(el).fontWeight), '400');
   const children = page.locator('.lp-index-children .lp-index-row');
-  assert.ok((await children.evaluateAll(geometry)).every(height => height > 29));
+  assert.deepEqual(await children.evaluateAll(geometry), [29, 29]);
   assert.deepEqual(await children.locator('.lp-edition').allTextContents(), ['Development source', 'Store import · source']);
   assert.equal(await toggle.locator(':scope > img').count(), 1);
-  assert.equal(await children.locator(':scope > img, :scope > .codicon').count(), 0);
+  assert.equal(await children.locator(':scope > .codicon').count(), 2);
   assert.equal(await page.locator('.lp-group .lp-library-card').first().locator('.lp-art-stack img').count(), 1);
-  assert.equal(await toggle.innerText(), 'Published bot');
+  assert.equal(await toggle.locator('.lp-project-name').innerText(), 'Published bot');
   assert.equal(await page.locator('.lp-group .lp-library-card').count(), 2);
   const filters = page.getByRole('group', { name: 'Filter this group' });
   assert.equal(await page.getByRole('button', { name: 'Folders', exact: true }).count(), 0);
