@@ -109,6 +109,19 @@ test('Store appearance is bounded, scoped and display-only; a verified delisting
   assert.deepEqual(cache.readAppearance(a,'en').listings,{});
 });
 
+test('the remote index preview retains only scoped labels and known entry types, never links or actions', () => {
+  const data = new Map();
+  const cache = new StudioLibrarySnapshot({get:key=>data.get(key),store:(key,value)=>data.set(key,value)});
+  const a = scope('A'), other = scope('B'), local = scope();
+  const rows = [{name:'Remote bot', entryTypes:['bot', 'bot', 'unknown'], uri:'https://private.test/project?token=secret', path:'private', windowId:12}, null, { name:'', entryTypes:[] }];
+  cache.writeAppearance(a,'en',{key:a.key,listings:{},remoteRows:rows});
+  assert.deepEqual(cache.readAppearance(a,'zh-cn').remoteRows, [{name:'Remote bot',entryTypes:['bot']}]);
+  assert.doesNotMatch([...data.values()].join(''), /private|secret|windowId|unknown/);
+  assert.equal(cache.readAppearance(other,'en').remoteRows, undefined);
+  cache.writeAppearance(local,'en',{key:local.key,listings:{},remoteRows:rows});
+  assert.equal(cache.readAppearance(local,'en').remoteRows, undefined);
+});
+
 test('the locally restored toolbar avatar contains only its mark and a display-safe image', () => {
   const avatar = url => libraryPreviewScope('dev', true, server, encoded('A', {
     user: { userId:'A', displayName:'小助手', email:'private@example.test', avatarUrl:url },

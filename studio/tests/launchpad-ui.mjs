@@ -148,8 +148,13 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       if (args[1].endsWith('/removed')) return null;
       return { uri:args[1], kind:'folder', path:URI.parse(args[1]).fsPath, name:'Verified folder', artwork:{} };
     }
-    if (id === 'studio.internalListBuiltinProjects') return { projects: window.builtinErrors ? [builtin] : [] };
+    if (id === 'studio.internalListBuiltinProjects') return { projects: window.builtinErrors || window.testReload ? [builtin] : [] };
+    if (id === 'studio.internalListRemoteLibraryProjects' && window.testReload) {
+      await window.remoteScan;
+      return { owner: window.previewHint.owner, projects: window.remoteCards };
+    }
     if (id === 'studio.listLibraryExtraProjects') {
+      if (window.testReload) { window.readingInstances = true; await window.instanceScan; }
       if (startupBot && window.holdFolderBotStartup) {
         await new Promise(resolve => { window.resumeFolderBotStartup = resolve; });
       }
@@ -445,20 +450,47 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       const owner = window.enhanced ? 'a'.repeat(64) : 'local';
       window.previewHint = { key:'c'.repeat(64), owner };
       window.previewScan = new Promise(resolve => { window.releasePreviewScan = resolve; });
-      const rows = ['account-project','removed','switch'].map(name => ({ uri:URI.file('/projects/'+name).toString(), path:'/projects/'+name,
-        name:'Cached '+name, kind:'folder', distribution:'source', projectType:'bot', windowId:42, dirty:true }));
       const snapshot = new StudioLibrarySnapshot(noticeStorage);
-      const id = '2620ce6f-f012-46fc-9326-2cf1bf9eb5d0'; rows[0].projectId = id;
-      snapshot.write(window.previewHint,rows,[{...rows[0],uri:'file:///builtin/multi',name:'Multi-entry',distribution:'release',entryTypes:['bot','workflow']}]);
-      if (window.enhanced) {
-        const language = window._VSCODE_NLS_LANGUAGE;
-        window.previewAvatar = chatAvatar;
-        window.previewHint.avatar = {name:'M', avatarUrl:chatAvatar};
-        const unread = new StudioLaunchpadUnreadPreview(noticeStorage);
-        unread.select(window.previewHint); unread.unread(window.previewHint, false, true);
-        const appearance = snapshot.readAppearance(window.previewHint, language);
-        appearance.categoryLabel = zh ? '已关联项目' : 'Linked projects';
-        snapshot.updateListings(window.previewHint,language,appearance,{[id]:{name:'Cached Store title',avatarUrl:chatAvatar,accentColor:'#123456'}},[id]);
+      if (window.testReload) {
+        const parent = { uri:'file:///projects/source', kind:'folder', name:'Source', path:'/projects/source', distribution:'source', projectType:'bot', artwork:{} };
+        const other = { uri:'file:///projects/second', kind:'folder', name:'Second', path:'/projects/second', artwork:{} };
+        const id = '256e0699-d871-42f9-a864-ab0075f2c404';
+        const config = URI.joinPath(userHome,'.steamharness','accounts',owner,'folder-bots',id+'.code-workspace');
+        const instance = { uri:config.toString(), kind:'workspace', managed:true, parentUri:parent.uri, name:'Source · Assistant', path:parent.path, projectType:'bot' };
+        folderBots.push(instance);
+        const ordinary = { uri:startupOrdinary.toString(), kind:'workspace', name:'Ordinary', path:startupOrdinary.fsPath };
+        const staleId = 'b488125a-b8f6-478c-9cbd-c0f37d26a549';
+        const missing = URI.joinPath(userHome,'.steamharness','accounts',owner,'folder-bots',staleId+'.code-workspace');
+        const stale = { uri:missing.toString(), kind:'workspace', name:staleId };
+        snapshot.write(window.previewHint, [instance, parent, stale, other, ordinary], [builtin]);
+        const appearance = snapshot.readAppearance(window.previewHint, 'en');
+        appearance.remoteRows = [{name:'Remote bot',entryTypes:['bot']}];
+        snapshot.writeAppearance(window.previewHint, 'en', appearance);
+        window.remoteCards = [{uri:'https://studio.example.test/remote-projects/'+id,path:'https://studio.example.test/remote-projects/'+id,kind:'folder',remote:true,projectType:'bot',entryTypes:['bot'],name:'Remote bot'}];
+        window.remoteScan = new Promise(resolve=>{window.releaseRemoteScan=resolve;});
+        window.instanceScan = new Promise(resolve=>{window.releaseInstanceScan=resolve;});
+        window.publishReloadHistory = () => {
+          const history = [{uri:instance.uri,kind:'workspace',label:id}, {...parent,label:parent.name}, {...stale,label:staleId}, {...other,label:other.name}, {...ordinary,label:ordinary.name}];
+          window.setScopedProjectWindow(77,owner,true,config.fsPath,false);
+          window.updateAccount({status:'checking',scopeKey:owner,workspaceOwner:owner});
+          start.state = {...state,workspaceOwner:owner,workspaceRestoring:false,recent:history};
+          startEvent.fire(); window.resumeStartVisibility(); window.resumeHistory();
+        };
+      } else {
+        const rows = ['account-project','removed','switch'].map(name => ({ uri:URI.file('/projects/'+name).toString(), path:'/projects/'+name,
+          name:'Cached '+name, kind:'folder', distribution:'source', projectType:'bot', windowId:42, dirty:true }));
+        const id = '2620ce6f-f012-46fc-9326-2cf1bf9eb5d0'; rows[0].projectId = id;
+        snapshot.write(window.previewHint,rows,[{...rows[0],uri:'file:///builtin/multi',name:'Multi-entry',distribution:'release',entryTypes:['bot','workflow']}]);
+        if (window.enhanced) {
+          const language = window._VSCODE_NLS_LANGUAGE;
+          window.previewAvatar = chatAvatar;
+          window.previewHint.avatar = {name:'M', avatarUrl:chatAvatar};
+          const unread = new StudioLaunchpadUnreadPreview(noticeStorage);
+          unread.select(window.previewHint); unread.unread(window.previewHint, false, true);
+          const appearance = snapshot.readAppearance(window.previewHint, language);
+          appearance.categoryLabel = zh ? '已关联项目' : 'Linked projects';
+          snapshot.updateListings(window.previewHint,language,appearance,{[id]:{name:'Cached Store title',avatarUrl:chatAvatar,accentColor:'#123456'}},[id]);
+        }
       }
       window.readLibraryCache = () => snapshot.read(window.previewHint);
       window.changePreview = next => kernelCommand('SetLibraryPreviewScope',next);
@@ -1071,6 +1103,7 @@ const notificationsOnly = process.argv.includes('--notifications-only');
 const builtinProjectsOnly = process.argv.includes('--builtin-projects-only');
 const accountProjectLoadingOnly = process.argv.includes('--account-project-loading-only');
 const previewOnly = process.argv.includes('--library-preview-only');
+const reloadOnly = process.argv.includes('--library-reload-only');
 const storeOnly = process.argv.includes('--store-only');
 const resourcesOnly = process.argv.includes('--resources-only');
 try {
@@ -1091,6 +1124,7 @@ try {
   console.log('launchpad import rejection, initialization rejection and stalled startup recovery passed');
 
   for (const [language, enhanced, light] of [['zh-cn',true,true],['en',true,false],['en',false,true]]) {
+    if (reloadOnly && !enhanced) continue;
     const page = await browser.newPage({viewport:{width:1120,height:680}, reducedMotion:language==='zh-cn'?'reduce':'no-preference'});
     const stem = `${language}-${enhanced?'enhanced':'local'}-${light?'light':'dark'}`;
     const errors=[]; page.on('pageerror', e=>errors.push(e.message));
@@ -1141,7 +1175,9 @@ try {
       await page.evaluate(({html,snapshot})=>{window.settingsHtml=html;window.settingsSnapshot=snapshot;},{html,snapshot});
     }
     await page.addStyleTag({content:hostFocusCss}); await page.addStyleTag({content:css+'\n'+iconCss}); await page.addScriptTag({content:js});
-    if (accountProjectLoadingOnly || previewOnly) { await page.evaluate(preview => { window.holdStartVisibility = true; window.testLibraryPreview = preview; }, previewOnly); }
+    if (accountProjectLoadingOnly || previewOnly || reloadOnly) {
+      await page.evaluate(([preview,reload])=>{window.holdStartVisibility=true;window.testLibraryPreview=preview;window.testReload=reload;},[previewOnly || reloadOnly,reloadOnly]);
+    }
     await checkEditorSashes(page, true);
     for (const [x,y] of sashPoints) { await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x+10,y+10); await page.mouse.up(); }
     assert.equal(await page.evaluate(()=>new Set(window.sashDrags).size),2,'both resize directions still work in a project window');
@@ -1166,6 +1202,39 @@ try {
     await page.locator('.studio-launchpad').waitFor({timeout:5000}).catch(error=>{throw new Error(errors.join('\n') || error.message);});
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'the splash leaves as soon as the launchpad renders');
     assert.equal(await page.evaluate(() => typeof window.resumeHistory), 'function', 'history has not returned at handoff');
+    if (reloadOnly) {
+      page.setDefaultTimeout(6000);
+      const index=page.locator('.lp-index');
+      await index.locator('.lp-remote-preview').waitFor();
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        window.railFrames = new Set();
+        const capture = () => {
+          const visible = [...document.querySelectorAll('.lp-index .lp-project-name,.lp-index .lp-index-section-title')].filter(node=>node.getClientRects().length);
+          window.railFrames.add(JSON.stringify(visible.map(node=>[node.textContent,node.getBoundingClientRect().top])));
+          window.frameId = requestAnimationFrame(capture);
+        };
+        capture(); window.publishReloadHistory();
+      });
+      const frame = () => page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      await frame();
+      await page.evaluate(()=>{window.updateAccount({status:'authenticated'});window.releasePreviewScan();});
+      await page.waitForFunction(()=>window.readingInstances);
+      await frame();
+      await page.evaluate(()=>window.releaseRemoteScan());
+      await index.getByRole('button',{name:'Remote bot',exact:true}).waitFor();
+      await frame();
+      await page.evaluate(()=>window.releaseInstanceScan());
+      await index.locator('.lp-index-children .lp-index-pin[data-key$=".code-workspace"]').waitFor({state:'attached'});
+      await frame();
+      const frames=await page.evaluate(()=>{cancelAnimationFrame(window.frameId);return [...window.railFrames].map(f=>JSON.parse(f));});
+      assert.equal(frames.length,1,JSON.stringify(frames));
+      assert.deepEqual(frames[0].slice(1,-1).map(([name])=>name), ['Source','Second','Ordinary','Remote bot']);
+      await index.locator('.lp-index-toggle').click();
+      await index.getByText('Assistant',{exact:true}).waitFor();
+      await page.evaluate(()=>{window.cleanup();}); assert.deepEqual(errors,[]); await page.close();
+      console.log(stem+': stable sidebar throughout cached preview, account history, native windows, remote projects and Bot catalogue'); continue;
+    }
     if (previewOnly) {
       const row = name => page.locator('.lp-index-row').getByText(name,{exact:true});
       const title = enhanced ? 'Cached Store title' : 'Cached account-project';
