@@ -145,9 +145,12 @@ describe('steamharness web', () => {
     await post({ type: 'draft', text: '', attachments: [], references });
     expect(app.controller!.current.draft).toMatchObject({ text: '', references });
     await post({ type: 'send', text: '', params: {}, attachments: [], references }); await app.controller!.idle();
-    const originalPrompt = vi.mocked(runtime.run).mock.calls[0][0].args.join('\n');
-    expect(originalPrompt).toContain(folder);
+    const originalArgs = vi.mocked(runtime.run).mock.calls[0][0].args;
+    const originalPrompt = originalArgs[originalArgs.indexOf('--message') + 1];
     expect(originalPrompt).toContain('original on the execution host, with no copy made');
+    expect(JSON.parse(originalPrompt.slice(originalPrompt.indexOf('\n[') + 1))).toEqual([
+      { kind: 'directory', path: folder, source: 'local-reference' },
+    ]);
     expect(app.controller!.current.messages[0]).toMatchObject({ content: '', references });
     const imported = await (await post({ type: 'import-drop', entries: [{ name: 'browser/nested.txt', kind: 'file', data: Buffer.from('browser bytes').toString('base64') }, { name: 'browser/empty', kind: 'directory' }], requestId: 'import-drop' })).json();
     const reference = imported.messages.find((message: any) => message.type === 'path-references').references[0];

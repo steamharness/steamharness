@@ -8,8 +8,25 @@ import path from 'node:path';
 import { createLocalRuntimePersistence } from 'steamharness/runtime-storage';
 import { resolveHarnessRoot, resolveHarnessVersion } from './harness-source';
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
+import { readConversationImage } from '../web/conversation-images';
 import { startEntryWebServer } from '../web/server';
 import { agentActivity } from '../web/ui/agent-activity';
+
+it.skipIf(process.platform !== 'win32')('serves a Markdown image when the Windows path uses different casing', async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'web-bot-image-case-')));
+  try {
+    const folder = path.join(root, 'Screenshots');
+    await mkdir(folder);
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    await writeFile(path.join(folder, 'Preview.PNG'), data, 'base64');
+    const target = path.join(root, 'screenshots', 'preview.png').replaceAll('\\', '/');
+    const message = { id: 'answer', role: 'assistant' as const, content: `![Preview](<${target}>)` };
+    const scope = { projectDir: root, storageDir: path.join(root, 'storage'), projectData: path.join(root, 'storage', 'project') };
+    expect(await readConversationImage(message, target, scope)).toEqual({ bytes: Buffer.from(data, 'base64'), mime: 'image/png' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it('projects image reads and only serves raster files embedded in a local Bot answer within its scope', async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'web-bot-image-')));
