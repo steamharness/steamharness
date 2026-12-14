@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "21adf1515c07e731d69b3ec99346eb78698cb6dd",
+  "commit": "e41f6272261d4d398ba38efa4120256b720c0d25",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -239,6 +239,7 @@
     "0242-studio-restore-sidebar-view.patch": "642d7e69a87783fb5ee5dbe15a4bcd2a08fe1e834d68683c7a7c5e99f7979aab",
     "0243-studio-open-assistant-after-chat-defaults.patch": "d1835d25497e74763d7737e1f0eba8c1fb9501262dba2deb5f65f399c974e217",
     "0244-studio-project-window.patch": "f14281de1c292213fe7a0e9bec0b3737cdec9a715bd48148d86e5db66c302348",
-    "0245-studio-project-window-review.patch": "0796b1a91c8b4d1dff422d79cc64f511fb0089a64005511cdb5d2baade10232d"
+    "0245-studio-project-window-review.patch": "0796b1a91c8b4d1dff422d79cc64f511fb0089a64005511cdb5d2baade10232d",
+    "0246-studio-project-rail-layout.patch": "f4ff248d4f52c28293589972835013add3c0b5f9ba4021ff3677633b284dd159"
   }
 }

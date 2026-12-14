@@ -1,0 +1,155 @@
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index c09429076398fecc49c5de0b86b6fd896c01583a..1412c1dc909d52967d78bd069aba81b23689fb3f 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -45,14 +45,14 @@
+ 	background: var(--vscode-sideBar-background);
+ 	color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+ }
+-.monaco-workbench .studio-steam-window-chrome [hidden] { display: none !important; }
++.monaco-workbench :is(.studio-steam-window-chrome, .studio-rail-slot) [hidden] { display: none !important; }
+ .monaco-workbench .studio-project-menu { flex: none; -webkit-app-region: no-drag; }
+ .monaco-workbench .studio-project-menu:empty { display: none; }
+ .monaco-workbench .studio-project-menu .menubar { height: 30px; width: 26px; }
+ .monaco-workbench .studio-steam-toggle-files { display: flex; padding: 5px; color: inherit; background: transparent; border: none; border-radius: 4px; cursor: pointer; -webkit-app-region: no-drag; }
+ .monaco-workbench .studio-steam-toggle-files:is([aria-pressed=true], :hover) { background: var(--vscode-toolbar-hoverBackground); }
+ .monaco-workbench .studio-steam-toggle-files[hidden] { display: none; }
+-.monaco-workbench .studio-project-caption, .monaco-workbench .studio-steam-window-chrome button {
++.monaco-workbench .studio-project-caption, .monaco-workbench :is(.studio-steam-window-chrome, .studio-rail-slot) button {
+ 	display: flex;
+ 	align-items: center;
+ 	min-width: 0;
+@@ -61,18 +61,10 @@
+ .monaco-workbench .studio-project-caption { flex: 1; }
+ .monaco-workbench .studio-rail-open .studio-project-caption { flex: 0 0 46px; }
+ .monaco-workbench .studio-mode-in-ide.studio-rail-open .studio-project-caption { flex-basis: 100%; }
+-.monaco-workbench .studio-mode-in-ide.studio-rail-open :is(.studio-mode-switcher, .studio-project-search) {
+-	position: absolute;
+-	box-sizing: border-box;
+-	left: var(--studio-rail-left);
+-	width: var(--studio-rail-width);
+-	top: calc(var(--studio-rail-start) + 4px);
+-}
+-.monaco-workbench .studio-mode-in-ide.studio-rail-open .studio-project-search { top: calc(var(--studio-rail-start) + 52px); }
+ .monaco-workbench.mac:not(.web):not(.fullscreen) .studio-steam-window-chrome :is(.studio-project-caption,.studio-release-project) {
+ 	margin-left: calc(70px / var(--zoom-factor, 1));
+ }
+-.monaco-workbench .studio-steam-window-chrome button,
++.monaco-workbench :is(.studio-steam-window-chrome, .studio-rail-slot) button,
+ .monaco-workbench .studio-steam-toggle-tools {
+ 	position: relative;
+ 	z-index: 2500;
+@@ -89,9 +81,9 @@
+ }
+ .monaco-workbench .studio-project-caption .studio-project-name { font-size: 15px; font-weight: 600; padding: 4px; }
+ .monaco-workbench .studio-project-name > span:first-child, .monaco-workbench .studio-project-search > span:not(.codicon) { overflow: hidden; text-overflow: ellipsis; }
+-.monaco-workbench .studio-steam-window-chrome .codicon { flex: none; }
++.monaco-workbench :is(.studio-steam-window-chrome, .studio-rail-slot) .codicon { flex: none; }
+ .monaco-workbench .studio-project-caption .studio-sidebar-toggle { flex: none; padding: 5px; margin-left: auto; }
+-.monaco-workbench .studio-steam-window-chrome button:hover:not(:disabled, [aria-pressed=true]) { background: var(--vscode-toolbar-hoverBackground); }
++.monaco-workbench :is(.studio-steam-window-chrome, .studio-rail-slot) button:hover:not(:disabled, [aria-pressed=true]) { background: var(--vscode-toolbar-hoverBackground); }
+ .monaco-workbench .studio-mode-switcher {
+ 	box-sizing: border-box;
+ 	display: flex;
+@@ -103,7 +95,7 @@
+ 	outline: 1px solid var(--vscode-contrastBorder, transparent);
+ 	-webkit-app-region: no-drag;
+ }
+-.monaco-workbench .studio-rail-open .studio-mode-switcher { width: 100%; height: 38px; flex-shrink: 0; }
++.monaco-workbench :is(.studio-rail-open, .studio-rail-slot) .studio-mode-switcher { width: 100%; height: 38px; flex-shrink: 0; }
+ .monaco-workbench .studio-mode-switcher button { justify-content: center; padding: 0 4px; flex: 1; font-weight: 550; border-radius: 5px; }
+ .monaco-workbench .studio-mode-switcher button[aria-pressed=true] {
+ 	background: var(--vscode-editor-foreground);
+@@ -113,7 +105,7 @@
+ .monaco-workbench .studio-mode-switcher button[aria-pressed=true] .codicon { color: inherit; }
+ .monaco-workbench .studio-mode-toggle:disabled { opacity: .48; cursor: default; }
+ .monaco-workbench .studio-steam-window-chrome .studio-project-search { flex: none; padding: 5px; }
+-.monaco-workbench .studio-rail-open .studio-project-search {
++.monaco-workbench :is(.studio-rail-open, .studio-rail-slot) .studio-project-search {
+ 	padding: 0 9px; gap: 8px; height: 34px; font-size: 13px; border-radius: 6px;
+ 	color: var(--vscode-descriptionForeground); background: var(--vscode-editor-background);
+ 	border: 1px solid var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-foreground) 16%, transparent));
+@@ -132,7 +124,7 @@
+ 	.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-project-name .codicon { display: none; }
+ }
+ 
+-.monaco-workbench .studio-steam-window-chrome button:focus-visible,
++.monaco-workbench :is(.studio-steam-window-chrome, .studio-rail-slot) button:focus-visible,
+ .monaco-workbench .studio-steam-toggle-tools:focus-visible,
+ .monaco-workbench .studio-steam-tool:focus-visible {
+ 	outline: 1px solid var(--vscode-focusBorder);
+@@ -176,7 +168,16 @@
+ 	padding-inline: 0;
+ 	background: var(--vscode-sideBar-background) !important;
+ }
+-.monaco-workbench .studio-project-header > .studio-rail-slot { display: block; order: -1; flex: 0 0 100px; }
++.monaco-workbench .studio-project-header > .studio-rail-slot {
++	display: flex;
++	flex-direction: column;
++	order: -1;
++	flex: 0 0 100px;
++	box-sizing: border-box;
++	gap: 10px;
++	padding: 4px 13px 0;
++	color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
++}
+ .monaco-workbench .part.sidebar > .studio-project-header > .composite-bar-container { align-items: center; padding-inline: 4px; }
+ .monaco-workbench .part.sidebar > .studio-project-header .composite-bar { flex: 1; min-width: 0; }
+ .monaco-workbench .part.sidebar > .header.studio-project-header > .composite-bar-container :is(.composite-bar, .monaco-action-bar, .actions-container) { height: 52px !important; max-height: none; }
+diff --git a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+index cc3b504ae1a66a32155dd9e32da185279ada0b43..3954a0b45b6cb06e6629c76b884edbee2802ca47 100644
+--- a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
++++ b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+@@ -196,7 +196,7 @@ export class SidebarPart extends AbstractPaneCompositePart {
+ 
+ 	protected override createHeaderArea(): HTMLElement {
+ 		const header = super.createHeaderArea();
+-		append(header, $('.studio-rail-slot', { 'aria-hidden': 'true' }));
++		append(header, $('.studio-rail-slot'));
+ 		this.projectHeader = header;
+ 		return header;
+ 	}
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index 3136c1c866b597685c3b515393ef54405dfc103d..7caccdd524f917c773e0471a23c80a3c250db9bd 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -246,8 +246,17 @@ export class StudioModeSwitcher extends Disposable {
+ 				if (editor) { observer.observe(editor); }
+ 				observedEditor = editor;
+ 			}
+-			const railRect = side?.querySelector<HTMLElement>(':scope > .studio-project-header > .studio-rail-slot')?.getBoundingClientRect();
++			const rail = side?.querySelector<HTMLElement>(':scope > .studio-project-header > .studio-rail-slot');
++			const railRect = rail?.getBoundingClientRect();
+ 			const expanded = !studioModeState.state.releaseOnly && (active ? !!menuWidth : !!railRect?.width && railRect.height > 0);
++			const controlsParent = !active && expanded && rail ? rail : dock;
++			if (element.parentElement !== controlsParent) {
++				const focused = dock.ownerDocument.activeElement;
++				controlsParent.append(element, search);
++				if (focused instanceof win.HTMLElement && (element.contains(focused) || focused === search)) {
++					focused.focus({ preventScroll: true });
++				}
++			}
+ 			dock.classList.toggle('studio-rail-open', expanded);
+ 			slot.classList.toggle('studio-rail-open', expanded);
+ 			slot.classList.toggle('studio-has-footer', !!side?.querySelector(':scope > .studio-project-footer'));
+@@ -280,12 +289,6 @@ export class StudioModeSwitcher extends Disposable {
+ 				dock.style.top = `${rect.top - parent.top}px`;
+ 				dock.style.width = `${rect.width}px`;
+ 				dock.style.height = `${rect.height}px`;
+-				if (expanded && railRect) {
+-					// A top panel or banner may separate the sidebar from the title bar.
+-					dock.style.setProperty('--studio-rail-start', `${railRect.top - rect.top}px`);
+-					dock.style.setProperty('--studio-rail-left', `${railRect.left - rect.left + 13}px`);
+-					dock.style.setProperty('--studio-rail-width', `${Math.max(0, railRect.width - 26)}px`);
+-				}
+ 				return dock.offsetWidth;
+ 			}
+ 		};
+@@ -323,6 +326,7 @@ export class StudioModeSwitcher extends Disposable {
+ 			layout.mainContainer.style.removeProperty('--studio-window-chrome-height');
+ 			layout.mainContainer.style.removeProperty('--studio-window-chrome-left');
+ 			layout.mainContainer.style.removeProperty('--studio-window-chrome-right');
++			element.remove(); search.remove();
+ 			slot.remove(); dock.remove(); toolsDock.remove();
+ 		}));
+ 		const update = () => {
