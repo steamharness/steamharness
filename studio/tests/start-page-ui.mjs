@@ -147,7 +147,7 @@ for (const language of ['en', 'zh-cn']) {
     const initial = await until(() => call({ action: 'state' }), state => state.start?.labels.overview && (layoutOnly || groupsOnly || state.start.projects.length === projects.length + 1), 'Current projects were not scanned');
     assert.equal(initial.language, language);
     await command('workbench.action.closeSidebar'); await command('workbench.action.closeAuxiliaryBar');
-    const settingsAction = page.locator('.activitybar').getByRole('button', { name: language === 'en' ? 'Settings' : '设置', exact: true });
+    const settingsAction = page.locator('.activitybar, .part.titlebar, .studio-project-footer').getByRole('button', { name: language === 'en' ? 'Settings' : '设置', exact: true });
     await settingsAction.waitFor();
     assert.equal(await settingsAction.getAttribute('aria-haspopup'), null, 'Settings is a direct action');
     for (const input of ['click', 'Enter', 'Space']) {

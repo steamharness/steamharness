@@ -83,13 +83,14 @@ test('release chrome displays project identity and filters authoring tools', asy
     icon: name => element(`span.codicon.codicon-${name}`, { 'aria-hidden': 'true' }), studioBotIcon: 'steamharness-bot',
     addDisposableListener: event, getWindow: () => dom.window, toDisposable: dispose => ({ dispose }),
     CommandsRegistry: { registerCommand: event }, getDefaultHoverDelegate: () => ({}), onDidChangeFullscreen: event, onDidChangeZoomLevel: event,
-    Parts: { AUXILIARYBAR_PART: 'tools' } };
+    studioLocaleStrings: { sidebar: 'Toggle Side Bar', filesCommands: 'Files and Commands' }, Parts: { AUXILIARYBAR_PART: 'tools' } };
   const module = { exports: {} }, service = () => {};
   runInNewContext(code, { module, exports: module.exports, require: () => new Proxy(common, { get: (value, key) => key in value ? value[key] : service }) });
   const native = module.exports;
   const layout = { mainContainer: document.querySelector('.monaco-workbench'), isVisible: () => false, getContainer: () => undefined, onDidChangePartVisibility: event, onDidLayoutMainContainer: event };
   const commands = { executeCommand: async () => {} }, notifications = { error: error => { throw error; } }, hover = { setupManagedHover: () => ({ update() {}, dispose() {} }) };
-  const caption = new native.StudioModeSwitcher(document.querySelector('#left'), document.querySelector('#right'), commands, notifications, layout, hover);
+  const caption = new native.StudioModeSwitcher(document.querySelector('#left'), document.querySelector('#right'), commands, notifications, layout, hover,
+    { lookupKeybinding: () => undefined, onDidUpdateKeybindings: event });
   const tools = new native.StudioSteamTools(document.querySelector('#tools'), commands, notifications);
   const before = [...tools.element.querySelectorAll('[data-tool]')].map(node => node.dataset.tool);
   assert.ok(before.includes('editor')); assert.ok(before.includes('assistant'));

@@ -58,7 +58,8 @@ try {
       const commands = { executeCommand: async (command, value) => { if (command === 'studio.internalUpdateWindowChrome') document.querySelector('iframe').contentWindow.chromeFixture.update(value); else if (command === 'workbench.action.toggleAuxiliaryBar') { visible = !visible; visibility.fire(); } } };
       if (release) native.initializeStudioReleaseProject({ projectUri: 'file:///release', name: '三角洲', avatarUrl: avatar });
       else native.studioModeState.state = { available: true, labels: {} };
-      window.switcher = new native.StudioModeSwitcher(document.querySelector('#left'), document.querySelector('#right'), commands, { error: error => { throw error; } }, layout, { setupManagedHover: () => ({ update() {}, dispose() {} }) });
+      window.switcher = new native.StudioModeSwitcher(document.querySelector('#left'), document.querySelector('#right'), commands, { error: error => { throw error; } }, layout, { setupManagedHover: () => ({ update() {}, dispose() {} }) },
+        { lookupKeybinding: () => undefined, onDidUpdateKeybindings: event });
       if (!release) native.studioModeState.setMode(true, false);
     }, { nativeCode, release, avatar });
     await frame.locator('#app[data-studio-window-chrome]').waitFor();
@@ -84,6 +85,22 @@ try {
     await frame.addStyleTag({ content: kanbanCss });
     await frame.evaluate(() => document.querySelector('#app').classList.add('kanban-app'));
     const kanban = await geometry(); assert.ok(Math.abs(kanban.tool.center - kanban.entryCenter) < 1, JSON.stringify(kanban));
+    // Simulate the Windows overlay fallback in a browser with no native titlebar-area env values.
+    await page.evaluate(() => {
+      document.querySelector('.monaco-workbench').classList.replace('mac', 'windows');
+      const buttons = document.createElement('div');
+      buttons.className = 'window-controls-container wco-enabled';
+      document.querySelector('.studio-steam-tools-chrome').append(buttons);
+    });
+    const system = page.locator('.window-controls-container');
+    await system.waitFor();
+    const box = await system.boundingBox();
+    assert.ok(Math.abs(box.width - 138) <= 1 && Math.abs(box.x + box.width - width) <= 1, JSON.stringify(box));
+    const tools = await page.locator('.studio-steam-toggle-tools').boundingBox();
+    assert.ok(tools.x + tools.width <= box.x + 1);
+    await frame.waitForFunction(scale => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--studio-window-chrome-right')) * scale >= 138, zoom);
+    await page.evaluate(() => document.querySelector('.monaco-workbench').classList.add('fullscreen'));
+    await system.waitFor({ state: 'hidden' });
     assert.deepEqual(errors, []);
     await page.close();
   }

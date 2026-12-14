@@ -167,7 +167,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const headerProject = releaseProject ?? target;
     const headerWorkspace = releaseProject ? findWorkspace(releaseProject) : workspace;
     if (projectScanReady || installingRelease) { mode.update(!!headerProject && vscode.workspace.isTrusted, headerProject?.uri, !!headerWorkspace?.running && headerWorkspace.loaded, !!releaseProject,
-      releaseProject ? appearance(releaseProject) : undefined,
+      headerProject ? appearance(headerProject) : undefined,
       lockedWindow && !releaseProject ? releaseIssue : undefined); }
   };
 
@@ -466,7 +466,16 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           });
           return;
         }
+        if (message?.type === 'workflow-window-menu' && message.version === 1) {
+          if (!closed && 'viewType' in panel && panel.viewType === 'studio.project' && panel.visible && windowChrome.active && windowChrome.projectUri === project.uri) {
+            void vscode.commands.executeCommand('studio.internalProjectMenuWidth', project.uri, message.menuWidth);
+          }
+          return;
+        }
         if (message?.type === 'workflow-frame-ready') {
+          if ('viewType' in panel && panel.viewType === 'studio.project' && panel.visible) {
+            void vscode.commands.executeCommand('studio.internalProjectMenuWidth', project.uri);
+          }
           void publishStoreUpdate();
           usageBinding.clear();
           frameLoaded = true;

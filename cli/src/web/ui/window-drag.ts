@@ -1,5 +1,5 @@
 interface Rectangle { x: number; y: number; width: number; height: number }
-interface WindowDragMessage { type: 'workflow-window-drag'; version: 1; width: number; height: number; regions: Rectangle[] }
+interface WindowDragMessage { type: 'workflow-window-drag'; version: 1; width: number; height: number; regions: Rectangle[]; menuWidth?: number }
 
 /** Subtract controls and selectable headings from the native header surface. */
 export function emptyHeaderRegions(header: Rectangle, exclusions: readonly Rectangle[]): Rectangle[] {
@@ -23,6 +23,7 @@ export function emptyHeaderRegions(header: Rectangle, exclusions: readonly Recta
 /** Report only empty header rectangles; Electron must draw them above the nested project frames. */
 export class ProjectWindowDragRegions {
   private active = false;
+  private menu: Element | undefined;
   private pending: number | undefined;
   private last = '';
   private readonly resize = new ResizeObserver(() => this.schedule());
@@ -38,7 +39,12 @@ export class ProjectWindowDragRegions {
     document.addEventListener('toggle', this.schedule, true);
   }
 
-  update(active: boolean): void {
+  update(active: boolean, menu?: Element): void {
+    if (this.menu !== menu) {
+      if (this.menu) this.resize.unobserve(this.menu);
+      this.menu = menu;
+      if (menu) this.resize.observe(menu);
+    }
     if (active && !this.active) {
       this.resize.observe(this.app);
       this.mutations.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
@@ -70,6 +76,7 @@ export class ProjectWindowDragRegions {
       if (header.width > 0 && header.height > 0) { regions = emptyHeaderRegions(header, exclusions); }
     }
     const message: WindowDragMessage = { type: 'workflow-window-drag', version: 1, width: innerWidth, height: innerHeight, regions: regions.slice(0, 128) };
+    if (this.active) message.menuWidth = this.menu ? Math.floor(this.menu.getBoundingClientRect().width) : 0;
     const serialized = JSON.stringify(message);
     if (this.last !== serialized) { this.last = serialized; this.send(message); }
   }
