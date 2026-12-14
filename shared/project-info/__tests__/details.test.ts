@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { renderProjectDetails, type ProjectDetailsData } from '../details';
+import { edition, projectPurpose, renderProjectDetails, type ProjectDetailsData } from '../details';
 
 const project: ProjectDetailsData = {
 	kind: 'folder', uri: 'file:///project', name: 'Project <em>title</em>', description: 'Description\n<p>as typed</p>',
@@ -12,6 +12,13 @@ const project: ProjectDetailsData = {
 };
 
 describe('shared project details', () => {
+	it('identifies remote projects without losing their declared application type', () => {
+		const remote: ProjectDetailsData = { ...project, projectType: undefined, entries: [], remote: true };
+		expect(projectPurpose(remote, en => en)).toBe('Remote project');
+		expect(edition(remote, (_, zh) => zh)).toBe('远程项目');
+		expect(projectPurpose({ ...remote, projectType: 'bot' }, en => en)).toBe('Bot');
+	});
+
 	it.each(['en', 'zh-CN'])('has a read-only view with localized headings and copyable project data (%s)', language => {
 		const zh = language === 'zh-CN';
 		const page = renderProjectDetails(document, project, (en, cn) => zh ? cn : en, { title: 'h3', formatLabel: zh ? '发行版' : 'Release' });

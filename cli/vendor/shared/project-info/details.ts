@@ -18,6 +18,7 @@ export type ListingStatus = 'listed' | 'unlisted' | 'unknown';
 
 export interface ProjectDetailsData {
 	entryTypes?: readonly string[];
+	remote?: true;
 	storeImported?: boolean;
 	listingStatus?: ListingStatus;
 	managed?: boolean;
@@ -149,11 +150,13 @@ export function projectPurpose(project: ProjectDetailsData, t: ProjectDetailsLab
 	const kinds = projectEntryTypes(project);
 	if (kinds.length) { return kinds.map(kind => typeLabel(kind, t)).join(' + '); }
 	if (project.projectType) { return typeLabel(project.projectType, t); }
+	if (project.remote) { return t('Remote project', '远程项目'); }
 	if (project.distribution) { return t('Project', '项目'); }
 	return project.kind === 'workspace' ? t('Workspace', '工作区') : t('Folder', '文件夹');
 }
 
 export function edition(project: ProjectDetailsData, t: ProjectDetailsLabel): string {
+	if (project.remote) { return t('Remote project', '远程项目'); }
 	switch (project.distribution) {
 		case 'download': return project.storeImported ? t('Store import · source', '商店导入 · 源码') : t('Downloaded copy', '下载副本');
 		case 'release': return project.storeImported ? t('Store import · release', '商店导入 · 发行包') : t('Release package', '发行包');
