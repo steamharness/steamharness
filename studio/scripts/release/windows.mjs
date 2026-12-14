@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { cp, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOT, git, readJSON, run } from '../distribution.mjs';
 import { packProjectRuntime } from '../../../scripts/pack-project-runtime.mjs';
-import { verifyWorkbenchPayload } from '../workbench-payload.mjs';
+import { stageDesktopRuntime, stageDesktopWorkbench as stageWindowsWorkbench, verifyDesktopWorkbench as verifyWindowsWorkbench } from './desktop.mjs';
 import { stageWindowsToolchain } from './toolchain.mjs';
 import { ensureWindowsInnoUpdater } from '../windows-updater.mjs';
 import { stageInnoCompiler } from './windows-inno-setup.mjs';
+
+export { stageWindowsWorkbench, verifyWindowsWorkbench };
 
 const repo = path.dirname(ROOT);
 const kernel = path.join(ROOT, 'upstream/vscode');
@@ -24,28 +26,6 @@ async function hash(file) {
   const digest = createHash('sha256');
   for await (const chunk of createReadStream(file)) digest.update(chunk);
   return digest.digest('hex');
-}
-
-const workbenchFiles = ['dist', 'l10n', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json'];
-
-export async function stageWindowsWorkbench(source, destination) {
-  if (!(await lstat(destination)).isSymbolicLink() || await realpath(destination) !== await realpath(source)) {
-    throw new Error('The staged extension is not the managed Studio link.');
-  }
-  await rm(destination, { recursive: true });
-  await mkdir(destination, { recursive: true });
-  for (const name of workbenchFiles) {
-    await cp(path.join(source, name), path.join(destination, name), { recursive: true });
-  }
-}
-
-export async function verifyWindowsWorkbench(app) {
-  const extension = path.join(app, 'extensions/studio-workstation');
-  const manifest = await readJSON(path.join(extension, 'package.json'));
-  if (manifest.main !== './dist/extension.js' || manifest.browser !== './dist/extension-web.js' || manifest.l10n !== './l10n') {
-    throw new Error('Unexpected public Studio extension entry point or localization directory.');
-  }
-  await verifyWorkbenchPayload(extension, { createProjects: true });
 }
 
 export function verifyWindowsProduct(product, application, { sourceSha, studioVersion }) {
@@ -114,7 +94,7 @@ async function packageWindows() {
   await npm(['run', 'setup'], ROOT, { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS} --require="${path.join(ROOT, 'scripts/ci/limit-install.cjs').replaceAll('\\', '/')}"` });
   const destination = path.join(kernel, 'extensions/studio-workstation');
   await stageWindowsWorkbench(workbench, destination);
-  const gulp = task => run(process.execPath, [path.join(import.meta.dirname, 'windows-gulp.mjs'), task], kernel, env);
+  const gulp = task => run(process.execPath, [path.join(import.meta.dirname, 'desktop-gulp.mjs'), task], kernel, env);
   const innoSetup = await stageInnoCompiler(kernel, path.join(ROOT, '.studio/downloads/inno'));
   const updater = await ensureWindowsInnoUpdater({ win32VersionedUpdate: false });
   await gulp('vscode-win32-x64-min');
@@ -125,47 +105,7 @@ async function packageWindows() {
   const application = await readJSON(applicationFile);
   verifyWindowsProduct(packagedProduct, application, { sourceSha, studioVersion });
   await save(productFile, { ...packagedProduct, studioReleaseNotesBaseUrl: releaseNotes });
-  const vendor = path.join(packagedApp, 'vendor');
-  await cp(bundle, path.join(vendor, 'project-packages'), { recursive: true });
-  await cp(toolchain, path.join(vendor, 'node'), { recursive: true });
-  const assistant = path.join(vendor, 'developer-assistant');
-  await mkdir(assistant, { recursive: true });
-  const assistantSource = path.join(repo, 'studio/build-in/build-in-developer-assistant');
-  await cp(path.join(assistantSource, 'steamharness.json'), path.join(assistant, 'steamharness.json'));
-  const manifest = await readJSON(path.join(assistantSource, 'package.json'));
-  const dependencies = { ...manifest.dependencies, ...manifest.devDependencies };
-  for (const name of Object.keys(dependencies)) {
-    if (name.startsWith('@types/') || ['typescript', 'vitest', '@vitest/coverage-v8'].includes(name)) delete dependencies[name];
-  }
-  dependencies.steamharness = 'file:../project-packages/steamharness.tgz';
-  dependencies['@steamharness/cli'] = 'file:../project-packages/steamharness-cli.tgz';
-  await save(path.join(assistant, 'package.json'), { name: '@steamharness/studio-bundled-runtime', private: true, type: 'module', dependencies });
-  await npm(['install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], assistant, env);
-  const runtime = await readJSON(path.join(bundle, 'runtime-packages.json'));
-  for (const [unit, name] of [['core', 'steamharness'], ['cli', '@steamharness/cli']]) {
-    const installed = await readJSON(path.join(assistant, 'node_modules', name, 'package.json'));
-    if (installed.version !== runtime.packages[unit].version) throw new Error(`Bundled ${unit} version mismatch.`);
-  }
-  const main = application.main;
-  await writeFile(path.join(packagedApp, 'studio-runtime.mjs'), `import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-const root = path.dirname(fileURLToPath(import.meta.url));
-const node = path.join(root, 'vendor/node');
-process.env.STEAMHARNESS_SERVICE_CHANNEL = 'main';
-process.env.STEAMHARNESS_STUDIO_ORIGINAL_PATH = process.env.PATH || '';
-process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME = path.join(node, 'runtime.json');
-process.env.STEAMHARNESS_PROJECT_PACKAGE_DIR = path.join(root, 'vendor/project-packages');
-process.env.STEAMHARNESS_STUDIO_PROJECT_MODULES = path.join(root, 'vendor/developer-assistant/node_modules');
-process.env.PATH = node + path.delimiter + process.env.STEAMHARNESS_STUDIO_ORIGINAL_PATH;
-await import(pathToFileURL(path.join(root, ${JSON.stringify(main)})).href);
-`);
-  await save(applicationFile, { ...application, main: './studio-runtime.mjs' });
-  for (const forbidden of ['dist/builtin-im', 'dist/extension-layer.mjs', 'dist/extension-internal.cjs']) {
-    await stat(path.join(packagedApp, 'extensions/studio-workstation', forbidden)).then(
-      () => { throw new Error(`Unexpected private payload: ${forbidden}`); },
-      error => { if (error.code !== 'ENOENT') throw error; },
-    );
-  }
+  const runtime = await stageDesktopRuntime(packagedApp, { bundle, toolchain, npm: (args, cwd) => npm(args, cwd, env) });
   await cp(updater.file, path.join(kernel, 'build/win32/inno_updater.exe'));
   await gulp('vscode-win32-x64-inno-updater');
   await stageWindowsSqliteRuntime(path.resolve(packagedApp, '../..'));
@@ -177,7 +117,7 @@ await import(pathToFileURL(path.join(root, ${JSON.stringify(main)})).href);
   await writeFile(path.join(output, 'SHA256SUMS.txt'), `${sha256}  ${file}\n`);
   await save(path.join(output, 'studio-release.json'), {
     schemaVersion: 1, studioVersion, sourceSha, kernelSha, platform: 'win32-x64-user',
-    signed: false, updateUrl: packagedProduct.updateUrl, runtime: runtime.packages, innoSetup, file, sha256,
+    signed: false, updateUrl: packagedProduct.updateUrl, runtime, innoSetup, file, sha256,
   });
 }
 

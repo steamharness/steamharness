@@ -227,6 +227,19 @@ export async function stageWindowsToolchain(directory) {
   await run(node, [fileURLToPath(import.meta.url), directory]);
 }
 
+export async function stageMacToolchain(directory) {
+  const platform = `${process.platform}-${process.arch}`;
+  if (platform !== 'darwin-arm64') throw new Error('macOS arm64 is required.');
+  const archiveRoot = `node-v${toolchainLock.nodeVersion}-${platform}`;
+  const cache = path.join(root, '.studio/downloads');
+  const archive = await downloadVerified(toolchainLock.archives[platform], path.join(cache, `${archiveRoot}.tar.gz`));
+  await mkdir(directory, { recursive: true });
+  await run(toolchainTar, ['-xzf', archive, '-C', directory, '--strip-components=1', `${archiveRoot}/bin/node`]);
+  const node = path.join(directory, 'bin/node');
+  await writeFile(path.join(directory, 'node.sha256'), `${await hashFile(node)}\n`);
+  await run(node, [fileURLToPath(import.meta.url), directory]);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   await ensureToolchain(path.resolve(process.argv[2]));
 }

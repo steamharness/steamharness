@@ -15,12 +15,14 @@ export function electronAssetResolver(archive, checksums, filename) {
 }
 
 async function runGulp(task) {
-  if (!/^vscode-win32-x64-(?:min(?:-ci)?|inno-updater|user-setup)$/.test(task ?? ''))
-    throw new Error('Unsupported Windows release packaging task.');
+  const platform = /^vscode-(win32-x64|darwin-arm64)-/u.exec(task ?? '')?.[1];
+  const windowsTask = /^vscode-win32-x64-(?:inno-updater|user-setup)$/u.test(task ?? '');
+  const packageTask = /^vscode-(?:win32-x64|darwin-arm64)-min(?:-ci)?$/u.test(task ?? '');
+  if (!windowsTask && !packageTask) throw new Error('Unsupported desktop release packaging task.');
   const kernel = process.cwd(), studio = path.resolve(kernel, '../..');
   const { electronEnvironment, ensureElectronAsset } = await import(pathToFileURL(path.join(studio, 'scripts/downloads.mjs')));
   const { config } = await import(pathToFileURL(path.join(kernel, 'build/lib/electron.ts')));
-  const filename = `electron-v${config.version.replace(/^v/, '')}-win32-x64.zip`;
+  const filename = `electron-v${config.version.replace(/^v/, '')}-${platform}.zip`;
   const upstream = { directory: kernel };
   const archive = await ensureElectronAsset(upstream, await electronEnvironment(upstream), filename);
   // The normal Studio preparation and production packager share the same
