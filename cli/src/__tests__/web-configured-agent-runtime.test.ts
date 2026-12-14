@@ -2,7 +2,7 @@ import { testDataDirectory } from './test-data-directory';
 import { createServerRuntimePersistence } from 'steamharness/runtime-storage';
 import { runtimeStorageService } from './runtime-storage-service';
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -15,7 +15,14 @@ import { WEB_HOST_ENV } from '../web/runtime';
 import { projectDataDirectory } from '../web/project-data-directory';
 import { resolveHarnessRoot, resolveHarnessVersion } from './harness-source';
 
-afterEach(() => vi.unstubAllEnvs());
+beforeEach(() => {
+  // These tests start real Node workers. Allow time for a cold Windows launch.
+  vi.setConfig({ expect: { poll: { timeout: 12_000 } } });
+});
+afterEach(() => {
+  vi.resetConfig();
+  vi.unstubAllEnvs();
+});
 
 it.each(['agent', 'llm'] as const)('%s Bot uses Studio host user models without exposing keys', async engine => {
   vi.stubEnv(WEB_HOST_ENV, 'studio');
