@@ -32,6 +32,7 @@ import { ConversationOutput } from './conversation-output';
 import { childConversationSubagent, ChildConversationStatus, conversationSubagents, type ConversationSubagentsState } from './conversation-subagents';
 import { collapseIntermediateDefault } from './conversation-presentation';
 import { attachmentSignature } from './attachment-state';
+import { DraftAttachments } from './draft-attachments';
 import { conversationPrompt, isInlineConversationImage, pathReferences, type PathReference } from '../conversation-paths';
 import { captureFileDrop, captureHostPaths, capturePastedFiles, capturePickedFiles, isFileDrop, type FileImport } from './conversation-drop';
 import { nativeClipboardImageFormat } from './edit-commands';
@@ -106,7 +107,7 @@ function initialize(): void {
           <div class="parameter-feedback"><div id="parameter-status" class="parameter-status" role="status" hidden>${icon('loading')}<span>${t("Loading parameters...")}</span></div><div id="parameter-error" class="parameter-error" role="alert" hidden></div><button id="parameter-login" class="parameter-login" hidden>${icon('sign-in')}<span>${t("Sign in to SteamHarness")}</span></button></div>
           <div id="slash-menu" class="slash-menu" hidden></div>
           <div id="error" class="error" role="alert" hidden></div>
-          <div class="composer"><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="2" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('attach')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div><button id="refresh-params" class="icon-button" title="${t("Refresh parameters")}" aria-label="${t("Refresh parameters")}" hidden>${icon('refresh')}</button></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div>
+          <div class="composer"><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="2" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('add')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div><button id="refresh-params" class="icon-button" title="${t("Refresh parameters")}" aria-label="${t("Refresh parameters")}" hidden>${icon('refresh')}</button></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div>
           <div id="composer-footer" class="composer-footer" role="status" hidden></div>
         </section>
       </footer>
@@ -186,10 +187,9 @@ function initialize(): void {
   let draftFiles: Attachment[] = [];
   let draftReferences: PathReference[] = [];
   const draftAttachments = document.querySelector<HTMLElement>('#draft-attachments')!;
-  let draftAttachmentSignature: string | undefined;
   let dropGeneration = 0;
   let advertisedDropTarget: string | undefined;
-  const pendingDrops = new Set<string>();
+  const pendingDrops = new Map<string, File[] | undefined>();
   const dropScope = (): string => JSON.stringify([state?.project.id, state?.activeId, dropGeneration]);
   let draftTimer: ReturnType<typeof setTimeout> | undefined;
   let uploading = 0;
@@ -379,7 +379,7 @@ function initialize(): void {
   const fileMenu = new ConversationFileMenu(document.querySelector<HTMLButtonElement>('#attach')!, kind => {
     if (!state || !advertisedDropTarget || uploading) return;
     const requestId = crypto.randomUUID();
-    pendingDrops.add(requestId); uploading++; updateControls();
+    pendingDrops.set(requestId, undefined); uploading++; updateControls();
     post({ type: 'select-paths', kind, target: dropScope(), requestId });
   });
   const emptyConnection = connectionFeedback();
@@ -1042,12 +1042,18 @@ function initialize(): void {
     }
   }
 
+  const draftStrip = new DraftAttachments(draftAttachments, {
+    card: attachmentCard,
+    image: (url, title) => dialogs.image(url, title),
+    remove(file) {
+      if ('id' in file) draftFiles = draftFiles.filter(entry => entry.id !== file.id);
+      else draftReferences = draftReferences.filter(entry => entry.path !== file.path);
+      renderDraftAttachments(); saveDraft(); updateControls();
+    },
+  });
+
   function renderDraftAttachments(): void {
-    const signature = JSON.stringify([dropScope(), vscode.canOpenAttachments, vscode.canRevealAttachments, draftFiles, draftReferences]);
-    // Keep pointer gestures and focus on the same card across unrelated state updates.
-    if (signature === draftAttachmentSignature) return;
-    draftAttachmentSignature = signature;
-    attachmentList(draftAttachments, draftFiles, true, draftReferences);
+    if (state) draftStrip.update(dropScope(), state.activeId, draftFiles, draftReferences);
   }
 
   function showAttachmentDetails(attachment: AttachmentDetails): void {
@@ -1060,7 +1066,16 @@ function initialize(): void {
     else showAttachmentDetails(attachment);
   }
 
-  function attachmentList(container: HTMLElement, attachments: Attachment[], removable: boolean, references: PathReference[] = []): void {
+  function attachmentCard(file: Attachment | PathReference): HTMLButtonElement {
+    if ('id' in file) {
+      const path = file.storage === 'local' ? file.path : undefined;
+      return fileCard(file.name, path ?? file.name, 'file', attachmentDetails(file), details => openAttachment({ name: file.name, details, path, downloadId: file.id }));
+    }
+    const details = [file.kind === 'file' ? attachmentDetails(file) : '', file.source === 'workspace-upload' ? t('Uploaded copy') : ''].filter(Boolean).join(' · ');
+    return fileCard(file.name, file.path, file.kind, details, () => openAttachment({ name: file.name, details: details || t('Folder'), path: file.path }));
+  }
+
+  function attachmentList(container: HTMLElement, attachments: Attachment[], references: PathReference[] = []): void {
     container.replaceChildren(); container.hidden = !attachments.length && !references.length;
     for (const file of attachments) {
       const imageUrl = file.kind === 'image' && file.mimeType.startsWith('image/') ? file.previewUrl : undefined;
@@ -1069,21 +1084,12 @@ function initialize(): void {
         const preview = document.createElement('button'); preview.type = 'button'; preview.className = 'attachment-preview'; preview.title = t('Image'); preview.ariaLabel = preview.title;
         const image = document.createElement('img'); image.src = imageUrl; image.alt = preview.title; preview.append(image);
         preview.addEventListener('click', () => dialogs.image(imageUrl, preview.title)); item.append(preview);
-      } else {
-        const path = file.storage === 'local' ? file.path : undefined;
-        item.append(fileCard(file.name, path ?? file.name, 'file', attachmentDetails(file), details => openAttachment({ name: file.name, details, path, downloadId: file.id })));
-      }
-      if (removable) { item.append(iconButton('close', t("Remove attachment"), () => { draftFiles = draftFiles.filter((entry) => entry.id !== file.id); renderDraftAttachments(); saveDraft(); updateControls(); })); }
+      } else item.append(attachmentCard(file));
       container.append(item);
     }
     for (const reference of references) {
       const item = document.createElement('div'); item.className = 'attachment attachment-file path-reference'; item.dataset.path = reference.path;
-      const details = [reference.kind === 'file' ? attachmentDetails(reference) : '', reference.source === 'workspace-upload' ? t('Uploaded copy') : ''].filter(Boolean).join(' · ');
-      item.append(fileCard(reference.name, reference.path, reference.kind, details,
-        () => openAttachment({ name: reference.name, details: details || t('Folder'), path: reference.path })));
-      if (removable) item.append(iconButton('close', t("Remove path reference"), () => {
-        draftReferences = draftReferences.filter(entry => entry.path !== reference.path); renderDraftAttachments(); saveDraft(); updateControls();
-      }));
+      item.append(attachmentCard(reference));
       container.append(item);
     }
   }
@@ -1121,7 +1127,7 @@ function initialize(): void {
     if (!state || !selectedRequestId && !advertisedDropTarget) return;
     const scope = dropScope(), projectUri = state.project.uri, sessionId = state.activeId, requestId = selectedRequestId ?? crypto.randomUUID();
     operationError.show();
-    if (!selectedRequestId) { pendingDrops.add(requestId); uploading++; updateControls(); }
+    if (!selectedRequestId) { pendingDrops.set(requestId, undefined); uploading++; updateControls(); }
     try {
       const resolveLocalFiles = nativeClipboardImage ? undefined : vscode.resolveLocalFiles;
       // Browser drag data can contain a client URI that also happens to exist on the host.
@@ -1142,6 +1148,7 @@ function initialize(): void {
       const data = paths.length ? { type: 'resolve-paths', paths }
         : images ? { type: 'upload', files: images.map((file, index) => ({ name: file.name, mimeType: file.type, data: entries![index].data })) }
         : { type: 'import-drop', entries };
+      if (!images && drop.files?.length && !drop.directories) pendingDrops.set(requestId, drop.files);
       vscode.postMessage({ ...data, projectUri, sessionId, requestId });
     } catch (error) {
       if (scope === dropScope() && pendingDrops.delete(requestId)) { uploading = Math.max(0, uploading - 1); showError(t((error as Error).message)); updateControls(); }
@@ -1307,7 +1314,7 @@ function initialize(): void {
     if (fork) { fork.hidden = !!embeddedConversation || readOnly() || !state?.project.conversation?.durable?.enabled || !message.entryId; fork.disabled = !connectionAvailable; }
     const signature = JSON.stringify([message.attachments, message.references]);
     if (signature !== view.extrasSignature) {
-      view.extrasSignature = signature; attachmentList(view.attachments, message.attachments ?? [], false, message.references);
+      view.extrasSignature = signature; attachmentList(view.attachments, message.attachments ?? [], message.references);
     }
     if (!hostHistory() && message.pendingInput && !message.pendingInput.credentialUse && view.prompt?.request.requestId !== message.pendingInput.requestId) {
       const request = message.pendingInput;
@@ -1766,7 +1773,7 @@ function initialize(): void {
   latest.addEventListener('click', () => { followingLatest = true; syncTranscriptLayout(); });
   window.addEventListener('resize', () => { fileMenu.close(); sizeComposer(); syncTranscriptLayout(); positionHistory(); });
   window.addEventListener('pagehide', event => {
-    if (!event.persisted) fileIcons.dispose();
+    if (!event.persisted) { fileIcons.dispose(); draftStrip.dispose(); }
     else if (state) preferredSessionId = state.activeId;
     takeoverRequest = undefined;
     fileMenu.close();
@@ -2019,11 +2026,21 @@ function initialize(): void {
       } else { pendingDrops.delete(message.requestId); uploading = Math.max(0, uploading - 1); updateControls(); }
     } else if (message.type === 'paths-dropped' && message.target === advertisedDropTarget && Array.isArray(message.paths)) {
       void applyFileImport(captureHostPaths(message.paths));
+    } else if (message.type === 'draft-file-preview' && state && message.target === dropScope() && typeof message.path === 'string' && message.file instanceof Blob) {
+      draftStrip.remember(state.activeId, message.path, message.file); renderDraftAttachments();
     } else if (message.type === 'path-references' && state && message.projectUri === state.project.uri && message.sessionId === state.activeId) {
+      const selected = pendingDrops.get(message.requestId);
       if (!pendingDrops.delete(message.requestId)) return;
       uploading = Math.max(0, uploading - 1);
       try {
-        draftReferences = pathReferences([...new Map([...draftReferences, ...pathReferences(message.references)].map(reference => [reference.path, reference])).values()]);
+        const incoming = pathReferences(message.references);
+        draftReferences = pathReferences([...new Map([...draftReferences, ...incoming].map(reference => [reference.path, reference])).values()]);
+        for (const [index, reference] of incoming.entries()) {
+          const file = selected?.[index];
+          if (file && reference.kind === 'file' && file.name.normalize() === reference.name.normalize() && (reference.size === undefined || file.size === reference.size)) {
+            draftStrip.remember(state.activeId, reference.path, file);
+          }
+        }
         renderDraftAttachments(); saveDraft(); textarea.focus();
       } catch (error) { showError(t((error as Error).message)); }
       updateControls();

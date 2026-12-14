@@ -117,7 +117,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     pathPickers.clear(); pathOpens.clear(); browserOpens.clear(); fileIconRequests.clear();
     for (const pending of localFileRequests.values()) pending.finish();
   });
-  const advertiseDropTarget = () => { if (window.parent !== window) window.parent.postMessage({ type: 'workflow-drop-target', version: 1, target: dropTarget }, '*'); };
+  const advertiseDropTarget = () => { if (window.parent !== window) window.parent.postMessage({ type: 'workflow-drop-target', version: 1, target: dropTarget, ...(localFilePathsHost && { draftPreviews: true }) }, '*'); };
   const captureInput = (input: HTMLElement): EditTarget => {
     const field = input as HTMLInputElement | HTMLTextAreaElement;
     return { element: input, selection: typeof field.selectionStart === 'number' && typeof field.selectionEnd === 'number'
@@ -249,6 +249,12 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     if (event.data.localFilePathsVersion !== undefined) {
       localFilePathsHost = event.data.localFilePathsVersion === 1;
       if (!localFilePathsHost) for (const pending of localFileRequests.values()) pending.finish();
+      if (localFilePathsHost && dropTarget) advertiseDropTarget();
+    }
+    const preview = event.data.draftFilePreview;
+    if (localFilePathsHost && dropTarget && preview?.version === 1 && preview.target === dropTarget && typeof preview.path === 'string'
+      && preview.bytes instanceof ArrayBuffer && preview.bytes.byteLength <= 10 * 1024 * 1024) {
+      emit({ type: 'draft-file-preview', target: dropTarget, path: preview.path, file: new Blob([preview.bytes]) });
     }
     const localFiles = event.data.localFilePaths;
     if (localFiles?.version === 1) {
@@ -477,7 +483,8 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
         if (!dropTarget || message.target !== dropTarget || !['files', 'folders'].includes(message.kind)) return;
         pathPickers.set(message.requestId, message);
         if (pathPickerHost) {
-          window.parent.postMessage({ type: 'workflow-path-picker', version: 1, kind: message.kind, requestId: message.requestId, target: message.target }, '*');
+          window.parent.postMessage({ type: 'workflow-path-picker', version: 1, kind: message.kind, requestId: message.requestId, target: message.target,
+            ...(localFilePathsHost && message.kind === 'files' && { draftPreviews: true }) }, '*');
         } else {
           try { selectedFiles(message, await chooseConversationFiles(message.kind)); }
           catch (error) { selectedFiles(message, undefined, (error as Error).message); }

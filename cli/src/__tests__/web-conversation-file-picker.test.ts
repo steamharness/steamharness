@@ -176,6 +176,20 @@ it('does not interpret an outer drop as a path unless the desktop and execution 
   f.close();
 });
 
+it('accepts preview bytes only from the same-host desktop and current draft target', async () => {
+  const f = hostFixture(); await f.host.postMessage({ type: 'drop-target', target: f.request.target });
+  const preview = { version: 1, target: f.request.target, path: '/work/notes.md', bytes: new ArrayBuffer(6) };
+  f.receive({ draftFilePreview: preview });
+  f.receive({ localFilePathsVersion: 1 });
+  f.receive({ draftFilePreview: preview }, {});
+  f.receive({ draftFilePreview: { ...preview, target: 'other' } });
+  f.receive({ draftFilePreview: { ...preview, bytes: new ArrayBuffer(10 * 1024 * 1024 + 1) } });
+  expect(f.messages()).toHaveLength(0);
+  f.receive({ draftFilePreview: preview });
+  expect(f.messages()).toMatchObject([{ type: 'draft-file-preview', target: f.request.target, path: preview.path, file: expect.any(Blob) }]);
+  f.close();
+});
+
 it('emits native cancellation and errors with the original project and conversation identity', async () => {
   const f = hostFixture(); await f.host.postMessage({ type: 'drop-target', target: f.request.target }); f.receive({ pathPickerVersion: 1 });
   await f.host.postMessage(f.request);

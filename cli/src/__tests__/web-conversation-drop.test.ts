@@ -435,6 +435,50 @@ it('keeps a draft attachment clickable through an unrelated conversation update'
   expect(f.requests('open-path')).toMatchObject([{ attachment: true, path }]);
 });
 
+it('previews a mixed browser selection without converting imported copies into model attachments', async () => {
+  const f = await fixture('en', { ...project, conversation: { attachments: { images: true } } });
+  const markdown = '# Notes\nKeep <img src=x> as text', png = new File(['png'], 'photo.png', { type: 'image/png' });
+  const doc = new File([markdown], 'notes.md');
+  Object.defineProperty(doc, 'arrayBuffer', { value: async () => new TextEncoder().encode(markdown).buffer });
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', class extends URL { static createObjectURL() { return 'blob:mixed'; } static revokeObjectURL = revoke; });
+  const selected = f.choose('files');
+  const selection = { paths: [], files: [png, doc], read: async () => [png, doc].map(file => ({ name: file.name, kind: 'file', data: 'YQ==' })) };
+  f.emit({ ...selected, type: 'files-selected', selection }); await vi.advanceTimersByTimeAsync(0);
+  expect(f.requests('import-drop')).toHaveLength(1);
+  const refs = [png, doc].map(file => ({ path: `/uploads/${file.name}`, name: file.name, kind: 'file', source: 'workspace-upload', size: file.size }));
+  f.emit({ ...selected, type: 'path-references', references: refs }); await vi.advanceTimersByTimeAsync(0);
+  const root = document.querySelector('#draft-attachments')!;
+  const picture = root.querySelector<HTMLButtonElement>('.attachment-preview')!;
+  picture.click(); expect(dialogs.image).toHaveBeenCalledWith('blob:mixed', 'photo.png');
+  const sheet = root.querySelector('.draft-sheet')!;
+  expect(sheet.querySelector('strong')?.textContent).toBe('Notes');
+  expect(sheet.querySelector('img')).toBeNull(); expect(sheet.textContent).toContain('<img src=x>');
+  root.querySelector<HTMLButtonElement>('.attachment-image > .icon-button')!.click();
+  expect(revoke).toHaveBeenCalledWith('blob:mixed'); expect(root.querySelector('.draft-sheet')).toBe(sheet);
+  document.querySelector<HTMLButtonElement>('#send')!.click();
+  expect(f.requests('send').at(-1)).toMatchObject({ attachments: [], references: [refs[1]] });
+  expect(JSON.stringify(f.requests('send').at(-1))).not.toContain('Notes');
+});
+
+it('keeps a native path preview scoped to the active picker and preserves adjacent cards while it arrives', async () => {
+  const f = await fixture(), selected = f.choose('files');
+  const path = '/work/local.png', refs = [references[0], { path, name: 'local.png', kind: 'file' }];
+  vi.stubGlobal('URL', class extends URL { static createObjectURL() { return 'blob:local'; } static revokeObjectURL = vi.fn(); });
+  f.emit({ ...selected, type: 'files-selected', selection: captureHostPaths(refs.map(ref => ref.path)) });
+  f.emit({ ...selected, type: 'path-references', references: refs });
+  const root = document.querySelector('#draft-attachments')!, folder = root.firstElementChild;
+  f.emit({ type: 'draft-file-preview', path, target: 'old', file: new Blob(['png']) });
+  expect(root.querySelector('img')).toBeNull();
+  root.querySelector<HTMLButtonElement>('.path-reference:last-child > .icon-button')!.focus();
+  f.emit({ type: 'draft-file-preview', path, target: selected.target, file: new Blob(['png']) });
+  expect(root.querySelector('img')?.src).toBe('blob:local'); expect(root.firstElementChild).toBe(folder);
+  expect(document.activeElement).toBe(root.querySelector('.attachment-image > .icon-button'));
+  expect(root.querySelectorAll('.path-reference')).toHaveLength(2);
+  document.querySelector<HTMLButtonElement>('#send')!.click();
+  expect(f.requests('send').at(-1)).toMatchObject({ attachments: [], references: refs });
+});
+
 it('ignores a late drop result after switching away and back, and accepts a new drop for the current draft', async () => {
   const f = await fixture(); host.resolveLocalFiles = vi.fn(async () => undefined);
   f.drop(transfer({ 'text/uri-list': 'file:///tmp/old' })); const old = f.requests('resolve-paths')[0];

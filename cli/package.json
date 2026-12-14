@@ -59,6 +59,7 @@
     "@vitest/coverage-v8": "4.1.10",
     "@vscode/codicons": "0.0.45",
     "dompurify": "3.3.1",
+    "fflate": "0.8.3",
     "marked": "17.0.1",
     "semver": "^7.7.4",
     "steamharness": "0.2.18",
