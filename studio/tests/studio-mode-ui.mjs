@@ -646,7 +646,8 @@ export default executor;`);
       // A transient local host can exit when its webview is replaced.
       const html = frameHeld ? '' : await fetch(route.request().url(), { signal: AbortSignal.timeout(5_000) })
         .then(response => response.text()).catch(() => '');
-      if (!frameHeld && html.includes(`content="projects/${manifest.id}/entries/main"`)) {
+      const storageKey = /<meta name="steamharness-project" content="([^"]+)"/.exec(html)?.[1];
+      if (!frameHeld && storageKey?.replaceAll('\\', '/') === `projects/${manifest.id}/entries/main`) {
         frameHeld = true; await frameGate;
       }
       await route.continue();

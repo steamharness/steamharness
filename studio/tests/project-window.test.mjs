@@ -23,7 +23,7 @@ const compiled = await build({ stdin: { contents: `
   plugins: [{ name: 'unrelated-activation', setup(plugin) {
     plugin.onResolve({ filter: /^\.\// }, args => {
       const name = args.path.slice(2);
-      if (args.importer.endsWith('/src/extension.ts') && Object.hasOwn(mocks, name)) { return { path: name, namespace: 'activation-mock' }; }
+      if (args.importer.replaceAll('\\', '/').endsWith('/src/extension.ts') && Object.hasOwn(mocks, name)) { return { path: name, namespace: 'activation-mock' }; }
     });
     plugin.onLoad({ filter: /.*/, namespace: 'activation-mock' }, args => ({ contents: mocks[args.path], loader: 'ts' }));
   } }] });

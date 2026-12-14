@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import path from 'node:path';
 import { build } from 'esbuild';
 import ts from 'typescript';
 import { JSDOM } from 'jsdom';
@@ -44,20 +44,26 @@ test('release run opens only the prepared directory in a separate window', async
   assert.equal(calls.length, 1, 'neither a downloaded root nor a pending root may start a release build');
 });
 
-const folderCode = await build({ entryPoints: ['extensions/studio-workstation/src/project-window.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
+const folderCode = await build({ stdin: { contents: `
+  export { openReleaseProjectWindow } from './extensions/studio-workstation/src/project-window';
+  export { URI } from './upstream/vscode/src/vs/base/common/uri';
+`, resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 test('release folder opening forces a new window without prompting or replacing the source folder', async () => {
   const calls = [];
-  const uri = value => { const url = new URL(value); return { scheme: url.protocol.slice(0, -1), path: url.pathname, toString: () => url.href,
-    with: changes => { const next = new URL(url); next.pathname = changes.path; return uri(next.href); } }; };
-  const vscode = { Uri: { parse: uri, file: value => uri(pathToFileURL(value).href) }, commands: { executeCommand: (...args) => calls.push(args) },
+  const vscode = { Uri: undefined, commands: { executeCommand: (...args) => calls.push(args) },
     window: { showInformationMessage: () => { throw new Error('Release launch does not ask to reuse the source window.'); } } };
   const module = { exports: {} };
-  runInNewContext(folderCode.outputFiles[0].text, { exports: module.exports, module, require: name => name === 'vscode' ? vscode : require(name) });
-  await module.exports.openReleaseProjectWindow('/release/project', 'file:///source', new AbortController().signal);
-  assert.equal(calls[0][0], 'vscode.openFolder'); assert.equal(calls[0][1].toString(), 'file:///release/project');
+  runInNewContext(folderCode.outputFiles[0].text, { exports: module.exports, module, process, require: name => name === 'vscode' ? vscode : require(name) });
+  vscode.Uri = module.exports.URI;
+  const directory = path.resolve('release', 'project with spaces');
+  await module.exports.openReleaseProjectWindow(directory, 'file:///source', new AbortController().signal);
+  assert.equal(calls[0][0], 'vscode.openFolder');
+  assert.equal(calls[0][1].toString(), vscode.Uri.file(directory).toString());
   assert.equal(calls[0][2].forceNewWindow, true); assert.equal(calls[0][2].forceReuseWindow, false);
   await module.exports.openReleaseProjectWindow('/release/project', 'vscode-remote://ssh-remote+host/source', new AbortController().signal);
-  assert.equal(calls[1][1].toString(), 'vscode-remote://ssh-remote+host/release/project');
+  assert.equal(calls[1][1].scheme, 'vscode-remote');
+  assert.equal(calls[1][1].authority, 'ssh-remote+host');
+  assert.equal(calls[1][1].path, '/release/project');
   const abort = new AbortController(); abort.abort();
   await assert.rejects(module.exports.openReleaseProjectWindow('/release/project', 'file:///source', abort.signal));
   assert.equal(calls.length, 2);

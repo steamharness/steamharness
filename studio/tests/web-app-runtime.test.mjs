@@ -30,7 +30,20 @@ async function until(read, accept = Boolean) {
 }
 async function fixture(t, connection = first, beforeOpen = async () => {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-web-app-runtime-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  let registration, runtime;
+  const sessions = [];
+  t.after(async () => {
+    try {
+      await Promise.all(sessions.map(async session => {
+        await session.close();
+        await session.closed;
+      }));
+    } finally {
+      registration?.dispose();
+      runtime?.dispose();
+      await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  });
   const cli = path.join(directory, 'node_modules/@steamharness/cli'); await mkdir(cli, { recursive: true });
   await writeFile(path.join(directory, 'package.json'), '{}');
   await writeFile(path.join(cli, 'package.json'), JSON.stringify({ name: '@steamharness/cli', version: '1.0.0', bin: { steamharness: 'cli.cjs' } }));
@@ -74,7 +87,7 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports,
     require: name => name === 'vscode' ? vscode : require(name), process, structuredClone, AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask });
-  const registration = module.exports.registerWebAppProvider({ matches: input => input.projectId === projectId,
+  registration = module.exports.registerWebAppProvider({ matches: input => input.projectId === projectId,
     open: async input => {
       if (!input.connection || input.interactive === false) return { binding: { service: 'sample.app', apiBaseUrl: 'https://im.invalid/api', bootstrap: null, login: { kind: 'studio', serverUrl: input.serverUrl } }, dispose() {} };
       opened.push(input);
@@ -82,12 +95,10 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
       await beforeOpen(input);
       return { binding: { service: 'sample.app', apiBaseUrl: 'https://im.invalid/api', bootstrap: { token: scope } }, dispose: () => disposed.push(scope) };
     } });
-  t.after(() => registration.dispose());
-  const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } }, account);
-  t.after(() => runtime.dispose());
+  runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } }, account);
   const start = async (entryId = 'main') => {
     const session = await runtime.start({ id: projectId, folderPath: directory, uri: '', projectType: entryId === 'main' ? 'kanban' : 'workflow', entryId, entries }, 'editor', undefined, { embedded: true });
-    t.after(() => session.close());
+    sessions.push(session);
     return session;
   };
   return { start, opened, disposed, errors, commands, listeners,
@@ -128,11 +139,11 @@ test('logout revokes the scoped session and signing in again reconnects the open
   assert.deepEqual(f.disposed, ['scope-1']);
   f.change(second);
   await session.connectPlatform('web-app', 'main');
-  await until(() => f.read(session), value => binding(value)?.bootstrap.token === 'scope-2');
+  await until(() => f.read(session), value => binding(value)?.bootstrap?.token === 'scope-2');
   assert.equal(f.opened[1].connection.accessToken, second.accessToken);
   f.change(first);
   await session.connectPlatform('web-app', 'main');
-  await until(() => f.read(session), value => binding(value)?.bootstrap.token === 'scope-3');
+  await until(() => f.read(session), value => binding(value)?.bootstrap?.token === 'scope-3');
   assert.deepEqual(f.disposed, ['scope-1', 'scope-2']);
   await session.close();
   assert.equal(f.listeners.size, 0);
@@ -180,7 +191,7 @@ test('signing out during authorization discards the late session and resumes wit
   assert.equal(binding(await f.read(session))?.bootstrap ?? null, null);
   f.change(second);
   await session.connectPlatform('web-app', 'main');
-  await until(() => f.read(session), value => binding(value)?.bootstrap.token === 'scope-2');
+  await until(() => f.read(session), value => binding(value)?.bootstrap?.token === 'scope-2');
   assert.equal(f.opened[1].connection.accessToken, second.accessToken);
 });
 
@@ -193,6 +204,6 @@ test('a failed authorization can be retried with the same Studio account', async
   assert.equal(binding(await f.read(session))?.bootstrap ?? null, null);
   assert.ok(!f.errors[0].includes('private-provider-detail'));
   await session.connectPlatform('web-app', 'main');
-  await until(() => f.read(session), value => binding(value)?.bootstrap.token === 'scope-2');
+  await until(() => f.read(session), value => binding(value)?.bootstrap?.token === 'scope-2');
   assert.equal(attempts, 2);
 });

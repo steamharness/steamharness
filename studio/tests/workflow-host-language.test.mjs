@@ -15,7 +15,16 @@ const require = createRequire(import.meta.url);
 for (const [language, expected] of [['en', 'English project'], ['zh-cn', 'Chinese project'], ['fr', 'English project']]) {
   test(`${language} host inspection and startup agree despite a Chinese system locale`, async t => {
     const directory = await mkdtemp(path.join(tmpdir(), 'studio-host-language-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    let runtime, session;
+    t.after(async () => {
+      try {
+        await session?.close();
+        await session?.closed;
+      } finally {
+        runtime?.dispose();
+        await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      }
+    });
     await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({ id: 'locale-project', name: 'Default project',
       version: "0.1.0",  projectInfo: { localizedNames: { en: 'English project', 'zh-CN': 'Chinese project' } }  }));
     const cli = path.join(directory, 'node_modules/@steamharness/cli');
@@ -54,14 +63,12 @@ for (const [language, expected] of [['en', 'English project'], ['zh-cn', 'Chines
       process: { ...process, env: { ...process.env, LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8', STEAMHARNESS_LOCALE: 'zh-CN' } },
       AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask,
     });
-    const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } },
+    runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } },
       { getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, onDidChange: () => ({ dispose() {} }) });
-    t.after(() => runtime.dispose());
     const inspection = await runtime.inspect([directory]);
     assert.deepEqual(Array.from(inspection.errors), []);
     assert.equal(inspection.projects[0].name, expected);
-    const session = await runtime.start(inspection.projects[0], 'editor');
-    t.after(() => session.close());
+    session = await runtime.start(inspection.projects[0], 'editor');
     assert.equal(session.ready.project.name, expected);
   });
 }

@@ -16,7 +16,17 @@ const require = createRequire(import.meta.url);
 
 test('the built-in analysis prepares a runnable Kanban and connects its own CLI to the Studio project scope', async t => {
   const source = await createAssistantDependencyFixture(); t.after(source.dispose);
-  const directory = await mkdtemp(path.join(tmpdir(), 'studio-analysis-runtime-')); t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await mkdtemp(path.join(tmpdir(), 'studio-analysis-runtime-'));
+  let runtime, session;
+  t.after(async () => {
+    try {
+      await session?.close();
+      await session?.closed;
+    } finally {
+      runtime?.dispose();
+      await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  });
   const extension = path.join(directory, 'studio/extensions/studio-workstation'), storage = path.join(directory, 'storage');
   const assistant = path.join(extension, 'dist/developer-assistant'); await mkdir(assistant, { recursive: true });
   await writeFile(path.join(assistant, 'package.json'), JSON.stringify({name:'assistant',type:'module'}));
@@ -88,14 +98,13 @@ test('the built-in analysis prepares a runnable Kanban and connects its own CLI 
   }, { importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER });
   let userId = 'analysis-user';
   const holder = { owner: 'local', runs: storage, prepare() {} };
-  const runtime = module.exports.createProjectRuntime({ subscriptions: [], extensionUri: { fsPath: extension }, globalStorageUri: { fsPath: storage },
+  runtime = module.exports.createProjectRuntime({ subscriptions: [], extensionUri: { fsPath: extension }, globalStorageUri: { fsPath: storage },
     globalState: { get: () => imports } }, { workspace: () => holder, getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, getState: () => ({ user: { userId } }), onDidChange: () => ({ dispose() {} }) });
-  t.after(() => runtime.dispose());
   runtime.updateAnalysisProjects([current, builtin]);
   const project = await runtime.inspectAnalysis(); assert.equal(project.builtin, 'analysis'); assert.equal(project.projectType, 'kanban');
   assert.notEqual(project.folderPath, template); assert.equal(await readFile(path.join(project.folderPath, 'dist/steamharness/build/main/index.html'), 'utf8'), await readFile(path.join(template, 'dist/steamharness/build/main/index.html'), 'utf8'));
   assert.ok((await readFile(path.join(project.folderPath, 'dist/steamharness/build/main/assets/analysis.js'))).length > 1000);
-  const session = await runtime.start(project, 'editor'); t.after(() => session.close());
+  session = await runtime.start(project, 'editor');
   const origin = new URL(session.ready.url).origin;
   const connection = await fetch(`${origin}/connection`).then(response => response.json()); assert.equal(connection.assistant, undefined); assert.equal(connection.mcp, undefined);
   let result = await fetch(`${origin}/analysis`).then(response => response.json());
