@@ -10,7 +10,7 @@ const mocks = {
   'localization-host': '',
   'project-icons': 'import * as vscode from "vscode"; export class ProjectIcons { inspect(uri) { return vscode.workspace.testMetadata(uri); } onDidChange() { return { dispose() {} }; } get() {} getAvatarUrl() {} getVersion() {} dispose() {} }',
   workflow: 'export async function activateProject() { return {}; }',
-  'workflow-auth': 'export async function activateProjectAccount() { return { setProjectSidebar() {}, workspace() {}, waitForWorkspaceAccount() {}, onDidChange() { return { dispose() {} }; } }; }',
+  'workflow-auth': 'export async function activateProjectAccount() { return { setProjectSidebar() {}, workspace() {}, getConnection() {}, waitForWorkspaceAccount() {}, onDidChange() { return { dispose() {} }; } }; }',
   'document-preview': 'export function activateDocumentPreviews() {}',
   'start-page': 'export class StudioStartController { dispose() {} }',
   'internal-layer': 'export async function activateInternalLayer() {}',

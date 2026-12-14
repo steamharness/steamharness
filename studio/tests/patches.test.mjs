@@ -85,7 +85,7 @@ test('the pinned kernel skips superseded historical patches even in a shallow ch
   assert.doesNotMatch(await fs.readFile(path.join(upstream, 'src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts'), 'utf8'), /studio\.databaseData/u);
   assert.match(await fs.readFile(path.join(upstream, 'src/vs/workbench/electron-browser/studioLaunchpad.ts'), 'utf8'), /private refreshSocialState\(/u);
   assert.match(await fs.readFile(path.join(upstream, 'src/vs/workbench/electron-browser/studioChatWindow.ts'), 'utf8'), /nativeClipboard: true/u);
-  assert.match(await fs.readFile(path.join(upstream, 'src/vs/workbench/electron-browser/studioLaunchpad.ts'), 'utf8'), /!this\.managedWorkspaceUris\.has\(row\.uri\)/u);
+  assert.match(await fs.readFile(path.join(upstream, 'src/vs/workbench/electron-browser/studioLaunchpad.ts'), 'utf8'), /!this\.isManagedWorkspace\(row, roots\)/u);
   assert.match(await fs.readFile(path.join(upstream, 'src/vs/workbench/browser/studioLaunchpadLibrary.ts'), 'utf8'), /lp-index-toggle/u);
   assert.match(await fs.readFile(path.join(upstream, 'src/vs/platform/windows/electron-main/studioTray.ts'), 'utf8'), /Clear Read Notifications/u);
   assert.match(await fs.readFile(path.join(upstream, 'src/vs/workbench/services/secrets/electron-browser/secretStorageService.ts'), 'utf8'), /studio\.internalCanPersistBotCredentials/u);

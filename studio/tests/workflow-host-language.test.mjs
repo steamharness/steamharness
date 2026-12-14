@@ -55,7 +55,7 @@ for (const [language, expected] of [['en', 'English project'], ['zh-cn', 'Chines
       AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask,
     });
     const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } },
-      { getConnection: () => undefined, onDidChange: () => ({ dispose() {} }) });
+      { getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, onDidChange: () => ({ dispose() {} }) });
     t.after(() => runtime.dispose());
     const inspection = await runtime.inspect([directory]);
     assert.deepEqual(Array.from(inspection.errors), []);

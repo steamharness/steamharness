@@ -54,6 +54,7 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
   const account = {
     platform: true,
     getConnection: () => connection,
+    getUserAgentModelAttributes: () => undefined,
     getState: () => ({ serverUrl: connection?.serverUrl ?? first.serverUrl }),
     getAiConnection: () => undefined,
     onDidChange: callback => { listeners.add(callback); return { dispose: () => listeners.delete(callback) }; },

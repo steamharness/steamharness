@@ -19,7 +19,7 @@ function fixture(entryId = 'agent', saved, conversationView, selection, features
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 1200, height: 900 }), setAttribute() {} };
   const html = module.exports.projectFrameHtml(`${origin}/entries/${entryId}/#session=token`, 'Aggregate / Entry', 'file:///aggregate', 'dark', 'nonce', 'en', undefined, conversationView, false, false, true, selection, features);
   const code = html.match(/<script nonce="nonce">([\s\S]*?)<\/script>/)[1];
-  runInNewContext(code, { URL, document: { getElementById: id => id === 'workflow-opening' ? loading : frame, documentElement: { dataset: {} }, activeElement: frame },
+  runInNewContext(code, { URL, setTimeout() {}, clearTimeout() {}, document: { body: { removeAttribute() {} }, getElementById: id => id === 'workflow-opening' ? loading : frame, documentElement: { dataset: {} }, activeElement: frame },
     acquireVsCodeApi: () => ({ getState: () => saved, setState: value => { state = JSON.parse(JSON.stringify(value)); }, postMessage: message => posted.push(message) }),
     addEventListener: (type, callback) => handlers.set(type, callback) });
   return { received, posted, html, loading, frame, state: () => state, url: new URL(frame.src), load: () => frameHandlers.get('load')(),

@@ -103,7 +103,7 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
     AbortController, AbortSignal, URL, Buffer, setTimeout, clearTimeout, queueMicrotask,
   });
   const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: linked }, globalStorageUri: { fsPath: storage }, subscriptions: [] },
-    { workspace: () => holder, getConnection: () => undefined, onDidChange: () => disposable });
+    { workspace: () => holder, getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, onDidChange: () => disposable });
   disposeRuntime = () => runtime.dispose();
   const failed = await runtime.inspectAssistant(target, [target]);
   assert.equal(failed.projects.length, 0); assert.match(failed.errors[0], /script validation failed/);

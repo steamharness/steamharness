@@ -51,6 +51,7 @@ function fixture(t, options = {}) {
     ViewColumn: { Active: -1 }, StatusBarAlignment: { Left: 1 },
     ProgressLocation: { Notification: 15 }, QuickInputButtons: { Back: f.back }, ThemeIcon: class { constructor(id) { this.id = id; } },
     commands: { registerCommand: (name, action) => { commands.set(name, action); return { dispose: () => commands.delete(name) }; },
+      getCommands: async () => [...commands.keys()],
       executeCommand: async (name, ...args) => {
         if (name === 'studio.internalImportStoreVersion') f.storeTarget = args;
         if (name === 'studio.internalProjectTransfer' && f.libraryRows) { f.libraryRows.push(args[0]); return true; }

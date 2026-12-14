@@ -70,7 +70,7 @@ async function fixture(t, { restricted, platform = true, connection = first, ai,
   const changeAi = value => { ai = value; emit(); };
   const getAiConnection = () => ai ?? (status === 'authenticated' ? connection : undefined);
   const account = {
-    platform, getConnection: () => connection ?? undefined, getAiConnection,
+    platform, getConnection: () => connection ?? undefined, getAiConnection, getUserAgentModelAttributes: () => undefined,
     onDidChange: callback => { listeners.add(callback); return { dispose: () => listeners.delete(callback) }; },
     connect: async () => { connects++; if (restore) change(await restore()); return connection; },
     connectAi: async () => { aiConnects++; return getAiConnection(); },

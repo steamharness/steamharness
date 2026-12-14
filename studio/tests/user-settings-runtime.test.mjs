@@ -60,7 +60,7 @@ test('startup resends the latest user snapshot and live updates debounce, ignore
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
     process, structuredClone, AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask });
   const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } },
-    { getConnection: () => undefined, onDidChange: () => ({ dispose() {} }) });
+    { getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, onDidChange: () => ({ dispose() {} }) });
   t.after(() => runtime.dispose());
   const starting = runtime.start({ id: 'settings-project', folderPath: directory, uri: '', projectType: 'bot',entryId:'main',defaultEntry:'main',entries:[{entryId:'main',name:'Main',type:'bot',root:'.',entry:'index.ts'}] }, 'editor');
   const initial = await until(() => readFile(path.join(directory, 'configured.json'), 'utf8').then(JSON.parse).catch(() => undefined), Boolean);
@@ -90,7 +90,7 @@ test('startup resends the latest user snapshot and live updates debounce, ignore
   await Promise.all(['release', 'configured.json', 'closed'].map(name => rm(path.join(directory, name), { force: true })));
   globalValue = 'auto';
   const nextRuntime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } },
-    { getConnection: () => undefined, onDidChange: () => ({ dispose() {} }) });
+    { getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, onDidChange: () => ({ dispose() {} }) });
   t.after(() => nextRuntime.dispose());
   const invalidStartup = nextRuntime.start({ id: 'settings-project', folderPath: directory, uri: '', projectType: 'bot',entryId:'main',defaultEntry:'main',entries:[{entryId:'main',name:'Main',type:'bot',root:'.',entry:'index.ts'}] }, 'editor');
   const rejected = assert.rejects(invalidStartup, /Choose a valid user permission policy/);

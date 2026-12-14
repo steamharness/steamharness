@@ -89,7 +89,7 @@ test('the built-in analysis prepares a runnable Kanban and connects its own CLI 
   let userId = 'analysis-user';
   const holder = { owner: 'local', runs: storage, prepare() {} };
   const runtime = module.exports.createProjectRuntime({ subscriptions: [], extensionUri: { fsPath: extension }, globalStorageUri: { fsPath: storage },
-    globalState: { get: () => imports } }, { workspace: () => holder, getConnection: () => undefined, getState: () => ({ user: { userId } }), onDidChange: () => ({ dispose() {} }) });
+    globalState: { get: () => imports } }, { workspace: () => holder, getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, getState: () => ({ user: { userId } }), onDidChange: () => ({ dispose() {} }) });
   t.after(() => runtime.dispose());
   runtime.updateAnalysisProjects([current, builtin]);
   const project = await runtime.inspectAnalysis(); assert.equal(project.builtin, 'analysis'); assert.equal(project.projectType, 'kanban');
