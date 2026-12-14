@@ -20,7 +20,7 @@ interface StoreViewHost {
   context: { subscriptions: Disposable[] };
   vscode: {
     env: { language: string; clipboard?: { writeText(value: string): PromiseLike<void> } };
-    commands: { executeCommand(command: string): PromiseLike<unknown> };
+    commands: { executeCommand(command: string, ...args: unknown[]): PromiseLike<unknown> };
     window: { registerWebviewViewProvider?(id: string, provider: {
       resolveWebviewView(view: StoreView, context: unknown, token: { readonly isCancellationRequested: boolean }): void;
     }, options: { webviewOptions: { retainContextWhenHidden: boolean } }): Disposable };
@@ -40,7 +40,7 @@ interface StoreViewHost {
 const viewType = "studio.launchpadStore";
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 const maxImageBytes = 5 * 1024 * 1024;
-const requestTypes = ["store-request", "store-sign-in", "store-install", "store-save-package", "store-copy-share-link", "store-open-publisher"];
+const requestTypes = ["store-request", "store-sign-in", "store-install", "store-install-extension", "store-save-package", "store-copy-share-link", "store-open-publisher"];
 
 /** The Store page uses this transport to browse and install releases from its selected Server. */
 export function registerStoreView({ context, vscode, account, install, getServer, storeUrl, openExternal }: StoreViewHost) {
@@ -110,6 +110,14 @@ export function registerStoreView({ context, vscode, account, install, getServer
           post(json(200, { copied: true }));
           return;
         }
+        if (data.type === 'store-install-extension') {
+          if (!view.visible || typeof data.entryId !== 'string' || !storeId.test(data.entryId)
+            || typeof data.releaseId !== 'string' || !storeId.test(data.releaseId)) throw new StudioHttpError(400);
+          const installed = await vscode.commands.executeCommand('studio.internalStoreExtension', {
+            action: 'install', entryId: data.entryId, releaseId: data.releaseId,
+          });
+          post(json(200, { installed: installed === true })); return;
+        }
         if (data.type === "store-install" || data.type === "store-save-package") {
           const save = data.type === "store-save-package";
           if (!view.visible) { post(json(200, save ? { saved: false } : { installed: false })); return; }
@@ -125,14 +133,15 @@ export function registerStoreView({ context, vscode, account, install, getServer
           return;
         }
         const target = new URL(data.path, server);
-        const isCatalog = target.pathname === "/api/store/entries";
+        const isCatalog = target.pathname === "/api/store/entries" || target.pathname === '/api/store/extensions';
         const [prefix, entry, suffix] = target.pathname.slice("/api/store/".length).split("/");
         const technical = prefix === "entries" && suffix === "technical";
         const isEntry = prefix === "entries" && (suffix === undefined || technical);
+        const extension = prefix === 'extensions' && suffix === undefined && [...target.searchParams.keys()].every(key => key === 'page');
         const isImage = prefix === "media" && suffix === undefined;
         const expectedPath = `/api/store/${prefix}/${entry}${technical ? "/technical" : ""}`;
         if (target.origin !== server || target.hash || target.username || target.password || !data.path.startsWith("/api/store/")
-          || (!isCatalog && (!storeId.test(entry ?? "") || target.pathname !== expectedPath || target.search || !(isEntry || isImage)))) {
+          || (!isCatalog && (!storeId.test(entry ?? "") || target.pathname !== expectedPath || (!extension && (target.search || !(isEntry || isImage)))))) {
           throw new StudioHttpError(403);
         }
         if (technical && !connection) throw new StudioHttpError(401);

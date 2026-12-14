@@ -50,7 +50,32 @@ try {
         await send('settings-navigate', { state: { section: 'general' } });
         assert.equal(await category('general').getAttribute('aria-current'), 'page');
         assert.deepEqual(await page.locator('#settings-navigation button').evaluateAll(buttons => buttons.map(button => button.dataset.section)),
-          ['account', 'general', 'editor', 'sidebar', 'models', 'permissions', 'notifications', 'about']);
+          ['account', 'general', 'editor', 'previews', 'sidebar', 'models', 'permissions', 'notifications', 'about']);
+        assert.equal(await last('settings-previews'), undefined);
+        await category('previews').click();
+        const panel = page.locator('#settings-previews');
+        const reply = async result => send('settings-previews-result', { requestId: (await last('settings-previews')).requestId, result });
+        assert.equal((await last('settings-previews')).action, 'list');
+        await reply({ items: [] });
+        assert.equal(await panel.getByRole('status').innerText(), language === 'en' ? 'No professional previews configured.' : '暂无已配置的专业预览。');
+        await panel.getByRole('button').click();
+        const vsix = { extensionId: 'steamharness.visio-preview', title: language === 'en' ? 'SteamHarness Visio Preview' : 'SteamHarness Visio 预览', formats: ['.vsdx'], entryId: 'entry-a', releaseId: 'release-b', version: '0.1.0', size: 1543361 };
+        const installed = { ...vsix, title: 'SteamHarness CAD', extensionId: 'steamharness.cad-preview', formats: ['.dxf'], installed: '0.1.0', size: 206315 };
+        await reply({ items: [vsix, installed, { ...vsix, title: 'SteamHarness MATLAB', extensionId: 'steamharness.matlab-preview', formats: ['.mat'], installed: '0.2.0', size: 226293 }] });
+        await fits();
+        if (width === 1440 && theme !== 'contrast') {
+          const name = `previews-${language}-${theme}.png`;
+          await page.screenshot({ path: path.join(output, name), fullPage: true }); screenshots.push(name);
+        }
+        await panel.locator('.setting-controls button').first().click();
+        assert.equal((await last('settings-previews')).action, 'preview');
+        assert.equal((await last('settings-previews')).releaseId, vsix.releaseId);
+        await reply({ items: [installed], error: 'offline' });
+        assert.equal(await panel.getByRole('status').innerText(), 'offline');
+        await panel.locator('.setting-controls button').click();
+        assert.equal((await last('settings-previews')).action, 'uninstall');
+        assert.equal((await last('settings-previews')).extensionId, installed.extensionId);
+        await reply({ items: [] });
         assert.equal(await category('notifications').textContent(), language === 'en' ? 'Notifications' : '通知');
         await category('notifications').click();
         assert.equal(await page.locator('#settings-notification-status').textContent(), language === 'en' ? 'Check permission in system settings' : '授权状态需在系统设置中确认');

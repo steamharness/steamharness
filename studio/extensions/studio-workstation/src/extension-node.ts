@@ -16,6 +16,7 @@ import { NodeAccountWorkspace } from './account-workspace-data-node';
 import { registerDesktopLibraryPreview } from './desktop-library-preview';
 import { DEFAULT_STEAMHARNESS_SERVER_URL } from './workflow-auth-client';
 import { registerStoreImport } from './store-import-node';
+import { registerStoreExtensions } from './store-extensions-node';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const enhanced = await prepareInternalLayer();
@@ -33,6 +34,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     platform ? process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL : undefined, value => createHash('sha256').update(value).digest('hex'), remoteAccessHandler(), desktopSessions,
     !vscode.env.remoteName && vscode.env.uiKind === vscode.UIKind.Desktop || usingStudioWeb() ? owner => new NodeAccountWorkspace(owner) : undefined,
     desktopSessions ? server=>nodeDeviceIdentity(join(localDataHome(),'studio','device-identities'),server,'studio',studioAuthChannel) : undefined);
+  registerStoreExtensions(context, () => account.getState().serverUrl || process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL || DEFAULT_STEAMHARNESS_SERVER_URL);
   const runtime = createProjectRuntime(context, account);
   return activateWorkstation(context, runtime, account, enhanced || vscode.env.remoteName ? undefined :
     output => registerStoreImport(context, runtime, account, output));

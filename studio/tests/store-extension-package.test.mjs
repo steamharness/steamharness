@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { build } from 'esbuild';
+import test from 'node:test';
+import { register } from 'tsx/esm/api';
+register();
+const { compatible, isTrustedPackage, isBoundPreview, isStorePackage, installVerified } = await import('../extensions/studio-workstation/src/store-extension-package.ts');
+const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const key = publicKey.export({type:'spki',format:'der'}).toString('base64');
+const bytes = Buffer.from('zip bytes');
+const p = { title: 'CAD', entryId: randomUUID(), releaseId: randomUUID(), extensionId: 'steamharness.cad-preview', version: '1.0.0', engine: '^1.100.0',
+  platform: 'universal', web: true, category: 'preview', formats: ['.dxf'], size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+p.signature = sign(null, Buffer.from(JSON.stringify(['steamharness.vsix.v1',p.entryId,p.releaseId,p.extensionId,p.version,p.engine,p.platform,p.web,p.category,p.formats,p.size,p.sha256])),privateKey).toString('base64');
+
+test('signed releases cannot be substituted or installed with an unknown key', async () => {
+  assert.ok(isTrustedPackage(p,key)); assert.equal(isTrustedPackage(p,''),false);
+  for (const patch of [{version:'2.0.0'},{releaseId:randomUUID()},{extensionId:'steamharness.other'},{formats:['.abc']},{engine:'*'},{platform:'web'}]) {
+    assert.equal(isTrustedPackage({...p,...patch},key),false);
+  }
+  let called = false;
+  await assert.rejects(installVerified(p,key,Buffer.alloc(bytes.length),async()=>{ called=true; })); assert.equal(called,false);
+});
+test('malformed metadata and non-preview bindings do not reach preview controls', () => {
+  for (const patch of [{ formats: {} }, { formats: [3] }, { title: {} }, { platform: [] }, { version: 'v1.0.0' }, { entryId: [p.entryId] }]) {
+    assert.equal(isStorePackage({ ...p, ...patch }), false);
+  }
+  assert.equal(isBoundPreview({ ...p, capability: 'preview.cad' }), true);
+  for (const patch of [{ capability: 'other' }, { category: 'tool', capability: 'preview.cad' }, { capability: 'preview.' }, {}]) {
+    assert.equal(isBoundPreview({ ...p, ...patch }), false);
+  }
+});
+test('installation uses verified bytes and always removes temporary VSIX files', async () => {
+  let file;
+  await assert.rejects(installVerified(p,key,bytes,async path => { file=path;assert.deepEqual(await readFile(path),bytes);throw new Error('aborted'); }), /aborted/);
+  await assert.rejects(stat(file),{code:'ENOENT'});
+  assert.ok(compatible(p,'1.140.0',true)); assert.equal(compatible(p,'1.60.0',false),false);
+  assert.equal(compatible({...p,web:false},'1.140.0',true),false);
+});
+
+test('host rechecks a preview binding after download and preserves local previews offline', async t => {
+  const { outputFiles } = await build({ entryPoints: ['extensions/studio-workstation/src/store-extensions-node.ts'],
+    write: false, bundle: true, format: 'cjs', platform: 'node', external: ['vscode'],
+    define: { __STEAMHARNESS_STORE_VERIFY_KEY__: JSON.stringify(key) } });
+  const installed = { id: 'steamharness.visio-preview', packageJSON: { version: '0.1.0', contributes: { customEditors: [{ selector: [{ filenamePattern: '*.vsdx' }] }] } } };
+  const calls = [], module = { exports: {} };
+  const vscode = {
+    version: '1.140.0', env: { uiKind: 1 }, UIKind: { Web: 2 }, Uri: { file: path => path },
+    extensions: { all: [installed], getExtension: id => id === installed.id ? installed : undefined },
+    window: { showWarningMessage: async (_message, _options, confirm) => confirm, showErrorMessage() {} },
+    commands: { registerCommand: (_id, handler) => handler, async executeCommand(name, value) {
+      if (name === 'workbench.extensions.installExtension') assert.deepEqual(await readFile(value), bytes);
+      calls.push(name);
+    } },
+  };
+  const require = createRequire(import.meta.url);
+  new Function('module', 'exports', 'require', outputFiles[0].text)(module, module.exports, id => id === 'vscode' ? vscode : require(id));
+  const subscriptions = [];
+  module.exports.registerStoreExtensions({ subscriptions }, () => 'https://store.test');
+  const [run] = subscriptions;
+  let binding = { ...p, capability: 'preview.cad' }, removeOnDownload = true, offline = false;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(init.redirect, 'error'); assert.equal(init.credentials, 'omit');
+    if (offline) throw new Error('offline');
+    if (url.endsWith('/download')) {
+      if (removeOnDownload) binding = p;
+      return new Response(bytes);
+    }
+    return Response.json({ errCode: 0, data: url.endsWith('/bindings') ? { items: [binding] } : binding });
+  });
+  const state = await run({ action: 'list' });
+  assert.equal(state.items.length, 2);
+  const request = { ...state.items[0], action: 'preview' };
+  await assert.rejects(run(request));
+  assert.deepEqual(calls, []);
+  binding = { ...p, capability: 'preview.cad' }; removeOnDownload = false;
+  assert.equal(await run(request), true);
+  offline = true;
+  const local = await run({ action: 'list' });
+  assert.ok(local.error); assert.deepEqual(local.items[0].formats, ['.vsdx']);
+  assert.equal(await run({ ...local.items[0], action: 'uninstall' }), true);
+  assert.deepEqual(calls, ['workbench.extensions.installExtension', 'workbench.extensions.uninstallExtension']);
+});

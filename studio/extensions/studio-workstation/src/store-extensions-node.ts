@@ -1,0 +1,101 @@
+import * as vscode from 'vscode';
+import { locale, t } from './localization';
+import { normalizeProjectServerUrl } from './workflow-auth-client';
+import { compatible, fetchStoreBytes, installVerified, isBoundPreview, isStorePackage, isTrustedPackage, officialId, packageId, type StorePackage } from './store-extension-package';
+import type { PreviewExtension, PreviewExtensionState } from './settings-types';
+
+declare const __STEAMHARNESS_STORE_VERIFY_KEY__: string;
+const key = (typeof __STEAMHARNESS_STORE_VERIFY_KEY__ !== 'undefined' && __STEAMHARNESS_STORE_VERIFY_KEY__) || process.env.STEAMHARNESS_STORE_VERIFY_KEY || '';
+
+export function registerStoreExtensions(context: vscode.ExtensionContext, getServer: () => string): void {
+  const base = () => normalizeProjectServerUrl(getServer()) + '/api/store/extensions';
+  const installed = (id: string): string | undefined => vscode.extensions.getExtension(id)?.packageJSON.version;
+  const active = new Set<string>();
+  const json = async (url: string) => JSON.parse((await fetchStoreBytes(url, 2 * 1024 * 1024, AbortSignal.timeout(12_000))).toString()).data;
+  function blocked(p: StorePackage): string | undefined {
+    if (!isTrustedPackage(p,key)) return t('The extension signature is not trusted.');
+    if (!compatible(p, vscode.version, vscode.env.uiKind === vscode.UIKind.Web)) return t('Not compatible with this Studio version or platform.');
+  }
+  async function list(): Promise<PreviewExtensionState> {
+    const items = new Map<string, PreviewExtension>();
+    let error: string | undefined;
+    try {
+      const origin = base(), result = await json(origin + '/bindings');
+      if (origin !== base() || !Array.isArray(result.items)) throw new Error();
+      for (const p of result.items) {
+        if (!isStorePackage(p) || !isBoundPreview(p)) {
+          error = t('Unable to refresh Store previews. Installed extensions are still available.');
+          continue;
+        }
+        const reason = blocked(p);
+        items.set(p.extensionId, { extensionId: p.extensionId, entryId: p.entryId, releaseId: p.releaseId,
+          title: locale() === 'zh-CN' && p.titleZh || p.title, formats: p.formats, size: p.size,
+          version: p.version, capability: p.capability, installed: installed(p.extensionId), blocked: reason });
+      }
+    } catch { error = t('Unable to refresh Store previews. Installed extensions are still available.'); }
+    for (const extension of vscode.extensions.all) {
+      if (!officialId.test(extension.id) || items.has(extension.id) || !extension.id.endsWith('-preview')) continue;
+      const manifest = extension.packageJSON;
+      const editors = manifest.contributes?.customEditors;
+      const formats: string[] = [];
+      for (const editor of Array.isArray(editors) ? editors : []) {
+        for (const selector of Array.isArray(editor?.selector) ? editor.selector : []) {
+          const pattern = selector?.filenamePattern;
+          if (typeof pattern === 'string' && /^\*\.[a-z0-9_-]{1,20}$/i.test(pattern)) formats.push(pattern.slice(1));
+        }
+      }
+      items.set(extension.id,{ extensionId: extension.id, title: manifest.displayName || extension.id, formats, installed: manifest.version });
+    }
+    return { items: [...items.values()], error };
+  }
+  async function run(input: { action: string; entryId?: string; releaseId?: string; extensionId?: string; capability?: string }): Promise<boolean> {
+    if (input.action === 'uninstall') {
+      const id = input.extensionId;
+      if (typeof id !== 'string' || !officialId.test(id) || !installed(id)) throw new Error();
+      if (!id.endsWith('-preview')) {
+        if (typeof input.entryId !== 'string' || !packageId.test(input.entryId) || typeof input.releaseId !== 'string' || !packageId.test(input.releaseId)) throw new Error();
+        const p = await json(`${base()}/${input.entryId}/releases/${input.releaseId}`);
+        if (!isStorePackage(p) || p.extensionId !== id || !isBoundPreview(p) || !isTrustedPackage(p,key)) throw new Error();
+      }
+      const confirm = t('Uninstall');
+      if (await vscode.window.showWarningMessage(t('Uninstall {0}?', id), { modal: true }, confirm) !== confirm) return false;
+      await vscode.commands.executeCommand('workbench.extensions.uninstallExtension',id); return true;
+    }
+    const { entryId, releaseId } = input;
+    if (typeof entryId !== 'string' || typeof releaseId !== 'string' || !packageId.test(entryId) || !packageId.test(releaseId)) throw new Error();
+    const origin = base(), url = `${origin}/${entryId}/releases/${releaseId}`;
+    const p: StorePackage = await json(url);
+    if (base() !== origin || !isStorePackage(p) || p.entryId !== entryId || p.releaseId !== releaseId) throw new Error();
+    if (input.action === 'preview' && (!isBoundPreview(p) || p.capability !== input.capability || input.extensionId !== p.extensionId)) throw new Error();
+    const reason = blocked(p);
+    if (reason) throw new Error(reason);
+    const confirm = t('Install');
+    if (await vscode.window.showWarningMessage(t('Install {0} v{1}?', p.extensionId, p.version), {
+      modal: true, detail: t('Source: {0}. Extensions can access local files and run code.',origin),
+    },confirm) !== confirm || base() !== origin) return false;
+    const bytes = await fetchStoreBytes(url + '/download', p.size, AbortSignal.timeout(120_000));
+    const current: StorePackage = await json(url);
+    if (base() !== origin || !isTrustedPackage(current,key) || current.signature !== p.signature
+      || input.action === 'preview' && (!isBoundPreview(current) || current.capability !== p.capability)) throw new Error();
+    await installVerified(p,key,bytes, file => {
+      if (origin !== base()) throw new Error();
+      return vscode.commands.executeCommand('workbench.extensions.installExtension',vscode.Uri.file(file));
+    });
+    return true;
+  }
+  context.subscriptions.push(vscode.commands.registerCommand('studio.internalStoreExtension',async input => {
+    if (input?.action === 'list') return list();
+    if (!['install','preview','uninstall'].includes(input?.action)) return false;
+    const id = input.entryId ?? input.extensionId;
+    if (typeof id !== 'string' || active.has(id)) return false;
+    active.add(id);
+    try { return await run(input); }
+    catch (error) {
+      const reason = error instanceof Error && [t('The extension signature is not trusted.'), t('Not compatible with this Studio version or platform.')].includes(error.message)
+        ? error.message : t('Cannot change the extension. Refresh and try again.');
+      void vscode.window.showErrorMessage(reason);
+      throw new Error(reason);
+    }
+    finally { active.delete(id); }
+  }));
+}

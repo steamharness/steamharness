@@ -2,6 +2,20 @@ import type { SidebarItem } from './project-sidebar-types';
 
 export type SettingsTarget = 'user' | 'workspace';
 
+export interface PreviewExtension {
+  extensionId: string;
+  title: string;
+  formats: string[];
+  installed?: string;
+  version?: string;
+  releaseId?: string;
+  capability?: string;
+  entryId?: string;
+  size?: number;
+  blocked?: string;
+}
+export interface PreviewExtensionState { items: PreviewExtension[]; error?: string; notice?: string }
+
 export interface SettingsStudioUpdate {
   action?: { id: 'check' | 'download' | 'apply' | 'restart'; label: string };
   status?: string;

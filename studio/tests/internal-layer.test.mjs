@@ -58,7 +58,9 @@ async function fixture(t, source, env = { uiKind: 1 }) {
 
 test('optional layer preparation completes before desktop runtime initialization', async t => {
   const { host } = await fixture(t, `export async function prepare() { await Promise.resolve(); process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME = 'prepared'; }`);
-  assert.equal(await host.activate({}), 'prepared');
+  const context = { subscriptions: [] };
+  assert.equal(await host.activate(context), 'prepared');
+  assert.ok(context.subscriptions.some(command => command.id === 'studio.internalStoreExtension'));
 });
 
 test('public desktop initialization stays independent of optional layers and bundled Node', async t => {

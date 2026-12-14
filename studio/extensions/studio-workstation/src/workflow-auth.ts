@@ -788,6 +788,21 @@ export class AccountController implements vscode.Disposable {
         await panel.webview.postMessage({ type: 'settings-navigate', state: this.viewState });
         return;
       }
+      if (message.type === 'settings-previews' && ['list','preview','uninstall'].includes(message.action)) {
+        const generation = pageGeneration;
+        let result;
+        try {
+          let failed = false;
+          const update = message.action !== 'list' && panel.visible && await Promise.resolve(vscode.commands.executeCommand('studio.internalStoreExtension', {
+            action: message.action, extensionId: message.extensionId, entryId: message.entryId, releaseId: message.releaseId, capability: message.capability,
+          })).catch(() => { failed = true; });
+          result = await vscode.commands.executeCommand<import('./settings-types').PreviewExtensionState>('studio.internalStoreExtension', { action: 'list' });
+          if (failed) result.error = t('Cannot change the extension. Refresh and try again.');
+          if (update === true) result.notice = t('Extension changed. Reload Studio if prompted.');
+        } catch { result = { items: [], error: t('Cannot change the extension. Refresh and try again.') }; }
+        if (this.panel === panel && generation === pageGeneration) await panel.webview.postMessage({ type: 'settings-previews-result', requestId: message.requestId, result });
+        return;
+      }
       if (message.type === 'settings-update-watch') {
         wantsUpdates = message.active === true;
         watchUpdates(true);
