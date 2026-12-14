@@ -64,6 +64,40 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal'); Reflect.deleteProperty(HTMLDialogElement.prototype, 'close'); document.body.replaceChildren();
 });
 
+it('centers the image controls between title and close and keeps the entire body for the viewport', () => {
+  const disconnect = vi.fn();
+  let resize!: () => void;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {} disconnect = disconnect;
+  });
+  const trigger = document.getElementById('project-info')!; trigger.focus();
+  dialogs.image('blob:preview', 'Screenshot preview');
+  const dialog = document.querySelector<HTMLDialogElement>('.image-dialog[open]')!;
+  const header = dialog.querySelector('header')!, toolbar = header.querySelector('[role=toolbar]')!;
+  expect(header.children[1]).toBe(toolbar);
+  expect(header.querySelector('h2')?.title).toBe('Screenshot preview');
+  expect(header.lastElementChild?.ariaLabel).toBe('Close');
+  const viewport = dialog.querySelector<HTMLElement>('.dialog-body > .image-preview-viewport:only-child')!;
+  expect(document.activeElement).toBe(viewport);
+  const image = viewport.querySelector('img')!;
+  let width = 600;
+  Object.defineProperties(viewport, { clientWidth: { get: () => width }, clientHeight: { value: 400 } });
+  Object.defineProperties(image, { naturalWidth: { value: 200 }, naturalHeight: { value: 100 } });
+  image.dispatchEvent(new Event('load'));
+  expect([image.style.width, image.style.height, toolbar.querySelector('output')?.value]).toEqual(['600px', '300px', '300%']);
+  click('Actual size', toolbar); expect(image.style.width).toBe('200px');
+  width = 150; resize(); expect(image.style.width).toBe('200px'); expect(viewport.dataset.pannable).toBe('true');
+  click('Fit image', toolbar); expect(image.style.width).toBe('150px'); expect(viewport.dataset.pannable).toBe('false');
+  width = 900; resize(); expect(image.style.height).toBe('400px');
+  dialogs.image('blob:next', 'Next');
+  expect(dialog.querySelectorAll('[role=toolbar]')).toHaveLength(1); expect(toolbar.isConnected).toBe(false);
+  dialogs.attachmentDetails('file.txt', 'Text');
+  expect(dialog.querySelector('[role=toolbar], .image-preview-viewport, h2[title]')).toBeNull();
+  expect(disconnect).toHaveBeenCalledTimes(2);
+  click('Close', dialog); expect(document.activeElement).toBe(trigger);
+});
+
 it.each(['en', 'zh-CN'] as const)('shows file information instead of the image dialog in %s', language => {
   initI18n({ preference: language }); document.querySelector('#project-information-dialog')!.remove();
   dialogs = new ConversationTools({ embeddedConversation: true });
@@ -74,7 +108,7 @@ it.each(['en', 'zh-CN'] as const)('shows file information instead of the image d
   expect(dialog.querySelector('h2')!.textContent).toBe(zh ? '文件信息' : 'File details');
   expect(dialog.querySelector('strong')!.textContent).toBe('table.xlsx');
   expect(dialog.querySelector('p')!.textContent).toBe('XLSX · 12 KiB');
-  expect(dialog.querySelector('img, .image-preview-panel')).toBeNull();
+  expect(dialog.querySelector('img, .image-preview-toolbar, .image-preview-viewport')).toBeNull();
   click(zh ? '下载文件' : 'Download file', dialog); expect(download).toHaveBeenCalledOnce();
   click(zh ? '关闭' : 'Close', dialog); expect(document.activeElement).toBe(trigger);
 });

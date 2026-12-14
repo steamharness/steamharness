@@ -88,7 +88,7 @@ export class ConversationTools {
   private show(title: string): void {
     const opener = this.open ? this.opener : document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     this.close(); this.opener = opener; this.dialog.classList.remove('image-dialog', 'project-information-dialog', 'attachment-details-dialog');
-    this.title.textContent = title; this.body.replaceChildren(); this.body.setAttribute('aria-busy', 'false'); this.dialog.showModal();
+    this.title.textContent = title; this.title.removeAttribute('title'); this.body.replaceChildren(); this.body.setAttribute('aria-busy', 'false'); this.dialog.showModal();
   }
 
   plan(content: string): void {
@@ -98,8 +98,9 @@ export class ConversationTools {
 
   image(src: string, title: string): void {
     this.show(title || t("Image")); this.dialog.classList.add('image-dialog');
-    const preview = imagePreview(src, title); this.disposeImage = preview.dispose; this.body.append(preview.element);
-    this.body.querySelector<HTMLElement>('.image-preview-viewport')!.focus({ preventScroll: true });
+    const preview = imagePreview(src, title); this.disposeImage = preview.dispose;
+    this.title.title = this.title.textContent!; this.title.after(preview.toolbar);
+    this.body.append(preview.viewport); preview.viewport.focus({ preventScroll: true });
   }
 
   attachmentDetails(name: string, details: string, download?: () => void, path?: string): void {

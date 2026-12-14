@@ -37,7 +37,10 @@
 :root[data-studio-window-chrome] .conversation-dialog[open] { display: flex; flex-direction: column; overflow: clip; }
 :root[data-studio-window-chrome] .conversation-dialog > header { flex-shrink: 0; }
 :root[data-studio-window-chrome] .conversation-dialog .dialog-body { flex: 1 1 auto; min-height: 0; max-height: none; }
-:root[data-studio-window-chrome] .image-dialog .dialog-body { display: flex; flex-direction: column; }
+:root[data-studio-window-chrome] .conversation-dialog.image-dialog {
+  inset-block: var(--studio-window-chrome-height) 0;
+  max-height: calc(100dvh - var(--studio-window-chrome-height));
+}
 
 @media (max-width: 480px) {
   #app[data-studio-window-chrome] > .toolbar { height: auto; flex-wrap: wrap; row-gap: 0; }
