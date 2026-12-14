@@ -9,6 +9,7 @@ import { builtinProjectCompiler } from './builtin-project-release.mjs';
 import { electronEnvironment, electronVersion, ensureElectronTypes } from './downloads.mjs';
 import { devElectronIsSigned } from './electron-cache.mjs';
 import { ensureDefaultExtensions } from './default-extensions.mjs';
+import { hasDesktopTerminal, runDesktopSession } from './desktop-session.mjs';
 import { desktopWebControl, runManagedWeb, webBuiltins, workspaceArgs } from './web/launcher.mjs';
 import { webConfig } from './web/config.mjs';
 
@@ -177,6 +178,11 @@ async function main() {
     case 'workflow':
     case 'test:desktop':
     case 'dev': {
+      const testing = command === 'test:desktop';
+      if (!testing && hasDesktopTerminal()) {
+        process.exitCode = await runDesktopSession();
+        break;
+      }
       const { upstream, product } = await prepare();
       await requireDependencies(upstream);
       // Patches and local edits can change source without changing HEAD.
@@ -197,7 +203,6 @@ async function main() {
       await run(process.execPath, ['build/lib/preLaunch.ts'], upstream.directory, {
         ...await electronEnvironment(upstream), VSCODE_FORCE_PRELAUNCH: '',
       });
-      const testing = command === 'test:desktop';
       if (!testing && hasFlag('--user-data-dir')) throw new Error('SteamHarness stores desktop data under ~/.steamharness/hosts.');
       const testHome = testing ? path.join(os.tmpdir(), `studio-test-${process.pid}`) : undefined;
       const testEnv = testHome ? { HOME: testHome, USERPROFILE: testHome } : {};

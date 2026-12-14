@@ -13,7 +13,7 @@ const functions = ['build', 'main'].map(name => {
   return declaration.getText(source);
 }).join('\n');
 
-function launch(command, failure, args = [], product = {}) {
+function launch(command, failure, args = [], product = {}, attached = false) {
   const events = [], launches = [];
   const upstream = { directory: '/source/upstream/vscode', commit: 'same-kernel-commit' };
   let output = 'old workbench without the newly applied patch';
@@ -21,6 +21,8 @@ function launch(command, failure, args = [], product = {}) {
     command, args, path, ROOT: '/source', productHome: '/home/test/.steamharness', npm: 'npm',
     process: { platform: 'linux', pid: 1, execPath: '/node', env: {} },
     console: { log() {} },
+    hasDesktopTerminal: () => attached,
+    runDesktopSession: async () => { events.push('session'); return 130; },
     prepare: async () => { events.push('prepare'); return { upstream, product: { nameShort: 'Studio', applicationName: 'studio', ...product } }; },
     requireDependencies: async () => {},
     // Reproduce an existing build whose recorded HEAD still matches after a patch.
@@ -57,6 +59,18 @@ function launch(command, failure, args = [], product = {}) {
   };
   return { run: () => vm.runInNewContext(`${functions}\nmain()`, context), events, launches };
 }
+
+test('interactive desktop launches start their own session before building', async () => {
+  for (const command of ['dev', 'workflow']) {
+    const desktop = launch(command, undefined, [], {}, true);
+    await desktop.run();
+    assert.deepEqual(desktop.events, ['session']);
+  }
+
+  const web = launch('web', undefined, [], {}, true);
+  await web.run();
+  assert.deepEqual(web.events, ['prepare', 'build-fast', 'launch']);
+});
 
 test('ordinary desktop and web launches pass no workspace targets', async () => {
   const desktop = launch('dev');
