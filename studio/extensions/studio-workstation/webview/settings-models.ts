@@ -1,8 +1,9 @@
 import { locale, t } from './localization';
 import { SettingsDropdown } from './settings-dropdown';
+import { ModelAttributesEditor } from './settings-model-attributes';
 import { modelIcon } from './model-icons';
 import type { UserModelCapability, UserModelDetails } from '../src/user-model-catalog-types';
-import type { UserModelEntry, UserModelsState } from '../src/user-model-types';
+import type { AgentModelAttributes, UserModelEntry, UserModelsState } from '../src/user-model-types';
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className = ''): HTMLElementTagNameMap[K] {
   const result = document.createElement(tag); result.className = className;
@@ -45,6 +46,8 @@ export class SettingsModels {
   private readonly description = node('p', '', 'muted');
   private readonly formError = node('p', '', 'settings-model-form-error');
   private readonly formStatus = node('span', '', 'muted');
+  private readonly attributesEditor = new ModelAttributesEditor();
+  private readonly importSettings = node('button', t('Import System AI settings'), 'secondary');
   private readonly close = node('button', undefined, 'icon-button');
   private readonly inputs = new Map<string, HTMLInputElement>();
   private readonly selects = new Map<string, { button: HTMLButtonElement; dropdown: SettingsDropdown; row: HTMLElement }>();
@@ -55,6 +58,7 @@ export class SettingsModels {
   private readonly account = node('button', t('Manage AI account'), 'secondary');
   private readonly collapsed = new Set<string>();
   private catalogRequest?: string;
+  private importRequest?: string;
   private pending?: { id: string; action: string };
   private editing?: { id: string; revision: number };
   private confirmation?: string;
@@ -86,11 +90,16 @@ export class SettingsModels {
     catalogActions.append(this.catalogueStatus, this.account);
     this.select('apiKind', t('API protocol'), () => undefined);
     this.input('baseUrl', t('Base URL'), 'url');
-    this.input('model', t('Model ID'));
+    const modelId = this.input('model', t('Model ID'));
+    this.importSettings.type = 'button';
+    this.importSettings.addEventListener('click', () => this.importAttributes());
+    modelId.parentElement!.append(this.importSettings);
+    modelId.addEventListener('input', () => this.busy());
     const key = this.input('apiKey', t('API key'), 'password'); key.required = false; key.autocomplete = 'new-password';
     const note = node('p', t('API keys are saved securely. Leave the key empty when editing to keep the saved key.'), 'muted');
     note.id = 'user-model-key-note'; key.setAttribute('aria-describedby', note.id);
     key.parentElement!.append(note);
+    this.fields.append(this.attributesEditor.element);
     this.save.type = 'submit'; this.cancel.type = 'button';
     this.cancel.addEventListener('click', () => this.dismiss());
     this.formError.setAttribute('role', 'alert'); this.formError.hidden = true;
@@ -98,6 +107,9 @@ export class SettingsModels {
     const actions = node('div', undefined, 'settings-model-actions'); actions.append(this.cancel, this.save);
     const footer = node('footer', undefined, 'settings-model-dialog-footer'); footer.append(this.formError, this.formStatus, actions);
     this.form.append(dialogHeader, this.fields, footer); this.dialog.append(this.form);
+    this.fields.addEventListener('invalid', event => {
+      if (event.target instanceof Node && this.attributesEditor.element.contains(event.target)) this.attributesEditor.element.open = true;
+    }, true);
     this.form.addEventListener('submit', event => { event.preventDefault(); this.submit(); });
     this.dialog.addEventListener('cancel', event => { event.preventDefault(); if (!this.pending) this.dismiss(); });
     root.append(header, this.status, this.error, catalogActions, this.list, this.dialog);
@@ -131,6 +143,7 @@ export class SettingsModels {
   }
   private dismiss(restoreFocus = true): void {
     this.closeDropdowns(); this.editing = undefined;
+    this.importRequest = undefined;
     for (const input of this.inputs.values()) input.value = '';
     if (this.dialog.open) this.dialog.close();
     if (restoreFocus) {
@@ -146,6 +159,9 @@ export class SettingsModels {
     this.title.textContent = entry ? t('Edit model') : t('Add model');
     for (const [key, input] of this.inputs) input.value = key === 'apiKey' ? '' : String(entry && key in entry ? entry[key as keyof UserModelEntry] : '');
     this.selects.get('apiKind')!.dropdown.update(protocols, entry?.source === 'third-party' ? entry.apiKind : 'openai-responses');
+    const attributes = entry ? this.state.customModelAttributes?.[entry.id] : undefined;
+    this.attributesEditor.write(attributes);
+    this.attributesEditor.element.open = attributes !== undefined;
     this.description.textContent = t('Connect your provider to use this model across your projects.');
     this.busy(); this.dialog.showModal(); this.fields.scrollTop = 0; this.inputs.get('name')!.focus({ preventScroll: true });
   }
@@ -155,11 +171,28 @@ export class SettingsModels {
     this.post({ type: 'settings-models', action: 'catalog', requestId: this.catalogRequest });
   }
   private submit(): void {
-    if (!this.editing || this.pending || !this.form.reportValidity()) return;
+    if (!this.editing || this.pending || this.importRequest || !this.form.reportValidity()) return;
+    let attributes: AgentModelAttributes;
+    try { attributes = this.attributesEditor.read(); }
+    catch {
+      this.attributesEditor.element.open = true;
+      this.fail(t('Check the model capabilities, limits, costs and thinking levels.'));
+      return;
+    }
     const model = { id: this.editing.id, name: this.inputs.get('name')!.value.trim(), source: 'third-party',
       apiKind: this.value('apiKind'), baseUrl: this.inputs.get('baseUrl')!.value.trim(), model: this.inputs.get('model')!.value.trim(), apiKey: this.inputs.get('apiKey')!.value };
-    this.request('save', { model, revision: this.editing.revision });
+    this.request('save', { model, attributes, revision: this.editing.revision });
     this.inputs.get('apiKey')!.value = '';
+  }
+  private importAttributes(): void {
+    const modelId = this.inputs.get('model')!.value.trim();
+    if (!modelId || !this.editing || this.importRequest || this.pending) return;
+    this.importRequest = crypto.randomUUID();
+    this.formError.hidden = true;
+    this.formStatus.textContent = t('Loading...');
+    this.closeDropdowns();
+    this.busy();
+    this.post({ type: 'settings-models', action: 'import-attributes', modelId, requestId: this.importRequest });
   }
   private fail(message: string): void {
     const error = this.dialog.open ? this.formError : this.error; error.textContent = message; error.hidden = false;
@@ -171,9 +204,14 @@ export class SettingsModels {
   }
   private busy(): void {
     this.add.disabled = !!this.pending;
-    for (const control of this.form.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input,button')) control.disabled = !!this.pending || !!control.closest('[hidden]');
+    this.importSettings.hidden = !this.state.canImportAttributes;
+    for (const control of this.form.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('input,button,select')) {
+      const isDismissControl = control === this.close || control === this.cancel;
+      control.disabled = !!this.pending || (!!this.importRequest && !isDismissControl) || !!control.closest('[hidden]');
+    }
+    if (!this.inputs.get('model')?.value.trim()) this.importSettings.disabled = true;
     this.refresh.disabled = !!this.pending || !!this.catalogRequest || !!this.state.catalogLoading;
-    this.form.setAttribute('aria-busy', String(!!this.pending));
+    this.form.setAttribute('aria-busy', String(!!this.pending || !!this.importRequest));
     for (const button of this.list.querySelectorAll('button')) button.disabled = !!this.pending || button.dataset.modelFocus === 'plans:retry' && !!this.state.plans?.loading;
     this.root.setAttribute('aria-busy', String(!!this.pending));
   }
@@ -279,7 +317,11 @@ export class SettingsModels {
         if (entry.id === defaultId) { const badge = node('span', undefined, 'settings-model-default'); badge.append(icon('check'), node('span', t('Default model'))); title.append(badge); }
         if (entry.name !== entry.model) { const id = node('code', entry.model, 'muted'); id.title = entry.model; title.append(id); }
         copy.append(title);
-        const details = entry.source === 'system' ? this.state.modelDetails?.[entry.id] : undefined;
+        const custom = entry.source === 'third-party' ? this.state.customModelAttributes?.[entry.id] : undefined;
+        const details = entry.source === 'system' ? this.state.modelDetails?.[entry.id] : custom && {
+          capabilities: { vision: custom.vision ?? custom.input?.includes('image'), reasoning: custom.reasoning, webSearch: custom.webSearch, toolCalling: custom.toolCalling },
+          contextWindow: custom.contextWindow, maxTokens: custom.maxTokens,
+        };
         if (details?.capabilities) {
           const badges = modelCapabilities(details);
           if (badges.childElementCount) copy.append(badges);
@@ -328,6 +370,20 @@ export class SettingsModels {
       this.state = message.state; this.render();
       if (this.state.error) this.fail(this.state.error);
       this.changed(); return true;
+    }
+    if (message.type === 'settings-model-attributes' && this.importRequest && message.requestId === this.importRequest) {
+      this.importRequest = undefined;
+      this.formStatus.textContent = '';
+      this.busy();
+      if (message.message) this.fail(message.message);
+      else if (message.attributes) {
+        const attributes: AgentModelAttributes = message.attributes;
+        if (attributes.name !== undefined) this.inputs.get('name')!.value = attributes.name;
+        this.attributesEditor.write(attributes);
+        this.attributesEditor.element.open = true;
+        this.formStatus.textContent = t('System AI settings applied.');
+      }
+      return true;
     }
     if (message.type === 'settings-models-result' && message.requestId === this.pending?.id) {
       const action = this.pending!.action; this.pending = undefined;

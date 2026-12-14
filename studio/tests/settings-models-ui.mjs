@@ -255,6 +255,34 @@ try {
     await page.keyboard.press('Escape'); assert.equal(await dialog.count(), 0);
     assert.equal(await page.locator('#user-model-apiKey').inputValue(), '');
     await page.setViewportSize({ width, height: 900 });
+    await send({ type: 'settings-models', state: { ...state, canImportAttributes: true } });
+    await edit(pane.locator(`[data-model-id="${entry.id}"]`)).click();
+    const importSettings = dialog.getByRole('button', { name: zh ? '获取系统 AI 配置' : 'Import System AI settings' });
+    await importSettings.click();
+    const importAttempt = await last();
+    assert.equal(importAttempt.action, 'import-attributes');
+    assert.equal(importAttempt.modelId, 'MiniMax-M3');
+    assert.equal(await save.isDisabled(), true);
+    await send({ type: 'settings-model-attributes', requestId: importAttempt.requestId, message: 'System AI catalogue unavailable' });
+    assert.equal(await dialog.getByRole('alert').textContent(), 'System AI catalogue unavailable');
+    await importSettings.click();
+    const importRetry = await last();
+    await send({ type: 'settings-model-attributes', requestId: importRetry.requestId, attributes: {
+      name: 'MiniMax M3', vision: true, toolCalling: false, input: ['text', 'image'], contextWindow: 100000, maxTokens: 16000,
+      cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, thinkingLevelMap: { high: 'high', max: null },
+    } });
+    assert.equal(await page.locator('#user-model-name').inputValue(), 'MiniMax M3');
+    assert.equal(await page.locator('#user-model-baseUrl').inputValue(), entry.baseUrl);
+    assert.equal(await page.locator('#user-model-attribute-maxTokens').inputValue(), '16000');
+    await page.locator('#user-model-attribute-maxTokens').fill('8192');
+    await screenshot('imported-attributes');
+    await save.click();
+    const customized = await last();
+    assert.equal(customized.attributes.maxTokens, 8192);
+    assert.equal(customized.attributes.toolCalling, false);
+    assert.deepEqual(customized.attributes.thinkingLevelMap, { high: 'high', max: null });
+    assert.equal(customized.model.apiKey, '');
+    await send({ type: 'settings-models-result', requestId: customized.requestId, state });
     await add.click(); await send({ type: 'settings-navigate', state: { section: 'general' } });
     assert.equal(await dialog.count(), 0, 'Host navigation never leaves an orphaned modal');
     checks.push(`${language}/${theme}/${width}: plan offers and links, compact rows, offline brand icons, translucent hover, modal focus, save errors, secrets, built-in refresh races, grouped actions, search and short-window scrolling`);

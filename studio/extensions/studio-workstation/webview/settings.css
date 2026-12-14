@@ -232,6 +232,12 @@
 .settings-model-field > input, .settings-model-field > button { width: 100%; min-width: 0; min-height: 36px; }
 .settings-model-field-system, .settings-model-field-baseUrl, .settings-model-field-model, .settings-model-field-apiKey { grid-column: 1 / -1; }
 .settings-model-field p { margin: 0; font-size: 11px; line-height: 1.6; }
+.settings-model-field-model > button { width: fit-content; }
+.settings-model-attributes { grid-column: 1 / -1; padding: 12px 0; border-top: 1px solid var(--vscode-panel-border); }
+.settings-model-attributes > summary { cursor: pointer; font-weight: 500; }
+.settings-model-attribute-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; margin-top: 12px; }
+.settings-model-attribute-fields > h4 { grid-column: 1 / -1; margin: 4px 0 0; font-size: 12px; }
+.settings-model-attribute-fields select { width: 100%; min-height: 36px; border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border)); border-radius: 4px; padding: 4px 8px; background: var(--vscode-dropdown-background, var(--vscode-input-background)); color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground)); font: inherit; }
 .settings-model-catalog { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .settings-model-catalog:has(p:empty):has(button[hidden]) { display: none; }
 .settings-model-catalog p { flex-basis: 100%; margin: 0; font-size: 12px; }

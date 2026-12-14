@@ -230,7 +230,7 @@ export async function createPiRuntime(options: PiRuntimeOptions): Promise<PiRunt
   return {
     Type: ai.Type,
     models,
-    streamFn: createRetryingStreamFn(ai, models, options.apiKey),
+    streamFn: createRetryingStreamFn(ai, models, options.apiKey, options.modelAttributes?.toolCalling !== false),
     model,
     providerId,
     modelId: model.id,
@@ -260,7 +260,7 @@ export async function createPiRuntime(options: PiRuntimeOptions): Promise<PiRunt
  * replaying the request would leave both versions in the transcript. A failure
  * after that point is returned to the durable runtime for continuation.
  */
-function createRetryingStreamFn(ai: PiAiModule, models: MutableModels, apiKey?: string): PiStreamFn {
+function createRetryingStreamFn(ai: PiAiModule, models: MutableModels, apiKey: string | undefined, toolCalling: boolean): PiStreamFn {
   const streamFn = async (
     model: Model<Api>,
     context: Context,
@@ -268,7 +268,7 @@ function createRetryingStreamFn(ai: PiAiModule, models: MutableModels, apiKey?: 
   ) => {
     const requestOptions: SimpleStreamOptions = { ...options, ...(apiKey === undefined ? {} : { apiKey }), maxRetries: 0 };
     const budget = options?.maxRetries ?? AGENT_PROVIDER_MAX_RETRIES;
-    const requestContext = ai.normalizeContext(context);
+    const requestContext = ai.normalizeContext(toolCalling ? context : { ...context, tools: undefined });
     let first: AssistantMessageEventStream;
     try {
       options?.signal?.throwIfAborted();
@@ -398,6 +398,10 @@ function createCustomModel(
   options: PiRuntimeOptions,
 ): Model<Api> {
   const attributes = options.modelAttributes;
+  const input = attributes?.input === undefined ? ["text", "image"] as const : attributes.input;
+  const modalities = attributes?.vision === false
+    ? input.filter(modality => modality !== "image")
+    : attributes?.vision === true ? [...new Set([...input, "image" as const])] : [...input];
 
   return {
     id: modelId,
@@ -406,7 +410,7 @@ function createCustomModel(
     provider: providerId,
     baseUrl: options.baseUrl ?? "",
     reasoning: attributes?.reasoning ?? true,
-    input: attributes?.input === undefined ? ["text", "image"] : [...attributes.input],
+    input: modalities.length ? modalities : ["text"],
     cost: attributes?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: options.contextWindow ?? attributes?.contextWindow ?? resolveAgentModelContextWindow(modelId),
     maxTokens: options.maxTokens ?? attributes?.maxTokens ?? DEFAULT_AGENT_MAX_TOKENS,

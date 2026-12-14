@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseAgentModelAttributes } from "../agent/model-attributes";
+import { resolveAgentSystemAIInput } from "../agent/model-resolution";
+import { withUserSettings } from "../user-settings";
 import {
   createPiRuntime,
   DEFAULT_AGENT_CONTEXT_WINDOW,
@@ -29,6 +31,30 @@ test("model attributes round-trip through the string and object forms", () => {
 test("a partial record keeps only the fields it declares", () => {
   assert.deepEqual(parseAgentModelAttributes('{"contextWindow": 64000}'), { contextWindow: 64_000 });
   assert.deepEqual(parseAgentModelAttributes(""), {});
+});
+
+test("a Studio custom model applies its saved parameters when creating the runtime", async () => {
+  const properties = {
+    vision: false, toolCalling: false, reasoning: true, input: ["text", "image"] as const,
+    contextWindow: 64000, maxTokens: 2048, cost: { input: 1, output: 3, cacheRead: 0, cacheWrite: 0 },
+    thinkingLevelMap: { off: "none", max: null },
+  };
+  const resolved = await withUserSettings({ agent: {
+    permissionPolicy: "auto", models: [{ id: "custom", name: "Custom model", model: "example-model", source: "third-party",
+      apiKind: "openai-responses", baseUrl: "http://127.0.0.1:9/v1", apiKey: "test-key" }],
+    modelAttributes: { custom: properties },
+  } }, () => resolveAgentSystemAIInput({
+    errCode: 0, errMessage: "", prompt: "", model: "custom", modelAttributes: { maxTokens: 1024 },
+  }, {}, undefined));
+  assert.equal(resolved.input.baseUrl, "http://127.0.0.1:9/v1");
+  assert.equal(resolved.input.apiKey, "test-key");
+  assert.deepEqual(resolved.input.modelAttributes, { name: "Custom model", ...properties, maxTokens: 1024 });
+  const runtime = await createPiRuntime(resolved.input);
+  assert.equal(runtime.model.contextWindow, 64000);
+  assert.equal(runtime.model.maxTokens, 1024);
+  assert.deepEqual(runtime.model.input, ["text"]);
+  assert.deepEqual(runtime.model.cost, properties.cost);
+  assert.deepEqual(runtime.model.thinkingLevelMap, properties.thinkingLevelMap);
 });
 
 test("a field this build does not know is refused rather than dropped", () => {

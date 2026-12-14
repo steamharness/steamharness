@@ -2,6 +2,7 @@
 import { parseAgentModels, AGENT_MODELS_CONFIGURATION_KEY, type AgentModelPolicy } from "./agent-models";
 import { isProjectRole, roleAtLeast, type ProjectRole } from "@steamharness/project-access";
 export * from "./agent-models";
+export * from "./model-attributes";
 export const PROJECT_CONFIGURATION_FILE = "configuration.json";
 export type ConfigurationValue = null | string | number | boolean | ConfigurationValue[] | { [key: string]: ConfigurationValue };
 export type ConfigurationValues = Record<string, ConfigurationValue>;

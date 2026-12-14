@@ -1,5 +1,6 @@
 import { HarnessError } from "../workflow/errors";
 import { getProjectConfiguration } from "../configuration";
+import { getUserSettings } from "../user-settings";
 import { agentConfiguredModels } from "./model-settings";
 import { readAgentSystemCredentials, resolveAgentBridgeBaseUrl, shouldFallbackFromSystemAI, startAgentSystemLLMRuntime } from "./system-llm";
 import type { AgentInput, AgentRuntimeOptions } from "./types";
@@ -28,7 +29,10 @@ export async function selectConfiguredConversationModel(
   const models = configured.filter(model => !systemOnly || model.source === "system");
   const selected = requested === undefined ? models[0] : models.find(model => model.id === requested);
   if (!selected) throw new HarnessError({ type: "input_validation", message: models.length ? "The selected AI model is no longer configured. Select a model again." : fromUser ? "Add a model in user settings before running this project." : "Add a model in Project configurations before running this project." });
-  if (selected.source === "third-party") return { source: selected.source, selected } as const;
+  if (selected.source === "third-party") {
+    const attributes = fromUser ? getUserSettings().agent.modelAttributes : undefined;
+    return { source: selected.source, selected, attributes: attributes && Object.hasOwn(attributes, selected.id) ? attributes[selected.id] : undefined } as const;
+  }
   const credentials = await readAgentSystemCredentials(signal);
   const credential = credentials.find(credential => credential.id === selected.credentialId);
   if (!credential || !credential.models.includes(selected.model)) throw new HarnessError({ type: "input_validation", message: fromUser ? "This system AI model is unavailable. Check your account and model settings." : "This system AI model is unavailable. Check your subscription in Project configurations." });
@@ -75,7 +79,11 @@ export async function resolveAgentSystemAIInput(
       const thirdParty = selection.selected;
       return { input: { ...input, provider: `configured-${thirdParty.id}`, model: thirdParty.model,
         baseUrl: thirdParty.apiKind === "anthropic-messages" ? resolveAgentBridgeBaseUrl("anthropic", thirdParty.baseUrl) : thirdParty.baseUrl,
-        apiKey: thirdParty.apiKey, apiKind: thirdParty.apiKind }, close: async () => undefined };
+        apiKey: thirdParty.apiKey, apiKind: thirdParty.apiKind,
+        ...(selection.attributes && { modelAttributes: {
+          name: thirdParty.name, ...selection.attributes, ...options.modelAttributes, ...input.modelAttributes,
+        } }),
+      }, close: async () => undefined };
     }
     const { credential } = selection;
     const runtime = await startAgentSystemLLMRuntime({ provider: credential.id, model: selected.model, credentials: [credential], signal });

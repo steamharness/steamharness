@@ -1,3 +1,4 @@
+import type { AgentModelAttributes } from "@steamharness/project-configuration";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 export type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model, MutableModels } from "@earendil-works/pi-ai";
@@ -74,50 +75,8 @@ export interface AgentImageInput {
   mimeType: string;
 }
 
-/** Modalities a model may declare it accepts. */
-export type AgentInputModality = "text" | "image";
-
-export const AGENT_INPUT_MODALITIES: readonly AgentInputModality[] = ["text", "image"];
-
-export interface AgentModelCost {
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-}
-
-/**
- * What is known about the model a custom endpoint serves.
- *
- * A custom provider is absent from pi's own catalogue, so without this the
- * runtime has to guess: it would advertise a window off a name-prefix table,
- * claim every model accepts images, and report zero cost. The SteamHarness Server
- * resolves these from its model catalogue and hands them to a system-AI run;
- * a caller pointing the agent at its own endpoint supplies them directly.
- *
- * Every field is optional, and an absent field keeps the runtime's own
- * default — so this describes, it never disables.
- */
-export interface AgentModelAttributes {
-  /** Display name; falls back to the model id. */
-  name?: string;
-  /** Whether the model does reasoning at all. */
-  reasoning?: boolean;
-  /** Whether the endpoint supports provider-managed web search. */
-  webSearch?: boolean;
-  input?: readonly AgentInputModality[];
-  cost?: AgentModelCost;
-  /** Context window the "used / total" row divides by. */
-  contextWindow?: number;
-  maxTokens?: number;
-  /**
-   * pi thinking level → the value sent upstream, `null` when the level is
-   * unsupported. A level the map omits keeps pi's default mapping, which is
-   * also why `ultra` is not a key: it is an OpenCode spelling that folds onto
-   * `max` before it reaches a model.
-   */
-  thinkingLevelMap?: Readonly<Partial<Record<Exclude<AgentEffort, "ultra">, string | null>>>;
-}
+export type { AgentInputModality, AgentModelAttributes, AgentModelCost } from "@steamharness/project-configuration";
+export { AGENT_INPUT_MODALITIES } from "@steamharness/project-configuration";
 
 export interface AgentPlanApprovalResume {
   requestId: string;

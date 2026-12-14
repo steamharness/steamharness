@@ -96,6 +96,8 @@ Open-source Studio offers third-party models only: OpenAI Chat Completions, Open
 
 Studio groups built-in models above custom models in one table. Built-in names come from the catalogue; **Refresh built-in models** updates them. Built-in models cannot be manually added, edited or deleted. Custom models use a centered add/edit dialog. Any available model can be the default, whose reference is saved across windows. Account changes clear the previous catalogue; ordinary refresh failures preserve the current list with a retry message.
 
+After connecting your System AI account, enter the model ID in the custom model dialog and select **Import System AI settings**. Studio fills in the name and parameters from the catalogue. Under **Model parameters**, you can edit capabilities, input modalities, context window, maximum output, costs, and thinking levels before saving. Runs use the custom model's Base URL and API key.
+
 `UserAgentModel` is a union of two records, each with a stable `id`, display `name`, and actual `model` ID:
 
 - System: `{ source: "system", credentialId: string }`.

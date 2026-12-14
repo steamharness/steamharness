@@ -1,7 +1,7 @@
 import { getProjectConfiguration } from "./configuration";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { AGENT_PERMISSION_POLICIES, type AgentPermissionPolicy } from "./agent/types";
-import { AGENT_MODELS_CONFIGURATION_KEY, parseAgentModels, type ConfiguredAgentModel } from "@steamharness/project-configuration";
+import { AGENT_MODELS_CONFIGURATION_KEY, parseAgentModels, parseCustomModelAttributes, type AgentModelAttributes, type ConfiguredAgentModel } from "@steamharness/project-configuration";
 
 /** A user model reference or third-party connection accepted by the execution host. */
 export type UserAgentModel = ConfiguredAgentModel;
@@ -12,6 +12,7 @@ export interface UserSettings {
     readonly permissionPolicy: AgentPermissionPolicy;
     /** Ordered host models; [] means settings are supported but empty. Omit to use project models. */
     readonly models?: readonly Readonly<UserAgentModel>[];
+    readonly modelAttributes?: Readonly<Record<string, Readonly<AgentModelAttributes>>>;
   };
 }
 
@@ -38,8 +39,16 @@ export function parseUserSettings(value: unknown): UserSettings {
   }
   const models = settings.agent.models === undefined ? undefined
     : Object.freeze(parseUserModels(settings.agent.models).map(model => Object.freeze(model)));
+  const attributes = parseCustomModelAttributes(settings.agent.modelAttributes, models ?? []);
+  for (const entry of Object.values(attributes)) {
+    Object.freeze(entry.input);
+    Object.freeze(entry.cost);
+    Object.freeze(entry.thinkingLevelMap);
+    Object.freeze(entry);
+  }
   return Object.freeze({ agent: Object.freeze({ permissionPolicy: settings.agent.permissionPolicy,
-    ...(models === undefined ? {} : { models }) }) });
+    ...(models === undefined ? {} : { models }),
+    ...(Object.keys(attributes).length ? { modelAttributes: Object.freeze(attributes) } : {}) }) });
 }
 
 /** The account catalogue is not subject to the saved custom-model limit. */

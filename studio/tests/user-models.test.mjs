@@ -53,6 +53,36 @@ test('user model secrets persist across workspaces without entering webview stat
 
 const catalog = (models = [{ id: system.model, name: 'Subscribed model' }]) => ({ entries: [{ id: system.credentialId, name: 'My account', models }] });
 
+test('custom model attributes survive reload and imports only fill a local draft', async t => {
+  const f = fixture(); t.after(() => f.store.dispose());
+  let reply;
+  f.store.registerCatalogProvider({ load: async () => catalog(), loadAttributes: async id => {
+    assert.equal(id, third.model);
+    return new Promise(resolve => { reply = resolve; });
+  } });
+  f.store.setConnection({ serverUrl: 'https://server.test', accessToken: 'test-account' });
+  assert.equal(f.store.state().canImportAttributes, true);
+  const importing = f.store.importAttributes(third.model, signal());
+  reply({ name: 'System display name', contextWindow: 100000, toolCalling: false });
+  const imported = await importing;
+  assert.equal(f.writes(), 0);
+
+  const { name, ...attributes } = imported;
+  await f.update({ action: 'save', model: { ...third, name }, attributes: { ...attributes, maxTokens: 8192 } });
+  await f.store.reload();
+  assert.deepEqual(f.store.state().customModelAttributes.custom, { contextWindow: 100000, maxTokens: 8192, toolCalling: false });
+  assert.equal(f.store.models().find(entry => entry.id === third.id).apiKey, third.apiKey);
+  assert.equal(f.store.models().find(entry => entry.id === third.id).name, name);
+  assert.ok(!JSON.stringify(f.store.state()).includes(third.apiKey));
+
+  const stale = f.store.importAttributes(third.model, signal());
+  f.store.setConnection({ serverUrl: 'https://server.test', accessToken: 'another-account' });
+  reply({ contextWindow: 9 });
+  await assert.rejects(stale, /catalogue changed/);
+  await f.update({ action: 'delete', id: third.id });
+  assert.equal(f.store.attributes(), undefined);
+});
+
 test('settings loads plans on demand only for a confirmed empty account catalogue', async t => {
   const f = fixture(); t.after(() => f.store.dispose());
   const url = 'https://server.test/settings/ai#ai-group-subscriptions';

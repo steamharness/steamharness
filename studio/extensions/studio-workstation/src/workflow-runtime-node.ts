@@ -67,7 +67,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const browser = usingStudioWeb();
   const hosts = new AggregateWebHostPool(session => { sessions.add(session); void session.closed.then(() => sessions.delete(session)); });
   let settingsTimer: ReturnType<typeof setTimeout> | undefined;
-  const settingsSnapshot = () => readUserSettings(account.getUserAgentModels?.());
+  const settingsSnapshot = () => readUserSettings(account.getUserAgentModels?.(), account.getUserAgentModelAttributes());
   const syncUserSettings = () => {
     clearTimeout(settingsTimer);
     settingsTimer = setTimeout(() => {

@@ -342,6 +342,7 @@ export class AccountController implements vscode.Disposable {
     return this.platform && state.status === 'authenticated' ? accountScopeKey(state, this.digest) : undefined;
   }
   getUserAgentModels() { return this.userModels.models(); }
+  getUserAgentModelAttributes() { return this.userModels.attributes(); }
   loadUserModels(): Promise<void> { return this.userModelsLoad ??= this.userModels.reload(); }
   getSystemModelCatalog(signal: AbortSignal) { return this.userModels.catalog(signal); }
   registerModelCatalogProvider(provider: UserModelCatalogProvider): vscode.Disposable {
@@ -855,6 +856,20 @@ export class AccountController implements vscode.Disposable {
       }
       if (message.type === 'settings-models' && typeof message.requestId === 'string' && message.requestId.length <= 100) {
         const generation = pageGeneration, signal = modelsAbort.signal;
+        if (message.action === 'import-attributes') {
+          if (!this.platform || !panel.visible || this.viewState.section !== 'models') return;
+          let result;
+          try {
+            await this.restoreAiConnection();
+            result = { attributes: await this.userModels.importAttributes(message.modelId, signal) };
+          } catch (error) {
+            result = { message: error instanceof Error ? error.message : t('Unable to import system AI settings.') };
+          }
+          if (this.panel === panel && generation === pageGeneration && !signal.aborted) {
+            await panel.webview.postMessage({ type: 'settings-model-attributes', requestId: message.requestId, ...result });
+          }
+          return;
+        }
         try {
           await this.loadUserModels();
           if (message.action === 'catalog') {

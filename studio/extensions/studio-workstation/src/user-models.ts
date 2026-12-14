@@ -1,12 +1,13 @@
 import type * as vscode from 'vscode';
 import { parseAgentModels } from '../../../../shared/project-configuration/agent-models';
+import { parseCustomModelAttributes, parseModelAttributes, type AgentModelAttributes } from '../../../../shared/project-configuration/model-attributes';
 import { t } from './localization';
 import type { ConfiguredAgentModel, UserModelsState, UserModelCatalogProvider, UserModelCatalog, UserModelWriteLock } from './user-model-types';
 import type { UserModelDetails } from './user-model-catalog-types';
 import type { UserModelPlans } from './user-model-plan-types';
 
 export const USER_MODELS_SECRET = 'studio.agent.models';
-interface StoredModels { revision: number; models: ConfiguredAgentModel[]; defaultModelId?: string }
+interface StoredModels { revision: number; models: ConfiguredAgentModel[]; defaultModelId?: string; modelAttributes?: Record<string, AgentModelAttributes> }
 
 /** Browser extension hosts share an origin; Node hosts inject a filesystem lock. */
 async function webWriteLock<T>(run: () => Promise<T>): Promise<T> {
@@ -55,7 +56,13 @@ export class UserModels implements vscode.Disposable {
       const value = JSON.parse(encoded);
       if (value?.version !== 1 || !Number.isSafeInteger(value.revision) || value.revision < 0) throw new Error();
       if (value.defaultModelId !== undefined && (typeof value.defaultModelId !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(value.defaultModelId))) throw new Error();
-      return { revision: value.revision, models: this.parseSavedModels(value.models), ...(value.defaultModelId ? { defaultModelId: value.defaultModelId } : {}) };
+      const models = this.parseSavedModels(value.models);
+      const attributes = parseCustomModelAttributes(value.modelAttributes, models);
+      return {
+        revision: value.revision, models,
+        ...(value.defaultModelId ? { defaultModelId: value.defaultModelId } : {}),
+        ...(Object.keys(attributes).length ? { modelAttributes: attributes } : {}),
+      };
     } catch { throw new Error(t('Unable to read saved models.')); }
   }
   async reload(): Promise<void> {
@@ -158,6 +165,9 @@ export class UserModels implements vscode.Disposable {
   models(): ConfiguredAgentModel[] {
     return structuredClone(this.effectiveModels());
   }
+  attributes(): Record<string, AgentModelAttributes> | undefined {
+    return structuredClone(this.stored.modelAttributes);
+  }
   state(): UserModelsState {
     const providerNames: Record<string, string> = {};
     const modelDetails: Record<string, UserModelDetails> = Object.create(null);
@@ -171,6 +181,7 @@ export class UserModels implements vscode.Disposable {
     }
     return { revision: this.stored.revision, systemAvailable: !!this.provider, error: this.error,
       catalogLoading: !!this.catalogPending, catalogError: this.catalogError, providerNames, modelDetails,
+      canImportAttributes: !!this.provider?.loadAttributes, customModelAttributes: this.attributes(),
       ...(this.canShowPlans() && (this.plansAbort || this.plansValue || this.plansCheckedAt !== undefined) ? { plans: {
         loading: !!this.plansAbort, failed: this.plansFailed,
         catalog: this.plansValue && structuredClone(this.plansValue),
@@ -202,11 +213,25 @@ export class UserModels implements vscode.Disposable {
     if (this.disposed || signal.aborted || provider !== this.provider || identity !== this.connectionIdentity) throw new Error(t('Model catalogue changed. Refresh and try again.'));
     return result;
   }
+  async importAttributes(modelId: unknown, signal: AbortSignal): Promise<AgentModelAttributes> {
+    const provider = this.provider, identity = this.connectionIdentity;
+    if (typeof modelId !== 'string' || !modelId.trim() || modelId.length > 200 || /[\0\r\n]/u.test(modelId)) {
+      throw new Error(t('Enter a model ID first.'));
+    }
+    if (!provider?.loadAttributes || !identity) throw new Error(t('Connect your System AI account to import model settings.'));
+    const result = await provider.loadAttributes(modelId.trim(), signal);
+    if (this.disposed || signal.aborted || provider !== this.provider || identity !== this.connectionIdentity) {
+      throw new Error(t('Model catalogue changed. Refresh and try again.'));
+    }
+    if (!result) throw new Error(t('No system AI settings were found for this model ID.'));
+    return parseModelAttributes(result);
+  }
   update(message: Record<string, unknown>, signal: AbortSignal): Promise<void> {
     const operation = this.pending.then(() => this.writeLock(async () => {
       const current = this.parse(await this.secrets.get(USER_MODELS_SECRET));
       if (message.revision !== current.revision) { await this.reload(); throw new Error(t('Models changed in another window. Reopen the editor and try again.')); }
       let models = current.models;
+      const attributes = parseCustomModelAttributes(current.modelAttributes, models);
       let defaultModelId: string | undefined = current.defaultModelId ?? this.effectiveModels(current)[0]?.id;
       if (message.action === 'save') {
         if (!message.model || typeof message.model !== 'object' || Array.isArray(message.model)) throw new Error(t('Enter a valid model.'));
@@ -218,6 +243,13 @@ export class UserModels implements vscode.Disposable {
         let parsed: ConfiguredAgentModel[];
         try { parsed = parseAgentModels([candidate]); } catch { throw new Error(t('Model configuration is invalid. Check name, protocol, Base URL, model ID and API key.')); }
         const [model] = parsed;
+        if (message.attributes !== undefined) {
+          let update: AgentModelAttributes;
+          try { update = parseModelAttributes(message.attributes); }
+          catch { throw new Error(t('Check the model capabilities, limits, costs and thinking levels.')); }
+          if (Object.keys(update).length) attributes[model!.id] = update;
+          else delete attributes[model!.id];
+        }
         models = previous ? models.map(entry => entry.id === model!.id ? model! : entry) : [...models, model!];
       } else if (message.action === 'delete' || message.action === 'default') {
         const selected = this.effectiveModels(current).find(model => model.id === message.id);
@@ -225,6 +257,7 @@ export class UserModels implements vscode.Disposable {
         if (message.action === 'delete') {
           if (selected.source === 'system') throw new Error(t('Built-in models are managed by your AI account.'));
           models = models.filter(model => model.id !== selected.id);
+          delete attributes[selected.id];
           if (defaultModelId === selected.id) defaultModelId = this.effectiveModels({ ...current, models }).find(model => model.id !== selected.id)?.id;
         } else defaultModelId = selected.id;
       } else throw new Error(t('Unsupported model action.'));
@@ -234,9 +267,12 @@ export class UserModels implements vscode.Disposable {
       if (this.disposed || signal.aborted) throw new Error(t('Model changes cancelled.'));
       const latest = this.parse(await this.secrets.get(USER_MODELS_SECRET));
       if (latest.revision !== current.revision) { await this.reload(); throw new Error(t('Models changed in another window. Reopen the editor and try again.')); }
-      if (JSON.stringify(models) === JSON.stringify(current.models) && defaultModelId === current.defaultModelId) return;
-      // Saving only public catalogue references prevents stale account tokens entering storage.
-      const next = { revision: current.revision + 1, models, ...(defaultModelId ? { defaultModelId } : {}) };
+      if (JSON.stringify(models) === JSON.stringify(current.models) && defaultModelId === current.defaultModelId
+        && JSON.stringify(attributes) === JSON.stringify(current.modelAttributes ?? {})) return;
+      const next = {
+        revision: current.revision + 1, models, ...(defaultModelId ? { defaultModelId } : {}),
+        ...(Object.keys(attributes).length ? { modelAttributes: attributes } : {}),
+      };
       await this.secrets.store(USER_MODELS_SECRET, JSON.stringify({ version: 1, ...next }));
       if (!this.disposed) { ++this.generation; this.stored = next; this.error = undefined; this.changed(); }
     }));
