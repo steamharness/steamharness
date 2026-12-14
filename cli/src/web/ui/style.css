@@ -212,6 +212,18 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .activity-group:not([open]) > summary > .codicon:last-child { transform: rotate(-90deg); }
 .activity-group.single-activity > summary { display: none; }
 .activity-list { max-height: min(280px, 35vh); overflow: auto; overscroll-behavior-y: auto; scrollbar-width: thin; padding: 2px 8px 2px 0; }
+.viewed-images > .activity-list { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin: 5px 0 0 7px; border-inline-start: 1px solid var(--border); padding: 2px 4px 4px 15px; }
+.viewed-image-entry { position: relative; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: 100%; }
+.viewed-image-entry > img { max-width: min(140px, 100%); max-height: 86px; width: auto; height: auto; object-fit: contain; }
+@container (min-width: 210px) {
+  .viewed-image-entry:not(:only-child) > img { max-width: min(140px, calc(50cqi - 3px)); }
+}
+.viewed-image-entry > .agent-activity-item:not([open]) { position: absolute; inset: 0; pointer-events: none; }
+.viewed-image-entry > .agent-activity-item > summary { position: absolute; inset: 4px 4px auto auto; justify-content: center; width: 22px; min-height: 22px; padding: 0; border-radius: 50%; color: var(--vscode-editor-foreground); background: var(--vscode-editor-background); opacity: 0; }
+.viewed-image-entry:is(:hover, :focus-within) summary, .viewed-image-entry > .agent-activity-item[open] > summary { opacity: 1; pointer-events: auto; }
+.viewed-image-entry:has([open]), .viewed-image-entry > .agent-activity-item[open] { flex-basis: 100%; }
+.viewed-image-entry .activity-body { padding-inline-start: 0; }
+@media (hover: none) { .viewed-image-entry > .agent-activity-item > summary { opacity: 1; pointer-events: auto; } }
 .agent-activity-item { min-width: 0; }
 .agent-activity-item > summary { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; cursor: pointer; font-size: 12px; list-style: none; }
 .activity-icon, .activity-state, .activity-chevron { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 16px; height: 16px; }
@@ -299,6 +311,11 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .timer-record[open] summary .codicon { transform: none; }
 .plain-output { white-space: pre-wrap; }
 .preview-image { cursor: zoom-in; }
+.message-output img.preview-image { border-radius: 8px; outline: 1px solid var(--border); outline-offset: -1px; vertical-align: middle; }
+.message-output img.preview-image:hover { outline-color: var(--muted); }
+.message-output img.preview-image:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.message-output .message-content img.preview-image { width: auto; max-width: 100%; max-height: min(260px, 50vh); object-fit: contain; }
+.image-unavailable { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); overflow-wrap: anywhere; }
 .image-preview { display: block; max-width: 100%; max-height: calc(100vh - 148px); margin: auto; object-fit: contain; }
 .plan-preview { margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; }
 .output-detail audio, .output-detail video { max-width: 100%; width: 100%; margin: 12px 0; }

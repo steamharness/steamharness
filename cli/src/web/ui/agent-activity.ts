@@ -1,5 +1,6 @@
 import { locale, t } from '../localization';
 import type { ConversationMessage, OutputItem } from '../workflow-types';
+import { isInlineConversationImage } from '../conversation-paths';
 
 export type ActivityStatus = 'running' | 'success' | 'failed' | 'stopped' | 'waiting';
 export interface AgentActivity {
@@ -12,6 +13,7 @@ export interface AgentActivity {
   title: string;
   sections: { label: string; value: unknown; error?: boolean }[];
   toolName?: string;
+  images?: { src: string; path?: string }[];
 }
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -90,6 +92,7 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
   const sections: AgentActivity['sections'] = [];
   let descriptor: Pick<AgentActivity, 'kind' | 'icon' | 'action' | 'target'>;
   let sleepTitle: string | undefined;
+  let images: AgentActivity['images'];
   if (type === 'tool') {
     const input = record(content.input) ?? {};
     descriptor = toolAction(toolName ?? item.title ?? 'tool', input);
@@ -105,7 +108,20 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
       if (status === 'running' && expectedEnd) { sleepTitle = t("Waiting until {0}", expectedEnd); }
       if (status === 'success' && actualEnd) { sleepTitle = t("Wait completed at {0}", actualEnd); }
     }
-    if (content.output !== undefined) { sections.push({ label: t("Result"), value: content.output }); }
+    const output = record(content.output);
+    if (Array.isArray(output?.content) && output.content.some(part => part?.type === 'image')) {
+      const path = first(record(output.details) ?? {}, 'path', 'absolutePath') ?? first(input, 'filePath', 'file_path', 'path', 'file');
+      const parts = output.content.map(part => {
+        if (part?.type !== 'image') return part;
+        const { data, mimeType } = part;
+        if (status === 'success' && typeof data === 'string' && typeof mimeType === 'string' && isInlineConversationImage(mimeType, data.length)
+          && /^[a-z\d+/]+={0,2}$/i.test(data)) {
+          (images ??= []).push({ src: `data:${mimeType};base64,${data}`, path });
+        }
+        return { type: 'image', mimeType };
+      });
+      sections.push({ label: t('Result'), value: { ...output, content: parts } });
+    } else if (content.output !== undefined) { sections.push({ label: t("Result"), value: content.output }); }
     if (content.error !== undefined) { sections.push({ label: t("Error"), value: content.error, error: true }); }
     if (Array.isArray(content.attachments) && content.attachments.length) { sections.push({ label: t("Attachment"), value: content.attachments }); }
   } else {
@@ -131,7 +147,7 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
     if (type === 'file') { descriptor = { ...descriptor, target: first(content, 'filename', 'path', 'name') }; }
   }
   const resolvedStatus = type === 'error' ? 'failed' : status;
-  return { ...descriptor, ...(toolName && { toolName }), status: resolvedStatus, label: statusTitle(descriptor.action, undefined, resolvedStatus), title: sleepTitle ?? statusTitle(descriptor.action, descriptor.target, resolvedStatus), sections };
+  return { ...descriptor, ...(toolName && { toolName }), ...(images && { images }), status: resolvedStatus, label: statusTitle(descriptor.action, undefined, resolvedStatus), title: sleepTitle ?? statusTitle(descriptor.action, descriptor.target, resolvedStatus), sections };
 }
 
 export function activeAgentActivity(message: ConversationMessage): AgentActivity | undefined {
@@ -142,6 +158,10 @@ export function activeAgentActivity(message: ConversationMessage): AgentActivity
 }
 
 export function activityGroupSummary(activities: AgentActivity[]): { title: string; status: ActivityStatus } {
+  if (activities[0]?.images) {
+    const count = activities.reduce((total, activity) => total + (activity.images?.length ?? 0), 0);
+    return { title: count === 1 ? t('Viewed 1 image') : t('Viewed {0} images', count), status: 'success' };
+  }
   if (activities.length === 1 && activities[0].kind === 'sleep') { return { title: activities[0].title, status: activities[0].status }; }
   const active = [...activities].reverse().find((activity) => activity.status === 'running' || activity.status === 'waiting');
   const completed = activities.filter((activity) => activity.status === 'success').length;

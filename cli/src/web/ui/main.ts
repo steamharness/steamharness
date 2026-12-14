@@ -39,7 +39,7 @@ import { ConversationFileMenu } from './conversation-file-menu';
 import { FileIcons } from './file-icons';
 import { activeAgentActivity } from './agent-activity';
 import { ComposerOutput, composerOutputItems } from './output-display';
-import type { ConnectionState } from './connection';
+import { requestConversationImage, type ConnectionState } from './connection';
 import { StateRevisions } from './state-revisions';
 import { iconHtml as icon, escapeHtml as escape, iconButton, updateIcon } from './ui';
 import { conversationHistoryStatus, updateHistoryStatus, updateConversationRunningCount } from './history-status';
@@ -1204,6 +1204,7 @@ function initialize(): void {
         composer: true,
         runningIconOnly: state?.project.projectType === 'bot',
         artifact: item => library.card(item, !hostHistory() && !embeddedConversation),
+        loadImage: !embeddedConversation && !hostHistory() && state?.project.projectType === 'bot' && !document.body.dataset.remoteViewer ? requestConversationImage : undefined,
         copy, plan: (text) => dialogs.plan(text), file: (id) => post({ type: 'open-file', id }),
         path: target => post({ type: 'open-path', ...target }), checkPaths: vscode.checkOutputPaths,
         browser: url => post({ type: 'open-url', url }),

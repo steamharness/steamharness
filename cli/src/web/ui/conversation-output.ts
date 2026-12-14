@@ -10,6 +10,7 @@ import { bindOutputFileLinks, type CheckOutputPaths, type FileLinkTarget } from 
 import { ConversationSubagents, type ConversationSubagentsState } from './conversation-subagents';
 import { ConversationPlan, conversationPlan, type ConversationPlanState } from './conversation-plan';
 import { renderResultCard } from './result-card';
+import { imageKey, ReplyImages, type LoadReplyImage } from './reply-images';
 
 interface OutputOptions {
   composer?: boolean;
@@ -24,6 +25,7 @@ interface OutputOptions {
   browser?(url: string): void;
   subagent?(conversationId: number, ownerId: string): void;
   image(src: string, title: string): void;
+  loadImage?: LoadReplyImage;
   resource(card: ResourceCard, action?: 'open' | 'inline' | 'window' | 'project', requestId?: string): void;
 }
 interface OutputView { root: HTMLElement; signature: string; filesSignature: string }
@@ -51,6 +53,7 @@ export class ConversationOutput {
   private readonly views = new Map<string, OutputView>();
   private readonly groups = new Map<string, ActivityGroup>();
   private readonly activities = new Map<string, AgentActivity>();
+  private readonly replyImages: ReplyImages;
   private readonly displays = new Map<HTMLElement, RingOutput>();
   private pending?: HTMLDivElement;
   private subagents?: ConversationSubagents;
@@ -81,6 +84,7 @@ export class ConversationOutput {
     }
   };
   constructor(private readonly root: HTMLElement, private readonly options: OutputOptions) {
+    this.replyImages = new ReplyImages(options.loadImage, image => this.imageFallback(image));
     root.className = 'message-output'; window.addEventListener('message', this.resourceReply);
     this.resourceTheme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     this.processToggle = document.createElement('button'); this.processToggle.type = 'button';
@@ -93,6 +97,7 @@ export class ConversationOutput {
     this.syncProcessToggle();
   }
   dispose(): void {
+    this.replyImages.dispose();
     window.removeEventListener('message', this.resourceReply); this.resourceTheme.disconnect();
     this.processToggle.remove();
     this.subagents?.remove();
@@ -132,6 +137,7 @@ export class ConversationOutput {
     ordered.push(...remaining);
     const active = new Set<string>();
     const blocks: OutputBlock[] = [];
+    const viewed = new Map<string, string>();
     for (const entry of ordered) {
       const content = entry.item?.content as { tool?: string; status?: string } | undefined;
       if (content?.tool === 'workflow-ui_present_card' && content.status === 'success' && !entry.card) { continue; }
@@ -140,8 +146,12 @@ export class ConversationOutput {
       if (entry.card && entry.card.kind !== 'file') { blocks.push({ key: `resource:${entry.key}`, card: entry.card, item: entry.item }); continue; }
       if (entry.activity) {
         const last = blocks.at(-1);
-        if (last && 'entries' in last) { last.entries.push(entry); }
-        else { blocks.push({ key: `activity:${entry.key}`, entries: [entry] }); }
+        const images = !!entry.activity.images;
+        if (entry.activity.images?.length === 1 && entry.activity.images[0].path) {
+          const { path, src } = entry.activity.images[0]; viewed.set(imageKey(path), src);
+        }
+        if (last && 'entries' in last && !!last.entries[0].activity?.images === images) { last.entries.push(entry); }
+        else { blocks.push({ key: `${images ? 'images' : 'activity'}:${entry.key}`, entries: [entry] }); }
         if (entry.card && !(entry.activity.kind === 'read' && entry.card.kind === 'file')) {
           blocks.push({ key: `resource:${entry.key}`, card: entry.card });
         }
@@ -150,14 +160,17 @@ export class ConversationOutput {
     const renderEntry = (entry: OutputEntry): HTMLElement => {
       active.add(entry.key);
       const { activity, ...content } = entry;
-      const signature = JSON.stringify([content, activity?.status, message.submittingInput?.requestId === entry.answer?.requestId, displaySignature]);
+      // Don't stringify megabytes of image bytes again on every following text delta.
+      const images = activity?.images, previous = images && this.activities.get(entry.key)?.images;
+      const imageChanged = images && (images.length !== previous?.length || images.some(({ src, path }, i) => src !== previous[i].src || path !== previous[i].path));
+      const signature = JSON.stringify([images ? [activity.title, activity.sections] : content, activity?.status, message.submittingInput?.requestId === entry.answer?.requestId, displaySignature]);
       let view = this.views.get(entry.key);
       const entryFilesSignature = entry.item && activityRecord(entry.item) ? attachmentSignature(activityRecordFiles(entry.item, files)) : filesSignature;
-      const changed = !view || view.signature !== signature || view.filesSignature !== entryFilesSignature;
+      const changed = !view || imageChanged || view.signature !== signature || view.filesSignature !== entryFilesSignature;
       const display = view && this.displays.get(view.root);
       if (view && display && entry.item && !activity && !entry.card && ringOutputContent(entry.item)) {
         if (changed) { display.update(entry.item); view.signature = signature; }
-      } else if (view?.root instanceof HTMLDetailsElement && view.root.classList.contains('agent-activity-item') && activity) {
+      } else if (view?.root instanceof HTMLDetailsElement && view.root.classList.contains('agent-activity-item') && activity && !activity.images) {
         if (changed) { this.updateActivity(view.root, activity, entry.card); view.signature = signature; }
       } else if (!view || changed) {
         const root = entry.answer ? this.answer(entry.answer, message.submittingInput?.requestId === entry.answer.requestId)
@@ -225,17 +238,19 @@ export class ConversationOutput {
       let followList: HTMLDivElement | undefined;
       if ('entries' in block) {
         activeGroups.add(block.key);
+        const images = !!block.entries[0].activity?.images;
         let group = this.groups.get(block.key);
         if (!group) {
           const root = document.createElement('details'); root.className = 'activity-group'; root.open = true;
-          root.innerHTML = `<summary class="activity-group-summary">${iconHtml('search')}<span class="activity-group-title"></span>${iconHtml('chevron-down')}</summary>`;
+          root.classList.toggle('viewed-images', images);
+          root.innerHTML = `<summary class="activity-group-summary">${iconHtml(images ? 'file-media' : 'search')}<span class="activity-group-title"></span>${iconHtml('chevron-down')}</summary>`;
           const list = document.createElement('div'); list.className = 'activity-list'; root.append(list);
           group = { root, list }; this.groups.set(block.key, group);
         }
         const summary = activityGroupSummary(block.entries.map((entry) => entry.activity!));
         group.root.dataset.state = summary.status;
-        group.root.classList.toggle('single-activity', block.entries.length === 1);
-        if (block.entries.length === 1) { group.root.open = true; }
+        group.root.classList.toggle('single-activity', !images && block.entries.length === 1);
+        if (!images && block.entries.length === 1) { group.root.open = true; }
         const title = group.root.querySelector<HTMLSpanElement>('.activity-group-title')!;
         title.textContent = title.title = summary.title;
         group.root.querySelector('summary')!.setAttribute('aria-label', summary.title);
@@ -279,6 +294,7 @@ export class ConversationOutput {
       place(this.process!.list, processRoots);
     }
     place(this.root, visibleRoots);
+    this.replyImages.update(this.root, conversationId, message.id, viewed);
     if (!fold && this.process) { this.process.root.remove(); this.process.root.open = false; }
     this.syncProcessToggle();
     if ((message.status === 'running' || message.status === 'sending') && !message.pendingInput) {
@@ -364,12 +380,23 @@ export class ConversationOutput {
     }
   }
 
-  private activity(activity: AgentActivity, key: string, card?: ResourceCard): HTMLDetailsElement {
+  private activity(activity: AgentActivity, key: string, card?: ResourceCard): HTMLElement {
     const root = document.createElement('details'); root.className = 'agent-activity-item'; root.dataset.itemId = key;
     root.innerHTML = '<summary><span class="activity-icon" aria-hidden="true"></span><span class="activity-title"></span><span class="activity-chevron" aria-hidden="true"></span><span class="activity-state" aria-hidden="true"></span></summary><div class="activity-body"></div>';
     root.querySelector('.activity-chevron')!.innerHTML = iconHtml('chevron-right');
     root.addEventListener('toggle', () => { if (root.open) { this.activityDetails(root, root.dataset.itemId!); } });
-    this.updateActivity(root, activity, card); return root;
+    this.updateActivity(root, activity, card);
+    if (!activity.images) return root;
+    const row = document.createElement('div'); row.className = 'viewed-image-entry';
+    for (const { src, path } of activity.images) {
+      const image = document.createElement('img'); image.decoding = 'async';
+      image.alt = path?.split(/[\\/]/).at(-1) || t('Image'); image.title = path || image.alt;
+      row.append(image); this.bindImage(image); image.src = src;
+    }
+    const summary = root.querySelector('summary')!;
+    summary.title = summary.ariaLabel = `${t('Tool call details')}: ${activity.title}`;
+    summary.innerHTML = iconHtml('info');
+    row.append(root); return row;
   }
 
   private updateActivity(root: HTMLDetailsElement, activity: AgentActivity, card?: ResourceCard): void {
@@ -430,8 +457,26 @@ export class ConversationOutput {
     root.append(details); return root;
   }
 
+  private bindImage(image: HTMLImageElement): void {
+    image.loading = 'lazy'; image.tabIndex = 0; image.classList.add('preview-image'); image.setAttribute('role', 'button');
+    if (image.dataset.workflowImage || image.closest('.viewed-image-entry')) image.addEventListener('error', () => this.imageFallback(image), { once: true });
+    const open = () => { if (image.src) this.options.image(image.src, image.alt); };
+    image.addEventListener('click', open);
+    image.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
+  }
+
+  private imageFallback(image: HTMLImageElement): void {
+    const fallback = document.createElement('span'); fallback.className = 'image-unavailable';
+    const path = image.dataset.workflowImage;
+    const label = document.createElement('a'); label.textContent = image.alt || t('Image');
+    if (path) label.dataset.workflowPath = path;
+    fallback.title = [t('Unable to load image.'), path].filter(Boolean).join(' ');
+    fallback.innerHTML = iconHtml('file-media'); fallback.append(label); image.replaceWith(fallback);
+    if (path) bindOutputFileLinks(fallback, this.options);
+  }
+
   private markdown(text: string, files: Attachment[]): HTMLDivElement {
-    const root = document.createElement('div'); root.className = 'message-content'; root.innerHTML = markdownHtml(text, files);
+    const root = document.createElement('div'); root.className = 'message-content'; root.innerHTML = markdownHtml(text, files, true);
     if (this.options.displayText && /@[a-z][a-z0-9_-]*:/.test(text)) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
@@ -442,11 +487,7 @@ export class ConversationOutput {
       }
     }
     bindOutputFileLinks(root, this.options);
-    for (const image of Array.from(root.querySelectorAll('img'))) {
-      image.loading = 'lazy'; image.tabIndex = 0; image.classList.add('preview-image');
-      const open = () => this.options.image(image.src, image.alt);
-      image.addEventListener('click', open); image.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
-    }
+    for (const image of root.querySelectorAll('img')) this.bindImage(image);
     for (const pre of Array.from(root.querySelectorAll('pre'))) {
       const block = document.createElement('div'); block.className = 'code-block';
       const toolbar = document.createElement('div'); toolbar.className = 'code-toolbar';

@@ -110,6 +110,7 @@ it.each(['agent', 'llm'] as const)('%s Bot uses Studio host user models without 
     expect(calls).toEqual([{ model: 'actual-one', token: 'Bearer test-only-first-key' }, { model: 'actual-two', token: 'Bearer test-only-next-key' }, { model: 'actual-two', token: 'Bearer test-only-next-key' }]);
     for (const transcript of transcripts) {
       expect(transcript.match(/verified absolute filesystem path/g)).toHaveLength(1);
+      expect(transcript.match(/Markdown image syntax/g)).toHaveLength(1);
       expect(transcript).toContain('directory where you actually found the item');
     }
     expect(app.controller.current.parameterValues?.['']?.model).toBeUndefined();

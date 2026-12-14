@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify';
 import { projectBotGlyphSvg } from '@steamharness/project-card-metadata/avatar';
 import type { Attachment } from '../workflow-types';
 import { fileLinkTarget } from './output-file-links';
+import { localImagePath } from '../conversation-paths';
 
 const botGlyph = projectBotGlyphSvg();
 const iconContent = (name: string) => name === 'steamharness-bot' ? botGlyph : '';
@@ -66,7 +67,7 @@ export function mediaUrl(source: string, kind: 'audio' | 'video', files: Attachm
   return undefined;
 }
 
-export function markdownHtml(text: string, files: Attachment[] = []): string {
+export function markdownHtml(text: string, files: Attachment[] = [], conversationImages = false): string {
   // Marked's block regexes can overflow on multi-megabyte base64 lines.
   // Restore URLs before sanitizing so inline HTML and unsafe links keep the same checks.
   const dataUrls = new Map<string, string>();
@@ -80,6 +81,11 @@ export function markdownHtml(text: string, files: Attachment[] = []): string {
   const renderer = new marked.Renderer();
   renderer.image = (token) => {
     const href = restore(token.href), file = managedFileForUrl(href, files);
+    if (conversationImages && !file && /^(?:\/(?!\/)|[a-z]:[\\/]|file:)/i.test(href)) {
+      const path = localImagePath(href);
+      if (!path) return escapeHtml(token.text || href);
+      return `<img loading="lazy" data-workflow-image="${escapeHtml(path)}" alt="${escapeHtml(token.text || path.split(/[\\/]/).at(-1)!)}" title="${escapeHtml(token.title || path)}">`;
+    }
     return `<img loading="lazy" src="${escapeHtml(file?.previewUrl ?? href)}" alt="${escapeHtml(token.text)}"${token.title ? ` title="${escapeHtml(token.title)}"` : ''}${file ? ` data-workflow-file="${escapeHtml(file.id)}"` : ''}>`;
   };
   renderer.link = (token) => {
@@ -88,7 +94,7 @@ export function markdownHtml(text: string, files: Attachment[] = []): string {
   };
   const fragment = DOMPurify.sanitize(restore(marked.parse(source, { async: false, breaks: true, renderer })), {
     ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'del', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr', 'a', 'img', 'details', 'summary', 'input'],
-    ALLOWED_ATTR: ['href', 'title', 'src', 'alt', 'loading', 'class', 'open', 'data-workflow-file', 'data-workflow-path', 'type', 'checked', 'disabled'],
+    ALLOWED_ATTR: ['href', 'title', 'src', 'alt', 'loading', 'class', 'open', 'data-workflow-file', 'data-workflow-path', 'data-workflow-image', 'type', 'checked', 'disabled'],
     RETURN_DOM_FRAGMENT: true,
   });
   for (const input of Array.from(fragment.querySelectorAll('input'))) { input.type = 'checkbox'; input.disabled = true; }

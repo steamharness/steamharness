@@ -17,6 +17,15 @@ export function isInlineConversationImage(mimeType: string, size: number): boole
   return size > 0 && /^image\/(png|jpeg|gif|webp|avif)$/.test(mimeType);
 }
 
+/** Markdown destinations are filesystem names on the execution host, never URLs on the Web UI origin. */
+export function localImagePath(href: string): string | undefined {
+  if (href.length > 4096 || !/^(?:\/(?![\\/])|[a-z]:[\\/])/i.test(href)) return;
+  let path: string;
+  try { path = decodeURIComponent(href); } catch { return; }
+  if (/^\/[\\/]|[\x00-\x1f\x7f]|(?:^|[\\/])\.\.(?:[\\/]|$)/.test(path) || !/\.(?:png|jpe?g|gif|webp|avif)$/i.test(path)) return;
+  return path;
+}
+
 /** Keep presentation metadata out of workflow parameters and agent commands. */
 export function conversationPrompt(text: string, references: PathReference[] = [], attachmentPaths: string[] = []): string {
   if (!references.length && !attachmentPaths.length) return text;

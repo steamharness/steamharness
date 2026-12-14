@@ -274,6 +274,16 @@ Set `directory` to `"temp"` or `"artifacts"` to run a single `bash` command in t
 
 The built-in prompt guides the Bot to keep intermediate files and deliverables separate, then report the path to a requested deliverable. For example: “Keep the working files in your temporary directory, save the final report under artifacts, and tell me where it is.”
 
+### Preview images in a conversation
+
+In a local CLI Web or Studio conversation, try asking the Bot to “Compare these two screenshots and show the updated one in your reply.” The local `read` tool can view PNG, JPEG, GIF and WebP images up to 10 MiB each. For an LLM Bot, enable `read` first.
+
+Consecutive image views appear as a group of thumbnails. Click the heading to collapse or expand the group, or click a thumbnail to zoom in. If intermediate steps are hidden, expand them first.
+
+The built-in prompt asks the Bot to embed images in its final answer using Markdown and a verified absolute path on the execution host. Enclose paths containing spaces or parentheses in angle brackets, as in `![Updated interface](</project/screenshots/Light mode (final).png>)`. Regular file links remain links.
+
+The conversation can display images the Bot viewed during the turn. Save new images in the Bot's working directory or its own `temp` or `artifacts` directories. A preview doesn't add a file to the artifact library. To keep a snapshot, ask the Bot to deliver the file.
+
 ### Deliver files and find them later
 
 Ask the Bot to deliver a finished file in a local Studio conversation. An Agent Bot calls `bot_files_publish` with a relative file `path` under `artifacts/YYYY-MM-DD/` and an optional `title`. Each file can be up to 50 MiB. The tool respects tool approval, and LLM Bots must enable it explicitly. Delivery is not available in Plan, read-only, paired Web, or IM conversations.

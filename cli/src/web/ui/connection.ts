@@ -14,6 +14,13 @@ export function requestBotMemory(input: object, signal?: AbortSignal): Promise<R
   return requestLocalManagement('/api/bot-memory', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal });
 }
 
+export async function requestConversationImage(sessionId: string, messageId: string, path: string, signal: AbortSignal): Promise<Blob> {
+  const response = await requestLocalManagement('/api/conversation-image', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId, messageId, path }), signal });
+  if (!response.ok) throw new Error('Image unavailable.');
+  return response.blob();
+}
+
 export async function requestProjectRuntimeDependencies(signal: AbortSignal): Promise<ProjectRuntimeDependency[] | undefined> {
   const response = await requestLocalManagement('/api/project-runtime-dependencies', { signal });
   if (response.ok) return (await response.json()).dependencies;

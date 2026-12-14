@@ -1,6 +1,6 @@
 import type { BotCredentialUseOperation } from 'steamharness';
 import type { WebAppBinding } from "./web-app-preview";
-import { assertProjectDataDirectory, localAccountDirectory, localEntryDirectory, prepareLocalDirectory } from "@steamharness/project-manifest/node";
+import { assertProjectDataDirectory, localAccountDirectory, localEntryDirectory, localProjectDirectory, prepareLocalDirectory } from "@steamharness/project-manifest/node";
 import { assertConversationUi } from '@steamharness/kanban-project';
 import { createLocalRuntimePersistence, type RuntimePersistence } from "steamharness/runtime-storage";
 import { WorkflowHistory } from "./workflow-history";
@@ -45,6 +45,7 @@ import { ConversationPages } from './conversation-pages';
 import { ConversationHistory } from './conversation-history';
 import { ConversationState, withoutModelRequest } from './conversation-state';
 import { pathReferences } from './conversation-paths';
+import { readConversationImage } from './conversation-images';
 import { projectMentionFiles } from './mention-files';
 import { importDroppedEntries, resolveDroppedPaths } from './dropped-paths';
 import { defaultServerUrl } from '../service-url';
@@ -1227,6 +1228,24 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const readSession = request.method === 'GET' && (url.pathname === '/api/events' || url.pathname.startsWith('/api/file/')) ? url.searchParams.get('session') ?? '' : '';
         if (!authMatches(value) && !authMatches(bearer) && !authMatches(readSession)) { json(response, 401, { message: 'Open the URL printed by steamharness web.' }); return; }
         if (url.pathname === '/api/session' && request.method === 'GET') { json(response, 200, { connected: true }); return; }
+        if (url.pathname === '/api/conversation-image' && request.method === 'POST') {
+          if (!options.remoteViewer && !folderBot?.background && !studioPreviewMount(request) && project.projectType === 'bot') {
+            try {
+              const { sessionId, messageId, path: target } = await readBody(request, 24 * 1024);
+              const session = conversationController?.sessions.find(item => !item.origin && item.id === sessionId);
+              const message = session?.messages.find(item => item.id === messageId && item.role === 'assistant');
+              if (message && typeof messageId === 'string' && typeof target === 'string' && target.length <= 4096) {
+                const image = await readConversationImage(message, target, { projectDir, storageDir, projectData: localProjectDirectory(storageDir, project.id),
+                  workdir: folderBot?.directory ?? project.assistant?.workdir ?? options.workdir, files: runtimePersistence.botFiles?.(botScope) });
+                if (image) {
+                  response.writeHead(200, { 'Content-Type': image.mime, 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+                  response.end(image.bytes); return;
+                }
+              }
+            } catch { /* Do not reveal whether a path exists or expose a filesystem error. */ }
+          }
+          json(response, 404, { code: 'CONVERSATION_IMAGE_UNAVAILABLE' }); return;
+        }
         if (url.pathname === '/api/host-remote-turn' && request.method === 'POST') {
           if (!options.remoteViewer || request.headers.origin || !authMatches(bearer)
             || !entryConversations || !controller || !storageReady) { json(response, 404, { message: 'Remote Bot unavailable.' }); return; }
