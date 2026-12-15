@@ -27,7 +27,7 @@ execFileSync('git', ['-c', 'user.name=Studio Test', '-c', 'user.email=studio@exa
   '-c', `core.hooksPath=${path.join(fixture, 'hooks')}`, 'commit', '--quiet', '-m', 'pinned kernel fixture'], { cwd: kernel });
 await mkdir(path.join(fixture, 'patches'));
 const patch = '0251-studio-pnpm-build-vscode-150.patch';
-const contents = await readFile(path.join(ROOT, 'patches', patch), 'utf8');
+const contents = (await readFile(path.join(ROOT, 'patches', patch), 'utf8')).replaceAll('\r\n', '\n');
 const selected = contents.split(/(?=^diff --git )/m).filter(part => files.some(file => part.startsWith(`diff --git a/${file} b/${file}\n`)));
 assert.equal(selected.length, files.length);
 await writeFile(path.join(fixture, 'patches', patch), selected.join(''));

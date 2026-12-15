@@ -190,7 +190,7 @@ test('the project-window patch reproduces the kernel changes repeatedly without 
   // The 1.150 port replaces the old window-host and rail histories on the new base.
   const patches = [];
   for (const name of (await readdir(patchDirectory)).filter(name => name >= '0252-' && name.endsWith('.patch')).sort()) {
-    const content = await readFile(path.join(patchDirectory, name), 'utf8');
+    const content = (await readFile(path.join(patchDirectory, name), 'utf8')).replaceAll('\r\n', '\n');
     const relevant = content.split(/(?=^diff --git )/m).filter(part => files.some(file => part.startsWith(`diff --git a/${file} b/${file}\n`))).join('');
     if (!relevant) continue;
     const patch = path.join(fixturePatches, name);
