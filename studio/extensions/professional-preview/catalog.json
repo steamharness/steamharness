@@ -8,7 +8,7 @@
   },
   "matlab": {
     "format": "mat",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "label": "MATLAB & Simulink Preview",
     "zh": "MATLAB 与 Simulink 预览",
     "description": "View MAT variables and plots, explore SLX diagrams and subsystems offline. Run .m files with the MathWorks MATLAB extension.",

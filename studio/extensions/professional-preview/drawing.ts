@@ -13,17 +13,17 @@ export function drawingPreview(context: PreviewContext, names: string[], render:
   viewport.append(page);
   const tools = element('div'), pages = element('select');
   let drawing: Drawing;
-  const layout = () => {
-    const box = drawing.element.viewBox.baseVal;
-    const w = Math.max(1, viewport.clientWidth - 32);
-    const width = w * (context.state.fit ? 1 : context.state.scale);
-    page.style.width = `${width}px`; page.style.height = `${width * box.height / box.width}px`;
+  // Let layout resolve the available width and scrollbars in one pass. Measuring
+  // clientWidth in a ResizeObserver can make the scrollbar toggle every frame.
+  const setZoom = () => {
+    page.style.width = `${(context.state.fit ? 1 : context.state.scale) * 100}%`;
   };
   const change = (n: number) => {
     const next = render(n - 1), box = next.element.viewBox.baseVal;
     if (!(box.width > 0 && box.height > 0)) { next.dispose?.(); throw new Error(t('No drawing to display.')); }
     drawing?.dispose?.(); drawing = next; page.replaceChildren(next.element);
-    pages.selectedIndex = n - 1; viewport.scrollTo(0, 0); layout();
+    page.style.aspectRatio = `${box.width} / ${box.height}`;
+    pages.selectedIndex = n - 1; viewport.scrollTo(0, 0);
   };
   context.state.page = Math.min(context.state.page, names.length);
   if (names.length > 1) {
@@ -38,11 +38,10 @@ export function drawingPreview(context: PreviewContext, names: string[], render:
     tools.append(bar, pages);
   } else if (names[0]) tools.append(element('span', 'preview-format', names[0]));
   if (layerSelect) tools.append(layerSelect);
-  tools.append(zoom(context, layout)); change(context.state.page);
-  const resize = new ResizeObserver(layout);
+  tools.append(zoom(context, setZoom)); setZoom(); change(context.state.page);
   let forget = () => {};
   return { element: viewport, tools,
-    activate() { layout(); resize.observe(viewport); forget = rememberScroll(viewport, context); },
-    dispose() { resize.disconnect(); forget(); drawing.dispose?.(); },
+    activate() { forget = rememberScroll(viewport, context); },
+    dispose() { forget(); drawing.dispose?.(); },
   };
 }

@@ -16,6 +16,7 @@ import catalog from '../extensions/professional-preview/catalog.json' with { typ
 const source = process.env.STUDIO_TEST_PREVIEW_FILES;
 const modelVsix = process.env.STUDIO_TEST_MODEL_VSIX;
 const professional = process.env.STUDIO_TEST_PROFESSIONAL_VSIX;
+const deviceScaleFactor = Number(process.env.STUDIO_TEST_DPR ?? 1);
 const softwareView = modelVsix && process.env.STUDIO_TEST_MODEL_NO_GPU === '1';
 assert.ok(source, 'Set STUDIO_TEST_PREVIEW_FILES to a folder containing the sample files.');
 const languages = process.env.STUDIO_TEST_UI_LANGUAGE ? [process.env.STUDIO_TEST_UI_LANGUAGE] : ['en', 'zh-cn'];
@@ -65,6 +66,65 @@ async function painted(canvas) {
     };
     inspect();
   }));
+}
+
+async function checkSlxLayout(page, frame, language) {
+  const size = page.viewportSize();
+  const viewport = frame.locator('.slx-view .drawing-scroll');
+  const blocks = frame.locator('.slx-block');
+  const power = frame.locator('.slx-block[aria-label^="powergui ·"]').first();
+  // Set width first: the toolbar can wrap, changing the available height.
+  const width = size.width - await viewport.evaluate(node => node.offsetWidth) + 1080;
+  await page.setViewportSize({ width, height: size.height });
+  await frame.waitForFunction(() => document.querySelector('.drawing-scroll').offsetWidth === 1080, null, { timeout: 5000 });
+  await (await power.count() ? power : blocks.first()).click();
+  await frame.locator('.slx-info strong').waitFor();
+  // Place the model just beyond the vertical overflow threshold. Subtracting
+  // a scrollbar from the width would make the scaled model fit again.
+  const { current, target } = await viewport.evaluate(node => {
+    const box = node.querySelector('svg').viewBox.baseVal;
+    const padding = 2 * parseFloat(getComputedStyle(node).padding);
+    const full = (node.offsetWidth - padding) * box.height / box.width + padding;
+    return { current: node.offsetHeight, target: Math.min(900, Math.max(450, Math.round(full) - 5)) };
+  });
+  await page.setViewportSize({ width, height: size.height - current + target });
+  await frame.waitForFunction(h => document.querySelector('.drawing-scroll').offsetHeight === h, target, { timeout: 5000 });
+  async function stable() {
+    await viewport.hover();
+    const samples = await viewport.evaluate(async node => {
+      const frames = new Set(), errors = [];
+      const onError = event => { if (event.message.includes('ResizeObserver')) errors.push(event.message); };
+      window.addEventListener('error', onError);
+      for (let i = 0; i < 60; ++i) {
+        await new Promise(requestAnimationFrame);
+        const { x, y, width, height } = node.querySelector('svg').getBoundingClientRect();
+        frames.add([x, y, width, height, node.clientWidth, node.clientHeight, node.scrollLeft, node.scrollTop].join(','));
+      }
+      window.removeEventListener('error', onError);
+      return { frames: [...frames], errors, overflow: node.scrollWidth - node.clientWidth };
+    });
+    assert.equal(samples.frames.length, 1, `SLX moved while idle: ${samples.frames.join(' / ')}`);
+    assert.deepEqual(samples.errors, []);
+    assert.equal(samples.overflow, 0, 'Fit to width must not introduce horizontal scrolling');
+  }
+  await stable();
+  const screenshot = `${language}-slx-selected.png`;
+  await frame.locator('#preview-app').screenshot({ path: path.join(proofDir, screenshot) });
+  proof.screenshots.push(screenshot);
+  const other = frame.locator('.slx-block[aria-label^="Goto6 ·"]').first();
+  if (await other.count()) {
+    await other.click();
+    assert.equal(await frame.locator('.slx-info strong').innerText(), 'Goto6');
+  }
+  await frame.locator('.codicon-zoom-in').click();
+  assert.equal(await frame.locator('.zoom-label').innerText(), '125%');
+  assert.ok(await viewport.evaluate(node => node.scrollWidth > node.clientWidth));
+  await frame.locator('.codicon-screen-full').click();
+  await stable();
+  await frame.locator('.slx-info .codicon-close').click();
+  await page.setViewportSize(size);
+  proof.checks.push(`${language}: SLX selection and return to fit stable for 60 frames each at ${deviceScaleFactor}x`);
+  console.log(`[OK] ${proof.checks.at(-1)}`);
 }
 
 async function checkModel(page, frame, extension, language) {
@@ -184,8 +244,11 @@ for (const language of languages) {
     await writeFile(registry, JSON.stringify(gateway.registry), { mode: 0o600 });
     const [origin] = gateway.getStatus().localUrls;
     browser = await chromium.launch({ channel: process.env.STEAMHARNESS_UI_BROWSER ?? 'chrome', headless: true,
-      args: ['--disable-features=LocalNetworkAccessChecks', ...(vsixs.length ? [softwareView ? '--disable-webgl' : '--enable-unsafe-swiftshader'] : [])] });
-    const context = await browser.newContext({ locale: language === 'zh-cn' ? 'zh-CN' : 'en-US', viewport: { width: 1440, height: vsixs.length ? 900 : 1220 } });
+      ignoreDefaultArgs: professional ? ['--hide-scrollbars'] : [],
+      args: ['--disable-features=LocalNetworkAccessChecks', `--force-device-scale-factor=${deviceScaleFactor}`,
+        ...(vsixs.length ? [softwareView ? '--disable-webgl' : '--enable-unsafe-swiftshader'] : [])] });
+    const context = await browser.newContext({ locale: language === 'zh-cn' ? 'zh-CN' : 'en-US', deviceScaleFactor,
+      viewport: { width: 1440, height: vsixs.length ? 900 : 1220 } });
     await context.addCookies([{ name: 'vscode.nls.locale', value: language, domain: '127.0.0.1', path: '/' }]);
     await context.addInitScript(locale => { globalThis._VSCODE_NLS_LANGUAGE = locale; }, language);
     page = await context.newPage(); page.setDefaultTimeout(45_000);
@@ -238,11 +301,7 @@ for (const language of languages) {
         await frame.locator('.codicon-zoom-in').click(); assert.equal(await frame.locator('.zoom-label').innerText(), '125%');
         await frame.locator('.codicon-screen-full').click();
       } else if (extension === 'slx') {
-        const blocks = frame.locator('.slx-block');
-        assert.ok(await blocks.count() > 0);
-        await blocks.first().click();
-        await frame.locator('.slx-info strong').waitFor();
-        await frame.locator('.slx-info .codicon-close').click();
+        await checkSlxLayout(page, frame, language);
         const pages = frame.locator('.preview-pager input');
         if (await pages.count()) {
           await frame.locator('.codicon-chevron-right').click();
@@ -250,9 +309,6 @@ for (const language of languages) {
           await frame.locator('#preview-app').screenshot({ path: path.join(proofDir, `${language}-slx-subsystem.png`) });
           await frame.locator('.codicon-chevron-left').click();
         }
-        await frame.locator('.codicon-zoom-in').click();
-        assert.equal(await frame.locator('.zoom-label').innerText(), '125%');
-        await frame.locator('.codicon-screen-full').click();
       } else if (extension === 'mat') {
         const select = frame.locator('.preview-tools select').first();
         await painted(frame.locator('.mat-plot canvas'));
