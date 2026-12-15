@@ -5,10 +5,22 @@ import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import test from 'node:test';
 import { register } from 'tsx/esm/api';
+import { developmentExtensionSource } from '../extensions/studio-workstation/src/store-source.mts';
 register();
 const { compatible, isTrustedPackage, isBoundPreview, isStorePackage, installVerified } = await import('../extensions/studio-workstation/src/store-extension-package.ts');
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const key = publicKey.export({type:'spki',format:'der'}).toString('base64');
+test('a separate signed extension server is opt-in for loopback development only', () => {
+  const server = 'http://127.0.0.1:7126';
+  const env = { STEAMHARNESS_SERVICE_CHANNEL: 'dev', STEAMHARNESS_STORE_DEV_EXTENSION_URL: 'http://localhost:7127', STEAMHARNESS_STORE_DEV_VERIFY_KEY: key };
+  assert.deepEqual(developmentExtensionSource(server, env), { server: 'http://localhost:7127', key });
+  assert.equal(developmentExtensionSource('https://external.test', env), undefined);
+  assert.equal(developmentExtensionSource(server, { ...env, STEAMHARNESS_SERVICE_CHANNEL: 'main' }), undefined);
+  assert.equal(developmentExtensionSource(server, { ...env, STEAMHARNESS_STORE_DEV_VERIFY_KEY: '' }), undefined);
+  for (const target of ['https://external.test', 'http://user@127.0.0.1', 'http://localhost/example']) {
+    assert.throws(() => developmentExtensionSource(server, { ...env, STEAMHARNESS_STORE_DEV_EXTENSION_URL: target }));
+  }
+});
 const bytes = Buffer.from('zip bytes');
 const p = { title: 'CAD', entryId: randomUUID(), releaseId: randomUUID(), extensionId: 'steamharness.cad-preview', version: '1.0.0', engine: '^1.100.0',
   platform: 'universal', web: true, category: 'preview', formats: ['.dxf'], size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };

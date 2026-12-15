@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { storeShareUrl } from '../../../../shared/service-urls/store-share.ts';
 import { StoreDownloadError, storeId, type createStoreInstaller } from './store-install.mts';
 import { StudioHttpError } from './service-request.mts';
+import { developmentExtensionSource } from './store-source.mts';
 
 type Disposable = { dispose(): unknown };
 type StoreInstaller = Pick<ReturnType<typeof createStoreInstaller>, 'savePackage'> & ((entryId: string, releaseId: string) => Promise<boolean>);
@@ -145,7 +146,9 @@ export function registerStoreView({ context, vscode, account, install, getServer
           throw new StudioHttpError(403);
         }
         if (technical && !connection) throw new StudioHttpError(401);
-        const response = await fetch(target, {
+        const source = prefix === 'extensions' ? developmentExtensionSource(server) : undefined;
+        const endpoint = source ? new URL(target.pathname + target.search, source.server) : target;
+        const response = await fetch(endpoint, {
           credentials: "omit", redirect: "error",
           headers: technical ? { Authorization: `Bearer ${connection!.accessToken}` } : undefined,
           signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]),

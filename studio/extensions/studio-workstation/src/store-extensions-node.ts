@@ -1,18 +1,23 @@
 import * as vscode from 'vscode';
 import { locale, t } from './localization';
 import { normalizeProjectServerUrl } from './workflow-auth-client';
+import { developmentExtensionSource } from './store-source.mts';
 import { compatible, fetchStoreBytes, installVerified, isBoundPreview, isStorePackage, isTrustedPackage, officialId, packageId, type StorePackage } from './store-extension-package';
 import type { PreviewExtension, PreviewExtensionState } from './settings-types';
 
 declare const __STEAMHARNESS_STORE_VERIFY_KEY__: string;
-const key = (typeof __STEAMHARNESS_STORE_VERIFY_KEY__ !== 'undefined' && __STEAMHARNESS_STORE_VERIFY_KEY__) || process.env.STEAMHARNESS_STORE_VERIFY_KEY || '';
+const pinnedKey = (typeof __STEAMHARNESS_STORE_VERIFY_KEY__ !== 'undefined' && __STEAMHARNESS_STORE_VERIFY_KEY__) || process.env.STEAMHARNESS_STORE_VERIFY_KEY || '';
 
 export function registerStoreExtensions(context: vscode.ExtensionContext, getServer: () => string): void {
-  const base = () => normalizeProjectServerUrl(getServer()) + '/api/store/extensions';
+  const source = () => {
+    const server = normalizeProjectServerUrl(getServer());
+    const local = developmentExtensionSource(server);
+    return { server, base: `${local?.server ?? server}/api/store/extensions`, key: local?.key ?? pinnedKey };
+  };
   const installed = (id: string): string | undefined => vscode.extensions.getExtension(id)?.packageJSON.version;
   const active = new Set<string>();
   const json = async (url: string) => JSON.parse((await fetchStoreBytes(url, 2 * 1024 * 1024, AbortSignal.timeout(12_000))).toString()).data;
-  function blocked(p: StorePackage): string | undefined {
+  function blocked(p: StorePackage, key: string): string | undefined {
     if (!isTrustedPackage(p,key)) return t('The extension signature is not trusted.');
     if (!compatible(p, vscode.version, vscode.env.uiKind === vscode.UIKind.Web)) return t('Not compatible with this Studio version or platform.');
   }
@@ -20,14 +25,14 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
     const items = new Map<string, PreviewExtension>();
     let error: string | undefined;
     try {
-      const origin = base(), result = await json(origin + '/bindings');
-      if (origin !== base() || !Array.isArray(result.items)) throw new Error();
+      const { server, base, key } = source(), result = await json(base + '/bindings');
+      if (server !== source().server || !Array.isArray(result.items)) throw new Error();
       for (const p of result.items) {
         if (!isStorePackage(p) || !isBoundPreview(p)) {
           error = t('Unable to refresh Store previews. Installed extensions are still available.');
           continue;
         }
-        const reason = blocked(p);
+        const reason = blocked(p, key);
         items.set(p.extensionId, { extensionId: p.extensionId, entryId: p.entryId, releaseId: p.releaseId,
           title: locale() === 'zh-CN' && p.titleZh || p.title, formats: p.formats, size: p.size,
           version: p.version, capability: p.capability, installed: installed(p.extensionId), blocked: reason });
@@ -54,7 +59,8 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
       if (typeof id !== 'string' || !officialId.test(id) || !installed(id)) throw new Error();
       if (!id.endsWith('-preview')) {
         if (typeof input.entryId !== 'string' || !packageId.test(input.entryId) || typeof input.releaseId !== 'string' || !packageId.test(input.releaseId)) throw new Error();
-        const p = await json(`${base()}/${input.entryId}/releases/${input.releaseId}`);
+        const { base, key } = source();
+        const p = await json(`${base}/${input.entryId}/releases/${input.releaseId}`);
         if (!isStorePackage(p) || p.extensionId !== id || !isBoundPreview(p) || !isTrustedPackage(p,key)) throw new Error();
       }
       const confirm = t('Uninstall');
@@ -63,22 +69,26 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
     }
     const { entryId, releaseId } = input;
     if (typeof entryId !== 'string' || typeof releaseId !== 'string' || !packageId.test(entryId) || !packageId.test(releaseId)) throw new Error();
-    const origin = base(), url = `${origin}/${entryId}/releases/${releaseId}`;
+    const { server, base: origin, key } = source(), url = `${origin}/${entryId}/releases/${releaseId}`;
+    const changed = () => {
+      const next = source();
+      return server !== next.server || origin !== next.base || key !== next.key;
+    };
     const p: StorePackage = await json(url);
-    if (base() !== origin || !isStorePackage(p) || p.entryId !== entryId || p.releaseId !== releaseId) throw new Error();
+    if (changed() || !isStorePackage(p) || p.entryId !== entryId || p.releaseId !== releaseId) throw new Error();
     if (input.action === 'preview' && (!isBoundPreview(p) || p.capability !== input.capability || input.extensionId !== p.extensionId)) throw new Error();
-    const reason = blocked(p);
+    const reason = blocked(p, key);
     if (reason) throw new Error(reason);
     const confirm = t('Install');
     if (await vscode.window.showWarningMessage(t('Install {0} v{1}?', p.extensionId, p.version), {
       modal: true, detail: t('Source: {0}. Extensions can access local files and run code.',origin),
-    },confirm) !== confirm || base() !== origin) return false;
+    },confirm) !== confirm || changed()) return false;
     const bytes = await fetchStoreBytes(url + '/download', p.size, AbortSignal.timeout(120_000));
     const current: StorePackage = await json(url);
-    if (base() !== origin || !isTrustedPackage(current,key) || current.signature !== p.signature
+    if (changed() || !isTrustedPackage(current,key) || current.signature !== p.signature
       || input.action === 'preview' && (!isBoundPreview(current) || current.capability !== p.capability)) throw new Error();
     await installVerified(p,key,bytes, file => {
-      if (origin !== base()) throw new Error();
+      if (changed()) throw new Error();
       return vscode.commands.executeCommand('workbench.extensions.installExtension',vscode.Uri.file(file));
     });
     return true;
