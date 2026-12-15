@@ -382,15 +382,41 @@ export default executor;`);
       assert.ok((await accountName.boundingBox()).x + (await accountName.boundingBox()).width <= settingsBox.x);
       await command('studio.internalUpdateAccountMenuState', account);
       const aux = page.locator('.part.auxiliarybar');
-      const auxControls = aux.locator('.studio-aux-controls:visible');
+      const maximize = toolbar.locator('.codicon-auxiliarybar-maximize');
+      const dockedTitle = page.locator('.part.auxiliarybar.studio-docked-auxiliary > .title');
+      const expectDocked = async () => {
+        // The title toolbar is rebuilt on maximize. Read a single layout frame after it settles.
+        await page.waitForFunction(() => {
+          const pane = document.querySelector('.part.auxiliarybar.studio-docked-auxiliary');
+          const row = pane?.querySelector(':scope > .title');
+          const toolbar = document.querySelector('.part.titlebar .titlebar-right .action-toolbar-container');
+          if (!row || !toolbar) return false;
+          const buttons = ['.codicon-auxiliarybar-maximize', '[class*="codicon-panel-layout-icon"]', '[class*="codicon-auxiliarybar-right-"]']
+            .map(selector => toolbar.querySelector(selector));
+          if (!buttons.every(button => {
+            if (!button) return false;
+            const rect = button.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            return button.contains(hit) && getComputedStyle(button.closest('.action-item')).getPropertyValue('-webkit-app-region') === 'no-drag';
+          })) return false;
+          const [expand, panel, hide] = buttons.map(button => button.getBoundingClientRect());
+          const frame = getComputedStyle(row, '::before'), tabs = row.getBoundingClientRect(), card = pane.getBoundingClientRect();
+          const content = pane.querySelector(':scope > .content').getBoundingClientRect();
+          return frame.pointerEvents === 'none' && Math.abs(parseFloat(frame.left) - card.x) < 1 && Math.abs(parseFloat(frame.width) - card.width) < 1
+            && parseFloat(frame.top) <= 5 && Math.abs(parseFloat(frame.top) + parseFloat(frame.height) - content.y) <= 1
+            && tabs.height <= 32 && tabs.right <= toolbar.getBoundingClientRect().left + 1 && expand.x < panel.x && panel.x < hide.x
+            && Math.abs(tabs.y + tabs.height / 2 - expand.y - expand.height / 2) < 2 && expand.bottom <= content.y;
+        }, undefined, { timeout: 5000 });
+        assert.equal(await aux.locator('.studio-aux-controls, .codicon-auxiliarybar-maximize, .codicon-auxiliarybar-close').count(), 0);
+        await page.mouse.move(640, 500);
+      };
       await togglePanel.waitFor({ timeout: 5000 });
       await toggleRight.waitFor({ timeout: 5000 });
       assert.equal(await toolbar.locator('.codicon-configure-layout-icon').count(), 0);
       assert.ok((await togglePanel.boundingBox()).x < (await toggleRight.boundingBox()).x);
       if (!await aux.isVisible()) await toggleRight.click();
-      await auxControls.waitFor();
-      assert.equal(await auxControls.locator('button').count(), 1);
-      assert.equal(await aux.locator('.studio-aux-controls .codicon-close, .codicon-auxiliarybar-close:visible').count(), 0);
+      await expectDocked();
+      await shot('sidebar-open');
       if (sidebarTabsOnly) {
         const labels = language === 'en' ? ['Preview', 'Output', 'Changes', 'History', 'Activity', 'Diagnostics'] : ['文档预览', '输出', '更改', '历史记录', '动态', '诊断'];
         await call({ action: 'sidebarTabs', assistant: language === 'en' ? 'Project Assistant' : '项目助手', labels });
@@ -430,7 +456,7 @@ export default executor;`);
         await active.locator('.tab-connected-edge').waitFor({ state: 'attached' });
         await resizeSidebar(248);
         await selectOverflow(labels.at(-1));
-        await auxControls.locator('button').click();
+        await toggleRight.click();
         await aux.waitFor({ state: 'hidden' });
         await toggleRight.click();
         await active.getByText(labels.at(-1), { exact: true }).waitFor();
@@ -440,12 +466,24 @@ export default executor;`);
         if (await output.isVisible()) await output.click();
         else await selectOverflow(labels[1]);
         await active.getByText(labels[1], { exact: true }).waitFor();
+        await maximize.click();
+        await page.locator('.part.editor').first().waitFor({ state: 'hidden', timeout: 5000 });
+        await expectDocked();
+        await shot('sidebar-maximized');
+        await maximize.click();
+        await page.locator('.part.editor').first().waitFor({ timeout: 5000 });
+        await until(() => aux.boundingBox(), rect => Math.abs(rect.width - 445) < 4, 'Restore did not recover sidebar width', 5000);
+        await expectDocked();
+        await toggleRight.click();
+        await aux.waitFor({ state: 'hidden' });
+        await toggleRight.click();
+        await active.getByText(labels[1], { exact: true }).waitFor();
         for (const [style, theme] of [['light', 'Default Light Modern'], ['dark', 'Default Dark Modern']]) {
           await call({ action: 'theme', theme });
           await page.locator(`.monaco-workbench.${style === 'light' ? 'vs' : 'vs-dark'}`).first().waitFor();
-          await auxControls.locator('button').click({ trial: true });
-          const [endTab, hide, bounds] = await Promise.all([more, auxControls, row].map(item => item.boundingBox()));
-          assert.ok(endTab.x + endTab.width <= hide.x && hide.x + hide.width <= bounds.x + bounds.width + 1);
+          await expectDocked();
+          const [endTab, expand, hide, bounds] = await Promise.all([more, maximize, toggleRight, aux].map(item => item.boundingBox()));
+          assert.ok(endTab.x + endTab.width <= expand.x && hide.x + hide.width <= bounds.x + bounds.width + 1);
           await page.mouse.move(640, 500);
           await shot(`sidebar-${style}`);
         }
@@ -453,19 +491,47 @@ export default executor;`);
         await bar.locator('.action-item.checked.icon').waitFor();
         await call({ action: 'configure', key: 'workbench.secondarySideBar.showLabels', value: true });
         await active.getByText(labels[1], { exact: true }).waitFor();
+        // Simulate the reserved system-button rectangle inside the native title bar.
+        await toolbar.evaluate(node => {
+          const buttons = document.createElement('div');
+          buttons.className = 'window-controls-container';
+          buttons.dataset.testControls = 'true';
+          buttons.style.cssText = 'width:138px;display:flex';
+          node.after(buttons);
+        });
+        const system = page.locator('.titlebar-right [data-test-controls]');
+        await until(async () => {
+          const tab = await row.boundingBox(), buttons = await toolbar.boundingBox();
+          return tab.x + tab.width <= buttons.x + 1;
+        }, Boolean, 'Sidebar tabs cover Windows title actions', 5000);
+        await expectDocked();
+        await resizeSidebar(248);
+        await dockedTitle.waitFor({ state: 'hidden', timeout: 5000 });
+        await active.click({ trial: true, timeout: 3000 });
+        await shot('sidebar-windows-narrow');
+        await toggleRight.click();
+        await aux.waitFor({ state: 'hidden' });
+        await toggleRight.click();
+        await aux.waitFor();
+        await system.evaluate(node => node.remove());
+        await expectDocked();
         check(`${language}: connected sidebar tabs, resizing, overflow, hide/restore, themes and icon preference`);
         continue;
       }
-      await auxControls.locator('button').click();
+      await toggleRight.click();
       await aux.waitFor({ state: 'hidden' });
       await toolbar.locator('.codicon-auxiliarybar-right-off-layout-icon').waitFor({ timeout: 5000 });
+      await maximize.waitFor({ state: 'hidden' });
+      assert.ok(await toolbar.evaluate(node => parseFloat(getComputedStyle(node, '::before').width) > 0));
+      await page.mouse.move(640, 500);
+      await shot('sidebar-closed');
       await toggleRight.click();
       await aux.waitFor();
       await toolbar.locator('.codicon-auxiliarybar-right-layout-icon').waitFor({ timeout: 5000 });
       await toggleRight.click();
       await aux.waitFor({ state: 'hidden' });
       await toggleRight.click();
-      await auxControls.waitFor();
+      await expectDocked();
       const overview = page.locator('.part.editor .editor-container .studio-start:visible');
       await dock.locator('.studio-project-name').click();
       await overview.waitFor();
@@ -608,7 +674,10 @@ export default executor;`);
       assert.equal(await frame.locator('#message').inputValue(), 'Preserve this draft.');
       await command('workbench.action.closeActiveEditor');
       await overview.waitFor({ state: 'hidden' });
-      if (await toggleTools.getAttribute('aria-expanded') === 'true') await toggleTools.click();
+      if (await toggleTools.getAttribute('aria-expanded') === 'true') {
+        await toggleTools.click();
+        await aux.waitFor({ state: 'hidden', timeout: 5000 });
+      }
       await frame.locator('#hide-menu').click();
       await expectRail(false);
       await frame.locator('#menu-toggle').click();
@@ -664,8 +733,11 @@ export default executor;`);
       await until(async () => (await toolsTitle.boundingBox())?.height, height => height === 52, 'The wide tools row did not return');
       await reserved.evaluate(node => node.remove());
       await page.setViewportSize({ width: 810, height: 640 });
+      await until(partState, state => state.auxiliarybar.width === 280, 'Steam tools did not finish resizing', 5000);
       await expectRail(false);
+      assert.equal(await dockedTitle.count(), 0);
       await toggleTools.click();
+      await aux.waitFor({ state: 'hidden', timeout: 5000 });
       await expectRail(true);
       await call({ action: 'theme', theme: 'Default Dark Modern' });
       await page.locator('.monaco-workbench.vs-dark').waitFor();
@@ -678,6 +750,8 @@ export default executor;`);
       assert.ok((await call({ action: 'state' })).groups.flatMap(group => group.tabs).some(tab => tab.dirty));
       await steam.click();
       assert.equal(await (await projectFrame()).locator('#message').inputValue(), 'Preserve this draft.');
+      assert.ok(!consoleMessages.some(message => /Maximum call stack size exceeded|Splitview: Failed to set visible view/.test(message)),
+        'Hiding a Steam tool must not activate its embedded editor and reopen the sidebar');
       check(`${language}: native project header, sidebar, command picker, tool editor, responsive layout and preserved drafts`);
       continue;
     }
