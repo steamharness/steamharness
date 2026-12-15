@@ -2333,6 +2333,9 @@ export default executor;`);
     await page?.screenshot({ path: path.join(proof, `${language}-failure.png`) }).catch(() => undefined);
     throw error;
   } finally {
+    if (log.includes('[agentHost:startupFailure]')) {
+      errors.push(`${language}: the local Agent Host failed during workbench startup`);
+    }
     await writeFile(path.join(proof, `${language}-console.json`), JSON.stringify({ consoleMessages }, null, 2));
     await browser?.close();
     if (child?.pid) {
