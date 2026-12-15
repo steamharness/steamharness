@@ -59,7 +59,9 @@ test('host rechecks a preview binding after download and preserves local preview
   const calls = [], module = { exports: {} };
   const vscode = {
     version: '1.140.0', env: { uiKind: 1 }, UIKind: { Web: 2 }, Uri: { file: path => path },
-    extensions: { all: [installed], getExtension: id => id === installed.id ? installed : undefined },
+    EventEmitter: class { fire() {} },
+    languages: { registerCodeLensProvider() {} },
+    extensions: { all: [installed], getExtension: id => id === installed.id ? installed : undefined, onDidChange() {} },
     window: { showWarningMessage: async (_message, _options, confirm) => confirm, showErrorMessage() {} },
     commands: { registerCommand: (_id, handler) => handler, async executeCommand(name, value) {
       if (name === 'workbench.extensions.installExtension') assert.deepEqual(await readFile(value), bytes);

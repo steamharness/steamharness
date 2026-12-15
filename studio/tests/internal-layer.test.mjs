@@ -48,6 +48,8 @@ async function fixture(t, source, env = { uiKind: 1 }) {
       builder.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path === 'l10n' ? 'export function config() {} export function t(value) { return value; }' : args.path === 'vscode'
           ? `export const env = ${JSON.stringify({ language: 'en', ...env })}; export const UIKind = { Desktop: 1 }; export class EventEmitter {};
             export const workspace = {}; export const Uri = {};
+            export const extensions = { onDidChange() { return { dispose() {} }; } };
+            export const languages = { registerCodeLensProvider() { return { dispose() {} }; } };
             export const window = { registerWebviewViewProvider(id, provider) { return { id, provider, dispose() {} }; } };
             export const commands = { async executeCommand() { return false; }, registerCommand(id, run) { return { id, run, dispose() {} }; } };`
           : stubs[args.path] ?? '' }));

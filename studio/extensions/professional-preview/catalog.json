@@ -1,6 +1,6 @@
 {
   "latex": {
-    "format": "tex",
+    "formats": ["tex", "latex"],
     "version": "0.1.0",
     "label": "LaTeX Preview",
     "zh": "LaTeX 预览",
@@ -8,14 +8,14 @@
     "descriptionZh": "用 XeTeX 在本地将单文件 LaTeX 文档编译为 PDF，用 KaTeX 预览公式片段。"
   },
   "visio": {
-    "format": "vsdx",
+    "formats": ["vsdx"],
     "label": "Visio Preview",
     "zh": "Visio 预览",
     "description": "Preview Visio VSDX pages and diagrams offline.",
     "descriptionZh": "离线查看 Visio VSDX 页、图形和连接线。"
   },
   "matlab": {
-    "format": "mat",
+    "formats": ["mat", "slx"],
     "version": "0.1.2",
     "label": "MATLAB & Simulink Preview",
     "zh": "MATLAB 与 Simulink 预览",
@@ -23,7 +23,7 @@
     "descriptionZh": "离线查看 MAT 变量、曲线和 SLX 模型框图与子系统。可通过 MathWorks MATLAB 扩展运行 .m 文件。"
   },
   "cad": {
-    "format": "dxf",
+    "formats": ["dxf"],
     "label": "CAD Drawing Preview",
     "zh": "CAD 图纸预览",
     "description": "Preview two-dimensional DXF drawings and their layers offline.",

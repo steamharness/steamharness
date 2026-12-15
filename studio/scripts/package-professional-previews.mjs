@@ -30,11 +30,10 @@ for (const [id, entry] of Object.entries(catalog)) {
     engines: { vscode: '^1.100.0' }, categories: ['Other'], main: './dist/extension.js', browser: './dist/extension.js',
     extensionKind: ['workspace'], capabilities: { untrustedWorkspaces: { supported: true }, virtualWorkspaces: { supported: true } },
     contributes: { customEditors: [{ viewType: `steamharness.${id}Preview`, displayName: '%editor%', priority: 'default',
-      selector: [{ filenamePattern: `*.${entry.format}` }] }] },
+      selector: entry.formats.map(format => ({ filenamePattern: `*.${format}` })) }] },
   };
   if (latex) {
     const [editor] = manifest.contributes.customEditors;
-    editor.selector.push({ filenamePattern: '*.latex' });
     const open = `${editor.viewType}.open`, refresh = `${editor.viewType}.refresh`;
     const tex = 'resourceExtname =~ /\\.(tex|latex)$/i';
     const active = `activeCustomEditorId == ${editor.viewType}`;
@@ -50,7 +49,6 @@ for (const [id, entry] of Object.entries(catalog)) {
     };
   } else if (matlab) {
     manifest.activationEvents = ['onLanguage:objective-c', 'onLanguage:matlab'];
-    manifest.contributes.customEditors[0].selector.push({ filenamePattern: '*.slx' });
     const command = 'steamharness.matlabPreview.runFile';
     const when = 'editorLangId == matlab && resourceExtname == .m && !isWeb && isWorkspaceTrusted';
     manifest.contributes.commands = [{ command, title: '%runFile%', icon: '$(play)', enablement: when }];

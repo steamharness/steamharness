@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { locale, t } from './localization';
 import { normalizeProjectServerUrl } from './workflow-auth-client';
 import { developmentExtensionSource } from './store-source.mts';
+import { registerFilePreviewOffers } from './file-preview-offers';
 import { compatible, fetchStoreBytes, installVerified, isBoundPreview, isStorePackage, isTrustedPackage, officialId, packageId, type StorePackage } from './store-extension-package';
 import type { PreviewExtension, PreviewExtensionState } from './settings-types';
 
@@ -26,7 +27,8 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
     let error: string | undefined;
     try {
       const { server, base, key } = source(), result = await json(base + '/bindings');
-      if (server !== source().server || !Array.isArray(result.items)) throw new Error();
+      const current = source();
+      if (server !== current.server || base !== current.base || key !== current.key || !Array.isArray(result.items)) throw new Error();
       for (const p of result.items) {
         if (!isStorePackage(p) || !isBoundPreview(p)) {
           error = t('Unable to refresh Store previews. Installed extensions are still available.');
@@ -53,7 +55,7 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
     }
     return { items: [...items.values()], error };
   }
-  async function run(input: { action: string; entryId?: string; releaseId?: string; extensionId?: string; capability?: string }): Promise<boolean> {
+  async function run(input: { action: string; entryId?: string; releaseId?: string; extensionId?: string; capability?: string; format?: string }): Promise<boolean> {
     if (input.action === 'uninstall') {
       const id = input.extensionId;
       if (typeof id !== 'string' || !officialId.test(id) || !installed(id)) throw new Error();
@@ -76,7 +78,8 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
     };
     const p: StorePackage = await json(url);
     if (changed() || !isStorePackage(p) || p.entryId !== entryId || p.releaseId !== releaseId) throw new Error();
-    if (input.action === 'preview' && (!isBoundPreview(p) || p.capability !== input.capability || input.extensionId !== p.extensionId)) throw new Error();
+    if (input.action === 'preview' && (!isBoundPreview(p) || p.capability !== input.capability || input.extensionId !== p.extensionId
+      || input.format !== undefined && !p.formats.includes(input.format))) throw new Error();
     const reason = blocked(p, key);
     if (reason) throw new Error(reason);
     const confirm = t('Install');
@@ -93,8 +96,7 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
     });
     return true;
   }
-  context.subscriptions.push(vscode.commands.registerCommand('studio.internalStoreExtension',async input => {
-    if (input?.action === 'list') return list();
+  async function change(input: Parameters<typeof run>[0]): Promise<boolean> {
     if (!['install','preview','uninstall'].includes(input?.action)) return false;
     const id = input.entryId ?? input.extensionId;
     if (typeof id !== 'string' || active.has(id)) return false;
@@ -107,5 +109,11 @@ export function registerStoreExtensions(context: vscode.ExtensionContext, getSer
       throw new Error(reason);
     }
     finally { active.delete(id); }
-  }));
+  }
+  context.subscriptions.push(vscode.commands.registerCommand('studio.internalStoreExtension', input =>
+    input?.action === 'list' ? list() : change(input)));
+  registerFilePreviewOffers(context, () => {
+    const { base, key } = source();
+    return key ? `${base}\n${key}` : '';
+  }, list, item => change({ ...item, action: 'preview' }));
 }

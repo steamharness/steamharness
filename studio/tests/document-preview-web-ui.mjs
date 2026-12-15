@@ -16,13 +16,20 @@ import catalog from '../extensions/professional-preview/catalog.json' with { typ
 const source = process.env.STUDIO_TEST_PREVIEW_FILES;
 const modelVsix = process.env.STUDIO_TEST_MODEL_VSIX;
 const professional = process.env.STUDIO_TEST_PROFESSIONAL_VSIX;
+const installPreviews = process.env.STUDIO_TEST_INSTALL_PREVIEWS === '1';
+if (installPreviews) {
+  assert.ok(professional && process.env.STEAMHARNESS_STORE_DEV_VERIFY_KEY);
+  for (const origin of [process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL, process.env.STEAMHARNESS_STORE_DEV_EXTENSION_URL]) {
+    assert.equal(new URL(origin).hostname, '127.0.0.1', 'Use an isolated loopback Store for installation tests');
+  }
+}
 const deviceScaleFactor = Number(process.env.STUDIO_TEST_DPR ?? 1);
 const softwareView = modelVsix && process.env.STUDIO_TEST_MODEL_NO_GPU === '1';
 assert.ok(source, 'Set STUDIO_TEST_PREVIEW_FILES to a folder containing the sample files.');
 const languages = process.env.STUDIO_TEST_UI_LANGUAGE ? [process.env.STUDIO_TEST_UI_LANGUAGE] : ['en', 'zh-cn'];
 assert.ok(languages.every(language => ['en', 'zh-cn'].includes(language)));
 const upstream = await assertUpstream();
-const proofDir = path.join(ROOT, professional ? '.studio/professional-preview-web' : softwareView ? '.studio/model-preview-software' : modelVsix ? '.studio/model-preview-web' : '.studio/document-preview-web');
+const proofDir = path.join(ROOT, installPreviews ? '.studio/preview-install-web' : professional ? '.studio/professional-preview-web' : softwareView ? '.studio/model-preview-software' : modelVsix ? '.studio/model-preview-web' : '.studio/document-preview-web');
 await mkdir(proofDir, { recursive: true });
 const names = await readdir(source), originals = new Map(), proof = { checks: [], screenshots: [] };
 const formats = professional ? ['vsdx', 'mat', 'dxf', 'm', 'tex', 'glb', 'stl'] : modelVsix ? ['glb', 'stl'] : ['pdf', 'docx', 'pptx', 'xlsx', 'tex', 'heic'];
@@ -49,6 +56,31 @@ async function until(read, message, timeout = 60_000) {
     await delay(100);
   }
   throw new Error(message);
+}
+
+async function installFromFile(page, extension, kind, language) {
+  const placeholder = page.locator('.part.editor .monaco-editor-pane-placeholder:visible');
+  const primary = placeholder.getByRole('button', { name: language === 'zh-cn' ? '安装并预览' : 'Install and Preview' });
+  const lens = page.locator('.part.editor .codelens-decoration a').filter({ hasText: /安装「.*」并预览|Install .* and preview/ });
+  const action = primary.or(lens).first();
+  await action.waitFor({ timeout: 18_000 });
+  if (await primary.isVisible()) {
+    assert.ok((await placeholder.innerText()).includes(`.${extension}`));
+    assert.equal(await placeholder.getByRole('button').count(), 2);
+  }
+  const shot = `${language}-${extension}-install.png`;
+  await page.screenshot({ path: path.join(proofDir, shot) }); proof.screenshots.push(shot);
+  const dialog = page.locator('.monaco-dialog-box');
+  await action.click(); await dialog.waitFor();
+  assert.ok((await dialog.innerText()).includes(`steamharness.${kind}-preview`));
+  if (extension === 'slx') {
+    await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' });
+    await primary.click(); await dialog.waitFor();
+  }
+  await dialog.locator('.monaco-button').filter({ hasText: /安装|Install/ }).first().click();
+  await dialog.waitFor({ state: 'hidden' });
+  proof.checks.push(`${language}: install ${kind} directly from .${extension}`);
+  console.log(`[OK] ${proof.checks.at(-1)}`);
 }
 async function painted(canvas) {
   await canvas.waitFor();
@@ -204,7 +236,7 @@ for (const language of languages) {
         if(!extension)throw new Error('Studio extension is unavailable');await extension.activate();result={ready:true,language:vscode.env.language};
       }catch(error){result={error:error.message};}await fs.writeFile(process.env.STUDIO_TEST_PREVIEW_READY,JSON.stringify(result));};`);
     for (const { sourceName, name } of originals.values()) await copyFile(path.join(source, sourceName), path.join(folder, name));
-    if (vsixs.length) {
+    if (vsixs.length && !installPreviews) {
       execFileSync(process.execPath, ['out/server-main.js', '--server-data-dir', path.join(directory, 'server'),
         '--extensions-dir', extensions, ...vsixs.flatMap(vsix => ['--install-extension', path.resolve(vsix)])], {
         cwd: upstream.directory, env: { ...process.env, HOME: directory, USERPROFILE: directory, VSCODE_DEV: '1', NODE_ENV: 'development' },
@@ -256,10 +288,18 @@ for (const language of languages) {
     await page.goto(`${origin}/?${new URLSearchParams({ tkn: token, folder })}`, { waitUntil: 'commit', timeout: 60_000 });
     const ready = await until(async () => JSON.parse(await readFile(readyFile, 'utf8').catch(() => 'null')), 'Studio extension did not activate', 120_000);
     assert.equal(ready.ready, true, ready.error); assert.equal(ready.language, language);
+    const installed = new Set();
     for (const [extension, { name }] of originals) {
       const row = page.locator('.explorer-viewlet .monaco-list-row').filter({ has: page.locator('.label-name', { hasText: name }) }).first();
       const opened = Date.now();
       await row.dblclick();
+      if (installPreviews && extension !== 'm') {
+        const kind = Object.keys(catalog).find(key => catalog[key].formats.includes(extension)) ?? 'model';
+        if (!installed.has(kind)) {
+          await installFromFile(page, extension, kind, language);
+          installed.add(kind);
+        }
+      }
       if (extension === 'tex' && !professional) {
         await page.locator('.part.editor .tab.active').filter({ hasText: name }).waitFor();
         await page.locator('.part.editor .monaco-editor .view-lines').first().waitFor();
@@ -284,6 +324,7 @@ for (const language of languages) {
       }, `${name}: preview did not load`);
       const kind = extension === 'tex' ? 'latex' : extension === 'heic' ? 'image' : extension;
       assert.equal(await frame.locator('#preview-app').getAttribute('data-kind'), kind);
+      if (installPreviews) assert.equal(await page.locator('.part.editor .tab').filter({ hasText: name }).count(), 1);
       assert.equal(await frame.locator('.preview-readonly').innerText(), language === 'en' ? 'Read-only' : '只读');
       assert.equal(await frame.locator('#preview-content [contenteditable=true]').count(), 0);
       if (extension === 'glb' || extension === 'stl') {
