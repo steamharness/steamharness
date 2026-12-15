@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "4383de70df0de6c8b09e99a73507755e852154aa",
+  "commit": "417ee0fdc133660e8ce07bc368f11dd18a2f0c1a",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -238,6 +238,22 @@
     "0241-studio-keep-auxiliary-editor-visible.patch": "94b97773a9374274d3aa40c3013f33fc2bc9f7942323385c5973505baf714dd8",
     "0242-studio-restore-sidebar-view.patch": "642d7e69a87783fb5ee5dbe15a4bcd2a08fe1e834d68683c7a7c5e99f7979aab",
     "0243-studio-open-assistant-after-chat-defaults.patch": "d1835d25497e74763d7737e1f0eba8c1fb9501262dba2deb5f65f399c974e217",
-    "0244-studio-offer-file-preview-install.patch": "4fb08e584dca75513adc70042b575a50d2896ee6bf4b607f6c368db6545bcc3d"
+    "0244-studio-project-window.patch": "f14281de1c292213fe7a0e9bec0b3737cdec9a715bd48148d86e5db66c302348",
+    "0245-studio-project-window-review.patch": "0796b1a91c8b4d1dff422d79cc64f511fb0089a64005511cdb5d2baade10232d",
+    "0246-studio-project-rail-layout.patch": "f4ff248d4f52c28293589972835013add3c0b5f9ba4021ff3677633b284dd159",
+    "0247-studio-mode-transition-controls.patch": "f60c10de77df4d90d1d532d32757f3ff2613b43d3de9bc08dde795e67cba7fbd",
+    "0248-studio-project-navigation-and-split-tabs.patch": "0d4a47d35e191b89e44ddeef3ad867c5d12ffaf8e415c0d2cfc871483f9b127d",
+    "0249-studio-editor-group-and-layout-controls.patch": "e5bc7e9173c56e4fdf066dd62215b6325d337faed0d582ca146cfca2a6dde983",
+    "0250-studio-node-task-runtime-vscode-150.patch": "c9e6652047bb29d43d5112c7073d3b4b39ced7a25a79429df8ab41aea7414641",
+    "0251-studio-pnpm-build-vscode-150.patch": "36cd39794e9b5c2aa5811696730cf94da21718e433efdc79234a96e1c0731747",
+    "0252-studio-project-window-vscode-150.patch": "e920062d093172daa08cef759766112a44189c9be481ebac1c72d4a54866132b",
+    "0253-studio-dock-auxiliary-tabs-and-fix-hide.patch": "9389a19c73352ca34fd3ae86eaf96d00efbab6bc88ab89d08c6c161633517818",
+    "0254-studio-project-account-avatar.patch": "7738ec640c43575b174d6ed210200e3aebfc17c5920620b61c3cbef50261040e",
+    "0255-studio-enlarge-inactive-editor-tab-fill.patch": "15847caf7ad61d82db043211e741a20b713c6869ab8ffc921d3801ad6dce270d",
+    "0256-studio-steam-tool-and-instance-tabs.patch": "3762e478a09a99cac6107d8d73ce74a86e11c57585fb832f0ff7b64e6b0b401d",
+    "0257-studio-agent-host-parent-profile.patch": "1170d57c1b0f2fd7409bd5c2353d2445364350293edf14b89e503c76fbe41fa9",
+    "0258-studio-windows-native-build-paths.patch": "eeb2ffb5895a2ea7d1b6e81c1202fac1e642961df8a0e5142bae1ac6b88a3ae1",
+    "0259-studio-throttler-queue-reentry.patch": "54c70b2b995bb80115ef2e02d9eb5d9735c0da435651906b05fccb263705cd42",
+    "0260-studio-offer-file-preview-install.patch": "f4b6efc7ca38cbb1b3d8fcc3ae97011747ae57abe12f238a9c17c8fe211aebd8"
   }
 }

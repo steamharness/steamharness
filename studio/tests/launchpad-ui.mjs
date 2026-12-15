@@ -535,6 +535,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     services.set(IActionViewItemService, { lookUp:()=>undefined, onDidChange:Event.None });
     services.set(ITelemetryService, { publicLog2(){} });
     services.set(IEditorGroupsService, { partOptions:{showTabs:'multiple'}, onDidChangeEditorPartOptions:Event.None });
+    quickKeys.createKey('isWorkspaceTrusted', true);
     const projectContext = Object.fromEntries(['projectAvailable','projectReleaseAvailable','projectUploadAvailable','platformAvailable']
       .map(key => [key, quickKeys.createKey('studio.'+key, false)]));
     const projectLabels = Object.entries(window.projectCommandLabels).map(([id, title]) => MenuRegistry.addCommand({ id, title }));
@@ -1056,8 +1057,7 @@ async function checkProjectWindowActions(page, language, enhanced, screenshot) {
   const quick = page.locator('.monaco-workbench > .quick-input-widget');
   const options = quick.getByRole('option'), query = quick.locator('.quick-input-box input');
   const run = t('Run Project','运行项目');
-  const release = t('Run (Release Mode)','运行（发行模式）');
-  const upload = t('Upload Project','上传项目');
+  const steam = t('Run in Steam Mode','以 Steam 运行');
   const setContext = availability => page.evaluate(value => window.setProjectActions(value), availability);
   await page.evaluate(() => window.showProjectTitlebar());
   assert.deepEqual(await setContext({run:false}), ['workbench.action.quickOpenWithModes']);
@@ -1072,26 +1072,21 @@ async function checkProjectWindowActions(page, language, enhanced, screenshot) {
     assert.deepEqual(await options.locator('.label-name').allTextContents(), labels);
   };
   const ran = id => page.waitForFunction(command => window.actions.at(-1)?.[0] === command, id);
-  await open({ release:true, upload:true, platform:enhanced }, [run,release,...(enhanced ? [upload] : [])]);
+  await open({ release:true, upload:true, platform:enhanced }, [run,steam]);
   await screenshot('project-window-actions');
-  await query.fill(release);
+  await query.fill(steam);
   assert.equal(await options.count(), 1);
   await query.press('Enter');
-  await ran('studio.openProjectRelease');
-  await open({}, [run]);
+  await ran('studio.enterSteamMode');
+  await open({}, [run,steam]);
   await options.first().click();
   await ran('studio.openProject');
-  if (enhanced) {
-    await open({ upload:true, platform:true }, [run,upload]);
-    await options.getByText(upload, { exact:true }).click();
-    await ran('studio.uploadProject');
-    const uploads = await page.evaluate(() => window.actions.filter(([id]) => id === 'studio.uploadProject').length);
-    await open({ upload:true, platform:true }, [run,upload]);
-    await setContext({ upload:true, platform:false });
-    await options.getByText(upload, { exact:true }).click();
-    await quick.waitFor({state:'hidden'});
-    assert.equal(await page.evaluate(() => window.actions.filter(([id]) => id === 'studio.uploadProject').length), uploads);
-  }
+  const runs = await page.evaluate(() => window.actions.filter(([id]) => id === 'studio.openProject').length);
+  await open({}, [run,steam]);
+  await setContext({ run:false });
+  await options.getByText(run, { exact:true }).click();
+  await quick.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(() => window.actions.filter(([id]) => id === 'studio.openProject').length), runs);
 }
 
 const browser = await chromium.launch({ headless:true, executablePath:process.env.STUDIO_START_TEST_BROWSER_PATH || undefined });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -22,8 +22,15 @@ test('the account menu patches apply repeatably to the pinned kernel and preserv
   const git = args => execFileSync('git', args, { cwd: kernel, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   git(['init', '-q']);
   await mkdir(path.join(fixture, 'patches'));
-  const patches = ['0028-studio-account-menu.patch', '0029-studio-account-menu-focus.patch', '0092-studio-account-server-details.patch'];
-  for (const name of patches) { await copyFile(path.join(ROOT, 'patches', name), path.join(fixture, 'patches', name)); }
+  const expected = await Promise.all(paths.map(file => readFile(path.join(kernel, file), 'utf8')));
+  const patches = [];
+  for (const name of (await readdir(path.join(ROOT, 'patches'))).filter(name => name >= '0028-' && name.endsWith('.patch')).sort()) {
+    const content = await readFile(path.join(ROOT, 'patches', name), 'utf8');
+    const relevant = content.split(/(?=^diff --git )/m).filter(part => paths.some(file => part.startsWith(`diff --git a/${file} b/${file}\n`))).join('');
+    if (!relevant) continue;
+    await writeFile(path.join(fixture, 'patches', name), relevant);
+    patches.push(name);
+  }
   for (const name of [...patches].reverse()) {
     const patch = path.join(fixture, 'patches', name);
     try { git(['apply', '--reverse', '--check', patch]); }
@@ -35,9 +42,10 @@ test('the account menu patches apply repeatably to the pinned kernel and preserv
     '-c', `core.hooksPath=${path.join(fixture, 'hooks')}`, 'commit', '--quiet', '-m', 'pinned kernel fixture']);
   await applyPatches(fixture, kernel);
   const first = await Promise.all(paths.map(file => readFile(path.join(kernel, file), 'utf8')));
+  assert.deepEqual(first, expected);
   await applyPatches(fixture, kernel);
   assert.deepEqual(await Promise.all(paths.map(file => readFile(path.join(kernel, file), 'utf8'))), first);
-  assert.match(first[0], /await this\.studioAccountMenu\.toggle\(this\.label/);
+  assert.match(first[0], /await this\.studioAccountMenu\.toggle\(this\.container/);
   assert.match(first[0], /executeCommand\('_manageTrustedExtensionsForAccount'/);
   assert.doesNotMatch(first[0], /MenuRegistry\.appendMenuItem\(MenuId\.AccountsContext/);
   const menu = first[1];

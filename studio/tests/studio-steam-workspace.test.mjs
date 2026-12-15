@@ -151,25 +151,25 @@ function fixture(t, saved = new Map()) {
   const storage = { get: key => saved.get(key), getObject: key => saved.get(key), getNumber: (key, _scope, fallback) => saved.get(key) ?? fallback,
     store: (key, value) => saved.set(key, structuredClone(value)) };
   const calls = [], terminalChanged = new Emitter(), terminalInputs = new Map();
-  const terminalGroups = { instances: [], onDidChangeInstances: terminalChanged.event };
+  const terminalGroups = { instances: [], get activeInstance() { return this.instances.at(-1); }, onDidChangeInstances: terminalChanged.event };
   const editors = { openEditor: async (editor, options, preferred) => {
     const target = policy.getEditorOpenTarget(editor, preferred) ?? preferred ?? right;
     await target.openEditor(editor, options);
     if (editor instanceof StudioToolViewInput && !options?.inactive) { await views.openView(editor.viewId); }
   } };
-  const terminals = { instances: [], createTerminal: async () => {
+  const terminals = { instances: [], setActiveInstance(instance) { this.activeInstance = instance; }, createTerminal: async () => {
     const instance = { instanceId: terminals.instances.length + 1, title: 'Shell' };
     terminals.instances.push(instance); const input = new TerminalEditorInput(instance); terminalInputs.set(instance, input);
     await editors.openEditor(input); return instance;
-  }, moveToEditor: (instance, id) => {
+  }, moveToEditor: (instance, id, preserveFocus) => {
     terminalGroups.instances = terminalGroups.instances.filter(value => value !== instance); terminalChanged.fire();
     const input = terminalInputs.get(instance) ?? new TerminalEditorInput(instance); terminalInputs.set(instance, input);
-    void editors.openEditor(input, {}, groups.getGroup(id));
-  }, moveToTerminalView: async instance => {
+    void editors.openEditor(input, { preserveFocus }, groups.getGroup(id));
+  }, moveToTerminalView: async (instance, preserveFocus) => {
     const input = terminalInputs.get(instance);
     for (const group of allGroups()) { if (group.contains(input)) { group.editors = group.editors.filter(editor => editor !== input); group.activeEditor = group.editors.at(-1); group.notifyActive(); } }
     terminalGroups.instances.push(instance); terminalChanged.fire();
-    await views.openView('terminal');
+    if (!preserveFocus) await views.openView('terminal');
   } };
   const commands = { executeCommand: async (name, ...args) => { calls.push([name, ...args]); } };
   const state = { state: { projectUri: 'file:///project', labels: Object.fromEntries(tools.map(tool => [tool.id, tool.id])) }, onDidChangeState: stateChange.event };
@@ -184,7 +184,7 @@ function fixture(t, saved = new Map()) {
   });
   workspace = new exports.StudioSteamWorkspace(parent, groups, views, { getViewContainerByViewId: () => ({}) }, layout, storage, commands, terminals, terminalGroups, editors);
   t.after(() => workspace.dispose());
-  return { workspace, policy, left, right, auxiliary, state, saved, viewChange, calls, terminalGroups, terminals, parts,
+  return { workspace, policy, left, right, auxiliary, state, saved, viewChange, calls, terminalGroups, terminalChanged, terminals, parts,
     open: (editor, options, preferred) => editors.openEditor(editor, options, preferred),
     get activeGroup() { return activeGroup; }, get locked() { return locked; },
     get tabs() { return workspaceState.tabs; }, get active() { return workspaceState.active; },
@@ -404,6 +404,17 @@ test('browser add uses a fresh page and category routing retains files and secon
   assert.equal(f.parts.get('project').groups[0].contains(other), true); assert.equal(f.parts.get('browser').groups[0].contains(browser), true);
 });
 
+test('an unidentified second project opens in tools without replacing an existing primary panel', async t => {
+  const f = fixture(t), primary = new WebviewInput('Current', 'file:///project');
+  await f.left.openEditor(primary); await f.workspace.activate();
+  const secondary = new WebviewInput('Other project'); secondary.webview.state = undefined;
+  await f.open(secondary);
+  assert.equal(f.left.activeEditor, primary);
+  assert.equal(f.workspace.hasProject, true);
+  assert.equal(f.active, 'project');
+  assert.equal(f.tabs.find(tab => tab.id === 'project').label, 'Other project');
+});
+
 test('a recreated primary project stays in the main group while an old restored input is alive', async t => {
   const f = fixture(t), old = new WebviewInput('Restored project', 'file:///project');
   await f.left.openEditor(old); await f.workspace.activate();
@@ -464,6 +475,35 @@ test('terminal native tabs close actual sessions with veto, while hiding the cat
   await f.workspace.close('terminal'); assert.equal(f.terminals.instances.length, 1); assert.equal(f.terminalGroups.instances.length, 1);
   assert.equal(f.tabs.some(tab => tab.id === 'terminal'), false);
   await f.workspace.openTool('terminal'); await settle(); assert.equal(f.instances.length, 1); assert.equal(f.terminals.instances.length, 1);
+});
+
+test('a reconnecting terminal finishes creation without stealing the selected Steam file', async t => {
+  const f = fixture(t); await f.workspace.activate(); await f.workspace.newInstance('terminal');
+  const source = file('index.ts'); await f.open(source);
+  const reconnected = { instanceId: 2, title: 'Restored shell' };
+  f.terminalGroups.instances.push(reconnected); f.terminalChanged.fire();
+  assert.equal(f.terminalGroups.instances[0], reconnected);
+  await settle();
+  assert.equal(f.terminalGroups.instances.length, 0);
+  assert.equal(f.active, 'editor'); assert.equal(f.activeGroup, f.right);
+  assert.equal(f.right.activeEditor, source);
+});
+
+test('native terminal focus completes before Steam reveals even an already open terminal tool', async t => {
+  const f = fixture(t); await f.workspace.activate(); await f.workspace.newInstance('terminal');
+  await f.open(file('index.ts'));
+  const instance = { instanceId: 2, title: 'Panel shell' };
+  f.terminals.instances.push(instance); f.terminalGroups.instances.push(instance);
+  f.terminalChanged.fire();
+  for (let index = 0; index < 2; index++) {
+    f.viewChange.fire({ id: 'terminal', visible: true });
+    assert.equal(f.active, 'editor');
+    assert.equal(f.terminalGroups.instances[0], instance);
+  }
+  await settle();
+  assert.equal(f.active, 'terminal'); assert.equal(f.instances.length, 2);
+  assert.equal(f.terminalGroups.instances.length, 0);
+  assert.equal(f.terminals.activeInstance, instance);
 });
 
 test('moving the last panel terminal does not create a duplicate during its asynchronous editor attachment', async t => {

@@ -17,10 +17,10 @@ test('native edit commands can be routed by the embedded editor, preserving the 
   };
   runInNewContext(`hostMessaging.onMessage('execCommand', (_event, data) => {${handler}\n});`, {
     hostMessaging: { onMessage: (_type, listener) => { callback = listener; } }, getActiveFrame: () => target,
-    assertIsDefined: value => { assert.ok(value); return value; },
+    assertIsDefined: value => { assert.ok(value); return value; }, lastFocusedElements: new WeakMap(),
   });
   callback(undefined, 'paste');
-  target = { contentWindow, contentDocument: { execCommand: command => commands.push(command) } };
+  target = { contentWindow, contentDocument: { hasFocus: () => true, getSelection: () => null, execCommand: command => commands.push(command) } };
   callback(undefined, 'paste');
   cancelled = true; callback(undefined, 'copy');
   const clipboard = { text: 'native text', image: new Uint8Array([1, 2, 3]) };

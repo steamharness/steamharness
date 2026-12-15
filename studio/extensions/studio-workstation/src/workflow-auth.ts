@@ -263,6 +263,7 @@ export class AccountController implements vscode.Disposable {
     }
     await vscode.commands.executeCommand('setContext', 'studio.accountAvailable', this.platform);
     await vscode.commands.executeCommand('setContext', 'studio.platformAvailable', this.platform);
+    void vscode.commands.executeCommand('studio.internalUpdateAccountMenuState', this.menuState()).then(undefined, () => undefined);
     await this.readLanguagePreference();
     // Rendering the launchpad or signing in does not need third-party model keys.
     if (this.sessions === this.context.secrets) await this.loadUserModels();

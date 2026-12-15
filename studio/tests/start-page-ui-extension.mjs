@@ -20,6 +20,17 @@ export async function activate(context) {
         let result;
         if (input.action === 'command') { result = await vscode.commands.executeCommand(input.command, ...(input.args ?? [])); }
         else if (input.action === 'commands') { result = await vscode.commands.getCommands(); }
+        else if (input.action === 'sidebarTabs') {
+          const tabs = input.labels.map((title, index) => ({ title, id: `studio-sidebar.test-${index}`, viewId: `studio.sidebar.test-${index}`, icon: 'file' }));
+          for (const tab of tabs) {
+            context.subscriptions.push(vscode.window.registerWebviewViewProvider(tab.viewId, {
+              resolveWebviewView(view) { view.webview.html = `<pre id="sidebar-content" data-view="${tab.viewId}">[build] index.ts</pre>`; },
+            }));
+          }
+          await vscode.commands.executeCommand('studio.internalSyncSidebarTabs', [
+            { title: input.assistant, id: 'studio-assistant', viewId: 'studio.developerAssistant', icon: 'comment' }, ...tabs,
+          ]);
+        }
         else if (input.action === 'notify') { void vscode.window.showInformationMessage(input.message); }
         else if (input.action === 'recent' || input.action === 'nativeRecent') {
           const folders = input.paths.map(path => ({ uri: vscode.Uri.file(path) }));
@@ -33,7 +44,10 @@ export async function activate(context) {
         else if (input.action === 'untitled') {
           const document = await vscode.workspace.openTextDocument({ content: input.text ?? '' }); await vscode.window.showTextDocument(document);
           result = document.uri.toString();
-        } else if (input.action === 'file') { await vscode.window.showTextDocument(vscode.Uri.file(input.path), { viewColumn: input.column, preview: input.preview }); }
+        } else if (input.action === 'file') {
+          const editor = await vscode.window.showTextDocument(vscode.Uri.file(input.path), { viewColumn: input.column, preview: input.preview });
+          result = editor.document.uri.toString();
+        }
         else if (input.action === 'webview') {
           const panel = vscode.window.createWebviewPanel(input.viewType ?? 'studio-test.generic', input.title ?? 'Workspace Probe', vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true });
           panel.webview.html = '<html><body><input id="workspace-probe" value="retained-tool-state"></body></html>';

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const compiled = await build({ stdin: { contents: `
@@ -25,19 +26,21 @@ for (const language of ['en', 'zh-cn']) {
     runInNewContext(compiled.outputFiles[0].text, { exports: module.exports, module, require: name => name === 'vscode' ? vscode : require(name) });
     const { chooseProjectTab, inspectProjectTab, configureLocalization } = module.exports;
     configureLocalization(language === 'en' ? {} : chinese, language);
-    const project = { uri: 'file:///projects/other', folderPath: '/projects/other', name: 'Other', projectType: 'workflow', entryId: 'main', defaultEntry: 'main' };
+    const folderPath = path.resolve('/projects/other');
+    const project = { uri: pathToFileURL(folderPath).href, folderPath, name: 'Other', projectType: 'workflow', entryId: 'main', defaultEntry: 'main' };
     assert.equal(await chooseProjectTab([project]), undefined); assert.equal(dialogs.length, 0);
     assert.equal(picks[0].options.title, language === 'en' ? 'Open Other Project' : '打开其它项目');
     selection = 0; assert.equal((await chooseProjectTab([project])).uri.toString(), project.uri);
     selection = 1; assert.equal(await chooseProjectTab([project]), undefined);
-    folder = 'file:///external/project'; assert.equal((await chooseProjectTab([project])).uri.toString(), folder);
+    const externalPath = path.resolve('/external/project');
+    folder = pathToFileURL(externalPath).href; assert.equal((await chooseProjectTab([project])).uri.toString(), folder);
     assert.equal(dialogs.at(-1).canSelectFiles, false); assert.equal(dialogs.at(-1).canSelectFolders, true);
-    assert.equal((await chooseProjectTab([], '/external/project')).uri.toString(), folder);
+    assert.equal((await chooseProjectTab([], externalPath)).uri.toString(), folder);
     const inspected = await inspectProjectTab(uri(project.uri), { inspect: async paths => {
       assert.deepEqual(Array.from(paths), [project.folderPath]); return { projects: [project], errors: [] };
     } });
     assert.deepEqual({ ...inspected }, project);
-    await assert.rejects(inspectProjectTab(uri('file:///plain-folder'), { inspect: async () => ({ projects: [], errors: [] }) }),
+    await assert.rejects(inspectProjectTab(uri(pathToFileURL('/plain-folder').href), { inspect: async () => ({ projects: [], errors: [] }) }),
       error => error.message === (language === 'en' ? 'Select a SteamHarness project folder.' : '请选择 SteamHarness 项目文件夹。'));
     await assert.rejects(inspectProjectTab(uri('https://example.test/project'), { inspect: () => { throw new Error('must not inspect remote URLs'); } }),
       error => error.message === (language === 'en' ? 'Select a SteamHarness project folder.' : '请选择 SteamHarness 项目文件夹。'));

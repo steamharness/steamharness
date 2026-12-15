@@ -8,10 +8,10 @@ const { projectFrameHtml } = await import('../extensions/studio-workstation/src/
 function fixture() {
   const listeners = new Map(), frameListeners = new Map(), events = [], messages = [];
   const frame = { contentWindow: { postMessage: message => messages.push(message) }, addEventListener: (type, callback) => frameListeners.set(type, callback) };
-  const document = { activeElement: frame, getElementById: () => frame, documentElement: { dataset: {} } };
+  const document = { body: { removeAttribute() {} }, activeElement: frame, getElementById: () => frame, documentElement: { dataset: {} } };
   const html = projectFrameHtml('http://127.0.0.1:3000/', 'Project', 'project', 'dark', 'fixture');
   runInNewContext(html.match(/<script nonce="fixture">([\s\S]*?)<\/script>/)[1], {
-    URL, acquireVsCodeApi: () => ({ setState() {}, postMessage() {} }), document,
+    URL, setTimeout() {}, clearTimeout() {}, acquireVsCodeApi: () => ({ setState() {}, postMessage() {} }), document,
     addEventListener: (type, callback) => listeners.set(type, callback),
     window: { dispatchEvent: event => events.push(event) },
     KeyboardEvent: class { constructor(type, options) { this.type = type; Object.assign(this, options); } },

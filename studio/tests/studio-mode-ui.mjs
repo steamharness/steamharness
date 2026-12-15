@@ -1,6 +1,6 @@
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -13,6 +13,7 @@ import * as XLSX from 'xlsx';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { ROOT, assertRuntime, assertUpstream, exists } from '../scripts/distribution.mjs';
 import { serveLocalWebviewAssets } from './local-webview-assets.mjs';
+import { generatedAvatarUrl } from '../../shared/avatar-fallback/index.ts';
 
 await assertRuntime();
 const upstream = await assertUpstream();
@@ -20,7 +21,16 @@ const platform = process.env.STEAMHARNESS_STUDIO_INTERNAL === '1';
 const titlebarOnly = process.env.STEAMHARNESS_UI_FOCUS === 'titlebar';
 const toolsToggleOnly = process.env.STEAMHARNESS_UI_FOCUS === 'tools-toggle';
 const steamChromeOnly = process.env.STEAMHARNESS_UI_FOCUS === 'steam-chrome';
+const sidebarTabsOnly = process.env.STEAMHARNESS_UI_FOCUS === 'sidebar-tabs';
+const steamTabsOnly = process.env.STEAMHARNESS_UI_FOCUS === 'steam-tabs';
 const attachmentPreviewOnly = process.argv.includes('--attachment-preview');
+const projectDependencyLink = process.platform === 'win32' ? 'junction' : 'dir';
+const windows = process.platform === 'win32';
+const setTerminalProbe = value => windows ? `$env:STEAMHARNESS_MODE_TEST = '${value}'` : `export STEAMHARNESS_MODE_TEST='${value}'`;
+const writeTerminalProbe = filename => {
+  if (windows) { return `[IO.File]::WriteAllText('${filename.replaceAll("'", "''")}', $env:STEAMHARNESS_MODE_TEST)`; }
+  return `printf '%s' "$STEAMHARNESS_MODE_TEST" > '${filename.replaceAll("'", "'\\''")}'`;
+};
 const sourceRoot = path.resolve(process.env.STUDIO_STEAMHARNESS_SOURCE ?? path.join(ROOT, '..'));
 const proof = path.resolve(ROOT, process.env.STEAMHARNESS_UI_PROOF ?? '.studio/studio-mode-ui');
 await mkdir(proof, { recursive: true });
@@ -42,7 +52,7 @@ async function useCachedLanguagePack(directory, language) {
     extensions: [{ extensionIdentifier: { id: `${manifest.publisher}.${manifest.name}` }, version: manifest.version }],
     translations: Object.fromEntries(localization.translations.map(entry => [entry.id, path.resolve(location, entry.path)])),
   } }));
-  if (titlebarOnly) {
+  if (titlebarOnly || sidebarTabsOnly || steamTabsOnly || process.env.STEAMHARNESS_UI_FOCUS === 'project-window') {
     const main = localization.translations.find(entry => entry.id === 'vscode');
     const pack = JSON.parse(await readFile(path.resolve(location, main.path), 'utf8'));
     return Object.fromEntries(Object.entries(pack.contents).flatMap(([moduleId, translations]) =>
@@ -65,7 +75,8 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     await mkdir(folder); await mkdir(home); await mkdir(extension, { recursive: true }); await mkdir(path.join(folder, '.vscode'));
     await writeFile(path.join(folder, '.vscode/settings.json'), JSON.stringify({ 'editor.editContext': false,
       'window.autoDetectColorScheme': false, 'workbench.startupEditor': 'none', 'files.autoSave': 'off', 'git.enabled': false,
-      ...(titlebarOnly ? { 'workbench.notifications.position': 'top-right', 'workbench.notifications.showInTitleBar': true } : {}) }));
+      ...(windows ? { 'terminal.integrated.defaultProfile.windows': 'PowerShell' } : {}),
+      ...(titlebarOnly ? { 'workbench.notifications.position': 'top-right', 'workbench.notifications.showInTitleBar': true, 'workbench.layoutControl.type': 'both' } : {}) }));
     await writeProjectFixture(path.join(extension, 'package.json'), JSON.stringify({ name: 'mode-test', publisher: 'studio-test', version: '0.0.1',
       engines: { vscode: '^1.140.0' }, main: './extension.cjs', extensionKind: ['workspace'], activationEvents: ['onStartupFinished'] }));
     await build({ entryPoints: [path.join(ROOT, 'tests/start-page-ui-extension.mjs')], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], outfile: path.join(extension, 'extension.cjs') });
@@ -105,7 +116,7 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     const executablePath = process.env.STEAMHARNESS_UI_BROWSER_PATH;
     browser = await chromium.launch({ ...(executablePath ? { executablePath } : { channel: process.env.STEAMHARNESS_UI_BROWSER ?? 'chrome' }),
       headless: true, args: ['--disable-features=LocalNetworkAccessChecks'] });
-    const context = await browser.newContext({ viewport: { width: toolsToggleOnly ? 800 : 1440, height: 960 }, locale: language === 'en' ? 'en-US' : 'zh-CN' });
+    const context = await browser.newContext({ viewport: { width: toolsToggleOnly ? 800 : 1440, height: 960 }, deviceScaleFactor: steamTabsOnly ? 2 : 1, locale: language === 'en' ? 'en-US' : 'zh-CN' });
     await context.addCookies([{ name: 'vscode.nls.locale', value: language, domain: '127.0.0.1', path: '/' }]);
     await context.addInitScript(({ language, messages }) => {
       globalThis._VSCODE_NLS_LANGUAGE = language;
@@ -139,28 +150,29 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     assert.equal((await call({ action: 'state' })).language, language);
     if (workstation) { assert.equal((await call({ action: 'state' })).extensionPath, workstation); }
     const steam = page.locator('.studio-mode-toggle');
+    const ide = page.locator('.studio-mode-ide');
     await steam.waitFor(); assert.equal(await steam.isDisabled(), true);
     await command('studio.enterSteamMode'); assert.equal(await page.locator('.studio-steam-mode').count(), 0);
     check(`${language}: ordinary folder stays in IDE mode`);
 
     if (language === 'en') {
-      const geometry = await page.locator('.studio-mode-switcher').evaluate(switcher => {
+      const geometry = await page.locator('.studio-steam-window-chrome').evaluate(dock => {
         const shell = document.createElement('div'); shell.className = 'monaco-workbench mac';
         shell.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:35px;';
-        shell.innerHTML = '<div class="part titlebar"><div class="titlebar-container"><div class="titlebar-left"></div></div></div>';
-        const titlebar = shell.querySelector('.titlebar-container');
-        const left = shell.querySelector('.titlebar-left'); const slot = document.createElement('div'); slot.className = 'studio-mode-slot'; left.append(slot);
+        const left = dock.cloneNode(true);
+        left.style.cssText = 'width:360px;height:152px;';
+        shell.append(left);
+        const slot = left.querySelector('.studio-project-caption');
         document.body.append(shell);
         const measurements = [];
         for (const zoom of [1, 1.5, .8]) {
           // Match Electron's zoomed content while its native window controls remain unscaled.
           shell.style.zoom = String(zoom); shell.style.setProperty('--zoom-factor', String(zoom));
-          titlebar.classList.toggle('counter-zoom', zoom < 1);
-          const rect = left.querySelector('.studio-mode-slot').getBoundingClientRect();
+          const rect = slot.getBoundingClientRect();
           measurements.push(rect.left - left.getBoundingClientRect().left);
         }
-        shell.style.zoom = '1'; shell.classList.add('fullscreen'); titlebar.classList.remove('counter-zoom');
-        const fullscreen = left.querySelector('.studio-mode-slot').getBoundingClientRect().left - left.getBoundingClientRect().left;
+        shell.style.zoom = '1'; shell.classList.add('fullscreen');
+        const fullscreen = slot.getBoundingClientRect().left - left.getBoundingClientRect().left;
         shell.remove(); return { measurements, fullscreen };
       });
       assert.ok(geometry.measurements.every(inset => inset >= 70), JSON.stringify(geometry));
@@ -175,32 +187,21 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
       const titlebarPart = page.locator('.part.titlebar').first();
       const titlebar = titlebarPart.locator('.titlebar-container');
       const menu = page.locator('.context-view .monaco-menu:visible');
-      await titlebar.click({ button: 'right', position: { x: 260, y: 5 } });
+      const strip = await titlebar.locator('.studio-editor-strip-slot').boundingBox();
+      await titlebar.click({ button: 'right', position: { x: strip.x + strip.width / 2, y: 5 } });
       await menu.getByText(t('Hide Custom Title Bar In Full Screen', '在全屏模式下隐藏自定义标题栏'), { exact: true }).waitFor();
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'hidden' });
       check(`${language}: fullscreen-specific commands are available immediately on a restored fullscreen workbench`);
 
-      const setProjectActions = async () => {
-        for (const key of ['studio.projectAvailable', 'studio.projectReleaseAvailable', 'studio.platformAvailable', 'studio.projectUploadAvailable']) {
-          await command('setContext', key, true);
-        }
-      };
+      await command('setContext', 'studio.projectAvailable', true);
+      await command('setContext', 'studio.projectReleaseAvailable', true);
       const adjacent = titlebar.locator('.center-adjacent-toolbar-container');
-      const waitForProjectActions = () => until(async () => {
-        const count = await adjacent.locator('.action-item').count();
-        if (count < 3) { await setProjectActions(); }
-        return count;
-      }, count => count >= 3, 'Title-bar actions did not appear', 15_000);
-      // The extension may still finish its initial scan of this ordinary folder and clear the fixture keys.
-      await waitForProjectActions();
       await page.setViewportSize({ width: 800, height: 960 });
       await until(() => titlebar.getAttribute('class'), value => value?.includes('studio-narrow-titlebar'), 'Main title bar did not enter narrow mode');
-      await waitForProjectActions();
       assert.equal(await page.locator('.studio-mode-toggle').isVisible(), true);
       assert.equal(await titlebar.locator('.titlebar-center').isVisible(), false);
-      assert.equal(await adjacent.locator('.action-item:visible').count(), 1);
-      assert.equal(await adjacent.locator('.studio-titlebar-primary-run:visible').count(), 1);
+      assert.equal(await adjacent.locator('.action-item:visible').count(), 0);
       const toolbar = titlebar.locator('.action-toolbar-container');
       const sidebar = page.locator('.part.auxiliarybar');
       const toggler = toolbar.locator('[role="button"][class*="codicon-auxiliarybar-right-"]');
@@ -213,12 +214,8 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
       const notice = 'Compact title bar notification';
       await call({ action: 'notify', message: notice });
       await page.locator('.notifications-toasts').getByText(notice, { exact: true }).waitFor();
-      await waitForProjectActions();
       await toolbar.locator('.codicon-toolbar-more').click();
-      // Studio commands may be provided by the localized extension or by the kernel's fallback labels.
-      const projectAction = (en, zh) => menu.getByText(en, { exact: true }).or(menu.getByText(zh, { exact: true }));
-      await projectAction('Run (Release Mode)', '运行（发行模式）').waitFor();
-      await projectAction('Upload Project', '上传项目').waitFor();
+      assert.equal(await menu.getByText(/Run \(Release Mode\)|运行（发行模式）/).count(), 0);
       await menu.getByText(t('Command Center', '命令中心'), { exact: true }).waitFor();
       await menu.getByText(t('Toggle Notifications', '切换通知'), { exact: true }).click();
       await page.locator('.notifications-center').getByText(notice, { exact: true }).waitFor();
@@ -226,8 +223,8 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
       await page.locator('.notifications-center').waitFor({ state: 'hidden' });
       await page.setViewportSize({ width: 1440, height: 960 });
       await until(() => titlebar.getAttribute('class'), value => !value?.includes('studio-narrow-titlebar'), 'Main title bar did not restore full mode');
-      assert.ok(await adjacent.locator('.action-item:visible').count() >= 3);
-      check(`${language}: narrow fullscreen keeps Run and the secondary side bar, exposes the other actions in More, and restores the wide layout`);
+      assert.equal(await adjacent.locator('.action-item:visible').count(), 0);
+      check(`${language}: narrow fullscreen keeps the secondary side bar and More without duplicating Run in either layout`);
 
       const modeDock = page.locator('.studio-steam-window-chrome');
       const oldDisplay = await titlebarPart.evaluate(part => { const display = part.style.display; part.style.display = 'none'; return display; });
@@ -259,17 +256,16 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
         const result = {
           commandCenter: visible('.command-center-center'),
           navigation: visible('.command-center > .monaco-toolbar > .monaco-action-bar > .actions-container > .action-item:not(.command-center-center)'),
-          run: visible('.studio-titlebar-primary-run'),
-          releaseRun: visible('.center-adjacent-toolbar-container .action-item:not(.studio-titlebar-primary-run)'),
+          run: visible('.center-adjacent-toolbar-container .action-item'),
           update: visible('.update-toolbar-container'),
           alwaysOnTop: visible('.action-toolbar-container .action-item'),
         };
         shell.remove(); return result;
       });
-      assert.deepEqual(auxiliaryStyles, { commandCenter: true, navigation: false, run: true, releaseRun: false, update: true, alwaysOnTop: true });
+      assert.deepEqual(auxiliaryStyles, { commandCenter: true, navigation: false, run: false, update: true, alwaysOnTop: true });
       const manifest = JSON.parse(await readFile(path.join(ROOT, 'extensions/studio-workstation/package.json'), 'utf8'));
       assert.equal(manifest.contributes.menus['editor/title'].some(item => item.command === 'studio.openProject'), false);
-      check(`${language}: auxiliary title bar retains command center, run and always-on-top; editor tabs omit duplicate run`);
+      check(`${language}: auxiliary title bar retains command center and always-on-top without a Run button`);
       continue;
     }
 
@@ -286,8 +282,8 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     model.listen(0, '127.0.0.1'); await once(model, 'listening');
     const project = path.join(folder, 'conversation'); await mkdir(project);
     await mkdir(path.join(project, 'node_modules/@steamharness'), { recursive: true });
-    await symlink(path.join(sourceRoot, 'core'), path.join(project, 'node_modules/steamharness'), 'dir');
-    await symlink(path.join(sourceRoot, 'cli'), path.join(project, 'node_modules/@steamharness/cli'), 'dir');
+    await symlink(path.join(sourceRoot, 'core'), path.join(project, 'node_modules/steamharness'), projectDependencyLink);
+    await symlink(path.join(sourceRoot, 'cli'), path.join(project, 'node_modules/@steamharness/cli'), projectDependencyLink);
     await writeFile(path.join(project, 'index.ts'), `import type { RuntimeApi } from 'steamharness/runtime-api';
 declare const steamharness: RuntimeApi;
 export const executor = steamharness.defineBot({ engine: 'agent', agent: { modelSource: 'project', model: 'mode-fixture', tools: [] } });
@@ -310,7 +306,6 @@ export default executor;`);
     await writeFile(path.join(project, 'configuration.json'), JSON.stringify({ version: 1, fields: configurationFields }));
     await command('studio.refreshProjectView');
     await until(() => steam.isEnabled(), Boolean, 'Project mode did not become available');
-    const documentUri = await call({ action: 'untitled', text: 'Preserve this unsaved document during mode switches.' });
     const partState = () => page.evaluate(() => Object.fromEntries(['activitybar', 'sidebar', 'panel', 'auxiliarybar', 'titlebar', 'statusbar'].map(part => {
       const element = document.querySelector(`.part.${part}`), rect = element?.getBoundingClientRect();
       return [part, { visible: !!rect?.width && !!rect?.height && getComputedStyle(element).display !== 'none', width: rect?.width }];
@@ -322,6 +317,543 @@ export default executor;`);
       }
     }, Boolean, 'Project result frame did not open');
     const toggleTools = page.locator('.studio-steam-toggle-tools');
+    if (steamTabsOnly) {
+      await command('workbench.action.closeAllEditors');
+      await steam.click();
+      await page.locator('.studio-mode-switcher.steam[aria-busy=false]').waitFor();
+      const tools = page.locator('.part.auxiliarybar');
+      const assistant = tools.locator('.studio-steam-tab[data-tab=assistant]');
+      const trace = tools.locator('.studio-steam-tab[data-tab=trace]');
+      const editors = tools.locator('.studio-steam-editors[data-tool=assistant]:visible');
+      const tabs = editors.locator('.tabs-container > .tab');
+      const add = editors.locator('.editor-actions .codicon-add');
+      const openTool = tools.locator('.studio-steam-add-tab');
+      await command('studio.internalOpenSteamTool', 'assistant');
+      await openTool.click();
+      const traceItem = page.locator('.monaco-menu:visible .action-item').filter({ hasText: /运行追踪|Run Trace/i });
+      await traceItem.hover();
+      // The native menu ignores mouse-up during its opening animation.
+      await page.waitForTimeout(180);
+      await traceItem.click();
+      await trace.locator('[aria-selected=true]').waitFor();
+      await assistant.locator('[role=tab]').click();
+      await add.click();
+      await tabs.nth(1).waitFor();
+      await tabs.first().click();
+      const checkRows = async name => {
+        await page.mouse.move(300, 400);
+        await page.evaluate(() => document.fonts.ready);
+        const selected = tools.locator('.studio-steam-tab.active');
+        const row = tools.locator('.studio-steam-editors:visible .tabs-and-actions-container');
+        const marker = row.locator('.tab.active > .tab-border-bottom-container');
+        const addInstance = row.locator('.editor-actions .codicon-add');
+        for (const button of [selected.locator('[role=tab]'), openTool, toggleTools, addInstance, row.locator('.codicon-split-horizontal')]) {
+          await button.click({ trial: true, timeout: 5000 });
+        }
+        assert.ok(await selected.evaluate(node => parseFloat(getComputedStyle(node).borderRadius) > 0));
+        const [top, child, line, first, second] = await Promise.all([selected, row, marker, openTool, addInstance].map(node => node.boundingBox()));
+        assert.ok(top.y + top.height < child.y && line.height === 2 && Math.abs(line.y + line.height - child.y - child.height) < 1);
+        assert.ok(Math.abs(first.x + first.width / 2 - second.x - second.width / 2) < 2, JSON.stringify({ name, first, second }));
+        await page.mouse.move(300, 400);
+        const box = await tools.boundingBox();
+        await page.screenshot({ path: path.join(proof, `${language}-${name}.png`), clip: { ...box, height: 148 } });
+      };
+      await checkRows('tools');
+      await assistant.locator('[role=tab]').press('ArrowRight');
+      await tools.locator('.studio-steam-editors[data-tool=trace]:visible .tab.active').waitFor();
+      await checkRows('trace');
+      await assistant.locator('[role=tab]').click();
+      await editors.locator('.tabs-container > .tab.active:first-child').waitFor();
+      await tabs.nth(1).click();
+      await call({ action: 'theme', theme: 'Default Dark Modern' });
+      await page.locator('.monaco-workbench.vs-dark').first().waitFor();
+      await checkRows('dark');
+      await page.setViewportSize({ width: 810, height: 640 });
+      await until(partState, state => state.auxiliarybar.width === 280, 'Narrow tool layout did not settle');
+      await checkRows('narrow');
+      await tabs.nth(1).locator('.tab-actions .action-label').click();
+      await until(() => tabs.count(), count => count === 1, 'Closing a session must leave its tool open');
+      await assistant.locator('.studio-steam-tab-close').click();
+      await trace.locator('[aria-selected=true]').waitFor();
+      check(`${language}: Steam tool and instance tabs switch independently`);
+      continue;
+    }
+    const documentUri = await call({ action: 'untitled', text: 'Preserve this unsaved document during mode switches.' });
+    if (sidebarTabsOnly || process.env.STEAMHARNESS_UI_FOCUS === 'project-window') {
+      const dock = page.locator('.studio-steam-window-chrome');
+      const toolbar = page.locator('.part.titlebar .titlebar-right .action-toolbar-container');
+      const togglePanel = toolbar.locator('[role=button][class*="codicon-panel-layout-icon"]');
+      const toggleRight = toolbar.locator('[role=button][class*="codicon-auxiliarybar-right-"]');
+      const search = page.locator('.studio-project-search');
+      const title = dock.locator('.studio-project-label');
+      const shot = name => page.screenshot({ path: path.join(proof, `${language}-project-${name}.png`) });
+      const expectRail = async expanded => {
+        await page.waitForFunction(expanded => document.querySelector('.studio-steam-window-chrome').classList.contains('studio-rail-open') === expanded, expanded);
+        const inSidebar = expanded && !(await dock.locator('.studio-mode-switcher.steam').count());
+        const controls = page.locator(inSidebar ? '.studio-project-header > .studio-rail-slot' : '.studio-steam-window-chrome');
+        await controls.locator('.studio-mode-switcher').waitFor();
+        await controls.locator('.studio-project-search').waitFor();
+        for (const button of [ide, steam, search, dock.locator('.studio-project-name')]) {
+          await button.click({ trial: true, timeout: 5000 });
+        }
+        if (inSidebar) {
+          const activities = page.locator('.studio-project-header > .composite-bar-container');
+          const [modeBounds, searchBounds, activityBounds] = await Promise.all(
+            [controls.locator('.studio-mode-switcher'), search, activities].map(locator => locator.boundingBox()));
+          assert.ok(modeBounds && searchBounds && activityBounds);
+          assert.ok(modeBounds.y + modeBounds.height <= searchBounds.y);
+          assert.ok(searchBounds.y + searchBounds.height <= activityBounds.y,
+            'The switcher and search must leave the native activity bar unobstructed');
+          await activities.locator('.action-item[data-studio-label]:visible').first().click({ trial: true, timeout: 5000 });
+        }
+      };
+      await command('workbench.view.explorer');
+      await expectRail(true);
+      const runMenu = async () => {
+        await dock.locator('.menubar-menu-button').first().click();
+        const menus = page.locator('.monaco-menu:visible');
+        await menus.getByText(/^Run$|^运行(?:\(R\))?$/).first().hover({ timeout: 4000 });
+        const run = menus.getByText(language === 'en' ? 'Run Project' : '运行项目', { exact: true });
+        const inSteam = menus.getByText(language === 'en' ? 'Run in Steam Mode' : '以 Steam 运行', { exact: true });
+        await run.waitFor({ timeout: 4000 }); await inSteam.waitFor({ timeout: 4000 });
+        // The native menu suppresses mouse-up while its opening animation is running.
+        await page.waitForTimeout(180);
+        assert.equal(await menus.last().locator('.action-item.disabled:visible').count(), 0, await menus.last().innerText());
+        assert.ok(await menus.first().locator('.action-item:visible').first().evaluate(node => {
+          const rect = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        }), 'The project caption must not cover the first menu item');
+        assert.equal(await menus.last().locator('.action-item:visible:not(.separator)').count(), 2);
+        await shot('run-menu');
+        return { run, inSteam };
+      };
+      assert.equal(await title.textContent(), manifest.projectInfo.localizedNames[language === 'en' ? 'en' : 'zh-CN']);
+      await shot('ide');
+      await dock.locator('.studio-project-avatar').waitFor();
+      assert.ok(await dock.locator('.studio-project-avatar').evaluate(image => image.naturalWidth > 0));
+      const profile = page.locator('.studio-project-account .studio-profile-item .action-label');
+      const photo = profile.locator('img.accounts-avatar:visible');
+      const expectProfile = async (inSteam = false) => {
+        await profile.click({ trial: true, timeout: 5000 });
+        assert.equal(await page.locator('.studio-global-action').count(), 1);
+        assert.equal(await page.locator('.studio-project-footer, .studio-footer-name').count(), 0);
+        assert.equal(await profile.innerText(), '');
+        assert.equal(await profile.evaluate((node, parent) => !!node.closest(parent), inSteam ? '.studio-steam-tools-chrome' : '.titlebar-right'), true);
+        const box = await profile.boundingBox();
+        const control = await (inSteam ? toggleTools : toggleRight).boundingBox();
+        assert.ok(box.y >= 0 && box.y + box.height <= 52 && box.x + box.width <= page.viewportSize().width && box.width >= 28, JSON.stringify(box));
+        assert.ok(box.x >= control.x + control.width && Math.abs(box.y + box.height / 2 - control.y - control.height / 2) < 2, JSON.stringify({ box, control }));
+        return box;
+      };
+      const account = { status: 'authenticated', hasAccount: true, name: 'Studio Demo', avatarUrl: generatedAvatarUrl('studio-demo'), labels: { signIn: language === 'en' ? 'Sign In' : '登录' } };
+      await command('studio.internalUpdateAccountMenuState', account);
+      await photo.evaluate(image => image.decode());
+      const accountBox = await expectProfile();
+      const initialPhoto = await photo.elementHandle();
+      assert.equal((await photo.boundingBox()).width, 24);
+      await command('studio.internalUpdateAccountMenuState', { ...account, name: 'A very long profile name '.repeat(5) });
+      assert.deepEqual(await expectProfile(), accountBox);
+      await command('studio.internalUpdateAccountMenuState', account);
+      const aux = page.locator('.part.auxiliarybar');
+      const maximize = toolbar.locator('.codicon-auxiliarybar-maximize');
+      const dockedTitle = page.locator('.part.auxiliarybar.studio-docked-auxiliary > .title');
+      const expectDocked = async () => {
+        // The title toolbar is rebuilt on maximize. Read a single layout frame after it settles.
+        await page.waitForFunction(() => {
+          const pane = document.querySelector('.part.auxiliarybar.studio-docked-auxiliary');
+          const row = pane?.querySelector(':scope > .title');
+          const toolbar = document.querySelector('.part.titlebar .titlebar-right .action-toolbar-container');
+          if (!row || !toolbar) return false;
+          const buttons = ['.codicon-auxiliarybar-maximize', '[class*="codicon-panel-layout-icon"]', '[class*="codicon-auxiliarybar-right-"]']
+            .map(selector => toolbar.querySelector(selector));
+          if (!buttons.every(button => {
+            if (!button) return false;
+            const rect = button.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            return button.contains(hit) && getComputedStyle(button.closest('.action-item')).getPropertyValue('-webkit-app-region') === 'no-drag';
+          })) return false;
+          const [expand, panel, hide] = buttons.map(button => button.getBoundingClientRect());
+          const frame = getComputedStyle(row, '::before'), tabs = row.getBoundingClientRect(), card = pane.getBoundingClientRect();
+          const content = pane.querySelector(':scope > .content').getBoundingClientRect();
+          return frame.pointerEvents === 'none' && Math.abs(parseFloat(frame.left) - card.x) < 1 && Math.abs(parseFloat(frame.width) - card.width) < 1
+            && parseFloat(frame.top) <= 5 && Math.abs(parseFloat(frame.top) + parseFloat(frame.height) - content.y) <= 1
+            && tabs.height <= 32 && tabs.right <= toolbar.getBoundingClientRect().left + 1 && expand.x < panel.x && panel.x < hide.x
+            && Math.abs(tabs.y + tabs.height / 2 - expand.y - expand.height / 2) < 2 && expand.bottom <= content.y;
+        }, undefined, { timeout: 5000 });
+        assert.equal(await aux.locator('.studio-aux-controls, .codicon-auxiliarybar-maximize, .codicon-auxiliarybar-close').count(), 0);
+        await page.mouse.move(640, 500);
+      };
+      await togglePanel.waitFor({ timeout: 5000 });
+      await toggleRight.waitFor({ timeout: 5000 });
+      assert.equal(await toolbar.locator('.codicon-configure-layout-icon').count(), 0);
+      assert.ok((await togglePanel.boundingBox()).x < (await toggleRight.boundingBox()).x);
+      if (!await aux.isVisible()) await toggleRight.click();
+      await expectDocked();
+      await shot('sidebar-open');
+      if (sidebarTabsOnly) {
+        const labels = language === 'en' ? ['Preview', 'Output', 'Changes', 'History', 'Activity', 'Diagnostics'] : ['文档预览', '输出', '更改', '历史记录', '动态', '诊断'];
+        await call({ action: 'sidebarTabs', assistant: language === 'en' ? 'Project Assistant' : '项目助手', labels });
+        const row = aux.locator(':scope > .title.has-composite-bar');
+        const bar = row.locator('.composite-bar-container');
+        const active = bar.locator('.action-item.checked');
+        const more = bar.locator('.codicon-more');
+        const selectOverflow = async label => {
+          await more.click();
+          const item = page.locator('.monaco-menu:visible').getByText(label, { exact: true });
+          await item.hover();
+          // The native menu ignores mouse-up during its initial opening animation.
+          await page.waitForTimeout(180);
+          await item.click();
+          await active.getByText(label, { exact: true }).waitFor();
+        };
+        await page.locator('.monaco-workbench.modern-ui-connected-editor-tabs').first().waitFor();
+        const resizeSidebar = async width => {
+          const bounds = await aux.boundingBox();
+          const sashes = page.locator('.monaco-workbench > .monaco-grid-view .monaco-sash.vertical:not(.disabled)');
+          const index = await sashes.evaluateAll((items, bounds) => items.findIndex(item => {
+            const rect = item.getBoundingClientRect();
+            return rect.height > bounds.height / 2 && Math.abs(rect.x + rect.width / 2 - bounds.x) < 10;
+          }), bounds);
+          assert.ok(index >= 0, 'Missing secondary side bar divider');
+          const sash = await sashes.nth(index).boundingBox();
+          const x = sash.x + sash.width / 2, y = sash.y + sash.height / 2;
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + bounds.width - width, y, { steps: 10 });
+          await page.mouse.up();
+          await until(() => aux.boundingBox(), rect => Math.abs(rect.width - width) < 4, 'Sidebar resize did not settle', 5000);
+        };
+        await resizeSidebar(445);
+        await bar.getByText(labels[0], { exact: true }).click();
+        await active.getByText(labels[0], { exact: true }).waitFor();
+        await active.locator('.tab-connected-edge').waitFor({ state: 'attached' });
+        await resizeSidebar(248);
+        await selectOverflow(labels.at(-1));
+        await toggleRight.click();
+        await aux.waitFor({ state: 'hidden' });
+        await toggleRight.click();
+        await active.getByText(labels.at(-1), { exact: true }).waitFor();
+        await shot('sidebar-narrow');
+        await resizeSidebar(445);
+        const output = bar.getByText(labels[1], { exact: true });
+        if (await output.isVisible()) await output.click();
+        else await selectOverflow(labels[1]);
+        await active.getByText(labels[1], { exact: true }).waitFor();
+        await maximize.click();
+        await page.locator('.part.editor').first().waitFor({ state: 'hidden', timeout: 5000 });
+        await expectDocked();
+        await shot('sidebar-maximized');
+        await maximize.click();
+        await page.locator('.part.editor').first().waitFor({ timeout: 5000 });
+        await until(() => aux.boundingBox(), rect => Math.abs(rect.width - 445) < 4, 'Restore did not recover sidebar width', 5000);
+        await expectDocked();
+        await toggleRight.click();
+        await aux.waitFor({ state: 'hidden' });
+        await toggleRight.click();
+        await active.getByText(labels[1], { exact: true }).waitFor();
+        for (const [style, theme] of [['light', 'Default Light Modern'], ['dark', 'Default Dark Modern']]) {
+          await call({ action: 'theme', theme });
+          await page.locator(`.monaco-workbench.${style === 'light' ? 'vs' : 'vs-dark'}`).first().waitFor();
+          await expectDocked();
+          const [endTab, expand, hide, bounds] = await Promise.all([more, maximize, toggleRight, aux].map(item => item.boundingBox()));
+          assert.ok(endTab.x + endTab.width <= expand.x && hide.x + hide.width <= bounds.x + bounds.width + 1);
+          await page.mouse.move(640, 500);
+          await shot(`sidebar-${style}`);
+        }
+        await call({ action: 'configure', key: 'workbench.secondarySideBar.showLabels', value: false });
+        await bar.locator('.action-item.checked.icon').waitFor();
+        await call({ action: 'configure', key: 'workbench.secondarySideBar.showLabels', value: true });
+        await active.getByText(labels[1], { exact: true }).waitFor();
+        // Simulate the reserved system-button rectangle inside the native title bar.
+        await toolbar.evaluate(node => {
+          const buttons = document.createElement('div');
+          buttons.className = 'window-controls-container';
+          buttons.dataset.testControls = 'true';
+          buttons.style.cssText = 'width:138px;display:flex';
+          node.parentElement.querySelector('.studio-project-account').after(buttons);
+        });
+        const system = page.locator('.titlebar-right [data-test-controls]');
+        await until(async () => {
+          const tab = await row.boundingBox(), buttons = await toolbar.boundingBox();
+          return tab.x + tab.width <= buttons.x + 1;
+        }, Boolean, 'Sidebar tabs cover Windows title actions', 5000);
+        await expectDocked();
+        const windowsAccount = await expectProfile();
+        assert.ok(windowsAccount.x + windowsAccount.width <= (await system.boundingBox()).x);
+        await resizeSidebar(248);
+        await dockedTitle.waitFor({ state: 'hidden', timeout: 5000 });
+        await active.click({ trial: true, timeout: 3000 });
+        await shot('sidebar-windows-narrow');
+        await toggleRight.click();
+        await aux.waitFor({ state: 'hidden' });
+        await toggleRight.click();
+        await aux.waitFor();
+        await resizeSidebar(300);
+        await system.evaluate(node => node.remove());
+        await expectDocked();
+        check(`${language}: connected sidebar tabs, resizing, overflow, hide/restore, themes and icon preference`);
+        continue;
+      }
+      await toggleRight.click();
+      await aux.waitFor({ state: 'hidden' });
+      await toolbar.locator('.codicon-auxiliarybar-right-off-layout-icon').waitFor({ timeout: 5000 });
+      await maximize.waitFor({ state: 'hidden' });
+      assert.ok(await toolbar.evaluate(node => parseFloat(getComputedStyle(node, '::before').width) > 0));
+      await page.mouse.move(640, 500);
+      await shot('sidebar-closed');
+      await toggleRight.click();
+      await aux.waitFor();
+      await toolbar.locator('.codicon-auxiliarybar-right-layout-icon').waitFor({ timeout: 5000 });
+      await toggleRight.click();
+      await aux.waitFor({ state: 'hidden' });
+      await toggleRight.click();
+      await expectDocked();
+      const overview = page.locator('.part.editor .editor-container .studio-start:visible');
+      await dock.locator('.studio-project-name').click();
+      await overview.waitFor();
+      await overview.locator('.lp-detail-head').first().waitFor();
+      await dock.locator('.studio-project-name').click();
+      assert.equal(await page.locator('.quick-input-widget:visible').count(), 0);
+      const inactiveTab = page.locator('.studio-title-tabs .tab:not(.active):not(.selected)').first();
+      const [tab, fill] = await Promise.all([inactiveTab.boundingBox(), inactiveTab.locator('.tab-fill').boundingBox()]);
+      assert.ok(tab && fill && fill.height >= tab.height - 2 && fill.height < tab.height && fill.width < tab.width,
+        'Inactive editor tabs should fill the title row with a narrow gutter on each side');
+      await shot('overview');
+      await command('workbench.action.closeActiveEditor');
+      await overview.waitFor({ state: 'hidden' });
+      await command('studio.internalUpdateAccountMenuState', { ...account, hasAccount: false, status: 'signed-out' });
+      assert.equal(await photo.count(), 0);
+      assert.equal(await profile.evaluate(node => getComputedStyle(node, '::before').display !== 'none'), true);
+      await expectProfile();
+      await command('studio.internalUpdateAccountMenuState', account);
+      assert.ok(await page.locator('.studio-project-header .studio-activity-label:visible').count() >= 2);
+      const clipped = await page.locator('.studio-project-header .studio-activity-label:visible').evaluateAll(labels => labels.flatMap(label => {
+        const rect = label.getBoundingClientRect(), errors = [];
+        if (rect.height < 15 || label.scrollHeight > label.clientHeight + 1) errors.push([label.textContent, rect.height, label.scrollHeight, getComputedStyle(label).lineHeight]);
+        for (let node = label.parentElement; node && !node.classList.contains('part'); node = node.parentElement) {
+          const box = node.getBoundingClientRect(), style = getComputedStyle(node);
+          if (rect.bottom > box.bottom + 1 || rect.top < box.top - 1) errors.push([node.className, box.height, style.maxHeight, style.overflow]);
+        }
+        return errors;
+      }));
+      assert.deepEqual(clipped, []);
+      await page.locator('.studio-title-tabs .tab.active').click({ trial: true, timeout: 5000 });
+      await command('workbench.action.positionPanelTop');
+      await command('workbench.action.alignPanelJustify');
+      if (!(await partState()).panel.visible) await command('workbench.action.togglePanel');
+      const panel = page.locator('.part.panel');
+      await panel.waitFor();
+      await shot('ide-panel');
+      const panelRect = await panel.boundingBox();
+      const panelHit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.part')?.classList.contains('panel'),
+        { x: panelRect.x + 60, y: panelRect.y + 16 });
+      assert.equal(panelHit, true, 'Project navigation must not mask the upper panel');
+      await command('workbench.action.alignPanelCenter');
+      await command('workbench.action.positionPanelBottom');
+      await command('workbench.action.closePanel');
+      await expectRail(true);
+      for (const position of ['bottom', 'hide', 'default', 'top']) {
+        await command(`workbench.action.activityBarLocation.${position}`);
+        await expectRail(position === 'top');
+        await expectProfile();
+      }
+      const panelWasVisible = await panel.isVisible();
+      await togglePanel.click();
+      await panel.waitFor({ state: panelWasVisible ? 'hidden' : 'visible' });
+      await toolbar.locator(panelWasVisible ? '.codicon-panel-layout-icon-off' : '.codicon-panel-layout-icon').waitFor({ timeout: 5000 });
+      await togglePanel.click();
+      await panel.waitFor({ state: panelWasVisible ? 'visible' : 'hidden' });
+      const assertEditorBounds = async () => {
+        await page.waitForFunction(() => {
+          const strips = [...document.querySelectorAll('.studio-title-tabs')].filter(node => node.getBoundingClientRect().width);
+          const tools = document.querySelector('.part.titlebar .titlebar-right .action-toolbar-container').getBoundingClientRect();
+          return strips.length > 0 && strips.every(node => {
+            const group = node.closest('.editor-group-container').getBoundingClientRect(), box = node.getBoundingClientRect();
+            return box.left >= group.left - 1 && box.right <= group.right + 1 && box.right <= tools.left + 1
+              && Math.abs(box.right - Math.min(group.right, tools.left)) <= 6;
+          });
+        }, undefined, { timeout: 5000 });
+      };
+      await assertEditorBounds();
+      const splitRight = page.locator('.studio-title-tabs .editor-actions .codicon-split-horizontal').first();
+      await splitRight.click({ timeout: 5000 });
+      await until(() => page.locator('.part.editor .editor-group-container:visible').count(), count => count === 2, 'Could not split the editor');
+      const strips = page.locator('.studio-title-tabs:visible');
+      await until(() => strips.count(), count => count === 2, 'Missing split title strips', 5000);
+      await assertEditorBounds();
+      await shot('split');
+      for (const index of [0, 1]) await strips.nth(index).locator('.tab.active').click();
+      const columns = await strips.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()).sort((a, b) => a.x - b.x));
+      assert.ok(Math.abs(columns[0].right - columns[1].left) < 2 && columns[0].top === columns[1].top, JSON.stringify(columns));
+      const originalAux = await aux.boundingBox();
+      const resizeRight = async width => {
+        const current = await aux.boundingBox();
+        const divider = await page.locator('.monaco-workbench > .monaco-grid-view .monaco-sash.vertical').evaluateAll((nodes, edge) =>
+          nodes.map(node => node.getBoundingClientRect()).find(rect => rect.height > 400 && Math.abs(rect.x + rect.width / 2 - edge) < 6)?.toJSON(), current.x);
+        assert.ok(divider, 'The right sidebar must have a draggable divider');
+        const x = divider.x + divider.width / 2, y = divider.y + divider.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + current.width - width, y, { steps: 10 });
+        await page.mouse.up();
+        await page.mouse.move(680, 360);
+        await until(() => aux.boundingBox(), rect => Math.abs(rect.width - width) < 2, 'Right sidebar did not resize', 5000);
+        await assertEditorBounds();
+      };
+      await resizeRight(originalAux.width + 164);
+      await shot('split-wide-sidebar');
+      await resizeRight(originalAux.width);
+      await toggleRight.click(); await aux.waitFor({ state: 'hidden' });
+      await assertEditorBounds();
+      await toggleRight.click(); await aux.waitFor();
+      await assertEditorBounds();
+      await strips.last().locator('.editor-actions .codicon-toolbar-more').click();
+      await page.locator('.context-view .monaco-menu:visible').first().waitFor();
+      await page.keyboard.press('Escape');
+      const closeGroup = strips.last().locator('.editor-layout-actions .codicon-close');
+      assert.equal(await closeGroup.evaluate(node => getComputedStyle(node.closest('.editor-layout-actions')).getPropertyValue('-webkit-app-region')), 'no-drag');
+      await closeGroup.click({ timeout: 5000 });
+      await until(() => strips.count(), count => count === 1, 'Close Group did not remove the second column', 5000);
+      assert.equal(await aux.isVisible(), true);
+      await assertEditorBounds();
+      await splitRight.click({ timeout: 5000 });
+      await until(() => strips.count(), count => count === 2, 'Could not split again', 5000);
+      const active = page.locator('.part.editor .editor-group-container.active .studio-title-tabs');
+      const activeStrip = await active.elementHandle();
+      await page.locator('.part.editor .editor-group-container:not(.active) .studio-title-tabs .editor-layout-actions .codicon-close').click({ timeout: 5000 });
+      await until(() => strips.count(), count => count === 1, 'Inactive group did not close', 5000);
+      assert.equal(await activeStrip.evaluate(node => node.isConnected), true, 'Closing the inactive group must not remove the selected group');
+      assert.equal(await strips.locator('.tab.dirty').count(), 1);
+      check(`${language}: split, More and Close Group stay within editor columns; the two layout toggles work independently`);
+      await page.locator('.studio-title-tabs .tab.active').waitFor();
+      await search.click();
+      await page.locator('.quick-input-widget input').first().waitFor();
+      await page.keyboard.press('Escape');
+      await dock.locator('.studio-sidebar-toggle').click();
+      await expectRail(false);
+      await expectProfile();
+      await shot('ide-compact');
+      await dock.locator('.studio-sidebar-toggle').click();
+      await expectRail(true);
+      await (await runMenu()).run.click();
+      assert.equal(await (await projectFrame()).locator('#web-account:visible').count(), 0);
+      await (await runMenu()).inSteam.click();
+      await page.locator('.studio-mode-switcher.steam[aria-busy=false]').waitFor();
+      const frame = await projectFrame();
+      await frame.locator('#app[data-studio-window-chrome]').waitFor();
+      if (!await frame.locator('#hide-menu').isVisible()) await frame.locator('#menu-toggle').click();
+      await expectRail(true);
+      const menu = frame.locator('#project-menu');
+      assert.ok(Math.abs((await menu.boundingBox()).width - (await dock.boundingBox()).width) <= 2);
+      await frame.locator('#message').fill('Preserve this draft.');
+      assert.equal(await frame.locator('#web-account:visible').count(), 0);
+      await expectProfile(true);
+      await shot('steam');
+      await command('setContext', 'studio.accountAvailable', true);
+      const openSteamAccount = async () => {
+        await profile.click();
+        const popup = page.locator('.studio-account-menu');
+        await popup.locator('[data-command="studio.openAccount"]').click({ trial: true, timeout: 5000 });
+        await page.keyboard.press('Escape');
+        await popup.waitFor({ state: 'hidden' });
+        assert.equal(await frame.locator('#message').inputValue(), 'Preserve this draft.');
+      };
+      await openSteamAccount();
+      await dock.locator('.studio-project-name').click();
+      await overview.waitFor();
+      await shot('steam-overview');
+      assert.equal(await frame.locator('#message').inputValue(), 'Preserve this draft.');
+      await command('workbench.action.closeActiveEditor');
+      await overview.waitFor({ state: 'hidden' });
+      if (await toggleTools.getAttribute('aria-expanded') === 'true') {
+        await toggleTools.click();
+        await aux.waitFor({ state: 'hidden', timeout: 5000 });
+      }
+      await frame.locator('#hide-menu').click();
+      await expectRail(false);
+      await expectProfile(true);
+      await frame.locator('#menu-toggle').click();
+      await expectRail(true);
+      await command('studio.internalOpenSteamTool', 'editor');
+      await page.locator('.studio-steam-tab.active[data-tab=editor]').waitFor();
+      const files = page.locator('.studio-steam-toggle-files');
+      await files.click();
+      await page.locator('.studio-steam-code-sidebar .part.sidebar').waitFor();
+      await expectProfile(true);
+      await files.click();
+      await page.locator('.studio-steam-code-sidebar .part.sidebar').waitFor({ state: 'hidden' });
+      await openSteamAccount();
+      await shot('tools');
+      await page.setViewportSize({ width: 1100, height: 560 });
+      await expectRail(true);
+      await frame.locator('#project-info').click();
+      const info = frame.locator('dialog.project-information-dialog[open]');
+      await info.waitFor();
+      const infoBox = await info.boundingBox(), railBox = await dock.boundingBox();
+      await shot('steam-dialog');
+      assert.ok(infoBox.y >= railBox.y + railBox.height || infoBox.x >= railBox.x + railBox.width, JSON.stringify({ infoBox, railBox }));
+      await info.locator(':scope > header > button').last().click();
+      await info.waitFor({ state: 'hidden' });
+      await page.setViewportSize({ width: 810, height: 640 });
+      await expectRail(false);
+      await expectProfile(true);
+      await shot('narrow');
+      // The browser workbench has no Electron overlay. Mount the same reserved
+      // rectangle inside the real tools row, without driving any desktop UI.
+      const toolsTitle = page.locator('.part.auxiliarybar > .title');
+      await toolsTitle.evaluate(node => {
+        const system = document.createElement('div');
+        system.className = 'window-controls-container';
+        system.dataset.testControls = 'true';
+        system.style.width = '138px';
+        // Playwright's viewport can match screen.height (browser fullscreen).
+        system.style.display = 'flex';
+        node.querySelector('.studio-steam-tools-chrome').appendChild(system);
+      });
+      const reserved = toolsTitle.locator('[data-test-controls]');
+      const activeTool = toolsTitle.locator('.studio-steam-tab.active');
+      await until(async () => {
+        const system = await reserved.boundingBox(), active = await activeTool.boundingBox();
+        return system && active && active.y >= system.y + system.height - 1;
+      }, Boolean, 'Native buttons must have a separate row in a narrow Steam tool area', 3000);
+      for (const button of [activeTool.locator('[role=tab]'), toolsTitle.locator('.studio-steam-add-tab'), files, toggleTools]) {
+        await button.click({ trial: true, timeout: 3000 });
+      }
+      await profile.click({ trial: true, timeout: 3000 });
+      const windowsProfile = await profile.boundingBox(), system = await reserved.boundingBox();
+      assert.ok(windowsProfile.x + windowsProfile.width <= system.x && windowsProfile.y + windowsProfile.height <= system.y + system.height);
+      const fileBar = await page.locator('.studio-steam-editors:visible .tabs-container').first().boundingBox();
+      const header = await toolsTitle.boundingBox();
+      assert.ok(fileBar.y >= header.y + header.height - 1, 'The second tools row must not cover the file tabs');
+      await shot('windows-tools');
+      await page.setViewportSize({ width: 1440, height: 800 });
+      await until(async () => (await toolsTitle.boundingBox())?.height, height => height === 52, 'The wide tools row did not return');
+      await reserved.evaluate(node => node.remove());
+      await page.setViewportSize({ width: 810, height: 640 });
+      await until(partState, state => state.auxiliarybar.width === 280, 'Steam tools did not finish resizing', 5000);
+      await expectRail(false);
+      assert.equal(await dockedTitle.count(), 0);
+      await toggleTools.click();
+      await aux.waitFor({ state: 'hidden', timeout: 5000 });
+      await expectRail(true);
+      await call({ action: 'theme', theme: 'Default Dark Modern' });
+      await page.locator('.monaco-workbench.vs-dark').waitFor();
+      await shot('dark');
+      await ide.click();
+      await page.locator('.studio-mode-switcher:not(.steam)[aria-busy=false]').waitFor();
+      await page.setViewportSize({ width: 1440, height: 960 });
+      await expectRail(true);
+      await expectProfile();
+      assert.ok(await photo.evaluate((image, initial) => image === initial, initialPhoto), 'The same account must survive IDE and Steam mode changes');
+      check(`${language}: one fixed account avatar, no footer or settings gear, including narrow Windows and Steam tool layouts`);
+      assert.ok((await call({ action: 'state' })).groups.flatMap(group => group.tabs).some(tab => tab.dirty));
+      await steam.click();
+      assert.equal(await (await projectFrame()).locator('#message').inputValue(), 'Preserve this draft.');
+      assert.ok(!consoleMessages.some(message => /Maximum call stack size exceeded|Splitview: Failed to set visible view/.test(message)),
+        'Hiding a Steam tool must not activate its embedded editor and reopen the sidebar');
+      check(`${language}: native project header, sidebar, command picker, tool editor, responsive layout and preserved drafts`);
+      continue;
+    }
     if (attachmentPreviewOnly) {
       const name = 'assistant-attachment.xlsx', cell = 'Assistant XLSX preview';
       const client = path.join(directory, 'browser-input'), clientFolder = path.join(client, 'browser-folder');
@@ -486,7 +1018,8 @@ export default executor;`);
       // A transient local host can exit when its webview is replaced.
       const html = frameHeld ? '' : await fetch(route.request().url(), { signal: AbortSignal.timeout(5_000) })
         .then(response => response.text()).catch(() => '');
-      if (!frameHeld && html.includes(`content="projects/${manifest.id}/entries/main"`)) {
+      const storageKey = /<meta name="steamharness-project" content="([^"]+)"/.exec(html)?.[1];
+      if (!frameHeld && storageKey?.replaceAll('\\', '/') === `projects/${manifest.id}/entries/main`) {
         frameHeld = true; await frameGate;
       }
       await route.continue();
@@ -551,7 +1084,7 @@ export default executor;`);
       assert.equal(await page.locator('.studio-mode-switcher').getAttribute('aria-busy'), 'true');
       assert.equal(await page.locator('html.studio-mode-transition').count(), 0);
       await page.screenshot({ path: path.join(proof, `${language}-loading.png`) });
-      await page.locator('.studio-mode-toggle').click();
+      await ide.click();
       await until(() => page.locator('.studio-mode-switcher').getAttribute('aria-busy'), value => value === 'false', 'IDE waited for the blocked project iframe');
       assert.equal(await steam.getAttribute('aria-pressed'), 'false');
       assert.equal(await page.locator('.studio-mode-loading').isVisible(), false);
@@ -586,19 +1119,19 @@ export default executor;`);
     await toggleTools.click();
     await until(partState, state => state.auxiliarybar.visible, 'Tools did not open on request');
     const toolsGrid = page.locator('.studio-steam-tools:visible');
-    await toolsGrid.locator('.studio-steam-tool[data-tool="info"]').waitFor();
-    assert.equal(await toolsGrid.locator('.studio-steam-tool').count(), platform ? 10 : 8);
-    for (const tool of ['login', 'versions']) {
-      assert.equal(await toolsGrid.locator(`.studio-steam-tool[data-tool="${tool}"]`).count(), Number(platform), tool);
-    }
+    await toolsGrid.locator('.studio-steam-tool[data-tool="editor"]').waitFor();
+    assert.equal(await toolsGrid.locator('.studio-steam-tool[data-tool="info"]').count(), 0);
+    assert.deepEqual(await toolsGrid.locator('.studio-steam-tool').evaluateAll(nodes => nodes.map(node => node.dataset.tool)),
+      ['editor', 'settings', 'login', 'assistant', 'trace', 'terminal', 'browser', 'project']);
     assert.equal(await toggleTools.getAttribute('aria-label'), language === 'en' ? 'Hide Tools' : '隐藏工具区');
     assert.equal(await toggleTools.getAttribute('aria-expanded'), 'true');
     const trailingControl = await toggleTools.evaluate(toggle => {
       const rect = toggle.getBoundingClientRect();
-      const siblings = [...toggle.parentElement.children].filter(element => element !== toggle && !element.classList.contains('window-controls-container'));
-      return siblings.every(element => !element.getBoundingClientRect().width || element.getBoundingClientRect().right <= rect.left + 1);
+      const avatar = toggle.parentElement.querySelector('.studio-project-account');
+      const siblings = [...toggle.parentElement.children].filter(element => element !== toggle && element !== avatar && !element.classList.contains('window-controls-container'));
+      return avatar?.getBoundingClientRect().left >= rect.right && siblings.every(element => !element.getBoundingClientRect().width || element.getBoundingClientRect().right <= rect.left + 1);
     });
-    assert.equal(trailingControl, true, 'Tool visibility control must follow the other titlebar actions');
+    assert.equal(trailingControl, true, 'Tool visibility control must follow tool actions and precede the account');
     assert.equal(await page.locator('.titlebar-right .action-toolbar-container :is(.codicon-close, .codicon-split-editor, .codicon-split-editor-vertical)').count(), 0);
     check(`${language}: Steam keeps only the trailing tools visibility control and removes other layout and runtime editor actions`);
     const geometry = await page.locator('.part.editor:not(.studio-steam-editors)').boundingBox(), toolsGeometry = await page.locator('.part.auxiliarybar').boundingBox();
@@ -633,7 +1166,7 @@ export default executor;`);
     const cleanHeader = await page.locator('.part.auxiliarybar > .title').evaluate(title => {
       const add = title.querySelector('.studio-steam-add-tab'), list = title.querySelector('.studio-steam-tab-list');
       return { addAfter: list.nextElementSibling === add, drag: getComputedStyle(title).getPropertyValue('-webkit-app-region'),
-        addDrag: getComputedStyle(add).getPropertyValue('-webkit-app-region'), controls: title.querySelectorAll('.studio-steam-tools-chrome button').length };
+        addDrag: getComputedStyle(add).getPropertyValue('-webkit-app-region'), controls: title.querySelectorAll('.studio-steam-tools-chrome .studio-steam-toggle-tools').length };
     });
     assert.deepEqual(cleanHeader, { addAfter: true, drag: 'drag', addDrag: 'no-drag', controls: 1 });
     check(`${language}: New follows the tool tab list and the visibility toggle stays on the right`);
@@ -655,8 +1188,13 @@ export default executor;`);
     };
     const assertChromeSlot = async parent => {
       await until(() => frame.locator('.studio-window-controls-slot').evaluate((slot, parent) => slot.parentElement.matches(parent), parent), Boolean, `Native controls slot did not move to ${parent}`);
+      // The iframe reports its menu width on the next animation frame. Wait for
+      // the host to process that message before comparing the two rectangles.
+      await page.waitForFunction(open => document.querySelector('.studio-steam-window-chrome')?.classList.contains('studio-rail-open') === open,
+        parent === '#project-menu', { timeout: 2000 });
       const slot = await frame.locator('.studio-window-controls-slot').boundingBox();
       const controls = await page.locator('.studio-steam-window-chrome').boundingBox();
+      assert.ok(Math.abs(slot.height - controls.height) <= 1, JSON.stringify({ slot, controls }));
       // The title slot has a small inset; it only needs to reserve all space up to the end of the native controls.
       assert.ok(slot.x >= controls.x - 1 && slot.x <= controls.x + 9 && Math.abs(slot.y - controls.y) <= 1 && slot.x + slot.width >= controls.x + controls.width - 1, JSON.stringify({ slot, controls }));
       await assertDragRegions();
@@ -758,76 +1296,85 @@ export default executor;`);
       await secondTab.dblclick();
       await until(() => secondTab.locator('.label-name').evaluate(element => getComputedStyle(element).fontStyle), value => value !== 'italic', 'Double clicking did not keep the native preview open');
       check(`${language}: native file menu targets the right-clicked tab, honors dirty-close cancellation, pins, splits and keeps previews open`);
-      await command('studio.internalOpenSteamTool', 'info');
-      await native('info').locator('.tab').waitFor();
-      const original = await visibleTool('#info-app');
-      await native('info').locator('.editor-actions .codicon-add').click();
-      await until(() => native('info').locator('.tab').count(), count => count === 2, 'The information instances did not share a native tab group');
-      const second = await visibleTool('#info-app');
+      await command('studio.internalOpenSteamTool', 'trace');
+      await native('trace').locator('.tab').waitFor();
+      const original = await visibleTool('#trace-app');
+      await native('trace').locator('.editor-actions .codicon-add').click();
+      await until(() => native('trace').locator('.tab').count(), count => count === 2, 'The trace instances did not share a native tab group');
+      const second = await visibleTool('#trace-app');
       assert.notEqual(second, original);
-      const originalInfoTab = native('info').locator('.tab').first();
-      await originalInfoTab.click();
-      assert.equal(await visibleTool('#info-app'), original);
-      const infoLabels = await native('info').locator('.tab').allTextContents();
-      assert.equal(infoLabels.some(label => label.includes('first.ts') || label.includes('second.ts')), false);
+      await second.locator('[data-mode=calls]').click();
+      await second.locator('[data-mode=calls][aria-pressed=true]').waitFor();
+      const originalTraceTab = native('trace').locator('.tab').first();
+      await originalTraceTab.click();
+      assert.ok(await visibleTool('#trace-app') === original, 'Switching back to the first trace tab should reuse its frame');
+      const traceLabels = await native('trace').locator('.tab').allTextContents();
+      assert.equal(traceLabels.some(label => label.includes('first.ts') || label.includes('second.ts')), false);
       await command('studio.internalOpenSteamTool', 'editor');
       assert.equal(await native('editor').locator('.tab').filter({ hasText: 'first.ts' }).count(), 1);
       assert.equal(await native('editor').locator('.tab').filter({ hasText: 'second.ts' }).count(), 1);
-      await contextMenu(page.locator('.studio-steam-tab[data-tab="info"]'));
+      await contextMenu(page.locator('.studio-steam-tab[data-tab="trace"]'));
       const categoryMenu = await menu.innerText();
       for (const label of language === 'en' ? ['Close', 'Close Others', 'Close All'] : ['关闭', '关闭其他', '全部关闭']) { assert.ok(categoryMenu.includes(label), categoryMenu); }
       assert.equal(categoryMenu.includes('Activity Bar'), false);
       await page.screenshot({ path: path.join(proof, `${language}-tool-category-menu.png`) });
       await page.keyboard.press('Escape');
       check(`${language}: tool categories have useful close actions and native instance tabs stay inside their category`);
-      await command('studio.internalOpenSteamTool', 'info');
+      await command('studio.internalOpenSteamTool', 'trace');
       for (const [theme, width] of [['Default Light Modern', 1440], ['Default Dark Modern', 1024]]) {
         await call({ action: 'theme', theme }); await page.setViewportSize({ width, height: 760 });
-        await original.locator('#info-app').click({ trial: true });
+        await original.locator('#trace-app').click({ trial: true });
         await page.waitForTimeout(200);
         await page.screenshot({ path: path.join(proof, `${language}-native-tool-tabs-${width}.png`) });
       }
       await page.setViewportSize({ width: 1440, height: 960 });
       await command('studio.enterIdeMode'); await command('studio.enterSteamMode');
-      await until(() => native('info').locator('.tab').count(), count => count === 2, 'Mode switching lost a native tool tab');
-      assert.equal(await visibleTool('#info-app'), original);
-      await native('info').locator('.tab').last().click();
-      assert.equal(await visibleTool('#info-app'), second);
+      if (await toggleTools.getAttribute('aria-expanded') === 'false') await toggleTools.click();
+      await until(() => native('trace').locator('.tab').count(), count => count === 2, 'Mode switching lost a native tool tab');
+      assert.equal(await originalTraceTab.getAttribute('aria-selected'), 'true');
+      const firstRestored = await visibleTool('#trace-app');
+      await firstRestored.locator('[data-mode=duration][aria-pressed=true]').waitFor();
+      await native('trace').locator('.tab').last().click();
+      const secondRestored = await visibleTool('#trace-app');
+      assert.notEqual(secondRestored, firstRestored);
+      await secondRestored.locator('[data-mode=calls][aria-pressed=true]').waitFor();
       await rm(readyFile, { force: true }); await call({ action: 'reload' });
       bridge = await until(readReady, value => value.port || value.error, 'Reloaded test bridge did not start', 120_000);
       assert.equal(bridge.error, undefined);
-      await until(() => native('info').locator('.tab').count(), count => count === 2, 'Reload lost a native tool tab', 120_000);
-      await visibleTool('#info-app');
-      await native('info').locator('.tab').first().click();
-      await visibleTool('#info-app');
-      check(`${language}: native tools preserve independent instances and selection across themes, narrow windows, IDE round trips and reload`);
-      await command('studio.internalOpenSteamTool', 'trace');
+      await page.locator('.studio-mode-switcher.steam[aria-busy=false]').waitFor();
+      if (await toggleTools.getAttribute('aria-expanded') === 'false') await toggleTools.click();
+      await until(() => native('trace').locator('.tab').count(), count => count === 2, 'Reload lost a native tool tab', 120_000);
       await visibleTool('#trace-app');
-      await contextMenu(page.locator('.studio-steam-tab[data-tab=trace]'));
+      await native('trace').locator('.tab').first().click();
+      await visibleTool('#trace-app');
+      check(`${language}: native tools preserve independent instances and selection across themes, narrow windows, IDE round trips and reload`);
+      await command('studio.internalOpenSteamTool', 'assistant');
+      await visibleTool('#app');
+      await contextMenu(page.locator('.studio-steam-tab[data-tab=assistant]'));
       await menu.getByText(language === 'en' ? 'Close' : '关闭', { exact: true }).click();
-      await until(() => page.locator('.studio-steam-tab[data-tab=trace]').count(), count => count === 0, 'Category Close did not remove its tool');
-      await contextMenu(page.locator('.studio-steam-tab[data-tab=info]'));
+      await until(() => page.locator('.studio-steam-tab[data-tab=assistant]').count(), count => count === 0, 'Category Close did not remove its tool');
+      await contextMenu(page.locator('.studio-steam-tab[data-tab=trace]'));
       await menu.getByText(language === 'en' ? 'Close Others' : '关闭其他', { exact: true }).click();
       await saveDialog.waitFor(); await page.keyboard.press('Escape'); await saveDialog.waitFor({ state: 'detached' });
       assert.equal(await page.locator('.studio-steam-tab[data-tab=editor]').count(), 1);
-      assert.equal(await page.locator('.studio-steam-tab[data-tab=info]').count(), 1);
+      assert.equal(await page.locator('.studio-steam-tab[data-tab=trace]').count(), 1);
       check(`${language}: category Close executes and Close Others stops on a native unsaved-file cancellation`);
       await contextMenu(page.locator('.studio-steam-tab[data-tab=editor]'));
       await menu.getByText(language === 'en' ? 'Close' : '关闭', { exact: true }).click();
       await saveDialog.waitFor();
       await saveDialog.getByRole('button', { name: coreLabel("Don't Save", '不保存'), exact: true }).click();
       await until(() => page.locator('.studio-steam-tab[data-tab=editor]').count(), count => count === 0, 'Discarding the temporary dirty document did not close its category');
-      await command('studio.internalOpenSteamTool', 'trace');
-      await contextMenu(page.locator('.studio-steam-tab[data-tab=info]'));
+      await command('studio.internalOpenSteamTool', 'assistant');
+      await contextMenu(page.locator('.studio-steam-tab[data-tab=trace]'));
       await menu.getByText(language === 'en' ? 'Close Others' : '关闭其他', { exact: true }).click();
       await until(() => page.locator('.studio-steam-tab').count(), count => count === 1, 'Category Close Others did not leave only the clicked tool');
-      await contextMenu(page.locator('.studio-steam-tab[data-tab=info]'));
+      await contextMenu(page.locator('.studio-steam-tab[data-tab=trace]'));
       await menu.getByText(language === 'en' ? 'Close All' : '全部关闭', { exact: true }).click();
       await until(() => page.locator('.studio-steam-tab').count(), count => count === 0, 'Category Close All did not remove every tool');
       await page.locator('.studio-steam-tools h2').waitFor();
-      await command('studio.internalOpenSteamTool', 'info');
-      await visibleTool('#info-app');
-      await native('info').locator('.tab-actions .action-label').click();
+      await command('studio.internalOpenSteamTool', 'trace');
+      await visibleTool('#trace-app');
+      await native('trace').locator('.tab-actions .action-label').click();
       await page.locator('.studio-steam-tools h2').waitFor();
       assert.equal(await page.locator('.studio-steam-tab').count(), 0);
       check(`${language}: all category close actions execute, and closing the final native child returns to Open Tools`);
@@ -840,7 +1387,7 @@ export default executor;`);
       await until(async () => (await call({ action: 'state' })).terminals.length, count => count === 0, 'The shell regression must start without existing terminals');
       await command('workbench.action.terminal.new');
       await page.locator('.part.panel .integrated-terminal').waitFor();
-      await call({ action: 'terminalInput', text: `export STEAMHARNESS_MODE_TEST='native-${language}'` });
+      await call({ action: 'terminalInput', text: setTerminalProbe(`native-${language}`) });
       await command('studio.enterSteamMode'); await command('studio.internalOpenSteamTool', 'terminal');
       await native('terminal').locator('.terminal-editor').waitFor();
       await until(() => native('terminal').locator('.tab').count(), count => count === 1, 'The panel terminal did not become a native tool tab');
@@ -857,8 +1404,7 @@ export default executor;`);
       await command('studio.enterIdeMode'); await command('workbench.action.terminal.focus');
       await page.locator('.part.panel .integrated-terminal').waitFor();
       const terminalProbe = path.join(directory, 'native-terminal.txt');
-      const quotedProbe = `'${terminalProbe.replaceAll("'", "'\\''")}'`;
-      await call({ action: 'terminalInput', text: `printf '%s' "$STEAMHARNESS_MODE_TEST" > ${quotedProbe}` });
+      await call({ action: 'terminalInput', text: writeTerminalProbe(terminalProbe) });
       await until(async () => await exists(terminalProbe) ? readFile(terminalProbe, 'utf8') : undefined, value => value === `native-${language}`, 'Native tool tabs lost the existing shell session');
       await command('workbench.action.terminal.killAll');
       check(`${language}: native terminal children create and end sessions while category close and IDE round trips retain the original shell`);
@@ -898,12 +1444,12 @@ export default executor;`);
     if (process.env.STEAMHARNESS_UI_FOCUS === 'mode-motion') {
       await frame.locator('#message').fill(`Retain this draft ${language}`);
       await page.evaluate(() => {
-        const button = document.querySelector('.studio-mode-toggle'), parent = button.parentElement.parentElement;
+        const button = document.querySelector('.studio-mode-toggle');
         window.modeControlSamples = [];
         window.monitorModeControl = true;
         const sample = () => {
           window.modeControlSamples.push({ visible: button.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
-            same: button === document.querySelector('.studio-mode-toggle') && parent === button.parentElement.parentElement });
+            same: button === document.querySelector('.studio-mode-toggle') });
           if (window.monitorModeControl) requestAnimationFrame(sample);
         };
         requestAnimationFrame(sample);
@@ -911,21 +1457,21 @@ export default executor;`);
       const assertControl = async active => {
         assert.equal(await page.locator('.studio-mode-changing-layout').count(), 0, 'A finished switch must release its layout mask');
         assert.equal(await steam.getAttribute('aria-pressed'), String(active));
-        assert.equal(await steam.getAttribute('aria-label'), language === 'en'
-          ? active ? 'Switch to IDE Mode' : 'Switch to Steam Mode'
-          : active ? '切换到 IDE 模式' : '切换到 Steam 模式');
+        assert.equal(await ide.getAttribute('aria-pressed'), String(!active));
+        assert.equal(await steam.getAttribute('aria-label'), language === 'en' ? 'Switch to Steam Mode' : '切换到 Steam 模式');
+        assert.equal(await ide.getAttribute('aria-label'), language === 'en' ? 'Switch to IDE Mode' : '切换到 IDE 模式');
         const geometry = await page.locator('.studio-mode-switcher').evaluate(element => {
-          const rect = element.getBoundingClientRect(), thumb = element.querySelector('.studio-mode-thumb').getBoundingClientRect();
-          return { width: rect.width, left: rect.left, right: rect.right, thumb: thumb.left - rect.left };
+          const rect = element.getBoundingClientRect();
+          const [first, second] = [...element.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+          return { width: rect.width, left: rect.left, right: rect.right, separate: first.width > 0 && first.right <= second.left && second.width > 0 };
         });
-        assert.ok(geometry.width < 110 && geometry.left >= 0 && geometry.right <= 800, JSON.stringify(geometry));
-        assert.ok(active ? geometry.thumb > 40 : geometry.thumb < 8, JSON.stringify(geometry));
+        assert.ok(geometry.separate && geometry.left >= 0 && geometry.right <= 800, JSON.stringify(geometry));
       };
       for (const theme of ['Default Dark Modern', 'Default Light Modern']) {
         assert.equal(await call({ action: 'theme', theme }), theme);
         await page.locator(`.monaco-workbench.${theme.includes('Dark') ? 'vs-dark' : 'vs'}`).waitFor();
         for (const active of [false, true, false, true]) {
-          await steam.click();
+          await (active ? steam : ide).click();
           await until(() => page.locator('.studio-mode-switcher').getAttribute('aria-busy'), value => value === 'false', 'Mode animation did not finish');
           await assertControl(active);
           if (active) assert.equal(await frame.locator('#message').inputValue(), `Retain this draft ${language}`);
@@ -938,6 +1484,7 @@ export default executor;`);
         assert.ok(transitions.some(effect => effect.frames[0].transform === distance && effect.frames[0].opacity === 0));
       }
       for (const part of ['titlebar', 'statusbar', 'sidebar', 'activitybar', 'webview-overlay-content']) {
+        if (before[part]?.visible === false) continue;
         assert.ok(transitions.some(effect => effect.part.includes(part) && effect.frames[1].opacity === 0), `${part} must exit before it is hidden`);
       }
       await writeFile(path.join(proof, `${language}-transitions.json`), JSON.stringify(transitions, null, 2));
@@ -1074,7 +1621,7 @@ export default executor;`);
       await page.setViewportSize({ width: 1440, height: 960 });
       await toggleTools.click(); await assertToolsWidth(600);
       check(`${language}: the actual outer divider saves its width across hiding and temporary window constraints`);
-      for (const tool of ['info', 'trace', 'terminal']) {
+      for (const tool of ['assistant', 'trace', 'terminal']) {
         await command('studio.internalOpenSteamTool', tool); await assertToolsWidth(600);
       }
       const widthFile = path.join(project, 'width-check.txt'); await writeFile(widthFile, 'Tools width regression.');
@@ -1161,16 +1708,18 @@ export default executor;`);
           await closeDialog(projectInformation);
         }
       }
-      for (const selector of ['#project-info', '#tools']) {
-        await frame.locator(selector).click();
-        const dialog = frame.locator('dialog[open]'); await assertDialogFits(dialog); await closeDialog(dialog);
-      }
+      await frame.locator('#project-info').click();
+      await assertDialogFits(projectInformation);
+      await projectInformation.locator('button[data-tab=tools]').click();
+      await projectInformation.locator('[data-section=tools]:visible').waitFor();
+      await assertDialogFits(projectInformation);
+      await closeDialog(projectInformation);
     }
     check(`${language}: configurations, nested field editors, rename, information and permissions clear window controls with menus and tools open or closed at short and narrow sizes`);
     await page.setViewportSize({ width: 1440, height: 960 });
     if (await toggleTools.getAttribute('aria-expanded') !== 'true') { await toggleTools.click(); }
     if (await frame.locator('#hide-menu').isVisible()) { await frame.locator('#hide-menu').click(); }
-    await page.setViewportSize({ width: 1100, height: 960 });
+    await page.setViewportSize({ width: 960, height: 960 });
     await frame.locator('#menu-toggle').click();
     await assertChromeSlot('.project-title');
     await page.setViewportSize({ width: 1440, height: 960 });
@@ -1187,7 +1736,7 @@ export default executor;`);
       assert.equal(frame.isDetached(), false);
     }
     check(`${language}: split, new group, layout, move, copy and join commands preserve the runtime surface`);
-    const toolSelectors = { info: '#info-app', assistant: '#app', ...(platform ? { versions: '#versions-app' } : {}), trace: '#trace-app' };
+    const toolSelectors = { assistant: '#app', trace: '#trace-app' };
     const visibleToolFrame = selector => until(async () => {
       for (const candidate of page.frames()) {
         if (candidate === frame || !await candidate.locator(selector).count().catch(() => 0)) { continue; }
@@ -1231,7 +1780,7 @@ export default executor;`);
       check(`${language}: ${instance} Assistant keeps the input and Send visible across eight window sizes with empty and multiline drafts`);
     };
     await command('studio.openSteamTools');
-    assert.equal(await page.locator('.studio-steam-tool[data-tool="versions"]').count(), Number(platform));
+    assert.equal(await page.locator('.studio-steam-tool[data-tool="versions"]').count(), 0);
     for (const tool of [...Object.keys(toolSelectors), 'terminal']) {
       await command('studio.openSteamTools'); await page.locator(`.studio-steam-tool[data-tool="${tool}"]`).click();
       if (tool === 'terminal') {
@@ -1250,15 +1799,15 @@ export default executor;`);
 
     const tabList = page.locator('.studio-steam-tab-list');
     const toolTabs = tabList.locator('.studio-steam-tab:not([data-tab^="editor:"])');
-    const expectedToolTabs = platform ? 6 : 5;
+    const expectedToolTabs = 4;
     assert.equal(await toolTabs.count(), expectedToolTabs);
-    await page.locator('.studio-steam-tab[data-tab=trace] .studio-steam-tab-select').click();
-    await page.locator('.studio-steam-tab[data-tab=info] .studio-steam-tab-close').click();
+    await page.locator('.studio-steam-tab[data-tab=assistant] .studio-steam-tab-select').click();
+    await page.locator('.studio-steam-tab[data-tab=trace] .studio-steam-tab-close').click();
     assert.equal(await toolTabs.count(), expectedToolTabs - 1);
     await page.locator('.studio-steam-add-tab').click();
     // Native menus suppress mouse-up for their first 100ms to avoid accidental selections.
     await page.waitForTimeout(150);
-    await page.locator('.context-view').getByText(language === 'en' ? 'Project Information' : '项目信息', { exact: true }).click();
+    await page.locator('.context-view').getByText(language === 'en' ? 'Run Trace' : '运行追踪', { exact: true }).click();
     await until(() => toolTabs.count(), value => value === expectedToolTabs, 'Add menu did not restore the closed tool tab');
     await command('studio.internalOpenSteamTool', 'trace');
     assert.equal(await toolTabs.count(), expectedToolTabs);
@@ -1288,7 +1837,7 @@ export default executor;`);
       assert.equal(frame.isDetached(), false);
       assert.ok((await call({ action: 'state' })).groups.find(group => group.column === 1).tabs.some(tab => tab.active && tab.viewType?.endsWith('studio.project')));
     }
-    await command('studio.internalOpenSteamTool', 'info');
+    await command('studio.internalOpenSteamTool', 'trace');
     check(`${language}: each available tool view creates independent child tabs with working selection and close`);
 
     const savedTabLabels = await tabList.locator('[role=tab]').allTextContents();
@@ -1308,15 +1857,15 @@ export default executor;`);
     };
     await assertToolsToggle();
     assert.deepEqual(await tabList.locator('[role=tab]').allTextContents(), savedTabLabels);
-    assert.equal(await page.locator('.studio-steam-tab.active').getAttribute('data-tab'), 'info');
+    assert.equal(await page.locator('.studio-steam-tab.active').getAttribute('data-tab'), 'trace');
     check(`${language}: the trailing toggle hides and restores tools without losing tabs, the selected tool or the live runtime`);
 
-    const tabStyle = await toolTabs.first().evaluate(element => {
-      const style = getComputedStyle(element), next = element.nextElementSibling;
-      return { radius: parseFloat(style.borderRadius), gap: next.getBoundingClientRect().left - element.getBoundingClientRect().right,
-        filled: style.backgroundColor !== 'rgba(0, 0, 0, 0)', height: element.getBoundingClientRect().height };
+    const tabStyle = await tabList.locator('.studio-steam-tab.active').evaluate(element => {
+      const style = getComputedStyle(element);
+      return { underline: parseFloat(style.borderBottomWidth), color: style.borderBottomColor,
+        selected: element.querySelector('[role=tab]').getAttribute('aria-selected'), height: element.getBoundingClientRect().height };
     });
-    assert.ok(tabStyle.radius >= 4 && tabStyle.gap >= 6 && tabStyle.filled && tabStyle.height >= 24, JSON.stringify(tabStyle));
+    assert.ok(tabStyle.underline >= 2 && tabStyle.color !== 'rgba(0, 0, 0, 0)' && tabStyle.selected === 'true' && tabStyle.height >= 44, JSON.stringify(tabStyle));
     const headerSpace = await page.locator('.part.auxiliarybar > .title').evaluate(element => ({
       width: element.clientWidth, tabs: element.querySelector('.studio-steam-tabs').getBoundingClientRect().width,
       actions: element.querySelector('.title-actions').getBoundingClientRect().width,
@@ -1326,10 +1875,13 @@ export default executor;`);
     const tabIds = await tabList.locator('.studio-steam-tab').evaluateAll(elements => elements.map(element => element.dataset.tab));
     for (const width of [1024, 800]) {
       await page.setViewportSize({ width, height: 960 });
-      const labels = await tabList.locator('.studio-steam-tab-label').evaluateAll(elements => elements.map(element => ({
-        width: element.clientWidth, scroll: element.scrollWidth, overflow: getComputedStyle(element).textOverflow,
-      })));
-      assert.ok(labels.some(label => label.scroll > label.width && label.overflow === 'ellipsis'), JSON.stringify(labels));
+      const labels = await tabList.locator('[role=tab]').evaluateAll(elements => elements.map(button => {
+        const label = button.querySelector('.studio-steam-tab-label');
+        return { active: button.getAttribute('aria-selected') === 'true', name: button.getAttribute('aria-label'),
+          width: label.clientWidth, scroll: label.scrollWidth, overflow: getComputedStyle(label).textOverflow };
+      }));
+      assert.ok(labels.length > 1 && labels.every(label => label.name && (!label.active || label.width > 0)
+        && (label.scroll <= label.width || label.overflow === 'ellipsis')), JSON.stringify(labels));
       await until(() => page.locator('.part.auxiliarybar').evaluate(sidebar => {
         const add = sidebar.querySelector('.studio-steam-add-tab').getBoundingClientRect();
         const chrome = sidebar.querySelector('.studio-steam-tools-chrome').getBoundingClientRect();
@@ -1342,9 +1894,9 @@ export default executor;`);
       await until(() => page.locator('.studio-steam-tab.active').getAttribute('data-tab'), value => value === tabIds[0], 'Keyboard navigation did not return to the first tab');
     }
     await page.setViewportSize({ width: 1440, height: 960 });
-    await command('studio.internalOpenSteamTool', 'info');
-    await page.screenshot({ path: path.join(proof, `${language}-rounded-tabs.png`) });
-    check(`${language}: rounded tool tabs retain spacing, truncate dense labels and keep the add button and keyboard navigation usable`);
+    await command('studio.internalOpenSteamTool', 'trace');
+    await page.screenshot({ path: path.join(proof, `${language}-tool-tabs.png`) });
+    check(`${language}: tool tabs retain the active underline, accessible names, add button and keyboard navigation`);
 
     const projectGroupBefore = (await call({ action: 'state' })).groups.find(group => group.column === 1);
     assert.ok(projectGroupBefore.tabs.some(tab => tab.active && tab.viewType?.endsWith('studio.project')));
@@ -1356,23 +1908,25 @@ export default executor;`);
       assert.equal(await page.locator('.studio-steam-editors:visible').isVisible(), true);
       await until(() => page.locator('.studio-steam-editors:visible').evaluate(element => {
         const rect = element.getBoundingClientRect(), parent = element.parentElement.getBoundingClientRect();
-        return getComputedStyle(element).position === 'absolute' && rect.width > 200 && rect.height > 300
+        return getComputedStyle(element).position === 'absolute' && rect.width >= 120 && rect.height > 300
+          && Math.abs(rect.width - parent.width) <= 1 && Math.abs(rect.height - parent.height) <= 1
           && rect.left >= parent.left && rect.right <= parent.right + 1
           && rect.top >= parent.top && rect.bottom <= parent.bottom + 1;
       }), Boolean, 'The tool editor must fill the visible right workspace below its tabs');
       return state;
     };
     const toolsFile = path.join(project, 'tools-only.txt'); await writeFile(toolsFile, 'Opened explicitly in the first editor column.');
-    await call({ action: 'file', path: toolsFile, column: 1 });
+    const toolsFileUri = await call({ action: 'file', path: toolsFile, column: 1 });
     const fileState = await assertProjectKept();
     await page.locator('.studio-steam-editors:visible .view-line').first().click({ trial: true });
-    assert.ok(fileState.groups.filter(group => group.column !== 1).some(group => group.tabs.some(tab => tab.uri === pathToFileURL(toolsFile).href)));
+    assert.ok(fileState.groups.filter(group => group.column !== 1).some(group => group.tabs.some(tab => tab.uri === toolsFileUri)));
     const toolsGroups = () => page.locator('.studio-steam-editors:visible .editor-group-container').count();
     const fileTabs = instanceList.locator('.tab').filter({ hasText: 'tools-only.txt' });
     const editorTab = tabList.locator('.studio-steam-tab[data-tab=editor]');
     assert.equal(await editorTab.count(), 1);
     assert.equal(await editorTab.getByRole('tab').innerText(), language === 'en' ? 'Editor' : '编辑器');
     const codeSidebar = page.locator('.studio-steam-code-sidebar .part.sidebar');
+    if (!await codeSidebar.isVisible()) await page.locator('.studio-steam-toggle-files').click();
     await codeSidebar.waitFor();
     await until(async () => {
       const sidebar = await codeSidebar.boundingBox(), editor = await page.locator('.studio-steam-editors:visible').boundingBox();
@@ -1395,9 +1949,9 @@ export default executor;`);
     await fileTabs.waitFor(); await assertProjectKept();
     await until(() => fileTabs.getAttribute('class'), value => value.includes('active'), 'A single Explorer click must show its file even when the runtime had focus');
     await fileTabs.click();
-    await until(async () => (await call({ action: 'state' })).active, value => value === pathToFileURL(toolsFile).href, 'Explorer did not activate the opened file in the extension host');
+    await until(async () => (await call({ action: 'state' })).active, value => value === toolsFileUri, 'Explorer did not activate the opened file in the extension host');
     await call({ action: 'replace', text: 'Edited and saved from the Steam Editor.' });
-    await until(async () => (await call({ action: 'state' })).documents.find(document => document.uri === pathToFileURL(toolsFile).href), document => document?.dirty && document.text === 'Edited and saved from the Steam Editor.', 'The project file did not retain the unsaved edit');
+    await until(async () => (await call({ action: 'state' })).documents.find(document => document.uri === toolsFileUri), document => document?.dirty && document.text === 'Edited and saved from the Steam Editor.', 'The project file did not retain the unsaved edit');
     const closingDirtyFile = fileTabs.locator('.tab-actions .action-label').click();
     const saveConfirmation = page.locator('.monaco-dialog-box');
     await saveConfirmation.waitFor(); await page.keyboard.press('Escape'); await closingDirtyFile;
@@ -1405,7 +1959,7 @@ export default executor;`);
     assert.equal(await fileTabs.count(), 1);
     await command('workbench.action.files.save');
     assert.equal(await readFile(toolsFile, 'utf8'), 'Edited and saved from the Steam Editor.');
-    await command('studio.internalOpenSteamTool', 'info');
+    await command('studio.internalOpenSteamTool', 'trace');
     await command('workbench.action.findInFiles');
     const searchInput = codeSidebar.locator('.search-widget .search-container textarea');
     await until(() => searchInput.evaluate(input => input === document.activeElement), Boolean, 'The native Search command must retain focus inside the right sidebar');
@@ -1417,7 +1971,7 @@ export default executor;`);
     await codeSidebar.locator('.results a.match').first().click();
     await fileTabs.waitFor(); await assertProjectKept();
     await command('workbench.files.action.showActiveFileInExplorer');
-    await page.locator('.studio-steam-tab[data-tab=info] [role=tab]').click();
+    await page.locator('.studio-steam-tab[data-tab=trace] [role=tab]').click();
     assert.equal(await codeSidebar.isVisible(), false);
     await editorTab.getByRole('tab').click();
     await fileTabs.waitFor(); await codeSidebar.waitFor();
@@ -1426,7 +1980,7 @@ export default executor;`);
     await page.screenshot({ path: path.join(proof, `${language}-editor-explorer.png`) });
     check(`${language}: Editor groups file tabs, opens project files from native Explorer and Search, saves edits, honors dirty-close cancellation and retains the sidebar across tools`);
     await fileTabs.click();
-    await until(async () => (await call({ action: 'state' })).active, value => value === pathToFileURL(toolsFile).href, 'The source tab must have focus before editor commands');
+    await until(async () => (await call({ action: 'state' })).active, value => value === toolsFileUri, 'The source tab must have focus before editor commands');
     for (const action of ['splitEditorRight', 'splitEditorDown']) {
       await command(`workbench.action.${action}`);
       await until(toolsGroups, value => value === 2, 'Tool workspace did not split');
@@ -1451,7 +2005,7 @@ export default executor;`);
       for (const candidate of page.frames()) { if (await candidate.locator('#workspace-probe').isVisible().catch(() => false)) { return candidate; } }
     }, Boolean, 'Generic webview did not open in the tool workspace');
     await probe.locator('#workspace-probe').fill('Preserve this tab state');
-    await page.locator('.studio-steam-tab[data-tab=info] .studio-steam-tab-select').click();
+    await page.locator('.studio-steam-tab[data-tab=trace] .studio-steam-tab-select').click();
     await tabList.getByRole('tab', { name: 'Workspace Probe', exact: true }).click();
     assert.equal(await probe.locator('#workspace-probe').inputValue(), 'Preserve this tab state');
     await assertProjectKept();
@@ -1508,11 +2062,13 @@ export default executor;`);
     check(`${language}: tools render in light/dark themes from 800 to 1440px without overflow`);
     await command('studio.enterIdeMode');
     await frame.locator('html:not([data-studio-window-chrome])').waitFor({ state: 'attached' });
+    await page.locator('.studio-mode-switcher:not(.steam)[aria-busy=false]').waitFor();
     const transitions = await page.evaluate(() => window.studioModeTransitions);
     for (const distance of ['translateX(32px)', 'translateX(-32px)']) {
       assert.ok(transitions.some(effect => effect.frames[0].transform === distance && effect.frames[0].opacity === 0), JSON.stringify(transitions));
     }
     for (const part of ['titlebar', 'statusbar', 'sidebar', 'activitybar']) {
+      if (!before[part].visible) continue;
       assert.ok(transitions.some(effect => effect.part.includes(part) && effect.frames[1].opacity === 0), `${part} exits smoothly`);
     }
     await writeFile(path.join(proof, `${language}-transitions.json`), JSON.stringify(transitions, null, 2));
@@ -1557,11 +2113,13 @@ export default executor;`);
     assert.ok(reopenedRect.x >= runtimeRect.x && reopenedRect.x < runtimeRect.x + runtimeRect.width);
     assert.ok(!(await call({ action: 'state' })).groups.filter(group => group.column !== 1).some(group => group.tabs.some(tab => tab.viewType?.endsWith('studio.project'))));
     check(`${language}: closing and reopening the runtime keeps the project on the left with working content`);
-    await command('studio.internalOpenSteamTool', 'info'); await newInstanceButton.click();
-    await until(() => instanceList.locator('.tab').count(), value => value === 2, 'The information panel did not open before reload');
+    await command('studio.internalOpenSteamTool', 'trace'); await newInstanceButton.click();
+    await until(() => instanceList.locator('.tab').count(), value => value === 2, 'The trace panel did not open before reload');
     await instanceList.locator('.tab.active').nth(0).waitFor();
-    await visibleToolFrame(toolSelectors.info);
+    await visibleToolFrame(toolSelectors.trace);
     await call({ action: 'file', path: toolsFile, column: 1 });
+    await instanceList.locator('.tab.active').filter({ hasText: 'tools-only.txt' }).waitFor();
+    await page.locator('.studio-steam-editors:visible .view-line').first().waitFor();
     await rm(readyFile, { force: true });
     const reloaded = page.waitForEvent('domcontentloaded', { timeout: 60_000 });
     // The native reload path flushes editor mementos before unloading the workbench.
@@ -1570,13 +2128,15 @@ export default executor;`);
     bridge = await until(readReady, value => value.port || value.error, 'Studio extension restart timed out', 120_000);
     assert.equal(bridge.error, undefined, bridge.error);
     await until(() => steam.getAttribute('aria-pressed').catch(() => undefined), value => value === 'true', 'Saved Steam mode was not restored after reload', 120_000);
+    await page.locator('.studio-mode-switcher.steam[aria-busy=false]').waitFor();
+    if (await toggleTools.getAttribute('aria-expanded') === 'false') await toggleTools.click();
     await instanceList.locator('.tab').filter({ hasText: 'tools-only.txt' }).waitFor();
     await page.locator('.studio-steam-editors:visible .view-line').first().click({ trial: true });
-    await command('studio.internalOpenSteamTool', 'info');
-    await until(() => instanceList.locator('.tab').count(), value => value === 2, 'Reload did not restore the information instance');
+    await command('studio.internalOpenSteamTool', 'trace');
+    await until(() => instanceList.locator('.tab').count(), value => value === 2, 'Reload did not restore the trace instance');
     await instanceList.locator('.tab').nth(1).click();
-    await visibleToolFrame(toolSelectors.info);
-    check(`${language}: independent information tool instances survive workbench reload`);
+    await visibleToolFrame(toolSelectors.trace);
+    check(`${language}: independent trace tool instances survive workbench reload`);
     await command('studio.openSteamTools');
     assert.equal(await page.locator('.studio-steam-tools h2').textContent(), language === 'en' ? 'Open Tools' : '打开工具');
     check(`${language}: the workspace restores Steam mode after reload`);
@@ -1636,7 +2196,7 @@ export default executor;`);
 
     await command('workbench.action.terminal.focus');
     await page.locator('.part.panel .integrated-terminal').waitFor();
-    await call({ action: 'terminalInput', text: `export STEAMHARNESS_MODE_TEST='mode-${language}'` });
+    await call({ action: 'terminalInput', text: setTerminalProbe(`mode-${language}`) });
     await command('studio.enterSteamMode');
     await command('workbench.action.terminal.focus');
     await page.locator('.studio-steam-editors[data-tool=terminal]:visible .terminal-editor').first().waitFor();
@@ -1665,8 +2225,7 @@ export default executor;`);
     await command('workbench.action.terminal.focus');
     await page.locator('.part.panel .integrated-terminal').waitFor();
     const terminalProbe = path.join(directory, 'terminal-session.txt');
-    const quotedProbe = `'${terminalProbe.replaceAll("'", "'\\''")}'`;
-    await call({ action: 'terminalInput', text: `printf '%s' "$STEAMHARNESS_MODE_TEST" > ${quotedProbe}` });
+    await call({ action: 'terminalInput', text: writeTerminalProbe(terminalProbe) });
     await until(async () => await exists(terminalProbe) ? readFile(terminalProbe, 'utf8') : undefined,
       value => value === `mode-${language}`, 'Mode changes lost the existing shell session');
     await command('workbench.action.terminal.killAll');
@@ -1710,8 +2269,8 @@ export default executor;`);
     await page.locator('.quick-input-widget').waitFor(); await page.locator('.quick-input-widget input').press('Escape');
     const otherProject = path.join(directory, 'external-project'); await mkdir(otherProject);
     await mkdir(path.join(otherProject, 'node_modules/@steamharness'), { recursive: true });
-    await symlink(path.join(sourceRoot, 'core'), path.join(otherProject, 'node_modules/steamharness'), 'dir');
-    await symlink(path.join(sourceRoot, 'cli'), path.join(otherProject, 'node_modules/@steamharness/cli'), 'dir');
+    await symlink(path.join(sourceRoot, 'core'), path.join(otherProject, 'node_modules/steamharness'), projectDependencyLink);
+    await symlink(path.join(sourceRoot, 'cli'), path.join(otherProject, 'node_modules/@steamharness/cli'), projectDependencyLink);
     await copyFile(path.join(project, 'index.ts'), path.join(otherProject, 'index.ts'));
     await copyFile(path.join(project, 'configuration.json'), path.join(otherProject, 'configuration.json'));
     const otherManifest = structuredClone(manifest); otherManifest.id = '71d1bc8c-7701-4a75-9ab0-1e301c353239'; otherManifest.name = 'external-tool-project';
@@ -1730,6 +2289,7 @@ export default executor;`);
     await until(() => otherFrame.locator('.message.assistant').allTextContents(), values => values.join('').includes(`other-project-${language}`), 'The other project did not run');
     const otherRect = await otherFrame.locator('#message').boundingBox(); assert.ok(otherRect.x >= browserToolsRect.x);
     const leftProjectFrame = await findProjectFrame(pathToFileURL(project).href);
+    assert.equal(await page.locator('.studio-project-label').textContent(), manifest.projectInfo.localizedNames[language === 'en' ? 'en' : 'zh-CN']);
     const leftRect = await leftProjectFrame.locator('#message').boundingBox(); assert.ok(leftRect.x < browserToolsRect.x);
     await command('studio.openProjectInTab', otherProject);
     assert.deepEqual((await call({ action: 'state' })).folders, foldersBeforeOther);
@@ -1737,8 +2297,11 @@ export default executor;`);
     const otherReloaded = page.waitForEvent('domcontentloaded', { timeout: 60_000 }); await call({ action: 'reload' }); await otherReloaded;
     bridge = await until(readReady, value => value.port || value.error, 'Studio extension restart timed out', 120_000); assert.equal(bridge.error, undefined);
     await until(() => steam.getAttribute('aria-pressed').catch(() => undefined), value => value === 'true', 'Steam mode did not restore', 120_000);
+    await page.locator('.studio-mode-switcher.steam[aria-busy=false]').waitFor();
+    if (await toggleTools.getAttribute('aria-expanded') === 'false') await toggleTools.click();
     const restoredOther = await findProjectFrame(pathToFileURL(otherProject).href), restoredLeft = await findProjectFrame(pathToFileURL(project).href);
     const restoredToolsRect = await page.locator('.part.auxiliarybar').boundingBox();
+    assert.equal(await page.locator('.studio-project-label').textContent(), manifest.projectInfo.localizedNames[language === 'en' ? 'en' : 'zh-CN']);
     assert.equal(await restoredOther.locator('#app').getAttribute('data-studio-window-chrome'), null);
     await restoredLeft.locator('#app[data-studio-window-chrome]').waitFor();
     assert.ok((await restoredOther.locator('#message').boundingBox()).x >= restoredToolsRect.x);
@@ -1770,9 +2333,20 @@ export default executor;`);
     await page?.screenshot({ path: path.join(proof, `${language}-failure.png`) }).catch(() => undefined);
     throw error;
   } finally {
+    if (log.includes('[agentHost:startupFailure]')) {
+      errors.push(`${language}: the local Agent Host failed during workbench startup`);
+    }
     await writeFile(path.join(proof, `${language}-console.json`), JSON.stringify({ consoleMessages }, null, 2));
     await browser?.close();
-    if (child?.pid) { try { process.kill(-child.pid, 'SIGTERM'); } catch {} }
+    if (child?.pid) {
+      try {
+        if (process.platform === 'win32') {
+          execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        } else {
+          process.kill(-child.pid, 'SIGTERM');
+        }
+      } catch {}
+    }
     if (model) { model.closeAllConnections(); await new Promise(resolve => model.close(resolve)); }
     await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

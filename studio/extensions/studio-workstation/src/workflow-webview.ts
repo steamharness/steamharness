@@ -1,5 +1,5 @@
 import type { WindowAppearance } from './project-window-appearance';
-export interface ProjectWindowChrome { active: boolean; projectUri?: string; height: number; left: number; right: number; revision: number }
+export interface ProjectWindowChrome { active: boolean; projectUri?: string; height: number; left: number; right: number; revision: number; railHeight?: number }
 interface ConversationSelection { id: string; revision: string }
 interface ProjectFrameDetails { version: 1; revision: string; localUsage: boolean; webCredentials?: boolean }
 const projectConversationPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -38,7 +38,8 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
     <script nonce="${nonce}">
       const vscode=acquireVsCodeApi(),frame=document.getElementById('workflow-frame'),origin=${literal(address.origin)},projectDetails=${literal(features?.projectDetails)};
       const legacyStoreUpdate=document.getElementById('legacy-store-update'),legacyStoreUpdateLabel=document.getElementById('legacy-store-update-label');
-      let storeUpdate,supportsStoreUpdate=false,supportsStoreProgress=false,storeUpdateTimer,dragSurface,reserveUpgradeSpace=0;
+      let storeUpdate,supportsStoreUpdate=false,supportsStoreProgress=false,storeUpdateTimer,dragSurface,reserveUpgradeSpace=0,lastMenuWidth;
+      frame.addEventListener('load',()=>{lastMenuWidth=undefined;});
       const drawLegacyStoreUpdate=()=>{
         const version=storeUpdate?.version;
         const phase=supportsStoreUpdate&&storeUpdate?.phase==='ready'?'confirming':storeUpdate?.phase;
@@ -182,7 +183,13 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
               region&&[region.x,region.y,region.width,region.height].every(Number.isFinite)
               &&region.x>=0&&region.y>=0&&region.width>0&&region.height>0
               &&region.x+region.width<=width&&region.y+region.height<=Math.min(256,height));
-            if(validSize&&validRegions){dragSurface={width,height,regions};drawLegacyStoreUpdate();}
+            if(validSize&&validRegions){
+              dragSurface={width,height,regions};drawLegacyStoreUpdate();
+              if(windowChrome.railHeight&&message.menuWidth!==undefined){
+                const menuWidth=Number.isInteger(message.menuWidth)&&message.menuWidth>=200&&message.menuWidth<=320&&width>680?message.menuWidth:0;
+                if(menuWidth!==lastMenuWidth){lastMenuWidth=menuWidth;vscode.postMessage({type:'workflow-window-menu',version:1,menuWidth});}
+              }
+            }
             else{dragSurface=undefined;clearDragRegions();}
           }
           if(message?.type==='workflow-edit'&&message.version===1){editCommands=true;}
@@ -229,7 +236,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         if(event.data.storeUpdate){storeUpdate=event.data.storeUpdate;clearTimeout(storeUpdateTimer);if(storeUpdate.phase)drawLegacyStoreUpdate();else storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);}
         if(event.data.projectAppearance)projectAppearance=event.data.projectAppearance;
         if(event.data.theme==='dark'||event.data.theme==='light')theme=event.data.theme;
-        if(event.data.windowChrome){windowChrome=event.data.windowChrome;if(!windowChrome.active){dragSurface=undefined;clearDragRegions();}drawLegacyStoreUpdate();}
+        if(event.data.windowChrome){windowChrome=event.data.windowChrome;if(!windowChrome.active){dragSurface=undefined;lastMenuWidth=undefined;clearDragRegions();}drawLegacyStoreUpdate();}
         postHost(event.data);
       });
       frame.src=address.href;

@@ -51,7 +51,7 @@ test('runtime changes isolate new services and recovery keeps the original runti
   const listeners = new Set();
   const accountChanged = () => { for (const listen of [...listeners]) listen({ status: 'authenticated' }); };
   const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } },
-    { getConnection: () => undefined, sharesWorkspace: true, workspace: () => holder,
+    { getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, sharesWorkspace: true, workspace: () => holder,
       onDidChange: listener => { listeners.add(listener); return { dispose: () => listeners.delete(listener) }; } });
   t.after(() => runtime.dispose());
   const project = { id: 'project', folderPath: directory, uri: '', projectType: 'bot', entryId: 'main', entries: [{ entryId: 'main' }] };

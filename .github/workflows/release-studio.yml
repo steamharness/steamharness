@@ -40,7 +40,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: 24.18.0
+          node-version: 24.22.3
       - name: Verify release tag and bilingual notes
         env:
           TAG: ${{ steps.release.outputs.tag }}
@@ -62,7 +62,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: 24.18.0
+          node-version: 24.22.3
       - name: Find Windows C++ toolchain
         shell: pwsh
         run: |
@@ -119,7 +119,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: 24.18.0
+          node-version: 24.22.3
       - uses: actions/cache@v4
         with:
           path: |
@@ -128,7 +128,7 @@ jobs:
             ~/Library/Caches/node-gyp
             studio/.studio/cache
             studio/.studio/downloads
-          key: studio-macos-arm64-${{ hashFiles('pnpm-lock.yaml', 'studio/package-lock.json', 'studio/upstream/vscode/package-lock.json', 'studio/config/node-toolchain.json', 'studio/upstream/vscode/build/checksums/electron.txt') }}
+          key: studio-macos-arm64-${{ hashFiles('pnpm-lock.yaml', 'studio/package-lock.json', 'studio/upstream/vscode/**/pnpm-lock.yaml', 'studio/config/node-toolchain.json', 'studio/upstream/vscode/build/checksums/electron.txt') }}
           restore-keys: studio-macos-arm64-
       - name: Build the Apple Silicon archive from the public checkout
         run: node studio/scripts/release/macos.mjs
@@ -150,7 +150,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: 24.18.0
+          node-version: 24.22.3
       - uses: actions/download-artifact@v4
         with:
           name: studio-windows-x64

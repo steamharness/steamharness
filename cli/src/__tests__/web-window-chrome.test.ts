@@ -42,6 +42,23 @@ it('moves the native controls reservation between the project title and expanded
   expect(f.style.get('--studio-window-chrome-left')).toBe('228px');
 });
 
+it('reserves the project rail only for capable hosts and releases it on leaving Steam', () => {
+  const f = fixture();
+  const geometry = { active: true, height: 52, left: 225, right: 0 };
+  f.menuOpen();
+  f.chrome.update({ ...geometry, railHeight: 152 });
+  expect(f.slot.parentElement).toBe(f.menu);
+  expect(f.style.get('--studio-window-rail-height')).toBe('152px');
+  f.media.matches = true; f.changed();
+  expect(f.slot.parentElement).toBe(f.title);
+  for (const railHeight of [undefined, -1, 52, Infinity, 193]) {
+    f.chrome.update({ ...geometry, railHeight });
+    expect(f.style.has('--studio-window-rail-height')).toBe(false);
+  }
+  f.chrome.update({ ...geometry, active: false, railHeight: 152 });
+  expect(f.style.has('--studio-window-rail-height')).toBe(false);
+});
+
 it('reserves the hidden tool bar actions and removes the reservation when returning to IDE', () => {
   const f = fixture();
   f.chrome.update({ active: true, height: 52, left: 150, right: 104 });

@@ -26,9 +26,11 @@ execFileSync('git', ['add', '--', ...files], { cwd: kernel });
 execFileSync('git', ['-c', 'user.name=Studio Test', '-c', 'user.email=studio@example.invalid', '-c', 'commit.gpgsign=false',
   '-c', `core.hooksPath=${path.join(fixture, 'hooks')}`, 'commit', '--quiet', '-m', 'pinned kernel fixture'], { cwd: kernel });
 await mkdir(path.join(fixture, 'patches'));
-for (const patch of ['0014-studio-ci-serial-build.patch', '0015-studio-ci-stale-build-lock.patch']) {
-  await fs.promises.copyFile(path.join(ROOT, 'patches', patch), path.join(fixture, 'patches', patch));
-}
+const patch = '0251-studio-pnpm-build-vscode-150.patch';
+const contents = (await readFile(path.join(ROOT, 'patches', patch), 'utf8')).replaceAll('\r\n', '\n');
+const selected = contents.split(/(?=^diff --git )/m).filter(part => files.some(file => part.startsWith(`diff --git a/${file} b/${file}\n`)));
+assert.equal(selected.length, files.length);
+await writeFile(path.join(fixture, 'patches', patch), selected.join(''));
 await applyPatches(fixture, kernel);
 await applyPatches(fixture, kernel);
 const source = ts.createSourceFile(files[0], await readFile(path.join(kernel, files[0]), 'utf8'), ts.ScriptTarget.Latest, true);

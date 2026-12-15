@@ -1,0 +1,14 @@
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index 7adb5dd8132be7d7aab61a147898efee337addf1..7ef496181c721f2caa1e107e3483811ae2880b0c 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -19,6 +19,9 @@
+ .monaco-workbench.studio-project-window .studio-title-tabs > .editor-actions { margin-right: 0; padding-right: 0; }
+ .monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .studio-title-tabs > .monaco-scrollable-element { align-self: center; height: calc(var(--editor-group-tab-height) + 8px) !important; }
+ .monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .studio-title-tabs { background-color: var(--vscode-titleBar-activeBackground) !important; }
++.monaco-workbench.studio-project-window.modern-ui-connected-editor-tabs .part.editor > .content .editor-group-container > .title.tabs > .studio-title-tabs .tabs-container > .tab:not(.active):not(.selected):not(:hover):not(.hovered):not(:focus-within) > .tab-fill {
++	inset-block: var(--vscode-strokeThickness);
++}
+ .monaco-workbench .studio-project-account {
+ 	position: relative;
+ 	z-index: 2500;

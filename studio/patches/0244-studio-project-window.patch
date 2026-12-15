@@ -1,0 +1,1023 @@
+diff --git a/src/vs/workbench/browser/part.ts b/src/vs/workbench/browser/part.ts
+index 5714afbc022dbefb3ed2c7f7210843cf2410ec7b..72d4a0899d6366495b4aee8d4c9a9db1799c1d08 100644
+--- a/src/vs/workbench/browser/part.ts
++++ b/src/vs/workbench/browser/part.ts
+@@ -17,6 +17,7 @@ import { IDisposable, toDisposable } from '../../base/common/lifecycle.js';
+ 
+ export interface IPartOptions {
+ 	readonly hasTitle?: boolean;
++	readonly headerHeight?: () => number | undefined;
+ 	readonly titleHeight?: () => number | undefined;
+ 	readonly borderWidth?: () => number;
+ }
+@@ -244,7 +245,7 @@ class PartLayout {
+ 		// Header Size: Width (Fill), Height (Variable)
+ 		let headerSize: Dimension;
+ 		if (this.headerVisible) {
+-			const headerHeight = this.layoutService.isFloatingPanelsEnabled() ? PartLayout.AREA_HEIGHT_MODERN_UI : PartLayout.HEADER_HEIGHT;
++			const headerHeight = this.options.headerHeight?.() ?? (this.layoutService.isFloatingPanelsEnabled() ? PartLayout.AREA_HEIGHT_MODERN_UI : PartLayout.HEADER_HEIGHT);
+ 			headerSize = new Dimension(width, Math.min(height, headerHeight));
+ 		} else {
+ 			headerSize = Dimension.None;
+diff --git a/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts b/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts
+index e8edbe1bfdd95f9705d94eaf292df267c658e51b..381e6692c8504a4d9981b80a76c35539e6de6dd8 100644
+--- a/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts
++++ b/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts
+@@ -515,6 +515,7 @@ export class ActivityBarCompositeBar extends PaneCompositeBar {
+ 	}
+ 
+ 	private installMenubar() {
++		if (this.layoutService.mainContainer.classList.contains('studio-project-window')) { return; }
+ 		if (this.menuBar.value) {
+ 			return; // prevent menu bar from installing twice #110720
+ 		}
+diff --git a/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts b/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
+index d19e3b2a0ada83888e3e175bf514c8b159afbac9..d2dac81e383a7dd2503087e96023957fba9cba36 100644
+--- a/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
++++ b/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
+@@ -104,7 +104,7 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
+ 			Parts.AUXILIARYBAR_PART,
+ 			{
+ 				hasTitle: true,
+-				titleHeight: () => studioModeState.steam ? 40 : undefined,
++				titleHeight: () => studioModeState.steam ? 52 : undefined,
+ 				trailingSeparator: true,
+ 				borderWidth: () => (this.getColor(SIDE_BAR_BORDER) || this.getColor(contrastBorder)) ? 1 : 0,
+ 			},
+diff --git a/src/vs/workbench/browser/parts/compositeBar.ts b/src/vs/workbench/browser/parts/compositeBar.ts
+index 98f25d8024deb13d3445a3a190cdead57384c0ae..18e963f2ea575aafb6f7d5ee677740606cb137e7 100644
+--- a/src/vs/workbench/browser/parts/compositeBar.ts
++++ b/src/vs/workbench/browser/parts/compositeBar.ts
+@@ -146,6 +146,7 @@ export interface ICompositeBarOptions {
+ 	readonly orientation: ActionsOrientation;
+ 	readonly colors: (theme: IColorTheme) => ICompositeBarColors;
+ 	readonly compact?: boolean;
++	readonly studioActivityLabels?: boolean;
+ 	readonly compositeSize: number;
+ 	readonly overflowActionSize: number;
+ 	readonly dndHandler: ICompositeDragAndDrop;
+@@ -296,7 +297,7 @@ export class CompositeBar extends Widget implements ICompositeBar {
+ 				const item = this.model.findItem(action.id);
+ 				return item && this.instantiationService.createInstance(
+ 					CompositeActionViewItem,
+-					{ ...options, draggable: true, colors: this.options.colors, icon: this.options.icon, hoverOptions: this.options.activityHoverOptions, compact: this.options.compact },
++					{ ...options, draggable: true, colors: this.options.colors, icon: this.options.icon, hoverOptions: this.options.activityHoverOptions, compact: this.options.compact, studioActivityLabels: this.options.studioActivityLabels },
+ 					action as CompositeBarAction,
+ 					item.pinnedAction,
+ 					item.toggleBadgeAction,
+diff --git a/src/vs/workbench/browser/parts/compositeBarActions.ts b/src/vs/workbench/browser/parts/compositeBarActions.ts
+index 8d5b4c4bbb0174bcb72b5976d8bcdd1c84c987fe..0426d11011f3f84852887760facc889acb4b077c 100644
+--- a/src/vs/workbench/browser/parts/compositeBarActions.ts
++++ b/src/vs/workbench/browser/parts/compositeBarActions.ts
+@@ -4,6 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { localize } from '../../../nls.js';
++import { studioLocaleStrings } from '../../services/localization/common/studioLocaleStrings.js';
+ import { isStudioSidebarTab } from '../../common/studioSidebar.js';
+ import { Action, IAction, Separator } from '../../../base/common/actions.js';
+ import { $, addDisposableListener, append, clearNode, EventHelper, EventType, getDomNodePagePosition, hide, show } from '../../../base/browser/dom.js';
+@@ -151,6 +152,7 @@ export interface ICompositeBarActionViewItemOptions extends IActionViewItemOptio
+ 	readonly hoverOptions: IActivityHoverOptions;
+ 	readonly hasPopup?: boolean;
+ 	readonly compact?: boolean;
++	readonly studioActivityLabels?: boolean;
+ }
+ 
+ export class CompositeBarActionViewItem extends BaseActionViewItem {
+@@ -400,6 +402,20 @@ export class CompositeBarActionViewItem extends BaseActionViewItem {
+ 
+ 		if (!this.options.icon) {
+ 			this.label.textContent = this.action.label;
++		} else if (this.options.studioActivityLabels) {
++			let label: string;
++			switch (this.action.id) {
++				case 'workbench.view.explorer': label = studioLocaleStrings.files; break;
++				case 'workbench.view.search': label = studioLocaleStrings.search; break;
++				case 'workbench.view.scm': label = studioLocaleStrings.changes; break;
++				case 'workbench.view.debug': label = studioLocaleStrings.run; break;
++				case 'workbench.view.extensions': label = studioLocaleStrings.extensions; break;
++				case 'studio-info': label = studioLocaleStrings.project; break;
++				default: label = this.action.label;
++			}
++			this.container.dataset.studioLabel = label;
++			const caption = this.container.querySelector('.studio-activity-label') ?? append(this.container, $('span.studio-activity-label', { 'aria-hidden': 'true' }));
++			caption.textContent = label;
+ 		}
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts b/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts
+index a4b30953c2cab30f352bec5a338d2b76031fbec7..c7798e3c297c0d15f3cf2b08a90f578898d27211 100644
+--- a/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts
++++ b/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts
+@@ -149,6 +149,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
+ 
+ 	private lastMouseWheelEventTime = 0;
+ 	private isMouseOverTabs = false;
++	private studioStrip: HTMLElement | undefined;
+ 
+ 	constructor(
+ 		parent: HTMLElement,
+@@ -1965,7 +1966,7 @@ export class MultiEditorTabsControl extends EditorTabsControl {
+ 	private computeHeight(): number {
+ 		let height: number;
+ 
+-		if (!this.visible) {
++		if (!this.visible || this.tabsAndActionsContainer?.classList.contains('studio-title-tabs')) {
+ 			height = 0;
+ 		} else if (this.groupsView.partOptions.wrapTabs && this.tabsAndActionsContainer?.classList.contains('wrapping')) {
+ 			// Wrap: we need to ask `offsetHeight` to get
+@@ -2038,7 +2039,32 @@ export class MultiEditorTabsControl extends EditorTabsControl {
+ 		}
+ 	}
+ 
++	// Keep native drag/drop, menus and editor-group ownership. Only a single unwrapped
++	// main group may occupy the free title-bar space between the two control docks.
++	private layoutStudioStrip(): void {
++		if (this.groupsView !== this.editorPartsView.mainPart || !this.tabsAndActionsContainer) { return; }
++		if (!this.studioStrip) {
++			this.studioStrip = this.parent.closest('.monaco-workbench')?.querySelector<HTMLElement>('.studio-editor-strip-slot') ?? undefined;
++			if (!this.studioStrip) { return; }
++			const observer = new (getWindow(this.parent).ResizeObserver)(() => this.layout(this.dimensions));
++			this._register(toDisposable(() => observer.disconnect()));
++			observer.observe(this.studioStrip);
++		}
++		const { wrapTabs, pinnedTabsOnSeparateRow } = this.groupsView.partOptions;
++		const bounds = this.studioStrip.getBoundingClientRect();
++		const docked = !wrapTabs && !pinnedTabsOnSeparateRow && this.groupsView.groups.length === 1 && bounds.width >= 216 && bounds.height >= this.tabHeight;
++		this.tabsAndActionsContainer.classList.toggle('studio-title-tabs', docked);
++		if (docked) {
++			const style = this.tabsAndActionsContainer.style;
++			style.setProperty('--studio-tabs-x', `${bounds.left}px`);
++			style.setProperty('--studio-tabs-y', `${bounds.top}px`);
++			style.setProperty('--studio-tabs-width', `${bounds.width}px`);
++			style.setProperty('--studio-tabs-height', `${bounds.height}px`);
++		}
++	}
++
+ 	private doLayoutTabs(dimensions: IEditorTitleControlDimensions, options?: IMultiEditorTabsControlLayoutOptions): void {
++		this.layoutStudioStrip();
+ 		const connected = Boolean(this.parent.closest(CONNECTED_EDITOR_TABS_SELECTOR));
+ 		this.parent.classList.toggle('connected-tabs-labels', connected);
+ 		if (connected !== this.connectedTabLabels) {
+diff --git a/src/vs/workbench/browser/parts/globalCompositeBar.ts b/src/vs/workbench/browser/parts/globalCompositeBar.ts
+index 72e5316c9f82676fd66d9b798d2d6bda46242c28..a339369d5676d157be05b274e6370e0411d5eb55 100644
+--- a/src/vs/workbench/browser/parts/globalCompositeBar.ts
++++ b/src/vs/workbench/browser/parts/globalCompositeBar.ts
+@@ -71,7 +71,7 @@ export class GlobalCompositeBar extends Disposable {
+ 	constructor(
+ 		private readonly contextMenuActionsProvider: () => IAction[],
+ 		private readonly colors: (theme: IColorTheme) => ICompositeBarColors,
+-		private readonly activityHoverOptions: IActivityHoverOptions,
++		private readonly activityHoverOptions: IActivityHoverOptions & { orientation?: ActionsOrientation },
+ 		@IConfigurationService configurationService: IConfigurationService,
+ 		@IInstantiationService private readonly instantiationService: IInstantiationService,
+ 		@IStorageService private readonly storageService: IStorageService,
+@@ -110,7 +110,7 @@ export class GlobalCompositeBar extends Disposable {
+ 
+ 				throw new Error(`No view item for action '${action.id}'`);
+ 			},
+-			orientation: ActionsOrientation.VERTICAL,
++			orientation: activityHoverOptions.orientation ?? ActionsOrientation.VERTICAL,
+ 			ariaLabel: localize('manage', "Manage"),
+ 			preventLoopNavigation: true
+ 		}));
+@@ -207,6 +207,7 @@ abstract class AbstractGlobalActivityActionViewItem extends CompositeBarActionVi
+ 
+ 	override render(container: HTMLElement): void {
+ 		super.render(container);
++		container.classList.add('studio-global-action');
+ 
+ 		this._register(addDisposableListener(this.container, EventType.MOUSE_DOWN, async (e: MouseEvent) => {
+ 			EventHelper.stop(e, true);
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index a4f430fea0d58de90c32065e500310065bc5b303..feeb78aa9efac2011fdabadce55da253f6569ec3 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -1,36 +1,71 @@
+-.monaco-workbench .studio-mode-slot,
+-.monaco-workbench .studio-mode-switcher {
+-	box-sizing: border-box;
+-	flex: 0 0 auto;
+-	width: 92px;
+-	height: var(--vscode-spacing-size320);
+-	margin: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
++.monaco-workbench .studio-mode-slot { height: 100%; flex: 0 1 365px; min-width: 0; }
++.monaco-workbench .studio-mode-slot.studio-rail-open { flex: none; }
++.monaco-workbench .studio-editor-strip-slot { flex: 1 1 auto; min-width: 0; height: 100%; margin: 0 38px 0 5px; }
++.monaco-workbench.studio-steam-mode .studio-editor-strip-slot { display: none; }
++.monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .tabs-and-actions-container.studio-title-tabs {
++	position: fixed;
++	top: var(--studio-tabs-y);
++	left: var(--studio-tabs-x);
++	width: var(--studio-tabs-width);
++	height: var(--studio-tabs-height);
++	align-items: center;
++	z-index: 20;
++	background: var(--vscode-titleBar-activeBackground);
++	-webkit-app-region: drag;
+ }
+-
+-/* Native window controls stay unscaled when the workbench is zoomed. */
+-.monaco-workbench.mac:not(.web):not(.fullscreen) .studio-mode-slot,
+-.monaco-workbench.mac:not(.web):not(.fullscreen) .studio-steam-window-chrome:not(.studio-mode-in-ide) .studio-mode-switcher {
+-	margin-left: calc(70px / var(--zoom-factor, 1) + 8px);
++.monaco-workbench .studio-title-tabs :is(.tab, .editor-actions, .scrollbar, .tabs-bar-add-tab) { -webkit-app-region: no-drag; }
++.monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .studio-title-tabs > .monaco-scrollable-element { align-self: center; height: calc(var(--editor-group-tab-height) + 8px) !important; }
++.monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .studio-title-tabs { background-color: var(--vscode-titleBar-activeBackground) !important; }
++.monaco-workbench.studio-project-window .titlebar-container:has(.studio-mode-slot.studio-rail-open) .studio-global-action { display: none !important; }
++.monaco-workbench .part.sidebar .studio-project-footer { padding: 0 12px; border-top: 1px solid var(--vscode-panel-border); }
++.monaco-workbench .studio-project-footer > div { flex: 1; }
++.monaco-workbench .studio-project-footer .actions-container { justify-content: space-between; }
++.monaco-workbench .studio-project-footer .action-item { position: relative; }
++.monaco-workbench .studio-project-footer .action-label { display: flex; justify-content: center; align-items: center; height: 28px; min-width: 28px; border-radius: 4px; }
++.monaco-workbench .studio-project-footer .action-label:hover { background: var(--vscode-toolbar-hoverBackground); }
++.monaco-workbench .studio-project-footer .accounts-avatar { height: 22px; width: 22px; border-radius: 50%; }
++.monaco-workbench .studio-project-footer .has-avatar::before { display: none; }
++.monaco-workbench .studio-project-footer .badge { position: absolute; top: 0; right: 0; pointer-events: none; }
++.monaco-workbench.studio-project-window:not(.studio-steam-mode) .part.titlebar > .titlebar-container:not(.studio-auxiliary-titlebar) > .titlebar-center { display: none; }
++.monaco-workbench.studio-project-window .part.titlebar > .titlebar-container:not(.studio-auxiliary-titlebar) > .titlebar-left { width: auto; min-width: 0; flex: 1; }
++.monaco-workbench.studio-project-window .part.titlebar > .titlebar-container:not(.studio-auxiliary-titlebar) > .titlebar-right { width: auto; flex: none; }
++.monaco-workbench.studio-project-window .titlebar-left:has(.studio-mode-slot) > .window-appicon { display: none; }
++.monaco-workbench .studio-steam-window-chrome {
++	box-sizing: border-box;
++	gap: 10px;
++	padding: 0 10px;
++	color: var(--vscode-foreground);
++	container: studio-caption / inline-size;
+ }
+-.monaco-workbench.mac:not(.web):not(.fullscreen) .titlebar-container.counter-zoom .studio-mode-slot { margin-left: 78px; }
+-
+-.monaco-workbench .studio-mode-switcher {
+-	position: relative;
+-	z-index: 2500;
+-	padding: var(--vscode-spacing-size20);
+-	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-foreground) 10%, transparent));
+-	border-radius: var(--vscode-cornerRadius-medium);
+-	background: color-mix(in srgb, var(--vscode-foreground) 8%, var(--vscode-titleBar-activeBackground, var(--vscode-editor-background)));
+-	color: var(--vscode-titleBar-activeForeground, var(--vscode-foreground));
+-	-webkit-app-region: no-drag;
+-	transition: background-color 220ms ease, border-color 220ms ease;
++.monaco-workbench .studio-steam-window-chrome:not(.studio-mode-in-ide, .studio-rail-open) { width: min(340px, 42vw); }
++.monaco-workbench .studio-steam-window-chrome.studio-rail-open {
++	flex-direction: column;
++	align-items: stretch;
++	padding: 0 13px;
++	gap: 10px;
++	background: var(--vscode-sideBar-background);
++	color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
++}
++.monaco-workbench .studio-steam-window-chrome [hidden] { display: none !important; }
++.monaco-workbench .studio-project-menu { flex: none; -webkit-app-region: no-drag; }
++.monaco-workbench .studio-project-menu:empty { display: none; }
++.monaco-workbench .studio-project-menu .menubar { height: 30px; width: 26px; }
++.monaco-workbench .studio-steam-toggle-files { display: flex; padding: 5px; color: inherit; background: transparent; border: none; border-radius: 4px; cursor: pointer; -webkit-app-region: no-drag; }
++.monaco-workbench .studio-steam-toggle-files:is([aria-pressed=true], :hover) { background: var(--vscode-toolbar-hoverBackground); }
++.monaco-workbench .studio-steam-toggle-files[hidden] { display: none; }
++.monaco-workbench .studio-project-caption, .monaco-workbench .studio-steam-window-chrome button {
++	display: flex;
++	align-items: center;
++	min-width: 0;
++	gap: 6px;
+ }
+-.monaco-workbench .studio-mode-switcher.steam {
+-	background: color-mix(in srgb, var(--vscode-testing-iconPassed, var(--vscode-textLink-foreground)) 12%, var(--vscode-editor-background));
+-	border-color: color-mix(in srgb, var(--vscode-testing-iconPassed, var(--vscode-textLink-foreground)) 24%, var(--vscode-contrastBorder, transparent));
+-	color: var(--vscode-testing-iconPassed, var(--vscode-textLink-foreground));
++.monaco-workbench .studio-project-caption { flex: 1; }
++.monaco-workbench .studio-rail-open .studio-project-caption { flex: 0 0 calc(var(--studio-caption-height, 52px) - 6px); }
++.monaco-workbench .studio-rail-open:not(.studio-mode-in-ide) .studio-project-caption { flex-basis: 46px; }
++.monaco-workbench.mac:not(.web):not(.fullscreen) .studio-steam-window-chrome :is(.studio-project-caption,.studio-release-project) {
++	margin-left: calc(70px / var(--zoom-factor, 1));
+ }
+-.monaco-workbench .studio-mode-switcher button,
++.monaco-workbench .studio-steam-window-chrome button,
+ .monaco-workbench .studio-steam-toggle-tools {
+ 	position: relative;
+ 	z-index: 2500;
+@@ -45,38 +80,52 @@
+ 	-webkit-user-select: text;
+ 	-webkit-app-region: no-drag;
+ }
+-.monaco-workbench .studio-mode-toggle { display: block; width: 100%; height: 100%; padding: 0; }
+-.monaco-workbench .studio-mode-thumb {
+-	position: absolute;
+-	inset: 0 auto 0 0;
++.monaco-workbench .studio-project-caption .studio-project-name { font-size: 15px; font-weight: 600; padding: 4px; }
++.monaco-workbench .studio-project-name > span:first-child, .monaco-workbench .studio-project-search > span:not(.codicon) { overflow: hidden; text-overflow: ellipsis; }
++.monaco-workbench .studio-steam-window-chrome .codicon { flex: none; }
++.monaco-workbench .studio-project-caption .studio-sidebar-toggle { flex: none; padding: 5px; margin-left: auto; }
++.monaco-workbench .studio-steam-window-chrome button:hover:not(:disabled, [aria-pressed=true]) { background: var(--vscode-toolbar-hoverBackground); }
++.monaco-workbench .studio-mode-switcher {
++	box-sizing: border-box;
+ 	display: flex;
+-	align-items: center;
+-	justify-content: center;
+-	width: var(--vscode-spacing-size240);
+-	border-radius: var(--vscode-cornerRadius-small);
+-	background: var(--vscode-editor-background);
+-	color: var(--vscode-foreground);
+-	box-shadow: var(--vscode-shadow-sm);
+-	transition: left 220ms cubic-bezier(.22, 1, .36, 1);
++	width: 156px;
++	height: 32px;
++	padding: 3px;
++	border-radius: 8px;
++	background: color-mix(in srgb, var(--vscode-foreground) 9%, var(--vscode-sideBar-background));
++	outline: 1px solid var(--vscode-contrastBorder, transparent);
++	-webkit-app-region: no-drag;
++}
++.monaco-workbench .studio-rail-open .studio-mode-switcher { width: 100%; height: 38px; flex-shrink: 0; }
++.monaco-workbench .studio-mode-switcher button { justify-content: center; padding: 0 4px; flex: 1; font-weight: 550; border-radius: 5px; }
++.monaco-workbench .studio-mode-switcher button[aria-pressed=true] {
++	background: var(--vscode-editor-foreground);
++	color: var(--vscode-editor-background);
++	outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
++}
++.monaco-workbench .studio-mode-switcher button[aria-pressed=true] .codicon { color: inherit; }
++.monaco-workbench .studio-mode-toggle:disabled { opacity: .48; cursor: default; }
++.monaco-workbench .studio-steam-window-chrome .studio-project-search { flex: none; padding: 5px; }
++.monaco-workbench .studio-rail-open .studio-project-search {
++	padding: 0 9px; gap: 8px; height: 34px; font-size: 13px; border-radius: 6px;
++	color: var(--vscode-descriptionForeground); background: var(--vscode-editor-background);
++	border: 1px solid var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-foreground) 16%, transparent));
++}
++.monaco-workbench .studio-project-search kbd { margin-left: auto; padding: 1px 4px; border: 1px solid var(--vscode-widget-border, #8884); border-radius: 4px; font: inherit; font-size: 11px; }
++.monaco-workbench .studio-project-search kbd:empty,
++.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-project-search > :not(.codicon) { display: none; }
++@container studio-caption (max-width: 300px) {
++	.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-mode-switcher:not(.studio-release-caption) { width: 110px; }
++	.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-mode-switcher button .codicon { display: none; }
++}
++@container studio-caption (max-width: 235px) {
++	.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-mode-switcher:not(.studio-release-caption) { width: 66px; }
++	.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-mode-switcher button .codicon { display: block; }
++	.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-mode-switcher button span:not(.codicon),
++	.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-project-name .codicon { display: none; }
+ }
+-.monaco-workbench .studio-mode-switcher.steam .studio-mode-thumb { left: calc(100% - var(--vscode-spacing-size240)); }
+-.monaco-workbench .studio-mode-label {
+-	position: absolute;
+-	inset: 0 0 0 var(--vscode-spacing-size240);
+-	display: flex;
+-	align-items: center;
+-	justify-content: center;
+-	font-size: var(--vscode-fontSize-label1);
+-	font-weight: var(--vscode-fontWeight-semiBold);
+-	transition: opacity 160ms ease, transform 220ms ease;
+-}
+-.monaco-workbench .studio-mode-label-steam { inset: 0 var(--vscode-spacing-size240) 0 0; opacity: 0; transform: translateX(4px); }
+-.monaco-workbench .studio-mode-switcher.steam .studio-mode-label-ide { opacity: 0; transform: translateX(-4px); }
+-.monaco-workbench .studio-mode-switcher.steam .studio-mode-label-steam { opacity: 1; transform: translateX(0); }
+-.monaco-workbench .studio-mode-toggle:disabled { opacity: .45; cursor: default; }
+-.monaco-workbench .studio-mode-toggle:hover .studio-mode-thumb { box-shadow: var(--vscode-shadow-md); }
+ 
+-.monaco-workbench .studio-mode-switcher button:focus-visible,
++.monaco-workbench .studio-steam-window-chrome button:focus-visible,
+ .monaco-workbench .studio-steam-toggle-tools:focus-visible,
+ .monaco-workbench .studio-steam-tool:focus-visible {
+ 	outline: 1px solid var(--vscode-focusBorder);
+@@ -110,6 +159,64 @@
+ }
+ .monaco-workbench.studio-steam-mode .titlebar-right > .window-controls-container { order: 2; }
+ 
++.monaco-workbench .studio-rail-slot { display: none; }
++.monaco-workbench .part.sidebar.pane-composite-part > .header.studio-project-header {
++	display: flex;
++	flex-direction: column;
++	align-items: stretch;
++	height: 154px !important;
++	box-sizing: border-box;
++	padding-inline: 0;
++	background: var(--vscode-sideBar-background) !important;
++}
++.monaco-workbench .studio-project-header > .studio-rail-slot { display: block; order: -1; flex: 0 0 100px; }
++.monaco-workbench .part.sidebar > .studio-project-header > .composite-bar-container { align-items: center; padding-inline: 4px; }
++.monaco-workbench .part.sidebar > .studio-project-header .composite-bar { flex: 1; min-width: 0; }
++.monaco-workbench .part.sidebar > .header.studio-project-header > .composite-bar-container :is(.composite-bar, .monaco-action-bar, .actions-container) { height: 52px !important; max-height: none; }
++.monaco-workbench .part.sidebar > .studio-project-header .composite-bar > .monaco-action-bar .actions-container { justify-content: space-evenly; }
++.monaco-workbench .part.sidebar > .header.studio-project-header .composite-bar > .monaco-action-bar .action-item.icon[data-studio-label] {
++	height: 51px !important;
++	max-height: none !important;
++	min-height: 51px;
++	position: relative;
++	width: 54px !important;
++	min-width: 54px;
++	max-width: none !important;
++	padding: 0 2px !important;
++	box-sizing: border-box;
++	flex-direction: column;
++	justify-content: center;
++	align-items: center;
++	text-transform: none;
++}
++.monaco-workbench .part.sidebar > .studio-project-header .composite-bar .action-item[data-studio-label] .action-label {
++	display: grid;
++	justify-items: center;
++	align-items: center;
++	height: 22px !important;
++	width: 23px !important;
++}
++.monaco-workbench .part.sidebar > .studio-project-header .action-item[data-studio-label] .action-label::before { position: static !important; }
++.monaco-workbench .part.sidebar > .studio-project-header .action-item[data-studio-label] .badge.compact { position: absolute !important; inset: 0 !important; }
++.monaco-workbench .part.sidebar > .studio-project-header .action-item[data-studio-label] .badge.compact .badge-content { top: 3px !important; right: 2px !important; }
++.monaco-workbench .studio-project-header .action-item.icon[data-studio-label] .active-item-indicator { display: none; }
++.monaco-workbench .studio-project-header .action-item.icon[data-studio-label]:focus-visible { outline: 1px solid var(--vscode-focusBorder) !important; outline-offset: -1px; }
++.monaco-workbench .studio-project-header .action-item.icon.checked[data-studio-label] { box-shadow: inset 0 -2px var(--vscode-foreground); }
++.monaco-workbench .studio-project-header .action-item[data-studio-label] > .studio-activity-label {
++	flex: none;
++	height: 18px;
++	line-height: 18px;
++	font-size: 11px;
++	max-width: 100%;
++	overflow: hidden;
++	text-overflow: ellipsis;
++	white-space: nowrap;
++	color: var(--vscode-descriptionForeground);
++	user-select: text;
++	-webkit-user-select: text;
++}
++.monaco-workbench .studio-project-header .action-item.checked > .studio-activity-label { color: var(--vscode-foreground); font-weight: 600; }
++.monaco-workbench .part.sidebar > :not(.studio-project-header) .studio-activity-label { display: none; }
+ .monaco-workbench .studio-steam-tabs { display: none; }
+ .monaco-workbench.studio-steam-mode .part.auxiliarybar > .title > .title-label,
+ .monaco-workbench.studio-steam-mode .part.auxiliarybar > .title > .global-actions { display: none; }
+@@ -118,7 +225,8 @@
+ 	box-sizing: border-box;
+ 	/* Steam navigation keeps its insets across the native density presets. */
+ 	padding: 0 var(--vscode-spacing-size120) !important;
+-	background: color-mix(in srgb, var(--vscode-foreground) 8%, var(--vscode-sideBar-background, var(--vscode-editor-background)));
++	background: var(--vscode-sideBar-background);
++	border-bottom: 1px solid var(--vscode-panel-border);
+ 	-webkit-app-region: drag;
+ }
+ .monaco-workbench.studio-steam-mode .studio-steam-tabs {
+@@ -147,23 +255,22 @@
+ .monaco-workbench .studio-steam-tab {
+ 	display: flex;
+ 	align-items: center;
+-	flex: 1 1 0;
+-	min-width: 96px;
+-	height: var(--vscode-spacing-size280);
++	flex: 0 0 auto;
++	max-width: 166px;
++	height: 100%;
+ 	box-sizing: border-box;
+ 	gap: var(--vscode-spacing-size20);
+ 	padding: 0 var(--vscode-spacing-size60);
+ 	font-size: var(--vscode-fontSize-body1);
+-	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, transparent);
+-	border-radius: var(--vscode-cornerRadius-small);
+-	background: color-mix(in srgb, var(--vscode-foreground) 6%, var(--vscode-sideBar-background, var(--vscode-editor-background)));
++	border: 0;
++	border-bottom: 2px solid transparent;
++	background: transparent;
+ 	color: var(--vscode-tab-inactiveForeground);
+ 	transition: background-color 160ms ease, border-color 160ms ease;
+ }
+ .monaco-workbench .studio-steam-tab.active {
+ 	color: var(--vscode-tab-activeForeground);
+-	background: color-mix(in srgb, var(--vscode-foreground) 10%, var(--vscode-sideBar-background, var(--vscode-editor-background)));
+-	border-color: var(--vscode-contrastActiveBorder, color-mix(in srgb, var(--vscode-foreground) 20%, transparent));
++	border-bottom-color: var(--vscode-contrastActiveBorder, var(--vscode-foreground));
+ }
+ .monaco-workbench .studio-steam-tab:hover { background: var(--vscode-tab-hoverBackground); }
+ .monaco-workbench .studio-steam-tabs button {
+@@ -361,7 +468,7 @@
+ 
+ .monaco-workbench.studio-mode-changing-layout :is(.part, .webview-overlay-content, .studio-steam-tools-chrome) { opacity: 0; pointer-events: none; }
+ 
+-.monaco-workbench.monaco-reduce-motion :is(.studio-mode-switcher, .studio-mode-thumb, .studio-mode-label, .studio-mode-loading) { transition: none; }
++.monaco-workbench.monaco-reduce-motion :is(.studio-mode-switcher, .studio-mode-loading) { transition: none; }
+ 
+ @media (prefers-reduced-motion: reduce) {
+ 	.monaco-workbench .studio-mode-switcher,
+@@ -416,11 +523,19 @@
+ .monaco-workbench.fullscreen .studio-steam-tools-chrome > .window-controls-container { display: none; }
+ .monaco-workbench.studio-steam-mode > .monaco-grid-view .part.editor:not(.modal-editor-part) { border: 0; border-radius: 0; }
+ /* Keep these row heights in sync with the auxiliary PartLayout title metric. */
+-.monaco-workbench.studio-steam-mode .part.auxiliarybar > .title { height: var(--vscode-spacing-size400); }
++.monaco-workbench.studio-steam-mode .part.auxiliarybar > .title { height: 52px; container: steam-tools / inline-size; }
++.monaco-workbench.studio-steam-mode .part.auxiliarybar > .title > .studio-steam-tools-chrome { height: 52px; }
++.monaco-workbench.studio-steam-mode .part.auxiliarybar > .studio-steam-editor-workspace { top: 52px; }
++.monaco-workbench.studio-steam-mode .studio-steam-tab .studio-steam-tab-select > .codicon { color: inherit; }
++@container steam-tools (max-width: 380px) {
++	.monaco-workbench .studio-steam-tabs { gap: 2px; padding-right: 2px; }
++	.monaco-workbench .studio-steam-tab:not(.active) .studio-steam-tab-label { display: none; }
++	.monaco-workbench .studio-steam-tab-list { gap: 0; }
++}
+ 
+ /* Native editor groups own the secondary tabs, their menus, and their layout. */
+ .monaco-workbench.studio-steam-mode .part.auxiliarybar > .title > .title-actions { display: none; }
+-.monaco-workbench.studio-steam-mode .studio-steam-tabs { height: var(--vscode-spacing-size400); }
++.monaco-workbench.studio-steam-mode .studio-steam-tabs { height: 100%; }
+ .monaco-workbench .studio-steam-editors > .content { height: 100%; }
+ .monaco-workbench .studio-steam-editors .editor-instance > .pane { height: 100%; }
+ 
+diff --git a/src/vs/workbench/browser/parts/paneCompositeBar.ts b/src/vs/workbench/browser/parts/paneCompositeBar.ts
+index 4464d21fe3b2f91dfdf9a1a19acc213d41b9e3fb..455af1dd3029bdf0ae6f72c9d6c63607d8f47f8a 100644
+--- a/src/vs/workbench/browser/parts/paneCompositeBar.ts
++++ b/src/vs/workbench/browser/parts/paneCompositeBar.ts
+@@ -139,6 +139,7 @@ export class PaneCompositeBar extends Disposable {
+ 	private createCompositeBar(cachedItems: ICompositeBarItem[]) {
+ 		return this._register(this.instantiationService.createInstance(CompositeBar, cachedItems, {
+ 			icon: this.options.icon,
++			studioActivityLabels: this.options.partContainerClass === 'sidebar',
+ 			compact: this.options.compact,
+ 			orientation: this.options.orientation,
+ 			activityHoverOptions: this.options.activityHoverOptions,
+diff --git a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+index 733030278d151a25996c616ecbd67ffa41a74f00..71bd7fc939994577a73e733178aad4e99e33cea0 100644
+--- a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
++++ b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+@@ -36,6 +36,8 @@ import { localize2 } from '../../../../nls.js';
+ import { IHoverService } from '../../../../platform/hover/browser/hover.js';
+ import { VisibleViewContainersTracker } from '../visibleViewContainersTracker.js';
+ import { Extensions } from '../../panecomposite.js';
++import { $, append } from '../../../../base/browser/dom.js';
++import { GlobalCompositeBar } from '../globalCompositeBar.js';
+ 
+ const PRIMARY_SIDE_BAR_SASH_CLASS = 'primary-sidebar-sash';
+ 
+@@ -91,7 +93,8 @@ export class SidebarPart extends AbstractPaneCompositePart {
+ 	) {
+ 		super(
+ 			Parts.SIDEBAR_PART,
+-			{ hasTitle: true, trailingSeparator: false, borderWidth: () => (this.getColor(SIDE_BAR_BORDER) || this.getColor(contrastBorder)) ? 1 : 0 },
++			{ hasTitle: true, trailingSeparator: false, headerHeight: () => this.projectHeader?.classList.contains('studio-project-header') ? 154 : undefined,
++				borderWidth: () => (this.getColor(SIDE_BAR_BORDER) || this.getColor(contrastBorder)) ? 1 : 0 },
+ 			SidebarPart.activeViewletSettingsKey,
+ 			ActiveViewletContext.bindTo(contextKeyService),
+ 			SidebarFocusContext.bindTo(contextKeyService),
+@@ -147,10 +150,10 @@ export class SidebarPart extends AbstractPaneCompositePart {
+ 		}
+ 	}
+ 
+-	private onDidChangeActivityBarLocation(): void {
++	private onDidChangeActivityBarLocation(recreate = false): void {
+ 		this.activityBarPart.hide();
+ 
+-		this.updateCompositeBar();
++		this.updateCompositeBar(recreate);
+ 
+ 		const id = this.getActiveComposite()?.getId();
+ 		if (id) {
+@@ -167,7 +170,7 @@ export class SidebarPart extends AbstractPaneCompositePart {
+ 	/** Retain native view containers while presenting their activity tabs in a nested workspace. */
+ 	setEmbedded(embedded: boolean): void {
+ 		this.embedded = embedded;
+-		this.onDidChangeActivityBarLocation();
++		this.onDidChangeActivityBarLocation(true);
+ 	}
+ 
+ 	override updateStyles(): void {
+@@ -189,11 +192,40 @@ export class SidebarPart extends AbstractPaneCompositePart {
+ 		container.style.outlineColor = this.getColor(SIDE_BAR_DRAG_AND_DROP_BACKGROUND) ?? '';
+ 	}
+ 
++	private projectHeader: HTMLElement | undefined;
++
++	protected override createHeaderArea(): HTMLElement {
++		const header = super.createHeaderArea();
++		append(header, $('.studio-rail-slot', { 'aria-hidden': 'true' }));
++		this.projectHeader = header;
++		return header;
++	}
++
++	protected override setHeaderArea(header: HTMLElement): void {
++		super.setHeaderArea(header);
++		if (!this.embedded && this.layoutService.mainContainer.classList.contains('studio-project-window')) {
++			const footer = $('.studio-project-footer');
++			const bar: GlobalCompositeBar = this.headerFooterCompositeBarDispoables.add(this.instantiationService.createInstance(GlobalCompositeBar,
++				() => bar.getContextMenuActions(), this.getCompositeBarOptions().colors, { position: () => HoverPosition.ABOVE, orientation: ActionsOrientation.HORIZONTAL }));
++			bar.create(footer);
++			this.setFooterArea(footer);
++		}
++	}
++
++	protected override removeHeaderArea(): void {
++		this.removeFooterArea();
++		this.projectHeader = undefined;
++		super.removeHeaderArea();
++	}
++
+ 	override layout(width: number, height: number, top: number, left: number): void {
+ 		if (!this.layoutService.isVisible(Parts.SIDEBAR_PART)) {
+ 			return;
+ 		}
+ 
++		this.projectHeader?.classList.toggle('studio-project-header', !this.embedded && height >= 280 && width >= 198 &&
++			this.layoutService.getSideBarPosition() === SideBarPosition.LEFT && this.layoutService.mainContainer.classList.contains('studio-project-window') &&
++			this.layoutService.isVisible(Parts.TITLEBAR_PART, this.element.ownerDocument.defaultView!));
+ 		super.layout(width, height, top, left);
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index 74ad011a30ffbe1ed71a317f811d9529c143b257..d81a0e218c3dbecb4ed110767ad5ed6e5ac015d5 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -23,9 +23,16 @@ import { IStorageService, StorageScope } from '../../../platform/storage/common/
+ import { studioBotIcon } from '../../common/studioProjectIcons.js';
+ import { studioLocaleStrings } from '../../services/localization/common/studioLocaleStrings.js';
+ import { icon as studioIcon } from '../studioUiElements.js';
++import { IKeybindingService } from '../../../platform/keybinding/common/keybinding.js';
+ 
+ /** Space reserved by the embedded project for the retained native workbench controls. */
+-export const studioWindowChrome = { active: false, projectUri: undefined as string | undefined, height: 52, left: 0, right: 0, revision: 0 };
++export const studioWindowChrome = { active: false, projectUri: undefined as string | undefined, height: 52, railHeight: 0, left: 0, right: 0, revision: 0 };
++const projectMenuWidth = new Emitter<number | undefined>();
++CommandsRegistry.registerCommand('studio.internalProjectMenuWidth', (_accessor, uri: string, width?: number) => {
++	if (studioWindowChrome.active && uri === studioWindowChrome.projectUri && (width === undefined || Number.isInteger(width) && (width === 0 || (width >= 200 && width <= 320)))) {
++		projectMenuWidth.fire(width);
++	}
++});
+ CommandsRegistry.registerCommand('studio.internalGetWindowChrome', () => ({ ...studioWindowChrome }));
+ CommandsRegistry.registerCommand('studio.internalIsReleaseWindow', () => !!studioModeState.state.releaseOnly);
+ 
+@@ -121,58 +128,126 @@ CommandsRegistry.registerCommand('studio.internalUpdateModeState', (_accessor, s
+ 
+ /** Title bar controls share the native window-control spacing and drag exclusion. */
+ export class StudioModeSwitcher extends Disposable {
++	readonly menuHost: HTMLElement;
++	private workspaceName = '';
++	private readonly updateCaption: () => void;
++
++	setWorkspaceName(name: string): void {
++		this.workspaceName = name;
++		this.updateCaption();
++	}
++
+ 	constructor(left: HTMLElement, right: HTMLElement,
+ 		@ICommandService private readonly commands: ICommandService,
+ 		@INotificationService private readonly notifications: INotificationService,
+ 		@IWorkbenchLayoutService layout: IWorkbenchLayoutService,
+ 		@IHoverService hoverService: IHoverService,
++		@IKeybindingService keys: IKeybindingService,
+ 	) {
+ 		super();
+ 		// Reserve title-bar space while the actual control stays in one live overlay.
+ 		const slot = append(left, $('.studio-mode-slot', { 'aria-hidden': 'true' }));
+ 		const dock = append(layout.mainContainer, $('.studio-steam-window-chrome'));
++		layout.mainContainer.classList.add('studio-project-window');
++		const caption = append(dock, $('.studio-project-caption'));
++		this.menuHost = append(caption, $('.studio-project-menu'));
++		const name = append(caption, $('button.studio-project-name', { type: 'button' }));
++		const text = append(name, $('span'));
++		append(name, studioIcon('chevron-down'));
++		const sidebar = append(caption, $('button.studio-sidebar-toggle', { type: 'button', 'aria-label': studioLocaleStrings.sidebar }));
++		const sidebarIcon = append(sidebar, studioIcon('layout-sidebar-left'));
+ 		const element = append(dock, $('.studio-mode-switcher', { role: 'group' }));
++		const ide = append(element, $('button.studio-mode-ide', { type: 'button' })) as HTMLButtonElement;
+ 		const mode = append(element, $('button.studio-mode-toggle', { type: 'button' })) as HTMLButtonElement;
+-		append(mode, $('span.studio-mode-label.studio-mode-label-ide', { 'aria-hidden': 'true' }, 'IDE'));
+-		append(mode, $('span.studio-mode-label.studio-mode-label-steam', { 'aria-hidden': 'true' }, 'Steam'));
+-		const thumb = append(mode, $('span.studio-mode-thumb', { 'aria-hidden': 'true' }));
+-		append(thumb, $('span.codicon.codicon-code'));
++		ide.append(studioIcon('code'), $('span', undefined, 'IDE'));
++		mode.append(studioIcon('play'), $('span', undefined, 'Steam'));
++		const search = append(dock, $('button.studio-project-search', { type: 'button', 'aria-label': studioLocaleStrings.filesCommands }));
++		search.append(studioIcon('search'), $('span', undefined, studioLocaleStrings.filesCommands));
++		const key = append(search, $('kbd'));
++		const updateKey = () => { key.textContent = keys.lookupKeybinding('workbench.action.quickOpen')?.getLabel() ?? ''; };
++		this._register(keys.onDidUpdateKeybindings(updateKey));
++		updateKey();
++		const hover = (target: HTMLElement, value = '') => this._register(hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), target, value));
++		const nameHover = hover(name);
++		hover(search, studioLocaleStrings.filesCommands);
++		hover(sidebar, studioLocaleStrings.sidebar);
++		const ideHover = hover(ide);
++		this.updateCaption = () => {
++			const title = studioModeState.state.project?.name || this.workspaceName || 'SteamHarness';
++			if (text.textContent !== title) { text.textContent = title; nameHover.update(title); }
++		};
+ 		const identity = append(element, $('span.studio-release-project', { hidden: true }));
+ 		const logo = append(identity, $('img.studio-release-project-logo', { alt: '' })) as HTMLImageElement;
+ 		const projectName = append(identity, $('span.studio-release-project-name'));
+-		const modeHover = this._register(hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), mode, ''));
++		const modeHover = hover(mode);
+ 		const toggle = append(right, $('button.studio-steam-toggle-tools', { type: 'button', 'aria-controls': Parts.AUXILIARYBAR_PART })) as HTMLButtonElement;
+ 		const toggleIcon = append(toggle, $('span.codicon', { 'aria-hidden': 'true' }));
+ 		const toggleHover = this._register(hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), toggle, ''));
+ 		const toolsDock = append(layout.mainContainer, $('.studio-steam-tools-chrome'));
++		const files = append(toolsDock, $('button.studio-steam-toggle-files', { type: 'button', 'aria-label': studioLocaleStrings.files }));
++		append(files, studioIcon('files'));
++		hover(files, studioLocaleStrings.files);
++		const updateFiles = () => {
++			files.hidden = !studioModeState.steam || studioSteamWorkspaceState.tool !== 'editor' || !isStudioSteamToolAvailable('editor') || !layout.isVisible(Parts.AUXILIARYBAR_PART);
++			files.setAttribute('aria-pressed', String(layout.isVisible(Parts.SIDEBAR_PART)));
++		};
++		this._register(studioSteamWorkspaceState.onDidChange(updateFiles));
++		this._register(addDisposableListener(files, 'click', () => {
++			void this.commands.executeCommand('workbench.action.toggleSidebarVisibility').catch(error => this.notifications.error(error));
++		}));
+ 		toolsDock.hidden = true;
+-		let lastChrome = '', timer: number | undefined;
++		let lastChrome = '', timer: number | undefined, menuWidth: number | undefined;
++		let observedRail: HTMLElement | undefined;
+ 		const positionMode = () => {
+ 			const active = studioModeState.steam;
++			const win = getWindow(dock);
++			const rail = !active && layout.isVisible(Parts.SIDEBAR_PART) ? layout.getContainer(win, Parts.SIDEBAR_PART)?.querySelector<HTMLElement>(':scope > .studio-project-header > .studio-rail-slot') ?? undefined : undefined;
++			if (rail !== observedRail) {
++				if (observedRail) { observer.unobserve(observedRail); }
++				if (rail) { observer.observe(rail); }
++				observedRail = rail;
++			}
++			const railRect = rail?.getBoundingClientRect();
++			const expanded = !studioModeState.state.releaseOnly && (active ? !!menuWidth : !!railRect?.width && railRect.height > 0);
++			dock.classList.toggle('studio-rail-open', expanded);
++			slot.classList.toggle('studio-rail-open', expanded);
++			sidebar.hidden = active;
++			sidebar.setAttribute('aria-expanded', String(layout.isVisible(Parts.SIDEBAR_PART)));
++			sidebarIcon.className = `codicon codicon-layout-sidebar-left${layout.isVisible(Parts.SIDEBAR_PART) ? '' : '-off'}`;
+ 			dock.classList.toggle('studio-mode-in-ide', !active);
+ 			if (active) {
+ 				dock.hidden = false;
+ 				dock.style.left = dock.style.top = '0px';
+-				dock.style.height = `${studioWindowChrome.height}px`;
++				dock.style.height = `${expanded ? studioWindowChrome.railHeight : studioWindowChrome.height}px`;
++				// Old projects reserve one title row and cannot report whether their 248px menu is open.
++				dock.style.width = expanded && menuWidth ? `${menuWidth - 1}px` : menuWidth === undefined ? 'min(244px, 55vw)' : '';
++				const rightInset = toolsDock.parentElement === layout.mainContainer ? toolsDock.offsetWidth : 0;
++				const projectWidth = layout.getContainer(win, Parts.EDITOR_PART)?.clientWidth || layout.mainContainer.clientWidth;
++				dock.style.maxWidth = `${Math.max(0, projectWidth - rightInset - 8)}px`;
+ 				dock.style.zoom = '';
+ 			} else {
++				const parent = layout.mainContainer.getBoundingClientRect();
++				const bar = left.parentElement!;
++				const scale = bar.getBoundingClientRect().width / bar.offsetWidth || 1;
++				const inset = left.getBoundingClientRect().left - parent.left;
++				slot.style.width = expanded && railRect ? `${Math.max(0, (railRect.right - parent.left - inset) / scale)}px` : '';
+ 				const rect = slot.getBoundingClientRect();
+-				// An IDE without a title bar has no anchor for the floating switcher.
+ 				dock.hidden = !rect.width || !rect.height;
+ 				if (dock.hidden) { return; }
+-				const parent = layout.mainContainer.getBoundingClientRect();
+-				const scale = rect.width / slot.offsetWidth;
+-				dock.style.zoom = String(scale);
+-				dock.style.left = `${(rect.left - parent.left) / scale}px`;
+-				dock.style.top = `${(rect.top - parent.top) / scale}px`;
+-				dock.style.height = `${rect.height / scale}px`;
++				dock.style.zoom = '';
++				dock.style.maxWidth = '';
++				dock.style.left = `${(expanded && railRect ? railRect.left : rect.left) - parent.left}px`;
++				dock.style.top = `${rect.top - parent.top}px`;
++				dock.style.width = `${expanded && railRect ? railRect.width : rect.width}px`;
++				dock.style.height = `${expanded && railRect ? railRect.bottom - rect.top : rect.height}px`;
++				dock.style.setProperty('--studio-caption-height', `${rect.height}px`);
+ 			}
+ 		};
+ 		const publishChrome = () => {
++			studioWindowChrome.railHeight = studioModeState.steam && !studioModeState.state.releaseOnly ? 152 : 0;
+ 			positionMode();
+ 			studioWindowChrome.active = studioModeState.steam;
+ 			studioWindowChrome.left = dock.offsetWidth;
+-			slot.style.width = studioModeState.state.releaseOnly ? `${element.offsetWidth}px` : '';
+ 			studioWindowChrome.right = studioWindowChrome.active && toolsDock.parentElement === layout.mainContainer ? toolsDock.offsetWidth : 0;
+ 			const { revision, ...geometry } = studioWindowChrome;
+ 			const serialized = JSON.stringify(geometry);
+@@ -190,8 +265,12 @@ export class StudioModeSwitcher extends Disposable {
+ 			timer = getWindow(dock).setTimeout(publishChrome, 0);
+ 		};
+ 		const observer = new (getWindow(dock).ResizeObserver)(scheduleChrome);
++		this._register(projectMenuWidth.event(width => {
++			if (width !== menuWidth) { menuWidth = width; scheduleChrome(); }
++		}));
+ 		observer.observe(dock); observer.observe(toolsDock); observer.observe(slot); observer.observe(left);
+ 		this._register(toDisposable(() => {
++			layout.mainContainer.classList.remove('studio-project-window');
+ 			observer.disconnect(); getWindow(dock).clearTimeout(timer);
+ 			layout.mainContainer.style.removeProperty('--studio-window-chrome-height');
+ 			layout.mainContainer.style.removeProperty('--studio-window-chrome-left');
+@@ -200,7 +279,10 @@ export class StudioModeSwitcher extends Disposable {
+ 		}));
+ 		const update = () => {
+ 			const { state, steam: active, busy, targetSteam } = studioModeState;
+-			mode.hidden = state.releaseOnly === true;
++			updateFiles();
++			if (!active || state.releaseOnly) { menuWidth = undefined; }
++			this.updateCaption();
++			caption.hidden = search.hidden = ide.hidden = mode.hidden = state.releaseOnly === true;
+ 			identity.hidden = !state.releaseOnly;
+ 			element.classList.toggle('studio-release-caption', !!state.releaseOnly);
+ 			projectName.textContent = state.project?.name ?? '';
+@@ -219,11 +301,14 @@ export class StudioModeSwitcher extends Disposable {
+ 			element.setAttribute('aria-label', state.releaseOnly ? state.project?.name ?? '' : state.labels.mode ?? 'Workspace Mode');
+ 			element.setAttribute('aria-busy', String(busy));
+ 			element.classList.toggle('steam', active);
+-			const leavingSteam = busy ? targetSteam : active;
+-			const modeLabel = leavingSteam ? state.labels.switchToIde ?? 'Switch to IDE Mode'
+-				: state.labels[state.available ? 'switchToSteam' : 'unavailable'] ?? 'Steam Mode';
++			const selectedSteam = busy ? targetSteam : active;
++			const modeLabel = state.labels[state.available ? 'switchToSteam' : 'unavailable'] ?? 'Steam Mode';
++			const ideLabel = state.labels.switchToIde ?? 'Switch to IDE Mode';
++			ide.setAttribute('aria-label', ideLabel);
++			ide.setAttribute('aria-pressed', String(!selectedSteam));
++			ideHover.update(ideLabel);
+ 			mode.setAttribute('aria-label', modeLabel);
+-			mode.setAttribute('aria-pressed', String(active));
++			mode.setAttribute('aria-pressed', String(selectedSteam));
+ 			modeHover.update(modeLabel);
+ 			mode.disabled = !state.available && !active && !busy;
+ 			const visible = layout.isVisible(Parts.AUXILIARYBAR_PART);
+@@ -237,14 +322,15 @@ export class StudioModeSwitcher extends Disposable {
+ 			// Keep the hit area in sync as the controls move between the sidebar and the window edge.
+ 			publishChrome();
+ 		};
+-		for (const [button, command] of [[mode, 'studio.internalToggleMode'], [toggle, 'workbench.action.toggleAuxiliaryBar']] as const) {
++		for (const [button, command] of [[mode, 'studio.internalEnterSteamMode'], [ide, 'studio.internalEnterIdeMode'], [sidebar, 'workbench.action.toggleSidebarVisibility'], [search, 'workbench.action.quickOpen'], [name, 'studio.showProjectActions'], [toggle, 'workbench.action.toggleAuxiliaryBar']] as const) {
+ 			this._register(addDisposableListener(button, 'click', () => {
+-				void this.commands.executeCommand(command).catch(error => this.notifications.error(error));
++				if (button.getAttribute('aria-pressed') === 'true') { return; }
++				void this.commands.executeCommand(button === name && !studioModeState.state.available ? 'workbench.action.openRecent' : command).catch(error => this.notifications.error(error));
+ 			}));
+ 		}
+ 		this._register(studioModeState.onDidChangeState(update));
+ 		this._register(studioModeState.onDidChangeMode(update));
+-		this._register(layout.onDidChangePartVisibility(event => { if (event.partId === Parts.AUXILIARYBAR_PART) { update(); } }));
++		this._register(layout.onDidChangePartVisibility(event => { if (event.partId === Parts.AUXILIARYBAR_PART || event.partId === Parts.SIDEBAR_PART) { update(); } }));
+ 		this._register(layout.onDidLayoutMainContainer(scheduleChrome));
+ 		this._register(onDidChangeFullscreen(scheduleChrome));
+ 		this._register(onDidChangeZoomLevel(scheduleChrome));
+diff --git a/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts b/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
+index 9e4ea437cea67d2bb8dc2d0ef7fa57a9a45726eb..3e851ad9767ff5516142183c48cb7aa1e0ffc911 100644
+--- a/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
++++ b/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
+@@ -256,8 +256,7 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 		const wcoEnabled = isWeb && isWCOEnabled();
+ 		let value = this.isCommandCenterVisible || wcoEnabled ? DEFAULT_CUSTOM_TITLEBAR_HEIGHT : 30;
+ 		if (this.hasStudioModeSwitcher) {
+-			// Leave a 6px inset above and below the 32px mode control.
+-			value = Math.max(value, 44);
++			value = Math.max(value, 52);
+ 		}
+ 		if (wcoEnabled) {
+ 			value = Math.max(value, getWCOTitlebarAreaRect(getWindow(this.element))?.height ?? 0);
+@@ -312,6 +311,7 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 	protected appIcon: HTMLElement | undefined;
+ 	private appIconBadge: HTMLElement | undefined;
+ 	protected menubar?: HTMLElement;
++	private studioMenuHost?: HTMLElement;
+ 	private lastLayoutDimensions: Dimension | undefined;
+ 
+ 	private actionToolBar!: WorkbenchToolBar;
+@@ -425,7 +425,10 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 		// Custom menu bar (disabled if auxiliary)
+ 		if (!this.isAuxiliary && !hasNativeMenu(this.configurationService, this.titleBarStyle) && (!isMacintosh || isWeb)) {
+ 			if (event.affectsConfiguration(MenuSettings.MenuBarVisibility)) {
+-				if (this.currentMenubarVisibility === 'compact') {
++				if (this.studioMenuHost) {
++					this.uninstallMenubar();
++					this.installMenubar();
++				} else if (this.currentMenubarVisibility === 'compact') {
+ 					this.uninstallMenubar();
+ 				} else {
+ 					this.installMenubar();
+@@ -480,7 +483,8 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 		const customMenubar = this.instantiationService.createInstance(CustomMenubarControl);
+ 		this.customMenubar.value = customMenubar;
+ 
+-		this.menubar = append(this.leftContent, $('div.menubar'));
++		const compactHost = this.currentMenubarVisibility === 'compact' ? this.studioMenuHost : undefined;
++		this.menubar = append(compactHost ?? this.leftContent, $('div.menubar'));
+ 		this.menubar.setAttribute('role', 'menubar');
+ 
+ 		this.customMenubarDisposables.add(customMenubar.onVisibilityChange(e => this.onMenubarVisibilityChanged(e)));
+@@ -527,7 +531,12 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 		this.centerContent = append(this.rootContainer, $('.titlebar-center'));
+ 		this.rightContent = append(this.rootContainer, $('.titlebar-right'));
+ 		if (this.hasStudioModeSwitcher) {
+-			this._register(this.instantiationService.createInstance(StudioModeSwitcher, this.leftContent, this.rightContent));
++			const switcher = this._register(this.instantiationService.createInstance(StudioModeSwitcher, this.leftContent, this.rightContent));
++			this.studioMenuHost = switcher.menuHost;
++			append(this.leftContent, $('.studio-editor-strip-slot', { 'aria-hidden': 'true' }));
++			const updateProject = () => switcher.setWorkspaceName(this.windowTitle.workspaceName);
++			this._register(this.windowTitle.onDidChange(updateProject));
++			updateProject();
+ 			this._register(studioModeState.onDidChangeState(() => this.reportTitlebarContentChange.schedule()));
+ 		}
+ 
+@@ -545,7 +554,7 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 			!this.isAuxiliary &&
+ 			!hasNativeMenu(this.configurationService, this.titleBarStyle) &&
+ 			(!isMacintosh || isWeb) &&
+-			this.currentMenubarVisibility !== 'compact'
++			(this.currentMenubarVisibility !== 'compact' || this.studioMenuHost)
+ 		) {
+ 			this.installMenubar();
+ 		}
+@@ -825,7 +834,7 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 				fillInActionBarActions(
+ 					this.layoutToolbarMenu.getActions(),
+ 					actions,
+-					(group) => group === 'navigation'
++					(group) => group === 'navigation' || (this.hasStudioModeSwitcher && !this.isStudioTitlebarNarrow && group === '1_workbench_layout')
+ 				);
+ 			}
+ 
+diff --git a/src/vs/workbench/browser/workbench.contribution.ts b/src/vs/workbench/browser/workbench.contribution.ts
+index 75c746cf9eb69562b52ce38d6c144061b7c566c5..dea0a60a73a188c86f2253d85f88dedf06febd1a 100644
+--- a/src/vs/workbench/browser/workbench.contribution.ts
++++ b/src/vs/workbench/browser/workbench.contribution.ts
+@@ -674,7 +674,7 @@ const registry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Con
+ 			[LayoutSettings.ACTIVITY_BAR_LOCATION]: {
+ 				'type': 'string',
+ 				'enum': ['default', 'top', 'bottom', 'hidden'],
+-				'default': 'default',
++				'default': 'top',
+ 				'markdownDescription': localize({ comment: ['This is the description for a setting'], key: 'activityBarLocation' }, "Controls the location of the Activity Bar relative to the Primary and Secondary Side Bars."),
+ 				'enumDescriptions': [
+ 					localize('workbench.activityBar.location.default', "Show the Activity Bar on the side of the Primary Side Bar and on top of the Secondary Side Bar."),
+@@ -816,7 +816,7 @@ const registry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Con
+ 					localize('layoutcontrol.type.toggles', "Shows several buttons for toggling the visibility of the panels and side bar."),
+ 					localize('layoutcontrol.type.both', "Shows both the dropdown and toggle buttons."),
+ 				],
+-				'default': 'both',
++				'default': 'menu',
+ 				'description': localize('layoutControlType', "Controls whether the layout control in the custom title bar is displayed as a single menu button or with multiple UI toggles."),
+ 				agentsWindow: { default: 'both', readOnly: true },
+ 			},
+@@ -936,7 +936,7 @@ const registry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Con
+ 						localize('window.menuBarVisibility.compact.web', "Menu is displayed as a compact button in the side bar.") :
+ 						localize({ key: 'window.menuBarVisibility.compact', comment: ['{0}, {1} is a placeholder for a setting identifier.'] }, "Menu is displayed as a compact button in the side bar. This value is ignored when {0} is {1} and {2} is either {3} or {4}.", '`#window.titleBarStyle#`', '`native`', '`#window.menuStyle#`', '`native`', '`inherit`')
+ 				],
+-				'default': isWeb ? 'compact' : 'classic',
++				'default': 'compact',
+ 				'scope': ConfigurationScope.APPLICATION,
+ 				'markdownDescription': isMacintosh ?
+ 					localize('menuBarVisibility.mac', "Control the visibility of the menu bar. A setting of 'toggle' means that the menu bar is hidden and executing `Focus Application Menu` will show it. A setting of 'compact' will move the menu into the side bar.") :
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts b/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
+index 0a5da0f0bc5d86511365da7cd32fd04735af366a..95470d3ff970053429c503f73db60675f0d2e451 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
+@@ -47,7 +47,7 @@ export class StudioSteamWorkspace extends Disposable {
+ 	private readonly split: SplitView;
+ 	private readonly sidebarHost: HTMLElement;
+ 	private readonly sidebar = this._register(new MutableDisposable<IEmbeddedSideBar>());
+-	private sidebarRequested = true;
++	private sidebarRequested: boolean | undefined;
+ 	private sidebarOpened = false;
+ 	private sidebarWidth: number;
+ 	private readonly refresh = this._register(new RunOnceScheduler(() => this.syncEditors(), 0));
+@@ -207,7 +207,7 @@ export class StudioSteamWorkspace extends Disposable {
+ 			}
+ 		}
+ 		this.enabled = true;
+-		this.sidebarRequested = true;
++		this.sidebarRequested = undefined;
+ 		this.sidebarOpened = false;
+ 		this.sidebar.value = this.layout.createEmbeddedSideBar(this.sidebarHost, visible => {
+ 			this.sidebarRequested = visible;
+@@ -495,12 +495,15 @@ export class StudioSteamWorkspace extends Disposable {
+ 		this.empty.hidden = !visible || hasInput;
+ 		this.surface.parentElement?.classList.toggle('studio-steam-editor-active', visible);
+ 		for (const [id, { part, host }] of this.parts) { host.hidden = !visible || id !== category || !hasInput; part.setVisible(!host.hidden); }
+-		this.sidebar.value?.setVisible(visible && code && this.sidebarRequested);
+-		if (visible && code && this.sidebarRequested && !this.sidebarOpened) {
++		// At the default one-third tool width, leave enough room to read the file.
++		// An explicit Explorer request always wins over the automatic breakpoint.
++		const showFiles = visible && code && (this.sidebarRequested ?? this.surface.clientWidth >= 560);
++		this.sidebar.value?.setVisible(showFiles);
++		if (showFiles && !this.sidebarOpened) {
+ 			this.sidebarOpened = true;
+ 			void this.views.openViewContainer('workbench.view.explorer', false).catch(onUnexpectedError);
+ 		}
+-		this.split.setViewVisible(1, visible && code && this.sidebarRequested);
++		this.split.setViewVisible(1, showFiles);
+ 		if (visible) {
+ 			const title = this.surface.parentElement?.querySelector(':scope > .title');
+ 			if (title) { this.surface.style.top = `${title.getBoundingClientRect().height}px`; }
+diff --git a/src/vs/workbench/services/localization/common/studioLocaleStrings.ts b/src/vs/workbench/services/localization/common/studioLocaleStrings.ts
+index 8e35c413b990e10fa4dfed3566aff855922a1739..be2099a69db6999fff7cfa94efd28529c6e062db 100644
+--- a/src/vs/workbench/services/localization/common/studioLocaleStrings.ts
++++ b/src/vs/workbench/services/localization/common/studioLocaleStrings.ts
+@@ -7,6 +7,14 @@ import { language } from '../../../../base/common/platform.js';
+ import { localize } from '../../../../nls.js';
+ 
+ const defaults = {
++	filesCommands: localize('studio.filesCommands', "Files and Commands"),
++	sidebar: localize('studio.sidebar', "Toggle Side Bar"),
++	files: localize('studio.files', "Files"),
++	search: localize('studio.search', "Search"),
++	changes: localize('studio.changes', "Changes"),
++	run: localize('studio.run', "Run"),
++	extensions: localize('studio.extensions', "Extensions"),
++	project: localize('studio.project', "Project"),
+ 	loadingProject: localize('studio.release.loading', "Loading project..."),
+ 	showTools: localize('studio.release.showTools', "Show Tools"),
+ 	hideTools: localize('studio.release.hideTools', "Hide Tools"),
+@@ -21,6 +29,14 @@ const defaults = {
+ 
+ // Studio-specific messages are not included in upstream language packs.
+ const chinese: typeof defaults = {
++	filesCommands: '文件与命令',
++	sidebar: '切换侧栏',
++	files: '文件',
++	search: '搜索',
++	changes: '变更',
++	run: '运行',
++	extensions: '扩展',
++	project: '项目',
+ 	loadingProject: "正在加载项目…",
+ 	showTools: "显示工具区",
+ 	hideTools: "隐藏工具区",

@@ -20,11 +20,11 @@ studio/
   .studio/                        本地运行数据，不提交
 ```
 
-底座基于 [VS Code 1.141.0](https://github.com/microsoft/vscode/releases/tag/1.141.0)，原始上游提交为 `2a59476c9bfcb90b3ddc372c36762471b7dfad1c`。Studio 内核在 fork 的 `steamharness-dev` 和 `steamharness-main` 分支维护。实际使用的内核提交由子模块引用决定；`config/upstream.json` 只记录路径和 VS Code 版本号。可从 `upstream/vscode/src` 开始定制内核；初次使用浅克隆。
+底座基于 [VS Code 1.150.0](https://github.com/microsoft/vscode/releases/tag/1.150.0)，原始上游提交为 `c1c08d4bc39acf595a956a93846b9cd257d466af`。Studio 内核在 fork 的 `steamharness-dev` 和 `steamharness-main` 分支维护。实际使用的内核提交由子模块引用决定；`config/upstream.json` 只记录路径和 VS Code 版本号。可从 `upstream/vscode/src` 开始定制内核；初次使用浅克隆。
 
 ## 本地初始化
 
-需要 Git、curl、Node **24.18.0 或更新的 24.x**、npm **11 或 12**，以及本机 C/C++ 工具链。macOS 需要 Xcode Command Line Tools，Windows/Linux 要求见[上游贡献指南](https://github.com/microsoft/vscode/wiki/How-to-Contribute#prerequisites)。首次安装会下载并编译原生依赖。
+需要 Git、curl、Node **24.22.3 或更新的 24.x**、npm **11 或 12**、Corepack 和本机 C/C++ 工具链。内核通过 Corepack 使用上游锁定的 pnpm 版本，项目依赖仍按各自的锁文件安装。macOS 需要 Xcode Command Line Tools，Windows/Linux 要求见[上游贡献指南](https://github.com/microsoft/vscode/wiki/How-to-Contribute#prerequisites)。首次安装会下载并编译原生依赖。
 
 ```sh
 nvm install

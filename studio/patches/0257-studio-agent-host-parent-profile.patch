@@ -1,0 +1,57 @@
+diff --git a/src/vs/platform/agentHost/node/agentHostMain.ts b/src/vs/platform/agentHost/node/agentHostMain.ts
+index 5def6e82e9d44a3ba185850d24b0acd22311f307..b8699255b81d6460db09aeaaa884e2c47e2384bb 100644
+--- a/src/vs/platform/agentHost/node/agentHostMain.ts
++++ b/src/vs/platform/agentHost/node/agentHostMain.ts
+@@ -69,7 +69,7 @@ import { AGENT_CLIENT_SCHEME } from '../common/agentClientUri.js';
+ import { localProcessPathStyle } from '../common/agentHostPathStyle.js';
+ import { AGENT_HOST_CLIENT_BYOK_LM_CHANNEL, createAgentHostClientByokLmConnection } from '../common/agentHostClientByokLmChannel.js';
+ import { AGENT_HOST_CLIENT_PROXY_CHANNEL, createAgentHostClientProxyConnection } from '../common/agentHostClientProxyChannel.js';
+-import { dirname, join } from '../../../base/common/path.js';
++import { dirname, isAbsolute, join } from '../../../base/common/path.js';
+ import { FileAccess } from '../../../base/common/network.js';
+ import ErrorTelemetry from '../../telemetry/node/errorTelemetry.js';
+ import { ITelemetryService } from '../../telemetry/common/telemetry.js';
+@@ -150,7 +150,11 @@ async function startAgentHost(): Promise<void> {
+ 
+ 	// Services
+ 	const productService: IProductService = { _serviceBrand: undefined, ...product };
+-	const environmentService = new NativeEnvironmentService(parseArgs(process.argv, OPTIONS), productService);
++	const args = parseArgs(process.argv, OPTIONS);
++	// Both starters pass their resolved profile. The macOS Helper has a different
++	// executable path, and the web server owns a separate, non-desktop profile.
++	const parentProfile = utilityProcessServer || process.connected ? args['user-data-dir'] : undefined;
++	const environmentService = new NativeEnvironmentService(args, productService, parentProfile && isAbsolute(parentProfile) ? parentProfile : undefined);
+ 	const loggerService = new LoggerService(getLogLevel(environmentService), environmentService.logsHome);
+ 	// Non-protocol management and logging IPC remain separate from the AHP data plane.
+ 	const loggerChannel = new LoggerChannel(loggerService, () => DefaultURITransformer);
+diff --git a/src/vs/platform/environment/test/node/environmentService.test.ts b/src/vs/platform/environment/test/node/environmentService.test.ts
+index 8a51338da4286be63559e6a41009b95788ff5c07..493a2cad5e4e50db377e81748f57573e811cb8e3 100644
+--- a/src/vs/platform/environment/test/node/environmentService.test.ts
++++ b/src/vs/platform/environment/test/node/environmentService.test.ts
+@@ -89,15 +89,24 @@ suite('EnvironmentService', () => {
+ 	});
+ 
+ 	test('userDataDir', () => {
+-		const service1 = new NativeEnvironmentService(parseArgs(process.argv, OPTIONS), { _serviceBrand: undefined, ...product });
++		const genericProduct = { _serviceBrand: undefined, ...product, nameShort: 'code-oss' };
++		const service1 = new NativeEnvironmentService(parseArgs(process.argv, OPTIONS), genericProduct);
+ 		assert.ok(service1.userDataPath.length > 0);
+ 
+ 		const args = parseArgs(process.argv, OPTIONS);
+ 		args['user-data-dir'] = '/userDataDir/folder';
+ 
+-		const service2 = new NativeEnvironmentService(args, { _serviceBrand: undefined, ...product });
++		const service2 = new NativeEnvironmentService(args, genericProduct);
+ 		assert.notStrictEqual(service1.userDataPath, service2.userDataPath);
+ 	});
+ 
++	test('SteamHarness distinguishes a resolved parent profile from a desktop CLI override', () => {
++		const studio = { _serviceBrand: undefined, ...product, nameShort: 'SteamHarness Dev' };
++		const profile = new NativeEnvironmentService(parseArgs([], OPTIONS), studio).userDataPath + '-other';
++		const args = parseArgs(['--user-data-dir', profile], OPTIONS);
++		assert.throws(() => new NativeEnvironmentService(args, studio), /stores desktop data/);
++		assert.strictEqual(new NativeEnvironmentService(args, studio, profile).userDataPath, profile);
++	});
++
+ 	ensureNoDisposablesAreLeakedInTestSuite();
+ });

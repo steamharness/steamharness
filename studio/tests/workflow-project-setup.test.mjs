@@ -11,7 +11,7 @@ test('native export support forwards content only from the trusted project frame
   const frame = { contentWindow: child, addEventListener: (type, callback) => { listeners[type] = callback; }, set src(_value) { listeners.load(); } };
   runInNewContext(html.match(/<script nonce="nonce">([\s\S]*?)<\/script>/)[1], {
     URL, acquireVsCodeApi: () => ({ setState() {}, postMessage: value => sent.push(value) }),
-    document: { documentElement: { dataset: {} }, getElementById: () => frame },
+    setTimeout() {}, clearTimeout() {}, document: { body: { removeAttribute() {} }, documentElement: { dataset: {} }, getElementById: () => frame },
     addEventListener: (type, callback) => { listeners[type] = callback; },
   });
   assert.equal(frameMessages[0].downloadVersion, 1);
@@ -31,7 +31,7 @@ for (const platform of [false, true]) test(`cloud project and account messages r
   const frame = { contentWindow: child, addEventListener: (type, callback) => { listeners[type] = callback; }, set src(_value) { listeners.load(); } };
   runInNewContext(html.match(/<script nonce="nonce">([\s\S]*?)<\/script>/)[1], {
     URL, acquireVsCodeApi: () => ({ setState() {}, postMessage: value => sent.push(value) }),
-    document: { documentElement: { dataset: {} }, getElementById: () => frame },
+    setTimeout() {}, clearTimeout() {}, document: { body: { removeAttribute() {} }, documentElement: { dataset: {} }, getElementById: () => frame },
     addEventListener: (type, callback) => { listeners[type] = callback; },
   });
   assert.equal(frameMessages[0].serverProjectVersion, platform ? 1 : undefined);
@@ -59,7 +59,7 @@ for (const enabled of [false, true]) {
     const frame = { contentWindow: child, addEventListener: (type, callback) => { listeners[type] = callback; }, set src(_value) { listeners.load(); } };
     runInNewContext(html.match(/<script nonce="nonce">([\s\S]*?)<\/script>/)[1], {
       URL, acquireVsCodeApi: () => ({ setState() {}, postMessage: value => sent.push(value) }),
-      document: { documentElement: { dataset: {} }, getElementById: () => frame },
+      setTimeout() {}, clearTimeout() {}, document: { body: { removeAttribute() {} }, documentElement: { dataset: {} }, getElementById: () => frame },
       addEventListener: (type, callback) => { listeners[type] = callback; },
     });
     assert.equal(frameMessages[0].projectSetupVersion, enabled ? 1 : undefined);

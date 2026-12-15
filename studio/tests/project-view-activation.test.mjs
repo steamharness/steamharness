@@ -15,7 +15,7 @@ const chinese = JSON.parse(await readFile(new URL('../extensions/studio-workstat
 const source = ts.createSourceFile('workflow.ts', await readFile(new URL('../extensions/studio-workstation/src/workflow.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
 const initializers = new Map();
 function visit(node) {
-  if (ts.isVariableDeclaration(node) && ['findProject', 'findWorkspace', 'projectSerializer', 'revealProject', 'createProjectPanel', 'trackProjectOpening', 'createWorkspace', 'openProject', 'openProjectWindow', 'openCard'].includes(node.name.getText(source))) {
+  if (ts.isVariableDeclaration(node) && ['findProject', 'findWorkspace', 'currentProject', 'chromeFor', 'syncPanelChrome', 'projectSerializer', 'revealProject', 'createProjectPanel', 'trackProjectOpening', 'createWorkspace', 'openProject', 'openProjectWindow', 'openCard'].includes(node.name.getText(source))) {
     initializers.set(node.name.getText(source), node.initializer.getText(source));
   }
   ts.forEachChild(node, visit);
@@ -24,10 +24,37 @@ visit(source);
 function load(name, bindings = {}) {
   assert.ok(initializers.has(name));
   const compiled = ts.transpileModule(`(${initializers.get(name)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return runInNewContext(compiled, { setTimeout, clearTimeout, t: (text, ...args) => text.replace(/\{(\d+)\}/g, (_match, index) => String(args[index])), Error, Promise, AbortController, URL, URLSearchParams, crypto: globalThis.crypto, vscode: { ViewColumn: { One: 1 } }, entryAvatar: (_project, view) => view.avatarUrl, appearance: p => ({ projectId: p.id, name: p.name, avatarUrl: 'data:image/svg+xml,icon' }),
+  return runInNewContext(compiled, { setTimeout, clearTimeout, clearInterval, setInterval: (...args) => setInterval(...args).unref(),
+    t: (text, ...args) => text.replace(/\{(\d+)\}/g, (_match, index) => String(args[index])), Error, Promise, AbortController, URL, URLSearchParams, crypto: globalThis.crypto, vscode: { ViewColumn: { One: 1 } }, entryAvatar: (_project, view) => view.avatarUrl, appearance: p => ({ projectId: p.id, name: p.name, avatarUrl: 'data:image/svg+xml,icon' }),
     usesProjectIdentity: p => !p.assistant && !p.folderBot && !p.builtin, appearanceChanges: { event: () => ({ dispose() {} }) }, projectWindowKey: p => `${p.uri}#entry=${p.entryId}`, provider:{projects:[]},resourceProjectDirectories:async()=>[],context:{}, account: { platform: false }, ...bindings });
 }
 const revealProject = load('revealProject');
+
+test('Steam targets its primary project while a different tool has focus and restores IDE selection', () => {
+  const root = { uri: 'file:///main', entryId: 'default', defaultEntry: 'default' };
+  const entry = { ...root, entryId: 'second' }, other = { uri: 'file:///other' };
+  const windowChrome = { active: true, projectUri: root.uri };
+  const panel = { visible: true, viewType: 'studio.project' };
+  const current = load('currentProject', { activeProject: () => other, provider: { projects: [other, root] }, windowChrome,
+    workspaces: new Map([[panel, { panel, project: entry }]]) });
+  assert.equal(current(), entry);
+  panel.visible = false;
+  assert.equal(current(), root);
+  windowChrome.active = false;
+  assert.equal(current(), other);
+});
+
+test('only visible primary frames reserve space for Studio window controls', () => {
+  const active = [];
+  const chromeFor = load('chromeFor', { windowChrome: { active: true, projectUri: 'main' } });
+  const sync = load('syncPanelChrome', { chromeFor });
+  const panel = { visible: false, viewType: 'studio.project', webview: { postMessage: message => active.push(message.windowChrome.active) } };
+  assert.equal(chromeFor('main', panel).active, false);
+  sync(panel, 'main'); panel.visible = true; sync(panel, 'main');
+  sync(panel, 'other');
+  panel.viewType = 'studio.projectTool'; sync(panel, 'main');
+  assert.deepEqual(active, [false, true, false, false]);
+});
 
 test('Steam preparation selects the main project panel even when a matching tool tab is active', () => {
   const project = { uri: 'file:///project', entryId: 'agent' };

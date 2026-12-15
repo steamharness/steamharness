@@ -27,7 +27,7 @@
 .account-body #account-error { margin-top: 18px; color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
 @media (max-width: 680px) {
   .project-menu { position: relative; }
-  .project-menu .menu-heading { padding-right: 52px; }
+  .project-menu:has(> .web-account:not([hidden])) .menu-heading { padding-right: 52px; }
   .web-account { position: absolute; right: 10px; top: 6px; margin: 0; width: 28px; height: 28px; min-height: 28px; padding: 2px; border: 0; }
   .web-account-name { display: none; }
 }

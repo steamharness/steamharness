@@ -12,7 +12,6 @@ import { projectFrameHtml, projectOpeningHtml, projectConversationId, type Proje
 import { AssistantViewProvider, type AssistantConversation, type BotManagementPanel } from './assistant-view';
 import { ToolInstances } from './tool-instances';
 import { TraceView } from './workflow-trace-view';
-import { InfoView } from './workflow-info-view';
 import { resourceProjectDirectories } from './project-catalog';
 import { assistantWorkspaceAvailable } from './assistant-workspace';
 import { bindProjectClipboard } from './workflow-clipboard';
@@ -101,10 +100,16 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   let resumeRefresh: (() => void) | undefined;
   let steamPreparation: AbortController | undefined;
   let windowChrome: ProjectWindowChrome = { active: false, height: 52, left: 0, right: 0, revision: 0 };
-  const chromeFor = (uri: string, primary: boolean): ProjectWindowChrome => ({ ...windowChrome, active: windowChrome.active && primary && windowChrome.projectUri === uri });
+  const chromeFor = (uri: string, panel: vscode.WebviewPanel | vscode.WebviewView): ProjectWindowChrome => ({
+    ...windowChrome,
+    active: windowChrome.active && windowChrome.projectUri === uri && panel.visible && 'viewType' in panel && panel.viewType === 'studio.project',
+  });
+  const syncPanelChrome = (panel: vscode.WebviewPanel, uri: string): void => {
+    void panel.webview.postMessage({ type: 'workflow-host', windowChrome: chromeFor(uri, panel) });
+  };
   const syncWindowChrome = (): void => {
     for (const entry of workspaces.values()) {
-      void entry.panel.webview.postMessage({ type: 'workflow-host', windowChrome: chromeFor(entry.project.uri, entry.panel.viewType === 'studio.project') });
+      syncPanelChrome(entry.panel, entry.project.uri);
     }
   };
   const activeProject = (): Project | undefined => {
@@ -112,7 +117,15 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     return (uri ? [...provider.projects].sort((a, b) => b.uri.length - a.uri.length).find(entry => uri.toString().startsWith(`${entry.uri}/`)) : undefined)
       ?? [...workspaces.values()].find(workspace => workspace.panel.active)?.project;
   };
-  const currentProject = (): Project | undefined => activeProject() ?? provider.projects[0];
+  const currentProject = (): Project | undefined => {
+    // A file or a second project in Steam's tools pane must not retarget the window's project actions.
+    if (windowChrome.active && windowChrome.projectUri) {
+      const primary = [...workspaces.values()].find(({ panel, project }) => panel.visible && panel.viewType === 'studio.project' && project.uri === windowChrome.projectUri);
+      const root = primary?.project ?? provider.projects.find(project => project.uri === windowChrome.projectUri && project.entryId === project.defaultEntry);
+      if (root) { return root; }
+    }
+    return activeProject() ?? provider.projects[0];
+  };
   const theme = (): 'light' | 'dark' => [vscode.ColorThemeKind.Light, vscode.ColorThemeKind.HighContrastLight].includes(vscode.window.activeColorTheme.kind) ? 'light' : 'dark';
   const usesProject = (sources: string[], uri: string): boolean => sources.some(directory => {
     const source = vscode.Uri.file(directory).toString();
@@ -156,7 +169,6 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     projectWindows.update(provider.projects, activeProject());
     const target = currentProject();
     trace.update(provider.projects, target);
-    void info.update(provider.projects, target);
     toolInstances.update(provider.projects, target);
     updateRuntimeDependencyStatus?.();
     void vscode.commands.executeCommand('setContext', 'studio.projectAvailable', !!target);
@@ -167,7 +179,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const headerProject = releaseProject ?? target;
     const headerWorkspace = releaseProject ? findWorkspace(releaseProject) : workspace;
     if (projectScanReady || installingRelease) { mode.update(!!headerProject && vscode.workspace.isTrusted, headerProject?.uri, !!headerWorkspace?.running && headerWorkspace.loaded, !!releaseProject,
-      releaseProject ? appearance(releaseProject) : undefined,
+      headerProject ? appearance(headerProject) : undefined,
       lockedWindow && !releaseProject ? releaseIssue : undefined); }
   };
 
@@ -466,7 +478,16 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           });
           return;
         }
+        if (message?.type === 'workflow-window-menu' && message.version === 1) {
+          if (!closed && 'viewType' in panel && panel.viewType === 'studio.project' && panel.visible && windowChrome.active && windowChrome.projectUri === project.uri) {
+            void vscode.commands.executeCommand('studio.internalProjectMenuWidth', project.uri, message.menuWidth);
+          }
+          return;
+        }
         if (message?.type === 'workflow-frame-ready') {
+          if ('viewType' in panel && panel.viewType === 'studio.project' && panel.visible) {
+            void vscode.commands.executeCommand('studio.internalProjectMenuWidth', project.uri);
+          }
           void publishStoreUpdate();
           usageBinding.clear();
           frameLoaded = true;
@@ -513,7 +534,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const renderFrame = () => {
         previousAppearance = readAppearance();
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, 'viewType' in panel && panel.viewType === 'studio.project'), conversationView, false, account.platform, !launcher.previewWeb, selection, { projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;
@@ -523,7 +544,14 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       renderFrame();
       if ('reveal' in panel) {
         workspaces.set(panel, { panel, project, session, running: true, loaded: false, ready, close, openConversation, openBotPanel });
-        listeners.push(panel.onDidChangeViewState(scheduleEntry));
+        let wasVisible = panel.visible;
+        listeners.push(panel.onDidChangeViewState(() => {
+          if (wasVisible !== panel.visible && windowChrome.active && panel.viewType === 'studio.project') {
+            syncPanelChrome(panel, project.uri);
+          }
+          wasVisible = panel.visible;
+          scheduleEntry();
+        }));
       }
       if (session.onReconnect) listeners.push(session.onReconnect(() => {
         if (closed) return;
@@ -717,7 +745,6 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       return release;
     } catch (error) { release.dispose(); throw error; }
   };
-  const info = new InfoView(context, true, context.subscriptions, appearance);
   const toolInstances = new ToolInstances(context, (kind, subscriptions, restored) => {
     if (kind === 'trace') {
       const instance = new TraceView(context, openProject, output, trace, subscriptions);
@@ -728,9 +755,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, restored ? 'restore' : 'new'), false, subscriptions);
       return { update() {}, resolve: view => instance.resolveWebviewView(view) };
     }
-    const instance = new InfoView(context, false, subscriptions, appearance);
-    return { update: (projects, preferred) => instance.update(projects, preferred), resolve: view => instance.resolveWebviewView(view),
-      selectProject: () => instance.selectProject() };
+    throw new Error(t('The project entry has changed or is no longer available.'));
   }, false);
   const inspectProjects = async (epoch: number): Promise<void> => {
     if (upgrading.size) { return; }

@@ -16,7 +16,9 @@ class Emitter {
   fire(value) { for (const callback of this.listeners) { callback(value); } }
   dispose() { this.listeners.clear(); }
 }
-const uri = value => ({ fsPath: value.startsWith('file:') ? fileURLToPath(value) : value, toString: () => /^[\w-]+:/.test(value) ? value : pathToFileURL(value).href });
+const uri = value => ({ fsPath: value.startsWith('file:') ? fileURLToPath(value) : value, toString: () => value });
+const fileUri = file => uri(pathToFileURL(file).href);
+const demoManifestUri = fileUri('/demo/steamharness.json').toString();
 const plain = value => JSON.parse(JSON.stringify(value));
 const until = async condition => { const end = Date.now() + 2000; while (!condition()) { if (Date.now() >= end) assert.fail('Picker did not reach the expected state'); await new Promise(resolve => setTimeout(resolve, 1)); } };
 function downloadPicker(f) {
@@ -35,22 +37,23 @@ function downloadPicker(f) {
 }
 function fixture(t, options = {}) {
   const commands = new Map(), storage = new Map(), accountChanged = new Emitter(), visibility = new Emitter(), messages = [], requests = [];
-  const local = { distribution: options.source ? 'source' : 'release', uri: 'file:///demo', folderPath: path.resolve('/demo'), id, name: 'Demo', projectType: 'workflow', fields: [], entrypoints: [], manifest: { version: '1.0.0' } };
+  const local = { distribution: options.source ? 'source' : 'release', uri: fileUri('/demo').toString(), folderPath: path.resolve('/demo'), id, name: 'Demo', projectType: 'workflow', fields: [], entrypoints: [], manifest: { version: '1.0.0' } };
   const f = { local, storage, requests, errors: [], infos: [], uploads: [], downloads: [], opens: [], notes: 'New version',
     connection: options.signedOut ? undefined : { serverUrl: 'https://steamharness.test', accessToken: 'host-token' },
     projects: [{ id, name: 'Demo', latest: '0.9.0',entries:[{entryId:'main',type:'workflow',name:'Main'}],defaultEntry:'main', access: { effectiveRole: 'developer', capabilities: ['read', 'downloadSource', 'readDraft', 'upload', 'publish', 'writeData'], sources: [] }, sourceDownload: { allowed: true, available: true } },
       { id: otherId, name: 'Other', latest: '2.0.0',entries:[{entryId:'main',type:'workflow',name:'Main'}],defaultEntry:'main', access: { effectiveRole: null, capabilities: [], sources: [] }, sourceDownload: { allowed: false, available: true } }],
     groups: [], versions: new Map([[id, [{ version: '0.9.0', latest: true, releaseLog: '<script>project notes</script>', dependencies: [] }]], [otherId, [{ version: '2.0.0', latest: true, dependencies: [] }]]]),
     manifest: { id, version: '1.0.0' }, documents: [], prepared: [], progress: [], back: {}, openedManifests: [], openDownload: false, windowChoice: 'new' };
-  const context = { subscriptions: [], extensionUri: uri(path.resolve('/extension')), globalState: { get: key => storage.get(key), update: async (key, value) => storage.set(key, value) } };
+  const context = { subscriptions: [], extensionUri: fileUri('/extension'), globalState: { get: key => storage.get(key), update: async (key, value) => storage.set(key, value) } };
   const view = { visible: true, webview: { cspSource: 'vscode-resource:', asWebviewUri: value => value, postMessage: value => { messages.push(plain(value)); return Promise.resolve(true); }, onDidReceiveMessage: new Emitter().event },
     onDidChangeVisibility: visibility.event, onDidDispose: new Emitter().event };
   const vscode = {
-    EventEmitter: Emitter, env: { language: options.language ?? 'en', openExternal: async address => { f.browserLink = address.fsPath; return true; } }, Uri: { file: uri, joinPath: (root, ...parts) => uri(path.join(root.fsPath, ...parts)), parse: uri },
+    EventEmitter: Emitter, env: { language: options.language ?? 'en', openExternal: async address => { f.browserLink = address.fsPath; return true; } }, Uri: { file: fileUri, joinPath: (root, ...parts) => fileUri(path.join(root.fsPath, ...parts)), parse: uri },
     workspace: { isTrusted: true, get textDocuments() { return f.documents; }, fs: { readFile: async () => Buffer.from(JSON.stringify(f.manifest)) } },
     ViewColumn: { Active: -1 }, StatusBarAlignment: { Left: 1 },
     ProgressLocation: { Notification: 15 }, QuickInputButtons: { Back: f.back }, ThemeIcon: class { constructor(id) { this.id = id; } },
     commands: { registerCommand: (name, action) => { commands.set(name, action); return { dispose: () => commands.delete(name) }; },
+      getCommands: async () => [...commands.keys()],
       executeCommand: async (name, ...args) => {
         if (name === 'studio.internalImportStoreVersion') f.storeTarget = args;
         if (name === 'studio.internalProjectTransfer' && f.libraryRows) { f.libraryRows.push(args[0]); return true; }
@@ -162,7 +165,7 @@ test('without a local project the version tab stays empty and signed-out users c
 });
 
 test('manual version project selection stays independent across repeated updates with the same preferred project', async t => {
-  const f = fixture(t), second = { ...f.local, uri: 'file:///second', folderPath: '/second', id: otherId, name: 'Second' };
+  const f = fixture(t), second = { ...f.local, uri: fileUri('/second').toString(), folderPath: path.resolve('/second'), id: otherId, name: 'Second' };
   f.provider.update([second, f.local], f.local);
   await f.command('studio.selectVersionsProject');
   assert.equal(f.state().project.uri, second.uri);
@@ -174,7 +177,7 @@ test('manual version project selection stays independent across repeated updates
 
 test('local version markers and uploads follow the active copy when UUIDs match', async t => {
   const f = fixture(t); await f.command('studio.refreshVersions');
-  const copy = { ...f.local, uri: 'file:///copy', folderPath: path.resolve('/copy'), manifest: { version: '1.1.0' } };
+  const copy = { ...f.local, uri: fileUri('/copy').toString(), folderPath: path.resolve('/copy'), manifest: { version: '1.1.0' } };
   f.provider.update([f.local, copy], copy); await f.command('studio.refreshVersions');
   assert.equal(f.state().localVersion, '1.1.0');
   f.manifest.version = '1.1.0';
@@ -245,7 +248,7 @@ for (const phase of ['open tab', 'save', 'version check']) {
     if (phase === 'open tab') {
       f.input = changeAccount;
     } else if (phase === 'save') {
-      f.documents = [{ uri: uri('file:///demo/index.ts'), isDirty: true, save: async () => {
+      f.documents = [{ uri: fileUri('/demo/index.ts'), isDirty: true, save: async () => {
         changeAccount();
         return true;
       } }];
@@ -264,15 +267,15 @@ for (const phase of ['open tab', 'save', 'version check']) {
 test('upload saves only dirty project files and stops when saving fails', async t => {
   const f = fixture(t); await f.command('studio.refreshVersions');
   let saved = 0;
-  f.documents = [{ uri: uri('file:///elsewhere/index.ts'), isDirty: true, save: () => { assert.fail('unrelated document was saved'); } },
-    { uri: uri('file:///demo/index.ts'), isDirty: true, save: async () => { saved++; return false; } }];
+  f.documents = [{ uri: fileUri('/elsewhere/index.ts'), isDirty: true, save: () => { assert.fail('unrelated document was saved'); } },
+    { uri: fileUri('/demo/index.ts'), isDirty: true, save: async () => { saved++; return false; } }];
   await f.command('studio.uploadProject'); assert.equal(saved, 1); assert.equal(f.uploads.length, 0); assert.equal(f.state().busy, false);
 });
 
 test('an unsaved package version is saved before duplicate-version checks', async t => {
   const f = fixture(t); await f.command('studio.refreshVersions');
   f.versions.set(id, [{ version: '1.0.0', latest: true }]);
-  const document = { uri: uri('file:///demo/steamharness.json'), isDirty: true, getText: () => JSON.stringify({ ...f.manifest, version: '1.0.1' }),
+  const document = { uri: fileUri('/demo/steamharness.json'), isDirty: true, getText: () => JSON.stringify({ ...f.manifest, version: '1.0.1' }),
     save: async () => { f.manifest.version = '1.0.1'; document.isDirty = false; return true; } };
   f.documents = [document];
   await f.command('studio.uploadProject'); await f.submit();
@@ -500,7 +503,7 @@ test('an unregistered project opens its source manifest before building or askin
   f.pick = () => assert.fail('Project groups must be chosen when applying for an ID');
   await f.command('studio.uploadProject');
   assert.equal(f.uploads.length, 0); assert.equal(f.uploadPanel, undefined); assert.deepEqual(f.prepared, []);
-  assert.match(f.errors.at(-1), /not registered on this server/); assert.deepEqual(f.openedManifests, ['file:///demo/steamharness.json']);
+  assert.match(f.errors.at(-1), /not registered on this server/); assert.deepEqual(f.openedManifests, [demoManifestUri]);
   assert.deepEqual(f.requests.map(({ url }) => new URL(url).pathname), [`/api/projects/${id}/upload-check`, `/api/projects/${id}`]);
   assert.ok(f.requests.every(request => request.init.method === 'GET'));
 });
@@ -509,13 +512,13 @@ for (const value of [undefined, '', 'bad-uuid']) test(`preflight never looks up 
   const f = fixture(t); f.manifest.id = value;
   await f.command('studio.uploadProject');
   assert.equal(f.uploadPanel, undefined); assert.equal(f.requests.length, 0); assert.deepEqual(f.prepared, []);
-  assert.deepEqual(f.openedManifests, ['file:///demo/steamharness.json']);
+  assert.deepEqual(f.openedManifests, [demoManifestUri]);
 });
 
 test('a signed-out project without an ID opens the source manifest without a login prompt', async t => {
   const f = fixture(t, { signedOut: true }); delete f.manifest.id;
   await f.command('studio.uploadProject');
-  assert.equal(f.signIn, undefined); assert.equal(f.loginReason, undefined); assert.deepEqual(f.openedManifests, ['file:///demo/steamharness.json']);
+  assert.equal(f.signIn, undefined); assert.equal(f.loginReason, undefined); assert.deepEqual(f.openedManifests, [demoManifestUri]);
   assert.equal(f.uploadPanel, undefined); assert.deepEqual(f.requests, []);
 });
 
@@ -535,7 +538,7 @@ test('cancelling sign-in requires no retries and performs no remote preflight or
 test('registration recovery rescans the same source before offering upload and never auto-submits', async t => {
   let registrations = 0;
   const f = fixture(t, { source: true, identities: { record() {}, requestForUpload: async uri => {
-    assert.equal(uri.toString(), 'file:///demo/steamharness.json'); registrations++;
+    assert.equal(uri.toString(), demoManifestUri); registrations++;
     f.manifest.id = otherId; f.projects.push({ id: otherId, access: { capabilities: ['upload', 'publish'] } }); return otherId;
   } } });
   f.projects = []; f.notes = undefined;

@@ -10,7 +10,7 @@ const mocks = {
   'localization-host': '',
   'project-icons': 'import * as vscode from "vscode"; export class ProjectIcons { inspect(uri) { return vscode.workspace.testMetadata(uri); } onDidChange() { return { dispose() {} }; } get() {} getAvatarUrl() {} getVersion() {} dispose() {} }',
   workflow: 'export async function activateProject() { return {}; }',
-  'workflow-auth': 'export async function activateProjectAccount() { return { setProjectSidebar() {}, workspace() {}, waitForWorkspaceAccount() {}, onDidChange() { return { dispose() {} }; } }; }',
+  'workflow-auth': 'export async function activateProjectAccount() { return { setProjectSidebar() {}, workspace() {}, getConnection() {}, waitForWorkspaceAccount() {}, onDidChange() { return { dispose() {} }; } }; }',
   'document-preview': 'export function activateDocumentPreviews() {}',
   'start-page': 'export class StudioStartController { dispose() {} }',
   'internal-layer': 'export async function activateInternalLayer() {}',
@@ -23,7 +23,7 @@ const compiled = await build({ stdin: { contents: `
   plugins: [{ name: 'unrelated-activation', setup(plugin) {
     plugin.onResolve({ filter: /^\.\// }, args => {
       const name = args.path.slice(2);
-      if (args.importer.endsWith('/src/extension.ts') && Object.hasOwn(mocks, name)) { return { path: name, namespace: 'activation-mock' }; }
+      if (args.importer.replaceAll('\\', '/').endsWith('/src/extension.ts') && Object.hasOwn(mocks, name)) { return { path: name, namespace: 'activation-mock' }; }
     });
     plugin.onLoad({ filter: /.*/, namespace: 'activation-mock' }, args => ({ contents: mocks[args.path], loader: 'ts' }));
   } }] });

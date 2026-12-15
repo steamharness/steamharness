@@ -18,7 +18,7 @@ function launch(command, failure, args = [], product = {}, attached = false) {
   const upstream = { directory: '/source/upstream/vscode', commit: 'same-kernel-commit' };
   let output = 'old workbench without the newly applied patch';
   const context = {
-    command, args, path, ROOT: '/source', productHome: '/home/test/.steamharness', npm: 'npm',
+    command, args, path, ROOT: '/source', productHome: '/home/test/.steamharness', corepack: 'corepack',
     process: { platform: 'linux', pid: 1, execPath: '/node', env: {} },
     console: { log() {} },
     hasDesktopTerminal: () => attached,
@@ -44,8 +44,10 @@ function launch(command, failure, args = [], product = {}, attached = false) {
       await context.launch(upstream, 'managed-web', settings.args);
     },
     hasFlag: flag => args.some(argument => argument === flag || argument.startsWith(`${flag}=`)),
-    run: async (_executable, args, directory) => {
-      if (args[0] !== 'run' || args[1] !== 'build-fast') return;
+    run: async (executable, args, directory) => {
+      if (!args.includes('build-fast')) return;
+      assert.equal(executable, 'corepack');
+      assert.deepEqual([...args], ['pnpm', 'run', 'build-fast']);
       assert.equal(directory, upstream.directory);
       events.push('build-fast');
       if (failure) throw failure;

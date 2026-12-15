@@ -53,7 +53,6 @@ export class StudioModeController {
       settings: t('Settings'), settingsHint: t('Manage Studio settings'),
       login: t('Sign In'), loginHint: t('Sign in to SteamHarness'),
       editorEmpty: t('Open a file from Explorer or Quick Open to start editing.'), openFile: t('Open File'),
-      info: t('Project Information'), infoHint: t('View project details and configuration'),
       assistant: t('Assistant'), assistantHint: t('Work with your coding assistant'),
       versions: t('Versions'), versionsHint: t('Manage project versions and updates'),
       trace: t('Run Trace'), traceHint: t('Inspect execution history and logs'),
