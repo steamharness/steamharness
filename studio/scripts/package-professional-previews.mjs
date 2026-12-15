@@ -12,13 +12,16 @@ const dependencies = path.join(source, 'node_modules');
 const require = createRequire(path.join(source, 'package.json'));
 const licenses = {
   visio: ['ooxml-core', 'ooxml-ui', '@xmldom/xmldom', 'fflate', 'jpeg-js', 'xpath', '@lit/reactive-element', 'lit-html', 'lit-element', 'lit'],
-  matlab: ['mat-for-js', 'pako', '@shikijs/langs'],
+  matlab: ['mat-for-js', 'pako', '@shikijs/langs', 'fflate', '@xmldom/xmldom'],
   cad: ['dxf-parser', 'three'],
 };
+const requested = process.argv[2];
+if (requested && !Object.hasOwn(catalog, requested)) throw new Error(`Unknown preview: ${requested}`);
 for (const [id, entry] of Object.entries(catalog)) {
+  if (requested && requested !== id) continue;
   const matlab = id === 'matlab';
   const manifest = {
-    name: `${id}-preview`, publisher: 'steamharness', version: metadata.version,
+    name: `${id}-preview`, publisher: 'steamharness', version: entry.version ?? metadata.version,
     displayName: '%displayName%', description: '%description%',
     license: matlab ? 'GPL-3.0-or-later' : 'MIT', files: ['dist/**', 'package.nls*.json', 'LICENSE'],
     repository: { type: 'git', url: 'https://github.com/steamharness/steamharness.git' },
@@ -28,7 +31,15 @@ for (const [id, entry] of Object.entries(catalog)) {
       selector: [{ filenamePattern: `*.${entry.format}` }] }] },
   };
   if (matlab) {
-    manifest.activationEvents = ['onLanguage:objective-c'];
+    manifest.activationEvents = ['onLanguage:objective-c', 'onLanguage:matlab'];
+    manifest.contributes.customEditors[0].selector.push({ filenamePattern: '*.slx' });
+    const command = 'steamharness.matlabPreview.runFile';
+    const when = 'editorLangId == matlab && resourceExtname == .m && !isWeb && isWorkspaceTrusted';
+    manifest.contributes.commands = [{ command, title: '%runFile%', icon: '$(play)', enablement: when }];
+    manifest.contributes.menus = {
+      'editor/title': [{ command, when: `${when} && !steamharness.matlabPreview.official`, group: 'navigation' }],
+      commandPalette: [{ command, when }],
+    };
     manifest.contributes.languages = [{ id: 'matlab', aliases: ['MATLAB', 'matlab'] }];
     manifest.contributes.grammars = [{ language: 'matlab', scopeName: 'source.matlab', path: './dist/matlab.tmLanguage.json' }];
   }
@@ -36,6 +47,10 @@ for (const [id, entry] of Object.entries(catalog)) {
     '': { displayName: `SteamHarness ${entry.label}`, description: entry.description, editor: entry.label },
     '.zh-cn': { displayName: `SteamHarness ${entry.zh}`, description: entry.descriptionZh, editor: entry.zh },
   };
+  if (matlab) {
+    labels[''].runFile = 'MATLAB: Run Current File with MathWorks';
+    labels['.zh-cn'].runFile = 'MATLAB: 使用 MathWorks 运行当前文件';
+  }
   await packagePreview({ source, manifest, labels, main: `${id}/main.ts`, worker: `${id}/parser.ts`,
     host: matlab ? 'matlab/extension.ts' : 'extension.ts', prepare: async ({ cwd, dist, licenses: directory, notice }) => {
       for (const dep of licenses[id]) await notice(path.join(dependencies, dep, 'LICENSE'), `${dep.replace('/', '-')}.txt`);

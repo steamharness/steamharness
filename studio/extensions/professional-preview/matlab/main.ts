@@ -4,6 +4,7 @@ import { button, element, type PreviewRenderer } from '../../studio-workstation/
 import { t } from '../../studio-workstation/webview/localization';
 import { parseFile } from '../worker';
 import type { Variable } from './parser';
+import { renderSlx } from './slx-view';
 import './style.css';
 
 Chart.register(LineController, LineElement, LinearScale, PointElement, Legend, Tooltip);
@@ -108,4 +109,4 @@ const render: PreviewRenderer = async (bytes, context, signal) => {
   return { element: root, tools, activate() { select(); theme.observe(document.body, { attributes: true, attributeFilter: ['class'] }); },
     dispose() { chart?.destroy(); theme.disconnect(); } };
 };
-startPreview({ mat: async () => ({ default: render }) });
+startPreview({ mat: async () => ({ default: render }), slx: async () => ({ default: renderSlx }) });

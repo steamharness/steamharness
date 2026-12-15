@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { ROOT, assertUpstream } from '../scripts/distribution.mjs';
 import { startGateway } from '../scripts/web/gateway.mjs';
+import catalog from '../extensions/professional-preview/catalog.json' with { type: 'json' };
 
 const source = process.env.STUDIO_TEST_PREVIEW_FILES;
 const modelVsix = process.env.STUDIO_TEST_MODEL_VSIX;
@@ -24,6 +25,7 @@ const proofDir = path.join(ROOT, professional ? '.studio/professional-preview-we
 await mkdir(proofDir, { recursive: true });
 const names = await readdir(source), originals = new Map(), proof = { checks: [], screenshots: [] };
 const formats = professional ? ['vsdx', 'mat', 'dxf', 'm', 'tex', 'glb', 'stl'] : modelVsix ? ['glb', 'stl'] : ['pdf', 'docx', 'pptx', 'xlsx', 'tex', 'heic'];
+if (professional && names.some(n => /\.slx$/i.test(n))) formats.unshift('slx');
 for (const extension of formats) {
   const name = names.find(name => name.toLowerCase().endsWith(`.${extension}`)) ?? (professional && extension === 'tex' ? '01-LaTeX/main.tex' : undefined);
   assert.ok(name, `Missing ${extension} sample`);
@@ -34,7 +36,8 @@ const vsixs = modelVsix ? [modelVsix] : [];
 if (professional) {
   const packages = await readdir(professional);
   for (const kind of ['visio', 'matlab', 'cad', 'model']) {
-    const matches = packages.filter(n => n.startsWith(`steamharness.${kind}-preview-`) && n.endsWith('.vsix'));
+    const pinned = catalog[kind]?.version;
+    const matches = packages.filter(n => n.startsWith(`steamharness.${kind}-preview-`) && n.endsWith('.vsix') && (!pinned || n.endsWith(`-${pinned}.vsix`)));
     assert.equal(matches.length, 1, `Expected a single ${kind} package`);
     vsixs.push(path.resolve(professional, matches[0]));
   }
@@ -234,6 +237,22 @@ for (const language of languages) {
         }
         await frame.locator('.codicon-zoom-in').click(); assert.equal(await frame.locator('.zoom-label').innerText(), '125%');
         await frame.locator('.codicon-screen-full').click();
+      } else if (extension === 'slx') {
+        const blocks = frame.locator('.slx-block');
+        assert.ok(await blocks.count() > 0);
+        await blocks.first().click();
+        await frame.locator('.slx-info strong').waitFor();
+        await frame.locator('.slx-info .codicon-close').click();
+        const pages = frame.locator('.preview-pager input');
+        if (await pages.count()) {
+          await frame.locator('.codicon-chevron-right').click();
+          assert.equal(await pages.inputValue(), '2');
+          await frame.locator('#preview-app').screenshot({ path: path.join(proofDir, `${language}-slx-subsystem.png`) });
+          await frame.locator('.codicon-chevron-left').click();
+        }
+        await frame.locator('.codicon-zoom-in').click();
+        assert.equal(await frame.locator('.zoom-label').innerText(), '125%');
+        await frame.locator('.codicon-screen-full').click();
       } else if (extension === 'mat') {
         const select = frame.locator('.preview-tools select').first();
         await painted(frame.locator('.mat-plot canvas'));
@@ -276,7 +295,7 @@ for (const language of languages) {
       await frame.locator('#preview-app').screenshot({ path: path.join(proofDir, screenshot) });
       if (professional) {
         await page.screenshot({ path: path.join(proofDir, `${language}-${extension}-workbench.png`) });
-        if (['vsdx', 'mat', 'dxf'].includes(extension)) {
+        if (['vsdx', 'mat', 'dxf', 'slx'].includes(extension)) {
           const size = page.viewportSize();
           const width = await frame.evaluate(() => innerWidth);
           await page.setViewportSize({ width: size.width - width + 320, height: size.height });

@@ -8,10 +8,11 @@
   },
   "matlab": {
     "format": "mat",
-    "label": "MATLAB Data Preview",
-    "zh": "MATLAB 数据预览",
-    "description": "Inspect Level 5 MAT variables, tables and plots without executing scripts.",
-    "descriptionZh": "查看 Level 5 MAT 变量、数据表和图表，不执行脚本。"
+    "version": "0.1.1",
+    "label": "MATLAB & Simulink Preview",
+    "zh": "MATLAB 与 Simulink 预览",
+    "description": "View MAT variables and plots, explore SLX diagrams and subsystems offline. Run .m files with the MathWorks MATLAB extension.",
+    "descriptionZh": "离线查看 MAT 变量、曲线和 SLX 模型框图与子系统。可通过 MathWorks MATLAB 扩展运行 .m 文件。"
   },
   "cad": {
     "format": "dxf",

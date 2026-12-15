@@ -1,5 +1,6 @@
 import { read } from 'mat-for-js';
 import { serve } from '../worker';
+import { readSlx } from './slx';
 
 export interface Variable { name: string; rows: number; columns: number; values: unknown[]; numeric: boolean }
 
@@ -17,4 +18,4 @@ export function readMat(bytes: Uint8Array): Variable[] {
     return { name, rows, columns, values, numeric };
   });
 }
-serve(readMat);
+serve((bytes, format) => format === 'SLX' ? readSlx(bytes) : readMat(bytes));

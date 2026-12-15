@@ -1,4 +1,21 @@
 .mat-view { height: 100%; display: flex; flex-direction: column; }
+.slx-view { display: flex; flex-direction: column; height: 100%; }
+.slx-view .drawing-scroll { min-height: 0; flex: 1; }
+#preview-app[data-kind=slx] .preview-tools > div { gap: 4px 8px; }
+#preview-app[data-kind=slx] .preview-tools select { width: min(130px, 100%); }
+#preview-app[data-kind=slx] .preview-tools .preview-format { margin-left: auto; }
+.slx-diagram { font: 12px var(--vscode-font-family); text-anchor: middle; fill: #172c3a; }
+.slx-caption { font-size: 9px; paint-order: stroke; stroke: white; stroke-width: 2.5px; }
+.slx-block { cursor: pointer; }
+.slx-commented { opacity: .6; }
+.slx-block:is(:hover, :focus-visible, [aria-pressed=true]) { opacity: 1; outline: none; }
+.slx-block:is(:hover, :focus-visible, [aria-pressed=true]) .slx-shape { stroke: #0078d4; stroke-width: 2; fill: #d7ebff; }
+.slx-info { flex: none; max-height: 32%; overflow: auto; padding: 6px 16px 10px; border-top: 1px solid var(--vscode-panel-border); }
+.slx-info-title { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
+.slx-info-title span, .slx-info dt { color: var(--vscode-descriptionForeground); }
+.slx-info-title button:last-child { margin-left: auto; }
+.slx-info dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px; margin: 4px 0; font-size: 12px; }
+.slx-info dd { margin: 0; font-family: var(--vscode-editor-font-family); white-space: pre-wrap; overflow-wrap: anywhere; }
 .mat-plot { flex: none; height: min(46%, 440px); position: relative; margin: 10px 15px 4px; }
 .mat-nav { display: flex; align-items: center; gap: 3px; padding: 4px 10px; border-top: 1px solid var(--vscode-panel-border); }
 .mat-nav .preview-format { margin-right: auto; }
