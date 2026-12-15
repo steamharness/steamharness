@@ -147,18 +147,26 @@ for (const language of ['en', 'zh-cn']) {
     const initial = await until(() => call({ action: 'state' }), state => state.start?.labels.overview && (layoutOnly || groupsOnly || state.start.projects.length === projects.length + 1), 'Current projects were not scanned');
     assert.equal(initial.language, language);
     await command('workbench.action.closeSidebar'); await command('workbench.action.closeAuxiliaryBar');
-    const settingsAction = page.locator('.activitybar, .part.titlebar, .studio-project-footer').getByRole('button', { name: language === 'en' ? 'Settings' : '设置', exact: true });
-    await settingsAction.waitFor();
-    assert.equal(await settingsAction.getAttribute('aria-haspopup'), null, 'Settings is a direct action');
+    const profile = page.locator('.titlebar-right .studio-project-account [role=button]');
+    await profile.waitFor();
+    assert.equal(await page.locator('.studio-project-footer, .studio-global-action:not(.studio-profile-item)').count(), 0);
+    await command('setContext', 'studio.accountAvailable', true);
+    const accountMenu = page.locator('.studio-account-menu');
     for (const input of ['click', 'Enter', 'Space']) {
-      if (input === 'click') { await settingsAction.click(); }
-      else { await settingsAction.focus(); await settingsAction.press(input); }
-      await until(() => call({ action: 'state' }), state => state.groups.some(group => group.tabs.some(tab => tab.viewType?.endsWith('studio.settings'))), 'The activity bar did not open Studio settings');
-      await page.locator('.tabs-container .tab').filter({ hasText: language === 'en' ? 'Settings' : '设置' }).waitFor();
-      assert.equal(await page.locator('.context-view .monaco-menu:visible').count(), 0, 'Settings must open without the Manage popup');
-      await command('workbench.action.closeAllEditors');
+      if (input === 'click') { await profile.click(); }
+      else { await profile.press(input); }
+      await accountMenu.waitFor({ timeout: 5000 });
+      const box = await accountMenu.boundingBox(), anchor = await profile.boundingBox();
+      assert.ok(box.y >= anchor.y + anchor.height - 1 && box.x + box.width <= anchor.x + anchor.width + 1);
+      await page.keyboard.press('Escape');
+      await accountMenu.waitFor({ state: 'hidden' });
+      assert.equal(await profile.evaluate(node => document.activeElement === node), true);
     }
-    check(`${language}: the settings gear opens Studio settings directly with the mouse, Enter and Space`);
+    await command('studio.openSettings');
+    await until(() => call({ action: 'state' }), state => state.groups.some(group => group.tabs.some(tab => tab.viewType?.endsWith('studio.settings'))), 'The settings command did not open Studio settings');
+    await page.locator('.tabs-container .tab').filter({ hasText: language === 'en' ? 'Settings' : '设置' }).waitFor();
+    await command('workbench.action.closeAllEditors');
+    check(`${language}: the sole avatar opens the account menu via mouse, Enter and Space; settings remain available by command`);
     const groups = () => page.locator('.part.editor > .content .editor-group-container:visible');
     const inactiveGroup = () => page.locator('.part.editor > .content .editor-group-container:not(.active):visible').first();
     const emptyClose = () => groups().locator(':scope > .editor-group-container-toolbar .codicon-close');

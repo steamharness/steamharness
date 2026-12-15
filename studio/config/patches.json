@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "95660593d5e1a87293b2974f2a38a422d7dfc552",
+  "commit": "cd770327f14268b220206d4ab6805093cc386607",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -247,6 +247,7 @@
     "0250-studio-node-task-runtime-vscode-150.patch": "c9e6652047bb29d43d5112c7073d3b4b39ced7a25a79429df8ab41aea7414641",
     "0251-studio-pnpm-build-vscode-150.patch": "36cd39794e9b5c2aa5811696730cf94da21718e433efdc79234a96e1c0731747",
     "0252-studio-project-window-vscode-150.patch": "e920062d093172daa08cef759766112a44189c9be481ebac1c72d4a54866132b",
-    "0253-studio-dock-auxiliary-tabs-and-fix-hide.patch": "9389a19c73352ca34fd3ae86eaf96d00efbab6bc88ab89d08c6c161633517818"
+    "0253-studio-dock-auxiliary-tabs-and-fix-hide.patch": "9389a19c73352ca34fd3ae86eaf96d00efbab6bc88ab89d08c6c161633517818",
+    "0254-studio-project-account-avatar.patch": "7738ec640c43575b174d6ed210200e3aebfc17c5920620b61c3cbef50261040e"
   }
 }

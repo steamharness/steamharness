@@ -38,11 +38,11 @@ const bundle = await build({
       nativeAvatar(user) {
         const session = AccountController.prototype.authenticationSession.call({ account: { getSession: () => user && { user } } });
         const icon = URI.revive(session?.account.icon?.toJSON());
-        AccountsActivityActionViewItem.prototype.updateAvatar.call({ label: anchor, avatarImg: anchor.querySelector('img'),
+        AccountsActivityActionViewItem.prototype.updateAvatar.call({ label: anchor, avatarImg: anchor.querySelector('img'), studioAccountMenu: menu,
           configurationService: { getValue: () => true }, getDefaultAccountAvatarIcon: () => undefined,
           groupedAccounts: new Map([['steamharness', icon ? [{ icon }] : []]]) });
       },
-      open: side => menu.toggle(anchor, { anchorAlignment: side === 'right' ? AnchorAlignment.LEFT : AnchorAlignment.RIGHT, anchorAxisAlignment: AnchorAxisAlignment.HORIZONTAL }),
+      open: side => menu.toggle(anchor, side ? { anchorAlignment: side === 'right' ? AnchorAlignment.LEFT : AnchorAlignment.RIGHT, anchorAxisAlignment: AnchorAxisAlignment.HORIZONTAL } : undefined),
       push: value => { state = value; CommandsRegistry.getCommand('studio.internalUpdateAccountMenuState').handler(undefined, value); },
       finishRefresh: () => { refreshDone(); },
       holdSnapshot: () => { snapshot = new Promise(resolve => { snapshotDone = resolve; }); },
@@ -101,7 +101,7 @@ try {
           --vscode-errorForeground:${dark ? '#f48771' : '#a1260d'}; --vscode-editorWarning-foreground:#b58800; --vscode-progressBar-background:#0078d4;
           --vscode-scrollbarSlider-background:#79797966; }
           body { margin:0; height:100vh; background:${dark ? '#1f1f1f' : '#f6f6f6'}; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
-          #avatar { position:fixed; left:8px; bottom:34px; width:32px; height:32px; padding:0; border:0; background:transparent; color:inherit; font-size:24px; }
+          #avatar { position:fixed; right:8px; top:12px; width:28px; height:28px; padding:0; border:0; background:transparent; color:inherit; font-size:24px; }
           ${workbenchStyles}\n${icons}\n${stylesheet}
         </style></head><body class="monaco-workbench mac"><div class="monaco-action-bar"><button class="action-label codicon codicon-account" id="avatar" aria-label="Account"><img class="accounts-avatar" alt=""></button></div></body></html>`);
         await page.addScriptTag({ content: javascript });
@@ -166,7 +166,7 @@ try {
         assert.equal(await menu.isVisible(), false);
         assert.deepEqual(await page.evaluate(() => window.fixture.commands), ['studio.refreshAccount', 'studio.openAccount']);
         await page.evaluate(() => window.fixture.open());
-        await page.mouse.click(width - 8, 8);
+        await page.mouse.click(8, 8);
         assert.equal(await menu.isVisible(), false);
         const long = accountMenuState({ ...account, user: { ...account.user, displayName: 'A'.repeat(80), email: `${'account'.repeat(12)}@example.test` } });
         await push(long);

@@ -45,7 +45,7 @@ test('the account menu patches apply repeatably to the pinned kernel and preserv
   assert.deepEqual(first, expected);
   await applyPatches(fixture, kernel);
   assert.deepEqual(await Promise.all(paths.map(file => readFile(path.join(kernel, file), 'utf8'))), first);
-  assert.match(first[0], /await this\.studioAccountMenu\.toggle\(this\.label/);
+  assert.match(first[0], /await this\.studioAccountMenu\.toggle\(this\.container/);
   assert.match(first[0], /executeCommand\('_manageTrustedExtensionsForAccount'/);
   assert.doesNotMatch(first[0], /MenuRegistry\.appendMenuItem\(MenuId\.AccountsContext/);
   const menu = first[1];
