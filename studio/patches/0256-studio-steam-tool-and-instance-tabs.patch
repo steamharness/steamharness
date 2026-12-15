@@ -1,0 +1,186 @@
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index 7ef496181c721f2caa1e107e3483811ae2880b0c..dcc91313d9ceb9d7a5508555df4350b9ac641b41 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -340,7 +340,7 @@
+ 	/* Steam navigation keeps its insets across the native density presets. */
+ 	padding: 0 var(--vscode-spacing-size120) !important;
+ 	background: var(--vscode-sideBar-background);
+-	border-bottom: 1px solid var(--vscode-panel-border);
++	border-bottom: none;
+ 	-webkit-app-region: drag;
+ }
+ .monaco-workbench.studio-steam-mode .studio-steam-tabs {
+@@ -350,18 +350,20 @@
+ 	min-width: 0;
+ 	height: 100%;
+ 	gap: var(--vscode-spacing-size80);
+-	padding-right: var(--vscode-spacing-size120);
++	padding-right: var(--vscode-spacing-size40);
+ 	user-select: text;
+ 	-webkit-user-select: text;
+ }
+ .monaco-workbench .studio-steam-tab-list {
+ 	display: flex;
+ 	align-items: center;
+-	flex: 1;
++	flex: 0 1 auto;
++	margin-inline-end: auto;
+ 	min-width: 0;
+ 	height: 100%;
+-	gap: var(--vscode-spacing-size80);
++	gap: var(--vscode-spacing-size40);
+ 	overflow-x: auto;
++	overflow-y: hidden;
+ 	scrollbar-width: none;
+ 	-webkit-app-region: no-drag;
+ }
+@@ -371,22 +373,24 @@
+ 	align-items: center;
+ 	flex: 0 0 auto;
+ 	max-width: 166px;
+-	height: 100%;
++	height: var(--vscode-spacing-size320);
+ 	box-sizing: border-box;
+-	gap: var(--vscode-spacing-size20);
+-	padding: 0 var(--vscode-spacing-size60);
++	gap: var(--vscode-spacing-size40);
++	padding-inline-end: var(--vscode-spacing-size60);
+ 	font-size: var(--vscode-fontSize-body1);
+ 	border: 0;
+-	border-bottom: 2px solid transparent;
++	border-radius: var(--vscode-cornerRadius-large);
+ 	background: transparent;
+-	color: var(--vscode-tab-inactiveForeground);
+-	transition: background-color 160ms ease, border-color 160ms ease;
++	color: var(--vscode-descriptionForeground);
++	transition: background-color 120ms ease, color 120ms ease;
+ }
+ .monaco-workbench .studio-steam-tab.active {
+-	color: var(--vscode-tab-activeForeground);
+-	border-bottom-color: var(--vscode-contrastActiveBorder, var(--vscode-foreground));
++	background: var(--vscode-editor-foreground);
++	color: var(--vscode-editor-background);
++	outline: var(--vscode-strokeThickness) solid var(--vscode-contrastActiveBorder, transparent);
++	outline-offset: calc(-1 * var(--vscode-strokeThickness));
+ }
+-.monaco-workbench .studio-steam-tab:hover { background: var(--vscode-tab-hoverBackground); }
++.monaco-workbench .studio-steam-tab:not(.active):hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
+ .monaco-workbench .studio-steam-tabs button {
+ 	-webkit-app-region: no-drag;
+ 	border: 0;
+@@ -399,23 +403,17 @@
+ 	-webkit-user-select: text;
+ }
+ .monaco-workbench .studio-steam-tabs button.codicon { font-family: codicon; }
+-.monaco-workbench .studio-steam-tab-select { display: flex; flex: 1; align-items: center; justify-content: center; gap: var(--vscode-spacing-size60); height: 100%; min-width: 0; padding: 0; }
+-.monaco-workbench .studio-steam-tab-select > .codicon { flex-shrink: 0; color: var(--vscode-symbolIcon-fileForeground, var(--vscode-descriptionForeground)); }
+-.monaco-workbench .studio-steam-tab[data-icon="database"] .studio-steam-tab-select > .codicon { color: var(--vscode-symbolIcon-variableForeground); }
+-.monaco-workbench .studio-steam-tab[data-icon="book"] .studio-steam-tab-select > .codicon { color: var(--vscode-symbolIcon-classForeground); }
+-.monaco-workbench .studio-steam-tab[data-icon="package"] .studio-steam-tab-select > .codicon { color: var(--vscode-symbolIcon-packageForeground); }
+-.monaco-workbench .studio-steam-tab[data-icon="steamharness-bot"] .studio-steam-tab-select > .codicon { color: var(--vscode-symbolIcon-methodForeground); }
+-.monaco-workbench .studio-steam-tab[data-icon="versions"] .studio-steam-tab-select > .codicon { color: var(--vscode-symbolIcon-enumForeground); }
+-.monaco-workbench .studio-steam-tab[data-icon="history"] .studio-steam-tab-select > .codicon { color: var(--vscode-symbolIcon-eventForeground); }
+-.monaco-workbench .studio-steam-tab[data-icon="globe"] .studio-steam-tab-select > .codicon { color: var(--vscode-textLink-foreground); }
++.monaco-workbench .studio-steam-tab-select { display: flex; flex: 1; align-items: center; justify-content: center; gap: var(--vscode-spacing-size60); height: 100%; min-width: 0; padding: 0 0 0 var(--vscode-spacing-size100); }
++.monaco-workbench .studio-steam-tab-select > .codicon { flex-shrink: 0; color: inherit; }
+ .monaco-workbench .studio-steam-tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ .monaco-workbench .studio-steam-tab.active .studio-steam-tab-label { font-weight: var(--vscode-fontWeight-semiBold); }
+-.monaco-workbench .studio-steam-tabs .studio-steam-tab-close { opacity: 0; flex-shrink: 0; width: var(--vscode-spacing-size160); height: var(--vscode-spacing-size200); padding: var(--vscode-spacing-size20) 0; font-size: var(--vscode-codiconFontSize-compact); }
+-.monaco-workbench .studio-steam-tab:is(.active, :hover, :focus-within) .studio-steam-tab-close { opacity: 1; }
+-.monaco-workbench .studio-steam-tab.dirty .studio-steam-tab-close { opacity: 1; }
+-.monaco-workbench .studio-steam-tab.dirty:not(:hover):not(:focus-within) .studio-steam-tab-close::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
++.monaco-workbench .studio-steam-tabs .studio-steam-tab-close { display: grid; place-items: center; opacity: 0; flex-shrink: 0; width: var(--vscode-spacing-size200); height: var(--vscode-spacing-size200); padding: 0; font-size: var(--vscode-codiconFontSize-compact); }
++.monaco-workbench .studio-steam-tab.active .studio-steam-tab-close { opacity: .8; }
++.monaco-workbench .studio-steam-tab:is(:hover, :focus-within, .dirty) .studio-steam-tab-close { opacity: 1; }
++.monaco-workbench .studio-steam-tab.dirty:not(:hover):not(:focus-within) .studio-steam-tab-close::before { content: ''; width: var(--vscode-spacing-size60); height: var(--vscode-spacing-size60); border-radius: var(--vscode-cornerRadius-circle); background: currentColor; }
+ .monaco-workbench .studio-steam-tabs .studio-steam-add-tab { width: var(--vscode-spacing-size280); height: var(--vscode-spacing-size280); flex-shrink: 0; padding: var(--vscode-spacing-size60); background: color-mix(in srgb, var(--vscode-foreground) 6%, var(--vscode-sideBar-background, var(--vscode-editor-background))); }
+ .monaco-workbench .studio-steam-tabs :is(.studio-steam-add-tab, .studio-steam-tab-close):hover { background: var(--vscode-toolbar-hoverBackground); }
++.monaco-workbench .studio-steam-tab.active .studio-steam-tab-close:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
+ .monaco-workbench .studio-steam-tabs button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+ .monaco-workbench.studio-steam-mode .part.auxiliarybar { position: relative; }
+ /* This part shares the auxiliary card; it must not inherit main-editor floating margins. */
+@@ -653,19 +651,78 @@
+ 	right: var(--studio-controls-width);
+ 	top: var(--vscode-spacing-size120);
+ }
+-.monaco-workbench.studio-steam-mode .studio-steam-tab .studio-steam-tab-select > .codicon { color: inherit; }
++.monaco-workbench .part.auxiliarybar > .title > .studio-steam-tools-chrome > .studio-project-account:last-child { margin-inline-end: 0; }
+ @container steam-tools (max-width: 380px) {
+-	.monaco-workbench .studio-steam-tabs { gap: 2px; padding-right: 2px; }
+-	.monaco-workbench .studio-steam-tab:not(.active) .studio-steam-tab-label { display: none; }
+-	.monaco-workbench .studio-steam-tab-list { gap: 0; }
++	.monaco-workbench.studio-steam-mode .studio-steam-tabs { gap: var(--vscode-spacing-size20); padding-right: 0; }
++	.monaco-workbench .studio-steam-tools-chrome .studio-steam-toggle-tools { margin-right: 0; }
++	.monaco-workbench .studio-steam-tab { padding-inline-end: var(--vscode-spacing-size40); gap: var(--vscode-spacing-size20); }
++	.monaco-workbench .studio-steam-tab-select { padding-inline-start: var(--vscode-spacing-size60); }
++	.monaco-workbench .studio-steam-tab:not(.active) { position: relative; width: var(--vscode-spacing-size240); padding: 0; }
++	.monaco-workbench .studio-steam-tab:not(.active) :is(.studio-steam-tab-label, .studio-steam-tab-close) { display: none; }
++	.monaco-workbench .studio-steam-tab:not(.active) .studio-steam-tab-select { padding: 0; }
++	.monaco-workbench .studio-steam-tab.dirty:not(.active)::after {
++		content: '';
++		position: absolute;
++		inset: var(--vscode-spacing-size40) 0 auto auto;
++		width: var(--vscode-spacing-size60);
++		height: var(--vscode-spacing-size60);
++		background: currentColor;
++		border-radius: var(--vscode-cornerRadius-circle);
++		pointer-events: none;
++	}
++	.monaco-workbench .studio-steam-tab-list { gap: var(--vscode-spacing-size20); }
+ }
+ 
+ /* Native editor groups own the secondary tabs, their menus, and their layout. */
+ .monaco-workbench.studio-steam-mode .part.auxiliarybar > .title > .title-actions { display: none; }
+-.monaco-workbench.studio-steam-mode .studio-steam-tabs { height: 100%; }
+ .monaco-workbench .studio-steam-editors > .content { height: 100%; }
+ .monaco-workbench .studio-steam-editors .editor-instance > .pane { height: 100%; }
+ 
++/* Keep the embedded editor's own tab geometry, actions and drag targets. Only the
++   instance row uses a flat surface and a short selection marker. */
++.monaco-workbench.studio-steam-mode .studio-steam-editors .editor-group-container > .title.tabs { container: steam-instances / inline-size; }
++.monaco-workbench.studio-steam-mode.modern-ui-connected-editor-tabs .part.editor.studio-steam-editors > .content .editor-group-container > .title.tabs > .tabs-and-actions-container {
++	--modern-ui-connected-tab-strip-background: var(--vscode-sideBar-background);
++	--modern-ui-connected-tab-active-background: var(--vscode-sideBar-background);
++	--modern-ui-connected-tab-active-hover-background: var(--vscode-sideBar-background);
++	--modern-ui-editor-tab-inactive-background: transparent;
++	--modern-ui-editor-tab-unfocused-inactive-background: transparent;
++	--modern-ui-connected-tab-shoulder-radius: 0px;
++	--modern-ui-connected-tab-cap-radius: 0px;
++	padding-inline: var(--vscode-spacing-size120) calc(var(--vscode-spacing-size120) - var(--vscode-strokeThickness));
++	background-color: var(--vscode-sideBar-background);
++}
++.monaco-workbench.studio-steam-mode .studio-steam-editors .editor-toolbars .editor-actions .actions-container { column-gap: var(--vscode-spacing-size60); }
++.monaco-workbench.studio-steam-mode .studio-steam-editors:is([data-tool=assistant], [data-tool=trace]) .tab:not(.sticky-compact) .tab-label::before { display: none; }
++.monaco-workbench.studio-steam-mode .studio-steam-editors .tab .tab-label .label-name { font-size: var(--vscode-fontSize-label1) !important; }
++.monaco-workbench.studio-steam-mode .studio-steam-editors .tab.active .tab-label .label-name { font-weight: var(--vscode-fontWeight-semiBold); }
++.monaco-workbench.studio-steam-mode.modern-ui-connected-editor-tabs .studio-steam-editors .tab.active > .tab-connected-edge,
++.monaco-workbench.studio-steam-mode.modern-ui-connected-editor-tabs .studio-steam-editors .tab.active > .tab-fill::before,
++.monaco-workbench.studio-steam-mode.modern-ui-connected-editor-tabs .studio-steam-editors .tab.active > .tab-fill::after { display: none !important; }
++.monaco-workbench.studio-steam-mode .part.editor.studio-steam-editors > .content .editor-group-container > .title.tabs .tabs-container > .tab.active > .tab-border-bottom-container {
++	display: block;
++	position: absolute;
++	z-index: 10;
++	width: auto;
++	inset-inline: var(--vscode-spacing-size60);
++	bottom: 0;
++	height: var(--vscode-spacing-size20);
++	border-radius: var(--vscode-cornerRadius-circle);
++	background: var(--vscode-contrastActiveBorder, var(--vscode-foreground));
++	pointer-events: none;
++}
++@container steam-instances (max-width: 404px) {
++	.monaco-workbench.studio-steam-mode.modern-ui-connected-editor-tabs .part.editor.studio-steam-editors > .content .editor-group-container > .title.tabs > .tabs-and-actions-container {
++		padding-inline-start: var(--vscode-spacing-size60);
++	}
++	.monaco-workbench.studio-steam-mode .studio-steam-editors .editor-toolbars .editor-actions .actions-container { column-gap: var(--vscode-spacing-size20); }
++	.monaco-workbench.studio-steam-mode .studio-steam-editors:is([data-tool=assistant], [data-tool=trace]) .tab.sizing-fit:not(.sticky) {
++		--modern-ui-tab-action-padding: var(--vscode-spacing-size240) !important;
++		--modern-ui-connected-tab-action-inset: 0px !important;
++		--modern-ui-tab-terminal-gutter: 0px;
++	}
++}
++
+ /* Child frames cannot declare native window drag regions. Mirror only their empty header space. */
+ .monaco-workbench .studio-project-drag-regions {
+ 	display: none;

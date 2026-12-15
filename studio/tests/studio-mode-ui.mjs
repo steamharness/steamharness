@@ -22,6 +22,7 @@ const titlebarOnly = process.env.STEAMHARNESS_UI_FOCUS === 'titlebar';
 const toolsToggleOnly = process.env.STEAMHARNESS_UI_FOCUS === 'tools-toggle';
 const steamChromeOnly = process.env.STEAMHARNESS_UI_FOCUS === 'steam-chrome';
 const sidebarTabsOnly = process.env.STEAMHARNESS_UI_FOCUS === 'sidebar-tabs';
+const steamTabsOnly = process.env.STEAMHARNESS_UI_FOCUS === 'steam-tabs';
 const attachmentPreviewOnly = process.argv.includes('--attachment-preview');
 const projectDependencyLink = process.platform === 'win32' ? 'junction' : 'dir';
 const windows = process.platform === 'win32';
@@ -51,7 +52,7 @@ async function useCachedLanguagePack(directory, language) {
     extensions: [{ extensionIdentifier: { id: `${manifest.publisher}.${manifest.name}` }, version: manifest.version }],
     translations: Object.fromEntries(localization.translations.map(entry => [entry.id, path.resolve(location, entry.path)])),
   } }));
-  if (titlebarOnly || sidebarTabsOnly || process.env.STEAMHARNESS_UI_FOCUS === 'project-window') {
+  if (titlebarOnly || sidebarTabsOnly || steamTabsOnly || process.env.STEAMHARNESS_UI_FOCUS === 'project-window') {
     const main = localization.translations.find(entry => entry.id === 'vscode');
     const pack = JSON.parse(await readFile(path.resolve(location, main.path), 'utf8'));
     return Object.fromEntries(Object.entries(pack.contents).flatMap(([moduleId, translations]) =>
@@ -115,7 +116,7 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     const executablePath = process.env.STEAMHARNESS_UI_BROWSER_PATH;
     browser = await chromium.launch({ ...(executablePath ? { executablePath } : { channel: process.env.STEAMHARNESS_UI_BROWSER ?? 'chrome' }),
       headless: true, args: ['--disable-features=LocalNetworkAccessChecks'] });
-    const context = await browser.newContext({ viewport: { width: toolsToggleOnly ? 800 : 1440, height: 960 }, locale: language === 'en' ? 'en-US' : 'zh-CN' });
+    const context = await browser.newContext({ viewport: { width: toolsToggleOnly ? 800 : 1440, height: 960 }, deviceScaleFactor: steamTabsOnly ? 2 : 1, locale: language === 'en' ? 'en-US' : 'zh-CN' });
     await context.addCookies([{ name: 'vscode.nls.locale', value: language, domain: '127.0.0.1', path: '/' }]);
     await context.addInitScript(({ language, messages }) => {
       globalThis._VSCODE_NLS_LANGUAGE = language;
@@ -305,7 +306,6 @@ export default executor;`);
     await writeFile(path.join(project, 'configuration.json'), JSON.stringify({ version: 1, fields: configurationFields }));
     await command('studio.refreshProjectView');
     await until(() => steam.isEnabled(), Boolean, 'Project mode did not become available');
-    const documentUri = await call({ action: 'untitled', text: 'Preserve this unsaved document during mode switches.' });
     const partState = () => page.evaluate(() => Object.fromEntries(['activitybar', 'sidebar', 'panel', 'auxiliarybar', 'titlebar', 'statusbar'].map(part => {
       const element = document.querySelector(`.part.${part}`), rect = element?.getBoundingClientRect();
       return [part, { visible: !!rect?.width && !!rect?.height && getComputedStyle(element).display !== 'none', width: rect?.width }];
@@ -317,6 +317,68 @@ export default executor;`);
       }
     }, Boolean, 'Project result frame did not open');
     const toggleTools = page.locator('.studio-steam-toggle-tools');
+    if (steamTabsOnly) {
+      await command('workbench.action.closeAllEditors');
+      await steam.click();
+      await page.locator('.studio-mode-switcher.steam[aria-busy=false]').waitFor();
+      const tools = page.locator('.part.auxiliarybar');
+      const assistant = tools.locator('.studio-steam-tab[data-tab=assistant]');
+      const trace = tools.locator('.studio-steam-tab[data-tab=trace]');
+      const editors = tools.locator('.studio-steam-editors[data-tool=assistant]:visible');
+      const tabs = editors.locator('.tabs-container > .tab');
+      const add = editors.locator('.editor-actions .codicon-add');
+      const openTool = tools.locator('.studio-steam-add-tab');
+      await command('studio.internalOpenSteamTool', 'assistant');
+      await openTool.click();
+      const traceItem = page.locator('.monaco-menu:visible .action-item').filter({ hasText: /运行追踪|Run Trace/i });
+      await traceItem.hover();
+      // The native menu ignores mouse-up during its opening animation.
+      await page.waitForTimeout(180);
+      await traceItem.click();
+      await trace.locator('[aria-selected=true]').waitFor();
+      await assistant.locator('[role=tab]').click();
+      await add.click();
+      await tabs.nth(1).waitFor();
+      await tabs.first().click();
+      const checkRows = async name => {
+        await page.mouse.move(300, 400);
+        await page.evaluate(() => document.fonts.ready);
+        const selected = tools.locator('.studio-steam-tab.active');
+        const row = tools.locator('.studio-steam-editors:visible .tabs-and-actions-container');
+        const marker = row.locator('.tab.active > .tab-border-bottom-container');
+        const addInstance = row.locator('.editor-actions .codicon-add');
+        for (const button of [selected.locator('[role=tab]'), openTool, toggleTools, addInstance, row.locator('.codicon-split-horizontal')]) {
+          await button.click({ trial: true, timeout: 5000 });
+        }
+        assert.ok(await selected.evaluate(node => parseFloat(getComputedStyle(node).borderRadius) > 0));
+        const [top, child, line, first, second] = await Promise.all([selected, row, marker, openTool, addInstance].map(node => node.boundingBox()));
+        assert.ok(top.y + top.height < child.y && line.height === 2 && Math.abs(line.y + line.height - child.y - child.height) < 1);
+        assert.ok(Math.abs(first.x + first.width / 2 - second.x - second.width / 2) < 2, JSON.stringify({ name, first, second }));
+        await page.mouse.move(300, 400);
+        const box = await tools.boundingBox();
+        await page.screenshot({ path: path.join(proof, `${language}-${name}.png`), clip: { ...box, height: 148 } });
+      };
+      await checkRows('tools');
+      await assistant.locator('[role=tab]').press('ArrowRight');
+      await tools.locator('.studio-steam-editors[data-tool=trace]:visible .tab.active').waitFor();
+      await checkRows('trace');
+      await assistant.locator('[role=tab]').click();
+      await editors.locator('.tabs-container > .tab.active:first-child').waitFor();
+      await tabs.nth(1).click();
+      await call({ action: 'theme', theme: 'Default Dark Modern' });
+      await page.locator('.monaco-workbench.vs-dark').first().waitFor();
+      await checkRows('dark');
+      await page.setViewportSize({ width: 810, height: 640 });
+      await until(partState, state => state.auxiliarybar.width === 280, 'Narrow tool layout did not settle');
+      await checkRows('narrow');
+      await tabs.nth(1).locator('.tab-actions .action-label').click();
+      await until(() => tabs.count(), count => count === 1, 'Closing a session must leave its tool open');
+      await assistant.locator('.studio-steam-tab-close').click();
+      await trace.locator('[aria-selected=true]').waitFor();
+      check(`${language}: Steam tool and instance tabs switch independently`);
+      continue;
+    }
+    const documentUri = await call({ action: 'untitled', text: 'Preserve this unsaved document during mode switches.' });
     if (sidebarTabsOnly || process.env.STEAMHARNESS_UI_FOCUS === 'project-window') {
       const dock = page.locator('.studio-steam-window-chrome');
       const toolbar = page.locator('.part.titlebar .titlebar-right .action-toolbar-container');
@@ -1065,10 +1127,11 @@ export default executor;`);
     assert.equal(await toggleTools.getAttribute('aria-expanded'), 'true');
     const trailingControl = await toggleTools.evaluate(toggle => {
       const rect = toggle.getBoundingClientRect();
-      const siblings = [...toggle.parentElement.children].filter(element => element !== toggle && !element.classList.contains('window-controls-container'));
-      return siblings.every(element => !element.getBoundingClientRect().width || element.getBoundingClientRect().right <= rect.left + 1);
+      const avatar = toggle.parentElement.querySelector('.studio-project-account');
+      const siblings = [...toggle.parentElement.children].filter(element => element !== toggle && element !== avatar && !element.classList.contains('window-controls-container'));
+      return avatar?.getBoundingClientRect().left >= rect.right && siblings.every(element => !element.getBoundingClientRect().width || element.getBoundingClientRect().right <= rect.left + 1);
     });
-    assert.equal(trailingControl, true, 'Tool visibility control must follow the other titlebar actions');
+    assert.equal(trailingControl, true, 'Tool visibility control must follow tool actions and precede the account');
     assert.equal(await page.locator('.titlebar-right .action-toolbar-container :is(.codicon-close, .codicon-split-editor, .codicon-split-editor-vertical)').count(), 0);
     check(`${language}: Steam keeps only the trailing tools visibility control and removes other layout and runtime editor actions`);
     const geometry = await page.locator('.part.editor:not(.studio-steam-editors)').boundingBox(), toolsGeometry = await page.locator('.part.auxiliarybar').boundingBox();
