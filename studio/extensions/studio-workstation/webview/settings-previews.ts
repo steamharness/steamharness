@@ -4,13 +4,14 @@ import { element } from './document-preview/view';
 
 export class SettingsPreviews {
   private visible = false;
-  private busy = false;
+  private pending?: { action: 'list' | 'preview' | 'uninstall'; timer: ReturnType<typeof setTimeout> };
   private requestId = 0;
   private readonly list = element('div', 'settings-card');
   private readonly status = element('p', 'muted');
   private readonly refresh = element('button', 'secondary', t('Refresh'));
 
   constructor(root: HTMLElement, private send: (message: object) => void) {
+    this.list.hidden = true;
     const builtins = element('section','settings-group'), professional = element('section','settings-group');
     const card = element('div','settings-card');
     card.append(element('div','setting-row setting-radio-row',t('Images, PDF, Office documents and LaTeX')));
@@ -24,22 +25,46 @@ export class SettingsPreviews {
   setActive(value: boolean) {
     if (this.visible === value) return;
     this.visible = value;
-    if (value && !this.busy) this.load();
+    // Reads can be superseded on re-entry; never replay a user-confirmed change.
+    if (!value && this.pending?.action === 'list') this.finish();
+    if (value && !this.pending) this.load();
   }
 
-  private load(action = 'list', item?: PreviewExtension) {
-    if (this.busy) return;
-    this.busy = this.refresh.disabled = true;
+  private finish() {
+    clearTimeout(this.pending?.timer);
+    this.pending = undefined;
+    this.refresh.disabled = false;
+    for (const button of this.list.querySelectorAll('button')) button.disabled = false;
+  }
+
+  private load(action: 'list' | 'preview' | 'uninstall' = 'list', item?: PreviewExtension) {
+    if (this.pending) return;
+    const requestId = ++this.requestId;
+    this.refresh.disabled = true;
     this.status.textContent = t('Loading...');
     for (const button of this.list.querySelectorAll('button')) button.disabled = true;
-    this.send({ type: 'settings-previews', action, requestId: ++this.requestId, entryId: item?.entryId,
-      releaseId: item?.releaseId, extensionId: item?.extensionId, capability: item?.capability });
+    // Allow for the host's 12s read deadline and the longer confirmed installation flow.
+    this.pending = { action, timer: setTimeout(() => {
+      if (this.requestId !== requestId) return;
+      this.finish();
+      this.status.textContent = action === 'list' ? t('Loading previews timed out. Refresh to try again.')
+        : t('The extension change is taking longer than expected. Refresh to check its status.');
+    }, action === 'list' ? 15_000 : 180_000) };
+    try {
+      this.send({ type: 'settings-previews', action, requestId, entryId: item?.entryId,
+        releaseId: item?.releaseId, extensionId: item?.extensionId, capability: item?.capability });
+    } catch { this.receive(requestId, undefined); }
   }
 
-  receive(id: number, result: PreviewExtensionState) {
-    if (id !== this.requestId) return;
-    this.busy = this.refresh.disabled = false;
+  receive(id: number, result: PreviewExtensionState | undefined) {
+    if (!this.pending || id !== this.requestId) return;
+    this.finish();
+    if (!Array.isArray(result?.items) || result.items.some(item => !Array.isArray(item?.formats))) {
+      this.status.textContent = t('Unable to refresh Store previews. Installed extensions are still available.');
+      return;
+    }
     this.status.textContent = result.error || result.notice || (!result.items.length ? t('No professional previews configured.') : '');
+    if (result.error && !result.items.length) return;
     this.list.replaceChildren(); this.list.hidden = !result.items.length;
     for (const item of result.items) {
       const row = element('div','setting-row'), copy = element('div','setting-copy'), actions = element('div','setting-controls settings-sidebar-controls');
@@ -47,7 +72,7 @@ export class SettingsPreviews {
         item.version && t('Store version: {0}',item.version), item.size && `${Math.ceil(item.size/1024)} KB`].filter(Boolean);
       copy.append(element('strong','setting-label',item.title),element('p','muted setting-description',details.join(' · ')));
       if (item.blocked) copy.append(element('p','muted setting-description',item.blocked));
-      const action = (text: string, name: string) => {
+      const action = (text: string, name: 'preview' | 'uninstall') => {
         const button = element('button','secondary',text); button.type = 'button';
         button.onclick = () => this.load(name,item); actions.append(button);
       };

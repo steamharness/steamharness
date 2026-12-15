@@ -454,7 +454,9 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       }
       pane.hidden = !visible;
       if (section === 'remote-access') remoteAccess.setActive(visible);
-      if (section === 'previews') previews.setActive(visible);
+      // Restoring a saved section renders navigation before account.ts sends ready.
+      // The host discards replies from that earlier page generation.
+      if (section === 'previews') previews.setActive(visible && snapshot !== undefined);
       if (section === 'about' && updateActive !== visible) {
         updateActive = visible;
         updatePanel.hidden = true;

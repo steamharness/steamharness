@@ -33,13 +33,13 @@ const providerState = { ...provider, loading: false, failed: false, sections: []
 const loaded = { ...providerState, sections: Array.from({ length: 16 }, (_, i) => ({ id: `details-${i}`, title: `Details ${i}`, rows: [{ label: `Row ${i}`, value: `Value ${i}` }] })) };
 const withFont = (state, value, configured = true) => ({ ...state, items: state.items.map(item => item.key === 'editor.fontSize' ? { ...item, value, configured } : item) });
 
-async function setup(language, section = 'editor', providers = []) {
+async function setup(language, section = 'editor', providers = [], restored) {
   await page.goto('about:blank');
   await page.setContent(`<!doctype html><html lang="${language}"><head><meta charset="utf-8"><style>${settingsThemeCss(language === 'en' ? 'light' : 'dark')}${iconCss}${css}</style></head><body data-platform="true"><main id="account-app"></main><script id="studio-localization" type="application/json">${JSON.stringify({ locale: language, bundle: language === 'en' ? {} : chinese }).replace(/</g, '\\u003c')}</script></body></html>`);
-  await page.evaluate(() => {
+  await page.evaluate(saved => {
     window.messages = [];
-    window.acquireVsCodeApi = () => ({ postMessage: message => window.messages.push(message), setState: state => { window.savedState = state; } });
-  });
+    window.acquireVsCodeApi = () => ({ getState: () => saved, postMessage: message => window.messages.push(message), setState: state => { window.savedState = state; } });
+  }, restored);
   await page.addScriptTag({ content: js });
   const state = settingsFixture(language, providers);
   await send('settings', { state });
@@ -318,6 +318,48 @@ try {
       assert.equal(await main.evaluate(node => node.scrollTop), 0, 'User interaction must cancel deferred restoration');
       checks.push(`${language}: ${interaction} cancels pending scroll restoration`);
     }
+  }
+  await page.clock.install();
+  for (const language of ['en', 'zh-cn']) {
+    await setup(language, 'previews', [], { section: 'previews', target: 'user' });
+    const requests = () => page.evaluate(() => window.messages.filter(m => m.type === 'settings-previews'));
+    const order = await page.evaluate(() => window.messages.map(m => m.type));
+    assert.ok(order.indexOf('ready') >= 0 && order.indexOf('ready') < order.indexOf('settings-previews'), 'restored previews must wait for ready');
+    assert.equal((await requests()).length, 1);
+    const panel = page.locator('#settings-previews');
+    const refresh = panel.getByRole('button', { name: language === 'en' ? 'Refresh' : '刷新' });
+    const item = { extensionId: 'steamharness.matlab-preview', title: 'MATLAB', formats: ['.mat', '.slx'], installed: '0.1.0', version: '0.1.1' };
+    const result = (requestId, items) => send('settings-previews-result', { requestId, result: { items } });
+    await result((await requests())[0].requestId, [item]);
+    assert.equal(await refresh.isEnabled(), true);
+    assert.match(await panel.innerText(), /\.slx/);
+    await refresh.click();
+    const lost = (await requests()).at(-1);
+    await page.clock.fastForward(15_100);
+    assert.equal(await refresh.isEnabled(), true);
+    assert.match(await panel.getByRole('status').innerText(), /timed out|超时/);
+    assert.match(await panel.innerText(), /MATLAB/);
+    await refresh.click();
+    await result(lost.requestId, []);
+    assert.equal(await refresh.isDisabled(), true, 'a late reply must not unlock a newer request');
+    const superseded = (await requests()).at(-1);
+    await category('general').click();
+    await category('previews').click();
+    const current = (await requests()).at(-1);
+    assert.notEqual(current.requestId, superseded.requestId);
+    await result(current.requestId, [item]);
+    await result(superseded.requestId, []);
+    assert.match(await panel.innerText(), /MATLAB/);
+    await panel.locator('.setting-controls button').first().click();
+    const change = (await requests()).at(-1);
+    assert.equal(change.action, 'preview');
+    await category('general').click();
+    await category('previews').click();
+    assert.equal((await requests()).at(-1).requestId, change.requestId, 'a pending change is never replayed');
+    await result(change.requestId, [{ ...item, installed: '0.1.1' }]);
+    assert.equal(await refresh.isEnabled(), true);
+    assert.equal(await panel.locator('.setting-controls button').count(), 1);
+    checks.push(`${language}: restored preview handshake, recovery after a lost reply, stale results and pending changes`);
   }
   assert.deepEqual(errors, []);
   console.log(`Settings regressions: ${checks.length} scenarios passed.`);

@@ -728,6 +728,8 @@
   "Professional previews": "Professional previews",
   "Images, PDF, Office documents and LaTeX": "Images, PDF, Office documents and LaTeX",
   "No professional previews configured.": "No professional previews configured.",
+  "Loading previews timed out. Refresh to try again.": "Loading previews timed out. Refresh to try again.",
+  "The extension change is taking longer than expected. Refresh to check its status.": "The extension change is taking longer than expected. Refresh to check its status.",
   "Installed: {0}": "Installed: {0}",
   "Store version: {0}": "Store version: {0}",
   "Switch to {0}": "Switch to {0}",
