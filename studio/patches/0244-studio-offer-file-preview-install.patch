@@ -1,0 +1,190 @@
+diff --git a/src/vs/workbench/browser/parts/editor/editorPlaceholder.ts b/src/vs/workbench/browser/parts/editor/editorPlaceholder.ts
+index 94197669678..98b23b5f933 100644
+--- a/src/vs/workbench/browser/parts/editor/editorPlaceholder.ts
++++ b/src/vs/workbench/browser/parts/editor/editorPlaceholder.ts
+@@ -36,10 +36,13 @@ export interface IEditorPlaceholderContents {
+ 	icon: string;
+ 	label: string;
+ 	actions: IEditorPlaceholderContentsAction[];
++	/** Optional enhancement that must not delay the original recovery actions. */
++	resolved?: Promise<IEditorPlaceholderContents | undefined>;
+ }
+ 
+ export interface IEditorPlaceholderContentsAction {
+ 	label: string;
++	runningLabel?: string;
+ 	run: () => unknown;
+ }
+ 
+@@ -91,14 +94,35 @@ export abstract class EditorPlaceholder extends EditorPane {
+ 	}
+ 
+ 	private async renderInput(input: EditorInput, options: IEditorOptions | undefined): Promise<IDisposable> {
+-		const [container, scrollbar] = assertReturnsAllDefined(this.container, this.scrollbar);
++		const [container] = assertReturnsAllDefined(this.container, this.scrollbar);
+ 
+ 		// Reset any previous contents
+ 		clearNode(container);
+ 
+ 		// Delegate to implementation for contents
+ 		const disposables = new DisposableStore();
+-		const { icon, label, actions } = await this.getContents(input, options, disposables);
++		const contents = await this.getContents(input, options, disposables);
++		const widgets = disposables.add(new DisposableStore());
++		this.renderContents(input, contents, widgets);
++		if (contents.resolved) {
++			void contents.resolved.then(resolved => {
++				if (!resolved || disposables.isDisposed || this.input !== input) {
++					return;
++				}
++				const focused = container.contains(container.ownerDocument.activeElement);
++				widgets.clear();
++				clearNode(container);
++				this.renderContents(input, resolved, widgets);
++				if (focused) {
++					container.focus();
++				}
++			});
++		}
++		return disposables;
++	}
++
++	private renderContents(input: EditorInput, { icon, label, actions }: IEditorPlaceholderContents, disposables: DisposableStore): void {
++		const [container, scrollbar] = assertReturnsAllDefined(this.container, this.scrollbar);
+ 		const truncatedLabel = truncate(label, EditorPlaceholder.PLACEHOLDER_LABEL_MAX_LENGTH);
+ 
+ 		// Icon
+@@ -127,20 +151,32 @@ export abstract class EditorPlaceholder extends EditorPane {
+ 				}));
+ 
+ 				button.label = actions[i].label;
+-				disposables.add(button.onDidClick(e => {
++				disposables.add(button.onDidClick(async e => {
+ 					if (e) {
+ 						EventHelper.stop(e, true);
+ 					}
+ 
+-					actions[i].run();
++					const action = actions[i];
++					if (!action.runningLabel) {
++						action.run();
++						return;
++					}
++					button.enabled = false;
++					button.label = action.runningLabel;
++					try {
++						await action.run();
++					} finally {
++						if (button.element.isConnected) {
++							button.label = action.label;
++							button.enabled = true;
++						}
++					}
+ 				}));
+ 			}
+ 		}
+ 
+ 		// Adjust scrollbar
+ 		scrollbar.scanDomNode();
+-
+-		return disposables;
+ 	}
+ 
+ 	protected abstract getContents(input: EditorInput, options: IEditorOptions | undefined, disposables: DisposableStore): Promise<IEditorPlaceholderContents>;
+diff --git a/src/vs/workbench/browser/parts/editor/media/editorplaceholder.css b/src/vs/workbench/browser/parts/editor/media/editorplaceholder.css
+index b7c1b96fc9a..073ef0ba2d5 100644
+--- a/src/vs/workbench/browser/parts/editor/media/editorplaceholder.css
++++ b/src/vs/workbench/browser/parts/editor/media/editorplaceholder.css
+@@ -50,6 +50,9 @@
+ 
+ .monaco-editor-pane-placeholder .editor-placeholder-buttons-container {
+ 	display: flex;
++	flex-wrap: wrap;
++	justify-content: center;
++	max-width: 100%;
+ }
+ 
+ .monaco-editor-pane-placeholder .editor-placeholder-buttons-container > .monaco-button {
+diff --git a/src/vs/workbench/contrib/files/browser/editors/binaryFileEditor.ts b/src/vs/workbench/contrib/files/browser/editors/binaryFileEditor.ts
+index 4e0a4360e63..8c79b93b6bc 100644
+--- a/src/vs/workbench/contrib/files/browser/editors/binaryFileEditor.ts
++++ b/src/vs/workbench/contrib/files/browser/editors/binaryFileEditor.ts
+@@ -4,7 +4,10 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { localize } from '../../../../../nls.js';
++import { extname } from '../../../../../base/common/resources.js';
++import { ICommandService } from '../../../../../platform/commands/common/commands.js';
+ import { BaseBinaryResourceEditor } from '../../../../browser/parts/editor/binaryEditor.js';
++import { IEditorPlaceholderContents } from '../../../../browser/parts/editor/editorPlaceholder.js';
+ import { ITelemetryService } from '../../../../../platform/telemetry/common/telemetry.js';
+ import { IThemeService } from '../../../../../platform/theme/common/themeService.js';
+ import { EditorInput } from '../../../../common/editor/editorInput.js';
+@@ -16,6 +19,17 @@ import { IEditorResolverService, ResolvedStatus, ResolvedEditor } from '../../..
+ import { isEditorInputWithOptions } from '../../../../common/editor.js';
+ import { DiffEditorInput } from '../../../../common/editor/diffEditorInput.js';
+ import { IEditorGroup } from '../../../../services/editor/common/editorGroupsService.js';
++import { IEditorService } from '../../../../services/editor/common/editorService.js';
++
++interface IPreviewOffer {
++	message: string;
++	label: string;
++	openLabel: string;
++	runningLabel: string;
++	format: string;
++	extensionId: string;
++	releaseId: string;
++}
+ 
+ /**
+  * An implementation of editor for binary files that cannot be displayed.
+@@ -28,6 +42,8 @@ export class BinaryFileEditor extends BaseBinaryResourceEditor {
+ 		group: IEditorGroup,
+ 		@ITelemetryService telemetryService: ITelemetryService,
+ 		@IThemeService themeService: IThemeService,
++		@ICommandService private readonly commandService: ICommandService,
++		@IEditorService private readonly editorService: IEditorService,
+ 		@IEditorResolverService private readonly editorResolverService: IEditorResolverService,
+ 		@IStorageService storageService: IStorageService
+ 	) {
+@@ -43,6 +59,40 @@ export class BinaryFileEditor extends BaseBinaryResourceEditor {
+ 		);
+ 	}
+ 
++	protected override async getContents(input: EditorInput, options: IEditorOptions): Promise<IEditorPlaceholderContents> {
++		const contents = await super.getContents(input, options);
++		if (input instanceof FileEditorInput && !(this.group.activeEditor instanceof DiffEditorInput)) {
++			const format = extname(input.resource).toLowerCase();
++			if (format) {
++				contents.resolved = this.previewOffer(input, format, contents.actions).catch(() => undefined);
++			}
++		}
++		return contents;
++	}
++
++	private async previewOffer(input: FileEditorInput, format: string, actions: IEditorPlaceholderContents['actions']): Promise<IEditorPlaceholderContents | undefined> {
++		const offer = await this.commandService.executeCommand<IPreviewOffer | undefined>('studio.internalPreviewForFile', format);
++		if (!offer || offer.format !== format) {
++			return undefined;
++		}
++
++		return {
++			icon: '$(extensions)', label: offer.message,
++			actions: [{
++				label: offer.label, runningLabel: offer.runningLabel,
++				run: async () => {
++					const view = await this.commandService.executeCommand<string | undefined>('studio.internalInstallFilePreview', offer);
++					if (!view || this.input !== input || this.group.activeEditor !== input || this.editorService.activeEditor !== input) {
++						return;
++					}
++					await this.editorService.replaceEditors([{
++						editor: input, replacement: { resource: input.resource, options: { override: view, pinned: this.group.isPinned(input) } }
++					}], this.group);
++				}
++			}, { ...actions[0], label: offer.openLabel }]
++		};
++	}
++
+ 	private async openInternal(input: EditorInput, options: IEditorOptions | undefined): Promise<void> {
+ 		if (input instanceof FileEditorInput && this.group.activeEditor) {
+ 
