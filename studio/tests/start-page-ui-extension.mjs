@@ -20,6 +20,17 @@ export async function activate(context) {
         let result;
         if (input.action === 'command') { result = await vscode.commands.executeCommand(input.command, ...(input.args ?? [])); }
         else if (input.action === 'commands') { result = await vscode.commands.getCommands(); }
+        else if (input.action === 'sidebarTabs') {
+          const tabs = input.labels.map((title, index) => ({ title, id: `studio-sidebar.test-${index}`, viewId: `studio.sidebar.test-${index}`, icon: 'file' }));
+          for (const tab of tabs) {
+            context.subscriptions.push(vscode.window.registerWebviewViewProvider(tab.viewId, {
+              resolveWebviewView(view) { view.webview.html = `<pre id="sidebar-content" data-view="${tab.viewId}">[build] index.ts</pre>`; },
+            }));
+          }
+          await vscode.commands.executeCommand('studio.internalSyncSidebarTabs', [
+            { title: input.assistant, id: 'studio-assistant', viewId: 'studio.developerAssistant', icon: 'comment' }, ...tabs,
+          ]);
+        }
         else if (input.action === 'notify') { void vscode.window.showInformationMessage(input.message); }
         else if (input.action === 'recent' || input.action === 'nativeRecent') {
           const folders = input.paths.map(path => ({ uri: vscode.Uri.file(path) }));

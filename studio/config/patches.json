@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "c35a29e13d7e869bacdbb5b4f9c52834cdd0a069",
+  "commit": "01b0362262083437c9e4d2aa2253d87856583917",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -243,6 +243,9 @@
     "0246-studio-project-rail-layout.patch": "f4ff248d4f52c28293589972835013add3c0b5f9ba4021ff3677633b284dd159",
     "0247-studio-mode-transition-controls.patch": "f60c10de77df4d90d1d532d32757f3ff2613b43d3de9bc08dde795e67cba7fbd",
     "0248-studio-project-navigation-and-split-tabs.patch": "0d4a47d35e191b89e44ddeef3ad867c5d12ffaf8e415c0d2cfc871483f9b127d",
-    "0249-studio-editor-group-and-layout-controls.patch": "e5bc7e9173c56e4fdf066dd62215b6325d337faed0d582ca146cfca2a6dde983"
+    "0249-studio-editor-group-and-layout-controls.patch": "e5bc7e9173c56e4fdf066dd62215b6325d337faed0d582ca146cfca2a6dde983",
+    "0250-studio-node-task-runtime-vscode-150.patch": "c9e6652047bb29d43d5112c7073d3b4b39ced7a25a79429df8ab41aea7414641",
+    "0251-studio-pnpm-build-vscode-150.patch": "36cd39794e9b5c2aa5811696730cf94da21718e433efdc79234a96e1c0731747",
+    "0252-studio-project-window-vscode-150.patch": "e920062d093172daa08cef759766112a44189c9be481ebac1c72d4a54866132b"
   }
 }

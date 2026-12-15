@@ -13,7 +13,7 @@ import { hasDesktopTerminal, runDesktopSession } from './desktop-session.mjs';
 import { desktopWebControl, runManagedWeb, webBuiltins, workspaceArgs } from './web/launcher.mjs';
 import { webConfig } from './web/config.mjs';
 
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+const corepack = process.platform === 'win32' ? 'corepack.cmd' : 'corepack';
 const [command = 'help', ...args] = process.argv.slice(2);
 
 const productHome = path.join(os.homedir(), '.steamharness');
@@ -29,14 +29,15 @@ async function prepare(options) {
 }
 
 async function requireDependencies(upstream) {
-  if (!await exists(path.join(upstream.directory, 'node_modules/.postinstall-state'))) {
+  for (const root of ['', 'build', 'remote']) {
+    if (await exists(path.join(upstream.directory, root, 'node_modules/.modules.yaml'))) continue;
     throw new Error('VS Code dependencies are missing. Run npm run setup.');
   }
 }
 
 async function build(upstream) {
   await requireDependencies(upstream);
-  await run(npm, ['run', 'build-fast'], upstream.directory);
+  await run(corepack, ['pnpm', 'run', 'build-fast'], upstream.directory);
 }
 
 async function hasWorkbenchOutput(upstream) {
@@ -45,7 +46,7 @@ async function hasWorkbenchOutput(upstream) {
     return false;
   }
   const state = await readJSON(stateFile);
-  return state.head === upstream.commit &&
+  return state.client?.head === upstream.commit &&
     await exists(path.join(upstream.directory, 'out/main.js')) &&
     await exists(path.join(upstream.directory, 'out/server-main.js'));
 }
@@ -141,14 +142,13 @@ async function main() {
         FOUNDRY_LOCAL_SKIP_INSTALL: process.env.FOUNDRY_LOCAL_SKIP_INSTALL ?? '1',
         ...electronEnv,
       };
-      await run(npm, ['ci'], upstream.directory, installEnv);
-      if (process.platform === 'linux' && process.env.CI === 'true' &&
-          process.env.STUDIO_CI_DEFER_POSTINSTALL === '1') {
-        await run(process.execPath, ['build/npm/postinstall.ts'], upstream.directory, {
-          ...installEnv, STUDIO_CI_DEFER_POSTINSTALL: '', npm_command: 'ci',
-        });
-      }
-      await run(npm, ['run', 'download-builtin-extensions'], upstream.directory);
+      // The kernel pins a different pnpm than the project workspace. Its postinstall
+      // installs the build and remote roots separately, so propagate frozen mode.
+      await run(corepack, ['pnpm', 'install', '--frozen-lockfile'], upstream.directory, {
+        ...installEnv, STUDIO_CI_DEFER_POSTINSTALL: '', PNPM_CONFIG_FROZEN_LOCKFILE: 'true',
+        VSCODE_SEQUENTIAL_NATIVE_INSTALLS: '1', npm_config_ensure: 'true',
+      });
+      await run(corepack, ['pnpm', 'run', 'download-builtin-extensions'], upstream.directory);
       console.log('Studio dependencies ready. Next: npm run build');
       break;
     }
@@ -170,7 +170,7 @@ async function main() {
       const { upstream } = await prepare();
       await requireDependencies(upstream);
       await Promise.all([
-        run(npm, ['run', 'watch-transpile'], upstream.directory),
+        run(corepack, ['pnpm', 'run', 'watch-transpile'], upstream.directory),
         buildExtension({ watch: true }),
       ]);
       break;
@@ -243,7 +243,7 @@ async function main() {
         const { upstream, extensionSource } = await prepare({ linkBuiltinExtension: false });
         await requireDependencies(upstream);
         await build(upstream);
-        await run(npm, ['run', 'download-builtin-extensions'], upstream.directory);
+        await run(corepack, ['pnpm', 'run', 'download-builtin-extensions'], upstream.directory);
         const extensionsDirectory = path.join(productHome, 'studio', 'extensions');
         const defaults = ['--server-data-dir', directory, '--extensions-dir', extensionsDirectory,
           '--builtin-extensions-dir', await webBuiltins(directory, upstream.directory, extensionSource), '--telemetry-level', 'off', '--disable-workspace-trust'];

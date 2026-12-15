@@ -1,0 +1,671 @@
+diff --git a/build/gulpfile.extensions.ts b/build/gulpfile.extensions.ts
+index edcd14b76173a95da3a594283372955cf45a2e09..37ae7271121c4134ad2581e9e723e59fbfa3eaf6 100644
+--- a/build/gulpfile.extensions.ts
++++ b/build/gulpfile.extensions.ts
+@@ -228,7 +228,8 @@ const tasks = compilations.map(tsconfigFile => createExtensionTasks(tsconfigFile
+ const transpileExtensionsTask = task.define('transpile-extensions', task.parallel(...tasks.map(t => t.transpileTask)));
+ task.task(transpileExtensionsTask);
+ 
+-export const compileExtensionsTask = task.define('compile-extensions', task.parallel(...tasks.map(t => t.compileTask)));
++export const compileExtensionsTask = task.define('compile-extensions',
++	(process.env.STUDIO_CI_SERIAL_BUILD === '1' ? task.series : task.parallel)(...tasks.map(t => t.compileTask)));
+ task.task(compileExtensionsTask);
+ 
+ export const watchExtensionsTask = task.define('watch-extensions', task.parallel(...tasks.map(t => t.watchTask)));
+diff --git a/build/lib/builtInExtensions.ts b/build/lib/builtInExtensions.ts
+index 674387bfab2afe52a64fb4320fb222b7ad67b05c..b8da1513b0e02b58b0d8f56e455e72bd90cddc18 100644
+--- a/build/lib/builtInExtensions.ts
++++ b/build/lib/builtInExtensions.ts
+@@ -15,21 +15,26 @@ import { getCurrentExtensionTarget, getPlatformSpecificAssetName } from './exten
+ import fancyLog from 'fancy-log';
+ import ansiColors from 'ansi-colors';
+ import { Readable, Stream } from 'stream';
++import { product as productjson } from './product.ts';
+ 
+ export interface IExtensionDefinition {
+ 	name: string;
+ 	version: string;
+ 	sha256: string;
+-	repo: string;
++	repo?: string;
+ 	platforms?: string[];
+ 	vsix?: string;
++	/** License to include with an otherwise unmodified third-party payload that omits it. */
++	licenseFile?: string;
++	/** Preserve the contents of a pinned local VSIX, e.g. when the extension verifies its own files. */
++	preserveVsixContents?: boolean;
+ 	/**
+ 	 * Per-target checksums for a platform-specific extension published to a GitHub release.
+ 	 * Keyed by marketplace target platform (e.g. `win32-x64`, `linux-armhf`, `alpine-x64`).
+ 	 * The matching release asset is resolved by convention as `<name>-<osAlias>-<arch>.vsix`.
+ 	 */
+ 	platformSpecific?: { [target: string]: string };
+-	metadata: {
++	metadata?: {
+ 		id: string;
+ 		publisherId: {
+ 			publisherId: string;
+@@ -42,9 +47,8 @@ export interface IExtensionDefinition {
+ }
+ 
+ const root = path.dirname(path.dirname(import.meta.dirname));
+-const productjson = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../product.json'), 'utf8'));
+-const builtInExtensions = productjson.builtInExtensions as IExtensionDefinition[] || [];
+-const webBuiltInExtensions = productjson.webBuiltInExtensions as IExtensionDefinition[] || [];
++const builtInExtensions = productjson.builtInExtensions ?? [];
++const webBuiltInExtensions = productjson.webBuiltInExtensions ?? [];
+ const controlFilePath = path.join(os.homedir(), '.vscode-oss-dev', 'extensions', 'control.json');
+ const ENABLE_LOGGING = !process.env['VSCODE_BUILD_BUILTIN_EXTENSIONS_SILENCE_PLEASE'];
+ 
+@@ -69,7 +73,7 @@ function isUpToDate(extension: IExtensionDefinition): boolean {
+ 
+ 	try {
+ 		const diskVersion = JSON.parse(packageContents).version;
+-		return (diskVersion === extension.version);
++		return diskVersion === extension.version && (!extension.licenseFile || fs.existsSync(path.join(getExtensionPath(extension), path.basename(extension.licenseFile))));
+ 	} catch (err) {
+ 		return false;
+ 	}
+@@ -79,7 +83,7 @@ function getExtensionDownloadStream(extension: IExtensionDefinition) {
+ 	let input: Stream;
+ 
+ 	if (extension.vsix) {
+-		input = ext.fromVsix(path.join(root, extension.vsix), extension);
++		input = ext.fromVsix(path.resolve(root, extension.vsix), extension);
+ 	} else if (extension.platformSpecific) {
+ 		// A platform-specific extension publishes its VSIX assets on a GitHub release using a
+ 		// specific asset naming convention, so it is always downloaded from GitHub and never falls
+@@ -89,13 +93,21 @@ function getExtensionDownloadStream(extension: IExtensionDefinition) {
+ 			return Readable.from([]);
+ 		}
+ 		input = ext.fromGithub(extension, { asset });
++	} else if (extension.repo) {
++		// Preserve upstream checksums when the distribution uses another gallery.
++		input = ext.fromGithub(extension);
+ 	} else if (productjson.extensionsGallery?.serviceUrl) {
+ 		input = ext.fromMarketplace(productjson.extensionsGallery.serviceUrl, extension);
+ 	} else {
+ 		input = ext.fromGithub(extension);
+ 	}
+ 
+-	return input.pipe(rename(p => p.dirname = `${extension.name}/${p.dirname}`));
++	const extensionFiles = input.pipe(rename(p => p.dirname = `${extension.name}/${p.dirname}`));
++	if (!extension.licenseFile) {
++		return extensionFiles;
++	}
++	const license = vfs.src(path.resolve(root, extension.licenseFile)).pipe(rename(p => p.dirname = extension.name));
++	return merge(extensionFiles, license);
+ }
+ 
+ function resolvePlatformSpecificAsset(extension: IExtensionDefinition): { assetName: string; sha256: string } | undefined {
+@@ -118,8 +130,13 @@ function resolvePlatformSpecificAsset(extension: IExtensionDefinition): { assetN
+ }
+ 
+ export function getExtensionStream(extension: IExtensionDefinition) {
++	if (extension.preserveVsixContents && !extension.vsix) {
++		throw new Error(`Built-in extension '${extension.name}' requires a local VSIX to preserve its contents.`);
++	}
++
+ 	// if the extension exists on disk, use those files instead of downloading anew
+-	if (isUpToDate(extension)) {
++	// The extracted cache is keyed only by version and may contain previously rewritten files.
++	if (!extension.preserveVsixContents && isUpToDate(extension)) {
+ 		log('[extensions]', `${extension.name}@${extension.version} up to date`, ansiColors.green('✔︎'));
+ 		return vfs.src(['**'], { cwd: getExtensionPath(extension), dot: true })
+ 			.pipe(rename(p => p.dirname = `${extension.name}/${p.dirname}`));
+diff --git a/build/lib/extensions.ts b/build/lib/extensions.ts
+index 987968060a6476a9b27281ec11e082a9361c42dd..c9fd01a28e8dbbc76e94c3ce4bf26b31a9c308a5 100644
+--- a/build/lib/extensions.ts
++++ b/build/lib/extensions.ts
+@@ -25,6 +25,7 @@ import { createTsgoStream, spawnTsgo } from './tsgo.ts';
+ import watcher from './watch/index.ts';
+ 
+ import { createRequire } from 'module';
++import { product as productJson } from './product.ts';
+ const require = createRequire(import.meta.url);
+ 
+ const root = path.dirname(path.dirname(import.meta.dirname));
+@@ -302,12 +303,10 @@ export function fromMarketplace(serviceUrl: string, { name: extensionName, versi
+ 		.pipe(packageJsonFilter.restore);
+ }
+ 
+-export function fromVsix(vsixPath: string, { name: extensionName, version, sha256, metadata }: IExtensionDefinition): Stream {
++export function fromVsix(vsixPath: string, { name: extensionName, version, sha256, metadata, preserveVsixContents }: IExtensionDefinition): Stream {
+ 	fancyLog('Using local VSIX for extension:', ansiColors.yellow(`${extensionName}@${version}`), '...');
+ 
+-	const packageJsonFilter = filter('package.json', { restore: true });
+-
+-	return gulp.src(vsixPath)
++	const input = gulp.src(vsixPath)
+ 		.pipe(buffer())
+ 		.pipe(mapStreamSync((f: File) => {
+ 			const hash = crypto.createHash('sha256');
+@@ -320,7 +319,14 @@ export function fromVsix(vsixPath: string, { name: extensionName, version, sha25
+ 		}))
+ 		.pipe(vinylZip.src())
+ 		.pipe(filter('extension/**'))
+-		.pipe(rename(p => p.dirname = p.dirname!.replace(/^extension\/?/, '')))
++		.pipe(rename(p => p.dirname = p.dirname!.replace(/^extension\/?/, '')));
++
++	if (preserveVsixContents) {
++		return input;
++	}
++
++	const packageJsonFilter = filter('package.json', { restore: true });
++	return input
+ 		.pipe(packageJsonFilter)
+ 		.pipe(buffer())
+ 		.pipe(jsonEditor({ __metadata: metadata }))
+@@ -329,6 +335,9 @@ export function fromVsix(vsixPath: string, { name: extensionName, version, sha25
+ 
+ 
+ export function fromGithub({ name, version, repo, sha256, metadata }: IExtensionDefinition, options?: { asset?: { assetName: string; sha256: string } }): Stream {
++	if (!repo) {
++		throw new Error(`Built-in extension '${name}' is missing its GitHub repository URL.`);
++	}
+ 	const asset = options?.asset;
+ 	fancyLog('Downloading extension from GH:', ansiColors.yellow(`${name}@${version}`), asset ? ansiColors.gray(`(${asset.assetName})`) : '', '...');
+ 
+@@ -376,7 +385,6 @@ const marketplaceWebExtensionsExclude = new Set([
+ 	'ms-vscode.vscode-js-profile-table'
+ ]);
+ 
+-const productJson = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../product.json'), 'utf8'));
+ const builtInExtensions: IExtensionDefinition[] = productJson.builtInExtensions || [];
+ const webBuiltInExtensions: IExtensionDefinition[] = productJson.webBuiltInExtensions || [];
+ 
+@@ -594,30 +602,25 @@ export function packageCopilotExtensionStream(): Stream {
+ 	).pipe(util2.setExecutableBit(['**/*.sh']));
+ }
+ 
++export function packageMarketplaceExtensionStream(extension: IExtensionDefinition): NodeJS.ReadWriteStream {
++	const input = getExtensionStream(extension).pipe(rename(p => p.dirname = `extensions/${p.dirname}`));
++	const resources = extension.preserveVsixContents
++		? input
++		: minifyExtensionResources(updateExtensionPackageJSON(input, data => {
++			delete data.scripts;
++			delete data.dependencies;
++			delete data.devDependencies;
++			return data;
++		}));
++	return resources.pipe(util2.setExecutableBit(['**/*.sh']));
++}
++
+ export function packageMarketplaceExtensionsStream(forWeb: boolean): Stream {
+ 	const marketplaceExtensionsDescriptions = [
+ 		...builtInExtensions.filter(({ name }) => (forWeb ? !marketplaceWebExtensionsExclude.has(name) : true)),
+ 		...(forWeb ? webBuiltInExtensions : [])
+ 	];
+-	const marketplaceExtensionsStream = minifyExtensionResources(
+-		merge(
+-			...marketplaceExtensionsDescriptions
+-				.map(extension => {
+-					const src = getExtensionStream(extension).pipe(rename(p => p.dirname = `extensions/${p.dirname}`));
+-					return updateExtensionPackageJSON(src, (data: any) => {
+-						delete data.scripts;
+-						delete data.dependencies;
+-						delete data.devDependencies;
+-						return data;
+-					});
+-				})
+-		)
+-	);
+-
+-	return (
+-		marketplaceExtensionsStream
+-			.pipe(util2.setExecutableBit(['**/*.sh']))
+-	);
++	return merge(...marketplaceExtensionsDescriptions.map(packageMarketplaceExtensionStream));
+ }
+ 
+ export interface IScannedBuiltinExtension {
+diff --git a/build/next/build-fast.ts b/build/next/build-fast.ts
+index 5e5f709560271e04f382679485dffe649abfbcbd..bb561eb61be211bd76efeda225670413dac2d48b 100644
+--- a/build/next/build-fast.ts
++++ b/build/next/build-fast.ts
+@@ -10,7 +10,7 @@ import * as fs from 'fs';
+ import * as path from 'path';
+ import { getGitCommitDate } from '../lib/date.ts';
+ import { getPnpmCommand } from '../lib/pnpm.ts';
+-import { applyIncrementalClientChanges, mapWithConcurrency, MAX_CONCURRENT_FILE_OPERATIONS } from './transpile.ts';
++import { applyIncrementalClientChanges, mapWithConcurrency, MAX_CONCURRENT_FILE_OPERATIONS, getOutputRelativePath, listClientSourceFiles } from './transpile.ts';
+ 
+ const STATE_SCHEMA = 2;
+ const BUILD_RECIPE = 4;
+@@ -62,6 +62,7 @@ export interface StateReadResult {
+ 
+ export interface OutputStatus {
+ 	readonly client: boolean;
++	readonly missingClientOutput?: string;
+ 	readonly extensions: boolean;
+ 	readonly copilot: boolean;
+ }
+@@ -100,7 +101,7 @@ export async function runBuildFast(repoRoot: string, force: boolean, clientOnly
+ 			return;
+ 		}
+ 
+-		const outputs = await getOutputStatus(repoRoot);
++		const outputs = await getOutputStatus(repoRoot, { changedPaths: changes.client });
+ 		const plan = createBuildPlan(saved, environment, changes, outputs, force, clientOnly);
+ 		logPlan(plan);
+ 
+@@ -132,17 +133,17 @@ export async function runBuildFast(repoRoot: string, force: boolean, clientOnly
+ 			before = { head: before.head, dirty };
+ 		}
+ 
+-		const tasks: Promise<void>[] = [];
++		const tasks: (() => Promise<void>)[] = [];
+ 		if (plan.client === 'full') {
+-			tasks.push(runCommand(repoRoot, process.execPath, [path.join(repoRoot, 'build', 'next', 'index.ts'), 'transpile'], 'client'));
++			tasks.push(() => runCommand(repoRoot, process.execPath, [path.join(repoRoot, 'build', 'next', 'index.ts'), 'transpile'], 'client'));
+ 		} else if (plan.client === 'incremental') {
+-			tasks.push(runTimed('client', () => applyIncrementalClientChanges(repoRoot, 'out', prerequisites.clientChangedPaths)));
++			tasks.push(() => runTimed('client', () => applyIncrementalClientChanges(repoRoot, 'out', prerequisites.clientChangedPaths)));
+ 		}
+ 		if (plan.extensions === 'full') {
+-			tasks.push(runPnpm(repoRoot, EXTENSION_BUILD_ARGS, 'extensions'));
++			tasks.push(() => runPnpm(repoRoot, EXTENSION_BUILD_ARGS, 'extensions'));
+ 		}
+ 		if (plan.copilot === 'full') {
+-			tasks.push(runPnpm(repoRoot, COPILOT_BUILD_ARGS, 'copilot'));
++			tasks.push(() => runPnpm(repoRoot, COPILOT_BUILD_ARGS, 'copilot'));
+ 		}
+ 
+ 		await waitForTasks(tasks);
+@@ -153,7 +154,8 @@ export async function runBuildFast(repoRoot: string, force: boolean, clientOnly
+ 			console.warn('[build-fast] Inputs changed during the build; late changes will be rebuilt on the next run.');
+ 		}
+ 
+-		const outputStatus = await getOutputStatus(repoRoot);
++		// Newly added inputs may legitimately have no output until the next run.
++		const outputStatus = await getOutputStatus(repoRoot, { checkClientTree: !inputsChanged });
+ 		validateSelectedOutputs(plan, outputStatus);
+ 
+ 		if (saved.state?.client?.head !== builtSnapshot.head && !inputsChanged) {
+@@ -242,7 +244,8 @@ export function createBuildPlan(saved: StateReadResult, environment: string, cha
+ 	for (const lane of selectedLanes) {
+ 		if (!saved.state[lane] || !outputs[lane]) {
+ 			modes[lane] = 'full';
+-			reasons.push(!saved.state[lane] ? `${lane} incremental state is missing` : `${lane} output is missing`);
++			const detail = lane === 'client' && outputs.missingClientOutput ? `: out/${outputs.missingClientOutput}` : '';
++			reasons.push(!saved.state[lane] ? `${lane} incremental state is missing` : `${lane} output is missing${detail}`);
+ 		}
+ 		if (changes[lane].some(isGlobalBuildInput)) {
+ 			modes[lane] = 'full';
+@@ -386,18 +389,51 @@ function fullPlan(reason: string, changedPaths: readonly string[], clientOnly: b
+ 	return { reason, changedPaths, client: 'full', extensions: clientOnly ? 'skip' : 'full', copilot: clientOnly ? 'skip' : 'full' };
+ }
+ 
+-async function getOutputStatus(repoRoot: string): Promise<OutputStatus> {
+-	const [client, extensions, copilot] = await Promise.all([
+-		pathExists(path.join(repoRoot, 'out', 'main.js')),
++export async function getOutputStatus(repoRoot: string, { changedPaths = [], checkClientTree = true }: {
++	readonly changedPaths?: readonly string[];
++	readonly checkClientTree?: boolean;
++} = {}): Promise<OutputStatus> {
++	const [missingClientOutput, extensions, copilot] = await Promise.all([
++		findMissingClientOutput(repoRoot, changedPaths, checkClientTree),
+ 		pathExists(path.join(repoRoot, 'extensions', 'configuration-editing', 'out', 'configurationEditingMain.js')),
+ 		pathExists(path.join(repoRoot, 'extensions', 'copilot', 'dist', 'extension.js')),
+ 	]);
+-	return { client, extensions, copilot };
++	return { client: !missingClientOutput, missingClientOutput, extensions, copilot };
++}
++
++async function findMissingClientOutput(repoRoot: string, changedPaths: readonly string[], checkClientTree: boolean): Promise<string | undefined> {
++	const outDir = path.join(repoRoot, 'out');
++	if (!await pathExists(path.join(outDir, 'main.js'))) {
++		return 'main.js';
++	}
++	if (!checkClientTree) {
++		return undefined;
++	}
++
++	// Changed sources are handled by the incremental lane, including new files
++	// whose outputs do not exist yet. Unchanged sources must have cached outputs.
++	const changingOutputs = new Set(changedPaths.filter(file => file.startsWith('src/'))
++		.map(file => getOutputRelativePath(file.slice('src/'.length))));
++	const [sourceFiles, outputFiles] = await Promise.all([
++		listClientSourceFiles(path.join(repoRoot, 'src')),
++		fs.promises.readdir(outDir, { recursive: true, withFileTypes: true }).catch(error => {
++			if (isPathMissing(error)) {
++				return [];
++			}
++			throw error;
++		}),
++	]);
++	const present = new Set(outputFiles.filter(entry => entry.isFile())
++		.map(entry => normalizePath(path.relative(outDir, path.join(entry.parentPath, entry.name)))));
++	if (!present.has('main.js')) {
++		return 'main.js';
++	}
++	return sourceFiles.map(getOutputRelativePath).find(file => !present.has(file) && !changingOutputs.has(file));
+ }
+ 
+ function validateSelectedOutputs(plan: BuildFastPlan, outputs: OutputStatus): void {
+-	if (plan.client !== 'skip' && !outputs.client) {
+-		throw new Error('Client build completed without producing out/main.js.');
++	if (plan.client !== 'skip' && outputs.missingClientOutput) {
++		throw new Error(`Client build completed without producing out/${outputs.missingClientOutput}.`);
+ 	}
+ 	if (plan.extensions !== 'skip' && !outputs.extensions) {
+ 		throw new Error('Extension build completed without producing the expected configuration-editing output.');
+@@ -416,10 +452,10 @@ async function runAllFull(repoRoot: string, clientOnly: boolean): Promise<void>
+ 		'compile-extension-point-names',
+ 	], 'prerequisites');
+ 	await waitForTasks([
+-		runCommand(repoRoot, process.execPath, [path.join(repoRoot, 'build', 'next', 'index.ts'), 'transpile'], 'client'),
++		() => runCommand(repoRoot, process.execPath, [path.join(repoRoot, 'build', 'next', 'index.ts'), 'transpile'], 'client'),
+ 		...(!clientOnly ? [
+-			runPnpm(repoRoot, EXTENSION_BUILD_ARGS, 'extensions'),
+-			runPnpm(repoRoot, COPILOT_BUILD_ARGS, 'copilot'),
++			() => runPnpm(repoRoot, EXTENSION_BUILD_ARGS, 'extensions'),
++			() => runPnpm(repoRoot, COPILOT_BUILD_ARGS, 'copilot'),
+ 		] : []),
+ 	]);
+ }
+@@ -443,8 +479,14 @@ async function runCommand(cwd: string, command: string, args: readonly string[],
+ 	}));
+ }
+ 
+-async function waitForTasks(tasks: readonly Promise<void>[]): Promise<void> {
+-	const results = await Promise.allSettled(tasks);
++async function waitForTasks(tasks: readonly (() => Promise<void>)[]): Promise<void> {
++	if (process.env.STUDIO_CI_SERIAL_BUILD === '1') {
++		for (const task of tasks) {
++			await task();
++		}
++		return;
++	}
++	const results = await Promise.allSettled(tasks.map(task => task()));
+ 	const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+ 	if (failure) {
+ 		throw failure.reason;
+@@ -499,6 +541,10 @@ async function acquireLock(lockPath: string): Promise<Lock> {
+ 	if (owner === undefined && await isFreshLock(lockPath)) {
+ 		throw new Error('Another build-fast process is acquiring the build lock.');
+ 	}
++	if (process.env.CI === 'true' && process.env.STUDIO_CI_SERIAL_BUILD === '1') {
++		await fs.promises.rm(lockPath, { force: true });
++		return acquireLock(lockPath);
++	}
+ 	throw new Error(`A stale build-fast lock exists at ${lockPath}. Remove it after confirming that no build-fast process is running.`);
+ }
+ 
+diff --git a/build/next/index.ts b/build/next/index.ts
+index 61f6873e98be1bb96e1ab23d44912cb3015463bc..21fd660e5bbda364fb12129f12b39d7ed124bd4b 100644
+--- a/build/next/index.ts
++++ b/build/next/index.ts
+@@ -6,9 +6,7 @@
+ import * as esbuild from 'esbuild';
+ import * as fs from 'fs';
+ import * as path from 'path';
+-import { promisify } from 'util';
+ 
+-import glob from 'glob';
+ import gulpWatch from '../lib/watch/index.ts';
+ import { nlsPlugin, createNLSCollector, finalizeNLS, postProcessNLS } from './nls-plugin.ts';
+ import { convertPrivateFields, adjustSourceMap, type ConvertPrivateFieldsResult } from './private-to-property.ts';
+@@ -16,21 +14,19 @@ import { rewriteSourceMappingURL } from './source-map-url.ts';
+ import { getVersion } from '../lib/getVersion.ts';
+ import { getGitCommitDate } from '../lib/date.ts';
+ import { getBootstrapEntryPointsForTarget, type BuildTarget } from '../lib/esbuild.ts';
+-import product from '../../product.json' with { type: 'json' };
++import { product } from '../lib/product.ts';
+ import packageJson from '../../package.json' with { type: 'json' };
+ import { isWebExtension, type IScannedBuiltinExtension } from '../lib/extensions.ts';
+ import { runBuildFast } from './build-fast.ts';
+ import { bundleDevTunnelsWeb, devTunnelsWebOutDir } from './devTunnelsWeb.ts';
+ import { agentHostCryptoOutDir, bundleAgentHostCrypto } from './agentHostCrypto.ts';
+-import { copyFile, mapWithConcurrency, MAX_CONCURRENT_FILE_OPERATIONS, transpileFile } from './transpile.ts';
++import { copyFile, mapWithConcurrency, MAX_CONCURRENT_FILE_OPERATIONS, transpileFile, getOutputRelativePath, listClientSourceFiles } from './transpile.ts';
+ import { copyResources } from './resources.ts';
+ import { optimizeSvgFiles } from './svg.ts';
+ import { assertOneByteStartupBundle, bundleAssetLoaders, desktopWorkbenchEntryPoint, getBundleOptions } from './bundle.ts';
+ import { compileStandaloneFiles } from './standalone.ts';
+ import { copyMobileLibraries, mobileDirectory, mobileEntryPoint, mobilePlugin, mobileQuality, packageMobileExtensions, prepareMobile, writeMobileManifest } from './mobile.ts';
+ 
+-const globAsync = promisify(glob);
+-
+ // ============================================================================
+ // Configuration
+ // ============================================================================
+@@ -286,10 +282,6 @@ function readISODate(outDir: string): string {
+ 	}
+ }
+ 
+-// Workspace members inside src (such as src/vs/sessions/test/e2e) install their
+-// own node_modules there; those dependencies are not part of the compiled output.
+-const SRC_NODE_MODULES = '**/node_modules/**';
+-
+ /**
+  * Copy ALL non-TypeScript files from src/ to the output directory.
+  * This matches the old gulp build behavior where `gulp.src('src/**')` streams
+@@ -297,39 +289,14 @@ const SRC_NODE_MODULES = '**/node_modules/**';
+  * Used for development/transpile builds only - production bundles use
+  * copyResources() with curated per-target patterns instead.
+  */
+-async function copyAllNonTsFiles(outDir: string, excludeTests: boolean): Promise<void> {
++async function copyAllNonTsFiles(outDir: string, files: readonly string[]): Promise<void> {
+ 	console.log(`[resources] Copying all non-TS files to ${outDir}...`);
+-
+-	const ignorePatterns = [
+-		// Exclude .ts files but keep .d.ts files (they're needed at runtime for type references)
+-		'**/*.ts',
+-		SRC_NODE_MODULES,
+-	];
+-	if (excludeTests) {
+-		ignorePatterns.push('**/test/**');
+-	}
+-
+-	const files = await globAsync('**/*', {
+-		cwd: path.join(REPO_ROOT, SRC_DIR),
+-		nodir: true,
+-		ignore: ignorePatterns,
+-	});
+-
+-	// Re-include .d.ts files that were excluded by the *.ts ignore
+-	const dtsFiles = await globAsync('**/*.d.ts', {
+-		cwd: path.join(REPO_ROOT, SRC_DIR),
+-		ignore: excludeTests ? [SRC_NODE_MODULES, '**/test/**'] : [SRC_NODE_MODULES],
+-	});
+-
+-	const allFiles = [...new Set([...files, ...dtsFiles])];
+-
+-	await mapWithConcurrency(allFiles, MAX_CONCURRENT_FILE_OPERATIONS, file => {
++	await mapWithConcurrency(files, MAX_CONCURRENT_FILE_OPERATIONS, file => {
+ 		const srcPath = path.join(REPO_ROOT, SRC_DIR, file);
+ 		const destPath = path.join(REPO_ROOT, outDir, file);
+ 		return copyFile(srcPath, destPath);
+ 	});
+-
+-	console.log(`[resources] Copied ${allFiles.length} files`);
++	console.log(`[resources] Copied ${files.length} files`);
+ }
+ 
+ // ============================================================================
+@@ -451,24 +418,27 @@ function fileContentMapperPlugin(outDir: string, target: BuildTarget): esbuild.P
+ // ============================================================================
+ 
+ async function transpile(outDir: string, excludeTests: boolean): Promise<void> {
+-	// Find all .ts files
+-	const ignorePatterns = ['**/*.d.ts', SRC_NODE_MODULES];
+-	if (excludeTests) {
+-		ignorePatterns.push('**/test/**');
++	const files = await listClientSourceFiles(path.join(REPO_ROOT, SRC_DIR), excludeTests);
++	const typeScriptFiles: { source: string; output: string }[] = [];
++	const resources: string[] = [];
++	for (const source of files) {
++		const output = getOutputRelativePath(source);
++		if (source === output) {
++			// Declarations are copied, not transpiled.
++			resources.push(source);
++		} else {
++			typeScriptFiles.push({ source, output });
++		}
+ 	}
+ 
+-	const files = await globAsync('**/*.ts', {
+-		cwd: path.join(REPO_ROOT, SRC_DIR),
+-		ignore: ignorePatterns,
+-	});
+-
+-	console.log(`[transpile] Found ${files.length} files`);
++	console.log(`[transpile] Found ${typeScriptFiles.length} files`);
+ 
+-	await mapWithConcurrency(files, MAX_CONCURRENT_FILE_OPERATIONS, file => {
+-		const srcPath = path.join(REPO_ROOT, SRC_DIR, file);
+-		const destPath = path.join(REPO_ROOT, outDir, file.replace(/\.ts$/, '.js'));
++	await mapWithConcurrency(typeScriptFiles, MAX_CONCURRENT_FILE_OPERATIONS, ({ source, output }) => {
++		const srcPath = path.join(REPO_ROOT, SRC_DIR, source);
++		const destPath = path.join(REPO_ROOT, outDir, output);
+ 		return transpileFile(srcPath, destPath);
+ 	});
++	await copyAllNonTsFiles(outDir, resources);
+ }
+ 
+ // ============================================================================
+@@ -794,7 +764,6 @@ async function watch(): Promise<void> {
+ 	const t1 = Date.now();
+ 	try {
+ 		await transpile(outDir, false);
+-		await copyAllNonTsFiles(outDir, false);
+ 		await bundleAgentHostCrypto({ outDir: path.join(outDir, agentHostCryptoOutDir) });
+ 		console.log(`Finished transpilation with 0 errors after ${Date.now() - t1} ms`);
+ 	} catch (err) {
+@@ -957,7 +926,6 @@ async function main(): Promise<void> {
+ 					console.log(`[transpile] ${SRC_DIR} → ${outDir}${options.excludeTests ? ' (excluding tests)' : ''}`);
+ 					const t1 = Date.now();
+ 					await transpile(outDir, options.excludeTests);
+-					await copyAllNonTsFiles(outDir, options.excludeTests);
+ 					await bundleAgentHostCrypto({ outDir: path.join(outDir, agentHostCryptoOutDir) });
+ 					console.log(`[transpile] Done in ${Date.now() - t1}ms`);
+ 				}
+diff --git a/build/next/test/build-fast.test.ts b/build/next/test/build-fast.test.ts
+index a0905592ebc5bdabd4f40237a152ea1c69d99ad0..5c72df2e7b723aa178f196fe07990605b10755c0 100644
+--- a/build/next/test/build-fast.test.ts
++++ b/build/next/test/build-fast.test.ts
+@@ -10,7 +10,7 @@ import * as fs from 'fs';
+ import * as os from 'os';
+ import * as path from 'path';
+ import { suite, test } from 'node:test';
+-import { collectSnapshot, computeChangedPaths, createBuildFastPrerequisites, createBuildFastState, createBuildPlan, parseNullSeparatedPaths, runBuildFast, selectBuiltSnapshot, type BuildFastChanges, type BuildFastSnapshot, type BuildFastState, type OutputStatus, type StateReadResult } from '../build-fast.ts';
++import { collectSnapshot, computeChangedPaths, createBuildFastPrerequisites, createBuildFastState, createBuildPlan, parseNullSeparatedPaths, runBuildFast, selectBuiltSnapshot, type BuildFastChanges, type BuildFastSnapshot, type BuildFastState, type OutputStatus, type StateReadResult, getOutputStatus } from '../build-fast.ts';
+ import { applyIncrementalClientChanges, getOutputRelativePath } from '../transpile.ts';
+ 
+ const environment = 'test-environment';
+@@ -127,6 +127,57 @@ suite('build-fast planning', () => {
+ 		]);
+ 	});
+ 
++	test('rebuilds only the client when a nested output is lost but main.js remains', async () => {
++		const repoRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'vscode-build-fast-'));
++		try {
++			const module = 'vs/workbench/chat/input.ts';
++			const style = 'vs/workbench/chat/style.css';
++			const sources = ['main.ts', module, style].map(file => `src/${file}`);
++			await write(repoRoot, sources[0], 'import "./vs/workbench/chat/input.js";');
++			await write(repoRoot, sources[1], 'export const value: number = 1;');
++			await write(repoRoot, sources[2], 'body { color: black; }');
++			await write(repoRoot, 'extensions/configuration-editing/out/configurationEditingMain.js', '');
++			await write(repoRoot, 'extensions/copilot/dist/extension.js', '');
++			await applyIncrementalClientChanges(repoRoot, 'out', sources);
++			const plan = async () => createBuildPlan(savedState(), environment, changes(), await getOutputStatus(repoRoot), false);
++			const intact = await plan();
++			await fs.promises.rm(path.join(repoRoot, 'out', getOutputRelativePath(module)));
++			const withoutModule = await plan();
++			await applyIncrementalClientChanges(repoRoot, 'out', [`src/${module}`]);
++			await fs.promises.rm(path.join(repoRoot, 'out', style));
++			const withoutStyle = await plan();
++			assert.deepStrictEqual([intact, withoutModule, withoutStyle], [
++				{ reason: 'inputs and outputs are up to date', changedPaths: [], client: 'skip', extensions: 'skip', copilot: 'skip' },
++				{ reason: 'client output is missing: out/vs/workbench/chat/input.js', changedPaths: [], client: 'full', extensions: 'skip', copilot: 'skip' },
++				{ reason: 'client output is missing: out/vs/workbench/chat/style.css', changedPaths: [], client: 'full', extensions: 'skip', copilot: 'skip' },
++			]);
++		} finally {
++			await fs.promises.rm(repoRoot, { recursive: true, force: true });
++		}
++	});
++
++	test('builds new source files incrementally instead of treating their pending outputs as cache damage', async () => {
++		const repoRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'vscode-build-fast-'));
++		try {
++			const changedPaths = ['src/nested/new.d.ts', 'src/nested/new.ts'];
++			await write(repoRoot, 'src/main.ts', '');
++			await write(repoRoot, 'out/main.js', '');
++			await write(repoRoot, changedPaths[0], 'export declare const value: number;');
++			await write(repoRoot, changedPaths[1], 'export const value: number = 2;');
++			await write(repoRoot, 'extensions/configuration-editing/out/configurationEditingMain.js', '');
++			await write(repoRoot, 'extensions/copilot/dist/extension.js', '');
++			const before = createBuildPlan(savedState(), environment, changes(changedPaths), await getOutputStatus(repoRoot, { changedPaths }), false);
++			await applyIncrementalClientChanges(repoRoot, 'out', changedPaths);
++			const after = await getOutputStatus(repoRoot);
++			assert.deepStrictEqual({ before, missingOutputAfterBuild: after.missingClientOutput }, {
++				before: { reason: '2 input path(s) changed', changedPaths, client: 'incremental', extensions: 'skip', copilot: 'skip' },
++				missingOutputAfterBuild: undefined,
++			});
++		} finally {
++			await fs.promises.rm(repoRoot, { recursive: true, force: true });
++		}
++	});
++
+ 	test('rebuilds only the lane with a missing output', () => {
+ 		assert.deepStrictEqual(
+ 			createBuildPlan(savedState(), environment, changes(), { client: false, extensions: true, copilot: true }, false),
+diff --git a/build/next/transpile.ts b/build/next/transpile.ts
+index 2b83883ea0d502028cff17133203aaa405e97443..2cfafcc049d2ca402d33c55c2aa9930cea279fab 100644
+--- a/build/next/transpile.ts
++++ b/build/next/transpile.ts
+@@ -6,8 +6,12 @@
+ import * as esbuild from 'esbuild';
+ import * as fs from 'fs';
+ import * as path from 'path';
++import { promisify } from 'util';
++import glob from 'glob';
++import { generateNLSSourceMap, transformToPlaceholders } from './nls-plugin.ts';
+ 
+ const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
++const globAsync = promisify(glob);
+ 
+ /** Keeps build I/O comfortably below the Windows CRT's 8192 file-handle limit. */
+ export const MAX_CONCURRENT_FILE_OPERATIONS = 256;
+@@ -26,9 +30,28 @@ const transformOptions: esbuild.TransformOptions = {
+ 	}),
+ };
+ 
+-export async function transpileFile(srcPath: string, destPath: string): Promise<void> {
++export function listClientSourceFiles(sourceDir: string, excludeTests = false): Promise<string[]> {
++	const ignore = ['**/node_modules/**'];
++	if (excludeTests) {
++		ignore.push('**/test/**');
++	}
++	return globAsync('**/*', { cwd: sourceDir, nodir: true, ignore });
++}
++
++export async function transpileFile(srcPath: string, destPath: string, sourceRoot = path.resolve(import.meta.dirname, '../../src')): Promise<void> {
+ 	const source = await fs.promises.readFile(srcPath, 'utf-8');
+-	const result = await esbuild.transform(source, {
++	let contents = source;
++	if (source.includes('/nls') && source.includes('localize')) {
++		// Stable module/key identifiers also work when only one file is rebuilt.
++		// Keep the English message for missing translations and English startup.
++		const moduleId = path.relative(sourceRoot, srcPath).replace(/\\/g, '/').replace(/\.ts$/, '');
++		const { code, edits } = transformToPlaceholders(source, moduleId);
++		if (edits.length > 0) {
++			const map = generateNLSSourceMap(source, path.basename(srcPath), edits);
++			contents = code + `\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(map).toString('base64')}\n`;
++		}
++	}
++	const result = await esbuild.transform(contents, {
+ 		...transformOptions,
+ 		sourcefile: srcPath,
+ 	});
+@@ -126,7 +149,7 @@ export async function applyIncrementalClientChanges(repoRoot: string, outDir: st
+ 		if (operation.kind === 'copy') {
+ 			await copyFile(operation.sourcePath, operation.destinationPath);
+ 		} else if (operation.kind === 'transpile') {
+-			await transpileFile(operation.sourcePath, operation.destinationPath);
++			await transpileFile(operation.sourcePath, operation.destinationPath, path.join(repoRoot, 'src'));
+ 		}
+ 	});
+ }

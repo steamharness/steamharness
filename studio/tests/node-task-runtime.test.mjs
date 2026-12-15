@@ -64,7 +64,7 @@ test('default process tasks replace previously resolved Node and launch real chi
 
 test('Node task patch replays twice without modifying the user index', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-node-task-patch-')); t.after(() => rm(directory, { recursive: true, force: true }));
-  const kernel = path.join(directory, 'vscode'), name = '0068-studio-node-task-runtime.patch';
+  const kernel = path.join(directory, 'vscode'), name = '0250-studio-node-task-runtime-vscode-150.patch';
   await mkdir(path.join(kernel, relative), { recursive: true }); await mkdir(path.join(directory, 'patches'));
   for (const file of ['terminalTaskSystem.ts', 'nodeTaskRuntime.ts']) await copyFile(path.join(ROOT, 'upstream/vscode', relative, file), path.join(kernel, relative, file));
   await copyFile(path.join(ROOT, 'patches', name), path.join(directory, 'patches', name));

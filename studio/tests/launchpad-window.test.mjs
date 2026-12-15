@@ -74,7 +74,7 @@ function createWindow(t, studioLaunchpad, mode = WindowMode.Normal) {
   const area = { x: 0, y: 0, width: 1920, height: 1080 };
   Object.assign(electron, {
     ipcMain: new EventEmitter(), screen: { getAllDisplays: () => [{ workArea: area, bounds: area }] },
-    app: { focus() {}, setProxy() {} },
+    app: { focus() {}, setProxy() {}, isHidden: () => false },
     TouchBar: class { static TouchBarSegmentedControl = class {}; },
     BrowserWindow: class extends EventEmitter {
       id = 1;
@@ -108,7 +108,7 @@ function createWindow(t, studioLaunchpad, mode = WindowMode.Normal) {
     { getWindowSplash: () => undefined }, { onDidDeleteUntitledWorkspace: Event.None }, {}, { publicLog2() {} },
     dialogs, lifecycle, { nameLong: 'SteamHarness Studio' },
     { createIPCObjectUrl: () => ({ resource: URI.parse('vscode:config'), dispose() {}, update() {} }) },
-    {}, { getItem: () => undefined }, { invokeFunction: () => ({ show: mode === WindowMode.Normal, tabbingIdentifier: 'Studio' }) });
+    {}, {}, { getItem: () => undefined }, { invokeFunction: () => ({ show: mode === WindowMode.Normal, tabbingIdentifier: 'Studio' }) });
   const win = window.win;
   t.after(() => { if (!win.isDestroyed()) win.destroy(); });
   window.load({ userEnv: {}, isStudioLaunchpad: !!studioLaunchpad });

@@ -20,6 +20,7 @@ const platform = process.env.STEAMHARNESS_STUDIO_INTERNAL === '1';
 const titlebarOnly = process.env.STEAMHARNESS_UI_FOCUS === 'titlebar';
 const toolsToggleOnly = process.env.STEAMHARNESS_UI_FOCUS === 'tools-toggle';
 const steamChromeOnly = process.env.STEAMHARNESS_UI_FOCUS === 'steam-chrome';
+const sidebarTabsOnly = process.env.STEAMHARNESS_UI_FOCUS === 'sidebar-tabs';
 const attachmentPreviewOnly = process.argv.includes('--attachment-preview');
 const projectDependencyLink = process.platform === 'win32' ? 'junction' : 'dir';
 const windows = process.platform === 'win32';
@@ -49,7 +50,7 @@ async function useCachedLanguagePack(directory, language) {
     extensions: [{ extensionIdentifier: { id: `${manifest.publisher}.${manifest.name}` }, version: manifest.version }],
     translations: Object.fromEntries(localization.translations.map(entry => [entry.id, path.resolve(location, entry.path)])),
   } }));
-  if (titlebarOnly || process.env.STEAMHARNESS_UI_FOCUS === 'project-window') {
+  if (titlebarOnly || sidebarTabsOnly || process.env.STEAMHARNESS_UI_FOCUS === 'project-window') {
     const main = localization.translations.find(entry => entry.id === 'vscode');
     const pack = JSON.parse(await readFile(path.resolve(location, main.path), 'utf8'));
     return Object.fromEntries(Object.entries(pack.contents).flatMap(([moduleId, translations]) =>
@@ -315,7 +316,7 @@ export default executor;`);
       }
     }, Boolean, 'Project result frame did not open');
     const toggleTools = page.locator('.studio-steam-toggle-tools');
-    if (process.env.STEAMHARNESS_UI_FOCUS === 'project-window') {
+    if (sidebarTabsOnly || process.env.STEAMHARNESS_UI_FOCUS === 'project-window') {
       const dock = page.locator('.studio-steam-window-chrome');
       const toolbar = page.locator('.part.titlebar .titlebar-right .action-toolbar-container');
       const togglePanel = toolbar.locator('[role=button][class*="codicon-panel-layout-icon"]');
@@ -390,6 +391,71 @@ export default executor;`);
       await auxControls.waitFor();
       assert.equal(await auxControls.locator('button').count(), 1);
       assert.equal(await aux.locator('.studio-aux-controls .codicon-close, .codicon-auxiliarybar-close:visible').count(), 0);
+      if (sidebarTabsOnly) {
+        const labels = language === 'en' ? ['Preview', 'Output', 'Changes', 'History', 'Activity', 'Diagnostics'] : ['文档预览', '输出', '更改', '历史记录', '动态', '诊断'];
+        await call({ action: 'sidebarTabs', assistant: language === 'en' ? 'Project Assistant' : '项目助手', labels });
+        const row = aux.locator(':scope > .title.has-composite-bar');
+        const bar = row.locator('.composite-bar-container');
+        const active = bar.locator('.action-item.checked');
+        const more = bar.locator('.codicon-more');
+        const selectOverflow = async label => {
+          await more.click();
+          const item = page.locator('.monaco-menu:visible').getByText(label, { exact: true });
+          await item.hover();
+          // The native menu ignores mouse-up during its initial opening animation.
+          await page.waitForTimeout(180);
+          await item.click();
+          await active.getByText(label, { exact: true }).waitFor();
+        };
+        await page.locator('.monaco-workbench.modern-ui-connected-editor-tabs').first().waitFor();
+        const resizeSidebar = async width => {
+          const bounds = await aux.boundingBox();
+          const sashes = page.locator('.monaco-workbench > .monaco-grid-view .monaco-sash.vertical:not(.disabled)');
+          const index = await sashes.evaluateAll((items, bounds) => items.findIndex(item => {
+            const rect = item.getBoundingClientRect();
+            return rect.height > bounds.height / 2 && Math.abs(rect.x + rect.width / 2 - bounds.x) < 10;
+          }), bounds);
+          assert.ok(index >= 0, 'Missing secondary side bar divider');
+          const sash = await sashes.nth(index).boundingBox();
+          const x = sash.x + sash.width / 2, y = sash.y + sash.height / 2;
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + bounds.width - width, y, { steps: 10 });
+          await page.mouse.up();
+          await until(() => aux.boundingBox(), rect => Math.abs(rect.width - width) < 4, 'Sidebar resize did not settle', 5000);
+        };
+        await resizeSidebar(445);
+        await bar.getByText(labels[0], { exact: true }).click();
+        await active.getByText(labels[0], { exact: true }).waitFor();
+        await active.locator('.tab-connected-edge').waitFor({ state: 'attached' });
+        await resizeSidebar(248);
+        await selectOverflow(labels.at(-1));
+        await auxControls.locator('button').click();
+        await aux.waitFor({ state: 'hidden' });
+        await toggleRight.click();
+        await active.getByText(labels.at(-1), { exact: true }).waitFor();
+        await shot('sidebar-narrow');
+        await resizeSidebar(445);
+        const output = bar.getByText(labels[1], { exact: true });
+        if (await output.isVisible()) await output.click();
+        else await selectOverflow(labels[1]);
+        await active.getByText(labels[1], { exact: true }).waitFor();
+        for (const [style, theme] of [['light', 'Default Light Modern'], ['dark', 'Default Dark Modern']]) {
+          await call({ action: 'theme', theme });
+          await page.locator(`.monaco-workbench.${style === 'light' ? 'vs' : 'vs-dark'}`).first().waitFor();
+          await auxControls.locator('button').click({ trial: true });
+          const [endTab, hide, bounds] = await Promise.all([more, auxControls, row].map(item => item.boundingBox()));
+          assert.ok(endTab.x + endTab.width <= hide.x && hide.x + hide.width <= bounds.x + bounds.width + 1);
+          await page.mouse.move(640, 500);
+          await shot(`sidebar-${style}`);
+        }
+        await call({ action: 'configure', key: 'workbench.secondarySideBar.showLabels', value: false });
+        await bar.locator('.action-item.checked.icon').waitFor();
+        await call({ action: 'configure', key: 'workbench.secondarySideBar.showLabels', value: true });
+        await active.getByText(labels[1], { exact: true }).waitFor();
+        check(`${language}: connected sidebar tabs, resizing, overflow, hide/restore, themes and icon preference`);
+        continue;
+      }
       await auxControls.locator('button').click();
       await aux.waitFor({ state: 'hidden' });
       await toolbar.locator('.codicon-auxiliarybar-right-off-layout-icon').waitFor({ timeout: 5000 });

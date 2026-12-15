@@ -174,6 +174,7 @@ test('the project-window patch reproduces the kernel changes repeatedly without 
     'src/vs/platform/native/electron-main/nativeHostMainService.ts', 'src/vs/platform/menubar/electron-main/menubar.ts',
     'src/vs/workbench/services/host/browser/browserHostService.ts'];
   const files = [...hostFiles, 'src/vs/workbench/browser/parts/media/studioMode.css',
+    'src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts', 'src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarActions.ts',
     'src/vs/workbench/browser/parts/sidebar/sidebarPart.ts', 'src/vs/workbench/browser/parts/studioMode.ts'];
   const source = path.join(ROOT, upstream.path);
   const present = execFileSync('git', ['ls-tree', '-r', '--name-only', upstream.commit, '--', ...files], { cwd: source, encoding: 'utf8' }).trim().split('\n');
@@ -186,14 +187,11 @@ test('the project-window patch reproduces the kernel changes repeatedly without 
   const patchDirectory = path.join(ROOT, 'patches');
   const fixturePatches = path.join(fixture, 'patches');
   await mkdir(fixturePatches);
-  // Later patches can change the context of the project-window hunks in shared host files.
+  // The 1.150 port replaces the old window-host and rail histories on the new base.
   const patches = [];
-  for (const name of (await readdir(patchDirectory)).filter(name => name.endsWith('.patch')).sort()) {
+  for (const name of (await readdir(patchDirectory)).filter(name => name >= '0252-' && name.endsWith('.patch')).sort()) {
     const content = await readFile(path.join(patchDirectory, name), 'utf8');
-    // Replay the complete window-host history. The rail starts at 0244 on top
-    // of the integrated kernel, which supersedes the original Steam mode patches.
-    const targets = name < '0244-' ? hostFiles : files;
-    const relevant = content.split(/(?=^diff --git )/m).filter(part => targets.some(file => part.startsWith(`diff --git a/${file} b/${file}\n`))).join('');
+    const relevant = content.split(/(?=^diff --git )/m).filter(part => files.some(file => part.startsWith(`diff --git a/${file} b/${file}\n`))).join('');
     if (!relevant) continue;
     const patch = path.join(fixturePatches, name);
     await writeFile(patch, relevant);
@@ -201,6 +199,7 @@ test('the project-window patch reproduces the kernel changes repeatedly without 
   }
   const sources = directory => Promise.all(files.map(async file => (await readFile(path.join(directory, file), 'utf8')).replaceAll('\r\n', '\n')));
   const expected = await sources(source);
+  assert.ok(patches.length > 0);
   for (const patch of patches.reverse()) {
     try { git(['apply', '--reverse', '--check', patch]); }
     catch {

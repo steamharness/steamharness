@@ -23,7 +23,11 @@ function fixture({ visible = true, saved, active, emptyContainer, whenRestored =
       assert.equal(location, 2);
       containers.set(container.id, container); registered.push(container.id); return container;
     },
-    deregisterViewContainer(container) { containers.delete(container.id); if (active === container.id) active = undefined; },
+    deregisterViewContainer(container) {
+      containers.delete(container.id);
+      if (active === container.id) active = undefined;
+      if (!containers.size) visible = false;
+    },
   };
   const viewRegistry = {
     getView: id => [...views.values()].flat().find(view => view.id === id),
@@ -42,7 +46,8 @@ function fixture({ visible = true, saved, active, emptyContainer, whenRestored =
         shownView = id;
       },
     },
-    IWorkbenchLayoutService: { isVisible: part => part === parts.AUXILIARYBAR_PART && visible, whenRestored },
+    IWorkbenchLayoutService: { isVisible: part => part === parts.AUXILIARYBAR_PART && visible, whenRestored,
+      setPartHidden(hidden, part) { assert.equal(part, parts.AUXILIARYBAR_PART); visible = !hidden; } },
     IPaneCompositePartService: {
       getLastActivePaneCompositeId: () => active ?? saved,
       getActivePaneComposite: () => active ? { getId: () => active } : undefined,
@@ -81,6 +86,16 @@ test('native project tabs restore the previous selection and reorder without rec
   await f.sync([bot, assistant]);
   assert.deepEqual(f.opens, [{ id: board.viewId, focus: false }, { id: assistant.viewId, focus: false }]);
   assert.deepEqual(ids(f.listed()), [bot.id, assistant.id, 'other-view']);
+});
+
+test('renaming the sole sidebar view keeps the current visibility', async () => {
+  const f = fixture();
+  await f.sync([assistant]);
+  await f.sync([{ ...assistant, title: 'Renamed' }]);
+  assert.deepEqual(f.opens.map(item => item.id), [assistant.viewId, assistant.viewId]);
+  f.hideSidebar();
+  await f.sync([assistant]);
+  assert.equal(f.opens.length, 2);
 });
 
 test('native project tab registration does not reopen a collapsed sidebar', async () => {
@@ -155,7 +170,7 @@ test('initial layout does not replace a saved tab before projects register', asy
       Parts: { AUXILIARYBAR_PART: 'workbench.parts.auxiliarybar' }, ViewContainerLocation: { AuxiliaryBar: 2 },
       restoreDefaultViewsPromise: Promise.resolve(), isVisible: () => visible,
       isStudioSidebarTab: key => key === board.id, viewDescriptorService: { getViewContainerById: () => registered ? { id } : null },
-      mark() {}, openViewContainer: (_, key) => opens.push(key),
+      mark() {}, restoreViewContainer: (_, key) => opens.push(key),
     });
   }
   assert.deepEqual(opens, [board.id, 'other-view']);
