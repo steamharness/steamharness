@@ -1,0 +1,162 @@
+diff --git a/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts b/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
+index 67bf404ab42d7f80621c8ed494dfc0f664b27db6..dc8327662f57a6e1d30c46edf084c93147496f56 100644
+--- a/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
++++ b/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
+@@ -290,13 +290,10 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
+ 	private createSidebarControls(parent: HTMLElement, header: boolean): void {
+ 		const controls = append(parent, $('.studio-aux-controls'));
+ 		const store = header ? this.headerFooterCompositeBarDispoables : this._store;
+-		const action = (icon: string, label: string, run: () => void) => {
+-			const button = append(controls, $<HTMLButtonElement>('button', { type: 'button', title: label, 'aria-label': label }));
+-			append(button, $(`span.codicon.codicon-${icon}`, { 'aria-hidden': 'true' }));
+-			store.add(addDisposableListener(button, 'click', run));
+-		};
+-		action('layout-sidebar-right', studioLocaleStrings.hideSecondary, () => this.layoutService.setPartHidden(true, Parts.AUXILIARYBAR_PART));
+-		action('close', studioLocaleStrings.closeSecondary, () => this.hideActivePaneComposite());
++		const label = studioLocaleStrings.hideSecondary;
++		const button = append(controls, $<HTMLButtonElement>('button', { type: 'button', title: label, 'aria-label': label }));
++		append(button, $('span.codicon.codicon-layout-sidebar-right', { 'aria-hidden': 'true' }));
++		store.add(addDisposableListener(button, 'click', () => this.layoutService.setPartHidden(true, Parts.AUXILIARYBAR_PART)));
+ 	}
+ 
+ 	protected override createHeaderArea(): HTMLElement {
+@@ -306,7 +303,7 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
+ 	}
+ 
+ 	protected override getToolbarWidth(): number {
+-		return super.getToolbarWidth() + (studioModeState.steam ? 0 : 56);
++		return super.getToolbarWidth() + (studioModeState.steam ? 0 : 28);
+ 	}
+ 
+ 	protected override createTitleArea(parent: HTMLElement): HTMLElement | undefined {
+diff --git a/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts b/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts
+index 147ae32372f9304866b7069e04512c8f60932057..744d5bec9e053d00af5b1327f80e792a74258d0e 100644
+--- a/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts
++++ b/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts
+@@ -2052,20 +2052,18 @@ export class MultiEditorTabsControl extends EditorTabsControl {
+ 		}
+ 		const { wrapTabs, pinnedTabsOnSeparateRow } = this.groupsView.partOptions;
+ 		const bounds = this.studioStrip.getBoundingClientRect();
+-		let left = bounds.left;
+-		let right = bounds.right;
+-		let docked = !wrapTabs && !pinnedTabsOnSeparateRow && bounds.width >= 216 && bounds.height >= this.tabHeight;
+-		if (docked && this.groupsView.groups.length > 1) {
+-			const columns = this.groupsView.groups.map(group => ({ group, rect: group.element.getBoundingClientRect() }))
+-				.filter(column => column.rect.width && column.rect.height).sort((a, b) => a.rect.left - b.rect.left);
+-			const index = columns.findIndex(column => column.group === this.groupView);
+-			const edges = [bounds.left, ...columns.slice(1).map(column => column.rect.left), bounds.right];
+-			docked = index >= 0 && columns.every(({ rect }, i) => Math.abs(rect.top - columns[0].rect.top) < 1 && edges[i + 1] - edges[i] >= 164);
+-			if (docked) { left = edges[index]; right = edges[index + 1]; }
+-		}
++		// The free title bar extends across the auxiliary bar and any side panel.
++		// Intersect it with each actual group, including the last (or only) one.
++		const columns = this.groupsView.groups.map(group => ({ group, rect: group.element.getBoundingClientRect() }))
++			.filter(column => column.rect.width && column.rect.height).sort((a, b) => a.rect.left - b.rect.left);
++		const index = columns.findIndex(column => column.group === this.groupView);
++		const docked = !wrapTabs && !pinnedTabsOnSeparateRow && bounds.height >= this.tabHeight && index >= 0 &&
++			columns.every(({ rect }) => Math.abs(rect.top - columns[0].rect.top) < 1 && Math.min(rect.right, bounds.right) - Math.max(rect.left, bounds.left) >= 164);
+ 		this.tabsAndActionsContainer.classList.toggle('studio-title-tabs', docked);
+-		this.tabsAndActionsContainer.classList.toggle('studio-column-divider', docked && left > bounds.left);
++		this.tabsAndActionsContainer.classList.toggle('studio-column-divider', docked && index > 0);
+ 		if (docked) {
++			const left = Math.max(bounds.left, columns[index].rect.left);
++			const right = Math.min(bounds.right, columns[index].rect.right);
+ 			const style = this.tabsAndActionsContainer.style;
+ 			style.setProperty('--studio-tabs-x', `${left}px`);
+ 			style.setProperty('--studio-tabs-y', `${bounds.top}px`);
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index 89eda41e42f79d4782558b275b5259c973d6d47e..00eae023f0443e44151d3291ffc61c933580e090 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -14,7 +14,7 @@
+ 	background: var(--vscode-titleBar-activeBackground);
+ 	-webkit-app-region: drag;
+ }
+-.monaco-workbench .studio-title-tabs :is(.tab, .editor-actions, .scrollbar, .tabs-bar-add-tab) { pointer-events: auto; -webkit-app-region: no-drag; }
++.monaco-workbench .studio-title-tabs :is(.tab, .editor-actions, .editor-layout-actions, .scrollbar, .tabs-bar-add-tab) { pointer-events: auto; -webkit-app-region: no-drag; }
+ .monaco-workbench .studio-title-tabs.studio-column-divider { box-sizing: border-box; border-left: 1px solid var(--vscode-panel-border); }
+ .monaco-workbench.studio-project-window .studio-title-tabs > .editor-actions { margin-right: 0; padding-right: 0; }
+ .monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .studio-title-tabs > .monaco-scrollable-element { align-self: center; height: calc(var(--editor-group-tab-height) + 8px) !important; }
+@@ -54,7 +54,7 @@
+ 	background-color: var(--vscode-sideBar-background);
+ }
+ .monaco-workbench .studio-project-caption { position: relative; }
+-.monaco-workbench .studio-aux-controls { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: none; order: 10; }
++.monaco-workbench .studio-aux-controls { display: flex; align-items: center; margin-left: auto; flex: none; order: 10; }
+ .monaco-workbench .studio-aux-controls button { border: 0; background: transparent; border-radius: 4px; color: inherit; cursor: pointer; display: grid; place-items: center; width: 26px; height: 26px; }
+ .monaco-workbench .studio-aux-controls button:hover { background: var(--vscode-toolbar-hoverBackground); }
+ .monaco-workbench .studio-aux-controls button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+diff --git a/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts b/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
+index 7d7f599ff202452fad265dc82bd1552acfdbfdbf..dfaf6892fd3c4c8d2b1ba92d2a7df55d282272e0 100644
+--- a/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
++++ b/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts
+@@ -32,6 +32,7 @@ import { IHostService } from '../../../services/host/browser/host.js';
+ import { WindowTitle } from './windowTitle.js';
+ import { CommandCenterControl } from './commandCenterControl.js';
+ import { ToggleAuxiliaryBarAction } from '../auxiliarybar/auxiliaryBarActions.js';
++import { TogglePanelAction } from '../panel/panelActions.js';
+ import { StudioModeSwitcher, studioModeState } from '../studioMode.js';
+ import { Categories } from '../../../../platform/action/common/actionCommonCategories.js';
+ import { HiddenItemStrategy, MenuWorkbenchToolBar, WorkbenchToolBar } from '../../../../platform/actions/browser/toolbar.js';
+@@ -819,11 +820,18 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 			}
+ 
+ 			// --- Layout Actions
+-			if (this.layoutToolbarMenu) {
++			if (this.layoutToolbarMenu && this.hasStudioModeSwitcher) {
++				// The primary sidebar already has its own control in the project caption.
++				const layout = this.layoutToolbarMenu.getActions().flatMap(([, items]) => items);
++				for (const id of [TogglePanelAction.ID, ToggleAuxiliaryBarAction.ID]) {
++					const toggle = layout.find(action => action.id === id);
++					if (toggle) { actions.primary.push(toggle); }
++				}
++			} else if (this.layoutToolbarMenu) {
+ 				fillInActionBarActions(
+ 					this.layoutToolbarMenu.getActions(),
+ 					actions,
+-					(group) => group === 'navigation' || (this.hasStudioModeSwitcher && !this.isStudioTitlebarNarrow && group === '1_workbench_layout')
++					group => group === 'navigation'
+ 				);
+ 			}
+ 
+@@ -879,7 +887,10 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 			this.layoutToolbarMenuDisposables.clear();
+ 
+ 			if (this.layoutControlEnabled) {
+-				this.layoutToolbarMenu = this.menuService.createMenu(MenuId.LayoutControlMenu, this.contextKeyService);
++				const context = this.hasStudioModeSwitcher
++					? this.contextKeyService.createOverlay([['config.workbench.layoutControl.type', 'toggles']])
++					: this.contextKeyService;
++				this.layoutToolbarMenu = this.menuService.createMenu(MenuId.LayoutControlMenu, context);
+ 
+ 				this.layoutToolbarMenuDisposables.add(this.layoutToolbarMenu);
+ 				this.layoutToolbarMenuDisposables.add(this.layoutToolbarMenu.onDidChange(() => updateToolBarActions()));
+@@ -915,7 +926,7 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
+ 		// Accounts and Manage need their original view items to open their own menus.
+ 		const keep = this.isAuxiliary
+ 			? new Set(['workbench.action.enableWindowAlwaysOnTop', 'workbench.action.disableWindowAlwaysOnTop'])
+-			: new Set([ToggleAuxiliaryBarAction.ID, ACCOUNTS_ACTIVITY_ID, GLOBAL_ACTIVITY_ID]);
++			: new Set([TogglePanelAction.ID, ToggleAuxiliaryBarAction.ID, ACCOUNTS_ACTIVITY_ID, GLOBAL_ACTIVITY_ID]);
+ 		const primary = actions.primary.filter(action => keep.has(action.id));
+ 		const layoutMenu = !this.isAuxiliary
+ 			? actions.secondary.find(action => action instanceof SubmenuItemAction && action.item.submenu === MenuId.LayoutControlMenuSubmenu)
+diff --git a/src/vs/workbench/services/localization/common/studioLocaleStrings.ts b/src/vs/workbench/services/localization/common/studioLocaleStrings.ts
+index 53bcbaf6ac676405259216975e507cf87ce153c9..92304e2eb9247d0c3f3876ea7a7dae6d82f347a9 100644
+--- a/src/vs/workbench/services/localization/common/studioLocaleStrings.ts
++++ b/src/vs/workbench/services/localization/common/studioLocaleStrings.ts
+@@ -19,7 +19,6 @@ const defaults = {
+ 	runProject: localize('studio.runProject', "Run Project"),
+ 	runSteam: localize('studio.runSteam', "Run in Steam Mode"),
+ 	hideSecondary: localize('studio.hideSecondary', "Hide Secondary Side Bar"),
+-	closeSecondary: localize('studio.closeSecondary', "Close Active Side Bar View"),
+ 	signIn: localize('studio.signIn', "Sign In"),
+ 	loadingProject: localize('studio.release.loading', "Loading project..."),
+ 	showTools: localize('studio.release.showTools', "Show Tools"),
+@@ -47,7 +46,6 @@ const chinese: typeof defaults = {
+ 	runProject: '运行项目',
+ 	runSteam: '以 Steam 运行',
+ 	hideSecondary: '隐藏辅助侧栏',
+-	closeSecondary: '关闭当前辅助视图',
+ 	signIn: '登录',
+ 	loadingProject: "正在加载项目…",
+ 	showTools: "显示工具区",
