@@ -50,10 +50,12 @@ try {
         await send('settings-navigate', { state: { section: 'general' } });
         assert.equal(await category('general').getAttribute('aria-current'), 'page');
         assert.deepEqual(await page.locator('#settings-navigation button').evaluateAll(buttons => buttons.map(button => button.dataset.section)),
-          ['account', 'general', 'editor', 'previews', 'sidebar', 'models', 'permissions', 'notifications', 'about']);
+          ['account', 'general', 'editor', 'sidebar', 'models', 'permissions', 'notifications', 'about']);
         assert.equal(await last('settings-previews'), undefined);
-        await category('previews').click();
-        const panel = page.locator('#settings-previews');
+        await category('editor').click();
+        const panel = page.locator('#settings-editor > #settings-previews');
+        assert.equal(await panel.locator('h2').innerText(), language === 'en' ? 'File previews' : '文件预览');
+        assert.doesNotMatch(await panel.locator('.setting-row').first().innerText(), /LaTeX/);
         const reply = async result => send('settings-previews-result', { requestId: (await last('settings-previews')).requestId, result });
         assert.equal((await last('settings-previews')).action, 'list');
         await reply({ items: [] });
@@ -61,10 +63,19 @@ try {
         await panel.getByRole('button').click();
         const vsix = { extensionId: 'steamharness.visio-preview', title: language === 'en' ? 'SteamHarness Visio Preview' : 'SteamHarness Visio 预览', formats: ['.vsdx'], entryId: 'entry-a', releaseId: 'release-b', version: '0.1.0', size: 1543361 };
         const installed = { ...vsix, title: 'SteamHarness CAD', extensionId: 'steamharness.cad-preview', formats: ['.dxf'], installed: '0.1.0', size: 206315 };
-        await reply({ items: [vsix, installed, { ...vsix, title: 'SteamHarness MATLAB', extensionId: 'steamharness.matlab-preview', formats: ['.mat'], installed: '0.2.0', size: 226293 }] });
+        await reply({ items: [vsix, installed, { ...vsix, title: 'SteamHarness MATLAB', extensionId: 'steamharness.matlab-preview', formats: ['.mat'], installed: '0.2.0', size: 226293 },
+          { ...vsix, title: 'SteamHarness LaTeX', extensionId: 'steamharness.latex-preview', formats: ['.tex', '.latex'], size: 24 * 1024 ** 2 }] });
+        assert.match(await panel.innerText(), /\.tex · \.latex.*24\.0 MB/);
+        if (await panel.evaluate(group => group.clientWidth >= 540)) {
+          assert.ok(await panel.locator('.setting-copy').evaluateAll(copies => copies.every(copy => {
+            const text = copy.getBoundingClientRect(), controls = copy.nextElementSibling.getBoundingClientRect();
+            return controls.left >= text.right && controls.top < text.bottom && controls.bottom > text.top;
+          })), 'Preview actions stay beside their descriptions when space permits');
+        }
         await fits();
         if (width === 1440 && theme !== 'contrast') {
           const name = `previews-${language}-${theme}.png`;
+          await panel.scrollIntoViewIfNeeded();
           await page.screenshot({ path: path.join(output, name), fullPage: true }); screenshots.push(name);
         }
         await panel.locator('.setting-controls button').first().click();

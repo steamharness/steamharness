@@ -8,18 +8,24 @@ export class SettingsPreviews {
   private requestId = 0;
   private readonly list = element('div', 'settings-card');
   private readonly status = element('p', 'muted');
-  private readonly refresh = element('button', 'secondary', t('Refresh'));
+  private readonly refresh = element('button', 'icon-button');
+  private readonly builtins = element('div', 'setting-row setting-radio-row');
 
   constructor(root: HTMLElement, private send: (message: object) => void) {
-    this.list.hidden = true;
-    const builtins = element('section','settings-group'), professional = element('section','settings-group');
-    const card = element('div','settings-card');
-    card.append(element('div','setting-row setting-radio-row',t('Images, PDF, Office documents and LaTeX')));
-    builtins.append(element('h2','',t('Built-in previews')),card);
+    this.builtins.append(element('strong', 'setting-label', t('Built-in previews')),
+      element('p', 'muted setting-description', t('Images, PDF and Office documents')));
+    this.list.append(this.builtins);
     this.status.setAttribute('role','status'); this.refresh.type = 'button';
+    this.refresh.title = this.refresh.ariaLabel = t('Refresh');
+    this.refresh.append(element('span', 'codicon codicon-refresh'));
     this.refresh.onclick = () => this.load();
-    const header = element('div','settings-sidebar-heading remote-actions'); header.append(element('h2','',t('Professional previews')),this.refresh);
-    professional.append(header,this.list,this.status); root.append(builtins,professional);
+    const header = element('div','settings-sidebar-heading remote-actions'); header.append(element('h2','',t('File previews')),this.refresh);
+    root.append(header, this.list, this.status);
+  }
+
+  matches(query: string): boolean {
+    return `${t('File previews')} ${t('Professional previews')} ${this.list.textContent} preview LaTeX .tex MATLAB Simulink Visio CAD 3D`
+      .toLocaleLowerCase().includes(query);
   }
 
   setActive(value: boolean) {
@@ -65,11 +71,12 @@ export class SettingsPreviews {
     }
     this.status.textContent = result.error || result.notice || (!result.items.length ? t('No professional previews configured.') : '');
     if (result.error && !result.items.length) return;
-    this.list.replaceChildren(); this.list.hidden = !result.items.length;
+    this.list.replaceChildren(this.builtins);
     for (const item of result.items) {
       const row = element('div','setting-row'), copy = element('div','setting-copy'), actions = element('div','setting-controls settings-sidebar-controls');
       const details = [item.formats.join(' · '), item.installed && t('Installed: {0}',item.installed),
-        item.version && t('Store version: {0}',item.version), item.size && `${Math.ceil(item.size/1024)} KB`].filter(Boolean);
+        item.version && t('Store version: {0}',item.version), item.size && (item.size < 1024 ** 2
+          ? `${Math.ceil(item.size / 1024)} KB` : `${(item.size / 1024 ** 2).toFixed(1)} MB`)].filter(Boolean);
       copy.append(element('strong','setting-label',item.title),element('p','muted setting-description',details.join(' · ')));
       if (item.blocked) copy.append(element('p','muted setting-description',item.blocked));
       const action = (text: string, name: 'preview' | 'uninstall') => {

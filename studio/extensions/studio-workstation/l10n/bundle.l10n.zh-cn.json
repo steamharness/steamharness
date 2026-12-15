@@ -726,7 +726,7 @@
   "File previews": "文件预览",
   "Built-in previews": "基础预览",
   "Professional previews": "专业预览",
-  "Images, PDF, Office documents and LaTeX": "图片、PDF、Office 文档和 LaTeX",
+  "Images, PDF and Office documents": "图片、PDF 和 Office 文档",
   "No professional previews configured.": "暂无已配置的专业预览。",
   "Loading previews timed out. Refresh to try again.": "加载专业预览超时，请刷新重试。",
   "The extension change is taking longer than expected. Refresh to check its status.": "插件操作尚未返回结果，请刷新查看当前状态。",

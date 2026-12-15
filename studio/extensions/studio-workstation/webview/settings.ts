@@ -51,8 +51,9 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
         <div id="settings-scope" class="settings-scope" hidden><label for="settings-target">${t('Settings scope')}</label><button id="settings-target" type="button" aria-label="${t('Settings scope')}"></button></div>
         <div id="settings-error" class="settings-error" role="alert" hidden></div>
         <section id="settings-general" class="settings-panel" aria-label="${t('General')}"></section>
-        <section id="settings-editor" class="settings-panel" aria-label="${t('Editor')}" hidden></section>
-        <section id="settings-previews" class="settings-panel" aria-label="${t('File previews')}" hidden></section>
+        <section id="settings-editor" class="settings-panel" aria-label="${t('Editor')}" hidden>
+          <section id="settings-previews" class="settings-group" aria-label="${t('File previews')}" hidden></section>
+        </section>
         <section id="settings-permissions" class="settings-panel" aria-label="${t('Permissions')}" hidden></section>
         <section id="settings-notifications" class="settings-panel" aria-label="${t('Notifications')}" hidden>
           <section id="settings-notification-permission" class="settings-group"><h2>${t('Operating system permission')}</h2>
@@ -108,7 +109,8 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   const main = find<HTMLElement>('settings-main');
   const sections = find<HTMLElement>('account-sections');
   const sidebar = new SettingsSidebar(find('settings-sidebar'), message => vscode.postMessage(message));
-  const previews = new SettingsPreviews(find('settings-previews'), message => vscode.postMessage(message));
+  const previewGroup = find<HTMLElement>('settings-previews');
+  const previews = platform ? new SettingsPreviews(previewGroup, message => vscode.postMessage(message)) : undefined;
   const saveStatus = find<HTMLElement>('settings-save-status');
   const models = new SettingsModels(find('settings-models'), message => vscode.postMessage(message), () => filter());
   const updateAvatar = bindAvatar(find<HTMLImageElement>('settings-avatar-image'), root.querySelector<HTMLElement>('.settings-avatar > .codicon')!);
@@ -120,6 +122,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   let account: AccountState | undefined;
   let providers: AccountSectionState[] = [];
   let view: SettingsViewState = { section: 'general', query: '', target: 'user', ...vscode.getState?.() };
+  if (view.section === 'previews') view.section = 'editor';
   let scrollTimer: ReturnType<typeof setTimeout> | undefined;
   let restoredScroll: number | undefined;
   let languageSaving = false;
@@ -150,7 +153,6 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       ...(platform ? [{ id: 'account', label: t('Account'), icon: 'account' }] : []),
       { id: 'general', label: t('General'), icon: 'settings-gear' },
       { id: 'editor', label: t('Editor'), icon: 'code' },
-      ...(platform ? [{ id: 'previews', label: t('File previews'), icon: 'open-preview' }] : []),
       ...(snapshot?.sidebar ? [{ id: 'sidebar', label: t('Right Sidebar'), icon: 'layout-sidebar-right' }] : []),
       { id: 'models', label: t('Models'), icon: 'sparkle' },
       { id: 'permissions', label: t('Permissions'), icon: 'shield' },
@@ -165,7 +167,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     closeDropdowns();
     models.closeEditor();
     restoredScroll = scroll > 0 ? scroll : undefined;
-    view.section = section;
+    view.section = section === 'previews' ? 'editor' : section;
     view.query = query;
     search.value = query;
     if (restoredScroll === undefined) { main.scrollTop = 0; }
@@ -278,7 +280,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       let group = groups.get(groupKey);
       if (!group) {
         group = element('section', 'settings-group'); group.append(element('h2', '', item.group), element('div', 'settings-card'));
-        find<HTMLElement>(`settings-${item.section}`).append(group);
+        find<HTMLElement>(`settings-${item.section}`).insertBefore(group, item.section === 'editor' ? previewGroup : null);
         groups.set(groupKey, group);
       }
       if (!rows.has(item.key)) {
@@ -414,7 +416,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     const selected = categories().find(category => category.id === view.section) ?? categories().find(category => category.id === 'general')!;
     const activeSection = selected.id;
     let matches = 0;
-    for (const section of ['general', 'editor', 'previews', 'permissions', 'notifications', 'models', 'sidebar', 'remote-access', 'account', 'provider', 'about']) {
+    for (const section of ['general', 'editor', 'permissions', 'notifications', 'models', 'sidebar', 'remote-access', 'account', 'provider', 'about']) {
       const pane = find<HTMLElement>(`settings-${section}`);
       let visible = searching ? false : section === (activeSection.startsWith('provider:') ? 'provider' : activeSection);
       if (section === 'general' || section === 'editor' || section === 'permissions' || section === 'notifications') {
@@ -444,6 +446,12 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
           actions.hidden = searching && !actions.textContent?.toLocaleLowerCase().includes(query);
           if (searching && !actions.hidden) { visible = true; ++matches; }
         }
+        if (section === 'editor' && previews) {
+          previewGroup.hidden = searching && !previews.matches(query);
+          if (searching && !previewGroup.hidden) { visible = true; ++matches; }
+          // Restored navigation precedes ready. Wait for the host's settings snapshot.
+          previews.setActive(visible && !previewGroup.hidden && snapshot !== undefined);
+        }
       } else if (section === 'models' && searching) {
         visible = models.matches(query) || `${t('Models')} ${pane.textContent} model api`.toLocaleLowerCase().includes(query);
         if (visible) ++matches;
@@ -454,9 +462,6 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       }
       pane.hidden = !visible;
       if (section === 'remote-access') remoteAccess.setActive(visible);
-      // Restoring a saved section renders navigation before account.ts sends ready.
-      // The host discards replies from that earlier page generation.
-      if (section === 'previews') previews.setActive(visible && snapshot !== undefined);
       if (section === 'about' && updateActive !== visible) {
         updateActive = visible;
         updatePanel.hidden = true;
@@ -525,7 +530,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     const message = event.data;
     if (models.handle(message)) { return; }
     if (remoteAccess.handle(message)) { return; }
-    if (message.type === 'settings-previews-result') { previews.receive(message.requestId, message.result); return; }
+    if (message.type === 'settings-previews-result') { previews?.receive(message.requestId, message.result); return; }
     if (message.type === 'settings-update') {
       if (!updateActive) return;
       updateState = message.state as SettingsStudioUpdate;

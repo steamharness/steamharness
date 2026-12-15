@@ -326,7 +326,10 @@ try {
     const order = await page.evaluate(() => window.messages.map(m => m.type));
     assert.ok(order.indexOf('ready') >= 0 && order.indexOf('ready') < order.indexOf('settings-previews'), 'restored previews must wait for ready');
     assert.equal((await requests()).length, 1);
-    const panel = page.locator('#settings-previews');
+    const panel = page.locator('#settings-editor > #settings-previews');
+    assert.equal(await category('previews').count(), 0);
+    assert.equal(await category('editor').getAttribute('aria-current'), 'page');
+    assert.equal(await page.evaluate(() => window.savedState.section), 'editor');
     const refresh = panel.getByRole('button', { name: language === 'en' ? 'Refresh' : '刷新' });
     const item = { extensionId: 'steamharness.matlab-preview', title: 'MATLAB', formats: ['.mat', '.slx'], installed: '0.1.0', version: '0.1.1' };
     const result = (requestId, items) => send('settings-previews-result', { requestId, result: { items } });
@@ -344,7 +347,7 @@ try {
     assert.equal(await refresh.isDisabled(), true, 'a late reply must not unlock a newer request');
     const superseded = (await requests()).at(-1);
     await category('general').click();
-    await category('previews').click();
+    await category('editor').click();
     const current = (await requests()).at(-1);
     assert.notEqual(current.requestId, superseded.requestId);
     await result(current.requestId, [item]);
@@ -354,11 +357,23 @@ try {
     const change = (await requests()).at(-1);
     assert.equal(change.action, 'preview');
     await category('general').click();
-    await category('previews').click();
+    await category('editor').click();
     assert.equal((await requests()).at(-1).requestId, change.requestId, 'a pending change is never replayed');
     await result(change.requestId, [{ ...item, installed: '0.1.1' }]);
     assert.equal(await refresh.isEnabled(), true);
     assert.equal(await panel.locator('.setting-controls button').count(), 1);
+    await category('general').click();
+    const search = page.locator('#settings-search');
+    await search.fill('editor.fontSize');
+    assert.equal(await panel.isVisible(), false);
+    await search.fill(language === 'en' ? 'File previews' : '文件预览');
+    assert.equal(await panel.isVisible(), true);
+    assert.equal(await font.isVisible(), false);
+    await search.fill('LaTeX');
+    assert.equal(await panel.isVisible(), true);
+    await search.fill('');
+    assert.equal(await panel.isVisible(), false);
+    checks.push(`${language}: preview navigation migration and editor settings search`);
     checks.push(`${language}: restored preview handshake, recovery after a lost reply, stale results and pending changes`);
   }
   assert.deepEqual(errors, []);
