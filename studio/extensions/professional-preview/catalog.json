@@ -1,4 +1,12 @@
 {
+  "latex": {
+    "format": "tex",
+    "version": "0.1.0",
+    "label": "LaTeX Preview",
+    "zh": "LaTeX 预览",
+    "description": "Compile single-file LaTeX documents to PDF offline with XeTeX and preview math snippets with KaTeX.",
+    "descriptionZh": "用 XeTeX 在本地将单文件 LaTeX 文档编译为 PDF，用 KaTeX 预览公式片段。"
+  },
   "visio": {
     "format": "vsdx",
     "label": "Visio Preview",

@@ -8,9 +8,10 @@ import { register } from 'tsx/esm/api';
 import * as XLSX from 'xlsx';
 register();
 const require = createRequire(import.meta.url);
-const { documentPreviewKind, documentPreviewView, isLatexDocument, samePreviewBytes } = await import('../extensions/studio-workstation/src/document-preview-types.ts');
+const { documentPreviewKind, documentPreviewView, samePreviewBytes } = await import('../extensions/studio-workstation/src/document-preview-types.ts');
 const { parseSpreadsheet } = await import('../extensions/studio-workstation/webview/document-preview/spreadsheet-model.ts');
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/document-preview.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
+const latexHost = await build({ entryPoints: ['extensions/professional-preview/latex/extension.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const messaging = await build({ entryPoints: ['upstream/vscode/src/vs/workbench/api/common/extHostWebviewMessaging.ts'],
   bundle: true, platform: 'node', format: 'cjs', write: false });
 const transport = { exports: {} };
@@ -32,7 +33,7 @@ class Uri {
 class FileSystemError extends Error { constructor(code) { super(code); this.code = code; } }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(t, language = 'en') {
+function fixture(t, language = 'en', latex = false) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const watchers = [], providers = new Map(), commands = new Map(), copied = [], panels = [];
   let bytes = Buffer.from([1, 2, 3]), size, reads = 0, failure, pending;
@@ -50,11 +51,14 @@ function fixture(t, language = 'en') {
     }, window: { registerCustomEditorProvider: (id, provider) => { providers.set(id, provider); return { dispose() {} }; } },
     commands: { registerCommand: (id, fn) => { commands.set(id, fn); return { dispose() {} }; } } };
   const module = { exports: {} };
-  runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
+  runInNewContext((latex ? latexHost : compiled).outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
     crypto: globalThis.crypto, setTimeout, clearTimeout });
   const context = { extensionUri: new Uri('/extension'), subscriptions: [] };
-  module.exports.activateDocumentPreviews(context);
-  const provider = providers.get('studio.documentPreview'); t.after(() => provider.dispose());
+  if (latex) module.exports.activate(context);
+  else module.exports.activateDocumentPreviews(context);
+  const id = latex ? 'steamharness.latexPreview' : 'studio.documentPreview';
+  assert.deepEqual([...providers.keys()], [id]);
+  const provider = providers.get(id); t.after(() => provider.dispose());
   const open = async (name = '/workspace/book.xlsx', scheme = 'file') => {
     const document = await provider.openCustomDocument(new Uri(name, scheme), {}, { isCancellationRequested: false });
     const panel = attach(document); await panel.send({ type: 'ready' }); return { document, panel };
@@ -80,20 +84,27 @@ function fixture(t, language = 'en') {
     reads: () => reads, latest: panel => panel.messages.at(-1) };
 }
 
-test('preview formats are case insensitive and LaTeX keeps its registered editor ID', () => {
+test('built-in previews exclude LaTeX and only resolve the optional editor when installed', () => {
   assert.equal(documentPreviewKind('/files/IMG_0895.HEIC'), 'image');
-  for (const extension of ['pdf', 'docx', 'pptx', 'xlsx', 'tex', 'latex', 'svg', 'heif']) { assert.ok(documentPreviewKind(`file.${extension}`)); }
-  for (const extension of ['exe', 'constructor', '__proto__']) { assert.equal(documentPreviewKind(`file.${extension}`), undefined); }
-  assert.equal(documentPreviewView('file.tex'), 'studio.formulaPreview');
+  for (const extension of ['pdf', 'docx', 'pptx', 'xlsx', 'svg', 'heif']) { assert.ok(documentPreviewKind(`file.${extension}`)); }
+  for (const extension of ['tex', 'latex', 'exe', 'constructor', '__proto__']) { assert.equal(documentPreviewKind(`file.${extension}`), undefined); }
+  for (const file of ['file.tex', 'file.LATEX']) {
+    assert.equal(documentPreviewView(file, { getExtension: () => undefined }), undefined);
+    assert.equal(documentPreviewView(file, { getExtension: id => id === 'steamharness.latex-preview' }), 'steamharness.latexPreview');
+  }
   assert.equal(samePreviewBytes(new Uint8Array([1]), new Uint8Array([1])), true);
   assert.equal(samePreviewBytes(new Uint8Array([1]), new Uint8Array([2])), false);
 });
 
-test('LaTeX documents use the compiler even without formulas; comments and math fragments do not', () => {
-  assert.ok(isLatexDocument(String.raw`\documentclass[11pt]{article}`));
-  assert.ok(isLatexDocument('\\begin {document}\nText only\\end{document}'));
-  for (const input of ['% \\documentclass{article}\n$$x$$', String.raw`\begin{align}a&=b\end{align}`,
-    String.raw`\frac{a}{b}`, String.raw`\\documentclass{article}`]) assert.equal(isLatexDocument(input), false);
+test('the standalone LaTeX provider accepts both file extensions and refreshes its own panels', async t => {
+  const f = fixture(t, 'en', true);
+  for (const file of ['file.tex', 'file.LATEX']) {
+    const { panel } = await f.open(file);
+    assert.equal(f.latest(panel).kind, 'latex');
+    await f.commands.get('steamharness.latexPreview.refresh')();
+    assert.equal(f.latest(panel).generation, 3);
+  }
+  await assert.rejects(f.open('file.pdf'));
 });
 
 test('the host reads only its document URI through workspace.fs and watches atomic saves in the parent', async t => {
@@ -130,7 +141,7 @@ test('hidden panels refresh on reveal and split editors follow the same source',
 
 for (const language of ['en', 'zh-cn']) {
   test(`${language}: file errors, deletion and recreation retain a usable preview session`, async t => {
-    const f = fixture(t, language), { document, panel } = await f.open('empty.tex');
+    const f = fixture(t, language, true), { document, panel } = await f.open('empty.tex');
     f.update(new Uint8Array()); await panel.send({ type: 'refresh' }); assert.equal(f.latest(panel).type, 'error');
     assert.equal(f.latest(panel).error, language === 'en' ? 'The file is empty.' : '文件为空。');
     f.failure(new FileSystemError('FileNotFound')); f.watchers[0].deleted.fire(document.uri); await f.debounce();
@@ -141,7 +152,7 @@ for (const language of ['en', 'zh-cn']) {
 }
 
 test('size limits apply before and after reads and the clipboard bridge accepts only bounded text', async t => {
-  const f = fixture(t), { panel } = await f.open('/file.tex');
+  const f = fixture(t, 'en', true), { panel } = await f.open('/file.tex');
   f.size(201 * 1024); await panel.send({ type: 'refresh' }); assert.match(f.latest(panel).error, /200 KB/); assert.equal(f.reads(), 1);
   f.size(1); f.update(new Uint8Array(201 * 1024)); await panel.send({ type: 'refresh' }); assert.equal(f.latest(panel).type, 'error');
   await panel.send({ type: 'copy', text: 'slide text' }); await panel.send({ type: 'copy', text: 'x'.repeat(1024 * 1024 + 1) });

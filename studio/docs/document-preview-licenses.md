@@ -1,6 +1,6 @@
 # Document Preview Libraries
 
-Studio bundles document renderers locally and loads each format on demand. No external viewer service is used. The build includes the upstream license and notice files in `dist/document-preview/licenses/`.
+Studio stores the licenses for its built-in viewers in `dist/document-preview/licenses/`. Only the optional LaTeX Preview VSIX includes GlyphTeX and KaTeX. It also bundles PDF.js to display compiled pages. Its licenses are in `dist/licenses/`. No external viewer service is used.
 
 | Library | Version | License | Source |
 | --- | --- | --- | --- |

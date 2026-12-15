@@ -13,14 +13,16 @@ import { desktopLocaleLaunch } from './desktop-localization.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const source = process.env.STUDIO_TEST_PREVIEW_FILES;
-assert.ok(source, 'Set STUDIO_TEST_PREVIEW_FILES to a folder containing PDF, DOCX, PPTX, XLSX, TEX and HEIC sample files.');
+assert.ok(source, 'Set STUDIO_TEST_PREVIEW_FILES to a folder containing PDF, DOCX, PPTX, XLSX and HEIC sample files.');
+const formats = ['pdf', 'docx', 'pptx', 'xlsx', 'heic'];
+if (process.env.STUDIO_TEST_LATEX_VSIX) formats.push('tex');
 const language = process.env.STUDIO_TEST_UI_LANGUAGE ?? 'zh-cn'; assert.ok(['en', 'zh-cn'].includes(language));
 config({ contents: language === 'en' ? {} : JSON.parse(await fs.readFile(path.join(root, 'extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json'), 'utf8')) });
 const nls = JSON.parse(await fs.readFile(path.join(root, `extensions/studio-workstation/package.nls${language === 'en' ? '' : '.zh-cn'}.json`), 'utf8'));
 const data = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-preview-'));
 const folder = path.join(data, 'files'); await fs.mkdir(folder);
 const originals = new Map(), files = new Map();
-for (const extension of ['pdf', 'docx', 'pptx', 'xlsx', 'tex', 'heic']) {
+for (const extension of formats) {
   const name = (await fs.readdir(source)).find(name => name.toLowerCase().endsWith(`.${extension}`)); assert.ok(name, extension);
   const bytes = await fs.readFile(path.join(source, name)); originals.set(name, createHash('sha256').update(bytes).digest('hex'));
   await fs.writeFile(path.join(folder, name), bytes); files.set(extension, name);
@@ -33,7 +35,13 @@ await fs.writeFile(settingsPath, JSON.stringify(settings('Light Modern')));
 const server = createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port; await new Promise(resolve => server.close(resolve));
 const log = await fs.open(path.join(proofDir, 'desktop.log'), 'w'), desktop = await desktopLocaleLaunch(language, data);
-const child = spawn(desktop.executable, [...desktop.args, '--user-data-dir', data, '--extensions-dir', path.join(root, '.studio/desktop-extensions'),
+const extensions = path.join(data, 'extensions');
+if (process.env.STUDIO_TEST_LATEX_VSIX) {
+  const { execFileSync } = await import('node:child_process');
+  execFileSync(process.execPath, ['out/server-main.js', '--extensions-dir', extensions, '--server-data-dir', path.join(data, 'server'),
+    '--install-extension', path.resolve(process.env.STUDIO_TEST_LATEX_VSIX)], { cwd: path.join(root, 'upstream/vscode'), env: { ...process.env, VSCODE_DEV: '1', HOME: data, USERPROFILE: data } });
+}
+const child = spawn(desktop.executable, [...desktop.args, '--user-data-dir', data, '--extensions-dir', extensions,
   `--locale=${language}`, '--disable-workspace-trust', '--disable-telemetry', '--skip-welcome', '--skip-release-notes', `--remote-debugging-port=${port}`, folder],
 { cwd: path.join(root, 'upstream/vscode'), env: { ...process.env, ...desktop.env, STEAMHARNESS_SERVER_URL: '', STEAMHARNESS_SERVER_ADMIN_KEY: '' }, stdio: ['ignore', log.fd, log.fd] });
 const exited = new Promise(resolve => { child.once('exit', resolve); child.once('error', resolve); });
@@ -93,7 +101,7 @@ try {
   for (let attempt = 0; attempt < 100; attempt++) { page = browser.contexts()[0].pages().find(page => page.url().includes('workbench')); if (page) { break; } await pause(100); }
   assert.ok(page); page.setDefaultTimeout(30_000); page.on('pageerror', error => proof.errors.push(error.message));
   await page.bringToFront(); await page.setViewportSize({ width: 1440, height: 1000 }); await command('View: Show Explorer');
-  for (const extension of ['pdf', 'docx', 'pptx', 'xlsx', 'tex', 'heic']) {
+  for (const extension of formats) {
     const frame = await preview(extension); await layout(frame);
     assert.equal(await frame.locator('.preview-readonly').innerText(), t('Read-only'));
     assert.equal(await frame.locator('#preview-content [contenteditable=true]').count(), 0);

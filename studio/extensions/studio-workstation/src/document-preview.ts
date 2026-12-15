@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { t } from './localization';
 import { localizationHtml } from './localization-host';
 import { webviewContextMenu } from './webview-context-menu';
-import { DOCUMENT_PREVIEW_LIMIT, LATEX_PREVIEW_LIMIT, DOCUMENT_PREVIEW_VIEW, FORMULA_PREVIEW_VIEW,
+import { DOCUMENT_PREVIEW_LIMIT, LATEX_PREVIEW_LIMIT, DOCUMENT_PREVIEW_VIEW,
   documentPreviewKind, documentPreviewView, type PreviewMessage } from './document-preview-types';
 
 class PreviewDocument implements vscode.CustomDocument {
@@ -148,12 +148,12 @@ export function activateDocumentPreviews(context: vscode.ExtensionContext): void
   const options = { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: true };
   context.subscriptions.push(provider,
     vscode.window.registerCustomEditorProvider(DOCUMENT_PREVIEW_VIEW, provider, options),
-    vscode.window.registerCustomEditorProvider(FORMULA_PREVIEW_VIEW, provider, options),
     vscode.commands.registerCommand('studio.refreshDocumentPreview', () => provider.refreshActive()),
     vscode.commands.registerCommand('studio.openDocumentPreview', async (resource?: vscode.Uri) => {
       const uri = resource ?? vscode.window.activeTextEditor?.document.uri
         ?? (vscode.window.tabGroups.activeTabGroup.activeTab?.input as { uri?: vscode.Uri } | undefined)?.uri;
-      if (!uri || !documentPreviewKind(uri.path)) { await vscode.window.showInformationMessage(t('This file format cannot be previewed.')); return; }
-      await vscode.commands.executeCommand('vscode.openWith', uri, documentPreviewView(uri.path));
+      const view = uri && documentPreviewView(uri.path, vscode.extensions);
+      if (!uri || !view) { await vscode.window.showInformationMessage(t('This file format cannot be previewed.')); return; }
+      await vscode.commands.executeCommand('vscode.openWith', uri, view);
     }));
 }

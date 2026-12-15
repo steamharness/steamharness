@@ -101,19 +101,6 @@
             "filenamePattern": "*.svg"
           }
         ]
-      },
-      {
-        "viewType": "studio.formulaPreview",
-        "displayName": "%editor.formulaPreview%",
-        "priority": "default",
-        "selector": [
-          {
-            "filenamePattern": "*.tex"
-          },
-          {
-            "filenamePattern": "*.latex"
-          }
-        ]
       }
     ],
     "authentication": [
@@ -643,7 +630,7 @@
       "explorer/context": [
         {
           "command": "studio.openDocumentPreview",
-          "when": "!explorerResourceIsFolder && resourceExtname =~ /\\.(pdf|docx|pptx|xlsx|tex|latex|png|jpe?g|jfif|gif|webp|bmp|avif|svg|ico|heic|heif)$/i",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /\\.(pdf|docx|pptx|xlsx|png|jpe?g|jfif|gif|webp|bmp|avif|svg|ico|heic|heif)$/i",
           "group": "navigation@2"
         }
       ],
@@ -762,7 +749,7 @@
         },
         {
           "command": "studio.refreshDocumentPreview",
-          "when": "activeCustomEditorId == studio.documentPreview || activeCustomEditorId == studio.formulaPreview"
+          "when": "activeCustomEditorId == studio.documentPreview"
         },
         {
           "command": "studio.openProjectRelease",
@@ -796,12 +783,7 @@
       "editor/title": [
         {
           "command": "studio.refreshDocumentPreview",
-          "when": "activeCustomEditorId == studio.documentPreview || activeCustomEditorId == studio.formulaPreview",
-          "group": "navigation@1"
-        },
-        {
-          "command": "studio.openDocumentPreview",
-          "when": "resourceExtname =~ /\\.(tex|latex)$/i && activeCustomEditorId != studio.formulaPreview",
+          "when": "activeCustomEditorId == studio.documentPreview",
           "group": "navigation@1"
         }
       ]

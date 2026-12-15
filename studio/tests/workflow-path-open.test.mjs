@@ -12,7 +12,7 @@ const chinese = JSON.parse(await readFile('extensions/studio-workstation/l10n/bu
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const request = (name = 'preview-sample.docx', requestId = 'open-1') => ({ type: 'workflow-path-open', version: 1, requestId, path: resolve('fixtures', name) });
 
-function fixture({ stat = async () => ({ type: 1, size: 128 }), openExternal = async () => true, executeCommand = async () => {}, language = 'en', basePath, nativeFileManager = true } = {}) {
+function fixture({ stat = async () => ({ type: 1, size: 128 }), openExternal = async () => true, executeCommand = async () => {}, language = 'en', basePath, nativeFileManager = true, latex = false } = {}) {
   const module = { exports: {} }, replies = [], commands = [], external = [], stats = [], editors = [];
   const uriFor = path => ({ scheme: 'file', fsPath: path, path: path.replaceAll('\\', '/') });
   runInNewContext(compiled.outputFiles[0].text, {
@@ -23,6 +23,7 @@ function fixture({ stat = async () => ({ type: 1, size: 128 }), openExternal = a
       Range: class { constructor(start, end) { Object.assign(this, { start, end }); } },
       window: { showTextDocument: async (uri, options) => { editors.push({ uri, options }); } },
       FileType: { File: 1, Directory: 2 },
+      extensions: { getExtension: id => latex && id === 'steamharness.latex-preview' ? {} : undefined },
       workspace: { fs: { stat: async uri => { stats.push(uri); return stat(uri); } } },
       env: { openExternal: async uri => { external.push(uri); return openExternal(uri); } },
       commands: { executeCommand: async (...args) => { commands.push(args); return executeCommand(...args); } },
@@ -67,12 +68,23 @@ test('opens document references with Studio previews and code references with th
     const message = request(name, `open-${index}`); assert.equal(f.binding.receive(message), true); await tick();
     const [command, uri, view] = f.commands.at(-1);
     assert.equal(uri.fsPath, message.path);
-    if (index < 6) {
-      assert.equal(command, 'vscode.openWith'); assert.equal(view, index === 5 ? 'studio.formulaPreview' : 'studio.documentPreview');
+    if (index < 5) {
+      assert.equal(command, 'vscode.openWith'); assert.equal(view, 'studio.documentPreview');
     } else { assert.equal(command, 'vscode.open'); assert.equal(view, undefined); }
     assert.deepEqual(f.replies.at(-1), { type: 'workflow-host', pathOpened: { version: 1, requestId: message.requestId } });
   }
   assert.equal(f.external.length, 0); assert.equal(f.stats.length, 8);
+});
+
+test('LaTeX links and attachments use the optional provider only while installed', async () => {
+  const f = fixture({ latex: true, stat: async uri => ({ type: 1, size: uri.path.includes('large') ? 201 * 1024 : 128 }) });
+  for (const [name, attachment] of [['main.LATEX', false], ['main.tex', true]]) {
+    f.binding.receive({ ...request(name), attachment }); await tick();
+    assert.equal(f.commands.at(-1)[0], 'vscode.openWith');
+    assert.equal(f.commands.at(-1)[2], 'steamharness.latexPreview');
+  }
+  f.binding.receive({ ...request('large.tex'), attachment: true }); await tick();
+  assert.equal(f.commands.at(-1)[0], 'revealFileInOS');
 });
 
 test('clicking an attachment opens the matching preview or reveals the original in the system file manager', async () => {
@@ -81,7 +93,7 @@ test('clicking an attachment opens the matching preview or reveals the original 
   for (const [name, command, editor] of [
     ['table.XLSX', 'vscode.openWith', 'studio.documentPreview'],
     ['report.pdf', 'vscode.openWith', 'studio.documentPreview'],
-    ['formula.tex', 'vscode.openWith', 'studio.formulaPreview'],
+    ['formula.tex', 'revealFileInOS'],
     ['archive.zip', 'revealFileInOS'],
     ['large.xlsx', 'revealFileInOS'],
     ['broken.xlsx', 'revealFileInOS'],

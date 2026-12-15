@@ -5,12 +5,20 @@ import { register } from 'tsx/esm/api';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 register();
-const { compileLatex } = await import('../extensions/studio-workstation/webview/document-preview/latex-compiler.ts');
+const { compileLatex } = await import('../latex/latex-compiler.ts');
+const { isLatexDocument } = await import('../latex/source.ts');
 const assets = new URL('./', import.meta.resolve('glyphtex-engine/wasm'));
 const asset = async name => {
   assert.match(name, /^(?:tectonic_wasm\.wasm|tectonic-bundle\.tar\.gz|packs\/(?:packs-index\.json|pack-[\w-]+\.tar\.gz))$/);
   return new Uint8Array(await readFile(new URL(name, assets))).buffer;
 };
+
+test('LaTeX documents use the compiler even without formulas; comments and math fragments do not', () => {
+  assert.ok(isLatexDocument(String.raw`\documentclass[11pt]{article}`));
+  assert.ok(isLatexDocument('\\begin {document}\nText only\\end{document}'));
+  for (const input of ['% \\documentclass{article}\n$$x$$', String.raw`\begin{align}a&=b\end{align}`,
+    String.raw`\frac{a}{b}`, String.raw`\\documentclass{article}`]) assert.equal(isLatexDocument(input), false);
+});
 
 test('offline XeTeX compiles real pages, macros, tables, TikZ, references and a locally resolved package', async () => {
   const fetched = [];

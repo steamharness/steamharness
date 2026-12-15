@@ -36,7 +36,7 @@ for (const extension of formats) {
 const vsixs = modelVsix ? [modelVsix] : [];
 if (professional) {
   const packages = await readdir(professional);
-  for (const kind of ['visio', 'matlab', 'cad', 'model']) {
+  for (const kind of [...Object.keys(catalog), 'model']) {
     const pinned = catalog[kind]?.version;
     const matches = packages.filter(n => n.startsWith(`steamharness.${kind}-preview-`) && n.endsWith('.vsix') && (!pinned || n.endsWith(`-${pinned}.vsix`)));
     assert.equal(matches.length, 1, `Expected a single ${kind} package`);
@@ -260,6 +260,13 @@ for (const language of languages) {
       const row = page.locator('.explorer-viewlet .monaco-list-row').filter({ has: page.locator('.label-name', { hasText: name }) }).first();
       const opened = Date.now();
       await row.dblclick();
+      if (extension === 'tex' && !professional) {
+        await page.locator('.part.editor .tab.active').filter({ hasText: name }).waitFor();
+        await page.locator('.part.editor .monaco-editor .view-lines').first().waitFor();
+        proof.checks.push(`${language}: TeX opens as source without the optional VSIX`);
+        console.log(`[OK] ${proof.checks.at(-1)}`);
+        continue;
+      }
       if (extension === 'm') {
         await until(async () => (await readFile(readyFile + '.matlab', 'utf8').catch(() => '')).endsWith(name), 'MATLAB script did not get MATLAB syntax', 12_000);
         await page.locator('.part.editor .monaco-editor .view-lines').first().waitFor();
@@ -389,6 +396,7 @@ for (const language of languages) {
         assert.match(await pages.first().innerText(), /Optional package loaded\./, 'A TeX error must not discard the last successful preview');
         await writeFile(file, '$$z = 2026$$');
         await frame.locator('.formula .katex').first().waitFor();
+        assert.ok(await frame.evaluate(async () => (await document.fonts.load('16px KaTeX_Main')).length > 0));
         assert.equal(await pages.count(), 0);
         await writeFile(file, original);
         await frame.locator('.preview-pdf .textLayer span').first().waitFor();

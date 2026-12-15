@@ -1,12 +1,13 @@
-export type DocumentPreviewKind = 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'latex' | 'image';
+export type DocumentPreviewKind = 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'image';
 
 export const DOCUMENT_PREVIEW_LIMIT = 50 * 1024 * 1024;
 export const LATEX_PREVIEW_LIMIT = 200 * 1024;
 export const DOCUMENT_PREVIEW_VIEW = 'studio.documentPreview';
-export const FORMULA_PREVIEW_VIEW = 'studio.formulaPreview';
+export const LATEX_PREVIEW_EXTENSION = 'steamharness.latex-preview';
+export const LATEX_PREVIEW_VIEW = 'steamharness.latexPreview';
 
 const formats: Record<string, DocumentPreviewKind> = {
-  pdf: 'pdf', docx: 'docx', pptx: 'pptx', xlsx: 'xlsx', tex: 'latex', latex: 'latex',
+  pdf: 'pdf', docx: 'docx', pptx: 'pptx', xlsx: 'xlsx',
   png: 'image', jpg: 'image', jpeg: 'image', jfif: 'image', gif: 'image', webp: 'image',
   bmp: 'image', avif: 'image', svg: 'image', ico: 'image', heic: 'image', heif: 'image',
 };
@@ -16,14 +17,14 @@ export function documentPreviewKind(path: string): DocumentPreviewKind | undefin
   return Object.hasOwn(formats, extension) ? formats[extension] : undefined;
 }
 
-export function documentPreviewView(path: string): string {
-  return documentPreviewKind(path) === 'latex' ? FORMULA_PREVIEW_VIEW : DOCUMENT_PREVIEW_VIEW;
+export function latexPreviewKind(path: string): 'latex' | undefined {
+  return /\.(tex|latex)$/i.test(path) ? 'latex' : undefined;
 }
 
-/** A complete document goes to XeTeX, while a standalone math snippet stays on the fast path. */
-export function isLatexDocument(source: string): boolean {
-  const uncommented = source.replace(/\\(?:\\|%)|%[^\r\n]*/g, '');
-  return /\\(?:documentclass\b|documentstyle\b|begin\s*\{document\})/.test(uncommented);
+export function documentPreviewView(path: string, extensions: { getExtension(id: string): unknown }): string | undefined {
+  if (documentPreviewKind(path)) return DOCUMENT_PREVIEW_VIEW;
+  if (latexPreviewKind(path) && extensions.getExtension(LATEX_PREVIEW_EXTENSION)) return LATEX_PREVIEW_VIEW;
+  return undefined;
 }
 
 export type PreviewMessage<Kind extends string = DocumentPreviewKind> =

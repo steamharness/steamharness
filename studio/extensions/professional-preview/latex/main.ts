@@ -1,8 +1,10 @@
-import { isLatexDocument } from '../../src/document-preview-types';
-import { t } from '../localization';
+import { t } from '../../studio-workstation/webview/localization';
+import { startPreview } from '../../studio-workstation/webview/document-preview/preview';
+import { element, previewWorker, rememberScroll, type PreviewRenderer } from '../../studio-workstation/webview/document-preview/view';
+import { isLatexDocument } from './source';
 import type { LatexResult } from './latex-compiler';
 import type { LatexWorkerMessage } from './latex-worker';
-import { element, previewWorker, rememberScroll, type PreviewRenderer } from './view';
+import 'katex/dist/katex.min.css';
 
 // Only the Webview frame has the id the VS Code service worker needs to route resource requests.
 async function sendAsset(asset: string, port: MessagePort, signal: AbortSignal): Promise<void> {
@@ -18,7 +20,7 @@ async function sendAsset(asset: string, port: MessagePort, signal: AbortSignal):
 }
 
 async function compile(source: string, signal: AbortSignal): Promise<Extract<LatexResult, { pdf: Uint8Array }>> {
-  const resource = await previewWorker('./latex-worker.js', signal);
+  const resource = await previewWorker('./parser.js', signal);
   const lifetime = new AbortController();
   try {
     signal.throwIfAborted();
@@ -43,7 +45,9 @@ const render: PreviewRenderer = async (bytes, context, signal, name) => {
   signal.throwIfAborted();
   const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   if (isLatexDocument(source)) {
-    const [{ pdf, missingGlyph }, renderer] = await Promise.all([compile(source, signal), import('./pdf')]);
+    const [{ pdf, missingGlyph }, renderer] = await Promise.all([
+      compile(source, signal), import('../../studio-workstation/webview/document-preview/pdf'),
+    ]);
     signal.throwIfAborted();
     const view = await renderer.default(pdf, context, signal, name);
     if (missingGlyph) view.tools?.append(element('span', 'preview-format', t('Missing font glyph: {0}', missingGlyph)));
@@ -73,4 +77,4 @@ const render: PreviewRenderer = async (bytes, context, signal, name) => {
   let forgetScroll = (): void => {};
   return { element: viewport, activate: () => { forgetScroll = rememberScroll(viewport, context); }, dispose: () => forgetScroll() };
 };
-export default render;
+startPreview({ latex: async () => ({ default: render }) });

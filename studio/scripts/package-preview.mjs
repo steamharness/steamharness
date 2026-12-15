@@ -13,6 +13,7 @@ export async function packagePreview({ source, manifest, labels, main = 'main.ts
     const dist = path.join(cwd, 'dist'), licenses = path.join(dist, 'licenses');
     const compile = (entry, file, format = 'esm') => build({
       absWorkingDir: source, bundle: true, platform: 'browser', target: 'es2022', minify: true, legalComments: 'inline',
+      loader: { '.woff': 'file', '.woff2': 'file', '.ttf': 'file' }, assetNames: 'fonts/[name]-[hash]',
       entryPoints: [entry], format, external: ['vscode'], outfile: path.join(dist, file),
     });
     await Promise.all([

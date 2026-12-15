@@ -1,5 +1,5 @@
 import { parsePackIndex, resolveMissing, TexEngine, unpackTarGz, type PackDefinition } from 'glyphtex-engine';
-import { DOCUMENT_PREVIEW_LIMIT } from '../../src/document-preview-types';
+import { DOCUMENT_PREVIEW_LIMIT } from '../../studio-workstation/src/document-preview-types';
 
 export type LatexResult = { pdf: Uint8Array; missingGlyph?: string } | { error: string; line?: number } | { tooLarge: true };
 

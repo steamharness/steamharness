@@ -1,8 +1,9 @@
-import { copyFile, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, cp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { ROOT } from './distribution.mjs';
+import { copyPdfAssets } from './document-preview.mjs';
 import { packagePreview } from './package-preview.mjs';
 import catalog from '../extensions/professional-preview/catalog.json' with { type: 'json' };
 import metadata from '../extensions/professional-preview/package.json' with { type: 'json' };
@@ -11,6 +12,7 @@ const source = path.join(ROOT, 'extensions/professional-preview');
 const dependencies = path.join(source, 'node_modules');
 const require = createRequire(path.join(source, 'package.json'));
 const licenses = {
+  latex: ['glyphtex-engine', 'katex'],
   visio: ['ooxml-core', 'ooxml-ui', '@xmldom/xmldom', 'fflate', 'jpeg-js', 'xpath', '@lit/reactive-element', 'lit-html', 'lit-element', 'lit'],
   matlab: ['mat-for-js', 'pako', '@shikijs/langs', 'fflate', '@xmldom/xmldom'],
   cad: ['dxf-parser', 'three'],
@@ -19,7 +21,7 @@ const requested = process.argv[2];
 if (requested && !Object.hasOwn(catalog, requested)) throw new Error(`Unknown preview: ${requested}`);
 for (const [id, entry] of Object.entries(catalog)) {
   if (requested && requested !== id) continue;
-  const matlab = id === 'matlab';
+  const matlab = id === 'matlab', latex = id === 'latex';
   const manifest = {
     name: `${id}-preview`, publisher: 'steamharness', version: entry.version ?? metadata.version,
     displayName: '%displayName%', description: '%description%',
@@ -30,7 +32,23 @@ for (const [id, entry] of Object.entries(catalog)) {
     contributes: { customEditors: [{ viewType: `steamharness.${id}Preview`, displayName: '%editor%', priority: 'default',
       selector: [{ filenamePattern: `*.${entry.format}` }] }] },
   };
-  if (matlab) {
+  if (latex) {
+    const [editor] = manifest.contributes.customEditors;
+    editor.selector.push({ filenamePattern: '*.latex' });
+    const open = `${editor.viewType}.open`, refresh = `${editor.viewType}.refresh`;
+    const tex = 'resourceExtname =~ /\\.(tex|latex)$/i';
+    const active = `activeCustomEditorId == ${editor.viewType}`;
+    const source = `${tex} && activeCustomEditorId != ${editor.viewType}`;
+    manifest.contributes.commands = [
+      { command: open, title: '%open%', icon: '$(open-preview)' },
+      { command: refresh, title: '%refresh%', icon: '$(refresh)' },
+    ];
+    manifest.contributes.menus = {
+      'explorer/context': [{ command: open, when: `!explorerResourceIsFolder && ${tex}`, group: 'navigation@2' }],
+      'editor/title': [{ command: open, when: source, group: 'navigation@1' }, { command: refresh, when: active, group: 'navigation@1' }],
+      commandPalette: [{ command: open, when: source }, { command: refresh, when: active }],
+    };
+  } else if (matlab) {
     manifest.activationEvents = ['onLanguage:objective-c', 'onLanguage:matlab'];
     manifest.contributes.customEditors[0].selector.push({ filenamePattern: '*.slx' });
     const command = 'steamharness.matlabPreview.runFile';
@@ -47,14 +65,23 @@ for (const [id, entry] of Object.entries(catalog)) {
     '': { displayName: `SteamHarness ${entry.label}`, description: entry.description, editor: entry.label },
     '.zh-cn': { displayName: `SteamHarness ${entry.zh}`, description: entry.descriptionZh, editor: entry.zh },
   };
-  if (matlab) {
+  if (latex) {
+    Object.assign(labels[''], { open: 'Open LaTeX Preview', refresh: 'Refresh LaTeX Preview' });
+    Object.assign(labels['.zh-cn'], { open: '打开 LaTeX 预览', refresh: '刷新 LaTeX 预览' });
+  } else if (matlab) {
     labels[''].runFile = 'MATLAB: Run Current File with MathWorks';
     labels['.zh-cn'].runFile = 'MATLAB: 使用 MathWorks 运行当前文件';
   }
-  await packagePreview({ source, manifest, labels, main: `${id}/main.ts`, worker: `${id}/parser.ts`,
-    host: matlab ? 'matlab/extension.ts' : 'extension.ts', prepare: async ({ cwd, dist, licenses: directory, notice }) => {
+  await packagePreview({ source, manifest, labels, main: `${id}/main.ts`, worker: latex ? 'latex/latex-worker.ts' : `${id}/parser.ts`,
+    host: matlab || latex ? `${id}/extension.ts` : 'extension.ts', prepare: async ({ cwd, dist, licenses: directory, notice }) => {
       for (const dep of licenses[id]) await notice(path.join(dependencies, dep, 'LICENSE'), `${dep.replace('/', '-')}.txt`);
-      if (id === 'visio') {
+      if (latex) {
+        const output = path.join(dist, 'document-preview');
+        await copyPdfAssets(output);
+        await cp(path.dirname(require.resolve('glyphtex-engine/wasm')), path.join(output, 'tex'), { recursive: true });
+        await notice('node_modules/pdfjs-dist/LICENSE', 'pdfjs-dist.txt');
+        await notice('docs/document-preview-licenses.md', 'README.md');
+      } else if (id === 'visio') {
         for (const dep of ['ooxml-core', 'ooxml-ui']) await notice(path.join(dependencies, dep, 'NOTICE'), `${dep}-NOTICE.txt`);
         await notice(path.join(dependencies, 'ooxml-core/THIRD-PARTY-LICENSES'), 'ooxml-dependencies.txt');
         await notice(path.join(dependencies, 'jszip/LICENSE.markdown'), 'jszip.txt');
