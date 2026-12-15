@@ -1,0 +1,21 @@
+---
+title: "Studio v0.1.13"
+---
+
+# Studio v0.1.13
+
+#### 新增
+
+- 可通过「设置 → 编辑器 → 文件预览」管理可选预览扩展。打开受支持的文件时，也可从提示直接安装并预览，安装前会显示确认。 {/* note: studio-optional-preview-install */}
+- 可选离线预览支持 LaTeX 文档与公式、Visio、MATLAB 数据、Simulink 框图、DXF 以及 GLB 和 STL 模型。运行 MATLAB 脚本需要本机 MATLAB 和 MathWorks 扩展。 {/* note: studio-optional-preview-formats */}
+- 可从 Studio 项目概览查看项目信息。Steam 模式的工具与实例分区显示，编辑器分组和窗口布局各有独立的操作入口。 {/* note: studio-project-window-layout */}
+- 提供面向 Apple Silicon 的 macOS 开发构建归档。 {/* note: studio-apple-silicon-archive */}
+
+#### 变更
+
+- Studio 更新至 VS Code 1.150.0。启动台将同项目副本和 Bot 分身分组，账号和 Bot 数据恢复时尽量保留已有项目位置。 {/* note: studio-workbench-and-library */}
+
+#### 修复
+
+- 修复增强版通过链接目录加载资源时，Word、PDF、PowerPoint 和 Excel 内置预览无法渲染的问题。 {/* note: studio-builtin-document-preview */}
+- 最后一个会话视图关闭后，已完成的 Agent 会话会释放工作进程，重新打开后可从已保存的记录继续。 {/* note: studio-resume-closed-agent-session */}

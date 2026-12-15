@@ -1,0 +1,21 @@
+---
+title: "Studio v0.1.13"
+---
+
+# Studio v0.1.13
+
+#### Added
+
+- Manage optional preview extensions under Settings → Editor → File Previews. Supported files can also offer Install and Preview when opened, with confirmation before installation. {/* note: studio-optional-preview-install */}
+- Optional offline previews cover LaTeX documents and formulas, Visio, MATLAB data, Simulink diagrams, DXF, and GLB and STL models. Running MATLAB scripts requires a local MATLAB installation and the MathWorks extension. {/* note: studio-optional-preview-formats */}
+- View project information in the Studio project overview. Steam mode groups tools and instances separately, and editor groups and window layouts have separate controls. {/* note: studio-project-window-layout */}
+- A macOS development build archive is available for Apple Silicon. {/* note: studio-apple-silicon-archive */}
+
+#### Changed
+
+- Studio updates to VS Code 1.150.0. The Launchpad groups copies of the same project and Bot instances, and keeps existing project rows in place where possible while account and Bot data loads. {/* note: studio-workbench-and-library */}
+
+#### Fixed
+
+- Fixed built-in Word, PDF, PowerPoint, and Excel previews in enhanced Studio when their resources are loaded through linked directories. {/* note: studio-builtin-document-preview */}
+- Completed Agent sessions release their worker when the last view closes. Reopen the session to continue from its saved history. {/* note: studio-resume-closed-agent-session */}
