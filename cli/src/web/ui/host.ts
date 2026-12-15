@@ -411,10 +411,16 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     picker.click();
   };
   let accountPanel: AccountPanel | undefined;
+  let openAccount = () => accountPanel?.open();
   queueMicrotask(() => {
     if (document.body.dataset.platform !== 'true') return;
     const openHostAccount = document.body.dataset.accountHost === 'true'
       ? () => window.parent.postMessage({ type: 'workflow-account', version: 1 }, '*') : undefined;
+    // Studio keeps its own account button in both IDE and Steam. Login prompts still delegate to it.
+    if (openHostAccount && window.parent !== window && document.body.dataset.remoteViewer !== 'true') {
+      openAccount = openHostAccount;
+      return;
+    }
     // Pages without a sidebar (Kanban) keep account access in the shared toolbar.
     const accountContainer = document.querySelector<HTMLElement>('#project-menu') ?? document.querySelector<HTMLElement>('.toolbar-actions')!;
     accountPanel = new AccountPanel(accountContainer, async action => {
@@ -443,7 +449,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
       } else location.reload();
     },
     postMessage: async (message) => {
-      if (message.type === 'open-account') { accountPanel?.open(); return; }
+      if (message.type === 'open-account') { openAccount(); return; }
       if (message.type === 'open-server-project') {
         if (serverProjectHost && currentProjectId) {
           const requestId = crypto.randomUUID();
@@ -543,7 +549,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
         const requestId = crypto.randomUUID(); pathOpens.set(requestId, message);
         window.parent.postMessage({ type: 'workflow-path-open', version: 1, requestId, path: message.path, ...(message.line === undefined ? {} : { line: message.line }), ...(message.column === undefined ? {} : { column: message.column }), ...(message.attachment === true && canOpenAttachments() ? { attachment: true } : {}) }, '*'); return;
       }
-      if (message.type === 'login') { accountPanel?.open(); return; }
+      if (message.type === 'login') { openAccount(); return; }
       void request(message).catch(error => emit({ type: 'error', errorSource: 'request', silent: error instanceof ConnectionError, connectionError: error instanceof ConnectionError, requestType: message.type, projectUri: message.projectUri, sessionId: message.sessionId, messageId: message.messageId, requestId: message.requestId, errorScope: message.errorScope, message: error.message }));
     },
     fileUrl: id => connection.fileUrl(`/api/file/${encodeURIComponent(id)}`),

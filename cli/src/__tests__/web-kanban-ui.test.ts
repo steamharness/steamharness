@@ -65,6 +65,13 @@ async function fixture(language: 'en' | 'zh-CN') {
   return { sources, sendState, receive, fetcher };
 }
 
+it('leaves the account entry to the Studio title bar when embedded', async () => {
+  vi.spyOn(window, 'parent', 'get').mockReturnValue({ postMessage: vi.fn() } as unknown as Window);
+  const { sendState } = await fixture('en');
+  sendState(1);
+  expect(document.querySelector('#web-account, #account-dialog')).toBeNull();
+});
+
 it.each(['en', 'zh-CN'] as const)('connects the real Kanban host without a sidebar and finishes loading (%s)', async language => {
   const { sources, sendState } = await fixture(language);
   const status = document.getElementById('preview-status')!;

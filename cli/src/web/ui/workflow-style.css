@@ -71,8 +71,7 @@
 @media (max-width: 680px) {
   .workflow-app .project-menu { max-height: min(240px, 35vh); position: relative; }
   .workflow-app .workspace-scroll { padding: 8px 16px 20px; }
-  .workflow-app .menu-heading { padding-right: 52px; }
-  .workflow-app #run-history { padding-right: 44px; }
+  .workflow-app .project-menu:has(> .web-account:not([hidden])) #run-history { padding-right: 44px; }
   .workflow-app .web-account { position: absolute; right: 10px; top: 6px; margin: 0; width: 28px; height: 28px; min-height: 28px; padding: 2px; border: 0; }
   .workflow-app .web-account-name { display: none; }
   .workflow-form { padding-left: 0; }
