@@ -109,6 +109,9 @@ test('the standalone LaTeX provider accepts both file extensions and refreshes i
 
 test('the host reads only its document URI through workspace.fs and watches atomic saves in the parent', async t => {
   const f = fixture(t), { document, panel } = await f.open('/work with spaces/a[1].PDF', 'vscode-remote');
+  assert.deepEqual(Array.from(panel.webview.options.localResourceRoots, uri => uri.path), [
+    '/extension/dist/document-preview', '/extension/dist/codicons',
+  ]);
   assert.equal(f.latest(panel).type, 'document'); assert.equal(f.latest(panel).kind, 'pdf');
   assert.equal(f.latest(panel).bytes.constructor.name, 'Uint8Array', 'Binary data must survive the real VS Code message codec');
   assert.deepEqual(Array.from(f.latest(panel).bytes), [1, 2, 3]);
