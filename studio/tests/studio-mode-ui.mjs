@@ -552,6 +552,10 @@ export default executor;`);
       await overview.locator('.lp-detail-head').first().waitFor();
       await dock.locator('.studio-project-name').click();
       assert.equal(await page.locator('.quick-input-widget:visible').count(), 0);
+      const inactiveTab = page.locator('.studio-title-tabs .tab:not(.active):not(.selected)').first();
+      const [tab, fill] = await Promise.all([inactiveTab.boundingBox(), inactiveTab.locator('.tab-fill').boundingBox()]);
+      assert.ok(tab && fill && fill.height >= tab.height - 2 && fill.height < tab.height && fill.width < tab.width,
+        'Inactive editor tabs should fill the title row with a narrow gutter on each side');
       await shot('overview');
       await command('workbench.action.closeActiveEditor');
       await overview.waitFor({ state: 'hidden' });
