@@ -1,0 +1,41 @@
+diff --git a/src/vs/base/common/async.ts b/src/vs/base/common/async.ts
+index e388dc26b84f38085247f13d7671c7624603584b..98d9bda26c1f4835c4580e91860c3bc0357dca5e 100644
+--- a/src/vs/base/common/async.ts
++++ b/src/vs/base/common/async.ts
+@@ -258,10 +258,9 @@ export class Throttler implements IDisposable {
+ 						return;
+ 					}
+ 
+-					const result = this.queue(this.queuedPromiseFactory!);
++					const queuedFactory = this.queuedPromiseFactory!;
+ 					this.queuedPromiseFactory = null;
+-
+-					return result;
++					return this.queue(queuedFactory);
+ 				};
+ 
+ 				this.queuedPromise = new Promise((resolve, reject) => {
+diff --git a/src/vs/base/test/common/async.test.ts b/src/vs/base/test/common/async.test.ts
+index b6268738902d944b1b9a3dc18ff682b6dae36c0d..95414f180cd9cb1a92d0d0ef82f7d58865fc3472 100644
+--- a/src/vs/base/test/common/async.test.ts
++++ b/src/vs/base/test/common/async.test.ts
+@@ -328,6 +328,19 @@ suite('Async', () => {
+ 			});
+ 		}
+ 
++		test('preserves the queued factory if another task starts before the queue drains', async () => {
++			const throttler = store.add(new async.Throttler());
++			const firstTask = new async.DeferredPromise<number>();
++			const nextTask = new async.DeferredPromise<number>();
++			const first = throttler.queue(() => firstTask.p);
++			const next = firstTask.p.then(() => throttler.queue(() => nextTask.p));
++			const queued = throttler.queue(async () => 3);
++			const results = Promise.all([first, next, queued]);
++			await firstTask.complete(1);
++			await nextTask.complete(2);
++			assert.deepStrictEqual(await results, [1, 2, 3]);
++		});
++
+ 		test('disposal after queueing', async () => {
+ 			let factoryCalls = 0;
+ 			const factory = async () => {

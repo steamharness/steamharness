@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "debbeb32e2728f830374bce966489cd49a53967b",
+  "commit": "ea1c4389ef41c4c83beb1a64254a3a5c40e34eb8",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -251,6 +251,8 @@
     "0254-studio-project-account-avatar.patch": "7738ec640c43575b174d6ed210200e3aebfc17c5920620b61c3cbef50261040e",
     "0255-studio-enlarge-inactive-editor-tab-fill.patch": "15847caf7ad61d82db043211e741a20b713c6869ab8ffc921d3801ad6dce270d",
     "0256-studio-steam-tool-and-instance-tabs.patch": "3762e478a09a99cac6107d8d73ce74a86e11c57585fb832f0ff7b64e6b0b401d",
-    "0257-studio-agent-host-parent-profile.patch": "1170d57c1b0f2fd7409bd5c2353d2445364350293edf14b89e503c76fbe41fa9"
+    "0257-studio-agent-host-parent-profile.patch": "1170d57c1b0f2fd7409bd5c2353d2445364350293edf14b89e503c76fbe41fa9",
+    "0258-studio-windows-native-build-paths.patch": "eeb2ffb5895a2ea7d1b6e81c1202fac1e642961df8a0e5142bae1ac6b88a3ae1",
+    "0259-studio-throttler-queue-reentry.patch": "54c70b2b995bb80115ef2e02d9eb5d9735c0da435651906b05fccb263705cd42"
   }
 }
