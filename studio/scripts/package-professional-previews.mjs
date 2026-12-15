@@ -50,7 +50,7 @@ for (const [id, entry] of Object.entries(catalog)) {
   } else if (matlab) {
     manifest.activationEvents = ['onLanguage:objective-c', 'onLanguage:matlab'];
     const command = 'steamharness.matlabPreview.runFile';
-    const when = 'editorLangId == matlab && resourceExtname == .m && !isWeb && isWorkspaceTrusted';
+    const when = 'editorLangId == matlab && resourceExtname =~ /\\.m$/i && !isWeb && isWorkspaceTrusted';
     manifest.contributes.commands = [{ command, title: '%runFile%', icon: '$(play)', enablement: when }];
     manifest.contributes.menus = {
       'editor/title': [{ command, when: `${when} && !steamharness.matlabPreview.official`, group: 'navigation' }],
