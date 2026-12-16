@@ -9,7 +9,17 @@ import { createAssistantDependencyFixture } from './assistant-dependency-fixture
 
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/assistant-application.ts'], bundle: true, platform: 'node', format: 'esm', write: false,
   banner: { js: `import { createRequire as l10nRequire } from 'node:module'; const require = l10nRequire(${JSON.stringify(import.meta.url)});` } });
-const { prepareAssistantApplication } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
+const { prepareAssistantApplication, assistantDependencySources } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
+
+test('desktop and installed Web use only the same bundled assistant, even with a development override', t => {
+  const previous = process.env.STUDIO_STEAMHARNESS_SOURCE;
+  t.after(() => { if (previous === undefined) delete process.env.STUDIO_STEAMHARNESS_SOURCE; else process.env.STUDIO_STEAMHARNESS_SOURCE = previous; });
+  process.env.STUDIO_STEAMHARNESS_SOURCE = '/not-a-bundled-runtime';
+  const app = path.resolve('Studio.app/Contents/Resources/app');
+  const expected = [path.join(app, 'vendor/developer-assistant')];
+  assert.deepEqual(assistantDependencySources(app, true), expected);
+  assert.deepEqual(assistantDependencySources(path.join(app, 'vendor/studio-web'), true), expected);
+});
 
 test('the assistant owns its app and dependencies and never borrows the opened project runtime', async t => {
   const source = await createAssistantDependencyFixture(); t.after(source.dispose);

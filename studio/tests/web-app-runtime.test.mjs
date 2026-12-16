@@ -64,9 +64,10 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
     });
   `);
   const listeners = new Set(), errors = [], commands = [], opened = [], disposed = [];
+  let rotate;
   const account = {
     platform: true,
-    grants: { watch() { return () => {}; }, decide: async (target, scope) => target.id === projectId && scope === 'account' ? 'allowed' : 'denied' },
+    grants: { watch(listener) { rotate = listener; return () => { rotate = undefined; }; }, decide: async (target, scope) => target.id === projectId && scope === 'account' ? 'allowed' : 'denied' },
     getConnection: () => connection,
     getUserAgentModelAttributes: () => undefined,
     getState: () => ({ serverUrl: connection?.serverUrl ?? first.serverUrl }),
@@ -102,7 +103,7 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
     sessions.push(session);
     return session;
   };
-  return { start, opened, disposed, errors, commands, listeners,
+  return { start, opened, disposed, errors, commands, listeners, revoke: () => rotate('account'),
     read: session => fetch(session.ready.url).then(response => response.json()),
     change(value, status = value ? 'authenticated' : 'signed-out') {
       connection = value; for (const callback of listeners) callback({ status });
@@ -129,6 +130,17 @@ test('opening a hosted entry prepares a manual account action, while other aggre
   assert.equal(f.opened.length, 1, 'Refreshing account details keeps the existing scoped session');
   assert.deepEqual(f.commands, []);
   assert.deepEqual(f.errors, []);
+});
+
+test('revoking account access retires the hosted session without signing the user out', async t => {
+  const f = await fixture(t), session = await f.start();
+  await session.connectPlatform('web-app','main');
+  await until(() => f.read(session), value => binding(value)?.bootstrap?.token);
+  f.revoke();
+  await until(() => f.read(session), value => binding(value)?.login);
+  assert.deepEqual(f.disposed,['scope-1']);
+  assert.equal(f.opened.length,1);
+  assert.deepEqual(f.commands,[]);
 });
 
 test('logout revokes the scoped session and signing in again reconnects the open IM tab', async t => {

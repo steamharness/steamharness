@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { readFile, realpath } from 'node:fs/promises';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -29,17 +29,35 @@ const endpoint = (base: string, route: string) => {
   return url;
 };
 
-export async function permissionTarget(directory: string, id: string, name: string, instance?: {id:string;directory:string}): Promise<GrantTarget> {
+type Receipt = {id:string; version?:string; storeRelease?:{entryId:string;releaseId:string}};
+const directoryIdentity = async (directory: string) => {
+  const info = await stat(directory, { bigint: true });
+  if (!info.isDirectory()) forbidden();
+  return `${info.dev}:${info.ino}`;
+};
+
+export async function permissionTarget(directory: string, id: string, name: string, instance?: {id:string;directory:string},
+  installation?: (root: string) => Receipt | undefined): Promise<GrantTarget> {
   const root = await realpath(directory);
-  const file = await readFile(join(root, 'steamharness.json'), 'utf8').catch(error => {
+  const filename = join(root, 'steamharness.json');
+  const info = await lstat(filename).catch(error => {
     if (error.code !== 'ENOENT') throw error;
-    return '{}';
+    return undefined;
   });
-  const manifest = JSON.parse(file);
+  if (info && !info.isFile()) forbidden();
+  const manifest = info ? JSON.parse(await readFile(filename,'utf8')) : {};
   if (manifest.id && manifest.id !== id) forbidden();
   const store = manifest.storeInstall;
-  const source = JSON.stringify([store ? ['store',store.origin,store.entryId] : [manifest.distribution?.kind ?? 'source'],
-    instance && [instance.id,await realpath(instance.directory)]]);
+  const receipt = store && installation?.(root);
+  // Only a host-recorded Store replacement may preserve a grant across a
+  // directory swap. A project's own declaration cannot attest its origin.
+  const verified = !!receipt?.storeRelease && !!id && manifest.id === id && receipt.id === id && receipt.version === manifest.version &&
+    receipt.storeRelease.entryId === store.entryId && receipt.storeRelease.releaseId === store.releaseId;
+  const folder = instance && await realpath(instance.directory);
+  const source = JSON.stringify([verified ? ['store',store.origin,store.entryId] :
+    ['local',await directoryIdentity(root),!!info,manifest.id ?? null,manifest.distribution?.kind ?? 'source',
+      store && [store.origin,store.entryId,store.releaseId]],
+    instance && folder && [instance.id,folder,await directoryIdentity(folder)]]);
   return { directory: root, id, source, name };
 }
 
@@ -57,6 +75,7 @@ interface AccessOptions {
   background: boolean;
   signal: AbortSignal;
   current(): Promise<boolean>;
+  onRotation?(capability: Capability | undefined, connections: [Connection | undefined, Connection | undefined]): void;
   fetcher?: typeof fetch;
 }
 
@@ -81,16 +100,36 @@ export async function projectAccess(options: AccessOptions) {
   let project: Connection | undefined, ai: Connection | undefined;
   let projectKey=nonce(), aiKey=nonce(), requests = new AbortController();
   const invalidate = () => { requests.abort(); requests = new AbortController(); };
-  const unwatch = grants?.watch(invalidate,target);
+  let retired = false;
+  const scopedAuth = (): [Connection | undefined, Connection | undefined] => [
+    project && { serverUrl: origin, accessToken: projectKey }, ai && { serverUrl: origin, accessToken: aiKey },
+  ];
+  const rotate = (capability?: Capability) => {
+    if (capability === 'background' && !background) return;
+    const all = !capability || capability === 'background';
+    if (all || capability === 'account') { projectKey = nonce(); project = undefined; }
+    if (all || capability === 'system') { aiKey = nonce(); system.clear(); }
+    if (all || capability === 'custom') custom.clear();
+    if (!capability) ai = undefined;
+    invalidate();
+    if (!retired && !signal.aborted) options.onRotation?.(capability,scopedAuth());
+  };
+  const current = async () => {
+    if (retired || signal.aborted) return false;
+    if (await options.current().catch(() => false)) return !retired && !signal.aborted;
+    // Do not revive an old bearer when an identity is changed back later.
+    retired = true; rotate(); return false;
+  };
   const allowed = async (capability: Capability, interactive = !background, report = false) => {
-    if (signal.aborted || !await options.current()) return false;
-    if (background && !await grants?.allows(target,'background',false,signal)) return false;
-    if (trustedBuiltin && !background) return true;
+    const generation = requests;
+    if (!await current()) return false;
+    if (background && !await grants?.allows(target,'background',false,signal,true)) return false;
+    if (trustedBuiltin && !background) return generation === requests;
     if (!grants) return false;
-    const decision = await grants.decide(target,capability,interactive && !background,signal).catch(() => {
+    const decision = await grants.decide(target,capability,interactive && !background,signal,background).catch(() => {
       throw new ProjectPermissionError('storage', capability);
     });
-    if (signal.aborted || !await options.current()) return false;
+    if (generation !== requests || !await current() || generation !== requests) return false;
     if (report && decision !== 'allowed') throw new ProjectPermissionError(decision, capability);
     return decision === 'allowed';
   };
@@ -104,7 +143,7 @@ export async function projectAccess(options: AccessOptions) {
     return payload.data.credentials;
   }
   async function route(req: IncomingMessage, res: ServerResponse) {
-    if (req.headers.host!==address || req.headers.origin || req.headers.cookie || !req.url?.startsWith('/') || req.url.includes('\\')) return forbidden();
+    if (retired || req.headers.host!==address || req.headers.origin !== undefined || req.headers.cookie !== undefined || !req.url?.startsWith('/') || req.url.includes('\\')) return forbidden();
     const url = new URL(req.url,origin);
     if (url.origin!==origin || url.hash || url.pathname+url.search!==req.url) return forbidden();
     const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1] ?? req.headers['x-api-key'];
@@ -112,7 +151,9 @@ export async function projectAccess(options: AccessOptions) {
     const json=(data:unknown)=>{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({errCode:0,errMessage:'',data}));};
     const closed = new AbortController();
     res.on('close',()=>closed.abort());
-    const requestSignal = () => AbortSignal.any([signal,closed.signal,requests.signal]);
+    // Capture the generation before awaiting consent or I/O. A cancelled
+    // request must never continue with the next account's signal.
+    const requestSignal = AbortSignal.any([signal,closed.signal,requests.signal]);
     let response: Response;
     const fileRoot=`/api/projects/${encodeURIComponent(target.id)}/configurations/files`;
     const writeFile = req.method==='POST' && path===fileRoot;
@@ -122,22 +163,25 @@ export async function projectAccess(options: AccessOptions) {
       if (!target.id || [...url.searchParams.keys()].some(key=>!keys.includes(key) || url.searchParams.getAll(key).length!==1)) return forbidden();
       const body=writeFile ? new Uint8Array(await readBody(req)) : undefined;
       if (!await allowed('account',false) || token!==projectKey || !project) return forbidden();
-      response=await fetcher(endpoint(project.serverUrl,path+url.search),{method:req.method,body,redirect:'error',credentials:'omit',signal:requestSignal(),
+      response=await fetcher(endpoint(project.serverUrl,path+url.search),{method:req.method,body,redirect:'error',credentials:'omit',signal:requestSignal,
         headers:{Authorization:`Bearer ${project.accessToken}`,'Content-Type':req.headers['content-type']??'application/octet-stream'}});
     } else if (token===projectKey && project && req.method==='GET') {
       const root=`/api/projects/${encodeURIComponent(target.id)}`;
       if ((path!=='/api/auth/me' && path!==root) || url.search || !await allowed('account',false) || token!==projectKey || !project) return forbidden();
-      response=await fetcher(endpoint(project.serverUrl,path),{redirect:'error',credentials:'omit',signal:requestSignal(),headers:{Authorization:`Bearer ${project.accessToken}`}});
+      response=await fetcher(endpoint(project.serverUrl,path),{redirect:'error',credentials:'omit',signal:requestSignal,headers:{Authorization:`Bearer ${project.accessToken}`}});
       if (!response.ok) return forbidden();
       const {data} = await response.json() as {data: {profile: {userId:string;displayName:string;email:string|null};access: {effectiveRole:string}}};
+      if (!await current() || requestSignal.aborted || token !== projectKey) return forbidden();
       if (path===root) return json({access:{effectiveRole:data.access.effectiveRole}});
       const {userId,email,displayName}=data.profile;
       return json({profile:{userId,email,displayName}});
     } else if (token===aiKey && ai && req.method==='GET' && !url.search && ['/api/ai/catalog','/api/ai/usage'].includes(path)) {
       if (!await allowed('system', !background, true) || token!==aiKey || !ai) return forbidden();
       if (path==='/api/ai/catalog') {
-        const records = await catalog(ai,requestSignal());
-        if (token!==aiKey) return forbidden();
+        const records = await catalog(ai,requestSignal);
+        if (!await current() || requestSignal.aborted || token!==aiKey) return forbidden();
+        const available = new Set(records.map(record => record.id));
+        for (const id of system.keys()) if (!available.has(id)) system.delete(id);
         const credentials = records.map(({id,name,models,modelDetails,platform,providerType,defaultModelId,expiresAt})=>{
           const key = system.get(id)?.key ?? nonce();
           system.set(id,{key,id,models,providerType});
@@ -145,7 +189,7 @@ export async function projectAccess(options: AccessOptions) {
         });
         return json({credentials,fetchedAt:new Date().toISOString(),warnings:[]});
       }
-      response=await fetcher(endpoint(ai.serverUrl,path),{redirect:'error',credentials:'omit',signal:requestSignal(),headers:{Authorization:`Bearer ${ai.accessToken}`}});
+      response=await fetcher(endpoint(ai.serverUrl,path),{redirect:'error',credentials:'omit',signal:requestSignal,headers:{Authorization:`Bearer ${ai.accessToken}`}});
     } else {
       if (req.method!=='POST'||url.search||!/^application\/json(?:;|$)/i.test(req.headers['content-type']??'')) return forbidden();
       const input=JSON.parse((await readBody(req)).toString()), model=input.model;
@@ -166,19 +210,22 @@ export async function projectAccess(options: AccessOptions) {
         const suffix=anthropic?'/messages':'/responses';
         if (path!==`/system/v1${suffix}`) return forbidden();
         const connection=ai;
-        const live=(await catalog(connection,requestSignal())).find(item=>item.id===record.id && item.providerType===record.providerType && item.models.includes(model));
-        if (!live || connection!==ai || !/^\/api\/[a-z0-9/-]+\/v1$/.test(live.proxyPath)) return forbidden();
+        const live=(await catalog(connection,requestSignal)).find(item=>item.id===record.id && item.providerType===record.providerType && item.models.includes(model));
+        if (!live || !await current() || requestSignal.aborted || connection!==ai || system.get(record.id)?.key!==token ||
+          !/^\/api\/[a-z0-9/-]+\/v1$/.test(live.proxyPath)) return forbidden();
         targetUrl=endpoint(connection.serverUrl,live.proxyPath+suffix);
         key=live.credentialToken;
       }
       const headers:Record<string,string>={'Content-Type':'application/json'};
       if (anthropic) { headers['x-api-key']=key; headers['anthropic-version']='2023-06-01'; }
       else headers.Authorization=`Bearer ${key}`;
-      response=await fetcher(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal()});
+      if (requestSignal.aborted) return forbidden();
+      response=await fetcher(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal});
     }
+    if (requestSignal.aborted) {await response.body?.cancel();return forbidden();}
     if (!response.ok) {await response.body?.cancel();res.writeHead(response.status);res.end();return;}
     res.writeHead(response.status,{'content-type':response.headers.get('content-type')??'application/json','cache-control':'no-store'});
-    if (response.body) await pipeline(Readable.fromWeb(response.body as import('node:stream/web').ReadableStream),res);
+    if (response.body) await pipeline(Readable.fromWeb(response.body as import('node:stream/web').ReadableStream),res,{signal:requestSignal});
     else res.end();
   }
   const server=createServer({requestTimeout:30_000},(req,res)=>{
@@ -199,6 +246,7 @@ export async function projectAccess(options: AccessOptions) {
   const socket=server.address();
   if (!socket || typeof socket==='string') throw new Error('Unavailable loopback');
   const address=`127.0.0.1:${socket.port}`, origin=`http://${address}`;
+  const unwatch = grants?.watch(rotate,target,background ? 'background' : signal);
   const dispose=()=>{ unwatch?.();server.close();server.closeAllConnections();requests.abort();custom.clear();system.clear(); };
   if (signal.aborted) {dispose();signal.throwIfAborted();}
   signal.addEventListener('abort',dispose,{once:true});
@@ -208,7 +256,7 @@ export async function projectAccess(options: AccessOptions) {
     auth(next?:Connection,nextAi?:Connection): [Connection|undefined,Connection|undefined] {
       if (!same(project,next)) {project=next;projectKey=nonce();invalidate();}
       if (!same(ai,nextAi)) {ai=nextAi;aiKey=nonce();system.clear();invalidate();}
-      return [project && {serverUrl:origin,accessToken:projectKey},ai && {serverUrl:origin,accessToken:aiKey}];
+      return retired || signal.aborted ? [undefined,undefined] : scopedAuth();
     },
     settings(settings:StudioUserSettings): StudioUserSettings {
       const retained=new Set<string>();

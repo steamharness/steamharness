@@ -107,6 +107,13 @@ test('the built-in analysis prepares a runnable Kanban and connects its own CLI 
   session = await runtime.start(project, 'editor');
   const origin = new URL(session.ready.url).origin;
   const connection = await fetch(`${origin}/connection`).then(response => response.json()); assert.equal(connection.assistant, undefined); assert.equal(connection.mcp, undefined);
+  const copied = path.join(directory,'copied-analysis');
+  await cp(project.folderPath,copied,{recursive:true,verbatimSymlinks:true});
+  const duplicate = await runtime.start({...project,folderPath:copied,uri:pathToFileURL(copied).href},'editor');
+  try {
+    const info = await fetch(new URL('/connection',duplicate.ready.url)).then(response=>response.json());
+    assert.equal(info.url,undefined,'An identical project ID must not grant the analysis bridge to a copy');
+  } finally { await duplicate.close(); }
   let result = await fetch(`${origin}/analysis`).then(response => response.json());
   assert.equal(result.ok, true); assert.equal(result.value.projects.length, 1); assert.equal(result.value.projects[0].name, 'Current');
   assert.equal(result.value.storageDir, storage); assert.equal(result.value.locale, 'zh-cn');

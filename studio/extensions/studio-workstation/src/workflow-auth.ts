@@ -16,6 +16,7 @@ import type { SettingsOpenOptions, SettingsState, SettingsStudioUpdate, Settings
 import type { ProjectSidebar } from './project-sidebar';
 import { UserModels, USER_MODELS_SECRET, type UserModelStorage } from './user-models';
 import { ProjectGrants, type GrantStorage } from './project-grants';
+import type { BackgroundProject, BackgroundSelection } from './services/background-models';
 import type { UserModelCatalogProvider, UserModelWriteLock } from './user-model-types';
 import type { RemoteAccessHandler, RemoteAccessAction } from './remote-access-types';
 import type { AccountSessions } from './account-sessions-node';
@@ -35,7 +36,8 @@ type SettingsSurface = vscode.WebviewPanel | vscode.WebviewView;
 
 export class AccountController implements vscode.Disposable {
   readonly grants?: ProjectGrants;
-  authorizeBackgroundModels?: (project: Pick<import('./workflow-types').Project, 'id'|'name'|'folderPath'|'folderBot'>, signal: AbortSignal) => Promise<boolean>;
+  authorizeBackgroundModels?: (project: Pick<import('./workflow-types').Project, 'id'|'name'|'folderPath'|'folderBot'> & BackgroundProject,
+    signal: AbortSignal, interactive: boolean, selection?: BackgroundSelection) => Promise<boolean>;
   private grantSubject = '';
   private grantOwner() {
     const state = this.account.getState();

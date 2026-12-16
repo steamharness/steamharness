@@ -11,14 +11,15 @@ export interface GrantStorage {
 }
 export interface GrantTarget { id: string; directory: string; name: string; source: string }
 type Stored = Omit<ProjectGrant,'temporary'> & { owner: string };
+type Session = AbortSignal | 'background';
 export const grantStorageKey = 'studio.project-grants.v1';
 const labels = () => ({account:t('Project account'), system:t('System AI'), custom:t('Custom models'), background:t('Background model use')});
 
 /** Only the host supplies identities. No grant is read from the project or an embedded page. */
 export class ProjectGrants {
-  private readonly once = new Map<string, Stored>();
-  private readonly pending = new Map<string, Promise<GrantDecision>>();
-  private readonly listeners = new Set<(id?: string) => void>();
+  private readonly once = new Map<string, Map<Session, Stored>>();
+  private readonly pending = new WeakMap<AbortSignal, Map<string, Promise<GrantDecision>>>();
+  private readonly listeners = new Set<(id?: string, session?: Session) => void>();
   private known = new Set<string>();
   private revision = 0;
   private readonly changes;
@@ -35,14 +36,17 @@ export class ProjectGrants {
       }, () => this.invalidate());
     });
   }
-  private invalidate(id?: string) {
-    this.revision++;
-    for (const stop of this.listeners) stop(id);
+  private invalidate(id?: string, session?: Session) {
+    if (!session) this.revision++;
+    for (const stop of this.listeners) stop(id,session);
     this.changed();
   }
-  watch(stop: () => void, target: GrantTarget) {
-    const listener = (id?: string) => {
-      if (!id || (Object.keys(labels()) as Capability[]).some(c => this.id(target,c) === id)) stop();
+  watch(stop: (capability?: Capability) => void, target: GrantTarget, session?: Session) {
+    const listener = (id?: string, expired?: Session) => {
+      if (expired && expired !== session) return;
+      if (!id) return stop();
+      const capability = (Object.keys(labels()) as Capability[]).find(c => this.id(target,c) === id);
+      if (capability) stop(capability);
     };
     this.listeners.add(listener); return () => this.listeners.delete(listener);
   }
@@ -59,8 +63,12 @@ export class ProjectGrants {
   }
   async list(): Promise<ProjectGrant[]> {
     const saved = await this.saved();
-    return [...saved,...this.once.values()].filter(row=>row.owner===this.owner()).map(({id,name,directory,capability})=>
-      ({id,name,directory,capability,temporary:this.once.has(id)}));
+    const rows = new Map(saved.filter(row=>row.owner===this.owner()).map(row=>[row.id,row]));
+    for (const sessions of this.once.values()) for (const row of sessions.values()) {
+      if (row.owner === this.owner() && !rows.has(row.id)) rows.set(row.id,row);
+    }
+    return [...rows.values()].map(({id,name,directory,capability})=>
+      ({id,name,directory,capability,temporary:!saved.some(row=>row.id===id)}));
   }
   async revoke(id: string) {
     await this.lock(async()=>{
@@ -71,19 +79,25 @@ export class ProjectGrants {
       this.invalidate(id);
     });
   }
-  async allows(target: GrantTarget, capability: Capability, interactive: boolean, signal: AbortSignal): Promise<boolean> {
-    return await this.decide(target, capability, interactive, signal) === 'allowed';
+  async allows(target: GrantTarget, capability: Capability, interactive: boolean, signal: AbortSignal, background = false): Promise<boolean> {
+    return await this.decide(target, capability, interactive, signal, background) === 'allowed';
   }
-  async decide(target: GrantTarget, capability: Capability, interactive: boolean, signal: AbortSignal): Promise<GrantDecision> {
+  async decide(target: GrantTarget, capability: Capability, interactive: boolean, signal: AbortSignal, background = false): Promise<GrantDecision> {
     signal.throwIfAborted();
     const owner = this.owner(), id = this.id(target,capability), before = this.revision;
+    // A foreground approval belongs to this running project only. Background
+    // workers are short-lived and reuse the separately approved binding.
+    const session = background ? 'background' : signal;
     const valid = () => !signal.aborted && this.owner()===owner && before===this.revision;
     const saved = await this.saved();
     if (!valid()) return 'unavailable';
-    if (this.once.has(id)) return 'allowed';
+    if (this.once.get(id)?.has(session)) return 'allowed';
     if (saved.some(row=>row.owner===owner && row.id===id)) { this.known.add(id); return 'allowed'; }
     if (!interactive) return 'unavailable';
-    let request = this.pending.get(id);
+    const requests = this.pending.get(signal) ?? new Map<string,Promise<GrantDecision>>();
+    this.pending.set(signal, requests);
+    const key = `${background}:${id}`;
+    let request = requests.get(key);
     if (!request) {
       request = (async(): Promise<GrantDecision>=>{
         const once=t('Allow once'), always=t('Always allow');
@@ -96,19 +110,27 @@ export class ProjectGrants {
         if (action!==once && action!==always) return 'denied';
         const record={id,owner,name:target.name,directory:target.directory,capability};
         if (action===once) {
-          this.once.set(id,record);
-          signal.addEventListener('abort',()=>{if(this.once.get(id)===record){ this.once.delete(id); this.changed(); }},{once:true});
+          const sessions = this.once.get(id) ?? new Map<Session,Stored>();
+          this.once.set(id,sessions);
+          sessions.set(session,record);
+          signal.addEventListener('abort',()=>{
+            if (this.once.get(id)?.get(session) !== record) return;
+            sessions.delete(session);
+            if (!sessions.size) this.once.delete(id);
+            this.invalidate(id,session);
+          },{once:true});
           this.changed();
         } else await this.lock(async()=>{
           const latest = await this.saved();
           if (valid()) {
             await this.storage.store(grantStorageKey,JSON.stringify([...latest.filter(row=>row.id!==id),record]));
             this.known.add(id);
+            this.once.delete(id);
           }
         });
-        return valid() && (this.once.has(id) || (await this.saved()).some(row=>row.id===id && row.owner===owner)) ? 'allowed' : 'unavailable';
-      })().finally(()=>this.pending.delete(id));
-      this.pending.set(id,request);
+        return valid() && (this.once.get(id)?.has(session) || (await this.saved()).some(row=>row.id===id && row.owner===owner)) ? 'allowed' : 'unavailable';
+      })().finally(()=>requests.delete(key));
+      requests.set(key,request);
     }
     const result = await request;
     return valid() ? result : 'unavailable';

@@ -14,6 +14,7 @@ import {
   type InterruptedTurn,
 } from './bot-protocol.mts';
 import { advanceBot } from './im-bot-run.ts';
+import { backgroundModels } from './background-models.ts';
 import { inboxKey } from './im-inbox.ts';
 import { imRecord, type StudioImSession } from './im-web-app.ts';
 import type { BackgroundBotCredentialAccess, InternalLayerHost } from './vscode-types.ts';
@@ -118,17 +119,26 @@ async function requestLease(
   return { epoch, expires };
 }
 
-/** Background turns may reuse the owner's default system model, but must never initiate a sign-in. */
-export function connectBotTurnAi(
+class BackgroundModelUnavailable extends Error {}
+
+/** Recheck both grants immediately before each operation that can run a model. */
+export async function connectBotTurnAi(
   action: unknown,
-  project: Pick<Project, 'fields' | 'entryId'>,
-  web: Pick<Runtime, 'connectPlatform'>,
+  project: Project,
+  web: Pick<Runtime, 'connectPlatform' | 'ready'>,
   account: InternalLayerHost['account'],
+  signal: AbortSignal,
 ) {
-  if (!['submit', 'recover', 'resolve'].includes(String(action)) || !web.connectPlatform) return;
-  if (!project.fields.some((field) => imRecord(imRecord(field).userSetting).key === 'agent.model')) return;
-  if (account?.getUserAgentModels?.()[0]?.source !== 'system' || !account.getAiConnection?.()) return;
-  return web.connectPlatform('ai', project.entryId, false);
+  if (!['submit', 'recover', 'resolve'].includes(String(action)) || backgroundModels(project, [])?.size === 0) return;
+  if (web.ready?.projectAuthorizationProtocolVersion !== 1) throw new BackgroundModelUnavailable('upgrade');
+  if (!account || !await account.authorizeBackgroundModels?.(project, signal, false).catch(() => false)) throw new BackgroundModelUnavailable('permission');
+  signal.throwIfAborted();
+  const required = backgroundModels(project, account.getUserAgentModels?.() ?? []);
+  if (!required) throw new BackgroundModelUnavailable('model');
+  if (required.has('system')) {
+    if (!account.getAiConnection?.() || !web.connectPlatform) throw new BackgroundModelUnavailable('model');
+    await web.connectPlatform('ai', project.entryId, false).catch(() => { throw new BackgroundModelUnavailable('permission'); });
+  }
 }
 
 /** A lease fences other windows and older processes. No job payload can choose a directory, entry, or device key. */
@@ -297,12 +307,9 @@ async function serve(
           async (input) => {
             await check(input.action);
             if (Date.now() >= active.expires || !web.hostTurn) throw new Error('Host offline');
-            const connecting = connectBotTurnAi(input.action, project, web, account);
-            if (connecting) {
-              await connecting;
-              await check();
-              if (Date.now() >= active.expires || !web.hostTurn) throw new Error('Host offline');
-            }
+            await connectBotTurnAi(input.action, project, web, account, current);
+            current.throwIfAborted();
+            if (Date.now() >= active.expires || !web.hostTurn) throw new Error('Host offline');
             return web.hostTurn(row.entry, input);
           },
           emit,
@@ -314,6 +321,14 @@ async function serve(
             j.errors = 0;
           })
           .catch(async (e) => {
+            const zh = language.startsWith('zh');
+            if (!current.aborted && e instanceof BackgroundModelUnavailable) {
+              const text = e.message === 'upgrade'
+                ? zh ? '已跳过本次运行。请先在 Studio 更新项目 CLI。' : 'Run skipped. Update the project CLI in Studio first.'
+                : zh ? '已跳过本次运行。请在 Studio 检查所选模型及项目的后台模型授权。' : 'Run skipped. Check the selected model and background model permissions in Studio.';
+              await emit({ kind: 'done', text, outcome: 'failed' }).catch(() => {});
+              return;
+            }
             // A lost reply is not a failed run: poll the same job and reconcile its local persisted receipt.
             if (
               !current.aborted &&
@@ -323,7 +338,7 @@ async function serve(
               await web
                 .hostTurn?.(row.entry, { action: 'stop', conversationId: w.conversation, requestId: w.id })
                 .catch(() => {});
-              await emit({ kind: 'done', text: 'Bot 无法完成本次运行，请检查本机项目和参数。', outcome: 'failed' }).catch(
+              await emit({ kind: 'done', text: zh ? 'Bot 无法完成本次运行，请检查本机项目和参数。' : 'The Bot could not finish this run. Check the local project and parameters.', outcome: 'failed' }).catch(
                 () => {},
               );
             }
@@ -794,8 +809,7 @@ export class ImBotHost {
           await this.folderBots!.check(folder);
           p = this.backgroundProject(p, folder, approved);
         } else p = await inspect(this.host.projects, directory, this.signal);
-        if (p.fields.some(field => imRecord(imRecord(field).userSetting).key === 'agent.model') &&
-            this.host.account?.authorizeBackgroundModels && !await this.host.account.authorizeBackgroundModels(p, this.signal)) return;
+        if (backgroundModels(p, [])?.size !== 0 && !await this.host.account?.authorizeBackgroundModels?.(p, this.signal, true)) return;
         web = await this.startRuntime(p, this.signal);
         this.signal.throwIfAborted();
         await probe(web, p.entryId);

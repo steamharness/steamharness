@@ -1,5 +1,6 @@
 import { t } from './localization';
 import { createHash, randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { cp, lstat, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
@@ -10,6 +11,18 @@ import { createJunctionWithRetry, isWindowsFileInUse, renameWithRetry } from './
 
 const assistantId = 'a3aca697-b086-459b-84e4-d357ad2d9fb2';
 export const ANALYSIS_PROJECT_ID = '6cbe3c24-2707-4f31-a553-94edbe866eb1';
+declare const __STEAMHARNESS_STUDIO_PACKAGED__: boolean;
+
+export function assistantDependencySources(studioRoot: string, packaged = typeof __STEAMHARNESS_STUDIO_PACKAGED__ !== 'undefined' && __STEAMHARNESS_STUDIO_PACKAGED__) {
+  // The installed Web host lives one level below the same vendor directory.
+  const vendor = path.basename(studioRoot) === 'studio-web' && path.basename(path.dirname(studioRoot)) === 'vendor'
+    ? path.dirname(studioRoot) : path.join(studioRoot, 'vendor');
+  const bundled = path.join(vendor, 'developer-assistant');
+  if (packaged) return [bundled];
+  const source = process.env.STUDIO_STEAMHARNESS_SOURCE;
+  return [path.join(source || path.resolve(studioRoot, '..'), 'studio', 'build-in', 'build-in-developer-assistant'),
+    path.join(source || path.join(studioRoot, '..', 'workflow'), 'build-in', 'build-in-developer-assistant'), bundled];
+}
 
 interface BuiltinApplicationOptions { templateDir: string; storageDir: string; dependencySources: string[] }
 
@@ -22,7 +35,7 @@ export function prepareAnalysisApplication(options: BuiltinApplicationOptions): 
 }
 
 export async function prepareBuiltinApplication(options: BuiltinApplicationOptions, projectId: string): Promise<string> {
-  // The extended Dev build links the template root into its extension overlay.
+  // Source builds may link the template root into the extension.
   const template = await realpath(options.templateDir);
   const nested = path.join(template, 'project');
   const hasNestedRelease = (await stat(nested).catch(() => undefined))?.isDirectory();
@@ -62,7 +75,7 @@ export async function prepareBuiltinApplication(options: BuiltinApplicationOptio
   const projectAt = (root: string) => hasNestedRelease ? path.join(root, 'project') : root;
   const verify = async (projectDirectory: string) => {
     if (await realpath(path.join(projectDirectory, 'node_modules')) !== dependencies.directory) throw new Error('Unexpected built-in project runtime.');
-    if (release && readProjectReleaseSync(projectDirectory)?.buildId !== release.buildId) throw new Error('Invalid installed built-in release.');
+    if (release && !isDeepStrictEqual(readProjectReleaseSync(projectDirectory), release)) throw new Error('Invalid installed built-in release.');
     await resolveProjectCli(projectDirectory);
   };
   const windows = process.platform === 'win32';

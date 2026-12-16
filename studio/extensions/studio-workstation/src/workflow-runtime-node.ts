@@ -14,7 +14,7 @@ import type { Launcher, WebSession } from './workflow-cli-types';
 import { startLegacyLocalFrame } from './workflow-legacy-frame';
 import { readUserSettings, USER_PERMISSION_SETTING } from './user-settings';
 import type { AccountController } from './workflow-auth';
-import { prepareAssistantApplication, prepareAnalysisApplication, prepareBuiltinApplication, ANALYSIS_PROJECT_ID } from './assistant-application';
+import { assistantDependencySources, prepareAssistantApplication, prepareAnalysisApplication, prepareBuiltinApplication, ANALYSIS_PROJECT_ID } from './assistant-application';
 import { assistantWorkspaceAvailable, createAssistantProject, DEVELOPER_ASSISTANT_PROJECT_ID } from './assistant-workspace';
 import type { Project } from './workflow-types';
 import { createStudioControlHandler, STUDIO_CONTROL_ENTRY_ID, studioControlWorkspaceAvailable } from './studio-control';
@@ -49,7 +49,8 @@ import { PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
 import type { AccountWorkspace } from './account-workspace-data';
 import { readProjectHistory } from './project-history';
 import { ProjectProcessManager } from './workflow-process-client';
-import { permissionTarget, projectAccess } from './project-access-node';
+import { permissionTarget as identifyProject, projectAccess } from './project-access-node';
+import { backgroundModels } from './services/background-models';
 
 interface RuntimeScope {
   workspace?: AccountWorkspace;
@@ -58,12 +59,6 @@ interface RuntimeScope {
   usage: ProjectUsageService;
   schedules?: WorkflowScheduleRuntime;
   processes?: ProjectProcessManager;
-}
-
-function usesStudioModel(project: Pick<Project,'fields'|'entrypoints'>, operation: string): boolean {
-  const fields = project.entrypoints?.find(item => item.id === operation)?.fields ?? [];
-  return [...(project.fields ?? []), ...fields].some(field =>
-    (field as { userSetting?: { key?: string } }).userSetting?.key === 'agent.model');
 }
 
 export function createProjectRuntime(context: vscode.ExtensionContext, account: AccountController): Launcher {
@@ -90,16 +85,26 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     syncUserSettings();
   });
   const userModelsChanged = account.onDidChangeUserModels?.(syncUserSettings);
-  account.authorizeBackgroundModels = async (project, signal) => {
+  const permissionTarget = (directory:string, id:string, name:string, instance?:Project['folderBot']) =>
+    identifyProject(directory,id,name,instance,root => {
+      const uri = vscode.Uri.file(root).toString();
+      return account.workspace?.()?.readHistory().imported.find(item => item.uri === uri && item.id === id);
+    });
+  account.authorizeBackgroundModels = async (project, signal, interactive, selection) => {
+    if (backgroundModels(project, [], selection)?.size === 0) return true;
     if (!account.grants) return false;
     await account.loadUserModels();
     const target = await permissionTarget(project.folderPath, project.id, project.name, project.folderBot);
-    const model = account.getUserAgentModels()[0];
-    if (!model) return true;
-    if (!await account.grants.allows(target, 'background', true, signal)) return false;
-    return account.grants.allows(target, model.source === 'system' ? 'system' : 'custom', true, signal);
+    const required = backgroundModels(project, account.getUserAgentModels(), selection);
+    if (!required || !interactive && required.has('system') && !account.getAiConnection()) return false;
+    if (!await account.grants.allows(target, 'background', interactive, signal, true)) return false;
+    for (const capability of required) {
+      if (!await account.grants.allows(target, capability, interactive, signal, true)) return false;
+    }
+    return true;
   };
-  const attachAccess = async (session: WebSession, project: Pick<Project,'id'|'folderPath'|'name'|'folderBot'>, background: boolean, trustedBuiltin: boolean, signal: AbortSignal) => {
+  const attachAccess = async (session: WebSession, project: Pick<Project,'id'|'folderPath'|'name'|'folderBot'>, background: boolean, trustedBuiltin: boolean, signal: AbortSignal,
+    disconnectWebApp?: () => void) => {
     if (session.ready.projectAuthorizationProtocolVersion !== 1) {
       if (session.ready.userSettingsProtocolVersion === 1) {
         session.updateUserSettings(readUserSettings([]));
@@ -111,6 +116,12 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     const identify = () => permissionTarget(project.folderPath,project.id,project.name || path.basename(project.folderPath),project.folderBot);
     const target = await identify();
     const access = await projectAccess({target, grants:account.grants, trustedBuiltin, background, signal,
+      onRotation: (capability,connections) => {
+        if (signal.aborted || !sessions.has(session)) return;
+        if (!capability || capability === 'account') disconnectWebApp?.();
+        if (capability !== 'custom') session.updateAuth(...connections);
+        if (!capability || capability === 'custom' || capability === 'background') syncUserSettings();
+      },
       current: async () => vscode.workspace.isTrusted && JSON.stringify(await identify()) === JSON.stringify(target)});
     sessions.set(session,access);
     void session.closed.then(() => { sessions.delete(session); access.close(); });
@@ -151,17 +162,12 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         } catch (error) { await session.close(); throw error; }
       } finally { signal.removeEventListener('abort', abort); }
     }, error => console.warn('Studio Workflow scheduler:', error instanceof Error ? error.message : 'unknown error'),
-    async ({target,entrypointId}, signal) => {
+    async ({target,entrypointId,paramValues}, signal) => {
       const runtime = await selectedRuntime();
       const inspected = await inspectProjectCli(target.directory,runtime.nodePath,signal,undefined,undefined,vscode.env.language,false,runtime,authRoot);
       const project = inspected.projects.find(p=>p.id===target.projectId && p.entryId===target.entryId);
-      if (!project) return false;
-      if (!usesStudioModel(project,entrypointId)) return true;
-      await account.loadUserModels();
-      const model = account.getUserAgentModels()[0];
-      const identity = await permissionTarget(target.directory,target.projectId,project.name);
-      return !!model && !!await account.grants?.allows(identity,'background',false,signal) &&
-        !!await account.grants?.allows(identity,model.source==='system'?'system':'custom',false,signal);
+      if (!project || !account.authorizeBackgroundModels) return false;
+      return account.authorizeBackgroundModels({ ...project, folderPath: target.directory }, signal, false, {entrypointId,paramValues}).catch(() => false);
     });
   let activeScope: RuntimeScope | undefined;
   const retireScope = () => {
@@ -250,10 +256,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return prepareAssistantApplication({
         templateDir: path.join(extensionDirectory, 'dist', 'developer-assistant'),
         storageDir: data,
-        dependencySources: [
-          path.join(process.env.STUDIO_STEAMHARNESS_SOURCE || path.resolve(studioRoot, '..'), 'studio', 'build-in', 'build-in-developer-assistant'),
-          path.join(process.env.STUDIO_STEAMHARNESS_SOURCE || path.join(studioRoot, '..', 'workflow'), 'build-in', 'build-in-developer-assistant'),
-          path.join(studioRoot, 'vendor', 'developer-assistant')],
+        dependencySources: assistantDependencySources(studioRoot),
       });
     }));
   };
@@ -434,8 +437,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       const target = { directory: await realpath(project.folderPath), projectId: project.id, entryId: project.entryId, version: project.manifest.version };
       await workflowSchedules.verifyTarget(target).catch(error => { throw new Error(error.message === 'authorization-changed' ? t('Trust this project folder before running it.') : t('The project entry has changed or is no longer available.')); });
       scope.lifetime.signal.throwIfAborted();
-      openProjectSchedules(context, workflowSchedules, project, target, openRun, scope.lifetime.signal, async entrypoint => {
-        return !usesStudioModel(project,entrypoint) || !!await account.authorizeBackgroundModels?.(project, scope.lifetime.signal);
+      openProjectSchedules(context, workflowSchedules, project, target, openRun, scope.lifetime.signal, async selection => {
+        return !!await account.authorizeBackgroundModels?.(project, scope.lifetime.signal, true, selection);
       });
     },
     readLocalProjectId: async directory => (await readProjectDeclarationFromDirectory(directory)).projectId,
@@ -624,9 +627,15 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         const manager = options?.embedded ? scope.processes : undefined;
         // Schedule workers must never inherit an interactive project's model lease.
         let studioControl: StudioControlConfiguration | undefined;
-        const assistantAggregate = project.id === DEVELOPER_ASSISTANT_PROJECT_ID && projectDirectory === await realpath(await assistantDirectory(scope.data))
-          && project.entries.some(entry => entry.entryId === STUDIO_CONTROL_ENTRY_ID && entry.type === 'workflow');
-        if (!project.folderBot && (project.assistant || assistantAggregate)) {
+        // A project can declare the same ID and entry names as a built-in.
+        // Establish ownership before handing out any bridge or model access.
+        const builtin = !project.folderBot && isBuiltinProjectDirectory(project.folderPath);
+        const trustedAssistant = builtin && project.id === DEVELOPER_ASSISTANT_PROJECT_ID &&
+          projectDirectory === await realpath(await assistantDirectory(scope.data));
+        const trustedAnalysis = builtin && project.id === ANALYSIS_PROJECT_ID &&
+          projectDirectory === await realpath(await analysisDirectory(scope.data));
+        const assistantAggregate = project.entries.some(entry => entry.entryId === STUDIO_CONTROL_ENTRY_ID && entry.type === 'workflow');
+        if (trustedAssistant && (project.assistant || assistantAggregate)) {
           const directory = project.assistant ? await assistantDirectory() : project.folderPath;
           const assistantScope = (managedWorkspace ? workspaceAssistant : assistant) ?? { workdir: directory, roots };
           if (!studioControlWorkspaceAvailable(assistantScope, roots)) { throw new Error(t('Studio Control workspace is no longer available.')); }
@@ -637,7 +646,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
             environment: { PATH: nodeRuntimeEnvironment(runtime).PATH!, ...createProjectCliEnvironment({}, undefined, runtime, authRoot), STEAMHARNESS_LOCAL_ACCOUNT_KEY: scope.workspace?.owner ?? 'local', ...(runtime.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
             inheritEnvironment: ['STEAMHARNESS_STUDIO_CONTROL_BRIDGE_URL', 'STEAMHARNESS_STUDIO_CONTROL_BRIDGE_TOKEN'], timeout: 30_000,
           }) };
-        } else if (project.id === ANALYSIS_PROJECT_ID && project.projectType === 'kanban') {
+        } else if (trustedAnalysis && project.projectType === 'kanban') {
           bridge = await startStudioControlBridge(createStudioAnalysisHandler(() => readAnalysis(scope), runSignal), runSignal);
           studioControl = { url: bridge.url, token: bridge.token };
         }
@@ -680,10 +689,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         }
         const entries = session.ready.project.entries;
         const background = !!project.folderBot?.background || options?.background === true;
-        const trustedBuiltin = !project.folderBot && isBuiltinProjectDirectory(projectDirectory) && (
-          project.id === DEVELOPER_ASSISTANT_PROJECT_ID && projectDirectory === await realpath(await assistantDirectory(scope.data)) ||
-          project.id === ANALYSIS_PROJECT_ID && projectDirectory === await realpath(await analysisDirectory(scope.data)));
-        const access = await attachAccess(session,project,background,trustedBuiltin,runSignal).catch(async error=>{await session.close();throw error;});
+        const trustedBuiltin = trustedAssistant || trustedAnalysis;
+        let disconnectWebApp: (() => void) | undefined;
+        const access = await attachAccess(session,project,background,trustedBuiltin,runSignal,() => disconnectWebApp?.()).catch(async error=>{await session.close();throw error;});
         const restrictedConfigurations = session.ready.restrictedConfigurationEntries?.some(entryId => entries.some(entry => entry.entryId === entryId));
         // Hosted Web Apps keep their provider-scoped session. An aggregate with
         // restricted configurations also needs the project account for role checks.
@@ -725,9 +733,16 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         const webAppFailed = () => {
           if (!runSignal.aborted) void vscode.window.showErrorMessage(t('Could not connect the Web application to your account. Check the Server configuration and retry.'));
         };
+        disconnectWebApp = () => {
+          if (!hostedEntry) return;
+          connectedWebAppEntry = undefined;
+          // This also aborts a provider exchange still in flight and disposes its old session.
+          void syncWebApp(undefined).catch(webAppFailed);
+        };
         const connectPlatform = async (purpose: 'project' | 'ai' | 'web-app', entryId: string, interactive = true, isCurrent = () => true) => {
           assertAvailable(); runSignal.throwIfAborted();
           if (!isCurrent()) return;
+          if (background && purpose !== 'ai') return;
           if (!access && (purpose !== 'web-app' || interactive)) throw new Error(t('Update the project CLI to use Studio account or model access.'));
           if (purpose === 'ai') {
             if (session.ready.systemAiConnectionProtocolVersion !== 2) throw new Error(t('Update the project CLI to connect to System AI.'));
@@ -754,7 +769,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
             if (!connection) { await vscode.commands.executeCommand('studio.openLogin'); return; }
             if (!same(connection, account.getConnection())) return;
             if (purpose === 'project') { projectConnection = connection; await syncAuthentication(true); }
-            else if (hostedEntry === entryId && await access!.allowed('account',interactive && !background)) await syncWebApp(connection, true);
+            else if (hostedEntry === entryId && await access!.allowed('account',interactive && !background) &&
+              isCurrent() && hostedEntry === entryId && same(connection,account.getConnection())) await syncWebApp(connection, true);
           }
         };
         if (account.platform) session.connectPlatform = connectPlatform;

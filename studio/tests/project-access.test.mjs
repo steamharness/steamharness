@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import chinese from '../extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json' with {type:'json'};
 import test from 'node:test';
 import { build } from 'esbuild';
+import { backgroundModels } from '../extensions/studio-workstation/src/services/background-models.ts';
 
 const bundle = await build({stdin:{contents:`export * from './project-access-node'; export * from './project-grants'; export * from './localization'; export * from './conversation-viewer';`,
   resolveDir: fileURLToPath(new URL('../extensions/studio-workstation/src/', import.meta.url))},
@@ -35,6 +39,100 @@ test('permission is bound to account, canonical directory, origin and requested 
   for (const change of [{id:'other'},{directory:'/copy'},{source:'store'}]) assert.equal(await ask({...target,...change}),false);
   for (const capability of ['account','system','background']) assert.equal(await ask(target,capability),false);
   f.switchOwner();assert.equal(await ask(target),false);assert.deepEqual(await f.grants.list(),[]);
+});
+
+test('allow once does not migrate to a parallel host or a background worker', async t => {
+  const f = fixture(t), parallel = new AbortController();
+  f.select('Allow once');
+  assert.equal(await f.grants.allows(target,'custom',true,f.signal),true);
+  assert.equal(await f.grants.allows(target,'custom',false,parallel.signal),false);
+  assert.equal(await f.grants.allows(target,'custom',false,f.signal,true),false);
+  assert.equal(await f.grants.allows(target,'custom',true,parallel.signal,true),true);
+  assert.equal(await f.grants.allows(target,'custom',false,f.signal,true),true);
+  parallel.abort();
+  assert.equal(await f.grants.allows(target,'custom',false,f.signal,true),false);
+  assert.equal(await f.grants.allows(target,'custom',false,f.signal),true);
+  assert.equal(f.prompts,2);
+});
+
+test('scheduled operations use the selected field, fixed model policy and explicit provider, never a missing fallback', () => {
+  const field = { name:'model', userSetting:{ key:'agent.model' } };
+  const project = { fields:[field], entrypoints:[{ id:'run', fields:[field] },{ id:'local',fields:[] }] };
+  const models = [custom,{id:'official',source:'system'}];
+  const ask = (model,entrypointId='run',p=project) => backgroundModels(p,models,{entrypointId,paramValues:{model}});
+  assert.deepEqual([...ask('official')],['system']);
+  assert.deepEqual([...ask('')],['custom']);
+  assert.equal(ask('removed'),undefined);
+  assert.deepEqual([...ask('','local')],[]);
+  assert.deepEqual([...ask('','run',{ ...project, agentModelPolicy:{ allowThirdParty:false } })],['system']);
+  assert.deepEqual([...ask('official','run',{fields:[{...field,userSetting:{...field.userSetting,mode:'fixed'}}]})],['custom']);
+});
+
+test('only host-recorded Store upgrades retain a grant across directory replacement', async t=>{
+  const parent=await mkdtemp(path.join(tmpdir(),'project-source-'));
+  t.after(()=>rm(parent,{recursive:true,force:true}));
+  const root=path.join(parent,'app'); await mkdir(root);
+  const file=path.join(root,'steamharness.json');
+  const save=doc=>writeFile(file,JSON.stringify(doc));
+  const identify=receipt=>mod.exports.permissionTarget(root,'demo','Example',undefined,()=>receipt);
+  const doc={id:'demo',version:'1.0.0'};
+  await save(doc); const original=await identify();
+  await save({version:doc.version}); assert.notEqual((await identify()).source,original.source);
+  await rm(file); assert.notEqual((await identify()).source,original.source);
+  await rename(root,root+'-old'); await mkdir(root); await save(doc);
+  assert.notEqual((await identify()).source,original.source);
+  const storeInstall={entryId:'entry',origin:'https://store.invalid',releaseId:'v1'};
+  const receipt={...doc,storeRelease:{entryId:'entry',releaseId:'v1'}};
+  await save({...doc,storeInstall}); const installed=await identify(receipt);
+  assert.notEqual((await identify()).source,installed.source);
+  await rename(root,root+'-v1');await mkdir(root);
+  await save({...doc,version:'1.1.0',storeInstall:{...storeInstall,releaseId:'v2'}});
+  assert.notEqual((await identify(receipt)).source,installed.source);
+  const next={...doc,version:'1.1.0',storeRelease:{entryId:'entry',releaseId:'v2'}};
+  assert.equal((await identify(next)).source,installed.source);
+  await save({...doc,version:'1.1.0',storeInstall:{...storeInstall,releaseId:'v2',origin:'https://other.invalid'}});
+  assert.notEqual((await identify(next)).source,installed.source);
+});
+
+test('revoked model bearers cannot ask again or become usable when a fresh grant is approved', async t=>{
+  const f=fixture(t); f.select('Always allow');
+  let valid=true, calls=0;
+  const relay=await projectAccess({...f,target,current:async()=>valid,fetcher:async()=>{calls++;return new Response('ok');}});
+  const token=()=>relay.settings(settings).agent.models[0];
+  const send=model=>request(model.baseUrl+'/chat/completions',model.apiKey,model.model);
+  const first=token(); assert.equal((await send(first)).status,200);
+  await f.grants.revoke((await f.grants.list())[0].id);
+  assert.equal((await send(first)).status,403); assert.equal(f.prompts,1);
+  const second=token(); assert.notEqual(first.apiKey,second.apiKey);
+  assert.equal((await send(second)).status,200); assert.equal((await send(first)).status,403);
+  f.switchOwner(); assert.equal((await send(second)).status,403); assert.equal(f.prompts,2);
+  const third=token(); valid=false; assert.equal((await send(third)).status,403);
+  valid=true; assert.equal((await send(third)).status,403); assert.equal(calls,2);
+});
+
+test('revoking System AI while looking up a credential aborts the turn and rotates both proxy tokens',async t=>{
+  const f=fixture(t);f.select('Always allow');
+  const issued={id:'plan',providerType:'openai-responses',models:['one'],proxyPath:'/api/ai/proxy/v1',credentialToken:'private'};
+  const pending=Promise.withResolvers(), release=Promise.withResolvers();
+  let reads=0,posts=0,rotated;
+  const relay=await projectAccess({...f,target,current:async()=>true,onRotation:(_,keys)=>{rotated=keys;},fetcher:async(url,options)=>{
+    if (options.method==='POST') {posts++;return new Response('unexpected');}
+    if (++reads===2) {pending.resolve(options.signal);await release.promise;}
+    return Response.json({errCode:0,data:{credentials:[issued]}});
+  }});
+  const [,ai]=relay.auth(undefined,connection);
+  const read=key=>request(ai.serverUrl+'/api/ai/catalog',key);
+  const catalog=await (await read(ai.accessToken)).json();
+  const entry=catalog.data.credentials[0];
+  const run=()=>request(ai.serverUrl+entry.proxyPath+'/responses',entry.credentialToken,'one');
+  const job=run(); const signal=await pending.promise;
+  await f.grants.revoke((await f.grants.list())[0].id);
+  assert.ok(signal.aborted); release.resolve();
+  assert.equal((await job).status,403);assert.equal(posts,0);
+  assert.notEqual(rotated[1].accessToken,ai.accessToken);
+  assert.equal((await read(ai.accessToken)).status,403);
+  assert.equal((await read(rotated[1].accessToken)).status,200);
+  assert.equal((await run()).status,403);assert.equal(posts,0);
 });
 test('conversation identity contains only the avatar; account roles and credentials stay in the host',()=>{
   const avatarUrl='data:image/webp;base64,YWJj';

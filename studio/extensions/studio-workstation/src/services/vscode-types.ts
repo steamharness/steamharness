@@ -174,8 +174,8 @@ export interface InternalAccount {
   waitForWorkspaceAccount?: () => Promise<unknown> | undefined;
   getConnection?: () => ProjectConnection | undefined;
   getAiConnection?: () => ProjectConnection | undefined;
-  getUserAgentModels?: () => readonly { source: 'system' | 'third-party' }[];
-  authorizeBackgroundModels?: (project: Pick<LocalProject, 'id' | 'folderPath' | 'name' | 'folderBot'>, signal: AbortSignal) => Promise<boolean>;
+  getUserAgentModels?: () => readonly { id?: string; source: 'system' | 'third-party' }[];
+  authorizeBackgroundModels?: (project: LocalProject, signal: AbortSignal, interactive: boolean) => Promise<boolean>;
   open?: () => unknown;
   onDidChange?: (listener: () => void) => VscodeDisposable;
   registerSectionProvider?: (provider: AccountSectionProvider) => VscodeDisposable;
@@ -233,6 +233,7 @@ export interface InternalLayerHost {
     recentFolderUris?(): string[];
     inspect(paths:string[],options:{signal:AbortSignal}):Promise<{projects:LocalProject[]}>;
     start(project:LocalProject & {uri:string},surface:'editor',signal:AbortSignal,options?: { background?: boolean; backgroundBotCredentials?: BackgroundBotCredentialAccess }):Promise<{
+      ready?: { projectAuthorizationProtocolVersion?: number };
       hostTurn?(entryId:string,input:Record<string,unknown>):Promise<unknown>;
       connectPlatform?(purpose:'ai',entryId:string,interactive:false):Promise<void>;
       onExit(callback:()=>void):VscodeDisposable; close():Promise<void>;
@@ -254,6 +255,7 @@ export interface InternalLayerHost {
 }
 
 export interface LocalProject {
+  agentModelPolicy?: { allowThirdParty?: boolean };
   id:string; name:string; aggregateName:string; entryId:string; defaultEntry:string; folderPath:string; projectType:string;
   entries:{entryId:string;type:string;folderContext?:boolean}[]; fields:unknown[]; conversation?:{attachments?:{images?:boolean}};
   runtime?: { folderBotProfileVersion?: number };
