@@ -140,7 +140,7 @@ test("a Web LLM Bot shows an approved image read before its answer without addin
   const bodies: string[] = [];
   t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
     bodies.push(String(init?.body));
-    return bodies.length === 1 ? llmToolSSE("openai-responses", "read", { path: file }) : llmSSE("openai-responses", "Done");
+    return bodies.length === 1 ? llmToolSSE("openai-responses", "read", { path: file, offset: 1, limit: 1, byteOffset: 0 }) : llmSSE("openai-responses", "Done");
   });
   const run = context("view-image");
   run.metadata = { executionWorkdir: directory };
@@ -149,6 +149,10 @@ test("a Web LLM Bot shows an approved image read before its answer without addin
   await withProjectConfiguration(snapshot, async () => {
     const output = await bot.workflow.run(input("image"), run);
     assert.match(bodies[0]!, /Markdown image syntax/);
+    const read = JSON.parse(bodies[0]!).tools.find((tool: { name: string }) => tool.name === "read");
+    assert.equal(read.strict, false);
+    assert.deepEqual(read.parameters.required, ["path"]);
+    assert.ok(bodies[1]!.includes(data));
     assert.equal(output.items[0]?.metadata?.partType, "tool");
     assert.deepEqual((output.items[0]?.content as any).output.content, [{ type: "image", data, mimeType: "image/png" }]);
     assert.equal(output.items[1]?.content, "Done");

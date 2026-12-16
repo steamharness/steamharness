@@ -11,8 +11,13 @@ description: "配置工具范围，保存上下文，并处理压缩、停止与
 
 ## 自带工具
 
-默认本机编码工具的 `read` 按字节限制输出，可读取 8 MiB 之后的行。完整行用 `offset: nextOffset` 续读，超长行或原始文本用 `byteOffset: nextByteOffset`（UTF-8 字节偏移），此模式省略行 `offset` 和 `limit`。配置 `session.environment` 时，同一字节续读入口通过该环境读取，也适用于没有 shell 的只读子代理。`grep`、`find`、`ls` 返回截断标记与 `nextOffset`；长匹配行只返回预览，可用 `read` 获取全文。`bash` 输出按 UTF-8 字节限制并明确标记截断，超时或取消说明保留在尾部；需要完整日志时先重定向到文件再读取。
+用 `read` 查看本地图片时，只需传 `path`。工具会整张读取 PNG、JPEG、GIF 或 WebP 图片，忽略 `offset`、`limit` 和 `byteOffset`。每张图片不能超过 10 MiB。
 
+读取文本时，本机 `read` 按字节限制每页输出，可读取 8 MiB 之后的行。用 `offset` 和 `limit` 指定行范围，用 `offset: nextOffset` 续读。读取超长行或原始文本时，只传路径和 `byteOffset`，从 `0` 开始，用 `nextByteOffset` 返回的 UTF-8 字节偏移续读。
+
+如果模型在指定行范围时还传了 `byteOffset: 0`，`read` 按行读取。传入 `byteOffset` 时，值为 `0` 的 `offset` 和 `limit` 视为省略。非零字节偏移不能与行范围混用。配置 `session.environment` 后，`read` 通过该环境读取文件，没有 shell 的只读子代理也能按字节续读。
+
+`grep`、`find`、`ls` 返回截断标记与 `nextOffset`；长匹配行只返回预览，可用 `read` 获取全文。`bash` 输出按 UTF-8 字节限制并明确标记截断，超时或取消说明保留在尾部；需要完整日志时先重定向到文件再读取。
 
 内置工具包括 `read`、`write`、`edit`、`bash`、`grep`、`find`、`ls`、`sleep`、`runtime_info`，以及只在 plan 模式提供的 `ask_user`。模型用 `ask_user` 中途向用户提问，运行暂停等回答，回答后继续同一份计划；每次可问多题，每题可带选项、多选或自定义回答。添加工具时，编程式运行用 `extraTools`，workflow 节点用 [createAgentNode](/core-api/create-agent-node) 的 `createTools`。
 

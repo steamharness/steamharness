@@ -409,6 +409,9 @@ function createCustomModel(
     api: CUSTOM_API_ID,
     provider: providerId,
     baseUrl: options.baseUrl ?? "",
+    // Have pi send strict: false for ordinary functions. Omitting strict lets
+    // Responses make optional fields (including mutually exclusive ones) required.
+    ...(options.apiKind === "openai-responses" && { compat: { supportsStrictMode: true } }),
     reasoning: attributes?.reasoning ?? true,
     input: modalities.length ? modalities : ["text"],
     cost: attributes?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },

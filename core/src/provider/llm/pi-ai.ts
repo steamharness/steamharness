@@ -35,6 +35,8 @@ export class PiAiLLMProvider implements LLMProvider {
     this.model = {
       id: options.model, name: attributes?.name ?? options.model,
       provider: "steamharness-llm", api: adapter.api, baseUrl,
+      // Like Agent, send explicit strict: false for ordinary Responses tools.
+      ...(adapter.api === "openai-responses" && { compat: { supportsStrictMode: true } }),
       input: attributes?.input ? [...attributes.input] : ["text", "image"],
       reasoning: attributes?.reasoning ?? false,
       thinkingLevelMap: attributes?.thinkingLevelMap,

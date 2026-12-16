@@ -426,6 +426,27 @@ test("remote environment tools target the supplied filesystem and always clean u
   assert.equal(await readFile(path.join(directory, "remote.txt"), "utf8"), "remote");
 });
 
+test("environment read delegates images with filled-in pagination to the native image reader", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "agent-environment-image-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  await writeFile(path.join(directory, "preview.png"), data, "base64");
+  const env = new NodeExecutionEnv({ cwd: directory });
+  const f = agent({ environment: { id: env.id, label: "Image fixture", open: () => env } });
+  f.instance.state.tools = [tool("read", async () => { throw new Error("Local fallback is forbidden"); })];
+  f.provider.setResponses([ai.fauxAssistantMessage([ai.fauxToolCall("read", {
+    path: "preview.png", offset: 1, limit: 1, byteOffset: 0,
+  })], { stopReason: "toolUse" }), request => {
+    const result = request.messages.find(message => message.role === "toolResult");
+    assert.deepEqual(result?.content[0], { type: "image", mimeType: "image/png", data });
+    return ai.fauxAssistantMessage("Read image");
+  }]);
+  const run = f.instance.prompt("Read the image");
+  t.after(async () => { f.lease.resolve(); await run; await f.instance.close(); });
+  await until(() => f.snapshot()?.turns.some(turn => turn.status === "done"));
+  assert.equal(f.provider.state.callCount, 2);
+});
+
 test("environment read continues a long multilingual line using the same filesystem without local or shell fallback", async t => {
   const directory = await mkdtemp(path.join(tmpdir(), "agent-environment-read-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -437,14 +458,14 @@ test("environment read continues a long multilingual line using the same filesys
   let recovered = "", reads = 0;
   const respond = (request: ai.TranscriptContext): ai.AssistantMessage => {
     const result = request.messages.filter(message => message.role === "toolResult").at(-1);
-    if (!result) return ai.fauxAssistantMessage([ai.fauxToolCall("read", { path: "long.txt", offset: 2 })], { stopReason: "toolUse" });
+    if (!result) return ai.fauxAssistantMessage([ai.fauxToolCall("read", { path: "long.txt", offset: 2, byteOffset: 0 })], { stopReason: "toolUse" });
     assert.notEqual(result.isError, true, JSON.stringify(result));
     const content = result.content[0]!;
     assert.equal(content.type, "text");
     recovered += content.type === "text" ? content.text : ""; reads++;
     const details = (result as unknown as { details: { nextByteOffset?: number } }).details;
     if (details.nextByteOffset !== undefined) return ai.fauxAssistantMessage([ai.fauxToolCall("read", {
-      path: "long.txt", byteOffset: details.nextByteOffset,
+      path: "long.txt", byteOffset: details.nextByteOffset, offset: 0, limit: 0,
     })], { stopReason: "toolUse" });
     assert.equal(recovered, body);
     return ai.fauxAssistantMessage("Read complete");

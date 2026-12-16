@@ -11,8 +11,13 @@ Create the runtime with [createAgent](/en/core-api/create-agent). The sections b
 
 ## Your own tools
 
-Local coding-tool `read` bounds output by bytes and can reach lines beyond 8 MiB. Continue complete lines with `offset: nextOffset`, or long lines and raw text with `byteOffset: nextByteOffset` (UTF-8 bytes), omitting line `offset` and `limit`. With `session.environment`, the same byte reads use that environment, including read-only children without shell access. `grep`, `find` and `ls` report truncation and `nextOffset`; long matching lines are previews that can be read in full with `read`. Shell output is bounded by UTF-8 bytes with an explicit truncation marker; timeout and cancellation diagnostics remain visible. Redirect verbose commands to a file when their complete output is needed.
+To view a local image with `read`, pass just `path`. The tool reads the entire PNG, JPEG, GIF or WebP image and ignores `offset`, `limit` and `byteOffset`. Each image must be at most 10 MiB.
 
+For text, local `read` limits each page by byte count and can reach lines beyond 8 MiB. Specify a line range with `offset` and `limit`, then continue with `offset: nextOffset`. For long lines or raw text, pass just the path and `byteOffset`. Start at `0` and continue with the UTF-8 byte offset returned in `nextByteOffset`.
+
+If the model includes `byteOffset: 0` with a line range, `read` uses the line range. When `byteOffset` is present, `read` treats zero values for `offset` and `limit` as omitted. You cannot combine a nonzero byte offset with a line range. With `session.environment`, `read` uses that environment, so even read-only child agents without shell access can continue by byte offset.
+
+`grep`, `find` and `ls` report truncation and `nextOffset`; long matching lines are previews that can be read in full with `read`. Shell output is bounded by UTF-8 bytes with an explicit truncation marker; timeout and cancellation diagnostics remain visible. Redirect verbose commands to a file when their complete output is needed.
 
 The built-in tools are `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `sleep` and `runtime_info`, plus `ask_user` in plan mode. The model uses `ask_user` to ask one or more questions, with optional choices, multiple selections or free text. The run pauses for the answer and continues the same plan. To add tools, use `extraTools` on a programmatic runtime, or [createAgentNode](/en/core-api/create-agent-node)'s `createTools` inside a workflow.
 

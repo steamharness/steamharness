@@ -9,6 +9,7 @@ import {
   readAgentQuestions,
 } from "./ask";
 import type { AgentQuestion } from "./types";
+import { isReadImagePath, textReadArguments, type ReadArguments } from "./read-arguments";
 import { pageInteger } from "./result-pages";
 import { setTimeout as delay } from "node:timers/promises";
 import { readAgentRuntimeInfo, readRuntimeInfo, type ProjectRuntimeInfo } from "../runtime-info";
@@ -242,21 +243,20 @@ function createReadTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolSc
     name: "read",
     label: "Read",
     description:
-      "Read a text file or view a PNG, JPEG, GIF or WebP image. Paths are relative to the working directory. For images, supply only the path. Text returns numbered lines; use offset and limit for line ranges. Results are byte-bounded. Continue with the returned nextOffset, or byteOffset=nextByteOffset for a long line. byteOffset mode returns unnumbered text and supports reading an entire long line without bash.",
+      "Read a text file or view a PNG, JPEG, GIF or WebP image. Paths are relative to the working directory. Images are always read whole; only the path is needed. Text returns numbered lines; use offset and limit for line ranges. Results are byte-bounded. Continue with the returned nextOffset, or byteOffset=nextByteOffset for a long line. byteOffset mode returns unnumbered text and supports reading an entire long line without bash.",
     parameters: Type.Object({
       path: Type.String({ description: "File path to read." }),
       offset: Type.Optional(Type.Number({ description: "1-based first line to return." })),
       limit: Type.Optional(Type.Number({ description: "Maximum number of lines." })),
       byteOffset: Type.Optional(Type.Number({ description: "Zero-based UTF-8 byte offset for continuation, or 0 to start reading raw text. Omit offset and limit in this mode." })),
     }),
-    async execute(_toolCallId: string, params: { path: string; offset?: number; limit?: number; byteOffset?: number }) {
+    async execute(_toolCallId: string, params: ReadArguments) {
       const file = await resolveInsideScope(scope, params.path);
       const stats = await fs.stat(file);
       if (stats.isDirectory()) {
         throw new Error(`${params.path} is a directory; use the ls tool.`);
       }
-      if (/\.(?:png|jpe?g|gif|webp)$/i.test(file)) {
-        if (params.byteOffset !== undefined || params.offset !== undefined || params.limit !== undefined) throw new Error("Read images without offset, limit or byteOffset.");
+      if (isReadImagePath(file)) {
         if (!stats.isFile() || stats.size > OPENAI_IMAGE_MAX_BYTES) throw new Error(`Read a regular image file of at most ${OPENAI_IMAGE_MAX_BYTES / 1024 / 1024} MiB.`);
         const handle = await fs.open(file, "r");
         try {
@@ -268,11 +268,11 @@ function createReadTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolSc
         } finally { await handle.close(); }
       }
 
-      const offset = pageInteger(params.offset, 1, "offset", 1, Number.MAX_SAFE_INTEGER);
-      const limit = Math.min(1000, pageInteger(params.limit, DEFAULT_READ_LIMIT, "limit", 1, Number.MAX_SAFE_INTEGER));
-      const raw = params.byteOffset !== undefined;
-      if (raw && (params.offset !== undefined || params.limit !== undefined)) throw new Error("Use byteOffset without offset or limit.");
-      const start = raw ? pageInteger(params.byteOffset, 0, "byteOffset", 0, stats.size) : await findLineByteOffset(file, offset);
+      const input = textReadArguments(params);
+      const offset = pageInteger(input.offset, 1, "offset", 1, Number.MAX_SAFE_INTEGER);
+      const limit = Math.min(1000, pageInteger(input.limit, DEFAULT_READ_LIMIT, "limit", 1, Number.MAX_SAFE_INTEGER));
+      const raw = input.byteOffset !== undefined;
+      const start = raw ? pageInteger(input.byteOffset, 0, "byteOffset", 0, stats.size) : await findLineByteOffset(file, offset);
       const page = await readFileBytePage(file, start, stats.size, raw ? undefined : limit);
       const lines = page.text.endsWith("\n") ? page.text.slice(0, -1).split("\n") : page.text.split("\n");
       const body = raw ? page.text : lines.map((line, index) => `${offset + index}\t${line}`).join("\n");

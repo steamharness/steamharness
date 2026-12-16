@@ -2,6 +2,7 @@ import { Type } from "@earendil-works/pi-ai";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { getOrThrow, type ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Context } from "@earendil-works/chord/context";
+import { isReadImagePath, textReadArguments, type ReadArguments } from "./read-arguments";
 import { pageInteger } from "./result-pages";
 
 const PAGE_BYTES = 38_000;
@@ -18,9 +19,11 @@ export function withEnvironmentByteReads(tool: ToolRegistration): ToolRegistrati
       byteOffset: { type: "integer", minimum: 0, description: "UTF-8 byte offset for long-line continuation. Omit offset and limit. Use nextByteOffset returned by the previous read." },
     } }),
     async execute(args, api, context) {
-      const input = args as { path: string; byteOffset?: number; offset?: number; limit?: number };
+      const params = args as ReadArguments;
+      if (isReadImagePath(params.path)) return tool.execute({ path: params.path }, api, context);
+      const input = textReadArguments(params);
       if (input.byteOffset === undefined) {
-        const result = await tool.execute(args, api, context);
+        const result = await tool.execute(input, api, context);
         const truncation = (result.details as { truncation?: { firstLineExceedsLimit?: boolean; outputBytes?: number } } | undefined)?.truncation;
         if (!truncation?.firstLineExceedsLimit || api.env === undefined) return result;
         // Give read-only children an executable continuation for the partial line.
@@ -36,7 +39,6 @@ export function withEnvironmentByteReads(tool: ToolRegistration): ToolRegistrati
               ? { ...diagnostic, message: `Long line truncated. Continue read with byteOffset=${nextByteOffset}; omit offset and limit.` } : diagnostic) };
         } finally { await reader.close(context); }
       }
-      if (input.offset !== undefined || input.limit !== undefined) throw new Error("Use byteOffset without offset or limit.");
       if (api.env === undefined) throw new Error("No execution environment is available.");
       const absolute = await resolveReadPath(api.env, input.path, context);
       const reader = getOrThrow(await api.env.openBinaryReader(absolute, undefined, context));

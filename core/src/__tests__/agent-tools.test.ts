@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { Type } from "@earendil-works/pi-ai";
+import { createPiRuntime } from "../agent/pi";
 import { createBuiltinAgentTools } from "../agent/tools";
+import { llmSSE } from "./fixtures/llm-sse";
 
 async function fixture(run: (tools: ReturnType<typeof createBuiltinAgentTools>, directory: string) => Promise<void>) {
   const directory = await mkdtemp(path.join(tmpdir(), "agent-tool-pages-"));
@@ -38,6 +40,26 @@ test("sleep waits without shell access, validates its duration and cancels immed
   });
 });
 
+test("configured Responses requests keep read pagination optional on the wire", async () => {
+  await fixture(async tools => {
+    const runtime = await createPiRuntime({ provider: "configured-test", model: "test", apiKind: "openai-responses",
+      apiKey: "fixture", baseUrl: "https://example.test/v1" });
+    const read = tools.find(tool => tool.name === "read")!;
+    const requests: string[] = [];
+    const response = await runtime.models.streamSimple(runtime.model, {
+      messages: [{ role: "user", content: "Read the image", timestamp: 0 }], tools: [read],
+    }, { fetch: async (_url, init) => {
+      requests.push(String(init?.body));
+      return llmSSE("openai-responses");
+    } }).result();
+    assert.equal(response.stopReason, "stop", response.errorMessage);
+    assert.equal(requests.length, 1);
+    const [tool] = JSON.parse(requests[0]!).tools;
+    assert.equal(tool.strict, false);
+    assert.deepEqual(tool.parameters.required, ["path"]);
+  });
+});
+
 test("read returns a scoped raster as an image block, never binary text or an unbounded file", async () => {
   await fixture(async (tools, directory) => {
     const read = tools.find(tool => tool.name === "read")!;
@@ -47,12 +69,31 @@ test("read returns a scoped raster as an image block, never binary text or an un
     const result = await read.execute("image", { path: path.basename(file) });
     assert.deepEqual(result.content, [{ type: "image", mimeType: "image/png", data }]);
     assert.deepEqual(result.details, { path: file, bytes: Buffer.byteLength(data, "base64") });
-    await assert.rejects(read.execute("outside", { path: "../outside.png" }), /outside the directories/);
-    await assert.rejects(read.execute("page", { path: file, byteOffset: 0 }), /without offset/);
+    const padded = { path: file, byteOffset: 0, offset: 1, limit: 1 };
+    assert.deepEqual(await read.execute("padded", padded), result);
+    assert.deepEqual(await read.execute("byte", { path: file, byteOffset: 12 }), result);
+    assert.deepEqual(await read.execute("lines", { path: file, offset: 5, limit: 10 }), result);
+    await assert.rejects(read.execute("outside", { ...padded, path: "../outside.png" }), /outside the directories/);
     await writeFile(file, "not an image");
-    await assert.rejects(read.execute("invalid", { path: file }), /not a supported/);
+    await assert.rejects(read.execute("invalid", padded), /not a supported/);
     await truncate(file, 11 * 1024 * 1024);
-    await assert.rejects(read.execute("large", { path: file }), /at most/);
+    await assert.rejects(read.execute("large", padded), /at most/);
+  });
+});
+
+test("read ignores zero placeholders without confusing line ranges with raw text", async () => {
+  await fixture(async (tools, directory) => {
+    const read = tools.find(tool => tool.name === "read")!;
+    const file = path.join(directory, "lines.txt");
+    await writeFile(file, "one\ntwo\nthree");
+    const lines = { path: file, offset: 2, limit: 1 };
+    assert.deepEqual(await read.execute("padded", { ...lines, byteOffset: 0 }), await read.execute("lines", lines));
+    for (const byteOffset of [0, 4]) {
+      const bytes = { path: file, byteOffset };
+      assert.deepEqual(await read.execute("padded", { ...bytes, offset: 0, limit: 0 }), await read.execute("bytes", bytes));
+    }
+    await assert.rejects(read.execute("offset", { path: file, offset: 0 }), /offset must be/);
+    await assert.rejects(read.execute("limit", { path: file, byteOffset: 0, limit: -1 }), /limit must be/);
   });
 });
 
@@ -80,7 +121,7 @@ test("read reaches requested lines beyond 8 MiB and bounds a long UTF-8 line wit
     } while (pages < 100);
     assert.ok(pages > 1); assert.equal(recovered, original);
     await assert.rejects(() => read.execute("split", { path: "minified.json", byteOffset: 1 }), /UTF-8 character boundary/);
-    await assert.rejects(() => read.execute("mixed", { path: "minified.json", byteOffset: 0, offset: 1 }), /without offset/);
+    await assert.rejects(() => read.execute("mixed", { path: "minified.json", byteOffset: 6, offset: 1 }), /without offset/);
     await assert.rejects(() => read.execute("bounds", { path: "big.log", offset: 99999 }), /beyond end/);
   });
 });
