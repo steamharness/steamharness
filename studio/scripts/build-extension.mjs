@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { buildDocumentPreviews } from './document-preview.mjs';
-import { checkoutServiceChannel } from '../../shared/service-urls/node.mjs';
+import { normalizeServiceChannel } from '../../shared/service-urls/index.ts';
 import { publicServiceUrls } from '../../shared/service-urls/index.ts';
 import store from '../config/store.json' with { type: 'json' };
 import { copyAssistantTemplate } from './assistant-template.mjs';
@@ -23,6 +23,7 @@ export async function buildExtension({ watch = false } = {}) {
   const monorepo = await resolveMonorepoRoot();
   const [harness, cli] = await Promise.all(['core', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
   await fs.writeFile(path.join(directory, 'dist/project-template-versions.json'), JSON.stringify({ harness: harness.version, cli: cli.version }));
+  const channel = normalizeServiceChannel(process.env.STEAMHARNESS_SERVICE_CHANNEL) ?? 'main';
   const shared = {
     absWorkingDir: directory,
     entryPoints: ['src/extension.ts'],
@@ -32,7 +33,7 @@ export async function buildExtension({ watch = false } = {}) {
     sourcemap: true,
     logLevel: 'info',
     define: { __STEAMHARNESS_STORE_VERIFY_KEY__: JSON.stringify(process.env.STEAMHARNESS_STORE_VERIFY_KEY?.trim() || store.verifyKey),
-      __STEAMHARNESS_SERVICE_CHANNEL__: JSON.stringify(checkoutServiceChannel({ root: ROOT })), __STEAMHARNESS_DEFAULT_SERVER_URL__: JSON.stringify(publicServiceUrls(checkoutServiceChannel({ root: ROOT })).server),
+      __STEAMHARNESS_SERVICE_CHANNEL__: JSON.stringify(channel), __STEAMHARNESS_DEFAULT_SERVER_URL__: JSON.stringify(publicServiceUrls(channel).server),
       __STEAMHARNESS_STUDIO_RUNTIME_VERSIONS__: JSON.stringify({ coreVersion: harness.version, cliVersion: cli.version }) },
   };
   const options = [

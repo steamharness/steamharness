@@ -15,11 +15,11 @@ import { LocalAccountSessions } from './account-sessions-node';
 import { NodeAccountWorkspace } from './account-workspace-data-node';
 import { registerDesktopLibraryPreview } from './desktop-library-preview';
 import { DEFAULT_STEAMHARNESS_SERVER_URL } from './workflow-auth-client';
-import { registerStoreImport } from './store-import-node';
+import { activateServices } from './services/activate';
 import { registerStoreExtensions } from './store-extensions-node';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  const enhanced = await prepareInternalLayer();
+  await prepareInternalLayer();
   const platform = true;
   const storage = context.globalStorageUri;
   const desktopSessions = platform && vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName
@@ -36,6 +36,5 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     desktopSessions ? server=>nodeDeviceIdentity(join(localDataHome(),'studio','device-identities'),server,'studio',studioAuthChannel) : undefined);
   registerStoreExtensions(context, () => account.getState().serverUrl || process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL || DEFAULT_STEAMHARNESS_SERVER_URL);
   const runtime = createProjectRuntime(context, account);
-  return activateWorkstation(context, runtime, account, enhanced || vscode.env.remoteName ? undefined :
-    output => registerStoreImport(context, runtime, account, output));
+  return activateWorkstation(context, runtime, account, activateServices);
 }

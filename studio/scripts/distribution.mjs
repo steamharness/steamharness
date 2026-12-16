@@ -1,4 +1,4 @@
-import { checkoutServiceChannel } from '../../shared/service-urls/node.mjs';
+import { normalizeServiceChannel } from '../../shared/service-urls/index.ts';
 import { studioProtocols } from '../../shared/server-auth/index.ts';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -201,7 +201,7 @@ export async function prepareDistribution(root = ROOT, { linkBuiltinExtension = 
   const base = normalize(git(['show', `${upstream.commit}:product.json`], upstream.directory));
   const state = await exists(stateFile) ? await readJSON(stateFile) : undefined;
   const overrides = await readJSON(path.join(root, 'config/product.json'));
-  const channel = checkoutServiceChannel({root});
+  const channel = normalizeServiceChannel(process.env.STEAMHARNESS_SERVICE_CHANNEL) ?? 'main';
   const identity = channelProductIdentity(channel, overrides);
   const product = mergeProduct(JSON.parse(base), {...overrides,...identity});
   const trustedDomainsFile = process.env.STEAMHARNESS_STUDIO_TRUSTED_DOMAINS_FILE;

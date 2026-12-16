@@ -33,7 +33,10 @@
     "onCommand:studio.internalPreviewForFile",
     "onCommand:studio.openStoreInBrowser",
     "onView:studio.launchpadStore",
-    "onCommand:studio.internalOpenBotCredentials"
+    "onCommand:studio.internalOpenBotCredentials",
+    "onUri",
+    "onCommand:studio.openLaunchpadInbox",
+    "onWebviewPanel:studio.login"
   ],
   "extensionKind": [
     "workspace"
@@ -437,6 +440,128 @@
         "command": "studio.openSystemAiWeb",
         "title": "%studio.openSystemAiWeb%",
         "category": "SteamHarness"
+      },
+      {
+        "command": "studio.openRemoteProjects",
+        "title": "%command.openRemoteProjects%",
+        "category": "SteamHarness",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.addRemoteProject",
+        "title": "%command.addRemoteProject%",
+        "category": "SteamHarness",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.linkRemoteCredentials",
+        "title": "%command.linkRemoteCredentials%",
+        "category": "SteamHarness",
+        "enablement": "studio.platformAvailable && !isWeb"
+      },
+      {
+        "command": "studio.addRemoteBotToIm",
+        "title": "%command.addRemoteBotToIm%",
+        "category": "SteamHarness",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.openAccount",
+        "title": "%command.openProjectAccount%",
+        "category": "SteamHarness",
+        "icon": "$(account)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.openLogin",
+        "title": "%context.signIn%",
+        "category": "SteamHarness",
+        "icon": "$(sign-in)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.refreshAccount",
+        "title": "%command.refreshAccount%",
+        "category": "SteamHarness",
+        "icon": "$(refresh)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.validateLogin",
+        "title": "%command.validateProjectLogin%",
+        "category": "Project",
+        "icon": "$(verified)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.logout",
+        "title": "%command.logoutProject%",
+        "category": "Project",
+        "icon": "$(sign-out)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.connectProjectConfiguration",
+        "title": "%command.connectProjectConfiguration%",
+        "category": "SteamHarness",
+        "icon": "$(shield)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.connectSystemAi",
+        "title": "%command.connectSystemAi%",
+        "category": "SteamHarness",
+        "icon": "$(sparkle)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.disconnectSystemAi",
+        "title": "%command.disconnectSystemAi%",
+        "category": "SteamHarness",
+        "icon": "$(sign-out)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.openHostedWebApp",
+        "title": "%command.openHostedWebApp%",
+        "category": "SteamHarness",
+        "icon": "$(globe)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.publishProjectToStore",
+        "title": "%command.requestStorePublication%",
+        "category": "Project",
+        "icon": "$(cloud-upload)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.submitStoreProjectVersion",
+        "title": "%command.submitStoreProjectVersion%",
+        "category": "Project",
+        "icon": "$(package)",
+        "enablement": "studio.platformAvailable && studio.storeSubmissionProjects"
+      },
+      {
+        "command": "studio.openStorePublishingConsole",
+        "title": "%command.openStorePublishingConsole%",
+        "category": "Project",
+        "icon": "$(link-external)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.upgradeStoreInstallation",
+        "title": "%command.upgradeStoreInstallation%",
+        "category": "Project",
+        "icon": "$(arrow-circle-up)",
+        "enablement": "studio.platformAvailable"
+      },
+      {
+        "command": "studio.importProjectFromLink",
+        "title": "%command.importProjectFromLink%",
+        "category": "Project",
+        "icon": "$(link)",
+        "enablement": "studio.platformAvailable"
       }
     ],
     "viewsContainers": {
@@ -722,6 +847,10 @@
         {
           "command": "studio.openProjectRelease",
           "when": "studio.projectReleaseAvailable"
+        },
+        {
+          "command": "studio.submitStoreProjectVersion",
+          "when": "studio.platformAvailable && studio.storeSubmissionProjects"
         }
       ],
       "view/title": [

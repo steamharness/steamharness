@@ -26,8 +26,11 @@ async function fixture(t, source, env = { uiKind: 1 }) {
   const entry = path.resolve('extensions/studio-workstation/src/extension-node.ts');
   const stubs = {
     './localization-host': '',
-    './extension': `export function activate(context, _runtime, _account, registerStoreImport) {
-      if (context.subscriptions) registerStoreImport?.({ appendLine() {} });
+    './extension': `import * as vscode from 'vscode'; export async function activate(context, _runtime, account, activateServices) {
+      const provider = id => ({id, dispose() {}});
+      account.registerModelCatalogProvider = () => provider('models');
+      account.registerSectionProvider = section => provider(section.id);
+      if (context.subscriptions) await activateServices({context, vscode, account, output:{ appendLine() {} }});
       return process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME;
     }`,
     './workflow-runtime-node': 'export function createProjectRuntime() { return {}; }',
@@ -50,7 +53,7 @@ async function fixture(t, source, env = { uiKind: 1 }) {
             export const workspace = {}; export const Uri = {};
             export const extensions = { onDidChange() { return { dispose() {} }; } };
             export const languages = { registerCodeLensProvider() { return { dispose() {} }; } };
-            export const window = { registerWebviewViewProvider(id, provider) { return { id, provider, dispose() {} }; } };
+            export const window = { async showWarningMessage() {}, registerWebviewViewProvider(id, provider) { return { id, provider, dispose() {} }; } };
             export const commands = { async executeCommand() { return false; }, registerCommand(id, run) { return { id, run, dispose() {} }; } };`
           : stubs[args.path] ?? '' }));
     },
@@ -65,7 +68,7 @@ test('optional layer preparation completes before desktop runtime initialization
   assert.ok(context.subscriptions.some(command => command.id === 'studio.internalStoreExtension'));
 });
 
-test('public desktop initialization stays independent of optional layers and bundled Node', async t => {
+test('standalone startup registers both AI providers and the Store before sign-in', async t => {
   const { host } = await fixture(t);
   const context = { subscriptions: [] };
   assert.equal(await host.activate(context), undefined);
@@ -74,7 +77,8 @@ test('public desktop initialization stays independent of optional layers and bun
   assert.ok(context.subscriptions.some(command => command.id === 'studio.internalControlProjectTransfer'));
   assert.ok(context.subscriptions.some(command => command.id === 'studio.openStoreInBrowser'));
   const store = context.subscriptions.find(entry => entry.id === 'studio.launchpadStore');
-  assert.ok(store?.provider, 'The public Store tab must have a provider');
+  assert.ok(store?.provider, 'Store must have a provider');
+  for (const id of ['system-ai','models','studio.connectSystemAi']) assert.equal(context.subscriptions.filter(item => item.id === id).length, 1);
   let receive, reply;
   const view = {
     visible: true,
@@ -95,12 +99,11 @@ test('public desktop initialization stays independent of optional layers and bun
   assert.equal(fetcher.mock.callCount(), 1);
 });
 
-test('enhanced Studio keeps a single Store import handler', async t => {
+test('workspace startup keeps a single Store import handler', async t => {
   const { host } = await fixture(t, 'export const platform = true; export function prepare() { process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME = "prepared"; }');
   const context = { subscriptions: [] };
   await host.activate(context);
-  assert.equal(context.subscriptions.some(command => command.id === 'studio.internalImportStoreVersion'), false);
-  assert.equal(context.subscriptions.some(entry => entry.id === 'studio.launchpadStore'), false);
+  for (const id of ['studio.internalImportStoreVersion','studio.launchpadStore','system-ai','models']) assert.equal(context.subscriptions.filter(item => item.id === id).length, 1);
 });
 
 for (const [label, env, expectLocal] of [

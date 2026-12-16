@@ -78,7 +78,10 @@ export async function activateInternalLayer(
   sidebar: LayerSidebar,
   projects?: LayerProjects,
   remoteProjects?: RemoteProjectClient,
+  services?: typeof import('./services/activate').activateServices,
 ): Promise<void> {
+  const host = { context, vscode, output, account, sidebar, projects, remoteProjects, webApps: { registerProvider: registerWebAppProvider }, startPage: { registerRecommendationsProvider: registerStartRecommendationsProvider } };
+  await services?.(host as unknown as import('./services/vscode-types').InternalLayerHost);
   try {
     const layer = await loadInternalLayer();
     await layer?.activate?.({ context, vscode, output, account, sidebar, projects, remoteProjects, webApps: { registerProvider: registerWebAppProvider }, startPage: { registerRecommendationsProvider: registerStartRecommendationsProvider } });

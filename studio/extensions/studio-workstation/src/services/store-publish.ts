@@ -1,0 +1,455 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { lstat, mkdtemp, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { publicationUrl, storeProfileDescriptionLimit, storeProfileTitleLimit, storeProjectEditorPath } from '../../../../../shared/service-urls/store-publication.ts';
+import { selectedStoreServer, storeUrl } from './store.ts';
+import { accountRequest, responseData, StudioHttpError } from './studio-platform.ts';
+import type { InternalLayerHost, ProjectConnection, StudioProjectDeclaration, VscodeUri } from './vscode-types.ts';
+
+type Host = Pick<InternalLayerHost, 'account' | 'context' | 'projects' | 'vscode'>;
+interface Binding { origin: string; entryId: string }
+const UUID_PATTERN = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+const STORE_PROJECT_DETAILS_CONTEXT = 'studio.storeProjectDetails';
+const revisionStatuses = ['draft', 'pending', 'approved', 'rejected', 'withdrawn'] as const;
+type RevisionStatus = typeof revisionStatuses[number];
+type ReviewStatus = RevisionStatus | 'unsubmitted' | 'unverified';
+type StoreReviewRevision = { id: string; status: RevisionStatus } | null;
+type StoreEditorMode = 'edit' | 'prefill';
+interface StoreProjectDetails {
+  uri: string;
+  entryId?: string;
+  status?: 'notApplied' | 'checking' | 'unverified' | 'listed';
+  review?: { profile: ReviewStatus; code: ReviewStatus };
+  canEditProfile?: boolean;
+  canPrefillProfile?: boolean;
+  canSubmitVersion?: boolean;
+  codeReviewUrl?: string;
+  consoleUrl?: string;
+  listingUrl?: string;
+}
+interface OwnedStoreProject {
+  entryId: string;
+  canPublish: boolean;
+  listed: boolean;
+  latestRevision: StoreReviewRevision;
+  latestCode: StoreReviewRevision;
+}
+
+function reviewStatus(revision: StoreReviewRevision): ReviewStatus {
+  if (revision === null) return 'unsubmitted';
+  return revision && revisionStatuses.includes(revision.status) ? revision.status : 'unverified';
+}
+
+function readStoreBinding(input: unknown): Binding | undefined {
+  const value = input as Partial<Binding> | undefined;
+  return value && typeof value.origin === 'string' && typeof value.entryId === 'string' && UUID_PATTERN.test(value.entryId)
+    ? { origin: value.origin, entryId: value.entryId.toLowerCase() } : undefined;
+}
+
+function declarationCard(declaration: StudioProjectDeclaration) {
+  const card = declaration.projectCard ?? declaration.entries.find(entry => entry.entryId === declaration.defaultEntry)?.projectCard;
+  if (!card) return undefined;
+  const { icon, iconColor, iconBackgroundColor } = card;
+  return { icon, iconColor, iconBackgroundColor };
+}
+
+function fitProfileText(text: string, limit: number): string {
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, '');
+}
+
+async function readProjectReadme(directory: string): Promise<string | undefined> {
+  const files = await readdir(directory, { withFileTypes: true });
+  const readme = ['readme.md', 'readme.markdown', 'readme'].map(name => files.find(file => file.isFile() && file.name.toLowerCase() === name)).find(Boolean);
+  if (!readme) return;
+  const handle = await open(join(directory, readme.name), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!(await handle.stat()).isFile()) return;
+    // Read enough UTF-8 to detect whether the text exceeds the form's limit.
+    const buffer = Buffer.alloc((storeProfileDescriptionLimit + 1) * 4);
+    const { bytesRead } = await handle.read(buffer);
+    const markdown = buffer.toString('utf8', 0, bytesRead).replace(/^\uFEFF/u, '');
+    return markdown.trim() ? markdown : undefined;
+  } finally { await handle.close(); }
+}
+
+export function registerStorePublisher({ account, context, projects, vscode }: Host) {
+  const zh = vscode.env.language.startsWith('zh');
+  const t = (chinese: string, english: string) => zh ? chinese : english;
+  const versionPattern = /^\d+\.\d+\.\d+$/;
+  let busy = false;
+  let openingProfile = false;
+  const lifetime = new AbortController();
+  const workspace = vscode.workspace;
+  const sourceFolders = () => workspace.workspaceFolders?.filter(item => item.uri.scheme === 'file') ?? [];
+  const manifestPath = (directory: string) => join(directory, 'steamharness.json');
+  const releasePath = (directory: string) => join(directory, 'steamharness.release.json');
+  const isDirty = (filename: string) => workspace.textDocuments?.some(doc => doc.uri.fsPath === filename && doc.isDirty);
+  const requestedProjectUri = (target: unknown) => target && typeof target === 'object' && 'uri' in target ? target.uri : undefined;
+  const pageUrl = (origin: string, publish: boolean, binding?: Binding, version?: unknown) => storeUrl({
+    serverUrl: origin, configuredUrl: process.env.STEAMHARNESS_STUDIO_INTERNAL_STORE_URL, publish, surface: 'web',
+    project: binding && { id: binding.entryId, version: typeof version === 'string' && versionPattern.test(version) ? version : undefined },
+  });
+
+  const isSource = async (directory: string, manifest: { id?: unknown; storeInstall?: unknown; distribution?: unknown; builtinRelease?: unknown }) => {
+    if (manifest.storeInstall || manifest.distribution || manifest.builtinRelease || typeof manifest.id !== 'string' || !UUID_PATTERN.test(manifest.id)) return false;
+    return lstat(releasePath(directory)).then(() => false, error => {
+      if (error.code === 'ENOENT') return true;
+      throw error;
+    });
+  };
+
+  const readOwnedProject = async (binding: Binding, connection: ProjectConnection, signal: AbortSignal) => {
+    try {
+      const request = accountRequest(account, connection);
+      if (binding.origin !== request.origin) return undefined;
+      const response = await request.fetch(`/api/store/projects/${binding.entryId}?pageSize=1`, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+      });
+      const data = await responseData<OwnedStoreProject>(response);
+      request.check();
+      return !signal.aborted && data.entryId === binding.entryId && typeof data.listed === 'boolean' && typeof data.canPublish === 'boolean' ? data : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const readWorkspaceProject = async (uri: VscodeUri) => {
+    const file = manifestPath(uri.fsPath);
+    if (!(await lstat(file)).isFile()) return undefined;
+    const source = await readFile(file, 'utf8');
+    const manifest = JSON.parse(source);
+    const installed = manifest.storeInstall !== undefined;
+    if (!installed && !await isSource(uri.fsPath, manifest)) return undefined;
+    const binding = readStoreBinding(installed ? manifest.storeInstall : manifest.store);
+    const status: StoreProjectDetails['status'] = binding ? 'checking' : installed || manifest.store !== undefined ? 'unverified' : 'notApplied';
+    const details: StoreProjectDetails = { uri: uri.toString(), entryId: binding?.entryId, status };
+    return { file, source, details, binding, installed, version: manifest.version as unknown };
+  };
+
+  const lookup = async (project: NonNullable<Awaited<ReturnType<typeof readWorkspaceProject>>>, origin: string, connection: ProjectConnection | undefined, signal: AbortSignal): Promise<StoreProjectDetails> => {
+    const { details, binding, file, installed, version } = project;
+    if (!binding) return details;
+    const unavailable = { ...details, status: 'unverified' } as const;
+    if (!workspace.isTrusted || binding.origin !== origin || isDirty(file)) return unavailable;
+    const owned = !installed && connection && await readOwnedProject(binding, connection, signal);
+    if (owned) {
+      const editable = owned.canPublish && owned.latestRevision?.status !== 'pending';
+      const pendingCode = owned.latestCode?.status === 'pending' ? owned.latestCode : undefined;
+      const reviewId = pendingCode?.id;
+      return {
+        uri: details.uri, entryId: binding.entryId,
+        review: { profile: reviewStatus(owned.latestRevision), code: reviewStatus(owned.latestCode) },
+        canEditProfile: editable && !!owned.latestRevision,
+        canPrefillProfile: editable && !!projects?.readProjectDeclaration,
+        canSubmitVersion: owned.canPublish && !!projects?.packProject && !pendingCode,
+        codeReviewUrl: typeof reviewId === 'string' && UUID_PATTERN.test(reviewId)
+          ? publicationUrl(origin, ['store', 'submissions', reviewId]) : undefined,
+        consoleUrl: pageUrl(origin, true, binding, version),
+        listingUrl: owned.listed ? pageUrl(origin, false, binding) : undefined,
+      };
+    }
+    if (signal.aborted) return unavailable;
+    try {
+      const result = await fetch(`${origin}/api/store/entries/${binding.entryId}`, {
+        credentials: 'omit', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+      });
+      if (!result.ok) { await result.body?.cancel(); return unavailable; }
+      const entry = await responseData<{ id: string }>(result);
+      if (entry.id === binding.entryId) return { ...details, status: 'listed', listingUrl: pageUrl(origin, false, binding) };
+    } catch { /* An unavailable public listing discloses no private status. */ }
+    return unavailable;
+  };
+
+  let available: StoreProjectDetails[] = [];
+  let contextValue = '[]';
+  let validation: AbortController | undefined;
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  const showStoreDetails = (details: StoreProjectDetails[]) => {
+    const key = JSON.stringify(details);
+    if (contextValue === key) return;
+    contextValue = key;
+    available = details;
+    void vscode.commands.executeCommand('setContext', STORE_PROJECT_DETAILS_CONTEXT, details.length ? details : undefined)
+      .then(undefined, () => undefined);
+  };
+  const refreshStoreDetails = (invalidate = true) => {
+    if (lifetime.signal.aborted) return;
+    validation?.abort();
+    clearTimeout(refreshTimer);
+    if (invalidate) showStoreDetails([]);
+    const candidates = sourceFolders();
+    if (!candidates.length) return;
+    const connection = account?.getConnection?.();
+    const controller = validation = new AbortController();
+    const scope = account?.getAccountScopeKey?.();
+    const current = () => {
+      const active = account?.getConnection?.();
+      return !controller.signal.aborted && scope === account?.getAccountScopeKey?.()
+        && active?.accessToken === connection?.accessToken && active?.serverUrl === connection?.serverUrl;
+    };
+    refreshTimer = setTimeout(() => {
+      void (async () => {
+        const origin = selectedStoreServer(account);
+        const folders = await Promise.all(candidates.map(({ uri }) => readWorkspaceProject(uri).catch(() => undefined)));
+        if (!current()) return;
+        const selected = folders.filter(project => project !== undefined);
+        if (invalidate) showStoreDetails(selected.map(project => project.details));
+        const details = await Promise.all(selected.map(project => lookup(project, origin, connection, controller.signal)
+          .catch((): StoreProjectDetails => ({ ...project.details, status: 'unverified' }))));
+        if (current()) showStoreDetails(details);
+      })().catch(() => undefined);
+    }, 75);
+  };
+  const onManifestChange = (uri: VscodeUri) => {
+    if (uri.scheme === 'file' && sourceFolders().some(folder => uri.fsPath === manifestPath(folder.uri.fsPath) || uri.fsPath === releasePath(folder.uri.fsPath))) {
+      refreshStoreDetails();
+    }
+  };
+  const watcher = workspace.createFileSystemWatcher?.('**/steamharness*.json');
+  const listeners = [
+    watcher, watcher?.onDidCreate(onManifestChange), watcher?.onDidChange(onManifestChange), watcher?.onDidDelete(onManifestChange),
+    workspace.onDidChangeTextDocument?.(event => onManifestChange(event.document.uri)),
+    workspace.onDidCloseTextDocument?.(document => onManifestChange(document.uri)),
+    workspace.onDidChangeWorkspaceFolders?.(() => refreshStoreDetails()), workspace.onDidGrantWorkspaceTrust?.(() => refreshStoreDetails()),
+    account?.onDidChange?.(() => refreshStoreDetails()),
+    vscode.window.onDidChangeWindowState?.(state => { if (state.focused) refreshStoreDetails(false); }),
+  ];
+  context.subscriptions.push({ dispose: () => {
+    lifetime.abort();
+    validation?.abort();
+    clearTimeout(refreshTimer);
+    for (const listener of listeners) listener?.dispose();
+    showStoreDetails([]);
+  } });
+
+  const permissionError = () => new Error(t('无法验证当前账号对该 Store 条目的发布权限。', 'Could not verify the current account’s permission to publish this Store entry.'));
+  const openStorePage = async (target?: unknown, mode: 'console' | StoreEditorMode = 'console') => {
+    const requested = requestedProjectUri(target);
+    const candidates = sourceFolders();
+    const folder = typeof requested === 'string' ? candidates.find(item => item.uri.toString() === requested)
+      : candidates.length === 1 ? candidates[0] : undefined;
+    const origin = selectedStoreServer(account);
+    const project = workspace.isTrusted && folder && await readWorkspaceProject(folder.uri).catch(() => undefined);
+    const open = async (url: string) => { await vscode.env.openExternal(vscode.Uri.parse(url)); };
+    if (!project || project.installed || !project.binding || isDirty(project.file)) {
+      if (requested || mode !== 'console') throw permissionError();
+      await open(pageUrl(origin, true));
+      return;
+    }
+    const { binding, file, source, version } = project;
+    const connection = account?.getConnection?.();
+    const owned = connection && await readOwnedProject(binding, connection, lifetime.signal);
+    if (!owned) throw permissionError();
+    const request = accountRequest(account, connection);
+    const assertCurrent = async () => {
+      lifetime.signal.throwIfAborted();
+      if (!workspace.isTrusted || isDirty(file) || !sourceFolders().some(item => item.uri.toString() === project.details.uri) || await readFile(file, 'utf8') !== source) {
+        throw permissionError();
+      }
+      request.check();
+    };
+    if (mode !== 'console') {
+      if (!owned.canPublish) throw permissionError();
+      const pending = () => new Error(t('商店资料正在审核，请在发布控制台查看进度。', 'The Store profile is in review. View its progress in the publishing console.'));
+      if (owned.latestRevision?.status === 'pending') throw pending();
+      if (mode === 'edit') {
+        if (!owned.latestRevision) throw new Error(t('商店还没有可编辑的资料。', 'There is no saved Store profile to edit yet.'));
+        await assertCurrent();
+        await open(new URL(storeProjectEditorPath(binding.entryId), request.origin).href);
+        return;
+      }
+      if (!projects?.readProjectDeclaration) throw permissionError();
+      const directory = folder.uri.fsPath;
+      const [declaration, readme] = await Promise.all([projects.readProjectDeclaration(directory), readProjectReadme(directory)]);
+      const description = readme ?? declaration.description?.trim();
+      await assertCurrent();
+      const response = await request.fetch(`/api/store/projects/${binding.entryId}/profile-prefills`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: fitProfileText(declaration.name.trim(), storeProfileTitleLimit),
+          description: description ? fitProfileText(description, storeProfileDescriptionLimit) : undefined,
+          projectCard: declarationCard(declaration) }),
+        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8_000)]),
+      }).catch(error => { throw error instanceof StudioHttpError && error.status === 409 ? pending() : error; });
+      const result = await responseData<{ id: string }>(response);
+      if (typeof result.id !== 'string' || !UUID_PATTERN.test(result.id)) throw new Error(t('无法打开预填的商店资料。', 'Could not open the prefilled Store profile.'));
+      await assertCurrent();
+      await open(new URL(storeProjectEditorPath(binding.entryId, result.id), request.origin).href);
+      if (description && description.length > storeProfileDescriptionLimit) {
+        void vscode.window.showWarningMessage(t('项目介绍超出商店正文上限，已预填前 30,000 个字符。', 'The project description exceeds the Store limit. The first 30,000 characters were prefilled.'));
+      }
+      return;
+    }
+    // Only opening the console can seed an existing application. Status refreshes are read-only.
+    if (owned.canPublish && owned.latestRevision === null && owned.latestCode === null && projects?.readProjectDeclaration) {
+      const declaration = await projects.readProjectDeclaration(folder.uri.fsPath).catch(() => undefined);
+      const projectCard = declaration && declarationCard(declaration);
+      if (projectCard) {
+        await assertCurrent();
+        await request.fetch(`/api/store/projects/${binding.entryId}/project-card`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(projectCard),
+          signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8_000)]),
+        }).then(response => response.body?.cancel()).catch(() => undefined);
+      }
+    }
+    await assertCurrent();
+    await open(pageUrl(request.origin, true, binding, version));
+  };
+
+  const run = async (mode: 'apply' | 'code', target?: unknown) => {
+    if (busy) return;
+    busy = true;
+    try {
+      const requestedUri = requestedProjectUri(target);
+      const candidates = sourceFolders();
+      const selectable = mode === 'code' ? candidates.filter(item => available.some(project => project.uri === item.uri.toString() && project.canSubmitVersion)) : candidates;
+      const folder = typeof requestedUri === 'string'
+        ? candidates.find(item => item.uri.toString() === requestedUri)
+        : candidates.length === 1 ? candidates[0] : (await vscode.window.showQuickPick?.(
+          selectable.map(item => ({ label: item.name, detail: item.uri.fsPath, item })),
+          { title: t('选择源码项目', 'Choose a source project') },
+        ))?.item;
+      if (!vscode.workspace.isTrusted || folder?.uri.scheme !== 'file') {
+        throw new Error(t('请打开并信任一个项目源码目录。', 'Open and trust a source project folder.'));
+      }
+      const directory = folder.uri.fsPath;
+      const filename = manifestPath(directory);
+      const file = await lstat(filename);
+      const manifestChanged = () => new Error(t('项目清单已更改，请保存后重试。', 'The manifest changed. Save it and try again.'));
+      const dirty = () => isDirty(filename);
+      if (!file.isFile() || dirty()) throw manifestChanged();
+      const source = await readFile(filename, 'utf8');
+      const manifest = JSON.parse(source);
+      if (!await isSource(directory, manifest)) {
+        throw new Error(t('请选择具有有效本地 UUID 的源码项目。', 'Choose a source project with a valid local UUID.'));
+      }
+      const binding = readStoreBinding(manifest.store);
+      if (mode === 'code' && !binding) throw new Error(t('请先点击「申请发布项目」。', 'Choose Request Store Publication first.'));
+      if (mode === 'code' && (!projects?.packProject || typeof manifest.version !== 'string' || !versionPattern.test(manifest.version))) {
+        throw new Error(t('请填写 x.y.z 格式的版本并准备好项目运行时。', 'Set an x.y.z version and prepare the project runtime.'));
+      }
+      const connection = account?.getConnection?.() ?? (mode === 'apply' ? await account?.connect?.() : undefined);
+      if (!connection) return;
+      const origin = selectedStoreServer(account);
+      const attemptKey = `studio.store.application.${createHash("sha256").update(JSON.stringify([origin, account?.getAccountScopeKey?.() ?? "", directory])).digest("hex")}`;
+      if (manifest.store !== undefined && binding?.origin !== origin) {
+        throw new Error(t('项目的 Store 凭证与当前连接不匹配，请检查项目清单和登录环境。', 'The project binding does not match the current Store. Check the manifest and sign-in environment.'));
+      }
+      const projectTarget = { uri: folder.uri.toString() };
+      if (mode === 'apply' && binding) { await openStorePage(projectTarget); return; }
+      if (mode === 'code') {
+        const owned = binding && await readOwnedProject(binding, connection, lifetime.signal);
+        if (!owned?.canPublish) {
+          refreshStoreDetails();
+          throw permissionError();
+        }
+        if (owned.latestCode?.status === 'pending') {
+          refreshStoreDetails(false);
+          throw new Error(t('已有代码版本正在审核。可在项目详情中查看进度。', 'A code version is already in review. View its progress in Project Details.'));
+        }
+      }
+      const confirm = mode === 'apply' ? t('申请发布项目', 'Request Store Publication') : t('提交版本审核', 'Submit Version for Review');
+      const description = mode === 'apply'
+        ? t('Store 将登记项目名称、头像和入口信息，并把条目 ID 写入项目清单。', 'Store will register the name, avatar and entry declaration and write its entry ID to the manifest.')
+        : t('Studio 将打包当前源码项目，并把此版本提交给 Store 审核。', 'Studio will pack this source project and submit the selected version to Store for review.');
+      const prompt = mode === 'code' ? `${confirm} ${manifest.version}` : confirm;
+      if (await vscode.window.showWarningMessage(prompt, { modal: true, detail: `${manifest.name}\n${origin}\n\n${description}` }, confirm) !== confirm) return;
+      const changed = new AbortController();
+      const signal = AbortSignal.any([lifetime.signal, changed.signal]);
+      const assertCurrent = async () => {
+        signal.throwIfAborted();
+        const active = account?.getConnection?.();
+        if (active?.accessToken !== connection.accessToken || active?.serverUrl !== connection.serverUrl) {
+          throw new Error(t('登录账号已更改，请重试。', 'The signed-in account changed. Try again.'));
+        }
+        if (!vscode.workspace.workspaceFolders?.some(item => item.uri.fsPath === directory) || dirty() || await readFile(filename, 'utf8') !== source) throw manifestChanged();
+      };
+      const subscription = account?.onDidChange?.(() => {
+        const active = account.getConnection?.();
+        if (active?.accessToken !== connection.accessToken || active?.serverUrl !== connection.serverUrl) changed.abort();
+      });
+      try {
+        await assertCurrent();
+        const work = async () => {
+          const request = async (path: string, contentType: string, body: string | Uint8Array<ArrayBuffer>) => {
+            await assertCurrent();
+            const response = await fetch(`${origin}/api/store/projects${path}`, {
+              method: 'POST', redirect: 'error', body,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+              headers: { Authorization: `Bearer ${connection.accessToken}`, 'Content-Type': contentType, Accept: 'application/json' },
+            });
+            const result = await response.json().catch(() => undefined) as { errCode?: number; data?: { code?: string; entryId?: string; requestId?: string } } | undefined;
+            if (!response.ok || result?.errCode !== 0) {
+              const code = result?.data?.code;
+              const messages: Record<string, string> = {
+                profileApprovalRequired: t('请先在 Store 控制台提交资料并等待审核通过。', 'Submit the project profile in the Store console and wait for approval first.'),
+                pendingRevision: t('已有版本在审核中，或此版本已发布。', 'A version is pending review, or this version is already published.'),
+                storePublishPermissionRequired: t('当前账号需要 Store 发布权限。', 'Your account needs permission to publish to Store.'),
+              };
+              throw new Error((typeof code === 'string' ? messages[code] : undefined) ?? `${t('Store 请求失败', 'Store request failed')} (${response.status})`);
+            }
+            return result.data;
+          };
+          if (mode === 'apply') {
+            const declaration = await projects?.readProjectDeclaration?.(directory);
+            if (!declaration) throw new Error(t('无法读取项目入口。', 'The project entries are unavailable.'));
+            const requestId = context.globalState?.get<string>(attemptKey) ?? randomUUID();
+            await context.globalState?.update(attemptKey, requestId);
+            const data = await request('/apply', 'application/json', JSON.stringify({
+              requestId, name: declaration.name, entries: declaration.entries, defaultEntry: declaration.defaultEntry,
+              projectCard: declarationCard(declaration),
+            }));
+            if (typeof data?.entryId !== 'string' || !UUID_PATTERN.test(data.entryId) || data.requestId !== requestId) {
+              throw new Error(t('Store 返回的项目身份无效。', 'Store returned an invalid project identity.'));
+            }
+            const temporary = join(dirname(filename), `.steamharness-store-${randomUUID()}.tmp`);
+            try {
+              const indent = /\n([\t ]+)\S/.exec(source)?.[1] ?? '  ';
+              const content = JSON.stringify({ ...manifest, store: { origin, entryId: data.entryId } }, null, indent) + '\n';
+              await writeFile(temporary, source.includes('\r\n') ? content.replaceAll('\n', '\r\n') : content, { flag: 'wx', mode: file.mode & 0o777 });
+              await assertCurrent();
+              await rename(temporary, filename);
+              refreshStoreDetails();
+              await context.globalState?.update(attemptKey, undefined);
+            } finally { await rm(temporary, { force: true }); }
+          } else {
+            const temporary = await mkdtemp(join(tmpdir(), 'steamharness-store-'));
+            try {
+              const archive = join(temporary, 'project.tgz');
+              await projects!.packProject!(directory, archive, signal);
+              if ((await lstat(archive)).size > 100 * 1024 * 1024) throw new Error(t('项目包超过 100 MB。', 'The project archive exceeds 100 MB.'));
+              await request(`/${binding!.entryId}/code?version=${encodeURIComponent(manifest.version)}`, 'application/gzip', new Uint8Array(await readFile(archive)));
+              refreshStoreDetails(false);
+            } finally { await rm(temporary, { recursive: true, force: true }); }
+          }
+        };
+        if (vscode.window.withProgress) await vscode.window.withProgress({ location: 15, title: confirm }, work);
+        else await work();
+        const consoleLabel = t('打开发布控制台', 'Open Publishing Console');
+        const message = mode === 'apply' ? t('已将 Store 凭证写入项目清单。', 'Saved the Store binding to the project manifest.') : t('版本已提交 Store 审核。', 'Submitted the version for Store review.');
+        if (await vscode.window.showInformationMessage(message, consoleLabel) === consoleLabel) await openStorePage(projectTarget);
+      } finally { subscription?.dispose(); }
+    } catch (error) {
+      if (!lifetime.signal.aborted) await vscode.window.showWarningMessage(error instanceof Error ? error.message : String(error));
+    } finally { busy = false; }
+  };
+  const openProfile = async (target: unknown, mode: StoreEditorMode) => {
+    if (openingProfile) return;
+    openingProfile = true;
+    try { await openStorePage(target, mode); }
+    catch (error) {
+      if (!lifetime.signal.aborted) void vscode.window.showWarningMessage(error instanceof Error ? error.message : String(error));
+    } finally { openingProfile = false; }
+  };
+  context.subscriptions.push(
+    vscode.commands.registerCommand('studio.publishProjectToStore', target => run('apply', target)),
+    vscode.commands.registerCommand('studio.submitStoreProjectVersion', target => run('code', target)),
+    vscode.commands.registerCommand('studio.openStorePublishingConsole', target => openStorePage(target).catch(error => {
+      if (!lifetime.signal.aborted) void vscode.window.showWarningMessage(error instanceof Error ? error.message : String(error));
+    })),
+    vscode.commands.registerCommand('studio.editStoreProjectProfile', target => openProfile(target, 'edit')),
+    vscode.commands.registerCommand('studio.prefillStoreProjectProfile', target => openProfile(target, 'prefill')),
+  );
+  refreshStoreDetails();
+}

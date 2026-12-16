@@ -58,7 +58,7 @@ export async function activate(
   context: vscode.ExtensionContext,
   runtime?: Launcher,
   suppliedAccount?: AccountController,
-  registerLocalStoreImport?: (output: vscode.OutputChannel) => void,
+  services?: typeof import('./services/activate').activateServices,
 ): Promise<void> {
   activateDocumentPreviews(context);
   const account = suppliedAccount ?? await activateProjectAccount(context);
@@ -352,7 +352,6 @@ export async function activate(
   const sidebar = new ProjectSidebar(context, launcher, output);
   account.setProjectSidebar(sidebar);
   const remoteProjects = registerRemoteProjectLibrary(context, vscode, account);
-  registerLocalStoreImport?.(output);
   await activateInternalLayer(context, output, account, sidebar, {
     inspect: (paths, options) => launcher.inspect(paths, options),
     start: (...args) => launcher.start(...args),
@@ -371,7 +370,7 @@ export async function activate(
       return { avatarUrl: project?.avatarUrl, accentColor: project?.artwork?.accentColor };
     },
     recentFolderUris: () => readProjectHistory(context).recent.filter(project => project.kind === 'folder' && project.uri.startsWith('file:')).map(project => project.uri),
-  }, remoteProjects);
+  }, remoteProjects, services);
   const accountReady = account.waitForWorkspaceAccount();
   const restoreRecent = () => recent.reconcile().then(rememberCurrentWorkspace).catch(error => output.appendLine(`Recent projects: ${String(error)}`));
   if (accountReady) void accountReady.then(restoreRecent);

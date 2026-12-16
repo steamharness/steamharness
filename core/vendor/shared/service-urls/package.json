@@ -6,6 +6,7 @@
   "main": "./index.ts",
   "types": "./index.ts",
   "exports": {
+    "./store-publication": "./store-publication.ts",
     ".": { "types": "./index.ts", "import": "./index.ts" },
     "./node": { "types": "./node.d.mts", "import": "./node.mjs" }
   }
