@@ -61,7 +61,7 @@ for (const [language, expected] of [['en', 'English project'], ['zh-cn', 'Chines
     runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports,
       require: name => name === 'vscode' ? vscode : require(name),
       process: { ...process, env: { ...process.env, LANG: 'zh_CN.UTF-8', LC_ALL: 'zh_CN.UTF-8', STEAMHARNESS_LOCALE: 'zh-CN' } },
-      AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask,
+      structuredClone, AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask,
     });
     runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } },
       { getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, onDidChange: () => ({ dispose() {} }) });

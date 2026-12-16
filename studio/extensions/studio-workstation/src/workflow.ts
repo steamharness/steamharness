@@ -505,6 +505,9 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         }
 
         if (!sidebar && message?.type === 'workflow-user-settings' && message.version === 1) {
+          if (message.key === 'agent.model' && session.ready.projectAuthorizationProtocolVersion !== 1) {
+            void vscode.window.showWarningMessage(t('Update the project CLI to use Studio account or model access.'));
+          }
           void openProjectUserSettings(message).catch(error => output.appendLine(`User settings: ${String(error)}`));
           return;
         }

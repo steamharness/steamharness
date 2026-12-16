@@ -56,6 +56,35 @@ test('custom requests use a scoped endpoint, enforce the selected model and deny
   assert.equal((await request(url,model.apiKey,model.model)).status,403);
   relay.close();await assert.rejects(request(url,model.apiKey,model.model));
 });
+test('custom models keep protocol, attributes and stream through a scoped relay after reconnect', async t => {
+  const f = fixture(t); f.select('Always allow');
+  for (const [apiKind,suffix] of [['openai-responses','/responses'],['openai-completions','/chat/completions'],['anthropic-messages','/messages']]) {
+    const make = () => projectAccess({...f,target,current:async()=>true,fetcher:async(url,init)=>{
+      assert.equal(url.href,custom.baseUrl+suffix);
+      assert.equal(init.redirect,'error');
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get(apiKind==='anthropic-messages'?'x-api-key':'authorization'),apiKind==='anthropic-messages'?custom.apiKey:`Bearer ${custom.apiKey}`);
+      assert.equal(headers.get('x-forwarded-host'),null);
+      assert.deepEqual(JSON.parse(init.body),{model:custom.model,stream:true});
+      return new Response('data: ok\n\n',{headers:{'content-type':'text/event-stream'}});
+    }});
+    const modelAttributes = {custom:{reasoning:true}};
+    const snapshot = relay => relay.settings({agent:{...settings.agent,models:[{...custom,apiKind}],modelAttributes}}).agent;
+    const relay=await make(), next=await make();
+    const previous=snapshot(relay).models[0], current=snapshot(next).models[0];
+    assert.deepEqual(snapshot(next).modelAttributes,modelAttributes);
+    assert.notEqual(previous.apiKey,current.apiKey);
+    assert.notEqual(previous.baseUrl,current.baseUrl);
+    assert.equal(new URL(previous.baseUrl).pathname,new URL(current.baseUrl).pathname);
+    assert.equal((await request(current.baseUrl+suffix,previous.apiKey,current.model)).status,403);
+    const auth=apiKind==='anthropic-messages'?{'x-api-key':current.apiKey}:{authorization:`Bearer ${current.apiKey}`};
+    const result=await fetch(current.baseUrl+suffix,{method:'POST',headers:{...auth,'content-type':'application/json','x-forwarded-host':'invalid.example'},body:JSON.stringify({model:current.model,stream:true})});
+    assert.equal(result.headers.get('content-type'),'text/event-stream');
+    assert.equal(await result.text(),'data: ok\n\n');
+    relay.close(); next.close();
+  }
+});
+
 test('system access never returns the server credential, enforces provider paths and rotates on logout',async t=>{
   const f=fixture(t); f.select('Always allow');
   const issued={id:'group',name:'Example',platform:'example',providerType:'openai-responses',models:['one'],
@@ -69,6 +98,7 @@ test('system access never returns the server credential, enforces provider paths
   const url=ai.serverUrl+'/api/ai/catalog';
   assert.equal((await request(url,project.accessToken)).status,403);
   const view=await (await request(url,ai.accessToken)).json();
+  assert.equal(view.errMessage,'', 'Core requires the full Server response envelope');
   assert.doesNotMatch(JSON.stringify(view),/original-provider-token|studio-account-original/);
   const [item]=view.data.credentials;
   const endpoint=ai.serverUrl+item.proxyPath+'/responses';

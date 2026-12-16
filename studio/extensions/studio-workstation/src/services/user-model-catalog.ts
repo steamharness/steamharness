@@ -1,6 +1,7 @@
 import { parseModelAttributes } from "../../../../../shared/project-configuration/model-attributes.ts";
 import type { UserModelCapability, UserModelCatalogModel, UserModelCatalogProvider, UserModelDetails } from "../user-model-catalog-types.ts";
 import type { InternalAccount } from "./vscode-types.ts";
+import { readModelDisplay } from './model-display.ts';
 
 const modelCapabilities = ["vision", "webSearch", "reasoning", "toolCalling"] as const satisfies readonly UserModelCapability[];
 
@@ -19,16 +20,22 @@ export function createUserModelCatalogProvider(account: InternalAccount, languag
       const url = new URL(connection.serverUrl);
       if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error();
       const base = url.toString().replace(/\/+$/u, "");
-      const response = await fetcher(`${base}${path}`, {
+      const init: RequestInit = {
         signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), redirect: "error", credentials: "omit",
         headers: { Accept: "application/json", "Accept-Language": zh ? "zh-CN" : "en", Authorization: `Bearer ${connection.accessToken}` },
-      });
-      if (!response.ok) throw new Error();
-      const payload = await response.json() as { errCode?: number; data?: Record<string, unknown> };
+      };
+      let data: Record<string, unknown>;
+      if (path === '/api/ai/models') data = await readModelDisplay(base, init, fetcher);
+      else {
+        const response = await fetcher(`${base}${path}`, init);
+        if (!response.ok) throw new Error();
+        const payload = await response.json() as { errCode?: number; data?: Record<string, unknown> };
+        if (payload.errCode !== 0 || !payload.data || typeof payload.data !== "object") throw new Error();
+        data = payload.data;
+      }
       const current = account.getAiConnection?.();
       if (signal.aborted || current?.serverUrl !== connection.serverUrl || current?.accessToken !== connection.accessToken) throw new Error();
-      if (payload.errCode !== 0 || !payload.data || typeof payload.data !== "object") throw new Error();
-      return { base, data: payload.data };
+      return { base, data };
     } catch { throw new Error(failure); }
   }
 

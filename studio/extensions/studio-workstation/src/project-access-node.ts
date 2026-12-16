@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
@@ -34,6 +34,12 @@ export async function permissionTarget(directory: string, id: string, name: stri
 }
 
 type Custom = Extract<ConfiguredAgentModel,{source:'third-party'}>;
+// A new host gets a new port and bearer. The CLI can recognize the same
+// provider endpoint after a reconnect without knowing its URL or API key.
+function customRoute(model: Custom) {
+  const endpointId = createHash('sha256').update(model.baseUrl.replace(/\/+$/, '')).digest('hex');
+  return `/custom/${model.id}/${endpointId}/v1`;
+}
 interface AccessOptions {
   target: GrantTarget;
   grants?: ProjectGrants;
@@ -87,7 +93,7 @@ export async function projectAccess(options: AccessOptions) {
     if (url.origin!==origin || url.hash || url.pathname+url.search!==req.url) return forbidden();
     const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1] ?? req.headers['x-api-key'];
     const path=url.pathname;
-    const json=(data:unknown)=>{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({errCode:0,data}));};
+    const json=(data:unknown)=>{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({errCode:0,errMessage:'',data}));};
     const closed = new AbortController();
     res.on('close',()=>closed.abort());
     const requestSignal = () => AbortSignal.any([signal,closed.signal,requests.signal]);
@@ -134,7 +140,7 @@ export async function projectAccess(options: AccessOptions) {
         const item=entry.model;
         anthropic=item.apiKind==='anthropic-messages';
         const suffix=anthropic ? '/messages' : item.apiKind==='openai-completions' ? '/chat/completions' : '/responses';
-        if (model!==item.model || path!==`/custom/${item.id}/v1${suffix}` || !await allowed('custom') || custom.get(item.id)!==entry) return forbidden();
+        if (model!==item.model || path!==customRoute(item)+suffix || !await allowed('custom') || custom.get(item.id)!==entry) return forbidden();
         targetUrl=endpoint(anthropic ? item.baseUrl.replace(/\/v1\/?$/,'') : item.baseUrl, (anthropic?'/v1':'')+suffix);
         key=item.apiKey;
       } else {
@@ -187,7 +193,7 @@ export async function projectAccess(options: AccessOptions) {
         if (!entry || JSON.stringify(entry.model)!==JSON.stringify(model)) {
           entry={model,key:nonce()}; custom.set(model.id,entry);
         }
-        return {...model,apiKey:entry.key,baseUrl:`${origin}/custom/${model.id}/v1`};
+        return {...model,apiKey:entry.key,baseUrl:origin+customRoute(model)};
       });
       for (const id of custom.keys()) if (!retained.has(id)) custom.delete(id);
       return {agent:{...settings.agent,models}};

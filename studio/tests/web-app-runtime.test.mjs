@@ -57,7 +57,7 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
     input.on('line',line=>{const message=JSON.parse(line);messages.push(message);
       if(message.type==='close'){server.close();input.close();process.stdin.pause();}
       if(message.type==='configure')server.listen(Number(args[args.indexOf('--port')+1]||0),'127.0.0.1',()=>console.log(JSON.stringify({
-        type:'ready',protocolVersion:1,localStorageVersion:2,hostProtocolVersion:1,accountProtocolVersion:1,entriesProtocolVersion:1,webAppProtocolVersion:1,webAppLoginProtocolVersion:1,
+        type:'ready',protocolVersion:1,localStorageVersion:2,hostProtocolVersion:1,accountProtocolVersion:1,entriesProtocolVersion:1,webAppProtocolVersion:1,webAppLoginProtocolVersion:1,projectAuthorizationProtocolVersion:1,
         url:'http://127.0.0.1:'+server.address().port+'/entries/'+args[args.indexOf('--entry')+1]+'/#session='+'a'.repeat(64),
         project:{id:${JSON.stringify(projectId)},entries:${JSON.stringify(entries)},defaultEntry:'main'}
       })));
@@ -66,6 +66,7 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
   const listeners = new Set(), errors = [], commands = [], opened = [], disposed = [];
   const account = {
     platform: true,
+    grants: { watch() { return () => {}; }, allows: async (target, scope) => target.id === projectId && scope === 'account' },
     getConnection: () => connection,
     getUserAgentModelAttributes: () => undefined,
     getState: () => ({ serverUrl: connection?.serverUrl ?? first.serverUrl }),
@@ -86,7 +87,7 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
   };
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports,
-    require: name => name === 'vscode' ? vscode : require(name), process, structuredClone, AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask });
+    require: name => name === 'vscode' ? vscode : require(name), process, structuredClone, fetch, AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask });
   registration = module.exports.registerWebAppProvider({ matches: input => input.projectId === projectId,
     open: async input => {
       if (!input.connection || input.interactive === false) return { binding: { service: 'sample.app', apiBaseUrl: 'https://im.invalid/api', bootstrap: null, login: { kind: 'studio', serverUrl: input.serverUrl } }, dispose() {} };

@@ -67,7 +67,7 @@ function usesStudioModel(project: Pick<Project,'fields'|'entrypoints'>, operatio
 }
 
 export function createProjectRuntime(context: vscode.ExtensionContext, account: AccountController): Launcher {
-  const sessions = new Map<WebSession, Awaited<ReturnType<typeof projectAccess>>>();
+  const sessions = new Map<WebSession, Awaited<ReturnType<typeof projectAccess>> | undefined>();
   const kanbanSessions = new Map<WebSession, StudioKanbanHost>();
   const controller = new AbortController();
   const authRoot = path.join(localDataHome(), 'hosts', randomUUID(), 'isolated-auth');
@@ -78,7 +78,10 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const syncUserSettings = () => {
     clearTimeout(settingsTimer);
     settingsTimer = setTimeout(() => {
-      try { const settings = settingsSnapshot(); for (const [session, access] of sessions) { session.updateUserSettings(access.settings(settings)); } }
+      try {
+        const settings = settingsSnapshot();
+        for (const [session, access] of sessions) session.updateUserSettings(access ? access.settings(settings) : readUserSettings([]));
+      }
       catch (error) { void vscode.window.showErrorMessage(String(error instanceof Error ? error.message : error)); }
     }, 50);
   };
@@ -97,7 +100,14 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     return account.grants.allows(target, model.source === 'system' ? 'system' : 'custom', true, signal);
   };
   const attachAccess = async (session: WebSession, project: Pick<Project,'id'|'folderPath'|'name'|'folderBot'>, background: boolean, trustedBuiltin: boolean, signal: AbortSignal) => {
-    if (session.ready.projectAuthorizationProtocolVersion !== 1) return;
+    if (session.ready.projectAuthorizationProtocolVersion !== 1) {
+      if (session.ready.userSettingsProtocolVersion === 1) {
+        session.updateUserSettings(readUserSettings([]));
+        sessions.set(session, undefined);
+        void session.closed.then(() => sessions.delete(session));
+      }
+      return;
+    }
     const identify = () => permissionTarget(project.folderPath,project.id,project.name || path.basename(project.folderPath),project.folderBot);
     const target = await identify();
     const access = await projectAccess({target, grants:account.grants, trustedBuiltin, background, signal,

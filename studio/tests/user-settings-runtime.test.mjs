@@ -60,11 +60,14 @@ test('startup resends the latest user snapshot and live updates debounce, ignore
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
     process, structuredClone, AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask });
   const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } },
-    { getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, onDidChange: () => ({ dispose() {} }) });
+    { getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, getUserAgentModels: () => [
+      { source:'third-party',apiKey:'never-to-old-cli',id:'user-model',model:'custom',name:'Custom',baseUrl:'https://invalid.test',apiKind:'openai-responses' }
+    ], onDidChange: () => ({ dispose() {} }) });
   t.after(() => runtime.dispose());
   const starting = runtime.start({ id: 'settings-project', folderPath: directory, uri: '', projectType: 'bot',entryId:'main',defaultEntry:'main',entries:[{entryId:'main',name:'Main',type:'bot',root:'.',entry:'index.ts'}] }, 'editor');
   const initial = await until(() => readFile(path.join(directory, 'configured.json'), 'utf8').then(JSON.parse).catch(() => undefined), Boolean);
   assert.equal(initial.userSettings.agent.permissionPolicy, 'auto');
+  assert.deepEqual(initial.userSettings.agent.models, []);
   const changed = () => listener({ affectsConfiguration: key => key === 'studio.agent.permissionPolicy' });
   globalValue = 'workspace'; changed(); globalValue = 'read-only'; changed();
   await new Promise(resolve => setTimeout(resolve, 70));
@@ -83,6 +86,8 @@ test('startup resends the latest user snapshot and live updates debounce, ignore
   globalValue = undefined; changed();
   sent = await until(updates, items => items.length === 3);
   assert.equal(sent[2].userSettings.agent.permissionPolicy, 'auto');
+  assert.ok(sent.every(item => item.userSettings.agent.models.length === 0));
+  assert.doesNotMatch(JSON.stringify(await messages()), /never-to-old-cli/);
   globalValue = 'invalid'; changed();
   await until(async () => errors, values => values.length === 1);
   assert.equal((await updates()).length, 3, 'Invalid settings never reach an open project');

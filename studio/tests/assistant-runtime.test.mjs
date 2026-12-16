@@ -100,7 +100,7 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports,
     require: name => name === 'vscode' ? vscode : require(name),
     process: { ...process, env: { ...process.env, STUDIO_STEAMHARNESS_SOURCE: source.root } },
-    AbortController, AbortSignal, URL, Buffer, setTimeout, clearTimeout, queueMicrotask,
+    structuredClone, fetch, AbortController, AbortSignal, URL, Buffer, setTimeout, clearTimeout, queueMicrotask,
   });
   const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: linked }, globalStorageUri: { fsPath: storage }, subscriptions: [] },
     { workspace: () => holder, getConnection: () => undefined, getUserAgentModelAttributes: () => undefined, onDidChange: () => disposable });
@@ -151,7 +151,7 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
   assert.equal((await controlState.json()).value.workdir, workdir);
   await session.close();
   await assert.rejects(fetch(configuration.studioControl.bridgeUrl, { signal: AbortSignal.timeout(2_000) }));
-  // Opening the default conversation first must still initialize control for the shared host.
+  // A copy with the exact same ID is not a verified built-in.
   const imported = path.join(workdir, 'assistant');
   await cp(template, imported, { recursive: true });
   await symlink(path.join(source.projectDir, 'node_modules'), path.join(imported, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
@@ -162,13 +162,10 @@ test('an installed extension symlink uses monorepo dependencies with tools scope
   await ordinary.close();
   t.after(() => direct.close());
   const directState = await fetch(new URL('/studio-control-state', direct.ready.url));
-  assert.equal((await directState.json()).value.workdir, imported);
+  assert.doesNotMatch(await directState.text(), /"workdir"/);
   const directConfiguration = JSON.parse(await readFile(path.join(source.projectDir, 'assistant.json'), 'utf8'));
-  assert.equal(directConfiguration.studioControl.hasToken, true);
-  assert.equal(directConfiguration.studioControl.mcpServer.command[3], imported);
-  assert.deepEqual(directConfiguration.studioControl.mcpServer.command.slice(4, 6), ['--entry', 'studio-control']);
+  assert.equal(directConfiguration.studioControl, undefined);
   await direct.close();
-  await assert.rejects(fetch(directConfiguration.studioControl.bridgeUrl, { signal: AbortSignal.timeout(2_000) }));
   vscode.workspace.workspaceFolders = [];
   await assert.rejects(runtime.inspectAssistant(target, [target]), /workspace is no longer available/);
   await assert.rejects(runtime.start(assistant, 'assistant'), /workspace is no longer available/);

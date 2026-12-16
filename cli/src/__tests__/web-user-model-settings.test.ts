@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import { hydrateUserSettings, userSettingsJsonReplacer } from '../web/user-settings';
 import { conversationModelName, projectWithUserSettings, projectParamArgs, type Project } from '../web/workflow-types';
 import type { UserSettings } from 'steamharness';
@@ -50,6 +51,20 @@ it('histories, public state and exports omit keys; recovery rehydrates only the 
   const changed = { agent: { ...settings.agent, models: settings.agent.models!.map(model => ({ ...model, baseUrl: 'https://different.test' })) } };
   expect(() => hydrateUserSettings(restored, changed)).toThrow(/unavailable/);
   expect(settings.agent.models![0]).toHaveProperty('apiKey', 'test-only-secret');
+});
+it('rehydrates only a matching Studio relay and always uses its current port and token', () => {
+  const hash = createHash('sha256').update('https://example.test/v1').digest('hex');
+  const relay = (port: number, endpoint = hash, host = '127.0.0.1') => ({ agent: { ...settings.agent, models: [
+    { ...settings.agent.models![0], baseUrl: `http://${host}:${port}/custom/third/${endpoint}/v1`, apiKey: `temporary-${port}` },
+  ] } });
+  const saved = (input: UserSettings) => JSON.parse(JSON.stringify({userSettings:input}, userSettingsJsonReplacer)).userSettings;
+  const current = relay(25001);
+  expect(hydrateUserSettings(saved(relay(25000)), current)).toEqual(current);
+  expect(hydrateUserSettings(relay(25000), current)).toEqual(current);
+  expect(hydrateUserSettings(saved(settings), current).agent.models![0]).toEqual(current.agent.models[0]);
+  for (const other of [relay(25002,'0'.repeat(64)), relay(25003,hash,'example.test'), settings]) {
+    expect(() => hydrateUserSettings(saved(relay(25000)), other)).toThrow(/unavailable/);
+  }
 });
 it('preserves unrelated project output named userSettings without breaking state or history serialization', () => {
   for (const userSettings of [null, 'custom', {}, { agent: null }, { agent: 'custom' }, { agent: { models: [] } },

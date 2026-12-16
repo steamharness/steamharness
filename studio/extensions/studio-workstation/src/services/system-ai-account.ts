@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readModelDisplay } from './model-display.ts';
 import type { AccountSection, AccountSectionConnection, AccountSectionProvider } from "../account-section-types.ts";
 import type { VscodeLike } from "./vscode-types.ts";
 
@@ -43,12 +44,13 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
     title: copy.title,
     icon: "sparkle",
     async load(connection, signal) {
+      const base = serverUrl(connection.serverUrl);
       const key = createHash("sha256").update(connection.serverUrl).update("\0").update(connection.accessToken).digest("hex");
       const previous = cached?.key === key ? cached : undefined;
       const [catalogResult, usageResult, modelsResult] = await Promise.allSettled([
         request<SystemAiCatalog>(connection, "/api/ai/usage", signal, language, fetcher),
         request<UsagePage>(connection, "/api/ai/summary", signal, language, fetcher),
-        request<ModelCatalog>(connection, "/api/ai/models", signal, language, fetcher),
+        readModelDisplay(base, requestOptions(connection, signal, language), fetcher),
       ]);
       if (signal.aborted || [catalogResult, usageResult, modelsResult].every(result => result.status === "rejected")) {
         throw new Error(copy.unavailable);
@@ -133,12 +135,16 @@ function serverUrl(value: string): string {
   return url.toString().replace(/\/+$/u, "");
 }
 
-async function request<T>(connection: AccountSectionConnection, path: string, signal: AbortSignal, language: string, fetcher: typeof fetch): Promise<T> {
-  const response = await fetcher(`${serverUrl(connection.serverUrl)}${path}`, {
+function requestOptions(connection: AccountSectionConnection, signal: AbortSignal, language: string): RequestInit {
+  return {
     method: "GET", redirect: "error", credentials: "omit",
     signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     headers: { Accept: "application/json", "Accept-Language": language, Authorization: `Bearer ${connection.accessToken}` },
-  });
+  };
+}
+
+async function request<T>(connection: AccountSectionConnection, path: string, signal: AbortSignal, language: string, fetcher: typeof fetch): Promise<T> {
+  const response = await fetcher(`${serverUrl(connection.serverUrl)}${path}`, requestOptions(connection, signal, language));
   // Error bodies and credential catalogue fields are never forwarded to the webview.
   if (!response.ok) { throw new Error(`Account request failed (${response.status}).`); }
   const payload = await response.json() as { errCode: number; data?: T };

@@ -94,7 +94,7 @@ test('the built-in analysis prepares a runnable Kanban and connects its own CLI 
   };
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
-    process: { ...process, env: { ...process.env, STUDIO_STEAMHARNESS_SOURCE: source.root } }, AbortController, AbortSignal, URL, Buffer, setTimeout, clearTimeout, queueMicrotask,
+    process: { ...process, env: { ...process.env, STUDIO_STEAMHARNESS_SOURCE: source.root } }, structuredClone, fetch, AbortController, AbortSignal, URL, Buffer, setTimeout, clearTimeout, queueMicrotask,
   }, { importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER });
   let userId = 'analysis-user';
   const holder = { owner: 'local', runs: storage, prepare() {} };
