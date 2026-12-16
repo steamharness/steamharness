@@ -1,0 +1,58 @@
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 00d2b05e90a..54697b52f62 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -75,7 +75,7 @@ export interface StudioStartState {
+ 	projects: StudioOverviewProject[];
+ 	recent: { uri: string; label: string; kind: string; lastOpened: number; pinnedAt?: number; managed?: true; current?: boolean; projectId?: string; projectType?: string; version?: string; avatarUrl?: string;
+ 		projectName?: string; description?: string; storeImported?: boolean;
+-		entries?: { entryId: string; name: string; type: string; primary: boolean }[];
++		entries?: { entryId: string; name: string; type: string; primary: boolean; avatarUrl?: string }[];
+ 		distribution?: 'source' | 'release' | 'download'; artwork?: { cover?: { name: string; mtime: number }; accentColor?: string; entries?: string[]; files?: string[] } }[];
+ 	pending: { id: string; name: string; directory: string; uri?: string; status: string; stage?: string; error?: string; dependenciesInstalled?: boolean }[];
+ 	busy: boolean;
+diff --git a/src/vs/workbench/browser/studioProjectDetails.ts b/src/vs/workbench/browser/studioProjectDetails.ts
+index e408463b183..03fc1e54380 100644
+--- a/src/vs/workbench/browser/studioProjectDetails.ts
++++ b/src/vs/workbench/browser/studioProjectDetails.ts
+@@ -58,10 +58,6 @@ export function projectAvatarSource(url: string | undefined, type: string | unde
+ 	return url?.startsWith('data:image/') ? url : studioProjectCardIcon(type);
+ }
+ 
+-function withEntryAvatars(entries: readonly ProjectDetailsEntry[]): ProjectDetailsEntry[] {
+-	return entries.map(entry => ({ ...entry, avatarUrl: projectAvatarSource(entry.avatarUrl, entry.type) }));
+-}
+-
+ type StoreUpgradePhase = 'downloading' | 'ready' | 'confirming' | 'installing';
+ interface StoreUpgradeStatus { phase: StoreUpgradePhase; version?: string }
+ const storeUpgradeStates = new Map<string, StoreUpgradeStatus>();
+@@ -152,7 +148,7 @@ interface ProjectDetailsOptions {
+ /** Native surfaces add window state and their own actions to the shared details view. */
+ export function projectDetails(p: StudioProjectDetails, t: StudioLabel, options: ProjectDetailsOptions): HTMLElement {
+ 	const versionAction = p.version && options.versionAction;
+-	const detail = renderProjectDetails(document, { ...p, version: versionAction ? undefined : p.version, avatarUrl: projectAvatarSource(p.avatarUrl, p.projectType), entries: p.entries && withEntryAvatars(p.entries) },
++	const detail = renderProjectDetails(document, { ...p, version: versionAction ? undefined : p.version, avatarUrl: projectAvatarSource(p.avatarUrl, p.projectType) },
+ 		t, { ...options, fallbackIcon: glyph(p), showWindowStatus: true });
+ 	if (versionAction) {
+ 		const facts = detail.querySelector('.lp-detail-facts');
+@@ -164,5 +160,5 @@ export function projectDetails(p: StudioProjectDetails, t: StudioLabel, options:
+ }
+ 
+ export function projectEntryList(entries: readonly ProjectDetailsEntry[], t: StudioLabel): HTMLElement {
+-	return renderProjectEntryList(document, withEntryAvatars(entries), t);
++	return renderProjectEntryList(document, entries, t);
+ }
+diff --git a/src/vs/workbench/browser/studioProjectDetailsView.ts b/src/vs/workbench/browser/studioProjectDetailsView.ts
+index 546f87f7c07..462293218c7 100644
+--- a/src/vs/workbench/browser/studioProjectDetailsView.ts
++++ b/src/vs/workbench/browser/studioProjectDetailsView.ts
+@@ -312,7 +312,8 @@ export function renderProjectEntryList(doc: Document, entries: readonly ProjectD
+ 		if (entryId) { row.dataset.entryId = entryId; }
+ 		identity.append(element(doc, 'strong', 'lp-entry-name', entry.name));
+ 		if (entry.primary) { identity.append(element(doc, 'small', 'lp-entry-default', t('Default', '默认入口'))); }
+-		row.append(projectDetailMark(doc, entry.avatarUrl, 'extensions'), identity, element(doc, 'small', 'lp-entry-type', typeLabel(entry.type, t)));
++		if (entry.avatarUrl?.startsWith('data:image/')) { row.append(projectDetailMark(doc, entry.avatarUrl, 'extensions')); }
++		row.append(identity, element(doc, 'small', 'lp-entry-type', typeLabel(entry.type, t)));
+ 		const openEntry = options.openEntry;
+ 		if (entry.available === false) {
+ 			row.append(element(doc, 'small', 'lp-entry-unavailable', t('Unavailable', '不可用')));
