@@ -3,7 +3,7 @@ import path from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { loadTypebox } from "./pi";
 import type { TypeboxLike } from "./tools";
-import { fitTextPage, MAX_TOOL_PAGE_BYTES, pageInteger, splitsSurrogate } from "./result-pages";
+import { fitTextPage, MAX_TOOL_PAGE_BYTES, pageInteger, preparePageLimit, splitsSurrogate } from "./result-pages";
 import { BUILTIN_AGENT_SKILLS_DIRECTORY } from "./builtin-skills";
 import { containsPath, PROJECT_RESOURCE_SKILL, PROJECT_RESOURCE_SKILLS } from "../project-resources";
 import { isForbiddenReleasePath } from "@steamharness/project-manifest";
@@ -111,6 +111,7 @@ export async function createSkillTools(options: SkillToolOptions): Promise<Agent
   const tool = {
     name: SKILL_TOOL_NAME,
     label: "List and read skill guides",
+    prepareArguments: preparePageLimit,
     description: [
       "Discover and read the task guides in this project's configured skill directories.",
       '1. Call {"action":"list"} to get skill names, descriptions and relative file paths. Select a guide relevant to the user\'s task.',

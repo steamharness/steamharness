@@ -224,9 +224,13 @@ test("Agent Bot receives file guidance with a prepared persona and actually rout
       assert.deepEqual(offered.filter(name => name.startsWith("bot_files_")), BOT_FILE_TOOL_NAMES);
       assert.match(JSON.stringify(request), /Custom prepared persona/);
       assert.match(JSON.stringify(request), /Put drafts, downloaded working copies/);
-      return call("bot_files_list", {});
+      return call("bot_files_list", { path: "", limit: 0, offset: 0 });
     },
     request => { assert.equal(lastResult(request).temp, locations.temp); return call("bash", { command: checkDir }); },
+    request => {
+      assert.equal(lastResult(request).cwd, workspace);
+      return call("bash", { command: checkDir, directory: "workspace", timeout: 0 });
+    },
     request => {
       assert.deepEqual(lastResult(request), { cwd: workspace, temp: tempPath, env: artifactPath });
       return call("bash", { directory: "artifacts", command: checkDir });
@@ -387,6 +391,9 @@ test("LLM Bot file tools are opt-in, respect read-only, and use the same host st
   assert.match(readOnly.botFileGuidance!, /Put drafts/);
   const runner = await createLLMBotToolRunner(definitions, current);
   const locations = await persistence.botFiles!(current)!.list(undefined, 0, 40);
+  const listed = await readOnly.execute(fauxToolCall("bot_files_list", { path: "", offset: 0, limit: 0 }));
+  assert.equal(listed.result.isError, false);
+  assert.equal((await runner.execute(fauxToolCall("bot_files_write", { path: "", text: "reject" }))).executed, false);
   const file = `${locations.artifacts}/report.md`;
   const result = await runner.execute(fauxToolCall("bot_files_write", { path: file, text: "LLM artifact" }));
   assert.equal(result.result.isError, false);

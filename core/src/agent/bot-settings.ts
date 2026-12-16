@@ -21,6 +21,17 @@ export function settingsFor(context: NodeContext) {
   return store.forChild(childId);
 }
 
+function prepareSettingRead(args: unknown): unknown {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+  const input: Record<string, unknown> = { ...args };
+  if (input.action !== 'list' && input.action !== 'get') return args;
+  if (input.action === 'list' && input.name === '') delete input.name;
+  if (input.expectedRevision === null || input.expectedRevision === '') delete input.expectedRevision;
+  const definition = input.definition;
+  if (definition && typeof definition === 'object' && !Array.isArray(definition) && !Object.keys(definition).length) delete input.definition;
+  return input;
+}
+
 export function botSettingsTools(context: NodeContext, readOnly: boolean, turnReadOnly?: (requestId: string) => Promise<boolean>): AgentTool[] {
   if (!settingsFor(context)) return [];
   return BOT_SETTINGS_TOOLS.filter(tool => context.toolPermissions?.getTool(tool.name)?.enabled !== false).map(tool => {
@@ -29,6 +40,7 @@ export function botSettingsTools(context: NodeContext, readOnly: boolean, turnRe
     const description = variables ? 'Define a named JSON value as {value:...} or vault reference as {credential:{alias,kind,field?}}. Never supply a secret value.'
       : 'Bind named variables to a managed operation. Use {operation,target,argvPrefix?,parameters?,constraints?,flags?,environment?,credential?}. Target is an exact command program, HTTPS origin, or SSH host:port. argvPrefix narrows commands. Map parameter names, --long command flags or child environment names to variable names. Use constraints for fixed identity or destination arguments. Explicit arguments must agree. credential is a vault-reference variable name. Example: {operation:"command.run",target:"report",environment:{REGION:"deploy.region"}}.';
     return { name: tool.name, label: tool.label, description: `${description} List names and sources, get one definition. Writes default to bot. Delete a conversation override to inherit again.`,
+      prepareArguments: prepareSettingRead,
       parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
         action: { type: 'string', enum: readOnly ? ['list', 'get'] : ['list', 'get', 'set', 'delete'] }, name: { type: 'string' },
         scope: { type: 'string', enum: ['effective', 'bot', 'conversation'] }, definition: { type: 'object', additionalProperties: true },

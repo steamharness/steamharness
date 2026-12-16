@@ -7,6 +7,7 @@ import { getConfig } from "../configuration";
 import { createToolApprovalGate } from "../tool-permissions";
 import { currentBotRequestId, currentBotToolCallId } from "./bot-lifecycle";
 import { BOT_MEMORY_CONFIGURATION_KEY } from "./memory-configuration";
+import { preparePageLimit } from "./result-pages";
 import type { AgentInput } from "./types";
 
 const descriptors = [
@@ -127,6 +128,7 @@ export function createBotMemoryTools(options: { context: NodeContext; defaultEna
     const reads = descriptor.action === "get" || descriptor.action === "search";
     if (options.readOnly && !reads) return [];
     return [{ name: `memory_${descriptor.action}`, label: descriptor.label, description: descriptor.description,
+      ...(reads && { prepareArguments: preparePageLimit }),
       parameters: { type: "object", additionalProperties: false,
         properties: { ...Object.fromEntries(descriptor.fields.map(key => [key, key === "limit" && descriptor.action === "search"
           ? { type: "integer", minimum: 1, maximum: 10, description: "Maximum summaries per page; defaults to 5. The response budget may return fewer." }

@@ -5,6 +5,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { AgentTool, AgentToolSet } from "./types";
 import type { AgentSessionOptions, AgentSessionResources } from "./session-types";
 import { retryAgentTool } from "./tool-retry";
+import { preparePageLimit } from "./result-pages";
 
 export interface AgentToolCatalog {
   /** Stable, non-secret identity of an explicitly authorized directory. */
@@ -119,7 +120,7 @@ export class AgentExtensionResources {
     this.registry = registry; this.adapt = adapt;
     if (this.options.toolSearch) {
       const search = createToolSearchTool();
-      this.installExtension(defineExtension({ name: "tool-search", tools: [{ ...search, execute: async (args, api, context) => {
+      this.installExtension(defineExtension({ name: "tool-search", tools: [{ ...search, prepareArguments: preparePageLimit, execute: async (args, api, context) => {
         for (const directory of this.directories) if (!directory.catalog.tools && directory.catalog.allowedTools?.length) {
           const connection = await this.connect(directory);
           // A restored manifest is a compatibility baseline, not the complete

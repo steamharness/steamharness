@@ -3,7 +3,7 @@ import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { getOrThrow, type ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Context } from "@earendil-works/chord/context";
 import { isReadImagePath, textReadArguments, type ReadArguments } from "./read-arguments";
-import { pageInteger } from "./result-pages";
+import { pageInteger, preparePageLimit } from "./result-pages";
 
 const PAGE_BYTES = 38_000;
 
@@ -12,6 +12,7 @@ export function withEnvironmentByteReads(tool: ToolRegistration): ToolRegistrati
   if (tool.name !== "read") return tool;
   return {
     ...tool,
+    prepareArguments: args => preparePageLimit(tool.prepareArguments ? tool.prepareArguments(args) : args),
     outputLimits: { ...tool.outputLimits, maxLines: 40_000 },
     description: `${tool.description}\nFor long text lines, use byteOffset=0 to read raw UTF-8 text, then byteOffset=nextByteOffset from the previous result. Omit offset and limit in byte mode. This works without bash.`,
     parameters: Type.Unsafe({ ...tool.parameters, properties: {

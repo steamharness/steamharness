@@ -3,8 +3,9 @@ import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { Type } from "@earendil-works/pi-ai";
+import { Type, fauxToolCall, validateToolArguments } from "@earendil-works/pi-ai";
 import { createPiRuntime } from "../agent/pi";
+import { createSkillTools } from "../agent/skills";
 import { createBuiltinAgentTools } from "../agent/tools";
 import { llmSSE } from "./fixtures/llm-sse";
 
@@ -152,6 +153,36 @@ test("a shell call with an already aborted signal never starts the command", asy
     const abort = new AbortController(); abort.abort();
     await assert.rejects(() => bash.execute("aborted", { command: `"${process.execPath}" -e "require('fs').writeFileSync('unexpected','ran')"` }, abort.signal), /abort/i);
     await assert.rejects(() => readFile(path.join(directory, "unexpected")), /ENOENT/);
+  });
+});
+
+test("model page placeholders use bounded defaults without changing required paths or offsets", async () => {
+  await fixture(async (tools, directory) => {
+    await writeFile(path.join(directory, "a.txt"), "match\n");
+    await writeFile(path.join(directory, "b.txt"), "match\n");
+    const skillTools = await createSkillTools({ Type, directories: [] });
+    const cases: [string, Record<string, string | number>, Record<string, string>][] = [
+      ["ls", { offset: 1 }, { path: "" }], ["grep", { pattern: "match", offset: 1 }, { path: " " }],
+      ["find", { query: "txt", offset: 1 }, {}], ["skill", { action: "list" }, {}], ["read", { path: "b.txt" }, {}],
+    ];
+    for (const [name, args, padding] of cases) {
+      const tool = [...tools, ...skillTools].find(tool => tool.name === name)!;
+      const raw = Object.freeze({ ...args, ...padding, limit: 0 });
+      const prepared = tool.prepareArguments!(raw);
+      assert.deepEqual(prepared, args);
+      const input = validateToolArguments(tool, fauxToolCall(name, prepared));
+      assert.deepEqual(input, args);
+      assert.deepEqual(await tool.execute("padded", input), await tool.execute("default", args));
+    }
+    const ls = tools.find(tool => tool.name === "ls")!;
+    await assert.rejects(ls.execute("outside", ls.prepareArguments!({ path: "..", limit: 0 })), /outside the directories/);
+    await assert.rejects(ls.execute("negative", ls.prepareArguments!({ limit: -1 })), /limit must be/);
+    const read = tools.find(tool => tool.name === "read")!;
+    await assert.rejects(read.execute("blank", read.prepareArguments!({ path: "", limit: 0 })), /path is required/);
+    const bash = tools.find(tool => tool.name === "bash")!;
+    for (const timeout of [-1, Infinity, 2 ** 31]) {
+      await assert.rejects(bash.execute("timeout", { command: "exit 0", timeout }), /Invalid shell timeout/);
+    }
   });
 });
 

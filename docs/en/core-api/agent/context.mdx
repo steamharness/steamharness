@@ -17,7 +17,11 @@ For text, local `read` limits each page by byte count and can reach lines beyond
 
 If the model includes `byteOffset: 0` with a line range, `read` uses the line range. When `byteOffset` is present, `read` treats zero values for `offset` and `limit` as omitted. You cannot combine a nonzero byte offset with a line range. With `session.environment`, `read` uses that environment, so even read-only child agents without shell access can continue by byte offset.
 
-`grep`, `find` and `ls` report truncation and `nextOffset`; long matching lines are previews that can be read in full with `read`. Shell output is bounded by UTF-8 bytes with an explicit truncation marker; timeout and cancellation diagnostics remain visible. Redirect verbose commands to a file when their complete output is needed.
+`grep`, `find` and `ls` report truncation and `nextOffset`. An empty `path` selects the working directory for `grep` and `ls`. Long matching lines are previews. Use `read` to get the full text.
+
+When the model calls `read`, `grep`, `find`, `ls`, `skill`, `tool_search`, `bot_files_list`, `memory_get` or `memory_search`, `limit: 0` selects the tool's default page size. It does not remove the limit.
+
+Local `bash` accepts `timeout` in milliseconds. Omit it or pass `0` for the default of 120 seconds. Output is bounded by UTF-8 bytes with an explicit truncation marker. Timeout and cancellation diagnostics remain visible. Redirect verbose commands to a file when you need the complete output.
 
 The built-in tools are `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `sleep` and `runtime_info`, plus `ask_user` in plan mode. The model uses `ask_user` to ask one or more questions, with optional choices, multiple selections or free text. The run pauses for the answer and continues the same plan. To add tools, use `extraTools` on a programmatic runtime, or [createAgentNode](/en/core-api/create-agent-node)'s `createTools` inside a workflow.
 

@@ -229,7 +229,9 @@ Bot 将 `name`、`connector: "host"`、`operation` 和 `args` 交给 `bot_creden
 
 子任务也可以有自己的对话覆盖。父对话和兄弟子任务分别继承 Bot 默认值。分叉转成独立对话时，会保留这个分叉自己的设置。只读窗口可以打开详情，查看生效值和来源。
 
-要让命令自动使用变量，再用 `bot_bindings` 添加绑定。以下两次工具调用会让受管 `report build` 子进程收到 `REGION=west`。两种工具都支持 `list`、`get`、`set` 和 `delete`。
+两种工具都支持 `list`、`get`、`set` 和 `delete`。用 `list` 列出名称，或用 `get` 按 `name` 查询定义。查询时省略 `definition` 和 `expectedRevision`；写入时传 `expectedRevision: null` 表示仅允许新建。
+
+要让命令自动使用变量，再用 `bot_bindings` 添加绑定。以下两次工具调用会让受管 `report build` 子进程收到 `REGION=west`。
 
 ```json
 {"action":"set","scope":"conversation","name":"deploy.region","definition":{"value":"west"}}
@@ -258,7 +260,7 @@ Agent Bot 默认提供以下工具，和记忆开关无关。LLM Bot 可以在 *
 
 | 工具 | 用法 |
 | --- | --- |
-| `bot_files_list` | 不传 `path` 时返回目录位置和今天的两个相对路径；传 `temp` 或 `artifacts` 查看日期目录，也可列出具体子目录。用 `nextOffset` 翻页。 |
+| `bot_files_list` | 省略 `path` 或传空字符串时返回目录位置和今天的两个相对路径；传 `temp` 或 `artifacts` 查看日期目录，也可列出具体子目录。用 `nextOffset` 翻页。 |
 | `bot_files_read` | 用 `path` 分页读取 UTF-8 文本，用 `nextByteOffset` 继续。 |
 | `bot_files_write` | 传 `path` 和 `text` 创建文件，按需建立父目录。UTF-8 正文限 128 KiB；只有 `overwrite: true` 才能覆盖。 |
 | `bot_files_move` | 传 `path` 和 `destination` 移动或重命名单个文件，支持二进制文件，不覆盖目标。 |
@@ -270,7 +272,9 @@ Agent Bot 默认提供以下工具，和记忆开关无关。LLM Bot 可以在 *
 
 `prepareInput` 返回相对目录（如 `drafts`）时，以传入钩子的 `input.workdir` 为基准。持久会话的后续消息也从原先选定的目录开始准备，不会在上一轮的子目录后继续拼接。绑定文件夹的 Bot 始终使用绑定目录。
 
-传 `directory: "temp"` 或 `"artifacts"` 可让单条 `bash` 命令在当天的对应目录执行。子进程的 `TMPDIR`、`TMP` 和 `TEMP` 指向当天的 `temp`，两个绝对路径也通过 `STEAMHARNESS_BOT_TEMP_DIR` 和 `STEAMHARNESS_BOT_ARTIFACT_DIR` 提供。不会读取这些变量的程序仍需显式指定输出路径。
+本机 `bash` 提供 `directory` 参数时，传 `"workspace"` 或省略该参数，可在项目工作目录执行命令。传 `"temp"` 或 `"artifacts"` 可让单条命令在当天的对应目录执行。
+
+子进程的 `TMPDIR`、`TMP` 和 `TEMP` 指向当天的 `temp`，两个绝对路径也通过 `STEAMHARNESS_BOT_TEMP_DIR` 和 `STEAMHARNESS_BOT_ARTIFACT_DIR` 提供。不会读取这些变量的程序仍需显式指定输出路径。
 
 Bot 的内置说明会指引它把中间文件和成品分开放置，并在任务结束时给出用户要求的成品路径。可以直接说：「把分析过程的临时文件放进你的临时目录，最终报告放到产物目录，告诉我保存位置。」
 

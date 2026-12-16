@@ -55,6 +55,15 @@ test('both Bot tools use the host conversation and resolve public descriptors be
     credentialUseOperations: [{ id: 'https.get-json', description: 'Read API' }, { id: 'fixture.inspect', description: 'Inspect fixture' }], waitForCredentialUse: async ({ credentialUse }: { credentialUse: BotCredentialUse }) => { uses.push(credentialUse); return { status: 'ok', data: {} }; },
   } } as unknown as NodeContext;
   const [vars, bindings] = botSettingsTools(context, false);
+  for (const tool of [vars, bindings]) {
+    const empty = { name: '', definition: {}, expectedRevision: null };
+    const list = tool.prepareArguments!({ ...empty, action: 'list' });
+    assert.deepEqual(list, { action: 'list' });
+    assert.deepEqual(await tool.execute('list', list), await tool.execute('plain', { action: 'list' }));
+    assert.deepEqual(tool.prepareArguments!({ ...empty, action: 'get', name: 'test' }), { action: 'get', name: 'test' });
+    const write = { action: 'set', name: 'test', definition: { value: null }, expectedRevision: null };
+    assert.deepEqual(tool.prepareArguments!(write), write);
+  }
   const ref = { alias: 'work', kind: 'structured', field: 'Token' };
   await vars.execute('1', { action: 'set', name: 'identity', definition: { credential: ref } });
   await bindings.execute('2', { action: 'set', name: 'service', definition: { operation: 'https.get-json', target: 'https://reports.test', credential: 'identity' } });

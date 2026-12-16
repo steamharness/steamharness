@@ -5,6 +5,22 @@ import { HarnessError } from "../workflow/errors";
 export const MAX_TOOL_PAGE_BYTES = 40_000;
 export const MAX_TOOL_PAGE_CHARS = 200_000;
 
+/** Some models pad optional numeric arguments with zero. Only opt in for
+ * tools whose limit is a positive page size, never for offsets or writes. */
+export function preparePageLimit(args: unknown): unknown {
+  if (!args || typeof args !== "object" || Array.isArray(args) || !("limit" in args) || args.limit !== 0) return args;
+  const { limit, ...rest } = args;
+  return rest;
+}
+
+/** Empty paths select the default directory only on directory listing/search tools. */
+export function prepareDirectoryPage(args: unknown): unknown {
+  const page = preparePageLimit(args);
+  if (!page || typeof page !== "object" || Array.isArray(page) || !("path" in page) || typeof page.path !== "string" || page.path.trim()) return page;
+  const { path, ...rest } = page;
+  return rest;
+}
+
 export interface ResultPageArgs {
   resultOffset?: unknown;
   resultLimit?: unknown;

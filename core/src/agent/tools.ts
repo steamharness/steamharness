@@ -10,7 +10,7 @@ import {
 } from "./ask";
 import type { AgentQuestion } from "./types";
 import { isReadImagePath, textReadArguments, type ReadArguments } from "./read-arguments";
-import { pageInteger } from "./result-pages";
+import { pageInteger, prepareDirectoryPage, preparePageLimit } from "./result-pages";
 import { setTimeout as delay } from "node:timers/promises";
 import { readAgentRuntimeInfo, readRuntimeInfo, type ProjectRuntimeInfo } from "../runtime-info";
 import { assertProjectResourceWritable, botResourcesPath } from "../project-resources";
@@ -98,6 +98,7 @@ const DEFAULT_READ_LIMIT = 400;
 const DEFAULT_GREP_LIMIT = 100;
 const DEFAULT_FIND_LIMIT = 200;
 const DEFAULT_BASH_TIMEOUT_MS = 120_000;
+const MAX_BASH_TIMEOUT_MS = 2_147_483_647;
 const MAX_OUTPUT_BYTES = 38_000;
 const MAX_READ_PAGE_BYTES = 20_000;
 const SKIPPED_DIRECTORIES = new Set([".git", "node_modules", "dist", ".shared", "coverage"]);
@@ -242,6 +243,7 @@ function createReadTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolSc
   return {
     name: "read",
     label: "Read",
+    prepareArguments: preparePageLimit,
     description:
       "Read a text file or view a PNG, JPEG, GIF or WebP image. Paths are relative to the working directory. Images are always read whole; only the path is needed. Text returns numbered lines; use offset and limit for line ranges. Results are byte-bounded. Continue with the returned nextOffset, or byteOffset=nextByteOffset for a long line. byteOffset mode returns unnumbered text and supports reading an entire long line without bash.",
     parameters: Type.Object({
@@ -373,26 +375,27 @@ function createBashTool({ Type, scope, botFiles }: { Type: TypeboxLike; scope: A
       "Commands run with the host process's own privileges and are not confined to the working directory,",
       "so only run what the task actually needs.",
       "Long output is explicitly truncated. Redirect verbose commands to a file to inspect the complete output.",
-      ...(botFiles ? ["For generated files use STEAMHARNESS_BOT_TEMP_DIR or STEAMHARNESS_BOT_ARTIFACT_DIR. Set directory to start the command in today's Bot temp or artifacts directory; otherwise keep the project working directory."] : []),
+      ...(botFiles ? ["Use directory=workspace for project commands (the default). Use temp or artifacts for today's Bot output folders, also available as STEAMHARNESS_BOT_TEMP_DIR and STEAMHARNESS_BOT_ARTIFACT_DIR."] : []),
     ].join(" "),
     parameters: Type.Object({
       command: Type.String({ description: "Command to run." }),
-      timeout: Type.Optional(Type.Number({ description: "Timeout in milliseconds." })),
-      ...(botFiles && { directory: Type.Optional(Type.Unsafe({ type: "string", enum: BOT_FILE_AREAS })) }),
+      timeout: Type.Optional(Type.Number({ minimum: 0, maximum: MAX_BASH_TIMEOUT_MS, description: `Timeout in milliseconds. Omit or pass 0 for ${DEFAULT_BASH_TIMEOUT_MS} ms.` })),
+      ...(botFiles && { directory: Type.Optional(Type.Unsafe({ type: "string", enum: ["workspace", ...BOT_FILE_AREAS], description: "Start in workspace unless the command needs a dated Bot output folder." })) }),
     }),
     async execute(
       _toolCallId: string,
-      params: { command: string; timeout?: number; directory?: BotFileArea },
+      params: { command: string; timeout?: number; directory?: BotFileArea | "workspace" },
       signal?: AbortSignal,
     ) {
       signal?.throwIfAborted();
-      if (params.directory !== undefined && (!botFiles || !BOT_FILE_AREAS.includes(params.directory))) throw new Error("Invalid Bot shell directory.");
+      if (params.directory !== undefined && (!botFiles || (params.directory !== "workspace" && !BOT_FILE_AREAS.includes(params.directory)))) throw new Error("Invalid Bot shell directory.");
+      if (params.timeout !== undefined && (!Number.isFinite(params.timeout) || params.timeout < 0 || params.timeout > MAX_BASH_TIMEOUT_MS)) throw new Error("Invalid shell timeout in milliseconds.");
       const locations = await botFiles?.shell();
-      const cwd = locations && params.directory ? locations[params.directory] : scope.workdir;
+      const cwd = locations && params.directory && params.directory !== "workspace" ? locations[params.directory] : scope.workdir;
       const env = locations && { ...process.env, TMPDIR: locations.temp, TMP: locations.temp, TEMP: locations.temp,
         STEAMHARNESS_BOT_TEMP_DIR: locations.temp, STEAMHARNESS_BOT_ARTIFACT_DIR: locations.artifacts };
       const result = await runShellCommand(params.command, cwd, {
-        timeoutMs: Math.max(1, Math.trunc(params.timeout ?? DEFAULT_BASH_TIMEOUT_MS)),
+        timeoutMs: Math.max(1, Math.trunc(params.timeout || DEFAULT_BASH_TIMEOUT_MS)),
         signal,
         env,
       });
@@ -413,6 +416,7 @@ function createGrepTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolSc
   return {
     name: "grep",
     label: "Search",
+    prepareArguments: prepareDirectoryPage,
     description: "Search file contents with a regular expression under the working directory. Continue truncated results with offset=nextOffset. Long matching lines are previews; use read for their full contents.",
     parameters: Type.Object({
       pattern: Type.String({ description: "JavaScript regular expression source." }),
@@ -459,6 +463,7 @@ function createFindTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolSc
   return {
     name: "find",
     label: "Find files",
+    prepareArguments: preparePageLimit,
     description: "List files whose path contains a substring, under the working directory. Continue truncated results with offset=nextOffset.",
     parameters: Type.Object({
       query: Type.String({ description: "Substring to match against the file path." }),
@@ -495,6 +500,7 @@ function createLsTool({ Type, scope }: { Type: TypeboxLike; scope: AgentToolScop
   return {
     name: "ls",
     label: "List",
+    prepareArguments: prepareDirectoryPage,
     description: "List the entries of a directory. Continue truncated results with offset=nextOffset.",
     parameters: Type.Object({
       path: Type.Optional(Type.String({ description: "Directory to list. Defaults to the working directory." })),

@@ -227,7 +227,7 @@ test("tool search only discovers authorized catalogs, persists schemas and refus
   const first = agent({ toolSearch: { catalogs: [catalog] } }, file);
   first.provider.setResponses([request => {
     assert.equal(opened, 0); assert.doesNotMatch(JSON.stringify(request.messages), /"name":"catalog_read"/);
-    return ai.fauxAssistantMessage([ai.fauxToolCall("tool_search", { query: "catalog read" })], { stopReason: "toolUse" });
+    return ai.fauxAssistantMessage([ai.fauxToolCall("tool_search", { query: "catalog read", limit: 0 })], { stopReason: "toolUse" });
   }, ai.fauxAssistantMessage([ai.fauxToolCall("catalog_read", {})], { stopReason: "toolUse" }), ai.fauxAssistantMessage("Done")]);
   const run = first.instance.prompt("Find tools");
   await until(() => first.snapshot()?.turns.some(turn => turn.status === "done"));
@@ -458,7 +458,7 @@ test("environment read continues a long multilingual line using the same filesys
   let recovered = "", reads = 0;
   const respond = (request: ai.TranscriptContext): ai.AssistantMessage => {
     const result = request.messages.filter(message => message.role === "toolResult").at(-1);
-    if (!result) return ai.fauxAssistantMessage([ai.fauxToolCall("read", { path: "long.txt", offset: 2, byteOffset: 0 })], { stopReason: "toolUse" });
+    if (!result) return ai.fauxAssistantMessage([ai.fauxToolCall("read", { path: "long.txt", offset: 2, limit: 0 })], { stopReason: "toolUse" });
     assert.notEqual(result.isError, true, JSON.stringify(result));
     const content = result.content[0]!;
     assert.equal(content.type, "text");

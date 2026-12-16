@@ -229,7 +229,9 @@ You can also ask the Bot to keep report columns `date` and `count` and use the `
 
 A subagent can keep its own conversation overrides. The parent and sibling conversations each inherit the Bot defaults. A fork keeps its own settings when it becomes an independent conversation. Open Details in a read-only window to inspect an effective value and its source.
 
-Use `bot_bindings` to supply variables to a managed operation. These two calls give a managed `report build` child process `REGION=west`. Both tools support `list`, `get`, `set` and `delete`.
+Both tools support `list`, `get`, `set` and `delete`. Use `list` to see names or `get` with `name` to read a definition. Omit `definition` and `expectedRevision` on reads. For `set`, passing `expectedRevision: null` only allows creation of a new entry.
+
+Use `bot_bindings` to supply variables to a managed operation. These two calls give a managed `report build` child process `REGION=west`.
 
 ```json
 {"action":"set","scope":"conversation","name":"deploy.region","definition":{"value":"west"}}
@@ -258,7 +260,7 @@ Agent Bots provide the following tools by default, independently of the memory s
 
 | Tool | Usage |
 | --- | --- |
-| `bot_files_list` | With no `path`, returns the root and today's two relative paths. Pass `temp` or `artifacts` to list dates, or name a subdirectory. Use `nextOffset` for the next page. |
+| `bot_files_list` | Omit `path` or pass an empty string for the root and today's two relative paths. Pass `temp` or `artifacts` to list dates, or name a subdirectory. Use `nextOffset` for the next page. |
 | `bot_files_read` | Read UTF-8 text at `path` one page at a time. Continue with `nextByteOffset`. |
 | `bot_files_write` | Pass `path` and `text` to create a file and any missing parent directories. UTF-8 text is limited to 128 KiB. Overwriting requires `overwrite: true`. |
 | `bot_files_move` | Pass `path` and `destination` to move or rename one file, including a binary file. It does not overwrite the destination. |
@@ -270,7 +272,9 @@ A local Agent Bot starts in `~/.steamharness/accounts/<account-key>/projects/<pr
 
 If `prepareInput` returns a relative directory such as `drafts`, Core resolves it against the `input.workdir` passed to the hook. Each follow-up in a durable session starts from the original selection rather than the previous turn's subdirectory. A folder Bot always uses its bound directory.
 
-Set `directory` to `"temp"` or `"artifacts"` to run a single `bash` command in today's corresponding directory. Child processes receive `TMPDIR`, `TMP`, and `TEMP` pointing to today's temporary directory, plus both absolute paths as `STEAMHARNESS_BOT_TEMP_DIR` and `STEAMHARNESS_BOT_ARTIFACT_DIR`. Programs that ignore those variables need an explicit output path.
+When local `bash` offers `directory`, set it to `"workspace"` or omit it to run commands in the project working directory. Set it to `"temp"` or `"artifacts"` to run a single command in today's corresponding directory.
+
+Child processes receive `TMPDIR`, `TMP`, and `TEMP` pointing to today's temporary directory, plus both absolute paths as `STEAMHARNESS_BOT_TEMP_DIR` and `STEAMHARNESS_BOT_ARTIFACT_DIR`. Programs that ignore those variables need an explicit output path.
 
 The built-in prompt guides the Bot to keep intermediate files and deliverables separate, then report the path to a requested deliverable. For example: “Keep the working files in your temporary directory, save the final report under artifacts, and tell me where it is.”
 

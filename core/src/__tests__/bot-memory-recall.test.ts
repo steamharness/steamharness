@@ -100,7 +100,7 @@ test("explicit memory retrieval carries live verification guidance into the next
       const tools = ai.getCurrentTools(request.messages);
       assert.match(tools.find(tool => tool.name === "memory_get")!.description, /Stored fields may be stale/);
       assert.doesNotMatch(JSON.stringify(request.messages), /Automatically retrieved Bot project memory/);
-      return ai.fauxAssistantMessage([ai.fauxToolCall("memory_get", { category: "services", key: "sample-service" })], { stopReason: "toolUse" });
+      return ai.fauxAssistantMessage([ai.fauxToolCall("memory_get", { category: "services", key: "sample-service", limit: 0 })], { stopReason: "toolUse" });
     },
     request => {
       const memory = request.messages.find(message => message.role === "toolResult" && message.toolName === "memory_get");
