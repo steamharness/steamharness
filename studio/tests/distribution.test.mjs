@@ -26,6 +26,16 @@ const baseProduct = {
   linkProtectionTrustedDomains: ['https://upstream.example'],
 };
 
+test('standalone checkout uses the public HTTPS URL for the pinned kernel', async () => {
+  const config = JSON.parse(await fs.readFile(path.join(ROOT, 'config/upstream.json'), 'utf8'));
+  const submodule = `studio/${config.path}`;
+  const read = key => execFileSync('git', ['config', '-f', '.gitmodules', '--get', `submodule.${submodule}.${key}`],
+    { cwd: path.dirname(ROOT), encoding: 'utf8' }).trim();
+  assert.equal(read('path'), submodule);
+  assert.equal(read('url'), 'https://github.com/GRCmade/vscode.git');
+  assert.equal(config.repository, read('url'));
+});
+
 test('all distribution patches have valid Git patch syntax', async () => {
   const directory = path.join(ROOT, 'patches');
   for (const name of (await fs.readdir(directory)).filter(name => name.endsWith('.patch'))) {

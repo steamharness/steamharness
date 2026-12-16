@@ -1,5 +1,5 @@
 [submodule "studio/upstream/vscode"]
 	path = studio/upstream/vscode
-	url = git@github.com:GRCmade/vscode.git
+	url = https://github.com/GRCmade/vscode.git
 	branch = steamharness-dev
 	shallow = true

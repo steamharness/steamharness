@@ -168,11 +168,13 @@ Studio 内置 PDF、DOCX、PPTX、XLSX、图片（含 HEIC / HEIF）及 LaTeX �
 npm --prefix upstream/vscode run compile
 ```
 
-GitLab CI 在推送后自动执行框架测试、Studio 类型检查和两端扩展构建。完整测试通过 `STUDIO_FULL_TESTS=1` 触发，在 `linux` runner 的 Xvfb 虚拟桌面中串行运行真实 Electron 和自包含 UI 回归，不占用本机桌面；真实服务、模型和外部预览样例用例需要另行配置。两种测试共用资源锁，完整测试按 runner 现有内存配额限制安装和构建并发，可以接受较长耗时。尚不生成桌面安装包。
+GitLab CI 的桌面回归入口已暂停。本地运行 `npm run check` 和 `npm run build:extension`。真实 Electron 窗口测试需要隔离的桌面环境。Windows 和 macOS 发行构建使用仓库的 `Release Studio` 工作流。
 
 ## 品牌与上游维护
 
-VS Code 源码使用 [GRCmade/vscode 的 steamharness-dev 分支](https://github.com/GRCmade/vscode/tree/steamharness-dev)进行日常开发；`steamharness-main` 维护正式通道，fork 原有的 `main` 保留其历史。`.gitmodules` 的远端更新默认跟随 `steamharness-dev`，普通子模块初始化仍按已提交的引用检出。拉取源码需要 GitHub SSH 访问权限。当前内核定制和品牌配置已提交到 fork，`patches` 中保留对应补丁，准备脚本会跳过已合并的补丁。内核提交只由子模块引用决定：在 fork 中提交并推送内核后，回到本仓库提交子模块指针即可，`config/upstream.json` 无需同步。
+首次运行 `npm run setup` 时，Git 通过 HTTPS 拉取公开的 [VS Code 内核](https://github.com/GRCmade/vscode/tree/steamharness-dev)，无需配置 GitHub SSH 密钥。已有检出若仍使用旧的 SSH 地址，可在仓库根目录运行 `git submodule sync -- studio/upstream/vscode` 切换到默认地址。
+
+日常开发使用 `steamharness-dev`，正式通道使用 `steamharness-main`。初始化只检出子模块指针固定的提交。更新内核时先将提交推送到 fork，再更新本仓指针。`patches` 保留对应补丁，准备脚本会跳过已合并的补丁。
 
 修改品牌时编辑 `config/product.json`。准备脚本以上游 `product.json` 为基线，将合并的配置写入内核的 `.build/studio/product.json`，供开发和打包使用。脚本同时生成 Web 开发配置 `product.overrides.json` 和 Studio 扩展链接，遇到手动编辑或冲突时会停止。Web 配置包含品牌、扩展市场和上游 API 版本。源码补丁放入 `patches/*.patch`，按文件名排序。
 
