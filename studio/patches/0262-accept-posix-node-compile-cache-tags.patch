@@ -1,0 +1,33 @@
+diff --git a/build/lib/nodeCompileCache.ts b/build/lib/nodeCompileCache.ts
+index eb2c208c6a0..270568c0711 100644
+--- a/build/lib/nodeCompileCache.ts
++++ b/build/lib/nodeCompileCache.ts
+@@ -9,7 +9,8 @@ import * as os from 'os';
+ import * as path from 'path';
+ 
+ const nodeCompileCacheKinds = ['main', 'extension-host', 'shared-process', 'pty-host', 'agent-host'] as const;
+-const nodeCompileCacheTagPattern = /^v\d+\.\d+\.\d+-(arm64|x64)-[0-9a-f]{8}$/;
++// Recent Node builds append the numeric user ID to the cache tag on POSIX.
++const nodeCompileCacheTagPattern = /^v\d+\.\d+\.\d+-(arm64|x64)-[0-9a-f]{8}(?:-\d+)?$/;
+ const nodeCompileCacheEntryPattern = /^[0-9a-f]{8}$/;
+ // Node writes each entry to `<entry>.XXXXXX` (uv_fs_mkstemp) and renames it into place, so a process that is
+ // stopped while it flushes on exit can leave one behind. The last completed write of that entry is intact.
+diff --git a/build/lib/test/nodeCompileCache.test.ts b/build/lib/test/nodeCompileCache.test.ts
+index 31ee8c74eea..9256d87a149 100644
+--- a/build/lib/test/nodeCompileCache.test.ts
++++ b/build/lib/test/nodeCompileCache.test.ts
+@@ -40,6 +40,14 @@ suite('validateNodeCompileCache', () => {
+ 		assert.deepStrictEqual({ count, leftoverExists: fs.existsSync(leftover), entry: fs.existsSync(path.join(root, 'shared-process', tag, '6664eb6b')) }, { count: kinds.length, leftoverExists: false, entry: true });
+ 	});
+ 
++	test('accepts Node cache tags with a POSIX user ID', async () => {
++		for (const kind of kinds) {
++			await fs.promises.rename(path.join(root, kind, tag), path.join(root, kind, `${tag}-501`));
++		}
++
++		assert.strictEqual(await validateNodeCompileCache(root, process.arch), kinds.length);
++	});
++
+ 	test('still rejects other unexpected cache entries', async () => {
+ 		await fs.promises.writeFile(path.join(root, 'shared-process', tag, 'unexpected.txt'), '');
+ 
