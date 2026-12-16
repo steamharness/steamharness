@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -14,6 +15,7 @@ import { optionalNativeExternals } from '../scripts/node-extension-build.mjs';
 register();
 const source = fileURLToPath(new URL('../extensions/studio-workstation/src/', import.meta.url));
 const { ProjectProcessManager } = await import('../extensions/studio-workstation/src/workflow-process-client.ts');
+const { processDirectory, processProtocol, proof, readFrames, send } = await import('../extensions/studio-workstation/src/workflow-process-ipc.ts');
 const { startProjectCli } = await import('../extensions/studio-workstation/src/workflow-cli-process.ts');
 const { startStudioControlBridge } = await import('../extensions/studio-workstation/src/studio-control-bridge.ts');
 
@@ -96,6 +98,7 @@ test('a detached project survives a host exit, shares compatible leases, and ref
     const lines = require('node:readline').createInterface({ input: process.stdin });
     lines.once('line', () => server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ type: 'ready', protocolVersion: 1,
       hostProtocolVersion: 1, localStorageVersion: 2, accountProtocolVersion: 1, entriesProtocolVersion: 1, userSettingsProtocolVersion: 1,
+      assistantProtocolVersion: 1,
       studioDetachProtocolVersion: process.env.STEAMHARNESS_STUDIO_CONTROL_BRIDGE_URL ? undefined : 1,
       url: 'http://127.0.0.1:' + server.address().port
       + '/entries/main/#session=' + 'a'.repeat(64), project: { id: ${JSON.stringify(id)}, entries: ${JSON.stringify(entries)} } }))));
@@ -168,13 +171,42 @@ test('a detached project survives a host exit, shares compatible leases, and ref
   assert.equal((await request(isolated.ready.url)).auth, undefined);
   const retained = await connect(manager);
   assert.equal((await request(retained.ready.url)).status, 'done');
-  const hold = await manager.hold(project, signal);
+  // The Assistant has its own CLI, with the target in both its resource list and workspace roots.
+  const assistantDirectory = path.join(root, 'assistant');
+  await cp(cli, path.join(assistantDirectory, 'node_modules', '@steamharness', 'cli'), { recursive: true });
+  const connectAssistant = async (key = 'assistant') => {
+    const session = await startProjectCli({ ...options, projectDir: assistantDirectory, surface: 'assistant', signal,
+      assistant: { roots: [{ uri: 'file:///workspace', folderPath: project, name: 'Workspace' }], workdir: project }, resourceProjects: [project],
+      managed: { ...managed, manager, key, sources: [assistantDirectory, project] } });
+    clients.push(session);
+    return session;
+  };
+  const assistant = await connectAssistant();
+  await rm(gate);
+  const { pid: assistantPid } = await request(assistant.ready.url, '/start');
+  const hold = await manager.hold(project, signal, 'runtime');
   try {
     await retained.retired;
     await retained.closed;
     await assert.rejects(connect(manager), /being upgraded/);
+    assert.deepEqual(await request(assistant.ready.url), { pid: assistantPid, status: 'running' });
+    const attachedAssistant = await connectAssistant();
+    assert.equal((await request(attachedAssistant.ready.url)).pid, assistantPid);
+    await attachedAssistant.close();
+    const newAssistant = await connectAssistant('assistant/new');
+    assert.notEqual((await request(newAssistant.ready.url)).pid, assistantPid);
+    await newAssistant.close();
+    await writeFile(gate, 'go');
+    await until(async () => (await request(assistant.ready.url)).status === 'done');
     assert.equal((await request(isolated.ready.url)).status, 'idle');
   } finally { hold.dispose(); }
+
+  const projectHold = await manager.hold(project, signal);
+  try {
+    await assistant.retired;
+    await assistant.closed;
+    await assert.rejects(connectAssistant(), /being upgraded/);
+  } finally { projectHold.dispose(); }
 
   // UI-only calls get a new host handler on attach without changing the CLI.
   const bridge = await startStudioControlBridge(async () => 'first window', signal);
@@ -190,4 +222,32 @@ test('a detached project survives a host exit, shares compatible leases, and ref
   assert.deepEqual(await request(second.ready.url, '/control'), { ok: true, value: 'reopened window' });
   await manager.stop(signal); await second.closed; await secondBridge.close();
   assert.equal((await request(isolated.ready.url)).status, 'idle');
+});
+
+test('a manager from an older Studio build never receives a broad hold for a runtime upgrade', async t => {
+  const data = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-process-legacy-')));
+  const secret = 'b'.repeat(64), nonce = 'c'.repeat(64), operations = [], sockets = new Set();
+  const server = createServer(socket => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+    readFrames(socket, frame => {
+      if (frame.type === 'hello') send(socket, { type: 'hello', nonce, proof: proof(secret, 'server', frame.nonce) });
+      else if (frame.type !== 'authenticate') { operations.push(frame.type); send(socket, { type: 'ok' }); }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    await new Promise(resolve => server.close(resolve));
+    await rm(data, { recursive: true, force: true });
+  });
+  await once(server, 'listening');
+  const directory = await processDirectory(data, true);
+  await writeFile(path.join(directory, 'endpoint.json'), JSON.stringify({ version: processProtocol, port: server.address().port, secret }), { mode: 0o600 });
+  const manager = new ProjectProcessManager(data, path.join(data, 'unused.cjs'));
+  const signal = AbortSignal.timeout(3_000);
+  await assert.rejects(manager.hold(data, signal, 'runtime'), /older Studio project manager/);
+  const hold = await manager.hold(data, signal);
+  hold.dispose();
+  assert.deepEqual(operations, ['hold']);
 });

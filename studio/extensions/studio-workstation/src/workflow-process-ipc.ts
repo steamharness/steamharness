@@ -5,6 +5,9 @@ import path from 'node:path';
 
 export const processProtocol = 1;
 export const maxFrame = 4 * 1024 * 1024;
+export type ProjectReplacementScope = 'project' | 'runtime';
+export type ProjectProcessSources = [runtimeDirectory: string, ...relatedDirectories: string[]];
+
 export interface ProcessLaunch {
   key: string;
   command: string;
@@ -13,7 +16,7 @@ export interface ProcessLaunch {
   env: NodeJS.ProcessEnv;
   entryId: string;
   projectId?: string;
-  sources: string[];
+  sources: ProjectProcessSources;
   activityRoots: string[];
   controlUnavailable?: string;
 }

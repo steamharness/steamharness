@@ -19,6 +19,7 @@ import { nodeRuntimeEnvironment, type NodeRuntime } from './node-runtime';
 import { parseBotCredentialAction, type BotCredentialAction, type BotCredentialResult } from './bot-credential-vault';
 import { botCredentialScopedOperations, botCredentialUseOperations } from './bot-credential-operations';
 import type { ProjectProcessManager } from './workflow-process-client';
+import type { ProjectProcessSources } from './workflow-process-ipc';
 
 export interface StudioControlConfiguration { mcpServer?: string; url: string; token: string }
 
@@ -134,7 +135,7 @@ export async function startProjectCli(options: {
   studioControl?: StudioControlConfiguration;
   userSettings?: StudioUserSettings;
   runtime?: NodeRuntime;
-  managed?: { manager: ProjectProcessManager; key: string; sources: string[]; release: boolean; entries: readonly { entryId: string }[] };
+  managed?: { manager: ProjectProcessManager; key: string; sources: ProjectProcessSources; release: boolean; entries: readonly { entryId: string }[] };
 }): Promise<WebSession> {
   const { entry, version } = await resolveProjectCli(options.projectDir);
   options.signal?.throwIfAborted();

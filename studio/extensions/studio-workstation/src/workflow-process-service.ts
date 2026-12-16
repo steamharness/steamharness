@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
-import { isNonce, matches, maxFrame, overlaps, processProtocol, proof, readFrames, send, type ProcessLaunch } from './workflow-process-ipc';
+import { isNonce, matches, maxFrame, overlaps, processProtocol, proof, readFrames, send, type ProcessLaunch, type ProjectProcessSources, type ProjectReplacementScope } from './workflow-process-ipc';
 import { startStudioControlBridge, type StudioControlBridge } from './studio-control-bridge';
 import { renameWithRetry, removeWithRetry } from './filesystem-node';
 
@@ -74,7 +74,7 @@ class ProjectProcess {
   ready?: Frame;
   detachedAt = Date.now();
   stopping = false;
-  sources: string[];
+  sources: ProjectProcessSources;
   private stderr = '';
   private webAppOwner?: Socket;
   private authOwner?: Socket;
@@ -236,12 +236,14 @@ async function serve(directory: string) {
   const key = nonce(), file = path.join(directory, 'endpoint.json'), temporary = path.join(directory, `${key}.partial`);
   const hosts = new Map<string, ProjectProcess>();
   const starting = new Map<string, { launch: ProcessLaunch; host: Promise<ProjectProcess> }>();
-  const holds = new Map<Socket, string>();
+  const holds = new Map<Socket, { directory: string; scope: ProjectReplacementScope }>();
   const sockets = new Set<Socket>();
   let shuttingDown = false, stopping = 0;
   let emptySince = Date.now();
-  const blocked = (launch: ProcessLaunch) => stopping > 0 || [...holds.values()].some(directory => launch.sources.some(source => overlaps(source, directory)));
-  const stopMatching = async (matches: (sources: string[]) => boolean) => {
+  const held = (sources: ProjectProcessSources, { directory, scope }: { directory: string; scope: ProjectReplacementScope }) =>
+    scope === 'runtime' ? overlaps(sources[0], directory) : sources.some(source => overlaps(source, directory));
+  const blocked = (launch: ProcessLaunch) => stopping > 0 || [...holds.values()].some(hold => held(launch.sources, hold));
+  const stopMatching = async (matches: (sources: ProjectProcessSources) => boolean) => {
     await Promise.allSettled([...starting.values()].filter(item => matches(item.launch.sources)).map(item => item.host));
     await Promise.all([...hosts.values()].filter(item => matches(item.sources)).map(item => item.stop()));
   };
@@ -278,7 +280,7 @@ async function serve(directory: string) {
     readFrames(socket, value => {
       if (state === 'hello' && value.type === 'hello' && isNonce(value.nonce)) {
         state = 'authenticate';
-        send(socket, { type: 'hello', nonce: challenge, proof: proof(key, 'server', value.nonce) });
+        send(socket, { type: 'hello', nonce: challenge, proof: proof(key, 'server', value.nonce), runtimeHold: true });
       } else if (state === 'authenticate' && value.type === 'authenticate' && matches(value.proof, proof(key, 'client', challenge))) {
         state = 'operation';
       } else if (state === 'attached' && value.type === 'input' && value.message && typeof value.message === 'object') {
@@ -291,9 +293,11 @@ async function serve(directory: string) {
             try { await stopMatching(() => true); }
             finally { stopping--; }
             send(socket, { type: 'ok' });
-          } else if (value.type === 'hold' && typeof value.directory === 'string' && path.isAbsolute(value.directory)) {
-            holds.set(socket, value.directory);
-            await stopMatching(sources => sources.some(source => overlaps(source, value.directory)));
+          } else if ((value.type === 'hold' || value.type === 'hold-runtime') && typeof value.directory === 'string' && path.isAbsolute(value.directory)) {
+            const scope = value.type === 'hold-runtime' ? 'runtime' : 'project';
+            const hold = { directory: value.directory, scope } as const;
+            holds.set(socket, hold);
+            await stopMatching(sources => held(sources, hold));
             send(socket, { type: 'ok' });
           } else if (value.type === 'activity-origins') {
             activityQuery = true;
@@ -305,7 +309,8 @@ async function serve(directory: string) {
           } else if (value.type === 'attach') {
             const launch = value.launch as ProcessLaunch, configuration = value.configuration;
             if (!launch || !isNonce(launch.key) || !path.isAbsolute(launch.command) || !path.isAbsolute(launch.directory)
-              || !Array.isArray(launch.sources) || !Array.isArray(launch.activityRoots) || !Array.isArray(launch.args)
+              || !Array.isArray(launch.sources) || typeof launch.sources[0] !== 'string' || !path.isAbsolute(launch.sources[0])
+              || !Array.isArray(launch.activityRoots) || !Array.isArray(launch.args)
               || configuration?.type !== 'configure') throw new Error('Invalid Studio process launch.');
             host = hosts.get(launch.key);
             if (host?.stopping) { await host.closed; host = hosts.get(launch.key); }

@@ -112,6 +112,7 @@ test('shows the same-version archive mismatch on the dependency declaration and 
   await f.invoke(action);
   assert.equal(f.capture.warnings[0].modal, true);
   assert.match(f.capture.warnings[0].detail, /同版本，归档不同/u);
+  assert.match(f.capture.warnings[0].detail, /关闭使用这组依赖的项目运行界面/u);
   assert.deepEqual(f.capture.calls, []);
   assert.deepEqual(f.capture.progress, []);
 
@@ -150,7 +151,7 @@ test('distinguishes installation refresh from archive mismatch and ignores stale
   const [, repair] = await f.lenses();
   await f.invoke(repair);
   assert.equal(f.capture.warnings[0].action, 'Reinstall');
-  assert.match(f.capture.warnings[0].detail, /without changing the archives/u);
+  assert.match(f.capture.warnings[0].detail, /reinstall from the current archives/u);
 
   f.capture.inspection.manager = undefined;
   assert.deepEqual(Array.from(await f.lenses(), lens => lens.command.title), ['Runtime archives match']);
