@@ -122,7 +122,8 @@ export function registerStoreView({ context, vscode, account, install, getServer
         if (data.type === "store-install" || data.type === "store-save-package") {
           const save = data.type === "store-save-package";
           if (!view.visible) { post(json(200, save ? { saved: false } : { installed: false })); return; }
-          if (typeof data.entryId !== "string" || typeof data.releaseId !== "string") throw new StudioHttpError(400);
+          if (typeof data.entryId !== "string" || !storeId.test(data.entryId) ||
+              typeof data.releaseId !== "string" || !storeId.test(data.releaseId)) throw new StudioHttpError(400);
           const result = save ? await install.savePackage(data.entryId, data.releaseId) : await install(data.entryId, data.releaseId);
           post(json(200, save ? { saved: result } : { installed: result }));
           return;
@@ -142,10 +143,11 @@ export function registerStoreView({ context, vscode, account, install, getServer
         const isImage = prefix === "media" && suffix === undefined;
         const expectedPath = `/api/store/${prefix}/${entry}${technical ? "/technical" : ""}`;
         if (target.origin !== server || target.hash || target.username || target.password || !data.path.startsWith("/api/store/")
+          || target.pathname + target.search !== data.path
           || (!isCatalog && (!storeId.test(entry ?? "") || target.pathname !== expectedPath || (!extension && (target.search || !(isEntry || isImage)))))) {
           throw new StudioHttpError(403);
         }
-        if (technical && !connection) throw new StudioHttpError(401);
+        if (technical && (!connection || new URL(connection.serverUrl).origin !== server)) throw new StudioHttpError(401);
         const source = prefix === 'extensions' ? developmentExtensionSource(server) : undefined;
         const endpoint = source ? new URL(target.pathname + target.search, source.server) : target;
         const response = await fetch(endpoint, {

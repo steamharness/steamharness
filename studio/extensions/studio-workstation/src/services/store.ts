@@ -23,16 +23,7 @@ export function storeUrl(options: {
     serviceChannelFromServerUrl(options.serverUrl) ??
     normalizeServiceChannel(process.env.STEAMHARNESS_SERVICE_CHANNEL) ??
     "main";
-  const url = new URL(options.configuredUrl || serviceLinks(channel).store);
-  if (
-    !["http:", "https:"].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    url.pathname !== "/"
-  )
-    throw new Error("Invalid Store origin");
+  const url = new URL(serviceOrigin(options.configuredUrl || serviceLinks(channel).store));
   if (options.publish) {
     url.pathname = "/publish";
     if (options.project) {

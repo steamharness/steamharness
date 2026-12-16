@@ -94,5 +94,5 @@ export async function activateServices(host: Host): Promise<void> {
       chat.command = 'studio.internalRevealChat'; chat.show(); context.subscriptions.push(chat);
     }
   });
-  await run('social', service => registerStudioSocial(service, social));
+  await run('social', service => registerStudioSocial(service, () => social?.()));
 }

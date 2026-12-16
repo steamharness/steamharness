@@ -71,7 +71,12 @@ async function exchangeImSession(connection: ProjectConnection, issuer: string, 
   const ticket = imRecord(envelope.data);
   if (typeof ticket.issuer !== 'string' || sameIssuer(origin(ticket.issuer)) !== sameIssuer(issuer) ||
     typeof ticket.code !== 'string' || !/^[\w-]{43}$/.test(ticket.code) || typeof ticket.apiBaseUrl !== 'string') throw connectionError('invalid-response');
-  const api = selectedApi ?? apiUrl(ticket.apiBaseUrl);
+  // A project can choose an environment, but only the authenticated issuer
+  // can designate the host and service space that may redeem its ticket.
+  const authorizedApi = apiUrl(ticket.apiBaseUrl);
+  if (selectedApi && (sameIssuer(selectedApi.origin) !== sameIssuer(authorizedApi.origin) ||
+    selectedApi.pathname !== authorizedApi.pathname)) throw connectionError('invalid-response');
+  const api = authorizedApi;
   signal.throwIfAborted();
   // Once exchange begins, keep the response long enough to revoke a session created during an account switch.
   const session = await imRequest(api.href + '/auth/exchange', { ...post({ code: ticket.code }), signal: AbortSignal.timeout(10_000) });
@@ -107,7 +112,7 @@ export function createImWebAppProvider(options: {
   projectId?: string;
   authorize?: (issuer: string, input: WebAppRequest) => Promise<WebAppRequest['connection']>;
 } = {}): WebAppProvider {
-  const projectId = options.projectId ?? process.env.STEAMHARNESS_IM_PROJECT_ID ?? IM_PROJECT_ID;
+  const projectId = options.projectId ?? IM_PROJECT_ID;
   if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(projectId)) throw new Error('Invalid IM project ID.');
   return {
     matches: input => input.projectId === projectId && input.entryId === 'im' && input.service === IM_SERVICE,
