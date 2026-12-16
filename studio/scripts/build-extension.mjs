@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { buildDocumentPreviews } from './document-preview.mjs';
 import { checkoutServiceChannel } from '../../shared/service-urls/node.mjs';
 import { publicServiceUrls } from '../../shared/service-urls/index.ts';
+import store from '../config/store.json' with { type: 'json' };
 import { copyAssistantTemplate } from './assistant-template.mjs';
 import { overlayExtensionBuildPlugin, stageOverlayExtension } from './extension-overlay.mjs';
 import { buildBuiltinProjectRelease, stageBuiltinKanban } from './builtin-project-release.mjs';
@@ -30,7 +31,7 @@ export async function buildExtension({ watch = false } = {}) {
     format: 'cjs',
     sourcemap: true,
     logLevel: 'info',
-    define: { __STEAMHARNESS_STORE_VERIFY_KEY__: JSON.stringify(process.env.STEAMHARNESS_STORE_VERIFY_KEY || ''),
+    define: { __STEAMHARNESS_STORE_VERIFY_KEY__: JSON.stringify(process.env.STEAMHARNESS_STORE_VERIFY_KEY?.trim() || store.verifyKey),
       __STEAMHARNESS_SERVICE_CHANNEL__: JSON.stringify(checkoutServiceChannel({ root: ROOT })), __STEAMHARNESS_DEFAULT_SERVER_URL__: JSON.stringify(publicServiceUrls(checkoutServiceChannel({ root: ROOT })).server),
       __STEAMHARNESS_STUDIO_RUNTIME_VERSIONS__: JSON.stringify({ coreVersion: harness.version, cliVersion: cli.version }) },
   };

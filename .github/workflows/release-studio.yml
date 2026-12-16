@@ -62,6 +62,13 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
           node --input-type=module -e "import {readFileSync} from 'node:fs'; if (process.env.TAG !== 'studio/v' + JSON.parse(readFileSync('studio/config/product.json')).studioVersion) throw new Error('Tag and Studio version differ')"
           node docs/scripts/validate-docs.mjs
+      - name: Verify the official Store previews
+        run: |
+          # Historical tags predate the Store verification key and the preflight.
+          if [[ -f studio/config/store.json ]]; then
+            npm ci --prefix studio --ignore-scripts --no-audit --no-fund
+            node studio/scripts/verify-store-previews.mjs
+          fi
   windows:
     needs: validate
     if: needs.validate.outputs.reuse_artifacts != 'true'
