@@ -99,6 +99,8 @@ jobs:
           '@ | node --input-type=module
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build the installer from the public checkout
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node studio/scripts/release/windows.mjs
       - uses: actions/upload-artifact@v4
         with:
