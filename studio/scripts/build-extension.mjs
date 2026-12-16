@@ -12,7 +12,7 @@ import { publicServiceUrls } from '../../shared/service-urls/index.ts';
 import store from '../config/store.json' with { type: 'json' };
 import { copyAssistantTemplate } from './assistant-template.mjs';
 import { buildBuiltinProjectRelease, stageBuiltinKanban } from './builtin-project-release.mjs';
-import { optionalNativeExternals } from './node-extension-build.mjs';
+import { optionalNativeExternals, sshCapabilityProbe } from './node-extension-build.mjs';
 import { buildProjectTemplateBundle } from './project-template-bundle.mjs';
 import { stageIm } from './im-component.mjs';
 
@@ -38,7 +38,7 @@ export async function buildExtension({ watch = false } = {}) {
       __STEAMHARNESS_STUDIO_RUNTIME_VERSIONS__: JSON.stringify({ coreVersion: harness.version, cliVersion: cli.version }) },
   };
   const options = [
-    { ...shared, external: [...shared.external, ...optionalNativeExternals], entryPoints: ['src/extension-node.ts'], platform: 'node', target: 'node22', outfile: 'dist/extension.js' },
+    { ...shared, plugins: [sshCapabilityProbe], external: [...shared.external, ...optionalNativeExternals], entryPoints: ['src/extension-node.ts'], platform: 'node', target: 'node22', outfile: 'dist/extension.js' },
     { ...shared, platform: 'browser', target: 'es2022', outfile: 'dist/extension-web.js' },
   ];
   const worker = { absWorkingDir: directory, bundle: true, platform: 'node', target: 'node22' };

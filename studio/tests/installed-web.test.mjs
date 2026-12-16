@@ -5,11 +5,29 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { bundleWebLauncher, verifyWebRuntime, verifyRuntimeArchives } from '../scripts/release/desktop.mjs';
+import { createRequire } from 'node:module';
+import { generateKeyPairSync } from 'node:crypto';
+import { bundleWebLauncher, containsCredential, verifyWebRuntime, verifyRuntimeArchives } from '../scripts/release/desktop.mjs';
+import { buildStudioNode, sshCapabilityProbe } from '../scripts/node-extension-build.mjs';
 import { digest } from '../scripts/im-component.mjs';
 import core from '../../core/package.json' with {type:'json'};
 import cli from '../../cli/package.json' with {type:'json'};
 import tools from '../config/node-toolchain.json' with {type:'json'};
+
+test('the bundled SSH client still supports Ed25519 without shipping the upstream fixture key',async()=>{
+  const {outputFiles} = await buildStudioNode({stdin:{contents:`module.exports = {ssh:require('ssh2'), algorithms:require('ssh2/lib/protocol/constants').DEFAULT_SERVER_HOST_KEY};`,
+    resolveDir:process.cwd()}, plugins:[sshCapabilityProbe],format:'cjs',bundle:true,write:false,minify:true});
+  const content = outputFiles[0].text;
+  assert.equal(containsCredential(content),false);
+  const mod = {exports:{}};
+  Function('module','require','__dirname',content)(mod,createRequire(import.meta.url),import.meta.dirname);
+  assert.ok(mod.exports.algorithms.includes('ssh-ed25519'));
+  const pem = generateKeyPairSync('ed25519').privateKey.export({format:'pem',type:'pkcs8'});
+  assert.ok(containsCredential(pem));
+  assert.ok(containsCredential(JSON.stringify({pem})));
+  assert.ok(containsCredential('-----BEGIN OPENSSH PRIVATE KEY-----\n'+Buffer.alloc(32).toString('base64')));
+  assert.ok(containsCredential('ghp_'+'a'.repeat(32)));
+});
 
 test('installer checks the copied runtime bytes, not just matching versions or a replacement manifest',async t=>{
   const app = await mkdtemp(path.join(tmpdir(),'studio-runtime-'));

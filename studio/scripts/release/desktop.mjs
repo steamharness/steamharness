@@ -10,6 +10,12 @@ const save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}
 
 const workbenchFiles = ['dist', 'l10n', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json'];
 
+export function containsCredential(content) {
+  // A parser's regex or a generator's empty PEM header is not key material.
+  const pem = /-----BEGIN (?:[A-Z0-9-]+ )*PRIVATE KEY-----(?:\s|\\[rn])*(?:[A-Za-z0-9+/]{8,}|Proc-Type:|DEK-Info:)/;
+  return pem.test(content) || /\b(?:ghp_|wai_|sk-proj-)[\w.-]{16,}|\bgithub_pat_[a-zA-Z0-9_]{24,}/.test(content);
+}
+
 export async function stageDesktopWorkbench(source, destination) {
   if (!(await lstat(destination)).isSymbolicLink() || await realpath(destination) !== await realpath(source)) {
     throw new Error('The staged extension is not the managed Studio link.');
@@ -47,7 +53,7 @@ export async function verifyDesktopWorkbench(app) {
     }
     if (item.isFile() && /\.(?:[cm]?js|json|html|css|txt)$/i.test(item.name)) {
       const content = await readFile(path.join(item.parentPath,item.name),'utf8');
-      if (/-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:ghp_|wai_|sk-proj-)[\w.-]{16,}|\bgithub_pat_[a-zA-Z0-9_]{24,}/.test(content)) {
+      if (containsCredential(content)) {
         throw new Error(`Unexpected credential in Studio payload: ${item.name}`);
       }
     }
