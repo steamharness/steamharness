@@ -1,11 +1,14 @@
 # 编码规则:
 
+- 独立源码、工作区开发和桌面发行使用同一命令清单与客户端入口。新增功能更新 `config/capabilities.json` 和对应的注册、交互及安装包测试。不得按来源、渠道或仓库隐藏功能。
+- 仅由宿主确认的内置项目可免首次授权。账号、系统模型、自定义模型和后台使用分别授权，撤销即失效。禁止向项目、Webview 或日志传递主会话或原始模型密钥；不支持授权的项目保留离线能力。
+
 - 每轮修改验证后，按[仓库提交规则](../AGENTS.md#提交与推送)仅提交本轮相关改动并推送。内核改动先推送到 fork，再单独更新本仓指针。
 - 需要遵循 DESIGN.md 中的设计
 - 高频事件触发的界面刷新必须防抖，保留已有内容并忽略过期结果，避免重复加载和闪烁。
 - 底层支持优先, 优先从 cli , core 这些底层中处理 , 而不是在界面上进行特殊处理
 - 按[仓库发布规则](../AGENTS.md#发布)将 Studio 的公开用户可见变更写入 `../docs/guides/releases/studio/` 及其英文镜像；日志按运行或打包使用的产品版本定版，不使用扩展的包版本，具体见 `../docs/AGENTS.md`。
-- 公开版模板保留精确 npm 版本。宿主若配置 `STEAMHARNESS_PROJECT_PACKAGE_DIR`，新建项目从该目录复制本地 Core/CLI 归档；缺失或损坏不能回退到 npm。改动 CLI 模板后执行 `node studio/scripts/sync-project-templates.mjs` 更新快照。
+- 项目模板保留精确 npm 版本。宿主若配置 `STEAMHARNESS_PROJECT_PACKAGE_DIR`，新建项目从该目录复制本地 Core/CLI 归档；缺失或损坏不能回退到 npm。改动 CLI 模板后执行 `node studio/scripts/sync-project-templates.mjs` 更新快照。
 
 ## 自动化测试规则:
 

@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "commands": [
+    "studio.openRemoteProjects",
+    "studio.addRemoteProject",
+    "studio.linkRemoteCredentials",
+    "studio.addRemoteBotToIm",
+    "studio.openAccount",
+    "studio.openLogin",
+    "studio.refreshAccount",
+    "studio.validateLogin",
+    "studio.logout",
+    "studio.connectProjectConfiguration",
+    "studio.connectSystemAi",
+    "studio.disconnectSystemAi",
+    "studio.openHostedWebApp",
+    "studio.publishProjectToStore",
+    "studio.submitStoreProjectVersion",
+    "studio.openStorePublishingConsole",
+    "studio.upgradeStoreInstallation",
+    "studio.importProjectFromLink"
+  ],
+  "settings": [
+    "account",
+    "models",
+    "permissions",
+    "remote-access",
+    "provider:system-ai"
+  ],
+  "builtins": [
+    "developer-assistant/project",
+    "analysis",
+    "builtin-im"
+  ],
+  "services": [
+    "models",
+    "system-ai",
+    "store",
+    "store-publish",
+    "remote-projects",
+    "folder-bots",
+    "im",
+    "social"
+  ]
+}
