@@ -133,7 +133,14 @@ jobs:
       - name: Build the Apple Silicon archive from the public checkout
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node studio/scripts/release/macos.mjs
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          # For a manual rebuild, use the packager from the workflow revision
+          # while keeping the application's tagged source intact.
+          packager=studio/scripts/release/.macos-workflow.mjs
+          (set -o noclobber; git show "${WORKFLOW_SHA}:studio/scripts/release/macos.mjs" > "$packager")
+          trap 'unlink "$packager"' EXIT
+          node "$packager"
       - uses: actions/upload-artifact@v4
         with:
           name: studio-macos-arm64

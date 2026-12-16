@@ -29,7 +29,7 @@ async function verifyMacApp(bundle, { sourceSha, studioVersion }) {
   }
   await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], ROOT);
   const executable = path.join(bundle, 'Contents/MacOS', plistValue('CFBundleExecutable'));
-  await run('/usr/bin/lipo', ['-verify_arch', 'arm64', executable], ROOT);
+  await run('/usr/bin/lipo', [executable, '-verify_arch', 'arm64'], ROOT);
   // Run the archived Electron in Node mode so verification never opens a window.
   const nativeAddon = path.join(bundle, 'Contents/Resources/studio-macos.node');
   await run(executable, ['-e', `
