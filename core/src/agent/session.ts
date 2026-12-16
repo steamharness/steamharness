@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord";
+import { copyJson, type JsonValue } from "@earendil-works/chord";
 import { Type, clampThinkingLevel, type AssistantMessage, type Models, type Usage } from "@earendil-works/pi-ai";
 import {
-  AgentDoc, CompactionTask, GenerationTask, InboxDoc, LiveDoc, ProviderDoc, UsageDoc, configure, defineDoc, defineExtension, defineTask,
+  AgentDoc, CompactionTask, GenerationTask, InboxDoc, LiveDoc, ProviderDoc, ToolTask, UsageDoc, configure, defineDoc, defineExtension, defineTask, hook,
   type Conversation, type ConversationId, type ConversationWatch, type EntryDraft, type EntryId, type EntryRecord,
   type Harness, type JsonObject, type Registry, type TaskId, type Storage, type SubmissionRecord,
   type ToolRegistration, type TaskGraphWatch, type Cursor, type Tx, type AgentChange, type TaskRecord, type RegistryReader, type TaskOutcome,
@@ -18,7 +18,7 @@ import { createAgentStreamRetryText } from "./plan";
 import type { AgentTurnContinuationKind } from "./types";
 import type { AgentSearchMessage } from "./web-search";
 import type { AgentDefinition, AgentPlanItem, AgentSessionCommand, AgentSessionOptions, AgentSessionReceipt, AgentSessionResources, AgentSessionSnapshot, AgentSessionTask, AgentSessionTurn, AgentSubagentAction, AgentWorkInfo } from "./session-types";
-import { AgentDefinitionsDoc, AgentRoleDoc, AgentWorkProgressDoc, AgentWorkRetryDoc, AgentSessionLifecycleDoc, AgentWorkIdleDoc, enqueueAgentWork, waitForAgentWorkChange, type DelegationInput, type DelegationState } from "./subagents";
+import { AgentDefinitionsDoc, AgentRoleDoc, AgentWorkProgressDoc, AgentWorkRetryDoc, AgentSessionLifecycleDoc, AgentWorkIdleDoc, enqueueAgentWork, isPaddedDelegation, prepareSubagentArguments, waitForAgentWorkChange, type DelegationInput, type DelegationState } from "./subagents";
 import { awaitWithContext, withCancel } from "@earendil-works/chord/context";
 import { waitForAgentSleep } from "./tools";
 import { pageJsonResult, RESULT_PAGE_DESCRIPTION, RESULT_PAGE_PROPERTIES, validateResultPageArgs, type ResultPageArgs } from "./result-pages";
@@ -155,8 +155,8 @@ export class DurableAgentSession {
     const childModels = this.options.subagents?.model ? [] : this.options.subagents?.models?.filter(model => this.models.getModel(model.provider, model.modelId)) ?? [];
     if (this.options.subagents) tools.push({
       name: "subagent", description: [
-        "Delegate a focused task. Background results return to this conversation. Subagents cannot delegate again.",
-        "Excess work queues automatically. Use action=wait with taskId for named work, or sleep for a timed pause before checking background progress; do not use bash to sleep.",
+        "Delegate a focused task with task and optional background. Omit all result fields when starting work. Background results return to this conversation. Subagents cannot delegate again.",
+        "Excess work queues automatically. Use sleep for a timed pause before checking background progress; do not use bash to sleep.",
         ...(definitions.length ? ["Named work: action=spawn, agentId, stable workId, task, background=true. Capacity limits queue work durably.",
           "Management actions: list; get/wait/stop/retry with taskId; send with taskId, task and mode (steer/followUp). Retry continues committed context and requires reconciliation of uncertain side effects.",
           "Project-configured automatic work retries are bounded. Wait while they run; after the budget is exhausted, report the failure and stop retrying. Do not create a new workId or batch to bypass the limit.",
@@ -176,17 +176,20 @@ export class DurableAgentSession {
           agentId: Type.Optional(Type.String()), workId: Type.Optional(Type.String()), taskId: Type.Optional(Type.Integer({ minimum: 1 })),
           mode: Type.Optional(Type.Union([Type.Literal("steer"), Type.Literal("followUp")])),
         } : {}),
-        resultTaskId: Type.Optional(Type.Integer({ minimum: 1 })),
+        resultTaskId: Type.Optional(Type.Integer({ minimum: 1, description: "Read only: use a previously returned taskId. Never invent an ID for new work." })),
         ...Object.fromEntries(Object.entries(RESULT_PAGE_PROPERTIES).map(([name, schema]) => [name, Type.Optional(Type.Unsafe(schema))])),
         ...(childModels.length ? { model: Type.Optional(Type.Union(childModels.map(model => Type.Object({
           provider: Type.Literal(model.provider), modelId: Type.Literal(model.modelId),
         })))) } : {}) }),
+      prepareArguments: prepareSubagentArguments,
       execute: async (args, api, ctx) => {
         const parent = await this.harness.commit(tx => tx.conversation(api.conversationId), ctx);
         if (!parent || parent.owner !== undefined) throw new Error("Subagents cannot delegate again.");
         const input = args as ResultPageArgs & { task?: string; background?: boolean; model?: { provider: string; modelId: string }; resultTaskId?: number };
         const managed = args as { action?: AgentSubagentAction["action"]; agentId?: string; workId?: string; taskId?: number; task?: string; background?: boolean; mode?: "steer" | "followUp" };
-        if (managed.action || managed.agentId) {
+        // An implicit named spawn must not consume an incomplete result read.
+        if (!managed.action) validateResultPageArgs(input, input.resultTaskId !== undefined);
+        if (managed.action || (managed.agentId && input.resultTaskId === undefined)) {
           // An explicit action selects the managed command. Models sometimes
           // populate every optional legacy result field; those fields must not
           // redirect or reject a named operation. Model overrides remain forbidden.
@@ -205,9 +208,8 @@ export class DurableAgentSession {
           }
           return { output: [{ type: "text", text: JSON.stringify(result) }] };
         }
-        validateResultPageArgs(input, input.resultTaskId !== undefined);
         if (input.resultTaskId !== undefined) {
-          if (input.task !== undefined || input.background !== undefined || input.model !== undefined) throw new Error("Read an existing result with resultTaskId only; omit task, background and model.");
+          if (input.task !== undefined || input.background !== undefined || input.model !== undefined || managed.agentId) throw new Error("Read an existing result with resultTaskId only; omit task, background and model.");
           const result = await api.getTask(input.resultTaskId as TaskId<string>, ctx);
           if (!result || result.kind !== "project.delegation" || result.conversationId !== api.conversationId) throw new Error("Unknown subagent result for this conversation.");
           if (result.state.status !== "terminal") throw new Error("The subagent is still running; read its result after it settles.");
@@ -230,7 +232,15 @@ export class DurableAgentSession {
         return delegationOutput(id, result.state.outcome, {});
       },
     });
-    registry.install(defineExtension({ name: "project.session", tools, tasks: [this.delegation, this.idleNotification] }));
+    registry.install(defineExtension({ name: "project.session", tools, tasks: [this.delegation, this.idleNotification],
+      // Resolve the ambiguous selector before approval and the durable intent checkpoint.
+      hooks: this.options.subagents ? [hook(ToolTask, { beforeTool: async (call, _api, ctx) => {
+        if (call.name !== "subagent" || !isPaddedDelegation(call.arguments)) return;
+        const { resultTaskId, resultOffset, resultLimit, resultHash, ...start } = call.arguments;
+        if (await this.harness.commit(tx => tx.task(resultTaskId as TaskId), ctx)) return;
+        return { arguments: copyJson(start) as JsonObject };
+      } })] : [],
+    }));
     this.tools = tools;
     this.setTools(tools);
   }

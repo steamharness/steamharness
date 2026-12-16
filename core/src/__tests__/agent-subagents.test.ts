@@ -86,9 +86,12 @@ test("named management uses its action when a gateway populates legacy result fi
   let result: ai.ToolResultMessage | undefined;
   f.faux.setResponses([
     ai.fauxAssistantMessage([ai.fauxToolCall("subagent", { action: "list", agentId: "researcher", workId: "unused", task: "status", taskId: 1,
-      background: true, mode: "followUp", resultTaskId: 1, resultOffset: 0, resultLimit: 20000, resultHash: "a".repeat(64) })], { stopReason: "toolUse" }),
+      background: true, mode: "followUp", resultTaskId: 1, resultOffset: 0, resultLimit: 20000, resultHash: "a".repeat(64) }),
+      ai.fauxToolCall("subagent", { action: "list", task: "", taskId: 0, mode: "", resultTaskId: 0, resultLimit: 0, resultHash: "" })], { stopReason: "toolUse" }),
     (request: ai.TranscriptContext) => {
-      result = request.messages.find(message => message.role === "toolResult") as ai.ToolResultMessage;
+      const results = request.messages.filter(message => message.role === "toolResult");
+      assert.deepEqual(results.map(item => item.isError), [false, false]);
+      result = results[0];
       return ai.fauxAssistantMessage("Listed");
     },
   ]);
@@ -98,6 +101,24 @@ test("named management uses its action when a gateway populates legacy result fi
   assert.equal(result!.isError, false);
   assert.deepEqual(JSON.parse(result!.content.filter(part => part.type === "text").map(part => part.text).join("")), []);
   assert.equal(f.snapshot().agents?.length, 0, "Listing must never spawn the filled placeholder work");
+});
+
+test("a result continuation never spawns named work from extra fields", async t => {
+  const f = fixture();
+  const incomplete = { agentId: "researcher", workId: "report", task: "Do not start", background: true,
+    resultOffset: 10, resultHash: "a".repeat(64) };
+  const args = { ...incomplete, resultTaskId: 123 };
+  let errors: boolean[] = [];
+  f.faux.setResponses([ai.fauxAssistantMessage([ai.fauxToolCall("subagent", incomplete), ai.fauxToolCall("subagent", args),
+    ai.fauxToolCall("subagent", { ...args, action: "spawn" })], { stopReason: "toolUse" }), request => {
+    errors = request.messages.filter(message => message.role === "toolResult").map(message => message.isError);
+    return ai.fauxAssistantMessage("Stopped");
+  }]);
+  const run = f.agent.prompt("Guard continuation");
+  t.after(async () => { f.lease.resolve(); await run; await f.agent.close(); });
+  await until(() => f.snapshot()?.turns.some(turn => turn.status === "done"));
+  assert.deepEqual(errors, [true, true, true]);
+  assert.equal(f.snapshot().conversations.length, 1);
 });
 
 test("13 delegations default to three active children and automatically admit queued work", async t => {

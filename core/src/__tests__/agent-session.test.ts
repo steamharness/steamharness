@@ -1142,6 +1142,45 @@ test("a rejected child model explains recovery and a corrected delegation comple
   assert.equal(f.faux.state.callCount, 4);
 });
 
+test("a padded background delegation is approved as one start, never as a result read", async t => {
+  const f = session({ subagents: { tools: [] } });
+  const approvals: unknown[] = [];
+  f.instance.beforeToolCall = async ({ args }) => { approvals.push(args); return undefined; };
+  const start = { task: "Check the guide", background: true };
+  let children = 0;
+  f.faux.setResponses([
+    ai.fauxAssistantMessage([ai.fauxToolCall("subagent", { ...start, resultTaskId: 1, resultOffset: 0,
+      resultLimit: 2800, resultHash: "0".repeat(64) })], { stopReason: "toolUse" }),
+    ...Array.from({ length: 5 }, () => (request: ai.TranscriptContext) => {
+      if (request.messages.some(message => message.role === "user" && message.content === start.task)) children++;
+      return ai.fauxAssistantMessage("Done");
+    }),
+  ]);
+  const run = f.instance.prompt("Delegate");
+  t.after(async () => { f.lease.resolve(); await run; await f.instance.close(); });
+  await until(() => f.snapshot()?.turns.some(turn => turn.mode === "report" && turn.status === "done"));
+  assert.deepEqual(approvals, [start]);
+  assert.equal(children, 1);
+  assert.equal(f.snapshot().history.filter(task => task.kind === "project.delegation").length, 1);
+});
+
+test("ambiguous selectors, stale hashes and invalid continuations cannot start children", async t => {
+  const f = session({ subagents: { tools: [] } });
+  const mixed = { task: "Do not run", background: true, resultTaskId: 1, resultOffset: 0, resultLimit: 2800, resultHash: "0".repeat(64) };
+  const calls = [{ ...mixed, resultHash: "a".repeat(64) }, { ...mixed, resultOffset: 1 }, { ...mixed, resultTaskId: 12345 },
+    { ...mixed, task: "", background: false }, { task: "Do not run", resultLimit: 1 }];
+  let errors: boolean[] = [];
+  f.faux.setResponses([ai.fauxAssistantMessage(calls.map(args => ai.fauxToolCall("subagent", args)), { stopReason: "toolUse" }), request => {
+    errors = request.messages.filter(message => message.role === "toolResult").map(message => message.isError);
+    return ai.fauxAssistantMessage("Stopped");
+  }]);
+  const run = f.instance.prompt("Reject conflicts");
+  t.after(async () => { f.lease.resolve(); await run; await f.instance.close(); });
+  await until(() => f.snapshot()?.turns.some(turn => turn.status === "done"));
+  assert.deepEqual(errors, calls.map(() => true));
+  assert.equal(f.snapshot().conversations.length, 1);
+});
+
 test("long subagent results are fully pageable in the same turn without starting another child", async t => {
   const f = session({ subagents: { tools: [] }, compaction: { enabled: false } });
   const answer = `${'中文😀"\\\u0001'.repeat(8000)}END`;
@@ -1163,6 +1202,7 @@ test("long subagent results are fully pageable in the same turn without starting
     }
     return ai.fauxAssistantMessage([ai.fauxToolCall("subagent", {
       resultTaskId: page.taskId, resultOffset: page.nextOffset!, resultHash: page.resultHash,
+      ...(reads === 1 && { task: "", background: false, resultLimit: 0 }),
     })], { stopReason: "toolUse" });
   };
   f.faux.setResponses(Array.from({ length: 25 }, () => respond));

@@ -4,6 +4,47 @@ import type { JsonValue } from "@earendil-works/chord";
 import type { AgentWorkInput } from "./session-types";
 import { withCancel } from "@earendil-works/chord/context";
 
+/** Repair only unused fields, before Pi validates the call and asks for approval. */
+export function prepareSubagentArguments(args: unknown): unknown {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+  const input: Record<string, unknown> = { ...args };
+  if (input.action) {
+    if (input.resultOffset != null && input.resultOffset !== 0 && ["spawn", "send", "stop", "retry"].includes(String(input.action))) {
+      throw new Error("Do not combine a subagent management command with a result continuation. Use resultTaskId, resultOffset and resultHash only.");
+    }
+    // Explicit management actions have their own taskId, never result pagination.
+    for (const key of ["resultTaskId", "resultOffset", "resultLimit", "resultHash"]) delete input[key];
+    if (input.action !== "spawn" && input.action !== "send") delete input.task;
+    if (input.action === "spawn" || input.action === "list") delete input.taskId;
+    if (input.action !== "spawn") {
+      delete input.agentId;
+      delete input.workId;
+      delete input.background;
+    }
+    if (input.action !== "send") delete input.mode;
+    return input;
+  }
+  if (input.resultLimit === 0) delete input.resultLimit;
+  const firstPage = input.resultOffset == null || input.resultOffset === 0;
+  if (input.resultHash === "" && firstPage) delete input.resultHash;
+  if (input.resultTaskId === 0 && firstPage && input.resultHash == null) delete input.resultTaskId;
+  if (input.resultTaskId == null) {
+    if (input.resultOffset === 0) delete input.resultOffset;
+  } else if (input.task == null || (typeof input.task === "string" && !input.task.trim())) {
+    delete input.task;
+    if (input.background === false) delete input.background;
+  }
+  return input;
+}
+
+/** A gateway may fill the entire result selector, including the minimum ID
+ * and a zero digest. This pattern is only a candidate until we check storage. */
+export function isPaddedDelegation(input: Record<string, unknown>): boolean {
+  return typeof input.task === "string" && !!input.task.trim() && typeof input.background === "boolean"
+    && input.resultTaskId === 1 && input.resultOffset === 0 && input.resultHash === "0".repeat(64)
+    && input.action === undefined && input.agentId === undefined && input.workId === undefined && input.taskId === undefined;
+}
+
 /** Release losing subscriptions before the next admission attempt. */
 export async function waitForAgentWorkChange(ids: readonly TaskId[], wait: (id: TaskId, context: Context) => Promise<unknown>, context: Context): Promise<void> {
   const child = withCancel(context);

@@ -20,9 +20,13 @@ Create the runtime with [createAgent](/en/core-api/create-agent). The sections b
 | `compaction` | `{ enabled?, reserveTokens?, keepRecentTokens?, backgroundTokens? }`. Check before every model request and compact at 90% of the context window by default. `reserveTokens` can reserve space earlier; `backgroundTokens` can start background compaction earlier. `enabled: false` disables automatic threshold and overflow recovery while retaining manual compaction. |
 | `planFork` | `initial`, `current`, or `asOf` (default): inherit the empty initial plan, current plan, or plan at the fork point. |
 
-The `subagent` tool describes its child tool allowlist and exact usable model overrides. Without configured usable overrides, its schema omits `model`; omit it to inherit the parent's model and credentials. Rejected overrides explain how to retry without `model`. The built-in assistant includes `skill` in its read-only child subset, allowing paged access to bundled guides without granting shell or editing tools. Large foreground and background child results use JSON pages with a `taskId`.
+The `subagent` tool lists the tools and model overrides available to children. Its schema omits `model` if no overrides are available. The built-in assistant's read-only children can use `skill` to page through bundled guides but cannot run shell commands or edit files.
 
-Continue through `subagent` with `{ resultTaskId: taskId, resultOffset: nextOffset, resultHash }`, omitting `task`, `background` and `model`. Reads access an existing delegation owned by this conversation and never create another child. Concatenate `content` in order and parse the complete JSON; each page fits within 40,000 UTF-8 bytes. Failed or cancelled children return `isError: true` to foreground callers; failed delegations remain failed, and background failures explicitly notify the parent.
+To start an anonymous task, pass `task` and optionally `background`. Omit all result fields. By default, the child inherits the parent's model and credentials. If the tool rejects a model override, follow the error message and retry without `model`.
+
+Large foreground and background results come in JSON pages of up to 40,000 UTF-8 bytes, each with a `taskId`. Continue with `subagent({ resultTaskId: taskId, resultOffset: nextOffset, resultHash })`, omitting `task`, `background` and `model`. Concatenate `content` in order before parsing the complete JSON.
+
+Continuation requests can only read existing delegations in this conversation. Do not combine them with commands to start, message, stop or retry a task. Failed or cancelled children return `isError: true` to foreground callers. Failed delegations retain their `failed` status, and background failures also notify the parent.
 
 Every command has a stable `requestId` and optional numeric `targetId` from the snapshot (defaults to the main conversation). The API copies commands before waiting for readiness or queuing, so later caller mutations do not change the operation. Reusing an identity with different content fails; retransmission returns the original receipt.
 
