@@ -1,0 +1,14 @@
+---
+title: "Studio v0.1.14"
+---
+
+# Studio v0.1.14
+
+#### Added
+
+- Apple Silicon users can download a ZIP archive to install and update Studio manually. This release also includes the [workbench and file preview changes listed for v0.1.13](/en/guides/releases/studio/v0.1.13/). {/* note: studio-macos-manual-install */}
+
+#### Fixed
+
+- Built-in document previews now load their styles and scripts when the extension runs from a linked directory. {/* note: studio-linked-preview-resources */}
+- Studio accesses the macOS Keychain without opening a permission dialog. If macOS requires confirmation, Studio reports that encryption is unavailable. {/* note: studio-macos-keychain-interaction */}

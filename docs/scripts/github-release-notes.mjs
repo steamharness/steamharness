@@ -26,7 +26,8 @@ export async function githubReleaseNotes(tag, { docsRoot = docs, base = origin, 
   }));
   const body = [];
   if (target === 'studio') {
-    body.push('Windows x64 · 个人安装 / User installer · SHA-256: `SHA256SUMS.txt`', '');
+    body.push('- Windows x64 · 个人安装 / User installer · SHA-256 `SHA256SUMS.txt`',
+      '- macOS Apple Silicon · 手动安装和更新 / Manual install and updates · SHA-256 `SHA256SUMS-darwin-arm64.txt`', '');
   }
   for (const [index, locale] of ['zh-CN', 'en'].entries()) {
     body.push(index ? '## Highlights' : '## 更新摘要', '');

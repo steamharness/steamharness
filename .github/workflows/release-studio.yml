@@ -131,6 +131,8 @@ jobs:
           key: studio-macos-arm64-${{ hashFiles('pnpm-lock.yaml', 'studio/package-lock.json', 'studio/upstream/vscode/**/pnpm-lock.yaml', 'studio/config/node-toolchain.json', 'studio/upstream/vscode/build/checksums/electron.txt') }}
           restore-keys: studio-macos-arm64-
       - name: Build the Apple Silicon archive from the public checkout
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node studio/scripts/release/macos.mjs
       - uses: actions/upload-artifact@v4
         with:
