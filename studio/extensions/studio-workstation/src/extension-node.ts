@@ -9,7 +9,6 @@ import { activateProjectAccount, studioAuthChannel } from './workflow-auth';
 import { nodeDeviceIdentity } from '../../../../shared/server-auth/node';
 import { withUserModelWriteLock } from './user-models-node';
 import { activateNodeRuntime } from './node-runtime-host';
-import { prepareInternalLayer } from './internal-layer';
 import { remoteAccessHandler, usingStudioWeb } from './remote-access-node';
 import { LocalAccountSessions } from './account-sessions-node';
 import { NodeAccountWorkspace } from './account-workspace-data-node';
@@ -19,7 +18,6 @@ import { activateServices } from './services/activate';
 import { registerStoreExtensions } from './store-extensions-node';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  await prepareInternalLayer();
   const platform = true;
   const storage = context.globalStorageUri;
   const desktopSessions = platform && vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName

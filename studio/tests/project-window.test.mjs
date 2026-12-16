@@ -13,7 +13,7 @@ const mocks = {
   'workflow-auth': 'export async function activateProjectAccount() { return { setProjectSidebar() {}, workspace() {}, getConnection() {}, waitForWorkspaceAccount() {}, onDidChange() { return { dispose() {} }; } }; }',
   'document-preview': 'export function activateDocumentPreviews() {}',
   'start-page': 'export class StudioStartController { dispose() {} }',
-  'internal-layer': 'export async function activateInternalLayer() {}',
+  'studio-services': 'export async function activateStudioServices() {}',
 };
 const compiled = await build({ stdin: { contents: `
   export { activate } from './extensions/studio-workstation/src/extension';

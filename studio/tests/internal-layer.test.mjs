@@ -36,12 +36,10 @@ async function fixture(t, source, env = { uiKind: 1 }) {
     './workflow-runtime-node': 'export function createProjectRuntime() { return {}; }',
     './workflow-auth': 'export const studioAuthChannel="dev"; export async function activateProjectAccount(context, ...options) { context.usesLocalSessions = !!options[5]; return { getConnection() {}, getState() { return { status: "signed-out" }; } }; }',
     './user-models-node': 'export function withUserModelWriteLock() {}',
-    './node-runtime-host': `export async function activateNodeRuntime() {
-      if (process.env.STEAMHARNESS_STUDIO_INTERNAL === '1' && process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME !== 'prepared') throw new Error('Runtime resolved before preparation');
-    }`,
+    './node-runtime-host': `export async function activateNodeRuntime() {}`,
   };
   const outfile = path.join(directory, 'entry.mjs');
-  await build({ entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'esm', plugins: [{
+  await build({ entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'esm', banner:{js:'import {createRequire} from "node:module";const require=createRequire(import.meta.url);'}, plugins: [{
     name: 'host-fixture', setup(builder) {
       builder.onResolve({ filter: /^vscode$/ }, () => ({ path: 'vscode', namespace: 'fixture' }));
       builder.onResolve({ filter: /^@vscode\/l10n$/ }, () => ({ path: 'l10n', namespace: 'fixture' }));
@@ -60,13 +58,6 @@ async function fixture(t, source, env = { uiKind: 1 }) {
   }] });
   return { directory, host: await import(pathToFileURL(outfile).href) };
 }
-
-test('optional layer preparation completes before desktop runtime initialization', async t => {
-  const { host } = await fixture(t, `export async function prepare() { await Promise.resolve(); process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME = 'prepared'; }`);
-  const context = { subscriptions: [] };
-  assert.equal(await host.activate(context), 'prepared');
-  assert.ok(context.subscriptions.some(command => command.id === 'studio.internalStoreExtension'));
-});
 
 test('standalone startup registers both AI providers and the Store before sign-in', async t => {
   const { host } = await fixture(t);
@@ -119,7 +110,9 @@ for (const [label, env, expectLocal] of [
   });
 }
 
-test('a failing layer preparation cannot silently start projects with the host runtime', async t => {
-  const { host } = await fixture(t, `export async function prepare() { throw new Error('Runtime preparation failed'); }`);
-  await assert.rejects(host.activate({}), /Runtime preparation failed/);
+test('environment module paths cannot inject code into Studio', async t => {
+  const { host } = await fixture(t, "throw new Error('unexpected module load')");
+  const context = {subscriptions: []};
+  await host.activate(context);
+  assert.ok(context.subscriptions.some(item => item.id === 'system-ai'));
 });

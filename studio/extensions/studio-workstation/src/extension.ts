@@ -9,7 +9,7 @@ import type { Launcher } from './workflow-cli-types';
 import { activateProjectAccount, type AccountController } from './workflow-auth';
 import { activateDocumentPreviews } from './document-preview';
 import { StudioStartController } from './start-page';
-import { activateInternalLayer } from './internal-layer';
+import { activateStudioServices } from './studio-services';
 import { registerRemoteProjectLibrary } from './remote-project-library';
 import { registerHostedServices } from './hosted-services';
 import { openProjectFolder } from './project-window';
@@ -352,7 +352,7 @@ export async function activate(
   const sidebar = new ProjectSidebar(context, launcher, output);
   account.setProjectSidebar(sidebar);
   const remoteProjects = registerRemoteProjectLibrary(context, vscode, account);
-  await activateInternalLayer(context, output, account, sidebar, {
+  await activateStudioServices(context, output, account, sidebar, {
     inspect: (paths, options) => launcher.inspect(paths, options),
     start: (...args) => launcher.start(...args),
     localAssistantDirectory: launcher.localAssistantDirectory,

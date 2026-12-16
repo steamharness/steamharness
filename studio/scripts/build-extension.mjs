@@ -11,14 +11,13 @@ import { normalizeServiceChannel } from '../../shared/service-urls/index.ts';
 import { publicServiceUrls } from '../../shared/service-urls/index.ts';
 import store from '../config/store.json' with { type: 'json' };
 import { copyAssistantTemplate } from './assistant-template.mjs';
-import { overlayExtensionBuildPlugin, stageOverlayExtension } from './extension-overlay.mjs';
 import { buildBuiltinProjectRelease, stageBuiltinKanban } from './builtin-project-release.mjs';
 import { optionalNativeExternals } from './node-extension-build.mjs';
 import { buildProjectTemplateBundle } from './project-template-bundle.mjs';
+import { stageIm } from './im-component.mjs';
 
 export async function buildExtension({ watch = false } = {}) {
   const directory = path.join(ROOT, 'extensions/studio-workstation');
-  const overlay = path.join(ROOT, '.studio/extension-with-overlay');
   await buildProjectTemplateBundle(path.join(ROOT, 'vendor/project-templates'), path.join(directory, 'dist/project-templates.mjs'));
   const monorepo = await resolveMonorepoRoot();
   const [harness, cli] = await Promise.all(['core', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
@@ -30,9 +29,9 @@ export async function buildExtension({ watch = false } = {}) {
     bundle: true,
     external: ['vscode'],
     format: 'cjs',
-    sourcemap: true,
+    sourcemap: process.env.STEAMHARNESS_STUDIO_PACKAGED !== '1',
     logLevel: 'info',
-    define: { __STEAMHARNESS_STORE_VERIFY_KEY__: JSON.stringify(process.env.STEAMHARNESS_STORE_VERIFY_KEY?.trim() || store.verifyKey),
+    define: { __STEAMHARNESS_STUDIO_PACKAGED__: JSON.stringify(process.env.STEAMHARNESS_STUDIO_PACKAGED === '1'), __STEAMHARNESS_STORE_VERIFY_KEY__: JSON.stringify(process.env.STEAMHARNESS_STORE_VERIFY_KEY?.trim() || store.verifyKey),
       __STEAMHARNESS_SERVICE_CHANNEL__: JSON.stringify(channel), __STEAMHARNESS_DEFAULT_SERVER_URL__: JSON.stringify(publicServiceUrls(channel).server),
       __STEAMHARNESS_STUDIO_RUNTIME_VERSIONS__: JSON.stringify({ coreVersion: harness.version, cliVersion: cli.version }) },
   };
@@ -51,7 +50,6 @@ export async function buildExtension({ watch = false } = {}) {
     else { await esbuild.build(options); }
   }
   for (const option of options) {
-    option.plugins = [overlayExtensionBuildPlugin(directory, overlay, path.basename(option.outfile))];
     if (watch) {
       await (await esbuild.context(option)).watch();
     } else {
@@ -91,6 +89,7 @@ export async function buildExtension({ watch = false } = {}) {
   const codicons = path.dirname(require.resolve('@vscode/codicons/package.json'));
   await fs.cp(path.join(codicons, 'dist'), path.join(directory, 'dist/codicons'), { recursive: true });
   const assistantSource = await builtinProjectDirectory('developer-assistant');
+  await stageIm(ROOT, path.join(directory, 'dist/builtin-im'), assistantSource, process.env.STEAMHARNESS_STUDIO_PACKAGED === '1');
   const assistantOutput = path.join(directory, 'dist/developer-assistant');
   await buildBuiltinProjectRelease(path.join(assistantOutput, 'project'), assistantSource, async stage => {
     await copyAssistantTemplate(assistantSource, stage, { includeSkills: false });
@@ -112,13 +111,6 @@ export async function buildExtension({ watch = false } = {}) {
     stageBuiltinKanban(stage, analysisSource, path.join(analysisSource, 'dist/steamharness/build/main'), 'main'));
   for (const name of ['runtime', 'workflow-ui.js', 'workflow-ui.css']) {
     await fs.rm(path.join(directory, 'dist', name), { recursive: true, force: true });
-  }
-  if (await fs.stat(path.join(overlay, 'package.json')).then(() => true, error => {
-    if (error.code === 'ENOENT') return false;
-    throw error;
-  })) {
-    // Webview assets and templates may be generated after the entrypoint hooks.
-    await stageOverlayExtension(directory, overlay, []);
   }
   if (!watch) esbuild.stop();
 }

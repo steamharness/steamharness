@@ -7,7 +7,6 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyPatches } from './patches.mjs';
 import { ensureExtensionVsix } from './extension-artifacts.mjs';
-import { stageOverlayExtension } from './extension-overlay.mjs';
 
 export { applyPatches };
 
@@ -243,8 +242,7 @@ export async function prepareDistribution(root = ROOT, { linkBuiltinExtension = 
 
   const source = path.join(root, 'extensions/studio-workstation');
   const privateStage = path.join(root, '.studio/extension-with-overlay');
-  const overlay = process.env.STEAMHARNESS_STUDIO_INTERNAL === '1' ? process.env.STEAMHARNESS_STUDIO_MANIFEST_OVERLAY : undefined;
-  const targetSource = overlay ? privateStage : source;
+  const targetSource = source;
   const link = path.join(upstream.directory, 'extensions/studio-workstation');
   let linked = false;
   let linkExists = false;
@@ -288,11 +286,6 @@ export async function prepareDistribution(root = ROOT, { linkBuiltinExtension = 
   }
 
   await applyPatches(root, upstream.directory);
-  if (overlay) {
-    await stageOverlayExtension(source, privateStage);
-    const manifest = mergeExtensionManifest(await readJSON(path.join(source, 'package.json')), await readJSON(overlay));
-    await fs.writeFile(path.join(privateStage, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  }
   if (await readNormalized(productFile) !== generated) {
     await writeGeneratedFile(productFile, generated);
   }

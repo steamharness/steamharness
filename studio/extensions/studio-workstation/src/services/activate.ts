@@ -7,6 +7,12 @@ import { createStoreRecommendationsProvider } from './store-recommendations.ts';
 import { registerRemoteProjectIntegrations } from './remote-projects.ts';
 import { selectedStoreServer, storeUrl } from './store.ts';
 import type { InternalLayerHost } from './vscode-types.ts';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { registerImWebApp, IM_PROJECT_ID } from './im-web-app.ts';
+import { registerBuiltInIm, developmentImDirectory } from './im-built-in.ts';
+import { registerStudioSocial } from './studio-social.ts';
+import { registerFolderBots, type FolderBots } from './folder-bots.ts';
 
 type Host = InternalLayerHost;
 type Setup = (host: Host) => void | Promise<void>;
@@ -68,4 +74,24 @@ export async function activateServices(host: Host): Promise<void> {
       open: () => vscode.commands.executeCommand('studio.internalRevealStore'),
     })));
   });
+  await run('web-apps', registerImWebApp);
+  let folders: FolderBots | undefined;
+  let social: ReturnType<typeof registerBuiltInIm>;
+  await run('folder-bots', async service => { folders = await registerFolderBots(service); });
+  await run('im', service => {
+    const { context } = service;
+    if (vscode.env.uiKind !== 2 || process.env.STEAMHARNESS_STUDIO_WEB_REGISTRY) {
+      context.subscriptions.push(vscode.commands.registerCommand('studio.internalListAdditionalBuiltinProjects', () => {
+        const directory = developmentImDirectory() ?? join(context.extensionUri!.fsPath, 'dist', 'builtin-im');
+        return directory ? [{ directory, projectId: IM_PROJECT_ID, pending: !existsSync(join(directory, 'steamharness.release.json')) }] : [];
+      }));
+    }
+    social = registerBuiltInIm(service, folders);
+    if (vscode.env.uiKind !== 2 && vscode.window.createStatusBarItem) {
+      const chat = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 9);
+      chat.text = '$(comment-discussion) IM'; chat.tooltip = vscode.env.language.startsWith('zh') ? '查看最近会话' : 'View recent chats';
+      chat.command = 'studio.internalRevealChat'; chat.show(); context.subscriptions.push(chat);
+    }
+  });
+  await run('social', service => registerStudioSocial(service, social));
 }
