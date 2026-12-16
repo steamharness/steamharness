@@ -35,6 +35,7 @@ export interface WebReady {
   workflowScheduleProtocolVersion?: number;
   folderBotProfileVersion?: number;
   userSettingsProtocolVersion?: number;
+  projectAuthorizationProtocolVersion?: number;
   project: Pick<Project, 'id' | 'name' | 'entries' | 'defaultEntry'>;
   runtime?: { harnessVersion: string; harnessPath: string };
 }
@@ -111,7 +112,7 @@ export interface Launcher {
   inspectAnalysis?(): Promise<Project>;
   updateAnalysisProjects?(projects: Project[]): void;
   holdProjectReplacement?(directory: string, signal: AbortSignal, scope: import('./workflow-process-ipc').ProjectReplacementScope): Promise<{ dispose(): void }>;
-  start(project: Project, surface: 'editor' | 'assistant', signal?: AbortSignal, options?: { resourceProjects?: string[]; embedded?: boolean; backgroundBotCredentials?: BackgroundBotCredentialAccess }): Promise<WebSession>;
+  start(project: Project, surface: 'editor' | 'assistant', signal?: AbortSignal, options?: { resourceProjects?: string[]; embedded?: boolean; background?: boolean; backgroundBotCredentials?: BackgroundBotCredentialAccess }): Promise<WebSession>;
   startLegacyLocalFrame?(origin: URL, options: { hideAccount: boolean; projectAppearance: boolean }): Promise<{ port: number; dispose(): void }>;
   cliEntry(projectDir: string): Promise<string>;
   dispose(): void;

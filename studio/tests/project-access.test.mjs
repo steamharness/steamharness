@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { build } from 'esbuild';
+
+const bundle = await build({stdin:{contents:`export * from './project-access-node'; export * from './project-grants';`,
+  resolveDir: fileURLToPath(new URL('../extensions/studio-workstation/src/', import.meta.url))},
+  bundle:true,write:false,platform:'node',format:'cjs'});
+const mod = {exports:{}};
+Function('module','require',bundle.outputFiles[0].text)(mod,createRequire(import.meta.url));
+const {ProjectGrants,projectAccess}=mod.exports;
+const target={name:'Notes',directory:'/project',id:'notes',source:'local'};
+const connection={serverUrl:'https://server.invalid',accessToken:'studio-account-original'};
+const custom={id:'custom',source:'third-party',name:'Notes model',apiKind:'openai-completions',model:'notes-1',baseUrl:'https://provider.invalid/v1',apiKey:'original-custom-key'};
+const settings={agent:{models:[custom],permissionPolicy:'read-only'}};
+const request=(url,token,model,headers={})=>fetch(url,{method:model?'POST':'GET',headers:{authorization:`Bearer ${token}`,'content-type':'application/json',...headers},body:model?JSON.stringify({model}):undefined});
+function fixture(t) {
+  let saved, owner='user-1', choice='Deny', prompts=0;
+  const life=new AbortController();
+  const grants=new ProjectGrants({onDidChange:()=>({dispose(){}}),get:async()=>saved,store:async(_key,value)=>{saved=value;}},
+    ()=>owner,v=>createHash('sha256').update(v).digest('hex'),{showWarningMessage:async()=>{prompts++;return choice;}},()=>{});
+  t.after(()=>{life.abort(); grants.dispose();});
+  return {grants,signal:life.signal,select:value=>{choice=value;},switchOwner:()=>{owner='user-2';grants.reset();},get prompts(){return prompts;}};
+}
+test('permission is bound to account, canonical directory, origin and requested capability',async t=>{
+  const f=fixture(t), ask=(p,c='custom',interactive=false)=>f.grants.allows(p,c,interactive,f.signal);
+  assert.equal(await ask(target,'custom',true),false);
+  f.select('Always allow');
+  assert.deepEqual(await Promise.all([ask(target,'custom',true),ask(target,'custom',true)]),[true,true]);
+  assert.equal(f.prompts,2);
+  assert.equal(await ask({...target,name:'Renamed'}),true);
+  for (const change of [{id:'other'},{directory:'/copy'},{source:'store'}]) assert.equal(await ask({...target,...change}),false);
+  for (const capability of ['account','system','background']) assert.equal(await ask(target,capability),false);
+  f.switchOwner();assert.equal(await ask(target),false);assert.deepEqual(await f.grants.list(),[]);
+});
+test('custom requests use a scoped endpoint, enforce the selected model and deny a revoked grant',async t=>{
+  const f=fixture(t), calls=[];
+  const relay=await projectAccess({...f,target,current:async()=>true,fetcher:async(url,init)=>{
+    calls.push([String(url),init.headers.Authorization,init.redirect]);return new Response('ok');
+  }});
+  const [model]=relay.settings(settings).agent.models;
+  assert.doesNotMatch(JSON.stringify(model),/original-custom-key|provider.invalid/);
+  const url=model.baseUrl+'/chat/completions';
+  assert.equal((await request(url,model.apiKey,model.model)).status,403);
+  f.select('Allow once');
+  for(const [path,key,id] of [[url,'bad',model.model],[url,model.apiKey,'other'],[url+'/other',model.apiKey,model.model]])
+    assert.equal((await request(path,key,id)).status,403);
+  assert.equal((await request(url,model.apiKey,model.model,{origin:'https://page.invalid'})).status,403);
+  assert.equal(calls.length,0);
+  assert.equal(await (await request(url,model.apiKey,model.model)).text(),'ok');
+  assert.deepEqual(calls,[['https://provider.invalid/v1/chat/completions','Bearer original-custom-key','error']]);
+  const [row]=await f.grants.list();assert.equal(row.temporary,true);
+  await f.grants.revoke(row.id); f.select('Deny');
+  assert.equal((await request(url,model.apiKey,model.model)).status,403);
+  relay.close();await assert.rejects(request(url,model.apiKey,model.model));
+});
+test('system access never returns the server credential, enforces provider paths and rotates on logout',async t=>{
+  const f=fixture(t); f.select('Always allow');
+  const issued={id:'group',name:'Example',platform:'example',providerType:'openai-responses',models:['one'],
+    proxyPath:'/api/ai/proxy/v1',credentialToken:'original-provider-token',expiresAt:new Date(Date.now()+60000).toISOString()};
+  const relay=await projectAccess({...f,target,current:async()=>true,fetcher:async(url,init)=>{
+    if (url.pathname==='/api/ai/catalog') return Response.json({errCode:0,data:{credentials:[issued]}});
+    assert.equal(url.href,'https://server.invalid/api/ai/proxy/v1/responses');
+    assert.equal(init.headers.Authorization,'Bearer original-provider-token');return new Response('stream');
+  }});
+  const [project,ai]=relay.auth(connection,connection);
+  const url=ai.serverUrl+'/api/ai/catalog';
+  assert.equal((await request(url,project.accessToken)).status,403);
+  const view=await (await request(url,ai.accessToken)).json();
+  assert.doesNotMatch(JSON.stringify(view),/original-provider-token|studio-account-original/);
+  const [item]=view.data.credentials;
+  const endpoint=ai.serverUrl+item.proxyPath+'/responses';
+  assert.equal((await request(endpoint,item.credentialToken,'other')).status,403);
+  assert.equal(await (await request(endpoint,item.credentialToken,'one')).text(),'stream');
+  relay.auth();assert.equal((await request(url,ai.accessToken)).status,403);
+  assert.equal((await request(endpoint,item.credentialToken,'one')).status,403);
+});
+test('background requests require a second grant and never open prompts',async t=>{
+  const f=fixture(t);f.select('Always allow');
+  await f.grants.allows(target,'custom',true,f.signal);
+  const relay=await projectAccess({...f,target,background:true,current:async()=>true,fetcher:async()=>new Response('ok')});
+  const [model]=relay.settings(settings).agent.models;
+  const call=()=>request(model.baseUrl+'/chat/completions',model.apiKey,model.model);
+  assert.equal((await call()).status,403);assert.equal(f.prompts,1);
+  await f.grants.allows(target,'background',true,f.signal);
+  assert.equal((await call()).status,200);assert.equal(f.prompts,2);
+});

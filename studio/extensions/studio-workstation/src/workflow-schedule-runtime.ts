@@ -29,7 +29,8 @@ export class WorkflowScheduleRuntime {
   private disposed = false;
   private closing?: Promise<void>;
   constructor(directory: string, private readonly webData: string, private readonly trusted: (directory: string) => Promise<boolean>,
-    private readonly launch: (target: ScheduleTarget, capability: string, signal: AbortSignal) => Promise<WebSession>, log: (error: unknown) => void) {
+    private readonly launch: (target: ScheduleTarget, capability: string, signal: AbortSignal) => Promise<WebSession>, log: (error: unknown) => void,
+    private readonly admit?: (plan: LocalSchedule, signal: AbortSignal) => Promise<boolean>) {
     this.store = new WorkflowScheduleStore(directory);
     this.scheduler = new WorkflowScheduler(this.store, { start: this.start.bind(this), status: this.status.bind(this) }, log);
     this.scheduler.start();
@@ -130,6 +131,7 @@ export class WorkflowScheduleRuntime {
     const signal = AbortSignal.any([lifetime, AbortSignal.timeout(Math.max(1, deadline - Date.now()))]);
     try {
       await this.verifyTarget(plan.target);
+      if (this.admit && !await this.admit(plan, signal)) return {status:'skipped_authorization',reason:'authorization-changed'};
       const outcome = await this.call(plan.target, { action: 'start', deadline, entrypointId: plan.entrypointId, paramValues: plan.paramValues,
         schedule: { source: 'schedule', scheduleId: plan.id, scheduleName: plan.name, fireId: fire.id, scheduledFor: new Date(fire.scheduledFor).toISOString(), triggerKind: plan.trigger.kind } }, signal, fire.id);
       if (outcome.status !== 'running') await this.retire(fire.id);

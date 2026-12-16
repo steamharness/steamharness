@@ -8,7 +8,7 @@ import type { InternalLayerHost, ProjectConnection } from './vscode-types.ts';
 export function registerRemoteProjectIntegrations({ context, vscode, account, remoteProjects }: Pick<InternalLayerHost, 'context' | 'vscode' | 'account' | 'remoteProjects'>): void {
   if (!account || !remoteProjects) return;
   const { open, add } = remoteProjects;
-  const t = (zh: string, en: string) => vscode.env.language.toLowerCase().startsWith('zh') ? zh : en;
+  const localized = (zh: string, en: string) => vscode.env.language.toLowerCase().startsWith('zh') ? zh : en;
   const credentialDevices = new Map<string, AbortController>();
   const sameAccount = (connection: ProjectConnection) => {
     const current = account.getConnection?.();
@@ -29,15 +29,15 @@ export function registerRemoteProjectIntegrations({ context, vscode, account, re
     const all = await request<RemoteProject[]>(connection, '');
     const projects = filter ? all.filter(project => (filter !== 'owner-bot' || project.owner) && project.entries.some(entry => entry.type === 'bot')) : all;
     const selection = await vscode.window.showQuickPick?.([
-      ...(!filter ? [{ label: t('添加远程项目…', 'Add Remote Project…'), project: undefined }] : []),
-      ...projects.map(project => ({ label: project.name, description: project.online ? t('在线', 'Online') : t('离线', 'Offline'), project })),
-    ], { title: t('远程项目', 'Remote Projects') });
+      ...(!filter ? [{ label: localized('添加远程项目…', 'Add Remote Project…'), project: undefined }] : []),
+      ...projects.map(project => ({ label: project.name, description: project.online ? localized('在线', 'Online') : localized('离线', 'Offline'), project })),
+    ], { title: localized('远程项目', 'Remote Projects') });
     return selection;
   };
   const chooseEntry = async (project: RemoteProject) => {
     const entries = project.entries.filter(entry => entry.type === 'bot');
     return entries.length === 1 ? entries[0]?.entryId : (await vscode.window.showQuickPick?.(
-      entries.map(item => ({ label: item.entryId })), { title: t('选择 Bot 入口', 'Choose a Bot entry') },
+      entries.map(item => ({ label: item.entryId })), { title: localized('选择 Bot 入口', 'Choose a Bot entry') },
     ))?.label;
   };
   const associate = async (connection: ProjectConnection) => {
@@ -50,11 +50,11 @@ export function registerRemoteProjectIntegrations({ context, vscode, account, re
     if (active) {
       active.abort();
       credentialDevices.delete(scope);
-      await vscode.window.showInformationMessage(t('本机已停止接收此 Bot 的凭据请求。', 'This device stopped receiving credential requests for the Bot.'));
+      await vscode.window.showInformationMessage(localized('本机已停止接收此 Bot 的凭据请求。', 'This device stopped receiving credential requests for the Bot.'));
       return;
     }
     const directory = (await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true,
-      openLabel: t('关联本机 Bot 凭据', 'Link Local Bot Credentials') }))?.[0];
+      openLabel: localized('关联本机 Bot 凭据', 'Link Local Bot Credentials') }))?.[0];
     if (!directory || directory.scheme !== 'file' || !sameAccount(connection)) return;
     const device = randomUUID();
     const controller = new AbortController();
@@ -88,7 +88,7 @@ export function registerRemoteProjectIntegrations({ context, vscode, account, re
       if (credentialDevices.get(scope) === controller) credentialDevices.delete(scope);
       void request(connection, `/${scope}/disconnect`, { device }).catch(() => undefined);
     });
-    await vscode.window.showInformationMessage(t('本机已接收此 Bot 的凭据请求。再次运行命令可断开。', 'This device is listening for the Bot’s credential requests. Run the command again to disconnect.'));
+    await vscode.window.showInformationMessage(localized('本机已接收此 Bot 的凭据请求。再次运行命令可断开。', 'This device is listening for the Bot’s credential requests. Run the command again to disconnect.'));
   };
   const run = (operation: (connection: ProjectConnection) => Promise<unknown>) => async () => {
     try {
@@ -108,8 +108,8 @@ export function registerRemoteProjectIntegrations({ context, vscode, account, re
       if (!project) return;
       const entry = await chooseEntry(project);
       if (!entry || !sameAccount(connection)) return;
-      const confirmed = t('添加到 IM 通讯录', 'Add to IM contacts');
-      if (await vscode.window.showWarningMessage(project.name, { modal: true, detail: t('允许 IM 使用这个远程 Bot。', 'Allow IM to run this remote Bot.') }, confirmed) !== confirmed) return;
+      const confirmed = localized('添加到 IM 通讯录', 'Add to IM contacts');
+      if (await vscode.window.showWarningMessage(project.name, { modal: true, detail: localized('允许 IM 使用这个远程 Bot。', 'Allow IM to run this remote Bot.') }, confirmed) !== confirmed) return;
       if (!sameAccount(connection)) return;
       const signal = AbortSignal.timeout(12_000);
       const session = await openStudioImSession(connection, signal);
@@ -122,11 +122,11 @@ export function registerRemoteProjectIntegrations({ context, vscode, account, re
         const response = await fetch(`${session.binding.apiBaseUrl}/im/bots/bind`, {
           method: 'POST', redirect: 'error', signal,
           headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': 'application/json', 'X-Studio-Bot-Device': key },
-          body: JSON.stringify({ name: project.name.slice(0, 80), device: t('远程项目', 'Remote project'), remote: { projectId: project.id, entryId: entry } }),
+          body: JSON.stringify({ name: project.name.slice(0, 80), device: localized('远程项目', 'Remote project'), remote: { projectId: project.id, entryId: entry } }),
         });
         const result = imRecord(await response.json().catch(() => undefined));
         if (!response.ok || result.errCode !== 0) throw new Error(typeof result.errMessage === 'string' ? result.errMessage : `IM HTTP ${response.status}`);
-        await vscode.window.showInformationMessage(t('已添加远程 Bot。', 'Remote Bot added to IM.'));
+        await vscode.window.showInformationMessage(localized('已添加远程 Bot。', 'Remote Bot added to IM.'));
       } finally { await session.dispose(); }
     })),
   );

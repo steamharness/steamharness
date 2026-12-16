@@ -242,6 +242,14 @@ try {
         const radios = permissions.locator('input[type="radio"]');
         const radio = value => permissions.locator(`input[type="radio"][value="${value}"]`);
         assert.equal(await permissions.isVisible(), true);
+        const grant = {id:'1'.repeat(64), name:'Notes', directory:'/projects/notes', capability:'system', temporary:false};
+        await send('project-grants', { rows:[grant] });
+        const grants = permissions.locator('#settings-grants');
+        assert.equal(await grants.locator('h2').textContent(), language === 'en' ? 'Project access' : '项目授权');
+        await grants.getByRole('button', {name: language === 'en' ? 'Revoke access' : '撤销授权'}).click();
+        assert.deepEqual(await last('revoke-project-grant'), {type:'revoke-project-grant',id:grant.id});
+        await send('project-grants', {rows:[]});
+        assert.equal(await grants.locator('button').count(), 0);
         assert.equal(await page.locator('#settings-title').textContent(), language === 'en' ? 'Permissions' : '权限');
         assert.equal(await page.locator('#settings-scope').isVisible(), false);
         assert.equal(await radios.count(), 3);

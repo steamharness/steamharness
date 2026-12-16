@@ -15,6 +15,7 @@ import { readStudioRuntimeVersions, settingsState, settingsViewState, updateSett
 import type { SettingsOpenOptions, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState, StudioProductInfo, StudioRuntimeVersions } from './settings-types';
 import type { ProjectSidebar } from './project-sidebar';
 import { UserModels, USER_MODELS_SECRET } from './user-models';
+import { ProjectGrants } from './project-grants';
 import type { UserModelCatalogProvider, UserModelWriteLock } from './user-model-types';
 import type { RemoteAccessHandler, RemoteAccessAction } from './remote-access-types';
 import type { AccountSessions } from './account-sessions-node';
@@ -33,6 +34,13 @@ const FOCUS_RECONNECT_INTERVAL_MS = 5_000;
 type SettingsSurface = vscode.WebviewPanel | vscode.WebviewView;
 
 export class AccountController implements vscode.Disposable {
+  readonly grants?: ProjectGrants;
+  authorizeBackgroundModels?: (project: Pick<import('./workflow-types').Project, 'id'|'name'|'folderPath'|'folderBot'>, signal: AbortSignal) => Promise<boolean>;
+  private grantSubject = '';
+  private grantOwner() {
+    const state = this.account.getState();
+    return JSON.stringify([studioAuthChannel,state.serverUrl,state.user?.userId ?? null,this.aiSession?.serverUrl,this.aiSession?.user.userId]);
+  }
   private readonly modelChanges = new vscode.EventEmitter<void>();
   readonly onDidChangeUserModels = this.modelChanges.event;
   private readonly userModels: UserModels;
@@ -113,6 +121,11 @@ export class AccountController implements vscode.Disposable {
         this.previousSession = session;
       }
     });
+    if (digest) {
+      this.grants = new ProjectGrants(context.secrets, () => digest(this.grantOwner()), digest, vscode.window, () => this.scheduleSettings(), modelWriteLock);
+      this.grantSubject = this.grantOwner();
+      this.disposables.push(this.grants);
+    }
     this.disposables.push(
       this.change, this.sessionChange, this.modelChanges, this.userModels,
       ...(platform ? [
@@ -505,6 +518,10 @@ export class AccountController implements vscode.Disposable {
     void this.panel?.webview.postMessage({ type: 'account', state: this.getState() });
   }
   private syncPlatformConnection(): void {
+    if (this.grants && this.grantSubject !== this.grantOwner()) {
+      this.grantSubject = this.grantOwner();
+      this.grants.reset();
+    }
     const connection = this.getAiConnection();
     this.userModels.setConnection(connection);
     this.sections.setConnection(connection);
@@ -689,6 +706,12 @@ export class AccountController implements vscode.Disposable {
     void this.panel.webview.postMessage({ type: 'settings', state: this.settingsSnapshot() });
     this.publishModels();
     const panel = this.panel, epoch = ++this.settingsStatusEpoch;
+    if (this.grants && this.viewState.section === 'permissions') {
+      const send = (rows?: Awaited<ReturnType<ProjectGrants['list']>>) => {
+        if (this.panel === panel && epoch === this.settingsStatusEpoch) void panel.webview.postMessage({type:'project-grants',rows});
+      };
+      void this.grants.list().then(send, () => send());
+    }
     void Promise.all([
       vscode.commands.executeCommand<SettingsState['nodeRuntime']>('studio.internalGetNodeRuntime').then(value => value, () => undefined),
       this.hasDesktopNotifications ? vscode.commands.executeCommand<SettingsState['desktopNotificationStatus']>('studio.internalGetDesktopNotificationStatus').then(value => value, () => undefined) : undefined,
@@ -823,8 +846,14 @@ export class AccountController implements vscode.Disposable {
         this.viewState = settingsViewState(message.state);
         if (this.platform && previous !== 'account' && this.viewState.section === 'account') void this.connect();
         if (previous !== this.viewState.section) this.loadSettingsAi();
+        if (previous !== 'permissions' && this.viewState.section === 'permissions') this.publishSettings();
         if (previous !== 'models' && this.viewState.section === 'models') this.publishModels();
         return;
+      }
+      if (message.type === 'revoke-project-grant' && this.grants && panel.visible && this.viewState.section === 'permissions' && typeof message.id === 'string' && /^[a-f0-9]{64}$/.test(message.id)) {
+        try { await this.grants.revoke(message.id); }
+        catch { void vscode.window.showErrorMessage(t('Could not revoke project access.')); }
+        this.publishSettings(); return;
       }
       if (this.remoteAccess && message.type === 'settings-remote-access' && typeof message.requestId === 'string' && message.requestId.length <= 64) {
         const input = message.input as RemoteAccessAction | { action: 'copy'; value: string } | undefined;

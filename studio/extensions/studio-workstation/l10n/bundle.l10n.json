@@ -1367,5 +1367,19 @@
   "Enter a project link or connection code": "Enter a project link or connection code",
   "The project library for this account is unavailable.": "The project library for this account is unavailable.",
   "Invalid remote project.": "Invalid remote project.",
-  "Invalid remote project session.": "Invalid remote project session."
+  "Invalid remote project session.": "Invalid remote project session.",
+  "Project account": "Project account",
+  "Background model use": "Background model use",
+  "Cannot read project permissions.": "Cannot read project permissions.",
+  "Always allow": "Always allow",
+  "This project can read your profile and access its own online configuration.": "This project can read your profile and access its own online configuration.",
+  "Model requests can consume your plan or incur provider charges.": "Model requests can consume your plan or incur provider charges.",
+  "Allow {0} to use {1}?": "Allow {0} to use {1}?",
+  "Deny": "Deny",
+  "Project access": "Project access",
+  "This session": "This session",
+  "No project permissions granted.": "No project permissions granted.",
+  "Could not revoke project access.": "Could not revoke project access.",
+  "Update the project CLI to use Studio account or model access.": "Update the project CLI to use Studio account or model access.",
+  "Project access was denied.": "Project access was denied."
 }

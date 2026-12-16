@@ -513,13 +513,13 @@ export class ImBotHost {
   }
   private async startRuntime(project: Project, signal: AbortSignal, credentials?: BackgroundBotCredentialAccess): Promise<Runtime> {
     signal.throwIfAborted();
-    if (!project.folderBot?.background && !credentials) return this.host.projects.start(project, 'editor', signal);
+    if (!project.folderBot?.background && !credentials) return this.host.projects.start(project, 'editor', signal, { background: true });
     // Abort a pending launch, but keep its established control channel until
     // the worker has sent Stop and drained any in-flight IM turns.
     const launch = new AbortController();
     const cancel = () => launch.abort(signal.reason);
     signal.addEventListener('abort', cancel, { once: true });
-    try { return await this.host.projects.start(project, 'editor', launch.signal, credentials ? { backgroundBotCredentials: credentials } : undefined); }
+    try { return await this.host.projects.start(project, 'editor', launch.signal, { background: true, backgroundBotCredentials: credentials }); }
     finally { signal.removeEventListener('abort', cancel); }
   }
   private async pauseBinding(row: Saved, update: () => Promise<void>) {
@@ -794,6 +794,8 @@ export class ImBotHost {
           await this.folderBots!.check(folder);
           p = this.backgroundProject(p, folder, approved);
         } else p = await inspect(this.host.projects, directory, this.signal);
+        if (p.fields.some(field => imRecord(imRecord(field).userSetting).key === 'agent.model') &&
+            this.host.account?.authorizeBackgroundModels && !await this.host.account.authorizeBackgroundModels(p, this.signal)) return;
         web = await this.startRuntime(p, this.signal);
         this.signal.throwIfAborted();
         await probe(web, p.entryId);

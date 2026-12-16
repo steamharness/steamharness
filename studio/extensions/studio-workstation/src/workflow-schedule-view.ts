@@ -34,7 +34,7 @@ const labels = () => ({
 });
 
 export function openProjectSchedules(context: vscode.ExtensionContext, runtime: WorkflowScheduleRuntime, project: Project, target: ScheduleTarget,
-  openRun: (id: string, liveUrl?: string) => Promise<void>, scope?: AbortSignal): void {
+  openRun: (id: string, liveUrl?: string) => Promise<void>, scope?: AbortSignal, authorize?: (entrypoint: string) => Promise<boolean>): void {
   scope?.throwIfAborted();
   const root = vscode.Uri.joinPath(context.extensionUri, 'dist');
   const panel = vscode.window.createWebviewPanel('studio.workflowSchedules', t('Workflow schedules'), vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: [root] });
@@ -98,6 +98,8 @@ export function openProjectSchedules(context: vscode.ExtensionContext, runtime: 
         const when = previewProjectSchedule(plan).nextRuns[0];
         const detail = `${plan.target.directory}\n${plan.target.entryId} / ${plan.entrypointId} · ${plan.target.version}\n${plan.timezone}${when && message.type === 'enable' ? ` · ${when}` : ''}`;
         if (await vscode.window.showWarningMessage(label, { modal: true, detail }, label) === label && !lifetime.signal.aborted) {
+          if (authorize && !await authorize(plan.entrypointId)) throw new Error('authorization-changed');
+          lifetime.signal.throwIfAborted();
           if (message.type === 'run' && runtime.store.active(plan.id)) runtime.store.manual(plan.id, Date.now(), plan);
           else {
             await runtime.validate(plan.target, plan, lifetime.signal);

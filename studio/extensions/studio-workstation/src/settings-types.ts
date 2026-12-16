@@ -67,6 +67,14 @@ export interface StudioRuntimeVersions {
   cliVersion?: string;
 }
 
+export interface ProjectGrant {
+  id: string;
+  name: string;
+  directory: string;
+  capability: 'account' | 'system' | 'custom' | 'background';
+  temporary: boolean;
+}
+
 export interface SettingsState extends StudioRuntimeVersions {
   target: SettingsTarget;
   workspaceAvailable: boolean;

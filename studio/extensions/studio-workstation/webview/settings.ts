@@ -54,7 +54,9 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
         <section id="settings-editor" class="settings-panel" aria-label="${t('Editor')}" hidden>
           <section id="settings-previews" class="settings-group" aria-label="${t('File previews')}" hidden></section>
         </section>
-        <section id="settings-permissions" class="settings-panel" aria-label="${t('Permissions')}" hidden></section>
+        <section id="settings-permissions" class="settings-panel" aria-label="${t('Permissions')}" hidden>
+          <section id="settings-grants" class="settings-group" hidden><h2>${t('Project access')}</h2><div class="settings-card" id="settings-grant-rows"></div></section>
+        </section>
         <section id="settings-notifications" class="settings-panel" aria-label="${t('Notifications')}" hidden>
           <section id="settings-notification-permission" class="settings-group"><h2>${t('Operating system permission')}</h2>
             <div class="settings-card"><div class="setting-row">
@@ -557,6 +559,19 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       if (snapshot) snapshot.sidebar = message.state;
       sidebar.update(message.state, message.done, message.error);
       renderNavigation(); filter();
+    } else if (message.type === 'project-grants') {
+      const list = find('settings-grant-rows'); list.replaceChildren();
+      const labels = {account:t('Project account'),system:t('System AI'),custom:t('Custom models'),background:t('Background model use')};
+      for (const grant of (message.rows ?? []) as import('../src/settings-types').ProjectGrant[]) {
+        const row = element('div','setting-row'), copy = element('div','setting-copy');
+        copy.append(element('strong','setting-label',`${grant.name} · ${labels[grant.capability]}`),
+          element('p','muted setting-description',`${grant.directory} · ${grant.temporary ? t('This session') : t('Always allow')}`));
+        const revoke = element('button','secondary',t('Revoke access')); revoke.type='button';
+        revoke.addEventListener('click',()=>{ revoke.disabled=true; vscode.postMessage({type:'revoke-project-grant',id:grant.id}); });
+        row.append(copy,revoke); list.append(row);
+      }
+      if (!list.childElementCount) list.append(element('p','setting-row muted',message.rows ? t('No project permissions granted.') : t('Cannot read project permissions.')));
+      find('settings-grants').hidden=false;
     } else if (message.type === 'settings-navigate') {
       const next = message.state as SettingsViewState;
       navigate(next.section ?? 'general', next.query?.replace(/^@ext:studio\.studio-workstation\s*/, '') ?? '', next.scroll ?? 0);

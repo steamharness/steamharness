@@ -76,7 +76,7 @@ async function readProjectReadme(directory: string): Promise<string | undefined>
 
 export function registerStorePublisher({ account, context, projects, vscode }: Host) {
   const zh = vscode.env.language.startsWith('zh');
-  const t = (chinese: string, english: string) => zh ? chinese : english;
+  const localized = (chinese: string, english: string) => zh ? chinese : english;
   const versionPattern = /^\d+\.\d+\.\d+$/;
   let busy = false;
   let openingProfile = false;
@@ -224,7 +224,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
     showStoreDetails([]);
   } });
 
-  const permissionError = () => new Error(t('无法验证当前账号对该 Store 条目的发布权限。', 'Could not verify the current account’s permission to publish this Store entry.'));
+  const permissionError = () => new Error(localized('无法验证当前账号对该 Store 条目的发布权限。', 'Could not verify the current account’s permission to publish this Store entry.'));
   const openStorePage = async (target?: unknown, mode: 'console' | StoreEditorMode = 'console') => {
     const requested = requestedProjectUri(target);
     const candidates = sourceFolders();
@@ -252,10 +252,10 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
     };
     if (mode !== 'console') {
       if (!owned.canPublish) throw permissionError();
-      const pending = () => new Error(t('商店资料正在审核，请在发布控制台查看进度。', 'The Store profile is in review. View its progress in the publishing console.'));
+      const pending = () => new Error(localized('商店资料正在审核，请在发布控制台查看进度。', 'The Store profile is in review. View its progress in the publishing console.'));
       if (owned.latestRevision?.status === 'pending') throw pending();
       if (mode === 'edit') {
-        if (!owned.latestRevision) throw new Error(t('商店还没有可编辑的资料。', 'There is no saved Store profile to edit yet.'));
+        if (!owned.latestRevision) throw new Error(localized('商店还没有可编辑的资料。', 'There is no saved Store profile to edit yet.'));
         await assertCurrent();
         await open(new URL(storeProjectEditorPath(binding.entryId), request.origin).href);
         return;
@@ -273,11 +273,11 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
         signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8_000)]),
       }).catch(error => { throw error instanceof StudioHttpError && error.status === 409 ? pending() : error; });
       const result = await responseData<{ id: string }>(response);
-      if (typeof result.id !== 'string' || !UUID_PATTERN.test(result.id)) throw new Error(t('无法打开预填的商店资料。', 'Could not open the prefilled Store profile.'));
+      if (typeof result.id !== 'string' || !UUID_PATTERN.test(result.id)) throw new Error(localized('无法打开预填的商店资料。', 'Could not open the prefilled Store profile.'));
       await assertCurrent();
       await open(new URL(storeProjectEditorPath(binding.entryId, result.id), request.origin).href);
       if (description && description.length > storeProfileDescriptionLimit) {
-        void vscode.window.showWarningMessage(t('项目介绍超出商店正文上限，已预填前 30,000 个字符。', 'The project description exceeds the Store limit. The first 30,000 characters were prefilled.'));
+        void vscode.window.showWarningMessage(localized('项目介绍超出商店正文上限，已预填前 30,000 个字符。', 'The project description exceeds the Store limit. The first 30,000 characters were prefilled.'));
       }
       return;
     }
@@ -308,33 +308,33 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
         ? candidates.find(item => item.uri.toString() === requestedUri)
         : candidates.length === 1 ? candidates[0] : (await vscode.window.showQuickPick?.(
           selectable.map(item => ({ label: item.name, detail: item.uri.fsPath, item })),
-          { title: t('选择源码项目', 'Choose a source project') },
+          { title: localized('选择源码项目', 'Choose a source project') },
         ))?.item;
       if (!vscode.workspace.isTrusted || folder?.uri.scheme !== 'file') {
-        throw new Error(t('请打开并信任一个项目源码目录。', 'Open and trust a source project folder.'));
+        throw new Error(localized('请打开并信任一个项目源码目录。', 'Open and trust a source project folder.'));
       }
       const directory = folder.uri.fsPath;
       const filename = manifestPath(directory);
       const file = await lstat(filename);
-      const manifestChanged = () => new Error(t('项目清单已更改，请保存后重试。', 'The manifest changed. Save it and try again.'));
+      const manifestChanged = () => new Error(localized('项目清单已更改，请保存后重试。', 'The manifest changed. Save it and try again.'));
       const dirty = () => isDirty(filename);
       if (!file.isFile() || dirty()) throw manifestChanged();
       const source = await readFile(filename, 'utf8');
       const manifest = JSON.parse(source);
       if (!await isSource(directory, manifest)) {
-        throw new Error(t('请选择具有有效本地 UUID 的源码项目。', 'Choose a source project with a valid local UUID.'));
+        throw new Error(localized('请选择具有有效本地 UUID 的源码项目。', 'Choose a source project with a valid local UUID.'));
       }
       const binding = readStoreBinding(manifest.store);
-      if (mode === 'code' && !binding) throw new Error(t('请先点击「申请发布项目」。', 'Choose Request Store Publication first.'));
+      if (mode === 'code' && !binding) throw new Error(localized('请先点击「申请发布项目」。', 'Choose Request Store Publication first.'));
       if (mode === 'code' && (!projects?.packProject || typeof manifest.version !== 'string' || !versionPattern.test(manifest.version))) {
-        throw new Error(t('请填写 x.y.z 格式的版本并准备好项目运行时。', 'Set an x.y.z version and prepare the project runtime.'));
+        throw new Error(localized('请填写 x.y.z 格式的版本并准备好项目运行时。', 'Set an x.y.z version and prepare the project runtime.'));
       }
       const connection = account?.getConnection?.() ?? (mode === 'apply' ? await account?.connect?.() : undefined);
       if (!connection) return;
       const origin = selectedStoreServer(account);
       const attemptKey = `studio.store.application.${createHash("sha256").update(JSON.stringify([origin, account?.getAccountScopeKey?.() ?? "", directory])).digest("hex")}`;
       if (manifest.store !== undefined && binding?.origin !== origin) {
-        throw new Error(t('项目的 Store 凭证与当前连接不匹配，请检查项目清单和登录环境。', 'The project binding does not match the current Store. Check the manifest and sign-in environment.'));
+        throw new Error(localized('项目的 Store 凭证与当前连接不匹配，请检查项目清单和登录环境。', 'The project binding does not match the current Store. Check the manifest and sign-in environment.'));
       }
       const projectTarget = { uri: folder.uri.toString() };
       if (mode === 'apply' && binding) { await openStorePage(projectTarget); return; }
@@ -346,13 +346,13 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
         }
         if (owned.latestCode?.status === 'pending') {
           refreshStoreDetails(false);
-          throw new Error(t('已有代码版本正在审核。可在项目详情中查看进度。', 'A code version is already in review. View its progress in Project Details.'));
+          throw new Error(localized('已有代码版本正在审核。可在项目详情中查看进度。', 'A code version is already in review. View its progress in Project Details.'));
         }
       }
-      const confirm = mode === 'apply' ? t('申请发布项目', 'Request Store Publication') : t('提交版本审核', 'Submit Version for Review');
+      const confirm = mode === 'apply' ? localized('申请发布项目', 'Request Store Publication') : localized('提交版本审核', 'Submit Version for Review');
       const description = mode === 'apply'
-        ? t('Store 将登记项目名称、头像和入口信息，并把条目 ID 写入项目清单。', 'Store will register the name, avatar and entry declaration and write its entry ID to the manifest.')
-        : t('Studio 将打包当前源码项目，并把此版本提交给 Store 审核。', 'Studio will pack this source project and submit the selected version to Store for review.');
+        ? localized('Store 将登记项目名称、头像和入口信息，并把条目 ID 写入项目清单。', 'Store will register the name, avatar and entry declaration and write its entry ID to the manifest.')
+        : localized('Studio 将打包当前源码项目，并把此版本提交给 Store 审核。', 'Studio will pack this source project and submit the selected version to Store for review.');
       const prompt = mode === 'code' ? `${confirm} ${manifest.version}` : confirm;
       if (await vscode.window.showWarningMessage(prompt, { modal: true, detail: `${manifest.name}\n${origin}\n\n${description}` }, confirm) !== confirm) return;
       const changed = new AbortController();
@@ -361,7 +361,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
         signal.throwIfAborted();
         const active = account?.getConnection?.();
         if (active?.accessToken !== connection.accessToken || active?.serverUrl !== connection.serverUrl) {
-          throw new Error(t('登录账号已更改，请重试。', 'The signed-in account changed. Try again.'));
+          throw new Error(localized('登录账号已更改，请重试。', 'The signed-in account changed. Try again.'));
         }
         if (!vscode.workspace.workspaceFolders?.some(item => item.uri.fsPath === directory) || dirty() || await readFile(filename, 'utf8') !== source) throw manifestChanged();
       };
@@ -383,17 +383,17 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
             if (!response.ok || result?.errCode !== 0) {
               const code = result?.data?.code;
               const messages: Record<string, string> = {
-                profileApprovalRequired: t('请先在 Store 控制台提交资料并等待审核通过。', 'Submit the project profile in the Store console and wait for approval first.'),
-                pendingRevision: t('已有版本在审核中，或此版本已发布。', 'A version is pending review, or this version is already published.'),
-                storePublishPermissionRequired: t('当前账号需要 Store 发布权限。', 'Your account needs permission to publish to Store.'),
+                profileApprovalRequired: localized('请先在 Store 控制台提交资料并等待审核通过。', 'Submit the project profile in the Store console and wait for approval first.'),
+                pendingRevision: localized('已有版本在审核中，或此版本已发布。', 'A version is pending review, or this version is already published.'),
+                storePublishPermissionRequired: localized('当前账号需要 Store 发布权限。', 'Your account needs permission to publish to Store.'),
               };
-              throw new Error((typeof code === 'string' ? messages[code] : undefined) ?? `${t('Store 请求失败', 'Store request failed')} (${response.status})`);
+              throw new Error((typeof code === 'string' ? messages[code] : undefined) ?? `${localized('Store 请求失败', 'Store request failed')} (${response.status})`);
             }
             return result.data;
           };
           if (mode === 'apply') {
             const declaration = await projects?.readProjectDeclaration?.(directory);
-            if (!declaration) throw new Error(t('无法读取项目入口。', 'The project entries are unavailable.'));
+            if (!declaration) throw new Error(localized('无法读取项目入口。', 'The project entries are unavailable.'));
             const requestId = context.globalState?.get<string>(attemptKey) ?? randomUUID();
             await context.globalState?.update(attemptKey, requestId);
             const data = await request('/apply', 'application/json', JSON.stringify({
@@ -401,7 +401,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
               projectCard: declarationCard(declaration),
             }));
             if (typeof data?.entryId !== 'string' || !UUID_PATTERN.test(data.entryId) || data.requestId !== requestId) {
-              throw new Error(t('Store 返回的项目身份无效。', 'Store returned an invalid project identity.'));
+              throw new Error(localized('Store 返回的项目身份无效。', 'Store returned an invalid project identity.'));
             }
             const temporary = join(dirname(filename), `.steamharness-store-${randomUUID()}.tmp`);
             try {
@@ -418,7 +418,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
             try {
               const archive = join(temporary, 'project.tgz');
               await projects!.packProject!(directory, archive, signal);
-              if ((await lstat(archive)).size > 100 * 1024 * 1024) throw new Error(t('项目包超过 100 MB。', 'The project archive exceeds 100 MB.'));
+              if ((await lstat(archive)).size > 100 * 1024 * 1024) throw new Error(localized('项目包超过 100 MB。', 'The project archive exceeds 100 MB.'));
               await request(`/${binding!.entryId}/code?version=${encodeURIComponent(manifest.version)}`, 'application/gzip', new Uint8Array(await readFile(archive)));
               refreshStoreDetails(false);
             } finally { await rm(temporary, { recursive: true, force: true }); }
@@ -426,8 +426,8 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
         };
         if (vscode.window.withProgress) await vscode.window.withProgress({ location: 15, title: confirm }, work);
         else await work();
-        const consoleLabel = t('打开发布控制台', 'Open Publishing Console');
-        const message = mode === 'apply' ? t('已将 Store 凭证写入项目清单。', 'Saved the Store binding to the project manifest.') : t('版本已提交 Store 审核。', 'Submitted the version for Store review.');
+        const consoleLabel = localized('打开发布控制台', 'Open Publishing Console');
+        const message = mode === 'apply' ? localized('已将 Store 凭证写入项目清单。', 'Saved the Store binding to the project manifest.') : localized('版本已提交 Store 审核。', 'Submitted the version for Store review.');
         if (await vscode.window.showInformationMessage(message, consoleLabel) === consoleLabel) await openStorePage(projectTarget);
       } finally { subscription?.dispose(); }
     } catch (error) {

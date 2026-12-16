@@ -86,6 +86,7 @@ export async function main(argv: string[]): Promise<number> {
   const workflowScheduleProtocolVersion = input && host?.workflowScheduleKey && process.env.STEAMHARNESS_WEB_HOST === 'studio' ? 1 : undefined;
   const studioDetachProtocolVersion = input && process.env.STEAMHARNESS_WEB_HOST === 'studio' ? 1 : undefined;
   console.log(options.json ? JSON.stringify({ type: 'ready', protocolVersion: 1, hostProtocolVersion: 1, studioPreviewProtocolVersion: host ? 1 : undefined,
+    projectAuthorizationProtocolVersion: host ? 1 : undefined,
     localStorageVersion: 2, studioDetachProtocolVersion,
     botCredentialCaptureReceiptVersion: credentials ? credentialCaptureReceiptVersion : undefined,
     botCredentialPreviewVersion: credentials && host?.botCredentialPreviewKey ? 1 : undefined,

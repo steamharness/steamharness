@@ -16,7 +16,7 @@ const manifest = { id, name: 'Online workspace fixture', version: '1.0.0', defau
   entries: [{ entryId: 'main', type: 'workflow', name: 'Main', root: '.', entry: 'index.ts' }] };
 const source = 'export const executor = steamharness.defineExecutor({});\n';
 
-async function recorder(t, caller, { transfer = false } = {}) {
+async function recorder(t, caller) {
   let origin, user = 'first', outcome = 'success', onPoll;
   const requests = [];
   const server = createServer(async (request, response) => {
@@ -38,13 +38,6 @@ async function recorder(t, caller, { transfer = false } = {}) {
         user: { userId: user, displayName: user, email: null } });
     }
     if (['/api/auth/logout', '/api/auth/device/cancel'].includes(url.pathname)) return reply(200, {});
-    if (!transfer || auth !== `Bearer ${caller}-${user}`) return reply(403, undefined, 'Forbidden');
-    if (request.method === 'POST' && url.pathname === `/api/projects/${id}/package`) return reply(200, { jobId: 'fixture-job' });
-    if (url.pathname === `/api/projects/${id}/files`) return reply(200, { files: [
-      { path: 'steamharness.json', content: JSON.stringify(manifest) },
-      { path: 'package.json', content: JSON.stringify({ name: 'workspace-fixture', version: '1.0.0', type: 'module' }) },
-      { path: 'index.ts', content: source },
-    ] });
     return reply(404, undefined, 'Not found');
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -53,10 +46,10 @@ async function recorder(t, caller, { transfer = false } = {}) {
   return { origin, requests, set user(value) { user = value; }, set outcome(value) { outcome = value; }, set onPoll(value) { onPoll = value; } };
 }
 
-test('the built CLI opts into separate device logins and project transfers without crossing Servers', { timeout: 30_000 }, async t => {
+test('the built CLI isolates device logins and retired project commands never contact either Server', { timeout: 30_000 }, async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'workspace-online-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const project = await recorder(t, 'project', { transfer: true });
+  const project = await recorder(t, 'project');
   const ai = await recorder(t, 'ai');
   const env = { ...process.env, HOME: root, USERPROFILE: root, STEAMHARNESS_CLI_AUTH_DIR: path.join(root, 'auth'), STEAMHARNESS_SERVICE_CHANNEL: 'dev',
     STEAMHARNESS_SERVER_URL: '', STEAMHARNESS_SERVER_ADMIN_KEY: '', STEAMHARNESS_AI_SERVER_URL: '', STEAMHARNESS_AI_API_KEY: '' };
@@ -81,13 +74,11 @@ test('the built CLI opts into separate device logins and project transfers witho
   const requestsBeforePack = project.requests.length + ai.requests.length;
   await workspace('pack', 'sample', '--path', root, '--output', archivePath);
   assert.equal(project.requests.length + ai.requests.length, requestsBeforePack);
-  await workspace('upload', 'sample', '--path', root, '--server', project.origin, '--file', archivePath, '--no-wait');
-  const write = project.requests.find(r => r.path.endsWith('/package'));
-  assert.equal(write.auth, 'Bearer project-first');
-  assert.deepEqual(write.body, await readFile(archivePath));
-  const downloaded = path.join(root, 'download');
-  await workspace('download', id, '--server', project.origin, '--target', 'draft', '--path', downloaded);
-  assert.equal(await readFile(path.join(downloaded, 'index.ts'), 'utf8'), source);
+  assert.ok((await readFile(archivePath)).length > 0);
+  for (const command of ['upload', 'download', 'versions', 'publish']) {
+    await assert.rejects(workspace(command, id, '--server', project.origin), new RegExp(`Unknown workspace command: ${command}`));
+    assert.equal(project.requests.length + ai.requests.length, requestsBeforePack);
+  }
   assert.ok(ai.requests.every(r => r.path.startsWith('/api/auth/')));
 
   ai.user = 'second';
@@ -109,7 +100,7 @@ test('the built CLI opts into separate device logins and project transfers witho
   assert.notEqual(code, 0);
   assert.equal(ai.requests.filter(r => r.path === '/api/auth/device/cancel').length, 3);
   assert.equal((await json('status', '--ai')).user.userId, 'second');
-  assert.equal(project.requests.filter(r => r.path.endsWith('/package')).length, 1, 'A login must not replay an upload');
+  assert.ok(project.requests.every(r => r.path.startsWith('/api/auth/')));
   await workspace('logout', '--ai', '--server', ai.origin);
   assert.equal((await json('status', '--ai')).loggedIn, false);
   assert.equal((await json('status', '--server', project.origin)).loggedIn, true);

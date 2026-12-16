@@ -1367,5 +1367,19 @@
   "Enter a project link or connection code": "输入项目链接或连接码",
   "The project library for this account is unavailable.": "无法访问当前账号的项目仓库。",
   "Invalid remote project.": "远程项目无效。",
-  "Invalid remote project session.": "远程项目会话无效。"
+  "Invalid remote project session.": "远程项目会话无效。",
+  "Project account": "项目账号",
+  "Background model use": "后台使用模型",
+  "Cannot read project permissions.": "无法读取项目授权。",
+  "Always allow": "始终允许",
+  "This project can read your profile and access its own online configuration.": "此项目可以读取你的个人资料，访问本项目的在线配置。",
+  "Model requests can consume your plan or incur provider charges.": "调用模型可能消耗套餐额度或产生第三方费用。",
+  "Allow {0} to use {1}?": "允许「{0}」使用「{1}」吗？",
+  "Deny": "拒绝",
+  "Project access": "项目授权",
+  "This session": "本次会话",
+  "No project permissions granted.": "暂无已授权的项目。",
+  "Could not revoke project access.": "无法撤销项目授权。",
+  "Update the project CLI to use Studio account or model access.": "请升级项目 CLI 后再使用 Studio 账号或模型。",
+  "Project access was denied.": "项目未获得授权。"
 }

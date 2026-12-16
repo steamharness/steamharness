@@ -79,6 +79,7 @@ export function normalizeProjectServerUrl(value: string): string {
  */
 export function isPrivateEnvironmentKey(key: string): boolean {
   return key.toUpperCase() === 'NODE_OPTIONS' ||
+    /^STEAMHARNESS_(?:STUDIO_(?:WEB_|DEV_|MANIFEST_|PACKAGED|TRUSTED_DOMAINS)|STORE_(?:DEV_|VERIFY_KEY|SIGNING_))/iu.test(key) ||
     /^(?:STEAMHARNESS_(?:AI|LLM|SERVER|PUBLIC_SERVER|FILE_SERVER|STUDIO_INTERNAL)(?:_|$)|SUB2API_)/iu.test(key) ||
     /(?:^|_)(?:API[_-]?KEY|ACCESS[_-]?KEY(?:_ID)?|SECRET|TOKEN|PASSWORD|PRIVATE[_-]?KEY|DATABASE_URL|REDIS_URL|CREDENTIALS?|AUTH(?:ORIZATION)?|CONFIG)(?:$|_)/iu.test(key) ||
     /^(?:DOCKER_CONFIG|KUBECONFIG|SSH_AUTH_SOCK|GIT_(?:CONFIG|SSH|ASKPASS)|NPM_CONFIG_USERCONFIG|PIP_CONFIG_FILE|CARGO_HOME|AZURE_CONFIG_DIR)$/u.test(key);

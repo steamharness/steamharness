@@ -175,6 +175,7 @@ export interface InternalAccount {
   getConnection?: () => ProjectConnection | undefined;
   getAiConnection?: () => ProjectConnection | undefined;
   getUserAgentModels?: () => readonly { source: 'system' | 'third-party' }[];
+  authorizeBackgroundModels?: (project: Pick<LocalProject, 'id' | 'folderPath' | 'name' | 'folderBot'>, signal: AbortSignal) => Promise<boolean>;
   open?: () => unknown;
   onDidChange?: (listener: () => void) => VscodeDisposable;
   registerSectionProvider?: (provider: AccountSectionProvider) => VscodeDisposable;
@@ -231,7 +232,7 @@ export interface InternalLayerHost {
     libraryIdentity?(uri: string): Promise<{ avatarUrl?: string; accentColor?: string }>;
     recentFolderUris?(): string[];
     inspect(paths:string[],options:{signal:AbortSignal}):Promise<{projects:LocalProject[]}>;
-    start(project:LocalProject & {uri:string},surface:'editor',signal:AbortSignal,options?: { backgroundBotCredentials?: BackgroundBotCredentialAccess }):Promise<{
+    start(project:LocalProject & {uri:string},surface:'editor',signal:AbortSignal,options?: { background?: boolean; backgroundBotCredentials?: BackgroundBotCredentialAccess }):Promise<{
       hostTurn?(entryId:string,input:Record<string,unknown>):Promise<unknown>;
       connectPlatform?(purpose:'ai',entryId:string,interactive:false):Promise<void>;
       onExit(callback:()=>void):VscodeDisposable; close():Promise<void>;

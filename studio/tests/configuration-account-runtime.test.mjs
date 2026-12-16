@@ -25,7 +25,19 @@ async function until(read, accept) {
   }
 }
 
-async function fixture(t, { restricted, platform = true, connection = first, ai, aiProtocol = 2, restore, hosted = false, trusted = true, embedded = true } = {}) {
+function scoped(message, expectAi = true) {
+  assert.equal(message.type, 'auth');
+  assert.doesNotMatch(JSON.stringify(message), /first-test-token|second-test-token|ai-test-token|account\.invalid/);
+  assert.match(message.connection.serverUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.match(message.connection.accessToken, /^[a-f0-9]{64}$/);
+  if (expectAi) {
+    assert.equal(message.systemAiConnection.serverUrl, message.connection.serverUrl);
+    assert.match(message.systemAiConnection.accessToken, /^[a-f0-9]{64}$/);
+    assert.notEqual(message.systemAiConnection.accessToken, message.connection.accessToken);
+  } else assert.equal(message.systemAiConnection, undefined);
+}
+
+async function fixture(t, { restricted, platform = true, connection = first, ai, aiProtocol = 2, authProtocol = 1, restore, hosted = false, trusted = true, embedded = true } = {}) {
   const projectEntries = hosted ? [...entries,
     { entryId: 'app', name: 'Hosted app', type: 'kanban', root: '.', entry: 'index.html', webApp: { service: 'sample.app' } },
   ] : entries;
@@ -53,7 +65,7 @@ async function fixture(t, { restricted, platform = true, connection = first, ai,
       if(message.type==='close'){server.close();input.close();process.stdin.pause();}
       if(message.type==='configure')server.listen(Number(args[args.indexOf('--port')+1]||0),'127.0.0.1',()=>console.log(JSON.stringify({
         type:'ready',protocolVersion:1,localStorageVersion:2,hostProtocolVersion:1,accountProtocolVersion:1,entriesProtocolVersion:1,userSettingsProtocolVersion:1,
-        systemAiConnectionProtocolVersion:${aiProtocol},
+        systemAiConnectionProtocolVersion:${aiProtocol},projectAuthorizationProtocolVersion:${authProtocol},
         restrictedConfigurationEntries:${JSON.stringify(restricted) ?? 'undefined'},
         url:'http://127.0.0.1:'+server.address().port+'/entries/main/#session='+'a'.repeat(64),
         project:{id:'configuration-project',name:'Configurations',entries:${JSON.stringify(projectEntries)},defaultEntry:'main'}
@@ -70,6 +82,8 @@ async function fixture(t, { restricted, platform = true, connection = first, ai,
   const changeAi = value => { ai = value; emit(); };
   const getAiConnection = () => ai ?? (status === 'authenticated' ? connection : undefined);
   const account = {
+    grants: { watch: () => () => {}, allows: async () => true },
+    getUserAgentModels: () => [{source:'third-party',id:'custom',name:'Sample',model:'sample',apiKind:'openai-responses',baseUrl:'https://provider.invalid/v1',apiKey:'raw-custom-secret'}],
     platform, getConnection: () => connection ?? undefined, getAiConnection, getUserAgentModelAttributes: () => undefined,
     onDidChange: callback => { listeners.add(callback); return { dispose: () => listeners.delete(callback) }; },
     connect: async () => { connects++; if (restore) change(await restore()); return connection; },
@@ -83,7 +97,7 @@ async function fixture(t, { restricted, platform = true, connection = first, ai,
   };
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports,
-    require: name => name === 'vscode' ? vscode : require(name), process, structuredClone, AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask });
+    require: name => name === 'vscode' ? vscode : require(name), process, structuredClone, AbortController, AbortSignal, URL, Buffer, fetch, setTimeout, clearTimeout, queueMicrotask });
   const runtime = module.exports.createProjectRuntime({ extensionUri: { fsPath: directory }, globalStorageUri: { fsPath: path.join(directory, 'storage') } }, account);
   disposeRuntime = () => runtime.dispose();
   const start = async (embed = embedded) => {
@@ -102,36 +116,40 @@ async function fixture(t, { restricted, platform = true, connection = first, ai,
 
 test('a restricted sibling entry receives the signed-in project account without interactive login', async t => {
   const f = await fixture(t, { restricted: ['chat'], hosted: true });
-  assert.deepEqual((await until(f.auth, items => items.length === 1))[0], { type: 'auth', connection: first });
+  scoped((await until(f.auth, items => items.length === 1))[0], false);
   assert.equal(f.connects, 0); assert.deepEqual(f.commands, []);
 });
 
-test('an embedded enhanced CLI Web session reuses its verified account for System AI', async t => {
+test('an embedded CLI Web session receives only scoped account and model access', async t => {
   const f = await fixture(t);
   const updates = await until(f.auth, items => items.length === 1);
-  assert.deepEqual(updates[0], { type: 'auth', connection: first, systemAiConnection: first });
+  scoped(updates[0]);
+  assert.doesNotMatch(JSON.stringify(await f.read()), /raw-custom-secret|provider\.invalid|first-test-token/);
   const [configure] = (await f.read()).messages;
   assert.equal(configure.connection, null, 'The initial process still starts locally');
   assert.equal(configure.systemAiConnection, undefined);
   assert.equal(f.connects, 0); assert.equal(f.aiConnects, 0); assert.deepEqual(f.commands, []); assert.deepEqual(f.errors, []);
 });
 
-test('an older embedded CLI receives only project authentication', async t => {
-  const f = await fixture(t, { aiProtocol: 1 });
-  assert.deepEqual((await until(f.auth, items => items.length === 1))[0], { type: 'auth', connection: first });
+test('a legacy embedded CLI runs locally but receives no Studio credentials', async t => {
+  const f = await fixture(t, { authProtocol: 0 });
+  assert.deepEqual(await f.auth(), []);
+  assert.deepEqual((await f.read()).messages[0].userSettings.agent.models, []);
+  await assert.rejects(f.session.connectPlatform('ai','main'), /Update the project CLI/);
   assert.equal(f.connects, 0); assert.equal(f.aiConnects, 0);
 });
 
 test('a separate AI credential is only passed to a project that explicitly connects it', async t => {
   const f = await fixture(t, { ai: separateAi });
-  assert.deepEqual((await until(f.auth, items => items.length === 1))[0], { type: 'auth', connection: first });
+  scoped((await until(f.auth, items => items.length === 1))[0], false);
   assert.equal(f.aiConnects, 0);
   await f.session.connectPlatform('ai', 'main');
   const authorized = await until(f.auth, items => items.length === 2);
-  assert.deepEqual(authorized.at(-1), { type: 'auth', connection: first, systemAiConnection: separateAi });
+  scoped(authorized.at(-1));
   f.changeAi(undefined);
   const fallback = await until(f.auth, items => items.length === 3);
-  assert.deepEqual(fallback.at(-1), { type: 'auth', connection: first, systemAiConnection: first });
+  scoped(fallback.at(-1));
+  assert.notEqual(fallback.at(-1).systemAiConnection.accessToken, authorized.at(-1).systemAiConnection.accessToken);
   assert.equal(f.aiConnects, 1);
 });
 
@@ -147,10 +165,11 @@ test('CLI Web updates project and System AI authentication together without rest
   assert.deepEqual(signedOut.at(-1), { type: 'auth', connection: null });
   f.change(second);
   const replacement = await until(f.auth, items => items.length === 3);
-  assert.deepEqual(replacement.at(-1), { type: 'auth', connection: second, systemAiConnection: second });
+  scoped(replacement.at(-1));
   f.change(first);
   const switched = await until(f.auth, items => items.length === 4);
-  assert.deepEqual(switched.at(-1), { type: 'auth', connection: first, systemAiConnection: first });
+  scoped(switched.at(-1));
+  assert.notEqual(switched.at(-1).connection.accessToken, replacement.at(-1).connection.accessToken);
   assert.equal((await f.read()).pid, initial.pid);
   assert.equal(f.connects, 0); assert.deepEqual(f.commands, []);
 });
@@ -160,7 +179,7 @@ test('a signed-out CLI Web session stays a guest and receives a later verified l
   assert.deepEqual(await f.auth(), []);
   assert.equal(f.connects, 1); assert.deepEqual(f.commands, []);
   f.change(first);
-  assert.deepEqual((await until(f.auth, items => items.length === 1))[0], { type: 'auth', connection: first, systemAiConnection: first });
+  scoped((await until(f.auth, items => items.length === 1))[0]);
 });
 
 test('restoring a saved Studio account does not block opening the CLI Web session', async t => {
@@ -169,7 +188,7 @@ test('restoring a saved Studio account does not block opening the CLI Web sessio
   const f = await fixture(t, { connection: null, restore: () => pending });
   assert.deepEqual(await f.auth(), []);
   restored(first);
-  assert.deepEqual((await until(f.auth, items => items.length === 1))[0], { type: 'auth', connection: first, systemAiConnection: first });
+  scoped((await until(f.auth, items => items.length === 1))[0]);
   assert.equal(f.connects, 1); assert.deepEqual(f.commands, []);
 });
 
@@ -190,10 +209,10 @@ test('an untrusted workspace cannot start a CLI Web session or restore an accoun
 test('a headless runtime cannot inherit the account through an embedded lease of the same project', async t => {
   const f = await fixture(t, { embedded: false });
   const embedded = await f.start(true);
-  assert.deepEqual((await until(embedded.auth, items => items.length === 1))[0], { type: 'auth', connection: first, systemAiConnection: first });
+  scoped((await until(embedded.auth, items => items.length === 1))[0]);
   assert.notEqual((await embedded.read()).pid, (await f.read()).pid);
   f.change(second);
-  await until(embedded.auth, items => items.at(-1)?.connection?.accessToken === second.accessToken);
+  scoped((await until(embedded.auth, items => items.length === 2)).at(-1));
   assert.deepEqual(await f.auth(), []);
   assert.equal(f.connects, 0);
 });
@@ -207,6 +226,7 @@ test('recovering the aggregate uses the current account', async t => {
   assert.equal(await f.session.reconnect(), true);
   const restored = await until(f.read, value => value.messages.some(message => message.type === 'auth'));
   assert.notEqual(restored.pid, initial.pid);
-  assert.deepEqual(restored.messages.filter(message => message.type === 'auth').at(-1), { type: 'auth', connection: second, systemAiConnection: second });
+  scoped(restored.messages.filter(message => message.type === 'auth').at(-1));
+  assert.doesNotMatch(JSON.stringify(restored.messages), /raw-custom-secret|second-test-token|first-test-token/);
   assert.equal(f.connects, 0);
 });
