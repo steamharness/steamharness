@@ -9,9 +9,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { sanitizeProjectEnvironment } from './workflow-auth-client';
 import { t } from './localization';
 import { isWindowsFileInUse } from './filesystem-node';
-import { isNonce, matches, processDirectory, processProtocol, proof, readFrames, send, type ProcessEndpoint, type ProcessLaunch, type ProjectProcessOrigin, type ProjectReplacementScope } from './workflow-process-ipc';
+import { isNonce, matches, processDirectory, processProtocol, proof, readFrames, send, type ProcessEndpoint, type ProcessLaunch, type ProjectProcessOrigin } from './workflow-process-ipc';
 
-async function open(directory: string, signal: AbortSignal, receive: (value: Record<string, any>) => void, recover: boolean): Promise<{ socket: Socket; runtimeHold: boolean } | undefined> {
+async function open(directory: string, signal: AbortSignal, receive: (value: Record<string, any>) => void, recover: boolean): Promise<Socket | undefined> {
   const file = path.join(directory, 'endpoint.json');
   let endpoint: ProcessEndpoint;
   try {
@@ -42,7 +42,7 @@ async function open(directory: string, signal: AbortSignal, receive: (value: Rec
         if (frame.type !== 'hello' || !isNonce(frame.nonce) || !matches(frame.proof, proof(endpoint.secret, 'server', nonce))) { socket.destroy(); return; }
         authenticated = true; clearTimeout(timer);
         send(socket, { type: 'authenticate', proof: proof(endpoint.secret, 'client', frame.nonce) });
-        resolve({ socket, runtimeHold: frame.runtimeHold === true });
+        resolve(socket);
         return;
       }
       receive(frame);
@@ -87,7 +87,7 @@ export class ProjectProcessManager {
     let exit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
     let configure = true;
     let scheduleKey: string | undefined;
-    const { socket } = (await this.connect(signal, frame => {
+    const socket = (await this.connect(signal, frame => {
       if (frame.type === 'stdout') stdout.write(frame.line + '\n');
       else if (frame.type === 'stderr') stderr.write(frame.text);
       else if (frame.type === 'attached') scheduleKey = frame.scheduleKey;
@@ -119,8 +119,8 @@ export class ProjectProcessManager {
 
   async stop(signal: AbortSignal): Promise<void> { (await this.control({ type: 'stop' }, signal, false))?.end(); }
 
-  async hold(directory: string, signal: AbortSignal, scope: ProjectReplacementScope = 'project'): Promise<{ dispose(): void }> {
-    const socket = await this.control({ type: scope === 'runtime' ? 'hold-runtime' : 'hold', directory: await realpath(directory).catch(() => path.resolve(directory)) }, signal, true);
+  async hold(directory: string, signal: AbortSignal): Promise<{ dispose(): void }> {
+    const socket = await this.control({ type: 'hold', directory: await realpath(directory).catch(() => path.resolve(directory)) }, signal, true);
     return { dispose: () => socket?.end() };
   }
 
@@ -135,17 +135,11 @@ export class ProjectProcessManager {
     return origins;
   }
 
-  private async control(frame: { type: string; directory?: string }, signal: AbortSignal, start: boolean, reply?: (value: Record<string, any>) => void) {
+  private async control(frame: object, signal: AbortSignal, start: boolean, reply?: (value: Record<string, any>) => void) {
     let done!: () => void;
     const completed = new Promise<void>(resolve => { done = resolve; });
-    const connection = await this.connect(signal, value => { if (value.type === 'ok') { reply?.(value); done(); } }, start);
-    if (!connection) return;
-    const { socket, runtimeHold } = connection;
-    // An older manager may outlive the Studio window. Its broad hold would stop the Assistant.
-    if (frame.type === 'hold-runtime' && !runtimeHold) {
-      socket.end();
-      throw new Error(t('An older Studio project manager is still running. Reopen Studio after it exits.'));
-    }
+    const socket = await this.connect(signal, value => { if (value.type === 'ok') { reply?.(value); done(); } }, start);
+    if (!socket) return;
     const lifetime = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
     try {
       await new Promise<void>((resolve, reject) => {

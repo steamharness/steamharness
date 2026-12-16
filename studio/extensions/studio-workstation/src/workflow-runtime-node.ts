@@ -414,9 +414,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       });
     },
     updateAnalysisProjects: projects => { analysisProjects = [...projects]; },
-    holdProjectReplacement: async (directory, signal, replacementScope) => {
+    holdProjectReplacement: async (directory, signal) => {
       const scope = await captureScope();
-      return await scope.processes?.hold(directory, AbortSignal.any([signal, scope.lifetime.signal, controller.signal]), replacementScope) ?? { dispose() {} };
+      return await scope.processes?.hold(directory, AbortSignal.any([signal, scope.lifetime.signal, controller.signal])) ?? { dispose() {} };
     },
     inspectAnalysis: async () => {
       assertAvailable();

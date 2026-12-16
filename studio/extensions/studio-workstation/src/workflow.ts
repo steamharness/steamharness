@@ -33,7 +33,6 @@ import type { ProjectSidebar } from './project-sidebar';
 import { findProjectCandidates, ignoredProjectDirectories } from './project-candidates';
 import { registerRuntimeDependencyIndicators } from './project-runtime-dependency-lenses';
 import type { ProjectDependencyProgress } from './project-dependency-progress';
-import type { ProjectProcessSources, ProjectReplacementScope } from './workflow-process-ipc';
 
 class ProjectCatalog {
   private readonly change = new vscode.EventEmitter<void>();
@@ -78,14 +77,14 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   };
   const opening = new Map<string, { panel: vscode.WebviewPanel; ready: Promise<AssistantConversation> }>();
   const starting = new Map<AbortController, Project>();
-  const startingSources = new Map<AbortController, ProjectProcessSources>();
+  const startingSources = new Map<AbortController, string[]>();
   const startingDone = new Map<AbortController, Promise<void>>();
   const settling = new Map<string, Promise<void>>();
   const terminals = new Map<vscode.Terminal, string>();
   const sessions = new Set<WebSession>();
-  const sessionSources = new Map<WebSession, ProjectProcessSources>();
+  const sessionSources = new Map<WebSession, string[]>();
   const sessionStops = new Map<WebSession, () => Promise<void>>();
-  const upgrading = new Map<string, ProjectReplacementScope>();
+  const upgrading = new Set<string>();
   let disposed = false, scanEpoch = 0;
   let initialScan = Promise.resolve();
   let projectScanReady = false;
@@ -128,15 +127,12 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     return activeProject() ?? provider.projects[0];
   };
   const theme = (): 'light' | 'dark' => [vscode.ColorThemeKind.Light, vscode.ColorThemeKind.HighContrastLight].includes(vscode.window.activeColorTheme.kind) ? 'light' : 'dark';
-  const usesProject = (sources: ProjectProcessSources, uri: string, scope: ProjectReplacementScope): boolean => {
-    const overlaps = (directory: string) => {
-      const source = vscode.Uri.file(directory).toString();
-      return source === uri || source.startsWith(`${uri}/`) || uri.startsWith(`${source}/`);
-    };
-    return scope === 'runtime' ? overlaps(sources[0]) : sources.some(overlaps);
-  };
-  const assertNotUpgrading = (sources: ProjectProcessSources): void => {
-    if ([...upgrading].some(([uri, scope]) => usesProject(sources, uri, scope))) { throw new Error(t('This project is being upgraded. Wait for the upgrade to finish.')); }
+  const usesProject = (sources: string[], uri: string): boolean => sources.some(directory => {
+    const source = vscode.Uri.file(directory).toString();
+    return source === uri || source.startsWith(`${uri}/`) || uri.startsWith(`${source}/`);
+  });
+  const assertNotUpgrading = (sources: string[]): void => {
+    if ([...upgrading].some(uri => usesProject(sources, uri))) { throw new Error(t('This project is being upgraded. Wait for the upgrade to finish.')); }
   };
   const externalProjects = new Map<string, Project>();
   const sidebarProjects = new WeakSet<Project>();
@@ -228,7 +224,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     };
     let scopeListener: vscode.Disposable | undefined;
     let session: WebSession;
-    let sources: ProjectProcessSources;
+    let sources: string[] = [];
     try {
       if ('reveal' in panel && loadingLabel) {
         panel.title = projectDisplayName(project);
@@ -706,42 +702,46 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   });
   const mode = new StudioModeController(context, output, account.platform);
   const trace = new TraceView(context, openProject, output);
-  const prepareProjectReplacement = async (uri: string, signal: AbortSignal, scope: ProjectReplacementScope): Promise<vscode.Disposable> => {
+  const prepareProjectReplacement = async (uri: string, signal: AbortSignal, save: boolean): Promise<vscode.Disposable> => {
     signal.throwIfAborted();
-    const directory = vscode.Uri.parse(uri).fsPath;
-    assertNotUpgrading([directory]);
-    upgrading.set(uri, scope);
+    assertNotUpgrading([vscode.Uri.parse(uri).fsPath]);
+    upgrading.add(uri);
     ++scanEpoch;
     let processHold: { dispose(): void } | undefined;
     const release = new vscode.Disposable(() => { processHold?.dispose(); upgrading.delete(uri); scheduleRefresh(); });
-    const assertSaved = () => {
-      const dirtyInside = (document: { uri: vscode.Uri; isDirty: boolean }) => document.isDirty && document.uri.toString().startsWith(`${uri}/`);
-      if (vscode.workspace.textDocuments.some(dirtyInside) || vscode.workspace.notebookDocuments.some(dirtyInside)) {
-        throw new Error(t('Save the project files before upgrading.'));
-      }
-    };
     try {
-      assertSaved();
+      const inside = (file: vscode.Uri): boolean => file.toString().startsWith(`${uri}/`);
+      for (const document of vscode.workspace.notebookDocuments.filter(document => document.isDirty && inside(document.uri))) {
+        signal.throwIfAborted();
+        if (!save || !await document.save()) { throw new Error(t('Save the project files before upgrading.')); }
+      }
+      for (const document of vscode.workspace.textDocuments.filter(document => document.isDirty && inside(document.uri))) {
+        signal.throwIfAborted();
+        if (!save || !await document.save()) { throw new Error(t('Save the project files before upgrading.')); }
+      }
       const pending: Promise<unknown>[] = [];
       signal.throwIfAborted();
       for (const [controller, entry] of starting) {
-        if (usesProject(startingSources.get(controller) ?? [entry.folderPath], uri, scope)) {
+        if (usesProject(startingSources.get(controller) ?? [entry.folderPath], uri)) {
           const done = startingDone.get(controller);
           if (done) { pending.push(done); }
           controller.abort();
         }
       }
       for (const [session, sources] of sessionSources) {
-        if (usesProject(sources, uri, scope)) { const stop = sessionStops.get(session); if (stop) { pending.push(stop()); } }
+        if (usesProject(sources, uri)) { const stop = sessionStops.get(session); if (stop) { pending.push(stop()); } }
       }
       for (const [terminal, owner] of terminals) {
         if (owner === uri || owner.startsWith(`${uri}/`)) { terminal.dispose(); terminals.delete(terminal); }
       }
       await Promise.all(pending);
       signal.throwIfAborted();
-      processHold = await launcher.holdProjectReplacement?.(directory, signal, scope);
+      processHold = await launcher.holdProjectReplacement?.(vscode.Uri.parse(uri).fsPath, signal);
       await Promise.all([...settling].filter(([key]) => key.startsWith(`${uri}#entry=`)).map(([, pending]) => pending));
-      assertSaved();
+      if (vscode.workspace.textDocuments.some(document => document.isDirty && inside(document.uri))
+        || vscode.workspace.notebookDocuments.some(document => document.isDirty && inside(document.uri))) {
+        throw new Error(t('Save the project files before upgrading.'));
+      }
       return release;
     } catch (error) { release.dispose(); throw error; }
   };
@@ -839,7 +839,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     await refresh();
   }));
   const updateRuntimeDependencyStatus = launcher.runtimeDependencies && registerRuntimeDependencyIndicators(context, launcher.runtimeDependencies,
-    (directory, signal) => prepareProjectReplacement(vscode.Uri.file(directory).toString(), signal, 'runtime'), output, dependencyProgress, () => {
+    (directory, signal) => prepareProjectReplacement(vscode.Uri.file(directory).toString(), signal, false), output, dependencyProgress, () => {
       const project = currentProject();
       if (!project || lockedWindow || project.assistant || project.builtin || project.distribution === 'release') return;
       const root = vscode.Uri.parse(project.uri);
@@ -872,7 +872,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     vscode.window.registerTreeDataProvider('studio.projects', projectWindows),
     vscode.window.registerWebviewPanelSerializer('studio.project', projectSerializer),
     vscode.window.registerWebviewPanelSerializer('studio.projectTool', projectSerializer),
-    register('studio.internalHoldProjectReplacement', (directory: string, signal: AbortSignal) => prepareProjectReplacement(vscode.Uri.file(directory).toString(), signal, 'project')),
+    register('studio.internalHoldProjectReplacement', (directory: string, signal: AbortSignal) => prepareProjectReplacement(vscode.Uri.file(directory).toString(), signal, false)),
     register('studio.internalOpenProjectSchedules', async (target: { uri?: string; entryId?: string } = {}) => {
       if (!launcher.openProjectSchedules || !vscode.workspace.isTrusted) throw new Error(t('Schedules are available for trusted local Workflow source projects.'));
       let project: Project | undefined;

@@ -170,8 +170,8 @@ export function registerRuntimeDependencyIndicators(context: vscode.ExtensionCon
         const archivesMatch = result.packages.every(pkg => pkg.sameArchive);
         const use = archivesMatch ? t('Reinstall') : t('Replace and install');
         const description = archivesMatch
-          ? t('Studio will close project views using these dependencies and reinstall from the current archives.')
-          : t('Studio will close project views using these dependencies, replace both local archives, and reinstall dependencies.');
+          ? t('Studio will close running project views that use this folder and reinstall dependencies without changing the archives.')
+          : t('Studio will close running project views that use this folder, replace both local archives, and reinstall dependencies.');
         if (await vscode.window.showWarningMessage(t('Use Studio Core and CLI {0} for this project?', result.bundleVersion), {
           modal: true, detail: `${comparisonLabel(result)}\n\n${description}`,
         }, use) !== use) return;
