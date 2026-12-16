@@ -1,0 +1,150 @@
+diff --git a/src/vs/workbench/browser/parts/editor/studioStart.ts b/src/vs/workbench/browser/parts/editor/studioStart.ts
+index 95547033cb6..00d2b05e90a 100644
+--- a/src/vs/workbench/browser/parts/editor/studioStart.ts
++++ b/src/vs/workbench/browser/parts/editor/studioStart.ts
+@@ -18,12 +18,13 @@ import { IProductService } from '../../../../platform/product/common/productServ
+ import { IStorageService } from '../../../../platform/storage/common/storage.js';
+ import { STEAMHARNESS_ICON_DATA_URI } from '../../../common/studioBranding.js';
+ import { PublishedProjectLookup, type PublishedProjects } from '../../studioPublishedProjects.js';
+-import { projectDetails, storeUpgradeControl, projectRuntimeDependencyReader, type StudioProjectDetails, type StudioRuntimeDependencyReader } from '../../studioProjectDetails.js';
++import { hasProjectRuntimeDependencies, projectDetails, projectHistoryFields, storeUpgradeControl, projectRuntimeDependencyReader, type StudioProjectDetails, type StudioRuntimeDependencyReader } from '../../studioProjectDetails.js';
+ import { projectRuntimeDependencyView } from '../../studioProjectDetailsView.js';
+ import { projectUsageBridge, projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from '../../studioProjectUsage.js';
+ import './media/studioStart.css';
+ 
+-type StudioOverviewFolder = Pick<StudioProjectDetails, 'uri' | 'name' | 'path'>;
++type StudioOverviewFolder = Pick<StudioProjectDetails, 'uri' | 'name' | 'path' | 'managed' | 'projectType' | 'projectId' | 'description' | 'avatarUrl'>
++	& { kind?: StudioProjectDetails['kind'] };
+ 
+ const storeProjectDetailsKey = 'studio.storeProjectDetails';
+ 
+@@ -309,18 +310,19 @@ export class StudioStartView extends Disposable {
+ 			this.pruneUsage(new Set());
+ 		}
+ 		const { workspaceFolders = [], projects, pending, platform, installing, busy, labels } = state;
+-		const lastOpened = new Map(state.recent.map(row => [row.uri, row.lastOpened]));
++		const recent = new Map(state.recent.map(row => [row.uri, row]));
++		const lastOpened = (uri: string) => projectHistoryFields(recent.get(uri)).lastOpened;
+ 		// Discovery may finish before setup does. Until the setup record is cleared, its log owns this spot.
+ 		const setupUris = new Set(pending.map(project => project.uri));
+ 		const setupDirectories = new Set(pending.filter(project => !project.uri).map(project => project.directory));
+ 		const isSettingUp = (uri: string, directory: string) => setupUris.has(uri) || setupDirectories.has(directory);
+ 		const storeProjects = platform ? this.contextKeys.getContextKeyValue<readonly StoreProjectDetails[]>(storeProjectDetailsKey) : undefined;
+ 		const details = projects.filter(project => !isSettingUp(project.uri, project.folderPath))
+-			.map(project => ({ ...project, lastOpened: lastOpened.get(project.uri),
++			.map(project => ({ ...project, lastOpened: lastOpened(project.uri),
+ 				store: storeProjects?.find(detail => detail.uri === project.uri) }));
+ 		const projectUris = new Set(projects.map(project => project.uri));
+ 		const folders = workspaceFolders.filter(folder => !projectUris.has(folder.uri) && !isSettingUp(folder.uri, folder.path))
+-			.map(folder => ({ ...folder, lastOpened: lastOpened.get(folder.uri) }));
++			.map(folder => ({ ...folder, lastOpened: lastOpened(folder.uri) }));
+ 		const hasDetails = details.length > 0 || folders.length > 0;
+ 		const key = JSON.stringify({ details, folders, pending, platform, installing, busy: pending.length ? busy : undefined, labels, workspaceOwner: this.usageOwner });
+ 		if (key === this.renderKey) { return; }
+@@ -369,8 +371,9 @@ export class StudioStartView extends Disposable {
+ 		const root = append(this.content, $('.studio-start-current'));
+ 		for (const project of details) { this.renderProject(root, project, !!platform); }
+ 		for (const folder of folders) {
+-			const { usage } = this.projectView(folder);
+-			append(root, projectDetails({ ...folder, kind: 'folder' }, this.t, { actions: [], currentWindow: true, usage: usage.element }));
++			const { usage, runtimeDependencies } = this.projectView(folder);
++			append(root, projectDetails({ ...folder, kind: folder.kind ?? 'folder' }, this.t, { actions: [], currentWindow: true,
++				usage: usage.element, runtimeDependencies: runtimeDependencies?.element }));
+ 		}
+ 		this.publishVisibility();
+ 		if (focusKey) { Array.from(this.content.querySelectorAll<HTMLElement>('[data-key]')).find(node => node.dataset.key === focusKey)?.focus({ preventScroll: true }); }
+@@ -468,7 +471,7 @@ export class StudioStartView extends Disposable {
+ 		let view = this.projectViews.get(key);
+ 		if (!view) {
+ 			view = { usage: new StudioProjectUsage(project, this.t, this.usageBridge),
+-				runtimeDependencies: 'entries' in project ? projectRuntimeDependencyView(document, this.t, () => this.readRuntimeDependencies(project)) : undefined };
++				runtimeDependencies: hasProjectRuntimeDependencies(project) ? projectRuntimeDependencyView(document, this.t, () => this.readRuntimeDependencies(project)) : undefined };
+ 			this.projectViews.set(key, view);
+ 		}
+ 		return view;
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 1587db65921..76e1fb48b73 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -13,7 +13,7 @@ import { createStudioBotDialog, type StudioBotDialogOutlet } from './studioBotDi
+ import { IContextMenuService } from '../../platform/contextview/browser/contextView.js';
+ import type { IHoverService } from '../../platform/hover/browser/hover.js';
+ import { studioBotIcon } from '../common/studioProjectIcons.js';
+-import { projectDetails, projectTypeMark, storeUpgradeControl, type StudioRuntimeDependencyReader } from './studioProjectDetails.js';
++import { hasProjectRuntimeDependencies, projectDetails, projectTypeMark, storeUpgradeControl, type StudioRuntimeDependencyReader } from './studioProjectDetails.js';
+ import { PublishedProjectLookup, type LibraryAppearance, type PublishedProjects, type PublishedReader } from './studioPublishedProjects.js';
+ import { listingLabel, projectPurpose, publishedBadge, projectBotAction, projectBotManagementLabel, projectDetailActionGroup, projectRuntimeDependencyView, type ProjectBotAction } from './studioProjectDetailsView.js';
+ import { projectUsageKey, StudioProjectUsage, type ProjectUsageBridge } from './studioProjectUsage.js';
+@@ -936,7 +936,7 @@ export class LaunchpadLibrary extends Disposable {
+ 
+ 	private projectRuntimeDependencies(project: LaunchpadProject): HTMLElement | undefined {
+ 		const read = this.actions.readRuntimeDependencies;
+-		if (!read || !project.projectType || project.missing && !project.managed) { this.runtimeDependencies = undefined; return; }
++		if (!read || !hasProjectRuntimeDependencies(project)) { this.runtimeDependencies = undefined; return; }
+ 		const key = `${this.actionScope}:${projectUsageKey(project)}`;
+ 		if (key !== this.runtimeDependencies?.key) {
+ 			this.runtimeDependencies = { key, view: projectRuntimeDependencyView(document, this.t, () => read(project)) };
+diff --git a/src/vs/workbench/browser/studioProjectDetails.ts b/src/vs/workbench/browser/studioProjectDetails.ts
+index 0db8749455e..e408463b183 100644
+--- a/src/vs/workbench/browser/studioProjectDetails.ts
++++ b/src/vs/workbench/browser/studioProjectDetails.ts
+@@ -23,6 +23,15 @@ export interface StudioProjectDetails extends ProjectDetailsData {
+ 	entries?: readonly StudioProjectEntry[];
+ }
+ 
++/** History belongs to the exact workspace URI, not its parent folder or source Bot. */
++export function projectHistoryFields(recent: { lastOpened: number; pinnedAt?: number } | undefined) {
++	return { lastOpened: recent && recent.lastOpened > 0 ? recent.lastOpened : undefined, pinnedAt: recent?.pinnedAt };
++}
++
++export function hasProjectRuntimeDependencies(project: Pick<StudioProjectDetails, 'projectType' | 'managed' | 'missing'>): boolean {
++	return !!project.projectType && (!project.missing || !!project.managed);
++}
++
+ export type StudioRuntimeDependencyReader = (project: { uri: string; projectId?: string; managed?: boolean }) => Promise<readonly ProjectRuntimeDependency[] | undefined>;
+ 
+ export function projectRuntimeDependencyReader(commands: ICommandService, hostUri: (uri: string) => string | undefined = uri => uri): StudioRuntimeDependencyReader {
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 8b793ef48f2..5292f28dc53 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -40,7 +40,7 @@ import { LaunchpadProject, StudioLaunchpadView } from './studioLaunchpadView.js'
+ import { InboxAction, launchpadAccount, LaunchpadAccount, LaunchpadDirectory, LaunchpadInbox, LaunchpadMenuAccount, SocialResult } from './studioLaunchpadProfile.js';
+ import { StudioLaunchpadSettings } from './studioLaunchpadSettings.js';
+ import { projectUsageBridge } from './studioProjectUsage.js';
+-import { projectRuntimeDependencyReader } from './studioProjectDetails.js';
++import { projectHistoryFields, projectRuntimeDependencyReader } from './studioProjectDetails.js';
+ import { CatalogPage } from './studioLaunchpadStore.js';
+ import { StudioLaunchpadStoreFrame } from './studioLaunchpadStoreFrame.js';
+ import { LaunchpadProjectMetadata, projectCoverReader, setLibraryPinned } from './studioLaunchpadCards.js';
+@@ -463,7 +463,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 			if (!project.managed || project.kind !== 'workspace' || !project.parentUri) { continue; }
+ 			const uri = this.hostUri(URI.parse(project.uri)), parent = this.hostUri(URI.parse(project.parentUri));
+ 			if (uri && parent && !uri.query && !uri.fragment && uri.path.endsWith('.code-workspace')) {
+-				projects.set(uri.toString(), { ...project, pinnedAt: recent.get(uri.toString())?.pinnedAt, uri: uri.toString(), parentUri: parent.toString() });
++				projects.set(uri.toString(), { ...project, ...projectHistoryFields(recent.get(uri.toString())), uri: uri.toString(), parentUri: parent.toString() });
+ 			}
+ 		}
+ 		const publish = (rows: LaunchpadProject[]) => {
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index b303abebd06..da2224166d4 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -45,7 +45,7 @@ import { IWorkspacesService, isRecentFolder } from '../../platform/workspaces/co
+ import { IStudioStartService, isStudioProjectScopeReady } from '../browser/parts/editor/studioStart.js';
+ import { INativeWorkbenchEnvironmentService } from '../services/environment/electron-browser/environmentService.js';
+ import { projectUsageBridge } from '../browser/studioProjectUsage.js';
+-import { projectRuntimeDependencyReader } from '../browser/studioProjectDetails.js';
++import { projectHistoryFields, projectRuntimeDependencyReader } from '../browser/studioProjectDetails.js';
+ import { IWebviewService } from '../contrib/webview/browser/webview.js';
+ import { IAuxiliaryWindowService } from '../services/auxiliaryWindow/browser/auxiliaryWindowService.js';
+ import type { StudioNotificationInbox } from '../browser/studioNotificationInbox.js';
+@@ -1060,7 +1060,7 @@ export class StudioLaunchpad extends Disposable {
+ 		const enrich = (row: LaunchpadProject, window?: LaunchpadProject): LaunchpadProject => {
+ 			const managed = extra.get(row.uri);
+ 			const info = metadata.get(row.uri);
+-			if (managed) { return { ...managed, pinnedAt: info?.pinnedAt, windowId: row.windowId ?? window?.windowId, dirty: row.dirty ?? window?.dirty }; }
++			if (managed) { return { ...managed, ...projectHistoryFields(info), windowId: row.windowId ?? window?.windowId, dirty: row.dirty ?? window?.dirty }; }
+ 			const saved = this.savedProjects.get(row.uri);
+ 			// Once inspected, an absent field is authoritative (e.g. a plain folder replacing a release).
+ 			const details = info?.artwork ? info : { ...saved, ...info };
