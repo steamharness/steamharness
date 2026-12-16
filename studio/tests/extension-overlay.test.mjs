@@ -96,6 +96,32 @@ test('assets resolve when the staging directory is reached through a directory a
   assert.equal(await fs.readFile(path.join(stage, accountScript), 'utf8'), 'rebuilt settings');
 });
 
+test('webview assets stay inside the staged root so VS Code serves settings and preview resources', async t => {
+  const { source, stage } = await fixture(t);
+  await fs.writeFile(path.join(source, 'dist/account-ui.js'), 'settings script');
+  await fs.writeFile(path.join(source, 'dist/account-ui.css'), 'settings styles');
+  await fs.mkdir(path.join(source, 'dist/codicons'), { recursive: true });
+  await fs.writeFile(path.join(source, 'dist/codicons/codicon.css'), 'icon styles');
+  // Older stages linked the whole output directory to the source checkout.
+  await fs.symlink(path.join(source, 'dist'), path.join(stage, 'dist'), process.platform === 'win32' ? 'junction' : 'dir');
+  await stageOverlayExtension(source, stage);
+  const root = await fs.realpath(path.join(stage, 'dist'));
+  for (const asset of ['dist/account-ui.js', 'dist/account-ui.css', 'dist/codicons/codicon.css', 'dist/document-preview/main.js']) {
+    const resolved = await fs.realpath(path.join(stage, asset));
+    assert.equal(path.relative(root, resolved), path.join(...asset.split('/').slice(1)), 'Webview resources must resolve inside the localResourceRoots directory');
+    assert.equal(await fs.readFile(resolved, 'utf8'), await fs.readFile(path.join(source, asset), 'utf8'));
+  }
+  // Rebuilds that replace an output update the staged asset on the next preparation.
+  await fs.writeFile(path.join(source, 'dist/account-ui.js.next'), 'rebuilt settings');
+  await fs.rename(path.join(source, 'dist/account-ui.js.next'), path.join(source, 'dist/account-ui.js'));
+  await stageOverlayExtension(source, stage, []);
+  assert.equal(await fs.readFile(path.join(stage, 'dist/account-ui.js'), 'utf8'), 'rebuilt settings');
+  // Outputs removed from the source do not linger in the stage.
+  await fs.rm(path.join(source, 'dist/account-ui.css'));
+  await stageOverlayExtension(source, stage, []);
+  await assert.rejects(fs.access(path.join(stage, 'dist/account-ui.css')), { code: 'ENOENT' });
+});
+
 test('successful extension rebuilds update the staged entry while a failed rebuild preserves its last working bundle', async t => {
   const { source, stage } = await fixture(t);
   await stageOverlayExtension(source, stage);
