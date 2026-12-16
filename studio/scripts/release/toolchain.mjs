@@ -118,7 +118,7 @@ async function replaceDirectory(source, destination) {
   if (existed) await rm(previous, { recursive: true, force: true });
 }
 
-async function verifyToolchain(directory, manifest) {
+export async function verifyToolchain(directory, manifest) {
   const layout = runtimeLayout();
   if (manifest.schemaVersion !== 1 || manifest.nodeVersion !== toolchainLock.nodeVersion || manifest.pnpmVersion !== toolchainLock.pnpmVersion
     || manifest.node !== layout.node || manifest.npm !== layout.npm || manifest.pnpm !== layout.pnpm || manifest.bin !== layout.bin

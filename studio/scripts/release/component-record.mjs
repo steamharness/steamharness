@@ -11,7 +11,8 @@ export function verifyComponentRecord(record, lock = read('../../config/im-compo
     throw new Error('Studio component record differs from the pinned components.');
   }
   const tools = read('../../config/node-toolchain.json');
-  if (record.runtime?.nodeVersion !== tools.nodeVersion || record.runtime.pnpmVersion !== tools.pnpmVersion) {
+  if (record.runtime?.nodeVersion !== tools.nodeVersion || record.runtime.pnpmVersion !== tools.pnpmVersion ||
+      !/^[a-f0-9]{64}$/.test(record.runtime.toolchainSha256)) {
     throw new Error('Studio toolchain does not match the release tag.');
   }
   for (const unit of ['core','cli']) {

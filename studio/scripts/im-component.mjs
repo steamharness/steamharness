@@ -16,8 +16,13 @@ export const signingMessage = ({version, protocol, sha256, size}) => Buffer.from
 export function validateLock(lock) {
   if (!lock || lock.protocol !== 1 || !/^\d+\.\d+\.\d+$/.test(lock.version) || lock.url !== componentUrl(lock.version) ||
     !Number.isSafeInteger(lock.size) || lock.size <= 0 || lock.size > limit || !/^[a-f0-9]{64}$/.test(lock.sha256)) throw new Error('Missing or incompatible IM component lock.');
+  if (typeof lock.publicKey !== 'string' || typeof lock.signature !== 'string' ||
+      lock.publicKey.length !== 60 || lock.signature.length !== 88) throw new Error('Invalid IM component signature.');
   const key = createPublicKey({key:Buffer.from(lock.publicKey,'base64'),format:'der',type:'spki'});
-  if (key.asymmetricKeyType !== 'ed25519' || !verify(null, signingMessage(lock), key, Buffer.from(lock.signature,'base64'))) throw new Error('Invalid IM component signature.');
+  const signature = Buffer.from(lock.signature,'base64');
+  if (key.asymmetricKeyType !== 'ed25519' || key.export({format:'der',type:'spki'}).toString('base64') !== lock.publicKey ||
+      signature.length !== 64 || signature.toString('base64') !== lock.signature ||
+      !verify(null, signingMessage(lock), key, signature)) throw new Error('Invalid IM component signature.');
 }
 
 // A JSON file table has no tar links, file modes or executable extraction hooks.
@@ -34,7 +39,7 @@ export function decodeComponent(lock, bytes) {
     names.add(name.toLowerCase());
     const content = Buffer.from(data, 'base64');
     if (!content.length || content.length !== size || digest(content) !== sha256 || content.toString('base64') !== data) throw new Error('Invalid IM file digest.');
-    if (/\.(?:js|css|html|svg)$/.test(name) && /sourceMappingURL\s*=|sourcesContent\s*"?\s*:|-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:ghp_|wai_|sk-proj-)[\w.-]{16,}/.test(content.toString())) throw new Error('Forbidden IM payload.');
+    if (/\.(?:js|css|html|svg|txt)$/.test(name) && /sourceMappingURL\s*=|sourcesContent\s*"?\s*:|-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:ghp_|github_pat_|wai_|sk-proj-)[\w.-]{16,}/.test(content.toString())) throw new Error('Forbidden IM payload.');
     output.set(name,content);
   }
   if (!output.has('index.html') || !output.has('NOTICE.txt') || !files.some(f=>f.name.endsWith('.js'))) throw new Error('Incomplete IM payload.');
@@ -44,7 +49,11 @@ export function decodeComponent(lock, bytes) {
 export async function readComponent(root, lock, fetcher=fetch) {
   validateLock(lock);
   const cache = path.join(root,'.studio/downloads/im'), file = path.join(cache,lock.sha256);
-  await mkdir(cache,{recursive:true});
+  for (const dir of ['.studio','.studio/downloads','.studio/downloads/im']) {
+    const target = path.join(root,dir);
+    try { await mkdir(target); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    if (!(await lstat(target)).isDirectory()) throw new Error('Invalid IM cache directory.');
+  }
   try {
     const info = await lstat(file);
     if (!info.isFile() || info.size !== lock.size) throw new Error('Invalid cached IM component.');
@@ -113,15 +122,19 @@ export async function stageIm(root, destination, runtime, packaged) {
     }
     const inputHash = digest(manifest.inputHash + lock.sha256);
     sealProjectRelease(shell,{ ...manifest,inputHash,buildId:digest(inputHash+JSON.stringify(manifest.entries)) });
-    await verifyInstalledIm(shell,verified);
+    await verifyInstalledIm(shell,verified,lock.version);
     await copyBuiltinProjectRelease(shell,destination);
-    await verifyInstalledIm(destination,verified);
+    await verifyInstalledIm(destination,verified,lock.version);
   } finally { await rm(work,{recursive:true,force:true}); }
 }
 
-export async function verifyInstalledIm(directory, verified) {
+export async function verifyInstalledIm(directory, verified, version) {
+  if (!(await lstat(directory)).isDirectory()) throw new Error('Invalid built-in IM directory.');
   const release=JSON.parse(await readFile(path.join(directory,'steamharness.release.json')));
-  if (release.kind!=='steamharness.project.release'||release.projectId!==project) throw new Error('Invalid built-in IM identity.');
+  if (release.kind!=='steamharness.project.release'||release.projectId!==project || (version && release.projectVersion!==version) ||
+      release.entries?.length !== 1 || release.entries[0].entryId !== 'im' || release.entries[0].entry !== 'entries/im/index.html') {
+    throw new Error('Invalid built-in IM identity.');
+  }
   const expected = new Set(['steamharness.release.json','steamharness.json','package.json','entries/im/steamharness.json',
     'entries/im/configuration.json','entries/im/structure.json', ...Array.from(verified.keys(),name=>`entries/im/${name}`)]);
   for (const file of await readdir(directory,{recursive:true,withFileTypes:true})) {

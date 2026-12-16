@@ -192,9 +192,12 @@ jobs:
           MACOS_RUN: ${{ inputs.macos_artifact_run }}
         run: |
           workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-studio.yml" --jq '.id')
+          release_sha=$(git rev-parse HEAD)
           verify_run() {
             local run_url="repos/$GITHUB_REPOSITORY/actions/runs/$1"
-            [[ $(gh api "$run_url" --jq '.workflow_id') == "$workflow" ]]
+            gh api "$run_url" | jq -e --argjson workflow "$workflow" --arg repo "$GITHUB_REPOSITORY" --arg sha "$release_sha" '
+              .workflow_id == $workflow and .head_repository.full_name == $repo and .head_sha == $sha and
+              (.event == "push" or .event == "workflow_dispatch") and .status == "completed"'
             gh api "$run_url/jobs" | jq -e --arg job "$2" 'any(.jobs[]; .name == $job and .conclusion == "success")'
           }
           verify_run "$WINDOWS_RUN" windows

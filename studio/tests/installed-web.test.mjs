@@ -5,7 +5,46 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { bundleWebLauncher, verifyWebRuntime } from '../scripts/release/desktop.mjs';
+import { bundleWebLauncher, verifyWebRuntime, verifyRuntimeArchives } from '../scripts/release/desktop.mjs';
+import { digest } from '../scripts/im-component.mjs';
+import core from '../../core/package.json' with {type:'json'};
+import cli from '../../cli/package.json' with {type:'json'};
+import tools from '../config/node-toolchain.json' with {type:'json'};
+
+test('installer checks the copied runtime bytes, not just matching versions or a replacement manifest',async t=>{
+  const app = await mkdtemp(path.join(tmpdir(),'studio-runtime-'));
+  t.after(()=>rm(app,{recursive:true,force:true}));
+  const root = path.join(app,'vendor/project-packages');
+  await mkdir(root,{recursive:true});
+  await mkdir(path.join(app,'vendor/node'));
+  const records = {core:{version:core.version,sha256:digest('core')},cli:{version:cli.version,sha256:digest('cli')}};
+  const manifest = path.join(root,'runtime-packages.json');
+  const win = process.platform === 'win32', node = win ? 'node.exe' : 'bin/node';
+  const npm = (win ? 'node_modules' : 'lib/node_modules') + '/npm/bin/npm-cli.js';
+  const pnpm = 'pnpm/bin/pnpm.cjs', npmConfig = 'etc/npmrc', hashes = {};
+  for (const file of [node,npm,pnpm,npmConfig,...(win ? ['npm','npm.cmd','npm.ps1','npx','npx.cmd','npx.ps1','pnpm.cmd'] : ['bin/npm','bin/npx','bin/pnpm'])]) {
+    const content = file === npmConfig ? `registry=${tools.npmRegistry}\n` : file;
+    const target = path.join(app,'vendor/node',file);
+    await mkdir(path.dirname(target),{recursive:true});
+    await writeFile(target,content);
+    hashes[file] = digest(content);
+  }
+  const runtime = JSON.stringify({ ...tools, schemaVersion:1, integrityVersion:1, node,npm,pnpm,npmConfig,bin:win?'.':'bin',hashes });
+  await writeFile(path.join(app,'vendor/node/runtime.json'),runtime);
+  records.toolchainSha256 = digest(runtime);
+  await writeFile(manifest,JSON.stringify({packages:records}));
+  await writeFile(path.join(root,'steamharness.tgz'),'core');
+  await writeFile(path.join(root,'steamharness-cli.tgz'),'cli');
+  await verifyRuntimeArchives(app,records);
+  await writeFile(path.join(app,'vendor/node',node),'not the pinned Node');
+  await assert.rejects(verifyRuntimeArchives(app,records),/Corrupt toolchain: node/);
+  await writeFile(path.join(app,'vendor/node',node),node);
+  await writeFile(path.join(root,'steamharness-cli.tgz'),'different');
+  await assert.rejects(verifyRuntimeArchives(app,records),/cli archive mismatch/);
+  const tampered = structuredClone(records); tampered.cli.sha256 = digest('different');
+  await writeFile(manifest,JSON.stringify({packages:tampered}));
+  await assert.rejects(verifyRuntimeArchives(app,records),/cli archive mismatch/);
+});
 
 test('installed gateway starts on demand from the bundle without a source tree or system PATH', {timeout:30_000}, async t => {
   const app = await mkdtemp(path.join(tmpdir(), 'Studio installed '));

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOT, git, readJSON, run } from '../distribution.mjs';
 import { packProjectRuntime } from '../../../scripts/pack-project-runtime.mjs';
-import { stageDesktopRuntime, stageDesktopWorkbench, stageWebRuntime, verifyDesktopWorkbench, verifyWebRuntime } from './desktop.mjs';
+import { stageDesktopRuntime, stageDesktopWorkbench, stageWebRuntime, verifyDesktopWorkbench, verifyWebRuntime, verifyRuntimeArchives } from './desktop.mjs';
 import { hashFile, stageMacToolchain } from './toolchain.mjs';
 
 const repo = path.dirname(ROOT);
@@ -14,11 +14,13 @@ const config = path.join(ROOT, 'config/product.json');
 const releaseNotes = 'https://docs.steamharness.yuhe.space/guides/releases/studio';
 const save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
 
-async function verifyMacApp(bundle, { sourceSha, studioVersion }) {
+async function verifyMacApp(bundle, { sourceSha, studioVersion, archives }) {
   const app = path.join(bundle, 'Contents/Resources/app');
   const product = await readJSON(path.join(app, 'product.json'));
   const application = await readJSON(path.join(app, 'package.json'));
   await verifyDesktopWorkbench(app);
+  await verifyDesktopWorkbench(path.join(app, 'vendor/studio-web'));
+  await verifyRuntimeArchives(app, archives);
   await verifyWebRuntime(app);
   if (product.commit !== sourceSha || product.studioVersion !== studioVersion || application.version !== studioVersion ||
       application.main !== './studio-runtime.mjs' || Object.hasOwn(product, 'updateUrl')) {
@@ -115,7 +117,7 @@ export async function packageMacOS(output) {
   const checked = await mkdtemp(path.join(tmpdir(), 'steam-studio-mac-release-'));
   try {
     await run('/usr/bin/ditto', ['-x', '-k', archive, checked], ROOT);
-    await verifyMacApp(path.join(checked, path.basename(bundle)), { sourceSha, studioVersion });
+    await verifyMacApp(path.join(checked, path.basename(bundle)), { sourceSha, studioVersion, archives: runtime });
   } finally {
     await rm(checked, { recursive: true, force: true });
   }

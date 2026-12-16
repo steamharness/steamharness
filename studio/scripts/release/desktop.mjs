@@ -3,6 +3,7 @@ import path from 'node:path';
 import { ROOT, readJSON } from '../distribution.mjs';
 import { verifyWorkbenchPayload } from '../workbench-payload.mjs';
 import { digest, readComponent, verifyInstalledIm } from '../im-component.mjs';
+import { hashFile, toolchainLock, verifyToolchain } from './toolchain.mjs';
 
 const repo = path.dirname(ROOT);
 const save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
@@ -52,7 +53,7 @@ export async function verifyDesktopWorkbench(app) {
     }
   }
   const im = await readJSON(path.join(ROOT,'config/im-component.json'));
-  await verifyInstalledIm(path.join(extension,'dist/builtin-im'),await readComponent(ROOT,im));
+  await verifyInstalledIm(path.join(extension,'dist/builtin-im'),await readComponent(ROOT,im),im.version);
   return { im: {version:im.version,protocol:im.protocol,sha256:im.sha256}, capabilities: digest(JSON.stringify(inventory)) };
 }
 
@@ -89,12 +90,38 @@ export async function verifyWebRuntime(app) {
   }
 }
 
+export async function verifyRuntimeArchives(packagedApp, expected) {
+  const vendor = path.join(packagedApp, 'vendor');
+  const root = path.join(vendor, 'project-packages');
+  const { packages } = await readJSON(path.join(root, 'runtime-packages.json'));
+  for (const [unit, archive] of [['core','steamharness.tgz'],['cli','steamharness-cli.tgz']]) {
+    const pin = expected?.[unit];
+    if (!pin || pin.version !== (await readJSON(path.join(repo, unit, 'package.json'))).version ||
+        pin.version !== packages?.[unit]?.version || pin.sha256 !== packages[unit].sha256 ||
+        !(await lstat(path.join(root, archive))).isFile() || await hashFile(path.join(root,archive)) !== pin.sha256) {
+      throw new Error(`Bundled ${unit} archive mismatch.`);
+    }
+  }
+  const toolFile = path.join(vendor, 'node/runtime.json');
+  const tools = await readJSON(toolFile);
+  if (tools.nodeVersion !== toolchainLock.nodeVersion || tools.pnpmVersion !== toolchainLock.pnpmVersion ||
+      !expected.toolchainSha256 || await hashFile(toolFile) !== expected.toolchainSha256) {
+    throw new Error('Bundled Studio toolchain mismatch.');
+  }
+  await verifyToolchain(path.dirname(toolFile), tools);
+  return { ...packages, nodeVersion: tools.nodeVersion, pnpmVersion: tools.pnpmVersion, toolchainSha256: expected.toolchainSha256 };
+}
+
 export async function stageDesktopRuntime(packagedApp, { bundle, toolchain, npm }) {
   const applicationFile = path.join(packagedApp, 'package.json');
   const application = await readJSON(applicationFile);
   const vendor = path.join(packagedApp, 'vendor');
   await cp(bundle, path.join(vendor, 'project-packages'), { recursive: true });
   await cp(toolchain, path.join(vendor, 'node'), { recursive: true, verbatimSymlinks: true });
+  const runtime = await verifyRuntimeArchives(packagedApp, {
+    ...(await readJSON(path.join(bundle, 'runtime-packages.json'))).packages,
+    toolchainSha256: await hashFile(path.join(toolchain, 'runtime.json')),
+  });
   const assistant = path.join(vendor, 'developer-assistant');
   await mkdir(assistant, { recursive: true });
   const assistantSource = path.join(repo, 'studio/build-in/build-in-developer-assistant');
@@ -108,10 +135,9 @@ export async function stageDesktopRuntime(packagedApp, { bundle, toolchain, npm 
   dependencies['@steamharness/cli'] = 'file:../project-packages/steamharness-cli.tgz';
   await save(path.join(assistant, 'package.json'), { name: '@steamharness/studio-bundled-runtime', private: true, type: 'module', dependencies });
   await npm(['install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], assistant);
-  const runtime = await readJSON(path.join(bundle, 'runtime-packages.json'));
   for (const [unit, name] of [['core', 'steamharness'], ['cli', '@steamharness/cli']]) {
     const installed = await readJSON(path.join(assistant, 'node_modules', name, 'package.json'));
-    if (installed.version !== runtime.packages[unit].version) throw new Error(`Bundled ${unit} version mismatch.`);
+    if (installed.version !== runtime[unit].version) throw new Error(`Bundled ${unit} version mismatch.`);
   }
   const main = application.main;
   await writeFile(path.join(packagedApp, 'studio-runtime.mjs'), `import path from 'node:path';
@@ -123,7 +149,7 @@ const node = path.join(root, 'vendor/node');
 const bin = process.platform === 'win32' ? node : path.join(node, 'bin');
 process.env.STEAMHARNESS_SERVICE_CHANNEL = 'main';
 for (const key of Object.keys(process.env)) {
-  if (/^STEAMHARNESS_(?:STUDIO_(?:INTERNAL|DEV_|MANIFEST_|WEB_(?:DESKTOP_CONTROL|REGISTRY|BACKEND_KEY))|STORE_(?:DEV_|VERIFY_KEY))/.test(key)) delete process.env[key];
+  if (/^(?:STUDIO_STEAMHARNESS_SOURCE|NODE_PATH|NODE_OPTIONS|VSCODE_DEV|STEAMHARNESS_(?:STUDIO_(?:INTERNAL|DEV_|MANIFEST_|WEB_(?:DESKTOP_CONTROL|REGISTRY|BACKEND_KEY|TEMPLATE))|STORE_(?:DEV_|VERIFY_KEY)|IM_PROJECT_ID))/i.test(key)) delete process.env[key];
 }
 process.env.STEAMHARNESS_STUDIO_ORIGINAL_PATH = process.env.PATH || '';
 process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME = path.join(node, 'runtime.json');
@@ -136,6 +162,5 @@ app.once('will-quit', () => { void remote.close(); });
 await import(pathToFileURL(path.join(root, ${JSON.stringify(main)})).href);
 `);
   await save(applicationFile, { ...application, main: './studio-runtime.mjs' });
-  const { nodeVersion, pnpmVersion } = await readJSON(path.join(vendor,'node/runtime.json'));
-  return { ...runtime.packages, nodeVersion, pnpmVersion };
+  return runtime;
 }

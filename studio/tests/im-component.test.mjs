@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -26,6 +26,7 @@ test('IM lock authenticates protocol, size and bytes; signed unsafe paths and mi
   const [lock,bytes]=pack();
   assert.equal(decodeComponent(lock,bytes).size,3);
   for (const delta of [{version:null},{protocol:2},{signature:'invalid'},{size:1},{url:'https://invalid.example/'}]) assert.throws(()=>decodeComponent({...lock,...delta},bytes));
+  for (const field of ['publicKey','signature']) assert.throws(()=>decodeComponent({...lock,[field]:lock[field]+'!'},bytes),/signature/);
   assert.throws(()=>decodeComponent(lock,Buffer.alloc(bytes.length)),/digest/);
   for(const file of ['../index.html','assets/../bad.js','assets/COM1.js','assets/main.js.map','assets/test.ts','assets/a\\b.js','assets//x.js']) {
     assert.throws(()=>decodeComponent(...pack(['index.html','NOTICE.txt','assets/main.js',file])),/path/);
@@ -38,12 +39,17 @@ test('a verified IM cache works offline', async t=>{
   const [lock,bytes]=pack();
   await readComponent(root,lock,async url=>({ok:true,url,body:[bytes]}));
   assert.equal((await readComponent(root,lock,()=>assert.fail('network'))).size,3);
+  await writeFile(path.join(root,'.studio/downloads/im',lock.sha256),Buffer.alloc(lock.size));
+  await assert.rejects(readComponent(root,lock,()=>assert.fail('network')),/digest/);
+  await rm(path.join(root,'.studio/downloads/im'),{recursive:true});
+  await symlink(root,path.join(root,'.studio/downloads/im'),process.platform==='win32'?'junction':'dir');
+  await assert.rejects(readComponent(root,lock,()=>assert.fail('network')),/cache directory/);
 });
 
 test('a recovered build must match the component, capability and runtime pins', () => {
   const [lock] = pack();
   const record = {components:{im:lock, capabilities:digest(JSON.stringify(capabilities))},
-    runtime:{nodeVersion:tools.nodeVersion,pnpmVersion:tools.pnpmVersion,core:{version:core.version,sha256:digest('core')},cli:{version:cli.version,sha256:digest('cli')}}};
+    runtime:{nodeVersion:tools.nodeVersion,pnpmVersion:tools.pnpmVersion,toolchainSha256:digest('tools'),core:{version:core.version,sha256:digest('core')},cli:{version:cli.version,sha256:digest('cli')}}};
   verifyComponentRecord(record,lock);
   for (const field of ['version','sha256','protocol']) {
     const copy = structuredClone(record); delete copy.components.im[field];
@@ -51,7 +57,7 @@ test('a recovered build must match the component, capability and runtime pins', 
   }
   assert.throws(() => verifyComponentRecord({...record,components:{}},lock), /component record/);
   assert.throws(() => verifyComponentRecord({...record,runtime:{}},lock), /release tag/);
-  for (const field of ['core','cli','nodeVersion','pnpmVersion']) {
+  for (const field of ['core','cli','nodeVersion','pnpmVersion','toolchainSha256']) {
     assert.throws(() => verifyComponentRecord({...record,runtime:{...record.runtime,[field]:undefined}},lock), /release tag/);
   }
 });
@@ -66,6 +72,7 @@ test('Studio seals signed assets as an IM Kanban and rejects extra or modified i
   await mkdir(path.join(root,'config'));
   await writeFile(path.join(root,'config/im-component.json'),JSON.stringify(lock));
   await stageIm(root,dest,runtime,true);
+  await assert.rejects(verifyInstalledIm(dest,verified,'1.2.2'),/identity/);
   const extra=path.join(dest,'entries/im/extra.js');
   await writeFile(extra,'unexpected');
   await assert.rejects(verifyInstalledIm(dest,verified),/Unexpected/);
