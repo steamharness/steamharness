@@ -54,6 +54,11 @@ test('installer checks the copied runtime bytes, not just matching versions or a
   await writeFile(path.join(root,'steamharness.tgz'),'core');
   await writeFile(path.join(root,'steamharness-cli.tgz'),'cli');
   await verifyRuntimeArchives(app,records);
+  const cache = path.join(app,'vendor/node',path.dirname(npm),'__pycache__');
+  await mkdir(cache);
+  await writeFile(path.join(cache,'unexpected.pyc'),'generated');
+  await assert.rejects(verifyRuntimeArchives(app,records),/Corrupt toolchain: npm/);
+  await rm(cache,{recursive:true});
   await writeFile(path.join(app,'vendor/node',node),'not the pinned Node');
   await assert.rejects(verifyRuntimeArchives(app,records),/Corrupt toolchain: node/);
   await writeFile(path.join(app,'vendor/node',node),node);

@@ -80,6 +80,8 @@ async function packageWindows() {
     VSCODE_PUBLISH_COUNTER: '0',
     FOUNDRY_LOCAL_SKIP_INSTALL: '1',
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
+    // Keep node-gyp from changing the verified npm installation during setup.
+    PYTHONDONTWRITEBYTECODE: '1',
     STUDIO_CI_SERIAL_BUILD: '1',
     npm_config_jobs: '1',
     npm_config_ensure: 'true',

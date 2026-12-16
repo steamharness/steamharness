@@ -72,6 +72,8 @@ export async function packageMacOS(output) {
     VSCODE_PUBLISH_COUNTER: '0',
     FOUNDRY_LOCAL_SKIP_INSTALL: '1',
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
+    // Keep node-gyp from changing the verified npm installation during setup.
+    PYTHONDONTWRITEBYTECODE: '1',
     npm_config_ensure: 'true',
     npm_config_jobs: '1',
     NODE_OPTIONS: '--max-old-space-size=4096',
