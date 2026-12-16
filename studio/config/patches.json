@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "417ee0fdc133660e8ce07bc368f11dd18a2f0c1a",
+  "commit": "0c134d1830ff091210e0a152a35322cc59a21858",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -254,6 +254,7 @@
     "0257-studio-agent-host-parent-profile.patch": "1170d57c1b0f2fd7409bd5c2353d2445364350293edf14b89e503c76fbe41fa9",
     "0258-studio-windows-native-build-paths.patch": "eeb2ffb5895a2ea7d1b6e81c1202fac1e642961df8a0e5142bae1ac6b88a3ae1",
     "0259-studio-throttler-queue-reentry.patch": "54c70b2b995bb80115ef2e02d9eb5d9735c0da435651906b05fccb263705cd42",
-    "0260-studio-offer-file-preview-install.patch": "f4b6efc7ca38cbb1b3d8fcc3ae97011747ae57abe12f238a9c17c8fe211aebd8"
+    "0260-studio-offer-file-preview-install.patch": "f4b6efc7ca38cbb1b3d8fcc3ae97011747ae57abe12f238a9c17c8fe211aebd8",
+    "0261-studio-macos-keychain-policy.patch": "8175207bbf71bbdb4e22e4c43bead416615f1fe294bb8ecdcd11811b4b9ab207"
   }
 }
