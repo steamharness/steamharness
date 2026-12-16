@@ -10,7 +10,7 @@ const issuer = 'http://127.0.0.1:7126';
 const link = `${issuer}/remote-projects/${id}`;
 const preview = `http://${id}-0123.preview.localhost:7126/_connect?ticket=example`;
 
-test('public Studio handles Launchpad import with no internal extension layer', async t => {
+test('Studio handles Launchpad import without module injection', async t => {
   const connection = { serverUrl: issuer, accessToken: 'actor-key' };
   let active;
   let owner = 'first-account';

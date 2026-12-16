@@ -233,7 +233,7 @@ test('selecting Models loads current plan offers when the built-in model catalog
   assert.ok(!JSON.stringify(panel.webview.messages).includes('test-token'));
 });
 
-test('only enhanced desktop settings expose IM notification switches and system permissions', async t => {
+test('desktop settings expose IM notifications when account services are available', async t => {
   for (const [platform, uiKind, enabled] of [[true, 1, true], [true, 2, false], [false, 1, false]]) {
     const f = await fixture(t, { platform, uiKind, connect: false });
     f.desktopNotificationStatus = { platform: 'macos', permission: 'denied', appName: 'SteamHarness Dev' };

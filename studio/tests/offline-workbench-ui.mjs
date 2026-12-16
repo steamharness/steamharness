@@ -1,5 +1,5 @@
 // Run against a prepared Studio workbench and the built monorepo CLI/Core.
-// For an enhanced build pass the same extension-layer environment as its launcher.
+import inventory from '../config/capabilities.json' with { type: 'json' };
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -15,16 +15,15 @@ import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { ROOT, assertUpstream } from '../scripts/distribution.mjs';
 import { serveLocalWebviewAssets } from './local-webview-assets.mjs';
 
-const enhanced = process.env.STEAMHARNESS_STUDIO_INTERNAL === '1';
 const language = process.env.STUDIO_OFFLINE_TEST_LANGUAGE === 'zh-cn' ? 'zh-cn' : 'en';
 const upstream = await assertUpstream();
 const tools = path.resolve(ROOT, '..');
 const labels = language === 'zh-cn'
   ? JSON.parse(await readFile(path.join(tools, 'cli/src/web/messages.zh-cn.json'), 'utf8')) : {};
 const label = english => labels[english] ?? english;
-const onlineCommands = ['studio.openLogin', 'studio.openAccount', 'studio.uploadProject', 'studio.downloadProject', 'studio.connectSystemAi', 'studio.openHostedWebApp'];
+const onlineCommands = inventory.commands;
 const builtManifest = JSON.parse(await readFile(path.join(upstream.directory, 'extensions/studio-workstation/package.json'), 'utf8'));
-for (const name of onlineCommands) assert.equal(builtManifest.contributes.commands.some(entry => entry.command === name), enhanced, `Built manifest: ${name}`);
+for (const name of onlineCommands) assert.equal(builtManifest.contributes.commands.filter(entry => entry.command === name).length, 1, `Built manifest: ${name}`);
 const run = promisify(execFile);
 const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-offline-')));
 const workspace = path.join(directory, 'projects'), home = path.join(directory, 'home');
@@ -165,26 +164,15 @@ try {
   const command = (command, ...args) => call({ action: 'command', command, args });
   const names = await call({ action: 'commands' });
   for (const name of onlineCommands) {
-    assert.equal(names.includes(name), enhanced, name);
+    assert.ok(names.includes(name), name);
   }
   await command('studio.refreshProjectView');
   await command('studio.refreshStart');
   const state = await command('studio.internalGetStartState');
   assert.equal(state.projects.length, 3, JSON.stringify(state.projects));
-  assert.equal(Boolean(state.platform), enhanced);
+  assert.ok(state.platform);
   await command('studio.openStart');
   const start = page.locator('.studio-start:visible').last(); await start.waitFor();
-  if (!enhanced) {
-    const onlineLabel = /sign in|upload project|download project|登录|上传项目|下载项目/iu;
-    assert.equal(await start.getByRole('button', { name: onlineLabel }).count(), 0);
-    assert.equal(await page.locator('.part.titlebar').getByRole('button', { name: onlineLabel }).count(), 0);
-    const palette = command('workbench.action.showCommands');
-    const widget = page.locator('.quick-input-widget:visible'), input = widget.locator('input');
-    await input.fill('>SteamHarness');
-    await widget.locator('.monaco-list-row').first().waitFor();
-    assert.equal(await widget.getByText(onlineLabel).count(), 0);
-    await input.press('Escape'); await palette;
-  }
   const frameFor = (projectId, selector) => until(async () => {
     for (const frame of page.frames()) {
       if (await frame.locator(`meta[name="steamharness-project"][content="projects/${projectId}/entries/main"]`).count().catch(() => 0)
@@ -197,7 +185,7 @@ try {
     const { id } = JSON.parse(await readFile(path.join(project.folderPath, 'steamharness.json'), 'utf8'));
     await command('studio.openProjectInTab', project.uri);
     const frame = await frameFor(id, selector);
-    if (!enhanced) assert.equal(await frame.locator('#web-account:visible,#account-dialog:visible,#parameter-login:visible').count(), 0);
+    assert.equal(await frame.locator('#account-dialog:visible,#parameter-login:visible').count(), 0);
     return frame;
   };
   const workflow = await open('workflow', '#workflow-param-subject');
@@ -239,24 +227,24 @@ try {
   const toolGrid = page.locator('.studio-steam-tools:visible');
   await toolGrid.locator('.studio-steam-tool[data-tool="info"]').waitFor();
   for (const tool of ['login', 'versions']) {
-    assert.equal(await toolGrid.locator(`.studio-steam-tool[data-tool="${tool}"]`).count(), Number(enhanced), tool);
+    assert.equal(await toolGrid.locator(`.studio-steam-tool[data-tool="${tool}"]`).count(), 1, tool);
   }
   await command('studio.enterIdeMode');
-  console.log('[OK] Steam mode tool grid matches the edition');
+  console.log('[OK] Steam mode exposes account and version tools');
   const archive = path.join(directory, 'packed.tgz');
   const pack = await run(process.execPath, [path.join(tools, 'cli/dist/index.js'), 'workspace', 'pack', 'workflow', '--path', path.join(workspace, 'workflow'), '--output', archive], { cwd: workspace, env });
   assert.equal(JSON.parse(pack.stdout).archivePath, archive);
   assert.deepEqual((await readFile(archive)).subarray(0, 2), Buffer.from([0x1f, 0x8b]));
   assert.ok(modelRequests.length > 0, 'Bot should call only its explicitly configured local model');
   assert.deepEqual(requests, [], 'Plain workbench use made a platform request');
-  console.log(`[OK] ${enhanced ? 'enhanced' : 'public'} (${language}): actual workbench, three local projects, generated file, restored Bot history and Kanban configuration, workspace pack; zero platform requests`);
-  if (enhanced) {
+  console.log(`[OK] Studio (${language}): three local projects, generated file, restored Bot history and Kanban configuration, workspace pack; zero platform requests`);
+  {
     await command('studio.openLogin');
     const login = await until(async () => {
       for (const frame of page.frames()) {
         if (await frame.locator('#login-form').isVisible().catch(() => false)) return frame;
       }
-    }, 'Enhanced workbench did not open browser sign-in');
+    }, 'Studio did not open browser sign-in');
     assert.deepEqual(requests, [], 'Opening sign-in without a saved Studio session made a platform request');
     await login.locator('#server-url').fill(platformOrigin);
     await login.locator('#login-submit').click();
@@ -264,7 +252,7 @@ try {
     assert.deepEqual(requests, ['POST /api/auth/device/start']);
     await (await open('bot', '#message')).getByText('Local Bot response', { exact: true }).waitFor();
     assert.deepEqual(requests, ['POST /api/auth/device/start']);
-    console.log(`[OK] enhanced (${language}): explicit device sign-in reached the unavailable fixture; local Bot history still opened`);
+    console.log(`[OK] Studio (${language}): explicit device sign-in reached the unavailable fixture; local Bot history still opened`);
   }
 } catch (error) {
   if (page) {

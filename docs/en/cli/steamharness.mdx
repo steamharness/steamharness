@@ -77,7 +77,7 @@ pnpm exec steamharness start
 pnpm exec steamharness workspace remote bind
 ```
 
-Binding prints a project link and a connection code. On the other device, open the link or enter the code at `/remote-projects` in the Console. The code expires after 15 minutes and can be redeemed once. In enhanced Studio, paste the link or code into **Import from Link** in the Library.
+Binding prints a project link and a connection code. On the other device, open the link or enter the code at `/remote-projects` in the Console. The code expires after 15 minutes and can be redeemed once. In Studio, paste the link or code into **Import from Link** in the Library.
 
 Use `workspace remote bind --user <account ID>` to grant access to a specific account. Before inviting anyone, configure a separate, unprivileged worker with `start --shared-worker <launcher>`. The launcher must run the supplied Node executable and arguments unchanged under that account and preserve standard input and output. Give the worker access to the project and its runtime dependencies. A plain `bind` grants access to your own account.
 

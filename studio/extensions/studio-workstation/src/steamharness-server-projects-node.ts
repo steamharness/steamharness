@@ -5,7 +5,7 @@ import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { t, locale } from './localization';
-import type { Connection } from './workflow-auth-client';
+import { sanitizeProjectEnvironment, type Connection } from './workflow-auth-client';
 import { isTransientProjectRead, isUnregisteredProjectError, type UploadRevisions, ProjectServerClient, type DownloadedServerProject, type ProjectPreparation, type ProjectTransferProgress } from './steamharness-server-projects';
 import { isProjectUuid } from '../../../../shared/workflow-ids/index';
 import { normalizeProjectEntry } from '@steamharness/project-manifest';
@@ -46,8 +46,7 @@ interface TransferOptions {
 export function runWorkspaceTransfer(options: TransferOptions, args: string[], packsDirectory: string): Promise<unknown> {
   options.signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const env: NodeJS.ProcessEnv = { ...(options.runtime ? nodeRuntimeEnvironment(options.runtime) : { ...process.env, ELECTRON_RUN_AS_NODE: '1' }),
-      STEAMHARNESS_SERVER_URL: options.connection.serverUrl, STEAMHARNESS_SERVER_ADMIN_KEY: options.connection.accessToken,
+    const env: NodeJS.ProcessEnv = { ...sanitizeProjectEnvironment(options.runtime ? nodeRuntimeEnvironment(options.runtime) : { ...process.env, ELECTRON_RUN_AS_NODE: '1' }),
       STEAMHARNESS_WORKSPACE_PACKS_DIR: packsDirectory };
     for (const key of ['NODE_OPTIONS', 'TSX_TSCONFIG_PATH', 'STEAMHARNESS_LOCAL_HARNESS_ROOT', 'STEAMHARNESS_LOCAL_SHARED_ROOT', 'STEAMHARNESS_LOCAL_SOURCE_MODE']) { delete env[key]; }
     const child = spawn(options.nodePath, [options.cliEntry, '--locale', locale(), 'workspace', ...args], {

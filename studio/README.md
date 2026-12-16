@@ -1,6 +1,8 @@
 # Studio
 
-基于 VS Code OSS 的独立工作站，提供 Electron 桌面应用和浏览器 Web 工作站。当前版本是可继续开发的源码框架。
+SteamHarness Studio 基于 VS Code OSS。桌面和浏览器工作站共用 `extensions/studio-workstation`，独立构建默认连接官方服务，普通本地开发不需要登录。账号、模型、Store、IM 和远程项目都从同一个客户端注册。
+
+`config/capabilities.json` 列出受检查的命令、设置、服务和内置项目。发布前必须锁定 `config/im-component.json`，构建会下载并验证签名、协议、摘要和文件清单。锁定值为空时，开发构建会提示 IM 页面不可用，正式构建会停止。不要用本地 IM 目录替代发行组件。
 
 ## 项目结构
 
@@ -26,7 +28,12 @@ studio/
 
 需要 Git、curl、Node **24.22.3 或更新的 24.x**、npm **11 或 12**、Corepack 和本机 C/C++ 工具链。内核通过 Corepack 使用上游锁定的 pnpm 版本，项目依赖仍按各自的锁文件安装。macOS 需要 Xcode Command Line Tools，Windows/Linux 要求见[上游贡献指南](https://github.com/microsoft/vscode/wiki/How-to-Contribute#prerequisites)。首次安装会下载并编译原生依赖。
 
+先在仓库根目录构建 Core 和 CLI，再进入 `studio`：
+
 ```sh
+corepack pnpm install --frozen-lockfile
+corepack pnpm run build
+cd studio
 nvm install
 nvm use
 npm ci
@@ -62,7 +69,7 @@ npm run dev:web
 npm run dev:web -- --port 3050 --default-folder /absolute/path/to/project
 ```
 
-源码版桌面也可以从 **设置 → 远程访问** 启动服务。配置 HTTPS 反代或局域网 HTTPS 后，在同一页生成一次性配对码或撤销设备。详细配置见[安装与启动 Studio](../docs/guides/studio/installation.mdx#浏览器工作站)。
+桌面也可以从 **设置 → 远程访问** 启动服务。配置 HTTPS 反代或局域网 HTTPS 后，在同一页生成一次性配对码或撤销设备。详细配置见[安装与启动 Studio](../docs/guides/studio/installation.mdx#浏览器工作站)。
 
 Studio 默认内置 [SQLite3 Editor](https://github.com/yy0931/sqlite3-editor)（GPLv3）。在资源管理器或项目文件卡片中点击 `.sqlite`、`.sqlite3`、`.db` 文件，即可在编辑器中查看数据表、表结构和执行 SQL，无需另装 SQLite。Web 版查看的是服务器上的数据库文件。扩展版本及安装包校验值固定在 `config/default-extensions.json` 中，开发启动与发行打包共用该文件；原始许可证随扩展保留。
 
@@ -84,7 +91,7 @@ Studio 默认内置 [SQLite3 Editor](https://github.com/yy0931/sqlite3-editor)�
 
 桌面版已接入 Workflow 的最小工作站流程：通过 **File > Open Folder** 打开项目文件夹，识别完成后，窗口顶部会显示带播放图标的 **运行项目** 按钮。点击按钮才在编辑器标签页中打开对应界面，不会执行 `package.json` 中的脚本。
 
-开源 Studio 不提供平台登录、上传或远端版本管理。要生成本地分发包，可在项目终端运行 `steamharness workspace pack`。
+登录后可按账号权限上传项目、管理远程项目或发布到 Store。仅需本地分发包时，在项目终端运行 `steamharness workspace pack`。在 **设置 → 权限 → 项目授权** 查看或撤销项目使用账号、模型和后台运行的权限。
 
 打开 `examples/bot` 可以试用不需要模型凭据的本地对话演示。聚合仓库中的小助手位于 `build-in/build-in-developer-assistant`；需要模型时，可在本地模型设置中配置自己的模型和凭据。
 
@@ -171,9 +178,9 @@ VS Code 源码使用 [GRCmade/vscode 的 steamharness-dev 分支](https://github
 
 准备脚本通过 `config/patches.json` 记录的内核提交和补丁 SHA-256 跳过已合入的历史补丁，即使后续重构改写了原补丁内容，也不会重复应用。记录仅对对应提交或可验证的后代提交有效；在固定提交的浅克隆中无需下载历史。新增补丁不写入这份记录，修改补丁后原指纹自动失效。补丁合入 fork 后，再核验内核提交并更新对应记录；固定到不含该记录提交的内核时，不得沿用旧记录。
 
-未合入的新补丁先在临时 Git 索引中验证整个序列，普通应用失败时自动使用补丁中的 blob ID 尝试三方合并。全部成功后才一次性更新源码，保留本地修改与原暂存区；真实冲突会列出补丁和 Git 冲突信息，源码、未跟踪文件与暂存区均保留原状。`prepare`、`dev`、`dev:web` 和私有启动器共用这套机制，无需额外启动参数。
+未合入的新补丁先在临时 Git 索引中验证整个序列，普通应用失败时自动使用补丁中的 blob ID 尝试三方合并。全部成功后才一次性更新源码，保留本地修改与原暂存区；真实冲突会列出补丁和 Git 冲突信息，源码、未跟踪文件与暂存区均保留原状。`prepare`、`dev`、`dev:web` 和工作区启动器共用这套机制，无需额外启动参数。
 
-扩展市场默认使用 [Open VSX](https://open-vsx.org/)。上游内置调试扩展仍从其 GitHub Release 下载并校验官方 SHA-256。上游聊天服务配置暂保留以兼容其工作台代码，自有 AI 服务尚未实现。
+扩展市场默认使用 [Open VSX](https://open-vsx.org/)。上游内置调试扩展仍从其 GitHub Release 下载并校验官方 SHA-256。上游聊天服务配置暂保留以兼容其工作台代码，系统 AI 模型由 SteamHarness Server 提供。
 
 Electron 下载地址固定在 `config/downloads.json`，默认使用 `https://npmmirror.com/mirrors/electron/`，本机 `setup`、桌面启动、`npm run electron` 和完整 CI 共用下载逻辑。网络失败最多重试 3 次，镜像不可用或校验失败时自动回退 GitHub 官方源；类型文件和二进制均按锁定的上游 SHA-256 校验。下载与校验流式进行，成功后才替换缓存，避免损坏文件被后续运行复用。
 
@@ -183,4 +190,4 @@ Electron 下载地址固定在 `config/downloads.json`，默认使用 `https://n
 
 升级时必须同步更新子模块提交、`.nvmrc` 与 CI Node 版本，并按需更新 `config/upstream.json` 的 `ref`，逐个检查补丁及两端运行结果。不要在有本地改动的上游目录直接强制切换版本。
 
-VS Code OSS 遵循 [MIT License](upstream/vscode/LICENSE.txt)，版权和第三方声明保留在子模块中。Studio 自有代码尚未选择公开许可证。正式发布还需补齐应用图标、安装包、签名、更新渠道及发行说明。
+VS Code OSS 遵循 [MIT License](upstream/vscode/LICENSE.txt)，版权和第三方声明保留在子模块中。主仓许可证见 [LICENSE](../LICENSE)。IM 前端和第三方扩展随各自的分发声明交付。

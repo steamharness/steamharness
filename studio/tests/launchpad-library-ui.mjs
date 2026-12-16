@@ -48,13 +48,13 @@ async function checkDetailActionLayout(page, detail, screenshot) {
   }
 }
 
-export async function checkFolderBotStartup({ page, enhanced }) {
+export async function checkFolderBotStartup({ page, hasAccountService }) {
   const library = page.locator('#lp-page-library');
   const index = library.locator('.lp-index');
   const ordinary = index.getByRole('button', { name: '035a4096-66aa-496b-8ebc-f94288f3bc76.code-workspace', exact: true });
   await index.getByRole('button', { name: 'Project 2', exact: true }).waitFor();
   await ordinary.waitFor();
-  if (enhanced) {
+  if (hasAccountService) {
     await page.waitForFunction(() => typeof window.resumeFolderBotStartup === 'function');
     const ids = library.getByText(/b488125a-b8f6-478c-9cbd-c0f37d26a549|56941969-b1e9-4858-986a-ccccccecc7bc/);
     assert.equal(await ids.count(), 0, 'native history and the running window must not flash a generated workspace ID');
@@ -83,7 +83,7 @@ export async function checkFolderBotStartup({ page, enhanced }) {
   await index.getByRole('button', { name: 'Project 2 · Local assistant', exact: true }).waitFor({ state: 'detached' });
 }
 
-export async function checkFolderBotBranches({ page, language, enhanced, screenshot }) {
+export async function checkFolderBotBranches({ page, language, hasAccountService, screenshot }) {
   const t = (en, zh) => language === 'zh-cn' ? zh : en;
   const home = page.locator('.studio-launchpad'), library = home.locator('#lp-page-library');
   const index = library.locator('.lp-index'), row = name => index.getByRole('button', { name, exact: true });
@@ -99,7 +99,7 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   await detail.getByText(t('Development source', '开发源码'), { exact: true }).waitFor();
   assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Run project', '运行项目'), t('Switch to window', '切换到项目窗口'), '']);
   await checkDetailActionLayout(page, detail);
-  if (!enhanced) {
+  if (!hasAccountService) {
     assert.equal(await botGroup.count(), 0);
     assert.equal(await imGroup.count(), 0);
     assert.equal(await index.locator('.lp-index-toggle').count(), 0);
@@ -227,7 +227,7 @@ export async function checkFolderBotBranches({ page, language, enhanced, screens
   await libraryTab.click();
 }
 
-export async function checkLaunchpadSearch({ page, language, enhanced, screenshot }) {
+export async function checkLaunchpadSearch({ page, language, hasAccountService, screenshot }) {
   const t = (en, cn) => language === 'zh-cn' ? cn : en;
   const home = page.locator('.studio-launchpad'), quick = page.locator('.monaco-workbench > .quick-input-widget');
   const center = home.getByRole('button', { name: t('Search projects or commands', '搜索项目或命令'), exact: true });
@@ -238,7 +238,7 @@ export async function checkLaunchpadSearch({ page, language, enhanced, screensho
   await home.press('F1'); await quick.getByRole('listbox').waitFor();
   assert.deepEqual(await labels.allTextContents(), [
     t('Open folder…', '打开文件夹…'), t('Open workspace…', '打开工作区…'),
-    ...(enhanced ? [t('View recent chats', '查看最近会话')] : []), t('Search projects', '搜索项目'),
+    ...(hasAccountService ? [t('View recent chats', '查看最近会话')] : []), t('Search projects', '搜索项目'),
   ]);
   await page.keyboard.press('Escape');
   await center.click(); await query.waitFor();
@@ -305,11 +305,11 @@ export async function checkLaunchpadSearch({ page, language, enhanced, screensho
   await page.setViewportSize(originalSize);
 }
 
-export async function checkLaunchpadResources({ page, language, enhanced }) {
+export async function checkLaunchpadResources({ page, language, hasAccountService }) {
   const zh = language === 'zh-cn';
   const header = page.locator('.studio-launchpad .lp-titlebar');
   const resources = header.getByRole('group', { name: zh ? '资源' : 'Resources' });
-  const names = [zh ? '文档' : 'Documentation', 'GitHub', ...(enhanced ? [zh ? 'Web 控制台' : 'Web console'] : [])];
+  const names = [zh ? '文档' : 'Documentation', 'GitHub', ...(hasAccountService ? [zh ? 'Web 控制台' : 'Web console'] : [])];
   const buttons = names.map(name => resources.getByRole('button', { name, exact: true }));
   const viewport = page.viewportSize();
   const checkLabels = async (width, expanded) => {
@@ -332,14 +332,14 @@ export async function checkLaunchpadResources({ page, language, enhanced }) {
     await checkLabels(1680, true);
     assert.equal(await resources.getByRole('button').count(), names.length);
     await buttons[0].focus();
-    if (enhanced && !zh) await checkLabels(1280, false);
+    if (hasAccountService && !zh) await checkLabels(1280, false);
     await checkLabels(768, false);
     await checkLabels(360, false);
     assert.ok(await buttons[0].evaluate(button => button === document.activeElement));
     for (const button of buttons) { await button.click(); }
     assert.deepEqual(await page.evaluate(() => window.actions.filter(([id]) => ['external', 'studio.openLaunchpadResource'].includes(id))), [
       ['studio.openLaunchpadResource', 'docs'], ['external', 'https://github.com/steamharness/steamharness', true],
-      ...(enhanced ? [['studio.openLaunchpadResource', 'server']] : []),
+      ...(hasAccountService ? [['studio.openLaunchpadResource', 'server']] : []),
     ]);
     await checkLabels(1680, true);
   } finally {
@@ -348,7 +348,7 @@ export async function checkLaunchpadResources({ page, language, enhanced }) {
   }
 }
 
-export async function checkLibraryExperience({ page, language, enhanced, checkEditorSashes, checkProjectDrop, screenshot, loads }) {
+export async function checkLibraryExperience({ page, language, hasAccountService, checkEditorSashes, checkProjectDrop, screenshot, loads }) {
   const zh = language === 'zh-cn', t = (en, cn) => zh ? cn : en;
   const home = page.locator('.studio-launchpad'), library = home.locator('#lp-page-library');
   const tab = name => home.locator(`#lp-tab-${name}`), cards = library.locator('.lp-all .lp-library-card');
@@ -373,7 +373,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   assert.ok(await create.isDisabled()); assert.ok(await importProject.isEnabled());
   assert.deepEqual((await cards.locator('.lp-project-name').allTextContents()).slice(0, 3), ['Sample.code-workspace','Project 8','folder.code-workspace']);
   await page.evaluate(() => window.activateProjects());
-  await checkLaunchpadContrast({page,t,enhanced});
+  await checkLaunchpadContrast({page,t,hasAccountService});
   const source = cards.filter({hasText:'Project 8'}), downloaded = cards.filter({hasText:'Project 6'});
   await source.getByText(t('Development source','开发源码')).waitFor();
   await downloaded.getByText(t('Downloaded copy','下载副本')).waitFor();
@@ -384,7 +384,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await page.evaluate(()=>{window.stopLaunchpad();window.delayProjects();window.startLaunchpad();});
   await downloaded.getByText(t('Downloaded copy','下载副本')).waitFor();
   await page.evaluate(()=>window.activateProjects());
-  await checkLaunchpadResources({ page, language, enhanced });
+  await checkLaunchpadResources({ page, language, hasAccountService });
   const logo=await header.locator('.lp-brand img').boundingBox(), avatar=await header.locator('.lp-avatar').boundingBox();
   assert.deepEqual([logo.width,logo.height,avatar.width,avatar.height],[36,36,32,32]);
   await checkEditorSashes(page,false);
@@ -397,7 +397,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   const before = await openCount();
   await source.click(); await detail.getByRole('heading',{name:'Project 8',exact:true}).waitFor();
   const productAction=detail.getByRole('region',{name:t('IM integration','IM 集成'),exact:true}).getByRole('button',{name:t('Fixture action','示例操作'),exact:true});
-  if(enhanced){await productAction.click();assert.ok(await page.evaluate(()=>window.actions.some(([id,uri,key])=>id==='studio.runLibraryProjectAction' && uri.startsWith('file:') && key==='fixture')));}
+  if(hasAccountService){await productAction.click();assert.ok(await page.evaluate(()=>window.actions.some(([id,uri,key])=>id==='studio.runLibraryProjectAction' && uri.startsWith('file:') && key==='fixture')));}
   else {assert.equal(await productAction.count(),0);assert.equal(await page.evaluate(()=>window.actions.some(([id])=>id==='studio.listLibraryProjectActions')),false);}
   await checkActionsHidden();
   assert.equal(await row('Project 8').getAttribute('aria-current'),'page');
@@ -410,7 +410,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await row('Project 8').press('Enter'); await page.evaluate(()=>window.editProject(23,true)); await detail.getByText(t('Unsaved','未保存')).waitFor();
   await page.evaluate(()=>window.editProject(23,false)); await detail.getByText(t('Open','已打开'),{exact:true}).waitFor();
   assert.equal(await openCount(),before,'browsing the library must not open or focus a project');
-  if (enhanced) await productAction.waitFor();
+  if (hasAccountService) await productAction.waitFor();
   assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Run project','运行项目'),t('Switch to window','切换到项目窗口'),'']);
   await checkDetailActionLayout(page, detail, async width => {
     if (width === 1440) await screenshot('project-details');
@@ -440,7 +440,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await tab('library').click(); assert.equal(await find.inputValue(),'Project 8'); await find.fill('');
   await library.getByRole('button',{name:t('Installed','已安装'),exact:true}).click(); assert.equal(await cards.count(),2);
   const linked = library.getByRole('button',{name:t('Linked projects','已关联项目'),exact:true});
-  if (enhanced) {
+  if (hasAccountService) {
     const members = library.locator('.lp-product .lp-library-card .lp-project-name');
     await linked.click();
     assert.deepEqual(await members.allTextContents(), ['Project 6','Project 4']);
@@ -470,11 +470,11 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
     assert.equal(await page.evaluate(()=>window.actions.some(([id])=>id==='studio.getLibraryProjectCategory')),false);
   }
   await library.getByRole('button',{name:t('All','全部'),exact:true}).click();
-  await checkStoreExperience({page,t,enhanced,screenshot});
+  await checkStoreExperience({page,t,hasAccountService,screenshot});
   await checkActionsHidden();
   await tab('profile').click(); await checkActionsHidden();
   assert.ok(await center.getByText(searchLabel, { exact:true }).isVisible());
-  await checkLaunchpadSearch({ page, language, enhanced, screenshot });
+  await checkLaunchpadSearch({ page, language, hasAccountService, screenshot });
   await tab('library').click(); await home.getByRole('button',{name:t('Open project…','打开项目…'),exact:true}).click();
   await home.getByRole('button',{name:t('Open folder…','打开文件夹…')}).click();
   assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),['pickFolder',true]);
@@ -486,9 +486,9 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await page.keyboard.press('Escape');
   const chooseLocal = async () => {
     await importProject.click();
-    if (enhanced) await page.locator('.quick-input-widget').getByRole('option', { name: new RegExp(t('Local import','本地导入')) }).click();
+    if (hasAccountService) await page.locator('.quick-input-widget').getByRole('option', { name: new RegExp(t('Local import','本地导入')) }).click();
   };
-  if (enhanced) {
+  if (hasAccountService) {
     await importProject.click();
     const modes = page.locator('.quick-input-widget');
     await modes.getByRole('option', { name: new RegExp(t('Local import','本地导入')) }).waitFor();
@@ -501,11 +501,11 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   assert.equal(await find.inputValue(),'no matching folder'); assert.equal(await page.evaluate(()=>window.actions.some(([id])=>id==='import')),false);
   await page.evaluate(()=>{
     window.selectedPaths=['/projects/Imported folder'];window.delayHistory=true;
-    if (window.enhanced) window.folderDetailImGate=new Promise(resolve=>window.resumeFolderDetailIm=resolve);
+    if (window.hasAccountService) window.folderDetailImGate=new Promise(resolve=>window.resumeFolderDetailIm=resolve);
   }); await chooseLocal();
   await page.waitForFunction(()=>typeof window.resumeHistory==='function'); await page.evaluate(()=>window.resumeHistory());
   await detail.getByRole('heading',{name:'Imported folder',exact:true}).waitFor(); assert.equal(await find.inputValue(),'');
-  if (enhanced) {
+  if (hasAccountService) {
     const withBot = detail.getByRole('region',{name:t('Bot instances','Bot 分身'),exact:true}).getByRole('button',{name:t('Open with Bot…','用 Bot 打开…'),exact:true});
     await page.waitForFunction(()=>window.actions.some(([id,project])=>id==='studio.listLibraryProjectActions' && project.name==='Imported folder'));
     await withBot.waitFor(); // The account action has not resolved.
@@ -524,7 +524,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
   await detail.getByRole('button',{name:t('Open in new window','在新窗口打开')}).click();
   assert.deepEqual(await page.evaluate(()=>window.openRequests.at(-1)),{openables:[{kind:'folderUri',path:'/projects/Imported folder'}],forceNewWindow:true});
   await tab('library').click(); assert.equal(await cards.filter({hasText:'Imported folder'}).count(),1);
-  if (enhanced) {
+  if (hasAccountService) {
     await page.evaluate(()=>{window.notify('Account A only');});
     const list=()=>page.evaluate(()=>window.localNotices());
     assert.deepEqual((await list()).map(n=>n.title),['Account A only']);
@@ -569,7 +569,7 @@ export async function checkLibraryExperience({ page, language, enhanced, checkEd
     assert.equal(await latest.isVisible(),false);
     assert.equal(await profile.getByText('Saved message').count(),0); await profile.getByRole('button',{name:t('Sign in','登录'),exact:true}).click();
     await tab('library').click();
-    await checkFolderBotBranches({ page, language, enhanced, screenshot });
+    await checkFolderBotBranches({ page, language, hasAccountService, screenshot });
   } else {
     assert.ok(!await home.locator('.lp-latest-notice').isVisible()); await tab('profile').click();
     const profile=home.locator('#lp-page-profile'); assert.equal(await profile.getByRole('tab').count(),1);

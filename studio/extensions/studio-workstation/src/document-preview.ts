@@ -63,7 +63,7 @@ export class DocumentPreviewProvider implements vscode.CustomReadonlyEditorProvi
   resolveCustomEditor(document: PreviewDocument, panel: vscode.WebviewPanel, token: vscode.CancellationToken): void {
     if (token.isCancellationRequested) { return; }
     const root = vscode.Uri.joinPath(this.context.extensionUri, 'dist');
-    // Enhanced Studio can link these asset directories outside its staged dist.
+    // Development builds can link these asset directories outside its staged dist.
     // The webview resolves each allowed root before checking resource containment.
     const previewAssets = vscode.Uri.joinPath(root, 'document-preview');
     const codiconAssets = vscode.Uri.joinPath(root, 'codicons');

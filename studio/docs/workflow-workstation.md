@@ -31,7 +31,7 @@ Studio 将同一显示语言传入项目检查、CLI 启动和嵌入页面。开
 
 项目界面由 CLI 提供，Studio 管理标签页、主题和进程。Conversation 的 assistant 主回答直接展示在正文中；工具调用、reasoning、诊断和显式折叠输出单独展示，响应元数据不会折叠主回答。
 
-参数读取项目声明的 `params`、`paramLayout` 和 `paramResolver`，动态选项由项目的 `resolveParams` 返回。项目可以使用自行配置的模型或业务 API；系统 AI 需要连接 Server，不由开源 Studio 提供。
+参数读取项目声明的 `params`、`paramLayout` 和 `paramResolver`，动态选项由项目的 `resolveParams` 返回。项目可使用自己的模型或业务 API，也可经 Studio 授权使用账号可用的系统 AI。
 
 对话资源卡片支持看板预览。Workflow 和 Conversation 的轨迹面板提供运行记录、时间线、节点参数、结果和日志，见 [执行轨迹](trace-panel.md)。
 
@@ -55,9 +55,9 @@ Studio 从项目目录解析 `@steamharness/cli` 的 `steamharness` bin。项目
 
 ## 本地与在线功能
 
-开源工作站打开、检查和运行项目时，不验证平台账号、项目注册状态或成员角色。Studio 启动项目自带的 CLI，并隔离继承的平台环境变量和登录缓存；不会替换已经安装的项目依赖。
+普通项目可以离线打开、检查和运行。Studio 启动项目自带的 CLI，隔离继承的平台环境变量和登录缓存；不会替换已经安装的项目依赖。
 
-要使用受保护的项目配置或系统 AI，可使用增强版的对应功能，或在独立终端分别选择 `steamharness web --online project`、`steamharness web --online ai`。这两项需要连接 Server，普通 `steamharness web` 不读取平台凭据。
+项目经授权后通过宿主代理使用受保护的配置或模型。代理只支持约定的请求，不提供任意网络转发；Server 仍会检查角色、订阅与额度。旧 CLI 不会收到明文凭据，使用受保护的功能前请升级。独立终端仍需显式选择 `steamharness web --online project` 或 `steamharness web --online ai`。
 
 ## 聚合与独立 checkout
 

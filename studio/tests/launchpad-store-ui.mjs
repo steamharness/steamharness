@@ -47,15 +47,15 @@ export function storeFixture(zh) {
 
 import assert from "node:assert/strict";
 
-export async function checkStoreExperience({ page, t, enhanced }) {
+export async function checkStoreExperience({ page, t, hasAccountService }) {
   const tab = page.locator("#lp-tab-store"),
     home = page.locator(".studio-launchpad");
   const title = t('SteamHarness Store', 'SteamHarness 商店');
-  if (enhanced) await page.evaluate(() => { window.storeFailure = true; });
+  if (hasAccountService) await page.evaluate(() => { window.storeFailure = true; });
   await tab.click();
   assert.equal(await tab.getAttribute('aria-selected'), 'true');
   const panel = home.locator('#lp-page-store');
-  if (!enhanced) {
+  if (!hasAccountService) {
     await panel.getByRole('heading', { name: t('Built-in catalog', '内置目录') }).waitFor();
     await panel.locator('.lp-store-grid .lp-library-card').first().click();
     await panel.getByRole('button', { name: t('Create from example', '从示例创建') }).waitFor();

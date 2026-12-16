@@ -92,7 +92,7 @@ createInput({ paramValues }) {
 
 在 **设置 → 模型** 添加、编辑、删除模型，并将任意模型设为默认。模型属于用户，跨工作区生效；名称、协议、Base URL、模型 ID 和 API 密钥通过宿主传入运行时。三方密钥保存在 Studio SecretStorage，不进入项目配置、页面状态、普通会话历史或导出。编辑已有三方模型时，密钥留空会保留原密钥。
 
-开源 Studio 仅提供三方自定义来源，支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。提供系统 AI 的宿主自动加载账号可用的全部内置模型，无需逐个添加；执行时重新检查当前账号的授权与模型可用性，不保存系统代理令牌。
+Studio 自动加载账号可用的内置模型。自定义模型支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。项目使用 Studio 模型时，宿主检查[项目授权](/guides/studio/models#项目授权)，通过受限代理提供访问，不把账号令牌或保存的模型密钥交给项目。Server 在执行时检查系统模型权限和额度。
 
 Studio 以“内置模型在上、自定义模型在下”的分组表格展示模型。内置模型的名称来自目录，通过“刷新内置可用模型”更新，不能手动添加、编辑或删除。自定义模型通过居中弹窗添加、编辑。任意可用模型都能设为默认，默认引用跨窗口保存；账号变化清除旧目录，普通刷新失败保留当前列表并提示重试。
 

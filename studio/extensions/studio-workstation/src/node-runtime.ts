@@ -104,7 +104,7 @@ async function readManifest(file: string): Promise<{ root: string; manifest: Run
   }
 }
 
-/** Optional manifest injection is generic; public Studio never downloads Node. */
+/** Source builds can use the host runtime. Installers provide a verified Node manifest. */
 export async function resolveNodeRuntime(options: NodeRuntimeOptions = {}): Promise<NodeRuntime> {
   const env = options.env ?? process.env;
   const configured = options.nodePath?.trim();

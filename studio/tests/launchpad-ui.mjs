@@ -69,7 +69,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { HoverService } from './src/vs/platform/hover/browser/hoverService.ts';
   import { hostedSidebarHtml } from '../../extensions/studio-workstation/src/project-sidebar-html.ts';
   import { applyRecentMetadata, RECENT_PROJECTS_KEY, setProjectPinned } from '../../extensions/studio-workstation/src/projects.ts';
-  const state = { canCreate: true, platform: window.enhanced, recent: [] };
+  const state = { canCreate: true, platform: window.hasAccountService, recent: [] };
   const root = document.querySelector('.monaco-workbench');
   const [outer, inner] = root.querySelectorAll('.sash-container');
   const sashes = [new Sash(outer, {getHorizontalSashTop:()=>365}, {orientation:Orientation.HORIZONTAL}),
@@ -97,7 +97,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const zh = window._VSCODE_NLS_LANGUAGE === 'zh-cn';
   const serverUrl = 'https://studio.example.test';
   let account = { status:'authenticated', statusLabel:zh?'服务器已连接':'Server Connected', hasAccount:true, name:'My account', email:'me@example.test', avatarUrl:chatAvatar, scopeKey:'a'.repeat(64), serverUrl };
-  if (!window.enhanced) account = { localProfile: true };
+  if (!window.hasAccountService) account = { localProfile: true };
   const commandEvent = new Emitter();
   const kernelCommand = (id,...args) => CommandsRegistry.getCommand('studio.internal'+id).handler(undefined,...args);
   const publishAccount = () => commandEvent.fire({commandId:'studio.internalUpdateAccountMenuState', args:[account]});
@@ -299,7 +299,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.seedFolderBotStartup = () => {
     const recentWorkspace = configPath => ({ workspace: { id: configPath.toString(), configPath } });
     recent.workspaces.unshift(recentWorkspace(startupOrdinary));
-    if (window.enhanced) {
+    if (window.hasAccountService) {
       const configPath = URI.joinPath(canonicalWorkstationStorage, 'folder-bots', 'b488125a-b8f6-478c-9cbd-c0f37d26a549.code-workspace');
       startupRemoved = URI.joinPath(workstationStorage, 'folder-bots', '56941969-b1e9-4858-986a-ccccccecc7bc.code-workspace');
       startupBot = { uri: configPath.toString(), name: 'Project 2 · Local assistant', kind: 'workspace', managed: true,
@@ -424,7 +424,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   } };
   const webviewViews = new WebviewViewService();
   webviewViews.register('studio.launchpadStore', { async resolve({webview}) {
-    if (!window.enhanced) throw new Error('The public edition cannot mount the online Store');
+    if (!window.hasAccountService) throw new Error('The offline fixture has no Store service');
     if (window.storeFailure) throw new Error('Store fixture unavailable');
     const ready = window.pauseStoreReady ? '' : '<script>window.parent.postMessage({fixtureHost:{type:"store-ready"}}, "*");</script>';
     webview.setHtml('<h1>' + (zh ? 'SteamHarness 商店' : 'SteamHarness Store') + '</h1><input aria-label="' + (zh ? '搜索项目' : 'Search projects') + '">' + ready);
@@ -447,7 +447,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     const auxiliary = new BrowserAuxiliaryWindowService(layout, dialogs, {getValue:()=>undefined}, {publicLog2(){}}, {onDidChangeFullScreen:Event.None,focus(){}}, {}, {});
     const noticeStorage = new InMemoryStorageService();
     if (window.testLibraryPreview) {
-      const owner = window.enhanced ? 'a'.repeat(64) : 'local';
+      const owner = window.hasAccountService ? 'a'.repeat(64) : 'local';
       window.previewHint = { key:'c'.repeat(64), owner };
       window.previewScan = new Promise(resolve => { window.releasePreviewScan = resolve; });
       const snapshot = new StudioLibrarySnapshot(noticeStorage);
@@ -481,7 +481,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           name:'Cached '+name, kind:'folder', distribution:'source', projectType:'bot', windowId:42, dirty:true }));
         const id = '2620ce6f-f012-46fc-9326-2cf1bf9eb5d0'; rows[0].projectId = id;
         snapshot.write(window.previewHint,rows,[{...rows[0],uri:'file:///builtin/multi',name:'Multi-entry',distribution:'release',entryTypes:['bot','workflow']}]);
-        if (window.enhanced) {
+        if (window.hasAccountService) {
           const language = window._VSCODE_NLS_LANGUAGE;
           window.previewAvatar = chatAvatar;
           window.previewHint.avatar = {name:'M', avatarUrl:chatAvatar};
@@ -863,7 +863,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
   await checkIndexPinOverlay(page, idle);
   await folder.locator('.lp-index-dot-open').waitFor();
   await checkIndexPinOverlay(page, folder);
-  if (await page.evaluate(() => window.enhanced)) {
+  if (await page.evaluate(() => window.hasAccountService)) {
     const linked = projectRow('Project 6');
     await linked.locator('.lp-index-dot-linked').waitFor();
     assert.equal(await linked.locator('.lp-index-dot').count(), 2);
@@ -943,7 +943,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
   assert.equal(await page.evaluate(() => window.actions.some(([id]) => id === 'forget')), false);
 }
 
-async function checkAccountProjectLoading(page, language, enhanced) {
+async function checkAccountProjectLoading(page, language, hasAccountService) {
   const t = (en, zh) => language === 'zh-cn' ? zh : en;
   const loading = page.locator('.lp-library-loading');
   const projects = page.locator('.lp-library-card[data-key^="all:"]');
@@ -958,7 +958,7 @@ async function checkAccountProjectLoading(page, language, enhanced) {
     assert.ok(await importProject.isDisabled());
   };
   await assertPending();
-  if (enhanced) {
+  if (hasAccountService) {
     await page.evaluate(() => {
       window.updateAccount({ status: 'checking', hasAccount: false, scopeKey: undefined });
       window.publishProjectScope(true);
@@ -1050,7 +1050,7 @@ async function checkAccountProjectLoading(page, language, enhanced) {
   assert.ok(await importProject.isEnabled());
 }
 
-async function checkProjectWindowActions(page, language, enhanced, screenshot) {
+async function checkProjectWindowActions(page, language, hasAccountService, screenshot) {
   const t = (en, cn) => language === 'zh-cn' ? cn : en;
   const titlebar = page.locator('.titlebar-container');
   const center = titlebar.locator('.command-center-quick-pick');
@@ -1072,7 +1072,7 @@ async function checkProjectWindowActions(page, language, enhanced, screenshot) {
     assert.deepEqual(await options.locator('.label-name').allTextContents(), labels);
   };
   const ran = id => page.waitForFunction(command => window.actions.at(-1)?.[0] === command, id);
-  await open({ release:true, upload:true, platform:enhanced }, [run,steam]);
+  await open({ release:true, upload:true, platform:hasAccountService }, [run,steam]);
   await screenshot('project-window-actions');
   await query.fill(steam);
   assert.equal(await options.count(), 1);
@@ -1118,10 +1118,10 @@ try {
   await checkStartupRecovery(browser, 'slow', 'en');
   console.log('launchpad import rejection, initialization rejection and stalled startup recovery passed');
 
-  for (const [language, enhanced, light] of [['zh-cn',true,true],['en',true,false],['en',false,true]]) {
-    if (reloadOnly && !enhanced) continue;
+  for (const [language, hasAccountService, light] of [['zh-cn',true,true],['en',true,false],['en',false,true]]) {
+    if (reloadOnly && !hasAccountService) continue;
     const page = await browser.newPage({viewport:{width:1120,height:680}, reducedMotion:language==='zh-cn'?'reduce':'no-preference'});
-    const stem = `${language}-${enhanced?'enhanced':'local'}-${light?'light':'dark'}`;
+    const stem = `${language}-${hasAccountService?'connected':'local'}-${light?'light':'dark'}`;
     const errors=[]; page.on('pageerror', e=>errors.push(e.message));
     page.on('console', message => {
       if (message.type() === 'error' && message.text().startsWith('[Studio Launchpad] Failed to start')) { errors.push(message.text()); }
@@ -1154,15 +1154,15 @@ try {
       <div class="part titlebar"><div class="titlebar-container"><div class="titlebar-drag-region"></div><div class="titlebar-left"><button>IDE</button><button class="window-controls-container" style="width:66px">×</button></div><div class="titlebar-right"><div class="action-toolbar-container"><button>Layout</button></div></div></div></div><div class="part editor"><button>Editor</button></div><div class="part statusbar"></div></div></div></div></div>`);
     if (light) await page.addStyleTag({content:':root{--vscode-foreground:#262626;--vscode-editor-background:#fff;--vscode-sideBar-background:#f6f6f6;--vscode-panel-border:#d9d9d9;--vscode-descriptionForeground:#565656;--vscode-input-background:#fafafa;--vscode-input-foreground:#333;--vscode-textLink-foreground:#005fb8;--vscode-list-hoverBackground:#ededed;--vscode-badge-background:#dedede;--vscode-badge-foreground:#333}'});
     await page.addStyleTag({content:'.vs{--vscode-list-warningForeground:#855f00}.vs-dark{--vscode-list-warningForeground:#cca700}.hc-black,.hc-light{--vscode-contrastBorder:currentColor}'});
-    await page.evaluate(({language,enhanced,coverBytes,coverName,store,projectCommandLabels})=>{
+    await page.evaluate(({language,hasAccountService,coverBytes,coverName,store,projectCommandLabels})=>{
       window.storeFixture=store; window.projectCommandLabels=projectCommandLabels;
       window.coverBytes=coverBytes; window.coverName=coverName;
-      window._VSCODE_NLS_LANGUAGE=language; window.enhanced=enhanced; window.actions=[]; window.events={};
+      window._VSCODE_NLS_LANGUAGE=language; window.hasAccountService=hasAccountService; window.actions=[]; window.events={};
       window.vscodeWindowId=1; // The UI fixture loads before the bootstrap replaces this with the real window ID.
       window.vscode={ipcRenderer:{on:(id,fn)=>window.events[id]=fn,removeListener:id=>delete window.events[id]},
         webUtils:{getPathForFile:file=>'/projects/'+file.name}};
-    },{language,enhanced,coverBytes:coverBytes.toString('base64'),coverName,store:storeFixture(language==='zh-cn'),projectCommandLabels:projectCommandLabels[language]});
-    if (enhanced) {
+    },{language,hasAccountService,coverBytes:coverBytes.toString('base64'),coverName,store:storeFixture(language==='zh-cn'),projectCommandLabels:projectCommandLabels[language]});
+    if (hasAccountService) {
       const localization = JSON.stringify({locale:language,bundle:language==='zh-cn'?chinese:{}}).replace(/</g,'\\u003c');
       const html = `<!doctype html><html lang="${language}"><head><style>${settingsThemeCss(light?'light':'dark')}\n${settingsCss}\n${iconCss}</style></head>
         <body data-platform="true" data-launchpad="true"><main id="account-app"></main><script id="studio-localization" type="application/json">${localization}</script><script src="/settings-fixture.js"></script></body></html>`;
@@ -1179,15 +1179,15 @@ try {
     await page.mouse.move(0,0);
     const workbench = Promise.withResolvers();
     try {
-      await startWorkbench(page, { isStudioLaunchpad: true, language, light, reduceMotion: enhanced ? undefined : true, cached: enhanced }, workbench.promise);
+      await startWorkbench(page, { isStudioLaunchpad: true, language, light, reduceMotion: hasAccountService ? undefined : true, cached: hasAccountService }, workbench.promise);
       const splash = page.locator('#studio-launchpad-splash');
       await splash.waitFor();
       await splash.locator('img').evaluate(img => img.decode());
       assert.equal(await splash.getByRole('status').textContent(), language==='zh-cn'?'正在打开启动台…':'Opening Launchpad…');
       assert.deepEqual(await splash.boundingBox(), { x:0, y:0, width:1120, height:680 });
-      assert.equal(await splash.evaluate(el => getComputedStyle(el).backgroundColor), light ? (enhanced ? 'rgb(250, 250, 250)' : 'rgb(255, 255, 255)') : 'rgb(25, 27, 30)');
+      assert.equal(await splash.evaluate(el => getComputedStyle(el).backgroundColor), light ? (hasAccountService ? 'rgb(250, 250, 250)' : 'rgb(255, 255, 255)') : 'rgb(25, 27, 30)');
       assert.equal(await splash.locator('.studio-splash-progress').evaluate(el => getComputedStyle(el, '::after').animationName),
-        language==='en' && enhanced ? 'studio-splash-progress' : 'none');
+        language==='en' && hasAccountService ? 'studio-splash-progress' : 'none');
       assert.equal(await page.locator('#monaco-parts-splash, .studio-launchpad').count(), 0, 'the splash paints before the workbench without IDE placeholders');
       await page.waitForFunction(() => window.startupIpc.includes('vscode:studioLaunchpadPainted'));
       await page.screenshot({path:fileURLToPath(new URL(`${stem}-startup.png`,proof))});
@@ -1232,18 +1232,18 @@ try {
     }
     if (previewOnly) {
       const row = name => page.locator('.lp-index-row').getByText(name,{exact:true});
-      const title = enhanced ? 'Cached Store title' : 'Cached account-project';
+      const title = hasAccountService ? 'Cached Store title' : 'Cached account-project';
       await row(title).waitFor();
       const header = page.locator('.lp-utilities');
       const dot = header.locator('.lp-has-unread');
-      if (enhanced) {
+      if (hasAccountService) {
         await page.waitForFunction(() => document.querySelector('.lp-account img')?.naturalWidth > 0);
         await page.evaluate(() => { window.firstToolbarAvatar = document.querySelector('.lp-account img'); });
         assert.equal(await dot.count(), 1);
         assert.equal(await page.locator('.lp-latest-notice:not([hidden])').count(), 0);
       } else { assert.equal(await header.locator('.lp-account img').count(), 0); assert.equal(await dot.count(), 0); }
       assert.equal(await page.locator('.lp-builtins .lp-art-stack > img').count(),2);
-      if (enhanced) {
+      if (hasAccountService) {
         const card = page.locator('[data-key="recent:file:///projects/account-project"]');
         assert.equal(await card.locator('.lp-published-badge').count(),1);
         assert.equal(await card.locator('.lp-art-stack img').getAttribute('src'),await page.evaluate(()=>window.previewAvatar));
@@ -1262,11 +1262,11 @@ try {
       assert.equal(await page.evaluate(() => window.openRequests.length),0);
       await page.evaluate(() => {
         const { owner } = window.previewHint;
-        window.updateAccount({status:window.enhanced?'error':'signed-out',hasAccount:!!window.enhanced,scopeKey:window.enhanced?owner:undefined,workspaceOwner:owner});
+        window.updateAccount({status:window.hasAccountService?'error':'signed-out',hasAccount:!!window.hasAccountService,scopeKey:window.hasAccountService?owner:undefined,workspaceOwner:owner});
         window.publishProjectScope(false,owner); window.resumeStartVisibility();
       });
       await page.waitForFunction(() => window.openRequests.length === 1 && typeof window.finishPreviewOpen === 'function');
-      if (enhanced) {
+      if (hasAccountService) {
         assert.ok(await page.evaluate(() => window.firstToolbarAvatar === document.querySelector('.lp-account img')));
         assert.equal(await dot.count(), 1);
       }
@@ -1284,24 +1284,24 @@ try {
       await create.click(); await page.getByRole('dialog').waitFor(); await page.keyboard.press('Escape');
       await page.evaluate(()=>{window.selectedPaths=['/projects/Imported folder'];});
       await importProject.click();
-      if (enhanced) { await page.getByRole('option',{name:new RegExp(label('Local import','本地导入'))}).click(); }
+      if (hasAccountService) { await page.getByRole('option',{name:new RegExp(label('Local import','本地导入'))}).click(); }
       await library.getByRole('heading',{name:'Imported folder',exact:true}).waitFor();
       assert.equal(await page.evaluate(()=>window.actions.findLast(([id])=>id==='studio.internalEditWorkspaceHistory')[1] === window.previewHint.owner),true);
-      await row(enhanced ? title : 'Account project').click();
+      await row(hasAccountService ? title : 'Account project').click();
       await library.getByRole('button',{name:label('Run project','运行项目'),exact:true}).click();
       await page.waitForFunction(()=>window.openRequests.length===2 && window.openRequests[1].studioProjectEntry);
-      if (enhanced) {
+      if (hasAccountService) {
         await page.evaluate(() => { window.holdScopedSocialSnapshot = true; window.updateAccount({status:'authenticated'}); });
         await page.waitForFunction(() => typeof window.resumeScopedSocialSnapshot === 'function');
         assert.ok(await page.evaluate(() => window.firstToolbarAvatar === document.querySelector('.lp-account img')));
       }
       await page.evaluate(() => { window.changePreview({key:'e'.repeat(64),owner:'b'.repeat(64)}); window.finishPreviewOpen(); window.resumeHistory(); window.releasePreviewScan(); });
-      if (enhanced) {
+      if (hasAccountService) {
         await page.evaluate(() => window.resumeScopedSocialSnapshot());
         assert.equal(await header.locator('.lp-account img').count(), 0); assert.equal(await dot.count(), 0);
       }
       assert.equal(await row(title).count(),0); assert.ok(await page.locator('.lp-filter-btn[data-id="product"]').isHidden());
-      if (enhanced) {
+      if (hasAccountService) {
         for (const status of ['signed-out','expired']) {
           await page.evaluate(status => {
             window.updateAccount({status, hasAccount:false, scopeKey:undefined, workspaceOwner:'local'});
@@ -1317,7 +1317,7 @@ try {
     if (folderBotsOnly) {
       await page.evaluate(() => {
         window.seedFolderBotStartup();
-        if (window.enhanced) { window.signOut(); }
+        if (window.hasAccountService) { window.signOut(); }
         window.activateProjects();
       });
     }
@@ -1326,7 +1326,7 @@ try {
     if (resourcesOnly) {
       page.setDefaultTimeout(6000);
       await page.evaluate(() => window.activateProjects());
-      await checkLaunchpadResources({ page, language, enhanced });
+      await checkLaunchpadResources({ page, language, hasAccountService });
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();
@@ -1336,11 +1336,11 @@ try {
     if (storeOnly) {
       const t = (en, zh) => language === 'zh-cn' ? zh : en;
       await page.evaluate(() => window.activateProjects());
-      await checkStoreExperience({ page, t, enhanced });
+      await checkStoreExperience({ page, t, hasAccountService });
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();
-      console.log(`${stem}: ${enhanced ? 'shared Store tab, retry and retained navigation' : 'offline catalog and example creation'} passed`);
+      console.log(`${stem}: ${hasAccountService ? 'shared Store tab, retry and retained navigation' : 'offline catalog and example creation'} passed`);
       continue;
     }
     if (searchOnly) {
@@ -1348,8 +1348,8 @@ try {
       await page.evaluate(() => window.activateProjects());
       await page.locator('.lp-index-row').getByText('Project 8', { exact: true }).waitFor();
       const screenshot = name => page.screenshot({ path: fileURLToPath(new URL(`${stem}-${name}.png`, proof)) });
-      await checkLaunchpadSearch({ page, language, enhanced, screenshot });
-      await checkProjectWindowActions(page, language, enhanced, screenshot);
+      await checkLaunchpadSearch({ page, language, hasAccountService, screenshot });
+      await checkProjectWindowActions(page, language, hasAccountService, screenshot);
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();
@@ -1357,7 +1357,7 @@ try {
       continue;
     }
     if (accountProjectLoadingOnly) {
-      await checkAccountProjectLoading(page, language, enhanced);
+      await checkAccountProjectLoading(page, language, hasAccountService);
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();
@@ -1381,8 +1381,8 @@ try {
       continue;
     }
     if (folderBotsOnly) {
-      await checkFolderBotStartup({ page, enhanced });
-      await checkFolderBotBranches({ page, language, enhanced,
+      await checkFolderBotStartup({ page, hasAccountService });
+      await checkFolderBotBranches({ page, language, hasAccountService,
         screenshot: name => page.screenshot({ path: fileURLToPath(new URL(stem+'-'+name+'.png', proof)) }) });
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
@@ -1392,11 +1392,11 @@ try {
     }
     if (profileRowsOnly) {
       const t = (en, zh) => language === 'zh-cn' ? zh : en;
-      await page.evaluate(() => { window.activateProjects(); if (window.enhanced) { window.prewarm(); } });
+      await page.evaluate(() => { window.activateProjects(); if (window.hasAccountService) { window.prewarm(); } });
       await page.getByRole('button', { name: t('Studio notifications', 'Studio 通知'), exact: true }).click();
       const profile = page.locator('#lp-page-profile');
-      await checkProfileAccountConnection({ page, profile, t, enhanced });
-      await checkProfileRowInteractions({ page, profile, t, enhanced,
+      await checkProfileAccountConnection({ page, profile, t, hasAccountService });
+      await checkProfileRowInteractions({ page, profile, t, hasAccountService,
         screenshot: name => page.screenshot({ path: fileURLToPath(new URL(stem+'-'+name+'.png',proof)) }) });
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
@@ -1406,23 +1406,23 @@ try {
     }
     if (notificationsOnly) {
       const t = (en, zh) => language === 'zh-cn' ? zh : en;
-      if (enhanced) {
+      if (hasAccountService) {
         await page.evaluate(() => window.activateProjects());
         await page.waitForFunction(() => window.trayState?.items.some(item => item.title.includes('Erin')));
       }
       await page.getByRole('button', { name: t('Studio notifications', 'Studio 通知'), exact: true }).click();
       const rows = page.locator('#lp-page-profile').getByRole('tabpanel').getByRole('listitem');
       await checkStudioNoticeAcknowledgement({ page, rows, t });
-      await checkTrayClearRead({ page, rows, t, enhanced });
+      await checkTrayClearRead({ page, rows, t, hasAccountService });
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();
       console.log(`${stem}: notification acknowledgement, duplicate history and tray clear-read passed`);
       continue;
     }
-    await checkLibraryExperience({ page, language, enhanced, checkEditorSashes, checkProjectDrop,
+    await checkLibraryExperience({ page, language, hasAccountService, checkEditorSashes, checkProjectDrop,
       screenshot: name => page.screenshot({path:fileURLToPath(new URL(stem+'-'+name+'.png',proof))}), loads:()=>loads });
-    if (enhanced) {
+    if (hasAccountService) {
       await page.evaluate(() => {
         window.updateAccount({status:'authenticated',hasAccount:true,scopeKey:'a'.repeat(64)});
         window.imTrayFixture={count:2,items:[{title:'Team',detail:'Tray message preview'}]};
@@ -1466,6 +1466,6 @@ try {
       });
       assert.deepEqual(await page.evaluate(() => window.trayActionResult), {id:'old-account',success:false});
     }
-    await page.evaluate(()=>window.cleanup()); assert.deepEqual(errors,[]); await page.close(); console.log(`${language}: launchpad resources, layout, keyboard actions, window changes, library import, drag and drop, creation${enhanced?', account and settings':''} passed`);
+    await page.evaluate(()=>window.cleanup()); assert.deepEqual(errors,[]); await page.close(); console.log(`${language}: launchpad resources, layout, keyboard actions, window changes, library import, drag and drop, creation${hasAccountService?', account and settings':''} passed`);
   }
 } finally { await browser.close(); }

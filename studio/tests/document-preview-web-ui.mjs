@@ -259,7 +259,6 @@ for (const language of languages) {
       '--telemetry-level', 'off', '--default-folder', folder], {
       cwd: upstream.directory, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, NODE_ENV: 'development', VSCODE_DEV: '1',
-        STEAMHARNESS_STUDIO_INTERNAL: professional ? process.env.STEAMHARNESS_STUDIO_INTERNAL ?? '' : '',
         HOME: directory, USERPROFILE: directory, STUDIO_TEST_PREVIEW_READY: readyFile,
         STEAMHARNESS_STUDIO_WEB_REGISTRY: registry, STEAMHARNESS_STUDIO_WEB_BACKEND_KEY: backendKey,
         STEAMHARNESS_CLI_AUTH_DIR: path.join(directory, 'auth'), STEAMHARNESS_DESKTOP_CONFIG_DIR: path.join(directory, 'desktop'),

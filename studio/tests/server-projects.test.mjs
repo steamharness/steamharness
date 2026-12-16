@@ -36,7 +36,7 @@ async function fixture(t, configuration = {}) {
     import * as fs from 'node:fs/promises'; import path from 'node:path';
     const args = process.argv.slice(2), config = JSON.parse(await fs.readFile('transfer-fixture.json', 'utf8'));
     await fs.writeFile('request.json', JSON.stringify({ args, server: process.env.STEAMHARNESS_SERVER_URL, token: process.env.STEAMHARNESS_SERVER_ADMIN_KEY, nodeOptions: process.env.NODE_OPTIONS, packs: process.env.STEAMHARNESS_WORKSPACE_PACKS_DIR }));
-    if (config.failure) { console.error(process.env.STEAMHARNESS_SERVER_ADMIN_KEY + ' denied'); process.exit(1); }
+    if (config.failure) { console.error('host-secret-token denied'); process.exit(1); }
     if (args.includes('pack')) { console.log(JSON.stringify({archivePath: args[args.indexOf('--output') + 1]})); }
     else if (args.includes('upload')) { console.log(JSON.stringify({errCode: 0, data: { jobId: 'job-1' }})); }
     else {
@@ -287,39 +287,40 @@ test('downloads preserve bytes and source without executing it, and every repeat
   assert.match(await fs.readFile(path.join(first[0].directory, 'index.ts'), 'utf8'), /must not execute/);
   assert.deepEqual((await fs.readdir(f.options.parentDirectory)).sort(), ['demo-1.2.3', 'demo-1.2.3-2']);
   const request = JSON.parse(await fs.readFile(path.join(f.directory, 'request.json'), 'utf8'));
-  assert.equal(request.token, f.options.connection.accessToken);
-  assert.equal(request.server, f.options.connection.serverUrl);
+  assert.equal(request.token, undefined);
+  assert.equal(request.server, undefined);
   assert.equal(request.args.includes(f.options.connection.accessToken), false);
   assert.ok(request.args.includes('--target'));
 });
 
-test('the built CLI fetches a published snapshot over HTTP, verifies its bytes and saves a separate versioned copy', async t => {
+test('the built CLI packs a Store project and Studio verifies its bytes and installs an isolated copy', async t => {
   const cli = fileURLToPath(new URL('../../cli/dist/index.js', import.meta.url));
-  try { await fs.access(cli); } catch { t.skip('Build the CLI to exercise its packaged transfer entrypoint.'); return; }
+  try { await fs.access(cli); } catch { t.skip('Build the CLI to exercise its packaged pack entrypoint.'); return; }
+  const {installStoreArchive} = await import('../extensions/studio-workstation/src/store-install.mts');
   const root = await fs.mkdtemp(path.join(tmpdir(), 'studio-download-with-cli-')); t.after(() => fs.rm(root, { recursive: true, force: true }));
   const project = { id, name: 'Download sample', version: '1.2.3', entries: entriesFor(), defaultEntry: 'main' };
   const bytes = Buffer.from([0, 127, 193, 0, 254]);
   const files = [{ path: 'asset.bin', content: bytes.toString('base64'), encoding: 'base64' },
     { path: 'index.ts', content: 'throw new Error("downloads must never run project code");\n' },
     { path: 'package.json', content: '{"name":"download-sample","private":true}' }, { path: 'steamharness.json', content: JSON.stringify(project) }];
-  const hash = createHash('sha256'); for (const f of files) hash.update(f.path).update('\0').update(Buffer.from(f.content, f.encoding ?? 'utf8')).update('\0');
-  const sourceHash = hash.digest('hex'); let corrupt = false;
-  const remote = await server(t, req => { const url = new URL(req.url, 'http://localhost');
-    if (req.method !== 'GET' || url.pathname !== `/api/projects/${id}/source-files` || url.searchParams.get('target') !== project.version || req.headers.authorization !== 'Bearer fixture-user') return { status: 403, payload: { errCode: 403 } };
-    return { data: { projectId: id, resolvedTarget: project.version, files, sourceHash: corrupt ? '0'.repeat(64) : sourceHash } };
-  });
-  const progress = [], parentDirectory = path.join(root, 'projects');
-  const opts = { cliEntry: cli, nodePath: process.execPath, runtimeDirectory: root, parentDirectory, projectId: id, version: project.version,
-    connection: { serverUrl: remote.url, accessToken: 'fixture-user' }, signal: signal(), progress: p => progress.push(p.message) };
-  await fs.mkdir(path.join(parentDirectory, 'Download sample-1.2.3'), { recursive: true });
-  await fs.writeFile(path.join(parentDirectory, 'Download sample-1.2.3', 'keep'), 'original');
-  const [download] = await downloadServerProject(opts);
-  assert.equal(path.basename(download.directory), 'Download sample-1.2.3-2'); assert.deepEqual(await fs.readFile(path.join(download.directory, 'asset.bin')), bytes);
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(download.directory, '.steamharness/download.json'), 'utf8')), { kind: 'steamharness.download', version: 1, projectId: id, projectVersion: project.version });
-  assert.deepEqual(progress, ['Downloading project version', 'Verifying downloaded project files', `Saving files to ${download.directory}`]);
-  corrupt = true; await assert.rejects(downloadServerProject(opts), /hash mismatch/i);
-  assert.deepEqual((await fs.readdir(parentDirectory)).sort(), ['Download sample-1.2.3', 'Download sample-1.2.3-2']);
-  assert.equal(await fs.readFile(path.join(parentDirectory, 'Download sample-1.2.3', 'keep'), 'utf8'), 'original');
+  const source = path.join(root,'source'), output = path.join(root,'project.tgz'), parent = path.join(root,'projects');
+  await fs.mkdir(source); await fs.mkdir(parent);
+  for (const file of files) await fs.writeFile(path.join(source,file.path),Buffer.from(file.content,file.encoding ?? 'utf8'));
+  const options = {cliEntry:cli,nodePath:process.execPath,runtimeDirectory:root,signal:signal(),
+    connection:{serverUrl:'https://invalid.test',accessToken:'not-for-pack'}};
+  await runWorkspaceTransfer(options,['pack',id,'--layout','project','--path',source,'--output',output],root);
+  const archive = await fs.readFile(output);
+  const release = {id,version:project.version,size:archive.length,sha256:createHash('sha256').update(archive).digest('hex')};
+  const install = () => installStoreArchive(new Response(archive),release,parent,()=>{});
+  await install();
+  const [folder] = await fs.readdir(parent);
+  assert.deepEqual(await fs.readFile(path.join(parent,folder,'asset.bin')),bytes);
+  const marker = JSON.parse(await fs.readFile(path.join(parent,folder,'.steamharness/download.json'),'utf8'));
+  assert.equal(marker.projectVersion,project.version);
+  assert.notEqual(marker.projectId,id);
+  archive[0] ^= 1;
+  await assert.rejects(install(), error => error.code === 'integrityFailed');
+  assert.deepEqual(await fs.readdir(parent),[folder]);
 });
 
 test('an unusable download destination identifies the folder without replacing existing files', async t => {

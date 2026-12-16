@@ -494,7 +494,7 @@ function resolveServerLLMConnection(explicit?: PlatformConnection): ServerLLMCon
 
   throw new HarnessError({
     type: "input_validation",
-    message: "System AI requires a Server connection. Run steamharness workspace login --ai --server <URL>, then use --online ai, or open System AI in enhanced Studio.",
+    message: "System AI requires a Server connection. Run steamharness workspace login --ai --server <URL>, then use --online ai, or open System AI in SteamHarness Studio.",
     metadata: {
       systemAiConfigured: false,
       steamHarnessI18n: createI18nDescriptor("systemAiUnavailable"),

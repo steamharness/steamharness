@@ -8,7 +8,7 @@ SteamHarness 提供 TypeScript SDK、命令行工具和工作站，用于在本�
 
 ## 开始使用
 
-在 Windows x64 上安装 Studio，先跑一次 **Hello 工作流**。本地项目开发无需 SteamHarness 账号。示例输出固定文本，无需配置模型密钥。
+在 SteamHarness Studio 中运行 **Hello 工作流**。示例输出固定文本，不需要登录或配置模型密钥。登录后可查看账号可用的内置模型和使用 Store，也可在设置中添加自定义模型。项目使用账号或模型时单独申请授权。
 
 [Studio 安装指南](https://docs.steamharness.yuhe.space/guides/studio/installation/) · [运行第一个项目](https://docs.steamharness.yuhe.space/guides/quickstart/)
 

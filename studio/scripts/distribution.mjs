@@ -166,19 +166,6 @@ export function channelProductIdentity(channel, branding = {}) {
   return identity;
 }
 
-// Edition manifests augment the extension without editing its source checkout.
-export function mergeExtensionManifest(base, overlay) {
-  const original = base.contributes;
-  const added = overlay.contributes ?? {};
-  const appendItems = (left, right = {}) => ({ ...left, ...Object.fromEntries(Object.entries(right).map(([key, items]) => [key, [...(left[key] ?? []), ...items]])) });
-  return { ...base, activationEvents: [...base.activationEvents, ...(overlay.activationEvents ?? [])], contributes: {
-    ...original, commands: [...original.commands, ...(added.commands ?? [])],
-    menus: appendItems(original.menus, added.menus), views: appendItems(original.views, added.views),
-    viewsContainers: appendItems(original.viewsContainers, added.viewsContainers),
-    configuration: { ...original.configuration, properties: { ...original.configuration.properties, ...added.configuration?.properties } },
-  } };
-}
-
 async function writeGeneratedFile(file, text, temporaryDirectory = path.dirname(file)) {
   await fs.mkdir(temporaryDirectory, { recursive: true });
   const temporary = path.join(temporaryDirectory, `${path.basename(file)}.${randomUUID()}.tmp`);

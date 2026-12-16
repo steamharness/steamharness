@@ -29,7 +29,7 @@ async function fixture(t) {
   return { directory, file, node: path.join(directory, node) };
 }
 
-test('public Studio uses its host without a bundled manifest or download', async () => {
+test('Studio uses its host without a bundled manifest or download', async () => {
   const runtime = await resolveNodeRuntime({ env: {} });
   assert.equal(runtime.source, 'host');
   assert.equal(runtime.nodePath, process.execPath);

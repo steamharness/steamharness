@@ -8,7 +8,7 @@ SteamHarness is a TypeScript SDK, CLI, and workbench for AI projects you build a
 
 ## Get started
 
-Install Studio on Windows x64 and run the **Hello workflow** example. Local project development works without a SteamHarness account. The example uses fixed text and can run without a model API key.
+Run the **Hello workflow** example in SteamHarness Studio. Local development needs neither a SteamHarness account nor a model key for this example. Sign in to see your built-in models and use Store, or add a custom model in Settings. Studio asks for project access separately.
 
 [Studio installation](https://docs.steamharness.yuhe.space/en/guides/studio/installation/) · [Run your first project](https://docs.steamharness.yuhe.space/en/guides/quickstart/)
 

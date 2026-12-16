@@ -17,7 +17,6 @@ import { generatedAvatarUrl } from '../../shared/avatar-fallback/index.ts';
 
 await assertRuntime();
 const upstream = await assertUpstream();
-const platform = process.env.STEAMHARNESS_STUDIO_INTERNAL === '1';
 const titlebarOnly = process.env.STEAMHARNESS_UI_FOCUS === 'titlebar';
 const toolsToggleOnly = process.env.STEAMHARNESS_UI_FOCUS === 'tools-toggle';
 const steamChromeOnly = process.env.STEAMHARNESS_UI_FOCUS === 'steam-chrome';
@@ -1795,7 +1794,7 @@ export default executor;`);
       if (tool === 'assistant') { await assertAssistantFits(toolFrame, 'default'); }
       assert.equal((await partState()).panel.visible, false);
     }
-    check(`${language}: the ${platform ? 'enhanced' : 'public'} tools including the native terminal open in the right sidebar`);
+    check(`${language}: the Studio tools including the native terminal open in the right sidebar`);
 
     const tabList = page.locator('.studio-steam-tab-list');
     const toolTabs = tabList.locator('.studio-steam-tab:not([data-tab^="editor:"])');

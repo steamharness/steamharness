@@ -8,7 +8,6 @@ import path from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { buildProjectTemplateBundle } from '../scripts/project-template-bundle.mjs';
-import { stageOverlayExtension } from '../scripts/extension-overlay.mjs';
 
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/start-page.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const require = createRequire(import.meta.url);
@@ -607,7 +606,8 @@ test('New Project uses the registered extension after migration and reports an u
   assert.match(f.errors.pop(), /project-templates\.mjs/i);
   assert.equal(f.dialog, undefined);
 
-  await stageOverlayExtension(source, stage);
+  await rm(registered, { recursive: true });
+  await symlink(source, registered, process.platform === 'win32' ? 'junction' : 'dir');
   await f.execute('studio.createProject', 'workflow');
   assert.deepEqual(f.errors, []);
   assert.deepEqual(Array.from(f.dialog.templates, template => template.id), templateCatalog.map(template => template.id));

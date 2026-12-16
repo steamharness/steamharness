@@ -145,7 +145,7 @@ Explicit snapshots are also persisted by `runId`: resuming without `configuratio
 - Bot uses current configuration on the next turn. Durable agents stop the old worker after current tasks, queued inputs and approvals finish, then reload with the next input's parameters while preserving history, branches and recovery state.
 - Saving Kanban configuration updates both the main page and resource previews. HTML reads native values from `window.steamHarnessKanban.getConfiguration().params` and listens for `steamharness:kanban-configuration-change`. Previews with an explicit profile ID keep that reference; deleting the profile makes it unavailable.
 
-Business configuration does not load `.env`, use `.env.example`, or fall back to process variables. Existing project env and old Kanban profiles are not migrated. Enter values again in the panel. Server deployment, CI and internal Studio transport variables remain host managed.
+Business configuration does not load `.env`, use `.env.example`, or fall back to process variables. Existing project env and old Kanban profiles are not migrated. Enter values again in the panel. Server deployment, CI and Studio transport variables remain host managed.
 
 ## CLI and assistant tools
 

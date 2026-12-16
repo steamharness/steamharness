@@ -92,7 +92,7 @@ Change the example to `mode: "default"` to allow project overrides. Core project
 
 Use **Settings → Models** to add, edit, delete, and set a default model across workspaces. The host supplies each model's name, protocol, Base URL, model ID, and API key to execution. Third-party keys live in Studio SecretStorage and are excluded from project configuration, page state, ordinary conversation history, and exports. An empty key when editing keeps the saved key.
 
-Open-source Studio offers third-party models only: OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages. Hosts providing system AI automatically load every available built-in model from the account; no individual additions are needed. Execution rechecks account authorization and model availability without persisting proxy tokens.
+Studio loads built-in models available to your account. Custom models support OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages. Studio checks [project permissions](/en/guides/studio/models#project-permissions) and proxies model requests without sharing account tokens or saved model keys with projects. Server checks System AI access and quota at execution time.
 
 Studio groups built-in models above custom models in one table. Built-in names come from the catalogue; **Refresh built-in models** updates them. Built-in models cannot be manually added, edited or deleted. Custom models use a centered add/edit dialog. Any available model can be the default, whose reference is saved across windows. Account changes clear the previous catalogue; ordinary refresh failures preserve the current list with a retry message.
 

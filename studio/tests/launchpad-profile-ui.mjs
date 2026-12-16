@@ -83,7 +83,7 @@ export async function checkStudioNoticeAcknowledgement({ page, rows, t }) {
   assert.equal(await repeatedRow.count(), 1, 'a new failure after acknowledgement reopens the same row');
 }
 
-export async function checkTrayClearRead({ page, rows, t, enhanced }) {
+export async function checkTrayClearRead({ page, rows, t, hasAccountService }) {
   const cleared = rows.filter({ hasText: 'Already acknowledged workbench error' });
   const other = rows.filter({ hasText: 'Unrelated project error' });
   const repeated = rows.filter({ hasText: 'Repeated release compilation error' });
@@ -97,7 +97,7 @@ export async function checkTrayClearRead({ page, rows, t, enhanced }) {
     window.seedLegacyNotice('5000-other-scope','Other account history',{owner:'b'.repeat(64),read:true});
   });
   await cleared.locator('.codicon-mail-read').waitFor();
-  if (enhanced) { await hosted.waitFor(); }
+  if (hasAccountService) { await hosted.waitFor(); }
   await page.waitForFunction(() => window.trayState?.items.some(item => item.title === 'Unrelated project error'));
   assert.deepEqual(await page.evaluate(async () => {
     const before = window.trayState.count, actions = window.actions.length;
@@ -113,7 +113,7 @@ export async function checkTrayClearRead({ page, rows, t, enhanced }) {
   await cleared.waitFor({state:'detached'});
   await unreadNotice(other, t).waitFor();
   await unreadNotice(repeated, t).waitFor();
-  if (!enhanced) return;
+  if (!hasAccountService) return;
 
   await hosted.waitFor({state:'detached'});
   const invitation = rows.filter({hasText:'Dana'});
@@ -292,11 +292,11 @@ export async function checkProfileSections({ page, profile, frame, t, screenshot
   await favorites.click(); await panel.getByText('Saved message').waitFor(); assert.equal(await addFriend.isVisible(), false); await screenshot('profile');
 }
 
-export async function checkProfileAccountConnection({ page, profile, t, enhanced }) {
+export async function checkProfileAccountConnection({ page, profile, t, hasAccountService }) {
   const header = profile.locator('.lp-profile-header');
   const signIn = header.getByRole('button', { name: t('Sign in', '登录'), exact: true });
   const retry = header.getByRole('button', { name: t('Retry connection', '重试连接'), exact: true });
-  if (!enhanced) {
+  if (!hasAccountService) {
     await header.getByText(t('Local profile', '本机用户'), { exact: true }).waitFor();
     assert.equal(await header.getByRole('button').count(), 0);
     return;
@@ -336,7 +336,7 @@ export async function checkProfileAccountConnection({ page, profile, t, enhanced
   await profile.getByRole('tab', { name: t('Notifications', '通知'), exact: true }).click();
 }
 
-export async function checkProfileRowInteractions({ page, profile, t, enhanced, screenshot }) {
+export async function checkProfileRowInteractions({ page, profile, t, hasAccountService, screenshot }) {
   const tab = (en, zh) => profile.getByRole('tab', { name: t(en, zh), exact: true });
   const panel = profile.getByRole('tabpanel'), rows = panel.getByRole('listitem');
   const row = text => rows.filter({ hasText: text });
@@ -374,7 +374,7 @@ export async function checkProfileRowInteractions({ page, profile, t, enhanced, 
   await menu('Mark as read', '标为已读').click({ delay: 150 });
   await unread(mark).waitFor({ state: 'detached' });
   assert.equal(await notice.isVisible(), false);
-  if (!enhanced) return;
+  if (!hasAccountService) return;
 
   const time = 1741000000000;
   await page.evaluate(value => window.seedProfileRowCases(value), time);

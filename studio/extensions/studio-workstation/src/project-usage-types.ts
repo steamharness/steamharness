@@ -3,7 +3,7 @@ export type {
   KanbanUsage, EntryUsage, RuntimeUsage, ProjectUsageSnapshot,
 } from '@steamharness/project-info/local-usage';
 
-/** Resolved by the trusted enhanced host, not from the renderer or workspace file. */
+/** Resolved by the trusted Studio host, not from the renderer or workspace file. */
 export interface ManagedUsageTarget {
   instanceId: string;
   directory: string;

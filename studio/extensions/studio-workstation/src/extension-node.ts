@@ -18,9 +18,8 @@ import { activateServices } from './services/activate';
 import { registerStoreExtensions } from './store-extensions-node';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  const platform = true;
   const storage = context.globalStorageUri;
-  const desktopSessions = platform && vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName
+  const desktopSessions = vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName
     && storage && (storage.scheme === 'file' || storage.scheme === 'vscode-userdata') && isAbsolute(storage.fsPath)
     ? new LocalAccountSessions(join(localDataHome(), 'studio', 'desktop-auth')) : undefined;
   const modelsDirectory = desktopSessions ? join(localDataHome(), 'studio', 'user-models') : undefined;
@@ -28,11 +27,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   if (desktopSessions) context.subscriptions.push(desktopSessions);
   if (modelStorage) context.subscriptions.push(modelStorage);
   if (vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName && await vscode.commands.executeCommand('studio.internalIsLaunchpad').then(v => v === true, () => false)) {
-    registerDesktopLibraryPreview(context, studioAuthChannel, platform, process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL || DEFAULT_STEAMHARNESS_SERVER_URL, desktopSessions);
+    registerDesktopLibraryPreview(context, studioAuthChannel, true, process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL || DEFAULT_STEAMHARNESS_SERVER_URL, desktopSessions);
   }
   await activateNodeRuntime(context);
-  const account = await activateProjectAccount(context, run => withUserModelWriteLock(modelsDirectory ?? context.globalStorageUri.fsPath, run), platform,
-    platform ? process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL : undefined, value => createHash('sha256').update(value).digest('hex'), remoteAccessHandler(), desktopSessions,
+  const account = await activateProjectAccount(context, run => withUserModelWriteLock(modelsDirectory ?? context.globalStorageUri.fsPath, run), true,
+    process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL, value => createHash('sha256').update(value).digest('hex'), remoteAccessHandler(), desktopSessions,
     !vscode.env.remoteName && vscode.env.uiKind === vscode.UIKind.Desktop || usingStudioWeb() ? owner => new NodeAccountWorkspace(owner) : undefined,
     desktopSessions ? server=>nodeDeviceIdentity(join(localDataHome(),'studio','device-identities'),server,'studio',studioAuthChannel) : undefined,
     modelStorage);

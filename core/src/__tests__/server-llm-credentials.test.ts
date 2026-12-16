@@ -676,7 +676,7 @@ test("legacy LLM connection variables never become a system AI connection", asyn
   process.env.STEAMHARNESS_LLM_SERVER_TOKEN = "legacy-token";
   try {
     await assert.rejects(() => getServerLLMCredentials(), (error: unknown) => {
-      assert.match((error as Error).message, /System AI requires a Server connection.*--online ai/);
+      assert.match((error as Error).message, /System AI requires a Server connection.*--online ai.*SteamHarness Studio/);
       assert.deepEqual((error as { metadata?: Record<string, unknown> }).metadata?.steamHarnessI18n, {
         namespace: "common",
         key: "systemAiUnavailable",

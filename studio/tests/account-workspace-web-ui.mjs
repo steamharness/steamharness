@@ -70,17 +70,9 @@ const issuer = http.createServer((request, response) => {
 try {
   serverOrigin = `http://127.0.0.1:${await listen(issuer, '127.0.0.1')}`;
   const { directory: kernel } = await assertUpstream();
-  const layer = path.join(temp, 'layer.mjs'), storeFile = path.join(temp, 'store.mjs');
-  await writeFile(layer, `export const platform = true;
-    export function activate({ vscode, context }) {
-      for (const [name, value] of Object.entries({ getLaunchpadInbox: { connection: 'connected', items: [] },
-        getSocialSnapshot: { people: [], notices: [], favorites: [] }, hasUnreadNotices: false, markAllNoticesRead: true })) {
-        context.subscriptions.push(vscode.commands.registerCommand('studio.' + name, () => value));
-      }
-    }`);
+  const storeFile = path.join(temp, 'store.mjs');
   Object.assign(process.env, { HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData/Roaming'),
     XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local/share'), XDG_CACHE_HOME: path.join(home, '.cache'),
-    STEAMHARNESS_STUDIO_INTERNAL: '1', STEAMHARNESS_STUDIO_INTERNAL_MODULE: pathToFileURL(layer).href,
     STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL: serverOrigin });
   await mkdir(home);
   await build({ entryPoints: [path.join(studioExtension, 'src/account-workspace-data-node.ts')], bundle: true, platform: 'node', format: 'esm', outfile: storeFile });

@@ -19,16 +19,19 @@ description: "安装 Studio，或从源码启动工作站。"
 
 | 工具 | 要求 |
 | --- | --- |
-| Node.js | 24.18.0 或更新的 24.x |
+| Node.js | 24.22.3 或更新的 24.x，启用 Corepack |
 | npm | 11 或 12 |
 | Git、curl | 用于源码、子模块和下载 |
 | 原生编译工具 | macOS 使用 Xcode Command Line Tools；其他平台按 VS Code 源码构建要求准备 |
 
 ## 启动桌面工作站
 
-在开源仓的 `studio` 目录中执行：
+从仓库根目录准备 Core 和 CLI，再构建 Studio。独立检出默认连接官方服务，本地开发无需登录。
 
 ```sh
+corepack pnpm install --frozen-lockfile
+corepack pnpm run build
+cd studio
 npm ci
 npm run setup
 npm run build
@@ -45,7 +48,7 @@ npm run dev
 npm run dev:web
 ```
 
-在运行 Studio 的机器上，打开终端打印的 `localhost` 或 `127.0.0.1` 地址，无需配对。也可以在源码版桌面打开 **设置 → 远程访问 → 启动 Studio Web**。默认从 `3030` 到 `3040` 选择本机端口，可以用 `npm run dev:web -- --port 3050 --default-folder <项目目录>` 指定端口和项目。
+在运行 Studio 的机器上，打开终端打印的 `localhost` 或 `127.0.0.1` 地址，无需配对。也可以在桌面打开 **设置 → 远程访问 → 启动 Studio Web**。默认从 `3030` 到 `3040` 选择本机端口，可以用 `npm run dev:web -- --port 3050 --default-folder <项目目录>` 指定端口和项目。
 
 浏览器和桌面操作宿主机上的同一套项目文件与运行历史。浏览器独立保存账号、编辑器设置和扩展，不会镜像桌面窗口。项目无法嵌入时，按 Studio 的提示更新该项目的 SteamHarness CLI。
 
@@ -53,7 +56,7 @@ npm run dev:web
 
 ### 配对另一台设备
 
-1. 按下表配置 HTTPS，重启源码版 Studio。为工作台和预览分别配置不同的主机名。
+1. 按下表配置 HTTPS，重启 Studio。为工作台和预览分别配置不同的主机名。
 2. 在宿主机的 **设置 → 远程访问** 启动服务，选择远程地址，再点击 **生成配对码**。
 3. 在另一台设备上打开远程工作台，输入配对码并确认。扫码或打开配对链接会预填配对码，仍需手动确认。
 

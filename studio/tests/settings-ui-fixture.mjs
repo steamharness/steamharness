@@ -1,4 +1,4 @@
-import { build } from 'esbuild';
+import { build, stop } from 'esbuild';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
@@ -9,6 +9,7 @@ const compiled = await build({ stdin: { contents: `export { settingsState } from
   export { STEAMHARNESS_ICON_DATA_URI } from './upstream/vscode/src/vs/workbench/common/studioBranding';`,
   resolveDir: fileURLToPath(root), loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false,
   define: { __STEAMHARNESS_STUDIO_RUNTIME_VERSIONS__: JSON.stringify({ coreVersion: '0.2.7', cliVersion: '0.2.8' }) } });
+await stop();
 const require = createRequire(import.meta.url);
 const chinese = JSON.parse(await readFile(new URL('extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json', root), 'utf8'));
 

@@ -19,16 +19,19 @@ Install Node and the native build tools before building the workstation.
 
 | Tool | Requirement |
 | --- | --- |
-| Node.js | 24.18.0 or a newer 24.x release |
+| Node.js | 24.22.3 or a newer 24.x release, with Corepack enabled |
 | npm | 11 or 12 |
 | Git and curl | Source, submodules, and downloads |
 | Native build tools | Xcode Command Line Tools on macOS; VS Code source-build prerequisites on other platforms |
 
 ## Start the desktop workbench
 
-Run these commands in the open-source repository's `studio` directory:
+From the repository root, build Core and CLI before Studio. A standalone checkout uses the official services by default. Local development does not require sign-in.
 
 ```sh
+corepack pnpm install --frozen-lockfile
+corepack pnpm run build
+cd studio
 npm ci
 npm run setup
 npm run build
@@ -45,7 +48,7 @@ Source setup needs access to package registries and download hosts. Fix the erro
 npm run dev:web
 ```
 
-On the machine running Studio, open the printed `localhost` or `127.0.0.1` address. No pairing is required. You can also choose **Settings → Remote Access → Start Studio Web** in the desktop build from source. Studio picks a local port from `3030` to `3040` by default. To choose a port and project, run `npm run dev:web -- --port 3050 --default-folder <project-directory>`.
+On the machine running Studio, open the printed `localhost` or `127.0.0.1` address. No pairing is required. You can also choose **Settings → Remote Access → Start Studio Web** in the desktop app. Studio picks a local port from `3030` to `3040` by default. To choose a port and project, run `npm run dev:web -- --port 3050 --default-folder <project-directory>`.
 
 The browser and desktop use the same project files and run history on the host. The browser keeps its own sign-in, editor settings, and extensions; it does not mirror the desktop window. If Studio cannot embed a project, follow its prompt to update the project's SteamHarness CLI.
 
@@ -53,7 +56,7 @@ The browser needs access to `*.vscode-cdn.net` to load Webviews such as Settings
 
 ### Pair another device
 
-1. Configure HTTPS using the table below, then restart the source launcher. Use separate hostnames for the remote workbench and project previews.
+1. Configure HTTPS using the table below, then restart Studio. Use separate hostnames for the remote workbench and project previews.
 2. On the host, open **Settings → Remote Access**, start the service, select the remote address, and choose **Generate pairing code**.
 3. On the other device, open the remote workbench, enter the code, and confirm. A QR scan or pairing link fills in the code but still requires confirmation.
 
