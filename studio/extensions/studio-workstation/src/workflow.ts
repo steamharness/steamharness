@@ -21,6 +21,7 @@ import { bindProjectBrowserOpen, openBrowserLink } from './workflow-browser-open
 import { bindProjectDownload } from './workflow-download';
 import { bindProjectUsage } from './workflow-project-usage';
 import { openProjectUserSettings } from './workflow-user-settings';
+import { conversationViewer } from './conversation-viewer';
 import { ProjectFileIcons } from './workflow-file-icons';
 import { bindProjectResourceCards, type ResourceCardResult } from './workflow-resource-cards';
 import type { ProjectIcons } from './project-icons';
@@ -425,6 +426,16 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       };
       const storeUpdateTimer = setInterval(() => { if (panel.visible) void publishStoreUpdate(); }, 60_000);
       listeners.push({ dispose: () => { clearInterval(storeUpdateTimer); clearInterval(upgradePoll); } });
+      const showViewer = account.platform && project.projectType === 'bot';
+      let lastViewer: ReturnType<typeof conversationViewer> | undefined;
+      const publishViewer = (force = false) => {
+        if (!showViewer || closed || !frameLoaded) return;
+        const viewer = conversationViewer(account.getState());
+        if (!force && lastViewer?.signedIn === viewer.signedIn && lastViewer.avatarUrl === viewer.avatarUrl) return;
+        lastViewer = viewer;
+        void panel.webview.postMessage({ type: 'workflow-host', studioViewer: viewer });
+      };
+      if (showViewer) listeners.push(account.onDidChange(() => publishViewer()));
       listeners.push({ dispose: () => traceBinding.dispose() }, clipboardBinding, pickerBinding, pathOpenBinding, browserOpenBinding, downloadBinding, fileIconsBinding, resourceBinding, usageBinding, panel.webview.onDidReceiveMessage(message => {
         if (message?.type === 'workflow-store-update' && message.version === 1) {
           if (!closed && panel.visible && !project.assistant && project.uri.startsWith('file:')) {
@@ -495,6 +506,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           void publishStoreUpdate();
           usageBinding.clear();
           frameLoaded = true;
+          publishViewer(true);
           if (botPanelPending) openBotPanel(botPanelPending);
           const entry = 'reveal' in panel ? workspaces.get(panel) : undefined;
           if (entry?.close === close) { entry.loaded = true; }

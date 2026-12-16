@@ -1,4 +1,5 @@
 .message-error { margin: 12px 0; }
+.message-error.project-access-notice { color: var(--vscode-descriptionForeground, var(--vscode-foreground)); }
 .request-error-alert:not([hidden]) { display: flex; align-items: flex-start; gap: 8px; }
 .request-error-content { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .request-error-close { flex: none; margin-left: auto; color: inherit; }

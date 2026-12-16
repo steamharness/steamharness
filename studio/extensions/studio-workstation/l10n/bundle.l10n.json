@@ -1381,5 +1381,9 @@
   "No project permissions granted.": "No project permissions granted.",
   "Could not revoke project access.": "Could not revoke project access.",
   "Update the project CLI to use Studio account or model access.": "Update the project CLI to use Studio account or model access.",
+  "Authorization cancelled: {0}.": "Authorization cancelled: {0}.",
+  "Authorization cancelled: System AI.": "Authorization cancelled: System AI.",
+  "Project access denied: {0}.": "Project access denied: {0}.",
+  "Cannot access project permissions. Check the Studio data folder and try again.": "Cannot access project permissions. Check the Studio data folder and try again.",
   "Project access was denied.": "Project access was denied."
 }

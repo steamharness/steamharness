@@ -35,13 +35,15 @@ async function fixture(t, source, env = { uiKind: 1 }) {
     }`,
     './workflow-runtime-node': 'export function createProjectRuntime() { return {}; }',
     './workflow-auth': `export const studioAuthChannel = 'dev';
-      export async function activateProjectAccount(context, writeLock, _platform, _server, _digest, _remote, sessions, _workspace, _device, modelStorage) {
+      export async function activateProjectAccount(context, writeLock, _platform, _server, _digest, _remote, sessions, _workspace, _device, modelStorage, grantStorage) {
         context.usesLocalSessions = !!sessions;
+        context.grantStorageDirectory = grantStorage?.directory;
         context.modelStorageDirectory = modelStorage?.directory;
         if (context.globalStorageUri) context.modelLockDirectory = await writeLock(() => undefined);
         return { getConnection() {}, getState() { return { status: 'signed-out' }; } };
       }`,
     './user-models-node': `export class LocalUserModelStorage { constructor(directory) { this.directory = directory; } }
+      export class LocalProjectGrantStorage extends LocalUserModelStorage {}
       export function withUserModelWriteLock(directory) { return directory; }`,
     './node-runtime-host': `export async function activateNodeRuntime() {}`,
   };
@@ -116,6 +118,7 @@ for (const [label, env, expectLocal] of [
     assert.equal(context.usesLocalSessions, expectLocal);
     const modelsDirectory = expectLocal ? path.join(homedir(), '.steamharness', 'studio', 'user-models') : undefined;
     assert.equal(context.modelStorageDirectory, modelsDirectory);
+    assert.equal(context.grantStorageDirectory, path.join(expectLocal ? path.join(homedir(), '.steamharness', 'studio') : directory, 'project-access'));
     assert.equal(context.modelLockDirectory, modelsDirectory ?? directory);
   });
 }

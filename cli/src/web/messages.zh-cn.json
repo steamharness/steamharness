@@ -1,5 +1,7 @@
 {
   "Upgrade": "升级",
+  "Cancelled": "已取消",
+  "Denied": "已拒绝",
   "Upgrade to {0}": "升级到 {0}",
   "Downloading update…": "正在下载更新…",
   "Download complete": "下载完成",

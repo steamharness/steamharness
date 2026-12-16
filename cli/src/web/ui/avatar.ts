@@ -3,6 +3,7 @@ import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar
 import type { AccountState } from '../workflow-auth-client';
 import { hostedAppearance, type AvatarProject } from './studio-project-appearance';
 import { iconHtml } from './ui';
+import { t } from '../localization';
 
 const rendered = new WeakMap<HTMLElement, { src?: string }>();
 let projectKey = '', projectSource = '';
@@ -38,6 +39,27 @@ function updateAvatar(root: HTMLElement, src?: string, fallbackIcon = 'account')
 
 export function updateUserAvatar(root: HTMLElement, account?: AccountState): void {
   updateAvatar(root, accountAvatarUrl(account));
+}
+
+// Keep host presentation separate from account state used for project access.
+let studioViewer: { signedIn: boolean; avatarUrl?: string } | undefined;
+export function setStudioViewer(value: unknown): void {
+  if (!value || typeof value !== 'object' || document.body.dataset.accountHost !== 'true' || document.body.dataset.remoteViewer === 'true') return;
+  const { version, signedIn, avatarUrl } = value as Record<string, unknown>;
+  if (version !== 1 || typeof signedIn !== 'boolean') return;
+  if (signedIn && (typeof avatarUrl !== 'string' || avatarUrl.length > 1024 * 1024 ||
+    !/^data:image\/(?:(?:png|jpe?g|gif|webp);base64,[a-z0-9+/]+=*|svg\+xml,%3Csvg%20[^\s]+)$/i.test(avatarUrl))) return;
+  studioViewer = { signedIn, avatarUrl: signedIn ? avatarUrl as string : undefined };
+  for (const avatar of document.querySelectorAll<HTMLElement>('.message-avatar.user-avatar')) updateConversationAvatar(avatar);
+}
+
+export function updateConversationAvatar(root: HTMLElement, account?: AccountState): void {
+  if (!studioViewer || document.body.dataset.accountHost !== 'true' || document.body.dataset.remoteViewer === 'true') {
+    updateUserAvatar(root, account);
+    return;
+  }
+  updateAvatar(root, studioViewer.avatarUrl);
+  root.title = root.ariaLabel = studioViewer.signedIn ? t('SteamHarness Account') : t('Sign in to SteamHarness');
 }
 
 export function updateProjectAvatar(root: HTMLElement, project: AvatarProject): void {

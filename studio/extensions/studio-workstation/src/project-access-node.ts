@@ -5,13 +5,23 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { Capability, GrantTarget, ProjectGrants } from './project-grants';
+import type { Capability, GrantDecision, GrantTarget, ProjectGrants } from './project-grants';
+import { t } from './localization';
 import type { Connection } from './workflow-auth-client';
 import type { StudioUserSettings } from './user-settings';
 import type { ConfiguredAgentModel } from './user-model-types';
 
 const nonce = () => randomBytes(32).toString('hex');
 const forbidden = () => { throw new Error('Access denied'); };
+class ProjectPermissionError extends Error {
+  constructor(readonly decision: Exclude<GrantDecision,'allowed'> | 'storage', readonly capability: Capability) {
+    const label = {account:t('Project account'),system:t('System AI'),custom:t('Custom models'),background:t('Background model use')}[capability];
+    super(decision === 'cancelled' ? capability === 'system' ? t('Authorization cancelled: System AI.') : t('Authorization cancelled: {0}.', label)
+      : decision === 'denied' ? t('Project access denied: {0}.', label)
+      : decision === 'storage' ? t('Cannot access project permissions. Check the Studio data folder and try again.')
+      : t('Project access was denied.'));
+  }
+}
 const endpoint = (base: string, route: string) => {
   const origin = new URL(base);
   const url = new URL(base.replace(/\/+$/, '') + route);
@@ -72,11 +82,17 @@ export async function projectAccess(options: AccessOptions) {
   let projectKey=nonce(), aiKey=nonce(), requests = new AbortController();
   const invalidate = () => { requests.abort(); requests = new AbortController(); };
   const unwatch = grants?.watch(invalidate,target);
-  const allowed = async (capability: Capability, interactive = !background) => {
+  const allowed = async (capability: Capability, interactive = !background, report = false) => {
     if (signal.aborted || !await options.current()) return false;
     if (background && !await grants?.allows(target,'background',false,signal)) return false;
-    const ok = trustedBuiltin && !background || !!await grants?.allows(target,capability,interactive && !background,signal);
-    return ok && !signal.aborted && await options.current();
+    if (trustedBuiltin && !background) return true;
+    if (!grants) return false;
+    const decision = await grants.decide(target,capability,interactive && !background,signal).catch(() => {
+      throw new ProjectPermissionError('storage', capability);
+    });
+    if (signal.aborted || !await options.current()) return false;
+    if (report && decision !== 'allowed') throw new ProjectPermissionError(decision, capability);
+    return decision === 'allowed';
   };
   async function catalog(connection: Connection, abort: AbortSignal) {
     const response = await fetcher(endpoint(connection.serverUrl,'/api/ai/catalog'), {redirect:'error',credentials:'omit',signal:abort,
@@ -118,7 +134,7 @@ export async function projectAccess(options: AccessOptions) {
       const {userId,email,displayName}=data.profile;
       return json({profile:{userId,email,displayName}});
     } else if (token===aiKey && ai && req.method==='GET' && !url.search && ['/api/ai/catalog','/api/ai/usage'].includes(path)) {
-      if (!await allowed('system') || token!==aiKey || !ai) return forbidden();
+      if (!await allowed('system', !background, true) || token!==aiKey || !ai) return forbidden();
       if (path==='/api/ai/catalog') {
         const records = await catalog(ai,requestSignal());
         if (token!==aiKey) return forbidden();
@@ -140,12 +156,12 @@ export async function projectAccess(options: AccessOptions) {
         const item=entry.model;
         anthropic=item.apiKind==='anthropic-messages';
         const suffix=anthropic ? '/messages' : item.apiKind==='openai-completions' ? '/chat/completions' : '/responses';
-        if (model!==item.model || path!==customRoute(item)+suffix || !await allowed('custom') || custom.get(item.id)!==entry) return forbidden();
+        if (model!==item.model || path!==customRoute(item)+suffix || !await allowed('custom', !background, true) || custom.get(item.id)!==entry) return forbidden();
         targetUrl=endpoint(anthropic ? item.baseUrl.replace(/\/v1\/?$/,'') : item.baseUrl, (anthropic?'/v1':'')+suffix);
         key=item.apiKey;
       } else {
         const record=Array.from(system.values()).find(item=>item.key===token);
-        if (!record || !ai || !record.models.includes(model) || !await allowed('system') || system.get(record.id)!==record) return forbidden();
+        if (!record || !ai || !record.models.includes(model) || !await allowed('system', !background, true) || system.get(record.id)!==record) return forbidden();
         anthropic=record.providerType==='anthropic';
         const suffix=anthropic?'/messages':'/responses';
         if (path!==`/system/v1${suffix}`) return forbidden();
@@ -166,7 +182,17 @@ export async function projectAccess(options: AccessOptions) {
     else res.end();
   }
   const server=createServer({requestTimeout:30_000},(req,res)=>{
-    void route(req,res).catch(()=>{ if (res.headersSent) res.destroy(); else {res.writeHead(403);res.end();} });
+    void route(req,res).catch(error=>{
+      if (res.headersSent || res.destroyed) { res.destroy(); return; }
+      if (!(error instanceof ProjectPermissionError)) { res.writeHead(403); res.end(); return; }
+      const code = `studio_project_access_${error.decision}`;
+      // Core reads the Server envelope; custom providers read error.message.
+      // Never include raw upstream or filesystem errors in either representation.
+      res.writeHead(403,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      const errCode = error.decision === 'cancelled' ? 40301 : error.decision === 'denied' ? 40302 : 403;
+      res.end(JSON.stringify({errCode,errMessage:error.message,data:{code,capability:error.capability},
+        error:{type:'permission_error',code,message:error.message}}));
+    });
   });
   server.listen(0,'127.0.0.1');
   await once(server,'listening');

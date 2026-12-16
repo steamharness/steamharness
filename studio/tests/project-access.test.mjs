@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import chinese from '../extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json' with {type:'json'};
 import test from 'node:test';
 import { build } from 'esbuild';
 
-const bundle = await build({stdin:{contents:`export * from './project-access-node'; export * from './project-grants';`,
+const bundle = await build({stdin:{contents:`export * from './project-access-node'; export * from './project-grants'; export * from './localization'; export * from './conversation-viewer';`,
   resolveDir: fileURLToPath(new URL('../extensions/studio-workstation/src/', import.meta.url))},
   bundle:true,write:false,platform:'node',format:'cjs'});
 const mod = {exports:{}};
@@ -34,6 +35,41 @@ test('permission is bound to account, canonical directory, origin and requested 
   for (const change of [{id:'other'},{directory:'/copy'},{source:'store'}]) assert.equal(await ask({...target,...change}),false);
   for (const capability of ['account','system','background']) assert.equal(await ask(target,capability),false);
   f.switchOwner();assert.equal(await ask(target),false);assert.deepEqual(await f.grants.list(),[]);
+});
+test('conversation identity contains only the avatar; account roles and credentials stay in the host',()=>{
+  const avatarUrl='data:image/webp;base64,YWJj';
+  const user={userId:'private-identity',displayName:'Name',email:'name@example.test',avatarUrl};
+  const state={...connection,user,status:'authenticated'};
+  assert.deepEqual(mod.exports.conversationViewer(state), {version:1,signedIn:true,avatarUrl});
+  assert.deepEqual(mod.exports.conversationViewer({...state,status:'signed-out'}),{version:1,signedIn:false});
+  const unsafe=mod.exports.conversationViewer({...state,user:{...user,avatarUrl:'https://example.test/avatar?token=secret'}});
+  assert.match(unsafe.avatarUrl,/^data:image\/svg/);
+  assert.doesNotMatch(JSON.stringify(unsafe), /private-identity|token|example.test/);
+});
+
+test('cancel and deny return distinct localized results without reaching either model service', async t=>{
+  const f=fixture(t); let calls=0;
+  const relay=await projectAccess({...f,target,current:async()=>true,fetcher:async()=>{calls++;throw Error('not expected');}});
+  const [,ai]=relay.auth(undefined,connection);
+  const [model]=relay.settings(settings).agent.models;
+  t.after(()=>mod.exports.configureLocalization({},'en'));
+  for (const zh of [false,true]) {
+    mod.exports.configureLocalization(zh?chinese:{},zh?'zh-CN':'en');
+    for(const cancel of [true,false]) {
+      f.select(cancel?undefined:zh?'拒绝':'Deny');
+      for(const [response,label] of [[await request(ai.serverUrl+'/api/ai/catalog',ai.accessToken),zh?'系统 AI':'System AI'],
+        [await request(model.baseUrl+'/chat/completions',model.apiKey,model.model),zh?'自定义模型':'Custom models']]) {
+        const body = await response.json();
+        assert.equal(response.status,403);
+        assert.equal(body.errCode,cancel?40301:40302);
+        assert.equal(body.errMessage,zh?(cancel?`已取消本次${label}${label==='系统 AI'?' ':''}授权。`:`已拒绝此项目使用${label}。`):
+          (cancel?`Authorization cancelled: ${label}.`:`Project access denied: ${label}.`));
+        assert.equal(body.error.message,body.errMessage);
+        assert.doesNotMatch(JSON.stringify(body),/original|HTTP 403|invalid response/);
+      }
+    }
+  }
+  assert.equal(calls,0); assert.deepEqual(await f.grants.list(),[]);
 });
 test('custom requests use a scoped endpoint, enforce the selected model and deny a revoked grant',async t=>{
   const f=fixture(t), calls=[];

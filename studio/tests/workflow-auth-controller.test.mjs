@@ -12,7 +12,7 @@ import { build } from 'esbuild';
 const compiled = await build({ stdin: { resolveDir: process.cwd(), contents: `
   export { AccountController, studioAuthChannel } from './extensions/studio-workstation/src/workflow-auth.ts';
   export { LocalAccountSessions } from './extensions/studio-workstation/src/account-sessions-node.ts';
-  export { LocalUserModelStorage, withUserModelWriteLock } from './extensions/studio-workstation/src/user-models-node.ts';
+  export { LocalUserModelStorage, LocalProjectGrantStorage, withUserModelWriteLock } from './extensions/studio-workstation/src/user-models-node.ts';
 ` }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const compiledUserSettings = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-user-settings.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const require = createRequire(import.meta.url);
@@ -124,6 +124,7 @@ async function fixture(t, { signedIn = true, sessionCookie, platform = true, con
   const localSessions = localStoragePath ? new module.exports.LocalAccountSessions(localStoragePath) : undefined;
   const modelsDirectory = localStoragePath && path.join(localStoragePath, 'user-models');
   const modelStorage = modelsDirectory ? new module.exports.LocalUserModelStorage(modelsDirectory) : undefined;
+  const grantStorage = localStoragePath ? new module.exports.LocalProjectGrantStorage(path.join(localStoragePath, 'project-access')) : undefined;
   const modelWriteLock = modelsDirectory ? run => module.exports.withUserModelWriteLock(modelsDirectory, run) : undefined;
   const unavailable = () => { if (localSessions) throw new Error('OS keychain is unavailable'); };
   const context = { extension: { packageJSON: { version: '0.1.0' } }, subscriptions: [], secrets: {
@@ -135,7 +136,7 @@ async function fixture(t, { signedIn = true, sessionCookie, platform = true, con
     },
     store: async (key, value) => { unavailable(); saved.set(key, value); }, delete: async key => { unavailable(); saved.set(key, undefined); }, onDidChange: secretsChanged.event } };
   const controller = new module.exports.AccountController(context, modelWriteLock, platform, serverUrl, value => createHash('sha256').update(value).digest('hex'),
-    undefined, localSessions, workspaceFactory, undefined, modelStorage);
+    undefined, localSessions, workspaceFactory, undefined, modelStorage, grantStorage);
   await controller.initialize();
   let closed = false;
   const close = () => {
@@ -143,6 +144,7 @@ async function fixture(t, { signedIn = true, sessionCookie, platform = true, con
     closed = true;
     controller.dispose();
     modelStorage?.dispose();
+    grantStorage?.dispose();
     localSessions?.dispose();
   };
   t.after(close);
@@ -454,6 +456,33 @@ const customModel = {
   id: 'custom', name: 'Custom', model: 'example-model', source: 'third-party',
   apiKind: 'openai-responses', baseUrl: 'https://example.test/v1', apiKey: 'test-custom-model-key',
 };
+
+test('Always allow, cross-window revocation and reopen never consult the OS keyring', async t => {
+  const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-grants-'));
+  t.after(() => rm(localStoragePath,{recursive:true,force:true,maxRetries:3}));
+  const options = {localStoragePath,signedIn:false};
+  const first = await fixture(t,options), second = await fixture(t,options);
+  const target = {id:'project',name:'Example',directory:path.join(localStoragePath,'example'),source:'source'};
+  const signal = new AbortController().signal;
+  first.vscode.window.showWarningMessage = async () => 'Always allow';
+  assert.equal(await first.controller.grants.allows(target,'system',true,signal),true);
+  const file=path.join(localStoragePath,'project-access/grants.json');
+  const rows=JSON.parse(await readFile(file,'utf8'));
+  assert.deepEqual(Object.keys(rows[0]).sort(),['capability','directory','id','name','owner']);
+  if(process.platform!=='win32') assert.equal((await stat(file)).mode & 0o077,0);
+  assert.equal(await second.controller.grants.allows(target,'system',false,signal),true);
+  assert.equal(await second.controller.grants.allows(target,'custom',false,signal),false);
+  const {promise:revoked,resolve} = Promise.withResolvers();
+  const stop = first.controller.grants.watch(resolve,target);
+  await second.controller.grants.revoke(rows[0].id);
+  await Promise.race([revoked,delay(3000,undefined,{ref:false}).then(()=>assert.fail('Missing cross-window revocation'))]);
+  stop();
+  assert.equal(await first.controller.grants.allows(target,'system',false,signal),false);
+  first.close(); second.close();
+  const reopened=await fixture(t,options);
+  assert.equal((await reopened.controller.grants.list()).length,0);
+  for(const host of [first,second,reopened]) assert.deepEqual(host.secretReads,[]);
+});
 
 test('launchpad and project settings share durable models even when their keychains are unavailable', async t => {
   const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-desktop-models-'));

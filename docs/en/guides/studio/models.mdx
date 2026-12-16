@@ -44,6 +44,8 @@ Unless Studio has verified a built-in project, it asks before the project first 
 
 Review or revoke access in **Settings → Permissions → Project access**. Schedules and IM also need permission for background use. Without it, background jobs skip the protected operation. Changing the account, directory, or source requires a new grant.
 
+**Always allow** saves the grant locally without using the system keyring. **Cancel** and **Deny** save nothing. Retry the action to request access again. The conversation avatar reflects your Studio sign-in, not the project's access to your account.
+
 Older CLI versions still support local development. To use protected features, update the project's Core and CLI when prompted. These permissions only control access through Studio. They don't affect the project's own models or isolate local code.
 
 ## Troubleshooting

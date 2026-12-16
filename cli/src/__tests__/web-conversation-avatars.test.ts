@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Project } from '../web/workflow-types';
 import type { AccountState } from '../web/workflow-auth-client';
-import { accountAvatarUrl, updateProjectAvatar, updateUserAvatar } from '../web/ui/avatar';
+import { accountAvatarUrl, setStudioViewer, updateConversationAvatar, updateProjectAvatar, updateUserAvatar } from '../web/ui/avatar';
+import { projectAccessNotice } from '../web/ui/request-error';
 import { AccountPanel } from '../web/ui/account';
 import { generatedAvatarUrl } from '@steamharness/avatar-fallback';
 
@@ -64,6 +65,37 @@ it('keeps message avatars in the requested positions, opens their identities, an
   emit(changed, { status: 'signed-out', serverUrl: '', revision: 2 });
   expect(user.querySelector('img')).toBeNull(); expect(user.querySelector('.codicon-account')).not.toBeNull();
   window.dispatchEvent(new Event('pagehide'));
+});
+
+it('shows a Studio viewer independently of project login and clears old avatars on sign-out', () => {
+  const button = document.createElement('button'); button.className = 'message-avatar user-avatar'; document.body.append(button);
+  const projectAccount: AccountState = { status:'signed-out', serverUrl:'', revision:0 };
+  const viewer = {version:1,signedIn:true,avatarUrl:'data:image/webp;base64,YQ=='};
+  try {
+    document.body.dataset.accountHost = 'true';
+    setStudioViewer(viewer);
+    expect(button.querySelector('img')?.src).toBe(viewer.avatarUrl);
+    updateConversationAvatar(button,projectAccount);
+    expect(button.querySelector('img')?.src).toBe(viewer.avatarUrl);
+    expect(projectAccount.status).toBe('signed-out');
+    setStudioViewer({...viewer,avatarUrl:'https://untrusted.invalid/avatar'});
+    expect(button.querySelector('img')?.src).toBe(viewer.avatarUrl);
+    setStudioViewer({...viewer,avatarUrl:'data:image/png;base64,Yg=='});
+    expect(button.querySelector('img')?.src).toBe('data:image/png;base64,Yg==');
+    setStudioViewer({version:1,signedIn:false});
+    updateConversationAvatar(button,account);
+    expect(button.querySelector('img')).toBeNull();
+    document.body.dataset.remoteViewer='true';
+    setStudioViewer(viewer); updateConversationAvatar(button,account);
+    expect(button.querySelector('img')?.src).toBe('http://localhost:7126/storage/avatar.png');
+  } finally { delete document.body.dataset.accountHost; delete document.body.dataset.remoteViewer; }
+});
+
+it('never relabels a real HTTP 403 as a project authorization choice', () => {
+  expect(projectAccessNotice('已取消本次系统 AI 授权。')).toBe('Cancelled');
+  expect(projectAccessNotice('Project access denied: Custom models.')).toBe('Denied');
+  expect(projectAccessNotice('Permission declined',40302)).toBe('Denied');
+  expect(projectAccessNotice('SteamHarness Server returned an invalid response (HTTP 403).',403)).toBeUndefined();
 });
 
 it('ignores image events from an old account and retains a fallback on broken images', () => {

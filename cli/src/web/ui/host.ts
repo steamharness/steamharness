@@ -1,6 +1,7 @@
 import { bindStudioProjectAppearance } from './studio-project-appearance';
 import { t } from '../localization';
 import { AccountPanel } from './account';
+import { setStudioViewer } from './avatar';
 import { restoreSignInReturn } from './account-return';
 import { readRemoteViewerProfile, withRemoteViewerProfile } from './remote-viewer-profile';
 import { BrowserConnection, ConnectionError } from './connection';
@@ -223,6 +224,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
   };
   addEventListener('message', event => {
     if (window.parent === window || event.source !== window.parent || event.data?.type !== 'workflow-host') { return; }
+    if (event.data.studioViewer !== undefined) setStudioViewer(event.data.studioViewer);
     if (event.data.keyboardVersion !== undefined) keyboard.enable(event.data.keyboardVersion);
     if (event.data.windowChrome && (event.data.windowChrome.active === true || windowChrome)) {
       (windowChrome ??= new ProjectWindowChrome(message => window.parent.postMessage(message, '*'))).update(event.data.windowChrome);

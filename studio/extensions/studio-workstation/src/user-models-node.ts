@@ -8,15 +8,14 @@ import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { renameWithRetry, removeWithRetry } from './filesystem-node';
 import { t } from './localization';
 import { USER_MODELS_SECRET, type UserModelStorage } from './user-models';
-
-const MODELS_FILE = 'models.json';
+import { grantStorageKey, type GrantStorage } from './project-grants';
 
 function isUserPrivate(info: Stats): boolean {
   return process.platform === 'win32' || (info.mode & 0o077) === 0 && info.uid === process.getuid?.();
 }
 
-/** User-wide desktop configuration, including custom model credentials. */
-export class LocalUserModelStorage implements UserModelStorage, vscode.Disposable {
+/** One owner-only, atomically replaced file per category of host settings. */
+class LocalSettingsFile implements vscode.Disposable {
   private readonly file: string;
   private readonly changes = new vscode.EventEmitter<{ key: string }>();
   readonly onDidChange = this.changes.event;
@@ -24,22 +23,23 @@ export class LocalUserModelStorage implements UserModelStorage, vscode.Disposabl
   private changeTimer?: ReturnType<typeof setTimeout>;
   private disposed = false;
 
-  constructor(private readonly directory: string) {
-    this.file = path.join(directory, MODELS_FILE);
+  constructor(private readonly directory: string, private readonly filename: string,
+    private readonly key: string, private readonly readError: () => string) {
+    this.file = path.join(directory, filename);
   }
 
   private async prepare(): Promise<void> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const info = await lstat(this.directory);
-    if (!info.isDirectory() || !isUserPrivate(info)) throw new Error(t('Unable to read saved models.'));
+    if (!info.isDirectory() || !isUserPrivate(info)) throw new Error(this.readError());
     if (this.watcher || this.disposed) return;
     try {
       // Watch the directory so other windows see atomic replacements of the file.
       const watcher = this.watcher = watch(this.directory, { persistent: false }, (_event, name) => {
-        if (this.changeTimer || (name !== null && name !== MODELS_FILE)) return;
+        if (this.changeTimer || (name !== null && name !== this.filename)) return;
         this.changeTimer = setTimeout(() => {
           this.changeTimer = undefined;
-          this.changes.fire({ key: USER_MODELS_SECRET });
+          this.changes.fire({ key: this.key });
         }, 25);
       });
       watcher.on('error', () => {
@@ -55,7 +55,7 @@ export class LocalUserModelStorage implements UserModelStorage, vscode.Disposabl
     await this.prepare();
     try {
       const info = await lstat(this.file);
-      if (!info.isFile() || !isUserPrivate(info)) throw new Error(t('Unable to read saved models.'));
+      if (!info.isFile() || !isUserPrivate(info)) throw new Error(this.readError());
       return await readFile(this.file, 'utf8');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
@@ -79,6 +79,18 @@ export class LocalUserModelStorage implements UserModelStorage, vscode.Disposabl
     this.watcher?.close();
     clearTimeout(this.changeTimer);
     this.changes.dispose();
+  }
+}
+
+export class LocalUserModelStorage extends LocalSettingsFile implements UserModelStorage {
+  constructor(directory: string) {
+    super(directory, 'models.json', USER_MODELS_SECRET, () => t('Unable to read saved models.'));
+  }
+}
+
+export class LocalProjectGrantStorage extends LocalSettingsFile implements GrantStorage {
+  constructor(directory: string) {
+    super(directory, 'grants.json', grantStorageKey, () => t('Cannot read project permissions.'));
   }
 }
 

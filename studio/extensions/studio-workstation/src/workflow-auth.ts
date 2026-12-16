@@ -15,7 +15,7 @@ import { readStudioRuntimeVersions, settingsState, settingsViewState, updateSett
 import type { SettingsOpenOptions, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState, StudioProductInfo, StudioRuntimeVersions } from './settings-types';
 import type { ProjectSidebar } from './project-sidebar';
 import { UserModels, USER_MODELS_SECRET, type UserModelStorage } from './user-models';
-import { ProjectGrants } from './project-grants';
+import { ProjectGrants, type GrantStorage } from './project-grants';
 import type { UserModelCatalogProvider, UserModelWriteLock } from './user-model-types';
 import type { RemoteAccessHandler, RemoteAccessAction } from './remote-access-types';
 import type { AccountSessions } from './account-sessions-node';
@@ -89,7 +89,8 @@ export class AccountController implements vscode.Disposable {
     private readonly serverUrl = DEFAULT_STEAMHARNESS_SERVER_URL, private readonly digest?: (value: string) => string,
     private readonly remoteAccess?: RemoteAccessHandler, private readonly sessions: AccountSessions = context.secrets,
     private readonly workspaceFactory?: (owner: string) => AccountWorkspace,
-    private readonly nativeDevice?: (server: string) => Promise<DeviceIdentity>, modelStorage: UserModelStorage = context.secrets) {
+    private readonly nativeDevice?: (server: string) => Promise<DeviceIdentity>, modelStorage: UserModelStorage = context.secrets,
+    grantStorage?: GrantStorage) {
     const localModels = modelStorage !== context.secrets;
     this.userModels = new UserModels(modelStorage, () => { this.modelChanges.fire(); this.publishSettings(); },
       modelWriteLock, localModels ? context.secrets : undefined);
@@ -122,8 +123,8 @@ export class AccountController implements vscode.Disposable {
         this.previousSession = session;
       }
     });
-    if (digest) {
-      this.grants = new ProjectGrants(context.secrets, () => digest(this.grantOwner()), digest, vscode.window, () => this.scheduleSettings(), modelWriteLock);
+    if (digest && grantStorage) {
+      this.grants = new ProjectGrants(grantStorage, () => digest(this.grantOwner()), digest, vscode.window, () => this.scheduleSettings(), modelWriteLock);
       this.grantSubject = this.grantOwner();
       this.disposables.push(this.grants);
     }
@@ -1061,8 +1062,8 @@ export class AccountController implements vscode.Disposable {
 export async function activateProjectAccount(context: vscode.ExtensionContext, modelWriteLock?: UserModelWriteLock, platform = false,
   serverUrl?: string, digest?: (value: string) => string, remoteAccess?: RemoteAccessHandler, sessions?: AccountSessions,
   workspaceFactory?: (owner: string) => AccountWorkspace, nativeDevice?: (server: string) => Promise<DeviceIdentity>,
-  modelStorage?: UserModelStorage): Promise<AccountController> {
-  const account = new AccountController(context, modelWriteLock, platform, serverUrl, digest, remoteAccess, sessions, workspaceFactory, nativeDevice, modelStorage);
+  modelStorage?: UserModelStorage, grantStorage?: GrantStorage): Promise<AccountController> {
+  const account = new AccountController(context, modelWriteLock, platform, serverUrl, digest, remoteAccess, sessions, workspaceFactory, nativeDevice, modelStorage, grantStorage);
   context.subscriptions.push(account);
   await account.initialize();
   return account;

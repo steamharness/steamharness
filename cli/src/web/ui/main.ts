@@ -25,7 +25,7 @@ import { openBotSettings } from './bot-settings';
 import { requestAction } from './action-dialog';
 import { fileSelectionOptions } from './image-cropper';
 import { ConversationForkDialog } from './conversation-fork-dialog';
-import { renderRequestError, RequestErrorAlert } from './request-error';
+import { projectAccessNotice, renderRequestError, RequestErrorAlert } from './request-error';
 import { isExecutionError } from './execution-error';
 import { ContentSearch } from './content-search';
 import { ConversationOutput } from './conversation-output';
@@ -47,7 +47,7 @@ import { conversationHistoryStatus, updateHistoryStatus, updateConversationRunni
 import { compareHistoryPins, historyItemPinned } from '../history-pins';
 import { HistoryMenu, historyMenuItems, placeHistoryRow } from './history-menu';
 import { bindProjectReload, bindStoreUpdate, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
-import { updateProjectAvatar, updateUserAvatar } from './avatar';
+import { updateProjectAvatar, updateConversationAvatar } from './avatar';
 import './style.css';
 import {
   projectParameters,
@@ -1256,7 +1256,10 @@ function initialize(): void {
 
   function updateMessageMetadata(view: MessageView): void {
     const message = view.message;
-    const status = message.cancelRequested ? t('Stopping...') : message.status === 'sending' ? t('Sending') : message.pendingInput ? t("Awaiting confirmation") : message.status === 'running' ? activeAgentActivity(message)?.label ?? t("Responding") : message.status === 'aborted' ? t("Stopped") : message.status === 'failed' ? t("Failed") : '';
+    const accessNotice = message.status === 'failed' && document.body.dataset.accountHost === 'true'
+      ? projectAccessNotice(message.error, message.report?.result?.error?.metadata?.errCode ?? message.report?.error?.metadata?.errCode) : undefined;
+    view.error.classList.toggle('project-access-notice', !!accessNotice);
+    const status = message.cancelRequested ? t('Stopping...') : message.status === 'sending' ? t('Sending') : message.pendingInput ? t("Awaiting confirmation") : message.status === 'running' ? activeAgentActivity(message)?.label ?? t("Responding") : message.status === 'aborted' ? t("Stopped") : message.status === 'failed' ? accessNotice ?? t("Failed") : '';
     const seconds = Math.round((message.status === 'running' ? Date.now() - (message.createdAt ?? Date.now()) : message.durationMs ?? 0) / 1000);
     const duration = message.durationMs !== undefined || message.status === 'running' ? t("Duration {0}{1}s", seconds >= 60 ? `${Math.floor(seconds / 60)}m ` : '', seconds % 60) : '';
     const usage = message.tokenUsage?.display ? message.tokenUsage.run : undefined;
@@ -1289,7 +1292,7 @@ function initialize(): void {
     }
     view.message = message;
     view.cards?.update(cards);
-    if (message.role === 'user') { updateUserAvatar(view.avatar, state?.account); }
+    if (message.role === 'user') { updateConversationAvatar(view.avatar, state?.account); }
     else { updateProjectAvatar(view.avatar, state!.project); }
     view.root.classList.toggle('streaming', message.status === 'running' || message.status === 'sending');
     view.root.querySelector<HTMLElement>('.message-actions')!.hidden = message.role === 'assistant' && !messageSettled(message);

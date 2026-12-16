@@ -1381,5 +1381,9 @@
   "No project permissions granted.": "暂无已授权的项目。",
   "Could not revoke project access.": "无法撤销项目授权。",
   "Update the project CLI to use Studio account or model access.": "请升级项目 CLI 后再使用 Studio 账号或模型。",
+  "Authorization cancelled: {0}.": "已取消本次{0}授权。",
+  "Authorization cancelled: System AI.": "已取消本次系统 AI 授权。",
+  "Project access denied: {0}.": "已拒绝此项目使用{0}。",
+  "Cannot access project permissions. Check the Studio data folder and try again.": "无法读写项目授权记录，请检查 Studio 数据目录的权限后重试。",
   "Project access was denied.": "项目未获得授权。"
 }

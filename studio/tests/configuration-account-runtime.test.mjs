@@ -82,7 +82,7 @@ async function fixture(t, { restricted, platform = true, connection = first, ai,
   const changeAi = value => { ai = value; emit(); };
   const getAiConnection = () => ai ?? (status === 'authenticated' ? connection : undefined);
   const account = {
-    grants: { watch: () => () => {}, allows: async () => true },
+    grants: { watch: () => () => {}, decide: async () => 'allowed' },
     getUserAgentModels: () => [{source:'third-party',id:'custom',name:'Sample',model:'sample',apiKind:'openai-responses',baseUrl:'https://provider.invalid/v1',apiKey:'raw-custom-secret'}],
     platform, getConnection: () => connection ?? undefined, getAiConnection, getUserAgentModelAttributes: () => undefined,
     onDidChange: callback => { listeners.add(callback); return { dispose: () => listeners.delete(callback) }; },

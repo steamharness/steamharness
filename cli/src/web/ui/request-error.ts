@@ -4,6 +4,14 @@ import './request-error.css';
 const rendered = new WeakMap<HTMLElement, string>();
 const detailLimit = 16_000;
 
+// A local prompt is not an upstream HTTP authentication error. Older reports
+// only carry the rendered message, so match the complete host wording there.
+export function projectAccessNotice(message?: string, code?: unknown) {
+  if (!message) return;
+  if (code === 40301 || /^(?:Authorization cancelled: (?:System AI|Custom models)\.|已取消本次(?:系统 AI ?|自定义模型)授权。)$/.test(message)) return t('Cancelled');
+  if (code === 40302 || /^(?:Project access denied: (?:System AI|Custom models)\.|已拒绝此项目使用(?:系统 AI|自定义模型)。)$/.test(message)) return t('Denied');
+}
+
 /** Dismissing an alert changes its visibility, not the validation result. */
 export class RequestErrorAlert {
   private readonly content = document.createElement('div');

@@ -7,7 +7,7 @@ import { activate as activateWorkstation } from './extension';
 import { createProjectRuntime } from './workflow-runtime-node';
 import { activateProjectAccount, studioAuthChannel } from './workflow-auth';
 import { nodeDeviceIdentity } from '../../../../shared/server-auth/node';
-import { LocalUserModelStorage, withUserModelWriteLock } from './user-models-node';
+import { LocalProjectGrantStorage, LocalUserModelStorage, withUserModelWriteLock } from './user-models-node';
 import { activateNodeRuntime } from './node-runtime-host';
 import { remoteAccessHandler, usingStudioWeb } from './remote-access-node';
 import { LocalAccountSessions } from './account-sessions-node';
@@ -24,6 +24,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ? new LocalAccountSessions(join(localDataHome(), 'studio', 'desktop-auth')) : undefined;
   const modelsDirectory = desktopSessions ? join(localDataHome(), 'studio', 'user-models') : undefined;
   const modelStorage = modelsDirectory ? new LocalUserModelStorage(modelsDirectory) : undefined;
+  const grantStorage = storage && isAbsolute(storage.fsPath) ? new LocalProjectGrantStorage(
+    desktopSessions ? join(localDataHome(), 'studio', 'project-access') : join(storage.fsPath, 'project-access')) : undefined;
+  if (grantStorage) context.subscriptions.push(grantStorage);
   if (desktopSessions) context.subscriptions.push(desktopSessions);
   if (modelStorage) context.subscriptions.push(modelStorage);
   if (vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName && await vscode.commands.executeCommand('studio.internalIsLaunchpad').then(v => v === true, () => false)) {
@@ -34,7 +37,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL, value => createHash('sha256').update(value).digest('hex'), remoteAccessHandler(), desktopSessions,
     !vscode.env.remoteName && vscode.env.uiKind === vscode.UIKind.Desktop || usingStudioWeb() ? owner => new NodeAccountWorkspace(owner) : undefined,
     desktopSessions ? server=>nodeDeviceIdentity(join(localDataHome(),'studio','device-identities'),server,'studio',studioAuthChannel) : undefined,
-    modelStorage);
+    modelStorage, grantStorage);
   registerStoreExtensions(context, () => account.getState().serverUrl || process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL || DEFAULT_STEAMHARNESS_SERVER_URL);
   const runtime = createProjectRuntime(context, account);
   return activateWorkstation(context, runtime, account, activateServices);

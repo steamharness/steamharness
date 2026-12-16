@@ -66,7 +66,7 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
   const listeners = new Set(), errors = [], commands = [], opened = [], disposed = [];
   const account = {
     platform: true,
-    grants: { watch() { return () => {}; }, allows: async (target, scope) => target.id === projectId && scope === 'account' },
+    grants: { watch() { return () => {}; }, decide: async (target, scope) => target.id === projectId && scope === 'account' ? 'allowed' : 'denied' },
     getConnection: () => connection,
     getUserAgentModelAttributes: () => undefined,
     getState: () => ({ serverUrl: connection?.serverUrl ?? first.serverUrl }),
