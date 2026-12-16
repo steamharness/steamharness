@@ -11,7 +11,8 @@ import { pinnedKernel } from './helpers/pinned-kernel.mjs';
 import { kernelLock } from './helpers/kernel-lock.mjs';
 
 const file = 'src/vs/workbench/browser/parts/editor/studioStart.ts';
-const compiled = await build({ entryPoints: [path.join(ROOT, 'upstream/vscode', file)], bundle: true, platform: 'browser', format: 'iife',
+const compiled = await build({ stdin: { contents: `export * from './parts/editor/studioStart'; export { LaunchpadLibrary } from './studioLaunchpadLibrary';`,
+  resolveDir: path.join(ROOT, 'upstream/vscode/src/vs/workbench/browser') }, bundle: true, platform: 'browser', format: 'iife',
   globalName: 'studioStart', loader: { '.css': 'empty' }, write: false });
 
 for (const language of ['en', 'zh-cn']) test(`native overview renders current projects and folders in ${language}`, async t => {
@@ -28,7 +29,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   const { window } = dom, { document } = window;
   window._VSCODE_NLS_LANGUAGE = language;
   window.IntersectionObserver = class { observe() {} disconnect() {} };
-  const { StudioStartView } = window.eval(`${compiled.outputFiles[0].text}\nstudioStart;`);
+  const { StudioStartView, LaunchpadLibrary } = window.eval(`${compiled.outputFiles[0].text}\nstudioStart;`);
   const folder = { uri: 'file:///documents/files', name: 'files', path: '/documents/files' };
   const lastOpened = 1_785_000_000_000;
   const directoryUsage = { part: 'directory', measuredAt: lastOpened,
@@ -194,8 +195,21 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   assert.equal(element.querySelector('.studio-start-empty, .lp-detail-actions, .lp-detail-runtime, .lp-detail-entries'), null);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.some(([command, uri]) => command === 'studio.internalProjectRuntimeDependencies' && uri === folder.uri), false);
-  const bot = { ...folder, uri: 'file:///folder-bots/instance.code-workspace', name: 'Files - reviewer', managed: true, projectType: 'bot', projectId: entryId };
+  const bot = { ...folder, kind: 'workspace', uri: 'file:///folder-bots/instance.code-workspace', name: 'Files - reviewer', managed: true,
+    projectType: 'bot', projectId: entryId, avatarUrl, description: zh ? '文件夹 Bot 分身' : 'Folder Bot' };
+  state.recent.push({ uri: bot.uri, lastOpened: lastOpened + 60000 });
   state.workspaceFolders = [bot]; service.change();
+  await new Promise(resolve => setImmediate(resolve));
+  const library = new LaunchpadLibrary((en, cn) => zh ? cn : en, { hoverService: { setupDelayedHover: () => ({ dispose() {} }) }, readRuntimeDependencies: async () => [] });
+  t.after(() => library.dispose());
+  library.update([{ ...bot, lastOpened: state.recent.at(-1).lastOpened, windowId: 1 }], [], true, '');
+  library.show(bot.uri);
+  const facts = root => ['.lp-detail-title', '.lp-detail-description', '.lp-detail-facts', '.lp-detail-runtime h2']
+    .map(selector => root.querySelector(selector)?.textContent);
+  assert.deepEqual(facts(element), facts(library.element));
+  assert.equal(element.querySelector('.lp-detail-mark img').getAttribute('src'), avatarUrl);
+  assert.deepEqual(calls.filter(([name, uri]) => name === 'studio.internalProjectRuntimeDependencies' && uri === bot.uri),
+    [['studio.internalProjectRuntimeDependencies', bot.uri, bot.projectId, true]]);
   assert.equal(element.querySelector('.lp-detail-title').textContent, bot.name);
   assert.equal(element.querySelector('.lp-detail-type').textContent, zh ? 'Bot 分身' : 'Bot instance');
   assert.equal(element.querySelector('.lp-detail-location').textContent, folder.path);

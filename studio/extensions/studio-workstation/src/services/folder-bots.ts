@@ -7,6 +7,7 @@ import { canonicalDirectory, folderBotId, FolderBotStore, sameFolderBot, type Fo
 import { copyFolderBotProfile, exportFolderBotTemplate, parseFolderBotTemplate } from './folder-bot-template.ts';
 import { editFolderBotProfile, folderBotProfileSummary } from './folder-bot-profile-ui.ts';
 import { imRecord } from './im-web-app.ts';
+import type { FolderBotWorkspace } from '../project-sidebar-types.ts';
 import type { InternalAccount, InternalLayerHost, LocalProject, SidebarProjectSource, VscodeQuickPickItem, VscodeUri } from './vscode-types.ts';
 
 const assistantId = 'a3aca697-b086-459b-84e4-d357ad2d9fb2';
@@ -381,11 +382,9 @@ export class FolderBots {
     const [rows, workspaces] = await Promise.all([this.store.list(), this.store.workspaceIds()]);
     const active = new Set(rows.map(row => row.id));
     const parents = await this.parentUris(rows, recent);
-    const projects = await Promise.all(rows.map(async row => ({ uri: this.uri(this.store.workspace(row.id)), kind: 'workspace', managed: true,
-      parentUri: parents.get(row.directory) ?? this.uri(row.directory), name: row.name, path: row.directory, projectType: 'bot', lastOpened: row.createdAt,
-      description: this.t('文件夹 Bot 分身', 'Folder Bot'),
+    const projects = await Promise.all(rows.map(async row => ({ ...await this.workspaceDetails(row),
+      parentUri: parents.get(row.directory) ?? this.uri(row.directory),
       missing: await canonicalDirectory(row.directory).catch(() => undefined) !== row.directory,
-      ...(row.source.kind === 'project' && { projectId: row.source.projectId, ...await this.libraryIdentity(this.uri(row.source.directory)) }),
     })));
     const hiddenUris = new Set(workspaces.filter(id => !active.has(id)).map(id => this.uri(this.store.workspace(id))));
     const activeUris = new Set(projects.map(project => project.uri));
@@ -393,6 +392,12 @@ export class FolderBots {
       if (typeof uri === 'string' && generatedFolderBotWorkspace(uri) && !activeUris.has(uri)) hiddenUris.add(uri);
     }
     return { projects, hiddenUris: [...hiddenUris] };
+  }
+
+  private async workspaceDetails(row: FolderBot): Promise<FolderBotWorkspace> {
+    return { uri: this.uri(this.store.workspace(row.id)), kind: 'workspace', managed: true, projectType: 'bot',
+      name: row.name, path: row.directory, description: this.t('文件夹 Bot 分身', 'Folder Bot'),
+      ...(row.source.kind === 'project' && { projectId: row.source.projectId, ...await this.libraryIdentity(this.uri(row.source.directory)) }) };
   }
 
   private async libraryIdentity(uri: string) {
@@ -408,7 +413,7 @@ export class FolderBots {
     return new Set(directories.filter(directory => directory !== undefined));
   }
 
-  private sidebarProject(saved: FolderBot | undefined, root: string, managed = false): SidebarProjectSource {
+  private sidebarProject(saved: FolderBot | undefined, root: string, managed?: FolderBotWorkspace): SidebarProjectSource {
     const { vscode, account } = this.host;
     const checkWorkspace = async () => {
       if (!saved || this.store.root !== root || (managed && vscode.workspace.workspaceFolders?.length !== 1) || !(await this.sidebarDirectories()).has(saved.directory)) {
@@ -418,11 +423,7 @@ export class FolderBots {
       return saved;
     };
     return { title: saved?.name ?? this.t('文件夹 Bot', 'Folder Bot'),
-      workspace: () => {
-        if (!managed || !saved || this.store.root !== root) return;
-        return { uri: this.uri(this.store.workspace(saved.id)), directory: saved.directory, name: saved.name,
-          ...(saved.source.kind === 'project' && { projectId: saved.source.projectId }) };
-      },
+      workspace: () => this.store.root === root ? managed : undefined,
       check: () => this.inCurrentAccount(async () => { await this.check(await checkWorkspace()); }),
       load: signal => this.inCurrentAccount(async () => {
         const row = await checkWorkspace();
@@ -451,8 +452,11 @@ export class FolderBots {
     if (this.isManagedUri(uri) || generatedFolderBotWorkspace(uri)) {
       await this.host.account?.waitForWorkspaceAccount?.();
       const root = this.store.root;
-      const row = await this.inCurrentAccount(() => this.fromUri(uri)).catch(() => undefined);
-      sidebar.overrideAssistant?.(this.sidebarProject(this.store.root === root ? row : undefined, root, true), { exclusive: true });
+      const bound = await this.inCurrentAccount(async () => {
+        const row = await this.fromUri(uri);
+        if (row) return this.sidebarProject(row, root, await this.workspaceDetails(row));
+      }).catch(() => undefined);
+      sidebar.overrideAssistant?.(bound && this.store.root === root ? bound : this.sidebarProject(undefined, root), { exclusive: true });
       return;
     }
     if (!sidebar.setWorkspaceProjects || !workspaceFolders?.some(({ uri }) => uri.scheme === 'file')) return;

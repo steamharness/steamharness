@@ -3,9 +3,15 @@ import type { WebAppBinding } from './web-app-types';
 export type SidebarProjectType = 'bot' | 'kanban' | 'workflow';
 export interface FolderBotWorkspace {
   uri: string;
-  directory: string;
+  kind: 'workspace';
+  managed: true;
+  projectType: 'bot';
+  path: string;
   name: string;
+  description: string;
   projectId?: string;
+  avatarUrl?: string;
+  artwork?: { accentColor: string };
 }
 
 export interface SidebarProjectEntry {

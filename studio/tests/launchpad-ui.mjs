@@ -470,7 +470,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
         window.remoteScan = new Promise(resolve=>{window.releaseRemoteScan=resolve;});
         window.instanceScan = new Promise(resolve=>{window.releaseInstanceScan=resolve;});
         window.publishReloadHistory = () => {
-          const history = [{uri:instance.uri,kind:'workspace',label:id}, {...parent,label:parent.name}, {...stale,label:staleId}, {...other,label:other.name}, {...ordinary,label:ordinary.name}];
+          const history = [{uri:instance.uri,kind:'workspace',label:id,managed:true,lastOpened:1785000000000}, {...parent,label:parent.name,lastOpened:1}, {...stale,label:staleId}, {...other,label:other.name}, {...ordinary,label:ordinary.name}];
           window.setScopedProjectWindow(77,owner,true,config.fsPath,false);
           window.updateAccount({status:'checking',scopeKey:owner,workspaceOwner:owner});
           start.state = {...state,workspaceOwner:owner,workspaceRestoring:false,recent:history};
@@ -1226,7 +1226,9 @@ try {
       assert.equal(frames.length,1,JSON.stringify(frames));
       assert.deepEqual(frames[0].slice(1,-1).map(([name])=>name), ['Source','Second','Ordinary','Remote bot']);
       await index.locator('.lp-index-toggle').click();
-      await index.getByText('Assistant',{exact:true}).waitFor();
+      await index.getByText('Assistant',{exact:true}).click();
+      const lastOpened = await page.evaluate(lang => new Date(1785000000000).toLocaleString(lang), language);
+      await page.locator('.lp-detail-facts').getByText(lastOpened, { exact: true }).waitFor();
       await page.evaluate(()=>{window.cleanup();}); assert.deepEqual(errors,[]); await page.close();
       console.log(stem+': stable sidebar throughout cached preview, account history, native windows, remote projects and Bot catalogue'); continue;
     }

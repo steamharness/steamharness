@@ -217,11 +217,11 @@ test('the overview uses only the bound instance of the current single-folder wor
   const workspace = uri(path.resolve('folder-bots', `${id}.code-workspace`)).toString();
   const other = uri(path.resolve('other.code-workspace')).toString();
   const folder = uri(directory).toString();
-  f.folderBot = { uri: workspace, name: 'Files - reviewer', directory, projectId: id };
+  f.folderBot = { uri: workspace, name: 'Files - reviewer', path: directory, projectId: id, kind: 'workspace', managed: true, projectType: 'bot',
+    avatarUrl: 'data:image/svg+xml,%3Csvg%2F%3E', description: 'Folder Bot', artwork: { accentColor: '#613d9b' } };
   f.setWorkspace([folder], workspace);
   await f.execute('studio.refreshStart');
-  assert.deepEqual((await f.state()).workspaceFolders, [{ uri: workspace, name: f.folderBot.name, path: directory,
-    managed: true, projectType: 'bot', projectId: id }]);
+  assert.deepEqual((await f.state()).workspaceFolders, [f.folderBot]);
   for (const [folders, file] of [[[folder], other], [[folder]], [[folder, 'file:///other'], workspace], [['file:///other'], workspace]]) {
     f.setWorkspace(folders, file);
     await f.execute('studio.refreshStart');

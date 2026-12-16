@@ -256,8 +256,8 @@ export class StudioStartController implements vscode.Disposable {
     // Keep discovery rooted in the real folder, but key the overview and usage by the selected instance.
     const bot = !this.state.workspaceRestoring && this.projects.getFolderBotWorkspace?.();
     if (bot && bot.uri === vscode.workspace.workspaceFile?.toString() && this.state.workspaceFolders.length === 1
-      && this.state.workspaceFolders[0].uri === vscode.Uri.file(bot.directory).toString()) {
-      this.state.workspaceFolders = [{ uri: bot.uri, name: bot.name, path: bot.directory, managed: true, projectType: 'bot', projectId: bot.projectId }];
+      && this.state.workspaceFolders[0].uri === vscode.Uri.file(bot.path).toString()) {
+      this.state.workspaceFolders = [bot];
     }
     const local = new Set(this.state.projects.map(project => project.uri));
     for (const uri of this.storeUpdates.keys()) if (!local.has(uri)) this.storeUpdates.delete(uri);

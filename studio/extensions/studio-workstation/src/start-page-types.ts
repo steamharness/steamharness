@@ -1,4 +1,5 @@
 import type { RecentProject } from './projects';
+import type { FolderBotWorkspace } from './project-sidebar-types';
 import type { StartRecommendationsState } from './start-page-recommendations-types';
 
 export interface StartTemplate {
@@ -61,7 +62,7 @@ export interface StudioStartState {
   workspaceRestoring?: boolean;
   labels: Record<string, string>;
   hasWorkspace: boolean;
-  workspaceFolders: { uri: string; name: string; path: string; managed?: true; projectType?: 'bot'; projectId?: string }[];
+  workspaceFolders: Array<{ uri: string; name: string; path: string } | FolderBotWorkspace>;
   projects: StartProject[];
   recommendations?: StartRecommendationsState;
   recent: Array<RecentProject & { current: boolean }>;

@@ -16,7 +16,8 @@ import { InMemoryStorageService } from './src/vs/platform/storage/common/storage
 const changes = new Emitter(), calls = window.calls = [], delay = ms => new Promise(r => setTimeout(r, ms));
 const authority = 'fixture', folder = uri => URI.from({scheme:'vscode-remote',authority,path:uri});
 const known = {uri:'file:///known',kind:'folder',label:'Known Bot',lastOpened:1,projectType:'bot',distribution:'source',artwork:{},projectName:'Known Bot'};
-const start = {state:{platform:true,canCreate:true,recent:[known]},onDidChange:changes.event,setVisible(){}};
+const bot = {uri:'file:///folder-bots/reviewer.code-workspace',kind:'workspace',managed:true,name:'Reviewer',parentUri:known.uri,path:'/known',projectType:'bot'};
+const start = {state:{platform:true,canCreate:true,recent:[known,{uri:bot.uri,kind:'workspace',managed:true,label:'Instance',lastOpened:1785000000000}]},onDidChange:changes.event,setVisible(){}};
 window.otherState = () => { start.state.busy = !start.state.busy; changes.fire(); };
 const notices = {onDidChange:Event.None,list:()=>[],hasUnread:()=>false,refresh(){}};
 const commands = {onDidExecuteCommand:Event.None,async executeCommand(id,arg,record,pinned) {
@@ -27,7 +28,7 @@ const commands = {onDidExecuteCommand:Event.None,async executeCommand(id,arg,rec
   }
   if(id==='studio.internalGetAccountMenuState') return {status:'signed-out',hasAccount:false};
   if(id==='studio.internalListBuiltinProjects') return {projects:[]};
-  if(id==='studio.listLibraryExtraProjects') { await delay(60); return {projects:[],hiddenUris:['file:///hidden.code-workspace']}; }
+  if(id==='studio.listLibraryExtraProjects') { await delay(60); return {projects:[bot],hiddenUris:['file:///hidden.code-workspace']}; }
   if(id==='studio.internalDetectProjectTypes') { await delay(350); window.detectionDone=performance.now(); return arg.map(uri=>({...known,uri,projectName:uri.endsWith('unknown')?'Discovered Bot':'Known Bot'})); }
   if(id==='studio.internalReadLibraryActivity'||id==='studio.listFolderBotActions') return [];
 }};
@@ -68,6 +69,11 @@ try {
       await page.locator('[data-key="pin:vscode-remote://fixture/known"]').click();
       const pins=page.locator('.lp-index-pinned'); await pins.getByRole('button',{name:'Known Bot',exact:true}).waitFor();
       await pins.getByRole('button',{name:'Unpin: Known Bot',exact:true}).click(); await pins.waitFor({state:'detached'});
+      const instance = page.locator('[data-key="index:vscode-remote://fixture/folder-bots/reviewer.code-workspace"]');
+      if (!await instance.isVisible()) await page.locator('.lp-index-toggle').first().click();
+      await instance.click();
+      const opened = await page.evaluate(() => new Date(1785000000000).toLocaleString('en'));
+      await page.locator('.lp-detail-facts').getByText(opened,{exact:true}).waitFor();
     }
     console.log(`${scenario}: first correct card ${metrics.first} ms; verified open ${metrics.open} ms; slow declaration finished ${metrics.done} ms`);
   }

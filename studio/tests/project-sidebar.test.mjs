@@ -131,10 +131,12 @@ test('a managed window binds the chosen Bot even when library commands conflict'
   const subscriptions = [];
   t.after(() => subscriptions.forEach(item => item.dispose()));
   const entry = { directory: source, projectId, entryId: 'review', defaultEntry: true, type: 'bot', folderContext: true };
+  const avatarUrl = 'data:image/svg+xml,%3Csvg%2F%3E';
   await activateServices({ context: { subscriptions, globalStorageUri: vscode.Uri.file(home) }, vscode, sidebar, output: f.output, remoteProjects: {},
     account: { workspace: () => account, async waitForWorkspaceAccount() { account = { owner }; },
       registerModelCatalogProvider: () => disposable, registerSectionProvider: () => disposable },
     projects: { async localAssistantDirectory() { assert.fail('must not select the built-in assistant'); },
+      async libraryIdentity(uri) { assert.equal(uri, vscode.Uri.file(source).toString()); return { avatarUrl, accentColor: '#613d9b' }; },
       async readSidebarEntries(directory) { assert.equal(directory, source); return [entry]; },
       async inspect(paths) {
         assert.deepEqual(paths, [source]);
@@ -150,7 +152,8 @@ test('a managed window binds the chosen Bot even when library commands conflict'
   const { project } = f.sessions[0];
   assert.deepEqual([project.id, project.entryId, project.uri], [projectId, 'review', workspaceFile.toString()]);
   assert.deepEqual(project.folderBot, { id: selected.id, directory: folder, background: false });
-  assert.deepEqual(sidebar.folderBotWorkspace, { uri: project.uri, name: selected.name, directory: folder, projectId });
+  assert.deepEqual(sidebar.folderBotWorkspace, { uri: project.uri, kind: 'workspace', managed: true, projectType: 'bot', name: selected.name,
+    path: folder, projectId, description: 'Folder Bot', avatarUrl, artwork: { accentColor: '#613d9b' } });
   account = { owner: 'local' };
   assert.equal(sidebar.folderBotWorkspace, undefined);
   view.dispose();
