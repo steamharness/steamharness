@@ -26,7 +26,9 @@ Each start-page card represents one aggregate project and opens `defaultEntry`. 
 
 The open button creates a new tab each time, including for the current entry. Tabs retain independent page state and drafts and can restore after restart. Tabs for the same project share a host process, which is released after the last native tab closes.
 
-The **Open Project Window** view lists only the current project. It survives tool switches and refreshes after declaration changes; manual refresh is also available. Tab titles use “Project / Entry”; the version belongs to the whole project.
+The **Open Project Window** view lists only the current project, even when you switch tools. An entry shows an avatar only if it has its own `projectCard`. Tab titles use “Project / Entry”. The version belongs to the whole project.
+
+After you add or remove an entry in `steamharness.json` and save, Studio updates the library details, the sidebar list and the open **Project windows** panel. Existing tabs stay open. If a new entry is missing, check its declaration and file path, then refresh manually.
 
 ## Read Trace
 
