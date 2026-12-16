@@ -418,6 +418,11 @@ export class FolderBots {
       return saved;
     };
     return { title: saved?.name ?? this.t('文件夹 Bot', 'Folder Bot'),
+      workspace: () => {
+        if (!managed || !saved || this.store.root !== root) return;
+        return { uri: this.uri(this.store.workspace(saved.id)), directory: saved.directory, name: saved.name,
+          ...(saved.source.kind === 'project' && { projectId: saved.source.projectId }) };
+      },
       check: () => this.inCurrentAccount(async () => { await this.check(await checkWorkspace()); }),
       load: signal => this.inCurrentAccount(async () => {
         const row = await checkWorkspace();
@@ -501,7 +506,16 @@ export class FolderBots {
   }
 }
 
-export async function registerFolderBots(host: InternalLayerHost): Promise<FolderBots | undefined> {
+export function reserveUnavailableFolderBot({ vscode, sidebar }: InternalLayerHost) {
+  if (!sidebar || !generatedFolderBotWorkspace(vscode.workspace.workspaceFile?.toString())) return;
+  const zh = vscode.env.language.toLowerCase().startsWith('zh');
+  const unavailable = async () => { throw new Error(zh ? '无法加载这个 Bot 分身。请重新打开工作区。' : 'Could not load this folder Bot. Reopen the workspace.'); };
+  sidebar.overrideAssistant?.({ title: zh ? '文件夹 Bot' : 'Folder Bot', load: unavailable, check: unavailable }, { exclusive: true });
+}
+
+export async function registerFolderBots(host: InternalLayerHost,
+  registerCommands: (setup: (service: InternalLayerHost) => void) => void | Promise<void> = setup => setup(host),
+): Promise<FolderBots | undefined> {
   const { vscode, context, projects } = host;
   const storage = context.globalStorageUri;
   const browser = vscode.env.uiKind === 2;
@@ -519,12 +533,14 @@ export async function registerFolderBots(host: InternalLayerHost): Promise<Folde
     if ((browser || expected !== undefined) && expected !== (owner() ?? null)) return;
     return bots.inCurrentAccount(run);
   };
-  context.subscriptions.push(
-    vscode.commands.registerCommand('studio.listLibraryExtraProjects', (recent, owner) => inScope(owner, () => bots.list(recent))),
-    vscode.commands.registerCommand('studio.listFolderBotActions', (project, owner) => inScope(owner, () => bots.actions(project))),
-    vscode.commands.registerCommand('studio.runFolderBotAction', (uri, action, owner) => inScope(owner, () => bots.run(uri, action))),
-    vscode.commands.registerCommand('studio.internalResolveFolderBotUsage', uri => bots.inCurrentAccount(() => bots.usageTarget(uri))),
-  );
+  // Bind the window first. Library command conflicts can roll back independently of its Bot.
   await bots.registerSidebar();
+  await registerCommands(({ context }) => {
+    const register = (id: string, handler: (...args: unknown[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(id, handler));
+    register('studio.listLibraryExtraProjects', (recent, owner) => inScope(owner, () => bots.list(recent)));
+    register('studio.listFolderBotActions', (project, owner) => inScope(owner, () => bots.actions(project)));
+    register('studio.runFolderBotAction', (uri, action, owner) => inScope(owner, () => bots.run(uri, action)));
+    register('studio.internalResolveFolderBotUsage', uri => bots.inCurrentAccount(() => bots.usageTarget(uri)));
+  });
   return bots;
 }

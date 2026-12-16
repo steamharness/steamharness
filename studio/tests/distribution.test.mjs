@@ -135,7 +135,7 @@ test('preparation restores only the recorded, unstaged product from the previous
   assert.equal(git(['status', '--porcelain'], upstream), '');
 });
 
-test('overlay entrypoints retain the registered extension identity when Node resolves their files', async t => {
+test('preparation replaces the legacy overlay link with the shared extension and its own entrypoint', async t => {
   const { root, upstream, source } = await fixture(t);
   const manifest = { name: 'studio-workstation', publisher: 'studio', version: '0.1.0', engines: { vscode: '^1.140.0' },
     main: './dist/extension.js', browser: './dist/extension-web.js', activationEvents: [],
@@ -144,6 +144,9 @@ test('overlay entrypoints retain the registered extension identity when Node res
   await fs.mkdir(path.join(source, 'node_modules/vscode'), { recursive: true });
   await fs.writeFile(path.join(source, 'node_modules/vscode/index.js'), 'module.exports = { owner: module.parent.filename };');
   await fs.writeFile(path.join(source, 'dist/extension.js'), 'module.exports = require("vscode");');
+  const legacy = path.join(root, '.studio/extension-with-overlay');
+  await fs.mkdir(legacy, { recursive: true });
+  await fs.symlink(legacy, path.join(upstream, 'extensions/studio-workstation'), process.platform === 'win32' ? 'junction' : 'dir');
   const overlay = path.join(root, 'config/overlay.json');
   await fs.writeFile(overlay, '{}');
   const previous = process.env;
@@ -151,6 +154,7 @@ test('overlay entrypoints retain the registered extension identity when Node res
   t.after(() => { process.env = previous; });
   await prepareDistribution(root);
   const registered = await fs.realpath(path.join(upstream, 'extensions/studio-workstation'));
+  assert.equal(registered, await fs.realpath(source));
   const owner = execFileSync(process.execPath, ['-e', 'process.stdout.write(require(process.argv[1]).owner)',
     path.join(registered, manifest.main)], { encoding: 'utf8' });
   assert.equal(path.relative(registered, owner), path.join('dist', 'extension.js'),

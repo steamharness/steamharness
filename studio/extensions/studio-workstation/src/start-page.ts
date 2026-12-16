@@ -13,6 +13,7 @@ import { updateProjectHistory } from './project-history';
 import { chooseProjectWindow, openProjectFolder, type ProjectWindowOptions } from './project-window';
 import { getStartRecommendationsProvider, onDidChangeStartRecommendations, normalizeStartRecommendations } from './start-page-recommendations';
 import type { ProjectDependencyProgress } from './project-dependency-progress';
+import type { FolderBotWorkspace } from './project-sidebar-types';
 export { registerStartRecommendationsProvider } from './start-page-recommendations';
 
 const PENDING_KEY = 'studio.pendingProjectSetups';
@@ -50,6 +51,7 @@ export function readPendingProjectSetups(value: unknown): PendingProjectSetup[] 
 
 interface ProjectSource {
   getProjects(): Project[];
+  getFolderBotWorkspace?(): FolderBotWorkspace | undefined;
   getAppearance?(project: Project): WindowAppearance;
   onDidChangeProjects: vscode.Event<void>;
 }
@@ -251,6 +253,12 @@ export class StudioStartController implements vscode.Disposable {
     if (vscode.workspace.workspaceFile) { currentUris.add(vscode.workspace.workspaceFile.toString()); }
     this.state.recent = this.state.workspaceRestoring ? [] : this.recent.getChildren().map(project => ({ ...project, current: currentUris.has(project.uri) }));
     this.state.projects = summarizeProjects(this.projects, roots, new Map(this.state.recent.map(project => [project.uri, project])));
+    // Keep discovery rooted in the real folder, but key the overview and usage by the selected instance.
+    const bot = !this.state.workspaceRestoring && this.projects.getFolderBotWorkspace?.();
+    if (bot && bot.uri === vscode.workspace.workspaceFile?.toString() && this.state.workspaceFolders.length === 1
+      && this.state.workspaceFolders[0].uri === vscode.Uri.file(bot.directory).toString()) {
+      this.state.workspaceFolders = [{ uri: bot.uri, name: bot.name, path: bot.directory, managed: true, projectType: 'bot', projectId: bot.projectId }];
+    }
     const local = new Set(this.state.projects.map(project => project.uri));
     for (const uri of this.storeUpdates.keys()) if (!local.has(uri)) this.storeUpdates.delete(uri);
     for (const project of this.state.projects) {

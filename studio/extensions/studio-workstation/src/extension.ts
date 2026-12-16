@@ -378,7 +378,7 @@ export async function activate(
   const dependencyProgress = new ProjectDependencyProgress();
   context.subscriptions.push(dependencyProgress);
   const workflows = await activateProject(context, launcher, output, account, icons, sidebar, dependencyProgress);
-  context.subscriptions.push(new StudioStartController(context, launcher, account, workflows, recent,
+  context.subscriptions.push(new StudioStartController(context, launcher, account, { ...workflows, getFolderBotWorkspace: () => sidebar.folderBotWorkspace }, recent,
     project => saveRecent(previous => rememberProjects(previous, [{ uri: vscode.Uri.file(project.directory).toString(), label: project.name, kind: 'folder', lastOpened: Date.now() }],
       recentLimit())), output, dependencyProgress));
   output.appendLine(`Studio ${context.extension.packageJSON.version} activated.`);

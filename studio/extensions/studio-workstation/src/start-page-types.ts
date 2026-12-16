@@ -61,7 +61,7 @@ export interface StudioStartState {
   workspaceRestoring?: boolean;
   labels: Record<string, string>;
   hasWorkspace: boolean;
-  workspaceFolders: { uri: string; name: string; path: string }[];
+  workspaceFolders: { uri: string; name: string; path: string; managed?: true; projectType?: 'bot'; projectId?: string }[];
   projects: StartProject[];
   recommendations?: StartRecommendationsState;
   recent: Array<RecentProject & { current: boolean }>;

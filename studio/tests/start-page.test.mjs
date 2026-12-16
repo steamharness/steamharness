@@ -87,7 +87,7 @@ function fixture(t, options = {}) {
   const controller = new module.exports.StudioStartController({ globalStorageUri: uri(path.resolve('/studio-storage')), extension: { packageJSON: { version: '0.1.0' } }, globalState: {
     get: key => storage.get(key), update: async (key, value) => storage.set(key, value) } }, launcher,
   { platform: options.platform, getState: () => f.account, onDidChange: accountChanged.event }, {
-    getProjects: () => f.projects, onDidChangeProjects: projectsChanged.event,
+    getProjects: () => f.projects, getFolderBotWorkspace: () => f.folderBot, onDidChangeProjects: projectsChanged.event,
     getVersionStatus: () => ({ status: 'unpublished', canDownload: false }), onDidChangeVersions: new Emitter().event,
   },
   { getChildren: () => f.recent, onDidChangeTreeData: new Emitter().event, reconcile: async () => { await f.reconcile?.(); } }, async project => { f.remembered = project; }, { appendLine() {}, append() {} }, {
@@ -211,6 +211,23 @@ test('overview publishes open folders even without a SteamHarness project or rec
   f.setWorkspace([]);
   await f.execute('studio.refreshStart');
   assert.deepEqual((await f.state()).workspaceFolders, []);
+});
+
+test('the overview uses only the bound instance of the current single-folder workspace', async t => {
+  const f = fixture(t), directory = path.resolve('fixtures', 'my files');
+  const workspace = uri(path.resolve('folder-bots', `${id}.code-workspace`)).toString();
+  const other = uri(path.resolve('other.code-workspace')).toString();
+  const folder = uri(directory).toString();
+  f.folderBot = { uri: workspace, name: 'Files - reviewer', directory, projectId: id };
+  f.setWorkspace([folder], workspace);
+  await f.execute('studio.refreshStart');
+  assert.deepEqual((await f.state()).workspaceFolders, [{ uri: workspace, name: f.folderBot.name, path: directory,
+    managed: true, projectType: 'bot', projectId: id }]);
+  for (const [folders, file] of [[[folder], other], [[folder]], [[folder, 'file:///other'], workspace], [['file:///other'], workspace]]) {
+    f.setWorkspace(folders, file);
+    await f.execute('studio.refreshStart');
+    assert.deepEqual((await f.state()).workspaceFolders.map(row => row.uri), folders);
+  }
 });
 
 test('creation opens the project before installation and hands progress, logs and retry to the new window', async t => {

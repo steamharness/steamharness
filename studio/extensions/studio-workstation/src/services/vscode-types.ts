@@ -1,7 +1,7 @@
 import type { WebAppProvider } from "../web-app-types.ts";
 import type { AccountSectionProvider } from "../account-section-types.ts";
 import type { StartRecommendationsProvider } from "../start-page-recommendations-types.ts";
-import type { HostedSidebarProject, SidebarProjectEntry } from "../project-sidebar-types.ts";
+import type { FolderBotWorkspace, HostedSidebarProject, SidebarProjectEntry } from "../project-sidebar-types.ts";
 import type { UserModelCatalogProvider } from "../user-model-catalog-types.ts";
 
 export type Thenable<T> = PromiseLike<T>;
@@ -187,9 +187,10 @@ export interface InternalOutputChannel {
 
 export interface SidebarProjectSource {
   title: string;
+  workspace?(): FolderBotWorkspace | undefined;
   check(): Promise<void>;
   load(signal: AbortSignal): Promise<LocalProject & { uri: string; requiresLogin: boolean }>;
-  onDidChange(listener: () => void): VscodeDisposable;
+  onDidChange?(listener: () => void): VscodeDisposable;
 }
 
 export interface WorkspaceSidebarProject extends SidebarProjectSource {

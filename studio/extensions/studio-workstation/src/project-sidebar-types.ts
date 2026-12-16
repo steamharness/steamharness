@@ -1,6 +1,13 @@
 import type { WebAppBinding } from './web-app-types';
 
 export type SidebarProjectType = 'bot' | 'kanban' | 'workflow';
+export interface FolderBotWorkspace {
+  uri: string;
+  directory: string;
+  name: string;
+  projectId?: string;
+}
+
 export interface SidebarProjectEntry {
   directory: string;
   projectId: string;

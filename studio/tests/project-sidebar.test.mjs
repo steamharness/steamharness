@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import { build } from 'esbuild';
+import { register } from 'tsx/esm/api';
+
+register();
+const { activateServices } = await import('../extensions/studio-workstation/src/services/activate.ts');
+const { FolderBotStore } = await import('../extensions/studio-workstation/src/services/folder-bot-store.ts');
 
 const require = createRequire(import.meta.url);
 const { outputFiles: [bundle] } = await build({ stdin: { contents: `
@@ -99,8 +104,82 @@ function fixture(t, initial, options = {}) {
     const session = { project, closed: end.promise, disposed: false, async dispose() { this.disposed = true; end.resolve(); } };
     sessions.push(session); view.webview.html = '<iframe></iframe>'; return session;
   });
-  return { ...module.exports, sidebar, start, output, calls, tabs, commands, views, sessions, revoke: () => { trusted = false; commands.get('studio.internalSidebarTrustChanged')(); }, prefs: () => prefs };
+  return { ...module.exports, vscode, sidebar, start, output, calls, tabs, commands, views, sessions, revoke: () => { trusted = false; commands.get('studio.internalSidebarTrustChanged')(); }, prefs: () => prefs };
 }
+
+test('a managed window binds the chosen Bot even when library commands conflict', async t => {
+  const home = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-folder-bot-')));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  t.mock.method(os, 'homedir', () => home);
+  const folder = path.join(home, 'my files'), source = path.join(home, 'source');
+  await Promise.all([mkdir(folder), mkdir(source)]);
+  let account = { owner: 'local' };
+  const owner = 'a'.repeat(64);
+  const store = new FolderBotStore(path.join(home, '.steamharness', 'accounts', owner, 'folder-bots'));
+  const selected = await store.create(folder, 'Files - reviewer', { kind: 'project', directory: source, projectId, entryId: 'review' });
+  await store.create(folder, 'Files - assistant', { kind: 'assistant' });
+  const f = fixture(t), { vscode, sidebar } = f;
+  const workspaceFile = vscode.Uri.file(store.workspace(selected.id));
+  vscode.workspace.workspaceFile = workspaceFile;
+  vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(folder) }];
+  const conflicts = new Set(['studio.linkRemoteCredentials', 'studio.runFolderBotAction']);
+  vscode.commands.registerCommand = (id, run) => {
+    if (conflicts.has(id) || f.commands.has(id)) throw new Error(`command '${id}' already exists`);
+    f.commands.set(id, run);
+    return { dispose: () => f.commands.delete(id) };
+  };
+  const subscriptions = [];
+  t.after(() => subscriptions.forEach(item => item.dispose()));
+  const entry = { directory: source, projectId, entryId: 'review', defaultEntry: true, type: 'bot', folderContext: true };
+  await activateServices({ context: { subscriptions, globalStorageUri: vscode.Uri.file(home) }, vscode, sidebar, output: f.output, remoteProjects: {},
+    account: { workspace: () => account, async waitForWorkspaceAccount() { account = { owner }; },
+      registerModelCatalogProvider: () => disposable, registerSectionProvider: () => disposable },
+    projects: { async localAssistantDirectory() { assert.fail('must not select the built-in assistant'); },
+      async readSidebarEntries(directory) { assert.equal(directory, source); return [entry]; },
+      async inspect(paths) {
+        assert.deepEqual(paths, [source]);
+        return { projects: [{ id: projectId, folderPath: source, entryId: 'review', defaultEntry: 'review', projectType: 'bot', entries: [entry] }] };
+      } },
+  });
+  await f.start();
+  assert.deepEqual(f.tabs.at(-1).map(tab => tab.title), [selected.name]);
+  assert.equal(f.commands.has('studio.listFolderBotActions'), false, 'partial command registration must roll back');
+  const view = createView();
+  f.views.get('studio.developerAssistant').resolveWebviewView(view);
+  await t.waitFor(() => assert.equal(f.sessions.length, 1));
+  const { project } = f.sessions[0];
+  assert.deepEqual([project.id, project.entryId, project.uri], [projectId, 'review', workspaceFile.toString()]);
+  assert.deepEqual(project.folderBot, { id: selected.id, directory: folder, background: false });
+  assert.deepEqual(sidebar.folderBotWorkspace, { uri: project.uri, name: selected.name, directory: folder, projectId });
+  account = { owner: 'local' };
+  assert.equal(sidebar.folderBotWorkspace, undefined);
+  view.dispose();
+});
+
+for (const language of ['en', 'zh-cn']) test(`a missing Bot runtime cannot silently start the default assistant in ${language}`, async t => {
+  const f = fixture(t, undefined, { language });
+  const subscriptions = [];
+  t.after(() => subscriptions.forEach(item => item.dispose()));
+  f.vscode.workspace.workspaceFile = f.vscode.Uri.file(path.join(os.homedir(), '.steamharness', 'accounts', 'local', 'folder-bots', `${projectId}.code-workspace`));
+  await activateServices({ context: { subscriptions }, vscode: f.vscode, sidebar: f.sidebar, output: f.output });
+  await f.start();
+  assert.equal(f.sidebar.canAdd, false);
+  const view = createView();
+  f.views.get('studio.developerAssistant').resolveWebviewView(view);
+  await flush();
+  assert.match(view.webview.html, language === 'zh-cn' ? /无法加载这个 Bot 分身/ : /Could not load this folder Bot/);
+  assert.equal(f.sessions.length, 0);
+});
+
+test('an ordinary workspace named like a Bot keeps its default assistant', async t => {
+  const f = fixture(t);
+  const subscriptions = [];
+  t.after(() => subscriptions.forEach(item => item.dispose()));
+  f.vscode.workspace.workspaceFile = f.vscode.Uri.file(path.join(tmpdir(), 'folder-bots', `${projectId}.code-workspace`));
+  await activateServices({ context: { subscriptions }, vscode: f.vscode, sidebar: f.sidebar, output: f.output });
+  await f.start();
+  assert.deepEqual(f.tabs.at(-1).map(tab => tab.title), ['Project Assistant', 'Chat']);
+});
 
 test('an exclusive workspace shows only its project and stops its mount on invalidation', async t => {
   const prefs = { order: [projectId, 'builtin-chat', 'assistant'], projects: [{ ...board, id: projectId, visible: true }] };

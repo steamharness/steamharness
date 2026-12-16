@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { registerImWebApp, IM_PROJECT_ID } from './im-web-app.ts';
 import { registerBuiltInIm, developmentImDirectory } from './im-built-in.ts';
 import { registerStudioSocial } from './studio-social.ts';
-import { registerFolderBots, type FolderBots } from './folder-bots.ts';
+import { registerFolderBots, reserveUnavailableFolderBot, type FolderBots } from './folder-bots.ts';
 
 type Host = InternalLayerHost;
 type Setup = (host: Host) => void | Promise<void>;
@@ -77,7 +77,8 @@ export async function activateServices(host: Host): Promise<void> {
   await run('web-apps', registerImWebApp);
   let folders: FolderBots | undefined;
   let social: ReturnType<typeof registerBuiltInIm>;
-  await run('folder-bots', async service => { folders = await registerFolderBots(service); });
+  await run('folder-bots', async service => { folders = await registerFolderBots(service, setup => run('folder-bot-commands', setup)); });
+  if (!folders) reserveUnavailableFolderBot(host);
   await run('im', service => {
     const { context } = service;
     if (vscode.env.uiKind !== 2 || process.env.STEAMHARNESS_STUDIO_WEB_REGISTRY) {

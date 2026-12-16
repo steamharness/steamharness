@@ -194,6 +194,13 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   assert.equal(element.querySelector('.studio-start-empty, .lp-detail-actions, .lp-detail-runtime, .lp-detail-entries'), null);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.some(([command, uri]) => command === 'studio.internalProjectRuntimeDependencies' && uri === folder.uri), false);
+  const bot = { ...folder, uri: 'file:///folder-bots/instance.code-workspace', name: 'Files - reviewer', managed: true, projectType: 'bot', projectId: entryId };
+  state.workspaceFolders = [bot]; service.change();
+  assert.equal(element.querySelector('.lp-detail-title').textContent, bot.name);
+  assert.equal(element.querySelector('.lp-detail-type').textContent, zh ? 'Bot 分身' : 'Bot instance');
+  assert.equal(element.querySelector('.lp-detail-location').textContent, folder.path);
+  assert.ok(element.querySelector('.lp-detail-facts').textContent.includes(entryId));
+  assert.notEqual(element.querySelector('.lp-project-usage'), usage);
   state.workspaceFolders = [];
   state.hasWorkspace = false; service.change();
   assert.equal(element.querySelector('.studio-start-empty p').textContent, labels.noWorkspace);

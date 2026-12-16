@@ -6,7 +6,7 @@ import { findProjectCandidates } from './project-candidates';
 import { editSidebarPreferences, orderedSidebarIds, readSidebarPreferences, sidebarEntryKey, sidebarEntryTitle, type SavedSidebarEntry, type SidebarPreferences } from './project-sidebar-state';
 import { bindHostedSidebar, sidebarStatusHtml } from './project-sidebar-view';
 import { hostedSidebarHtml } from './project-sidebar-html';
-import type { HostedLaunchpadTarget, HostedSidebarPreview, HostedSidebarProject, SidebarEdit, SidebarItem, SidebarProjectEntry } from './project-sidebar-types';
+import type { FolderBotWorkspace, HostedLaunchpadTarget, HostedSidebarPreview, HostedSidebarProject, SidebarEdit, SidebarItem, SidebarProjectEntry } from './project-sidebar-types';
 import type { AssistantConversation, BotManagementPanel } from './assistant-view';
 import type { Launcher } from './workflow-cli-types';
 import type { Project } from './workflow-types';
@@ -20,6 +20,7 @@ const typeLabel = (type: SidebarProjectEntry['type']) => type === 'bot' ? t('Bot
 
 interface SidebarProjectSource {
   title: string;
+  workspace?(): FolderBotWorkspace | undefined;
   load(signal: AbortSignal): Promise<Project>;
   check(): Promise<void>;
   onDidChange?(listener: () => void): { dispose(): void };
@@ -76,6 +77,10 @@ export class ProjectSidebar implements vscode.Disposable {
 
   overrideAssistant(project: SidebarProjectSource, { exclusive = false } = {}): void {
     if (!this.started) this.assistantOverride = { project, exclusive };
+  }
+
+  get folderBotWorkspace(): FolderBotWorkspace | undefined {
+    return this.assistantOverride?.exclusive ? this.assistantOverride.project.workspace?.() : undefined;
   }
 
   /** Insert window-supplied projects after the assistant without editing global settings. */
