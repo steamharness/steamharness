@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { register } from 'tsx/esm/api';
 
 register();
+const { projectEntryCatalog } = await import('../extensions/studio-workstation/src/project-window-appearance.ts');
 const [{ parseHostConfiguration }, { configureLocalization, t: localize }, { projectOpeningHtml }] = await Promise.all([
   import('../../cli/src/web/host-config.ts'), import('../extensions/studio-workstation/src/localization.ts'),
   import('../extensions/studio-workstation/src/workflow-webview.ts'),
@@ -26,7 +27,7 @@ function load(name, bindings = {}) {
   const compiled = ts.transpileModule(`(${initializers.get(name)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   return runInNewContext(compiled, { setTimeout, clearTimeout, clearInterval, setInterval: (...args) => setInterval(...args).unref(),
     t: (text, ...args) => text.replace(/\{(\d+)\}/g, (_match, index) => String(args[index])), Error, Promise, AbortController, URL, URLSearchParams, crypto: globalThis.crypto, vscode: { ViewColumn: { One: 1 } }, entryAvatar: (_project, view) => view.avatarUrl, appearance: p => ({ projectId: p.id, name: p.name, avatarUrl: 'data:image/svg+xml,icon' }),
-    usesProjectIdentity: p => !p.assistant && !p.folderBot && !p.builtin, appearanceChanges: { event: () => ({ dispose() {} }) }, projectWindowKey: p => `${p.uri}#entry=${p.entryId}`, provider:{projects:[]},resourceProjectDirectories:async()=>[],context:{}, account: { platform: false }, ...bindings });
+    projectEntryCatalog, usesProjectIdentity: p => !p.assistant && !p.folderBot && !p.builtin, appearanceChanges: { event: () => ({ dispose() {} }) }, projectWindowKey: p => `${p.uri}#entry=${p.entryId}`, provider:{projects:[]},resourceProjectDirectories:async()=>[],context:{}, account: { platform: false }, ...bindings });
 }
 const revealProject = load('revealProject');
 
@@ -180,7 +181,7 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
   const uri = assistant ? 'studio-assistant:%2Fworkspace' : 'file:///aggregate', entries = ['agent', 'workflow', 'board'];
   const scope = assistant ? { standalone: true, workdir: '/workspace', roots: [{ uri: 'file:///workspace', folderPath: '/workspace', name: 'Workspace' }] } : undefined;
   const projects = entries.map((entryId, index) => ({ uri, entryId, folderPath: '/aggregate', entryRoot: `/aggregate/${entryId}`,
-    id: 'aggregate', defaultEntry: 'agent', name: entryId, entries: entries.map(entryId => ({ entryId })),
+    id: 'aggregate', defaultEntry: 'agent', name: entryId, entries: entries.map((entryId, i) => ({ entryId, name: entryId, type: ['bot', 'workflow', 'kanban'][i] })),
     projectType: ['bot', 'workflow', 'kanban'][index], ...(scope ? { assistant: scope } : {}) }));
   const workspaces = new Map(), sessions = new Set(), leases = [], panels = [], frames = [], deliveries = [];
   const launches = [], errors = [], logs = [], pathBases = [], browserRequests = [], externalProjects = new Map();
@@ -211,7 +212,10 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
       onExit: callback => { lease.exit = callback; return disposable; } };
     leases.push(lease); return lease;
   } };
+  const appearanceListeners = new Set();
   const bindings = {
+    appearanceChanges: { event(callback) { appearanceListeners.add(callback); return { dispose: () => appearanceListeners.delete(callback) }; },
+      fire() { for (const listener of appearanceListeners) listener(); } },
     vscode, launcher, workspaces, sessions, settling, opening, t: localize, account: { platform: false }, starting: new Map(), startingDone: new Map(), startingSources: new Map(),
     sessionSources: new Map(), sessionStops: new Map(), provider, externalProjects, projectAvailable: () => true,
     assertNotUpgrading() {}, projectDisplayName: project => project.name, theme: () => 'dark',
@@ -449,6 +453,25 @@ for (const entryId of ['agent', 'workflow', 'board']) {
     assert.deepEqual(f.leases.map(lease => lease.closes), [1, 1, 1]);
   });
 }
+
+test('an open project receives the rescanned catalog and can launch a new entry without closing the old lease', async () => {
+  const f = workspaceFixture(), original = f.projects[0];
+  await f.createWorkspace(original);
+  const source = f.panels[0], messages = [];
+  source.webview.postMessage = async message => { messages.push(message); return true; };
+  const entries = [original.entries[0], { entryId: 'new', name: 'New board', type: 'kanban', root: 'private-path' }];
+  f.projects.splice(0, f.projects.length, { ...original, entries }, { ...original, entries, entryId: 'new', projectType: 'kanban' });
+  f.bindings.appearanceChanges.fire(); f.bindings.appearanceChanges.fire();
+  assert.equal(messages.length, 1);
+  assert.deepEqual(messages[0].projectAppearance.catalog.entries.map(e => e.entryId), ['agent', 'new']);
+  assert.equal(JSON.stringify(messages).includes('private-path'), false);
+  const open = entryId => source.receive({ type: 'workflow-open-entry', version: 1, projectId: original.id, entryId });
+  open('board'); open('new');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.panels.length, 2); assert.equal(f.workspaces.get(f.panels[1]).project.entryId, 'new');
+  assert.equal(f.leases[0].closes, 0); assert.equal(f.errors.length, 1);
+  for (const panel of f.panels) panel.dispose();
+});
 
 test('restoring multiple native panels for the same entry keeps every panel and its lease', async () => {
   const f = workspaceFixture(), project = f.projects[1];

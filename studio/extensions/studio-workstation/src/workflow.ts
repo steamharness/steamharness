@@ -3,7 +3,7 @@ import { readProjectHistory } from './project-history';
 import { wasImportedFromStore } from './projects';
 import { t } from './localization';
 import * as vscode from 'vscode';
-import { projectWindowAppearance, entryAvatar, type WindowAppearance } from './project-window-appearance';
+import { projectWindowAppearance, projectEntryCatalog, entryAvatar, type WindowAppearance } from './project-window-appearance';
 import { PublishedProjectLookup, type PublishedProjects } from '../../../upstream/vscode/src/vs/workbench/browser/studioPublishedProjects';
 import { projectDisplayName, projectWindowKey, type Project } from './workflow-types';
 import type { AccountController } from './workflow-auth';
@@ -301,7 +301,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const localAddress = new URL(session.ready.url);
       const initialPreview = await mountPreview();
       const hideLegacyAccount = !account.platform && session.ready.systemAiConnectionProtocolVersion !== 2;
-      const legacyAppearance = usesProjectIdentity(project) && (session.ready.projectAppearanceProtocolVersion ?? 0) < 2;
+      const legacyAppearance = usesProjectIdentity(project) && (session.ready.projectAppearanceProtocolVersion ?? 0) < 3;
       if (!preview && launcher.startLegacyLocalFrame && (hideLegacyAccount || legacyAppearance)) {
         const legacy = await launcher.startLegacyLocalFrame(localAddress, { hideAccount: hideLegacyAccount, projectAppearance: legacyAppearance });
         if (closed) { legacy.dispose(); throw new Error('Workflow workspace has closed.'); }
@@ -334,10 +334,18 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         if (closed || launcher.previewWeb && !preview) { throw new Error(t('Unable to open the resource.')); }
         await openCard(result, project, session, address, 'viewColumn' in panel ? panel.viewColumn : undefined, preview?.mount);
       });
+      const currentDeclaration = () => usesProjectIdentity(project)
+        ? provider.projects.find(item => item.uri === project.uri && item.id === project.id) ?? project : project;
       const resolveHostedEntry = async (entryId: string): Promise<Project> => {
-        if (!project.entries.some(entry => entry.entryId === entryId)) throw new Error('Unknown project entry.');
+        const current = currentDeclaration();
+        if (!current.entries.some(entry => entry.entryId === entryId)) throw new Error('Unknown project entry.');
+        if (!project.assistant && usesProjectIdentity(project)) {
+          const target = await resolveProjectTab(vscode.Uri.parse(project.uri), entryId);
+          if (target.id !== project.id || target.uri !== project.uri || target.entryId !== entryId) throw new Error('Unknown project entry.');
+          return target;
+        }
         if (entryId === project.entryId) return project;
-        if (!project.assistant) return resolveProjectTab(vscode.Uri.parse(project.uri), entryId);
+        if (!project.assistant) throw new Error('Unknown project entry.');
         const known = findProject(project.uri, entryId);
         if (known) return known;
         const inspected = await launcher.inspect([project.folderPath]);
@@ -540,15 +548,20 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         if (frameLoaded) void panel.webview.postMessage({ type: 'workflow-host', ...(artifacts ? { openBotArtifacts: true } : { openBotMemory: true }) });
       };
       let previousAppearance: WindowAppearance | undefined;
-      const readAppearance = () => usesProjectIdentity(project) ? appearance(project) : undefined;
+      const readAppearance = (): WindowAppearance | undefined => {
+        if (!usesProjectIdentity(project)) return;
+        const current = currentDeclaration();
+        return { ...appearance(current), catalog: projectEntryCatalog(current, provider.projects) };
+      };
       listeners.push(appearanceChanges.event(() => {
         const next = readAppearance();
         if (!next || previousAppearance && next.name === previousAppearance.name && next.avatarUrl === previousAppearance.avatarUrl
           && next.published === previousAppearance.published && next.distribution === previousAppearance.distribution
-          && next.listingStatus === previousAppearance.listingStatus && next.storeImported === previousAppearance.storeImported) return;
+          && next.listingStatus === previousAppearance.listingStatus && next.storeImported === previousAppearance.storeImported
+          && JSON.stringify(next.catalog) === JSON.stringify(previousAppearance.catalog)) return;
         previousAppearance = next;
         if ('reveal' in panel) panel.iconPath = vscode.Uri.parse(entryAvatar(project, next));
-        void panel.webview.postMessage({ type: 'workflow-host', projectAppearance: next });
+        void panel.webview.postMessage({ type: 'workflow-host', projectAppearance: next, entryWindowVersion: 1 });
       }));
       const renderFrame = () => {
         previousAppearance = readAppearance();
@@ -860,7 +873,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const root = vscode.Uri.parse(project.uri);
       if (root.scheme === 'file') return vscode.Uri.joinPath(root, 'package.json');
     });
-  const watcher = vscode.workspace.createFileSystemWatcher('**/{steamharness.json,index.ts,config.json,configuration.json}');
+  const watcher = vscode.workspace.createFileSystemWatcher('**/{steamharness.json,index.ts,index.html,config.json,configuration.json}');
   const projectSerializer: vscode.WebviewPanelSerializer = { deserializeWebviewPanel: async (panel, state: { projectUri?: string; entryId?: string } | undefined) => {
     await initialScan;
     let project = state?.projectUri ? findProject(state.projectUri, state.entryId) : undefined;

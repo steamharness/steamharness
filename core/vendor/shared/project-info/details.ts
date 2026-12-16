@@ -310,7 +310,8 @@ export function renderProjectEntryList(doc: Document, entries: readonly ProjectD
 		if (entryId) { row.dataset.entryId = entryId; }
 		identity.append(element(doc, 'strong', 'lp-entry-name', entry.name));
 		if (entry.primary) { identity.append(element(doc, 'small', 'lp-entry-default', t('Default', '默认入口'))); }
-		row.append(projectDetailMark(doc, entry.avatarUrl, 'extensions'), identity, element(doc, 'small', 'lp-entry-type', typeLabel(entry.type, t)));
+		if (entry.avatarUrl?.startsWith('data:image/')) { row.append(projectDetailMark(doc, entry.avatarUrl, 'extensions')); }
+		row.append(identity, element(doc, 'small', 'lp-entry-type', typeLabel(entry.type, t)));
 		const openEntry = options.openEntry;
 		if (entry.available === false) {
 			row.append(element(doc, 'small', 'lp-entry-unavailable', t('Unavailable', '不可用')));

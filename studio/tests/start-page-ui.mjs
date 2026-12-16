@@ -315,7 +315,8 @@ for (const language of ['en', 'zh-cn']) {
       assert.equal(await current.locator('.lp-detail-location').textContent(), aggregate);
       assert.deepEqual(await current.locator('.lp-entry-name').allTextContents(), registrations.map(({ entryId }) => entryNames[entryId][language === 'en' ? 0 : 1]));
       assert.equal(await current.locator('[data-entry-id="api"] .lp-entry-default').textContent(), defaultEntryLabel);
-      assert.equal(await current.locator('.lp-detail-mark img, .lp-detail-entries img').count(), 4);
+      assert.equal(await current.locator('.lp-detail-mark img').count(), 1);
+      assert.equal(await current.locator('.lp-detail-entries img').count(), 0);
       await current.screenshot({ path: path.join(proof, `${language}-workspace-project.png`) });
       if (layoutOnly) {
         await current.locator('[data-entry-id="board"] button').click();

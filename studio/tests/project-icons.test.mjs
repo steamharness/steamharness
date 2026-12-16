@@ -27,6 +27,7 @@ function fixture(t, history = [], imports = []) {
   const vscode = {
     env: { language: 'en' },
     EventEmitter: Emitter, FileType: { File: 1, Directory: 2 },
+    RelativePattern: class { constructor(base, pattern) { this.base = base; this.pattern = pattern; } },
     Uri: { parse: uri, joinPath: (root, ...names) => uri(`${root.toString()}/${names.join('/')}`) },
     workspace: {
       createFileSystemWatcher: () => ({ onDidChange: changed.event, onDidCreate: changed.event, onDidDelete: changed.event, dispose() {} }),
@@ -153,6 +154,32 @@ test('icons read the default registered entry without analyzing or executing pro
   f.files.set('vscode-remote://host/project/steamharness.json', JSON.stringify(aggregate));
   assert.deepEqual(await f.types('vscode-remote://host/project'), { 'vscode-remote://host/project': 'bot' });
   assert.equal(f.reads.some(name => name.endsWith('.ts')), false);
+});
+
+test('the launchpad watches external manifests and only exposes explicitly configured entry avatars', async t => {
+  const f = fixture(t), root = 'file:///projects/demo', file = `${root}/steamharness.json`;
+  const source = declaration('bot');
+  source.projectCard = { icon: 'bot', iconBackgroundColor: '#531e43' };
+  f.files.set(file, JSON.stringify(source));
+  const changed = new Emitter(); let watched = 0, removed = 0;
+  f.vscode.workspace.createFileSystemWatcher = ({ base, pattern }) => {
+    assert.equal(base.toString(), root); assert.equal(pattern, 'steamharness.json');
+    watched++; return { onDidChange: changed.event, onDidCreate: changed.event,
+    onDidDelete: changed.event, dispose() { removed++; changed.dispose(); } }; };
+  const history = [{ uri: root, kind: 'folder' }];
+  f.icons.watchLibraryManifests(history); f.icons.watchLibraryManifests(history);
+  assert.equal(watched, 1);
+  const initial = (await f.icons.resolveMany([root]))[0];
+  assert.ok(initial.avatarUrl); assert.equal(initial.entries[0].avatarUrl, undefined);
+  source.entries.push({ entryId: 'board', root: '.', type: 'kanban', name: 'Board', entry: 'board.html',
+    projectCard: { icon: 'boxes', iconBackgroundColor: '#714001' } });
+  f.files.set(file, JSON.stringify(source));
+  const updated = new Promise(resolve => f.icons.onDidChange(rows => { if (rows.get(root)?.entries.length === 2) resolve(rows.get(root)); }));
+  changed.fire(); changed.fire();
+  const next = await updated;
+  assert.equal(next.entries[0].avatarUrl, undefined); assert.match(decodeURIComponent(next.entries[1].avatarUrl), /#714001/);
+  assert.equal(f.reads.length, 2);
+  f.icons.watchLibraryManifests([]); assert.equal(removed, 1);
 });
 
 test('static manifest versions appear in recent-project metadata and refresh independently of type', async t => {

@@ -1,7 +1,9 @@
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
-import { edition, listingLabel, projectPurpose, type ListingStatus } from '@steamharness/project-info/details';
+import { edition, listingLabel, projectPurpose, renderProjectEntryList, type ListingStatus } from '@steamharness/project-info/details';
 import type { Project } from '../workflow-types';
 
+type Entry = Pick<Project['entries'][number], 'entryId' | 'name' | 'type' | 'projectCard'>;
+interface EntryCatalog { defaultEntry: string; entries: Entry[] }
 interface WindowAppearance {
   projectId: string;
   name: string;
@@ -10,6 +12,7 @@ interface WindowAppearance {
   storeImported?: boolean;
   listingStatus?: ListingStatus;
   distribution?: 'source' | 'release' | 'download';
+  catalog?: EntryCatalog;
 }
 
 let appearance: WindowAppearance | undefined;
@@ -33,6 +36,9 @@ function isAppearance(value: unknown): value is WindowAppearance {
     && typeof view.avatarUrl === 'string' && view.avatarUrl.length <= 7 * 1024 * 1024
     && /^data:image\/(?:svg\+xml,|(?:png|jpeg|webp);base64,)/i.test(view.avatarUrl)
     && (view.storeImported === undefined || typeof view.storeImported === 'boolean')
+    && (view.catalog === undefined || (!!view.catalog && Array.isArray(view.catalog.entries) && view.catalog.entries.every(entry => entry &&
+      typeof entry.entryId === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(entry.entryId) && typeof entry.name === 'string'
+      && ['bot', 'workflow', 'kanban'].includes(entry.type)) && view.catalog.entries.some(entry => entry.entryId === view.catalog!.defaultEntry)))
     && (view.listingStatus === undefined || ['listed', 'unlisted', 'unknown'].includes(view.listingStatus))
     && (view.distribution === undefined || ['source', 'release', 'download'].includes(view.distribution));
 }
@@ -41,14 +47,25 @@ function isAppearance(value: unknown): value is WindowAppearance {
 export function bindStudioProjectAppearance(legacy = false) {
   if (window.parent === window) return;
   let project: Project | undefined;
+  let windows: { projectId: string; defaultEntry: string; entries: (Entry & { status: string; href: string })[] } | undefined;
+  // The window picker retains this presentation object between state messages. Do not
+  // replace the running project's manifest or replay state into a conversation.
+  const syncWindows = () => {
+    const catalog = appearance?.catalog;
+    if (!windows || !catalog || windows.projectId !== appearance?.projectId || project?.id !== windows.projectId) return;
+    const previous = new Map(windows.entries.map(entry => [entry.entryId, entry]));
+    windows.defaultEntry = catalog.defaultEntry;
+    windows.entries = catalog.entries.map(entry => ({ ...entry, href: `/entries/${entry.entryId}/`, status: previous.get(entry.entryId)?.status ?? 'idle' }));
+  };
   const label = (en: string, zh: string) => document.documentElement.lang.toLowerCase().startsWith('zh') ? zh : en;
   const selector = '#project-info img, .message-avatar.project-avatar img, .lp-detail-mark img, .lp-detail-entries [data-entry-id] img, .entry-window-row img';
   const paint = (image: HTMLImageElement, view: WindowAppearance) => {
     if (!project) return;
     const row = image.closest<HTMLElement>('[data-entry-id]');
     const entryId = row?.dataset.entryId ?? project.entryId;
-    const entry = project.entries.find(item => item.entryId === entryId);
-    const card = entry?.projectCard ?? (entryId === project.entryId ? project.projectCard : undefined);
+    const entry = (view.catalog ?? project).entries.find(item => item.entryId === entryId);
+    const card = entry?.projectCard ?? (!row && entryId === project.entryId ? project.projectCard : undefined);
+    if (row && !card) { image.remove(); return; }
     const src = !image.closest('.lp-detail-mark') && card ? projectAvatarDataUrl(card, entry?.type ?? project.projectType) : view.avatarUrl;
     if (image.getAttribute('src') !== src) image.src = src;
   };
@@ -64,8 +81,12 @@ export function bindStudioProjectAppearance(legacy = false) {
       if (term && term.textContent !== name) term.textContent = name;
       if (value.textContent !== text) value.textContent = text;
     };
+    const catalog = view.catalog ?? project;
     const item = { kind: 'folder' as const, uri: project.uri, projectType: project.projectType,
-      entries: project.entries.map(entry => ({ ...entry, primary: entry.entryId === project!.defaultEntry })), ...view };
+      entries: catalog.entries.map(entry => ({ ...entry, primary: entry.entryId === catalog.defaultEntry })), ...view };
+    const list = page.querySelector('.lp-detail-entries');
+    if (view.catalog && list) list.replaceWith(renderProjectEntryList(document, item.entries.map(entry => ({ ...entry,
+      avatarUrl: entry.projectCard ? projectAvatarDataUrl(entry.projectCard, entry.type) : undefined })), label, { heading: 'h4' }));
     const format = facts.querySelector('.lp-detail-copy') ?? (legacy && facts.querySelector(':scope > div:first-child dd:not(.lp-detail-type)'));
     if (format && view.distribution) setFact(format, label('Local copy', '本地副本'), edition(item, label));
     const kind = facts.querySelector('.lp-detail-type');
@@ -101,11 +122,16 @@ export function bindStudioProjectAppearance(legacy = false) {
     if (event.source === window.parent && event.data?.type === 'workflow-host' && isAppearance(next)) {
       if (project && next.projectId !== project.id) return;
       appearance = next;
+      syncWindows();
       refresh();
     } else if (event.source === null && event.data?.type === 'state' && Array.isArray(event.data.project?.entries)) {
       const first = project?.id !== event.data.project.id || project?.entryId !== event.data.project.entryId;
       project = event.data.project;
+      if (Array.isArray(event.data.aggregate?.entries)) {
+        windows = event.data.aggregate;
+        syncWindows();
+      }
       if (first) queueMicrotask(refresh);
     }
-  });
+  }, true);
 }

@@ -28,7 +28,7 @@ export interface StartProjectEntry {
   entryId: string;
   name: string;
   projectType: string;
-  avatarUrl: string;
+  avatarUrl?: string;
   available: boolean;
 }
 export interface StartProject {

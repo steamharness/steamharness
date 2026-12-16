@@ -592,6 +592,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       // Keep unattended callers separate. Browser vault requests must also go
       // back to their originating workbench, not the first client of a shared CLI.
       const key = JSON.stringify([scope.data, scope.workspace?.owner, projectDirectory, project.id, project.distribution, surface, project.assistant ?? null,
+        // A running aggregate owns a fixed set of routes. Keep its leases alive but open changed declarations on a fresh host.
+        project.defaultEntry, project.entries.map(({ entryId, type, root, entry }) => [entryId, type, root, entry]),
         runtime.identity, account.platform, options?.embedded === true, options?.background === true, embeddedAccount, project.folderBot ?? null, localArtifacts,
         backgroundCredentialHost ? randomUUID() : null, ...(webCredentialHost ? ['web-credentials'] : [])]);
       const previewKey = webCredentialHost && /^[a-f\d]{64}$/.test(browserCredentialKey) ? createHmac('sha256', browserCredentialKey).update(key).digest('hex') : undefined;

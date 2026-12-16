@@ -1,4 +1,4 @@
-import { aggregateAvatar, hostedAppearance } from './studio-project-appearance';
+import { hostedAppearance } from './studio-project-appearance';
 import type { ProjectCardMetadata } from '@steamharness/project-card-metadata';
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
 import { t } from '../localization';
@@ -50,14 +50,17 @@ export function mountEntryWindows(toolbar: Element) {
     if (disposed || !aggregate || !project) return;
     trigger.disabled = false;
     dialog.querySelector('.entry-windows-project')!.textContent = hostedAppearance(project.id)?.name ?? aggregate.name;
-    const next = JSON.stringify([hosted, aggregate.defaultEntry, project.entryId, project.aggregateProjectCard, aggregate.entries.map(({ status, ...entry }) => entry)]);
+    const next = JSON.stringify([hosted, aggregate.defaultEntry, project.entryId, aggregate.entries.map(({ status, ...entry }) => entry)]);
     if (next !== signature) {
       signature = next; list.replaceChildren();
       for (const entry of aggregate.entries) {
         const row = document.createElement('section'); row.className = 'entry-window-row'; row.dataset.entryId = entry.entryId;
         const current = entry.entryId === project.entryId;
         row.classList.toggle('is-current', current);
-        const image = document.createElement('img'); image.className = 'entry-window-icon'; image.alt = ''; image.src = entry.projectCard ? projectAvatarDataUrl(entry.projectCard, entry.type) : aggregateAvatar(project);
+        if (entry.projectCard) {
+          const image = document.createElement('img'); image.className = 'entry-window-icon'; image.alt = '';
+          image.src = projectAvatarDataUrl(entry.projectCard, entry.type); row.append(image);
+        }
         const identity = document.createElement('div'); identity.className = 'entry-window-identity';
         const heading = document.createElement('div'); heading.className = 'entry-window-heading';
         const name = document.createElement('strong'); name.textContent = entry.name; heading.append(name);
@@ -75,7 +78,7 @@ export function mountEntryWindows(toolbar: Element) {
         const fresh = iconButton('link-external', label, () => { openNew(entry); closeDialog(); });
         fresh.classList.add('entry-window-open'); fresh.dataset.action = 'open';
         fresh.setAttribute('aria-label', `${entry.name}: ${label}`);
-        row.append(image, identity, fresh); list.append(row);
+        row.append(identity, fresh); list.append(row);
       }
     }
     for (const entry of aggregate.entries) {

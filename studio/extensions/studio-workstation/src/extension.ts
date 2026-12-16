@@ -36,6 +36,7 @@ class RecentProjectsProvider {
     if (this.shared()) for (const project of history.imported) {
       if (!projects.has(project.uri)) projects.set(project.uri, { uri: project.uri, label: project.name, kind: 'folder', lastOpened: 0 });
     }
+    this.icons.watchLibraryManifests(projects.values());
     return [...projects.values()].map(project => {
       const row = { ...project, ...(project.kind === 'folder' ? this.icons.metadata(project.uri) : undefined) };
       return { ...row, storeImported: wasImportedFromStore(history.imported, row.uri, row) };

@@ -46,7 +46,8 @@ export class ProjectWindowsProvider implements vscode.TreeDataProvider<ProjectWi
     item.description = aggregate ? projectVersion(project) : projectTypeLabels[project.projectType];
     item.tooltip = `${aggregate ? project.aggregateName : projectDisplayName(project)}\n${project.folderPath}`;
     item.contextValue = aggregate ? 'studio.projectWindowAggregate' : 'studio.projectWindowEntry';
-    item.iconPath = vscode.Uri.parse(aggregate ? display.avatarUrl : entryAvatar(project, display));
+    if (aggregate) item.iconPath = vscode.Uri.parse(display.avatarUrl);
+    else if (project.projectCard) item.iconPath = vscode.Uri.parse(entryAvatar(project, display));
     if (!aggregate) {
       item.command = { command: 'studio.openProjectWindow', title: t('Open Project Window'), arguments: [project] };
     }

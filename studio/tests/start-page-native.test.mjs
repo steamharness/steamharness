@@ -86,9 +86,7 @@ for (const language of ['en', 'zh-cn']) test(`native overview renders current pr
   const rows = [...element.querySelectorAll('.lp-detail-entries li')];
   assert.deepEqual(rows.map(row => [row.dataset.entryId, row.querySelector('.lp-entry-default')?.textContent, !!row.querySelector('button')]),
     [['agent', undefined, true], ['database', zh ? '默认入口' : 'Default', true], ['board', undefined, false]]);
-  // Kanban has no usable avatar, so the shared project-type glyph is shown instead of an external URL.
-  assert.match(rows[2].querySelector('img')?.getAttribute('src') ?? '', /^data:image\/svg\+xml,/);
-  assert.doesNotMatch(rows[2].querySelector('img')?.getAttribute('src') ?? '', /example\.invalid/);
+  assert.deepEqual(rows.map(row => row.querySelector('img')?.getAttribute('src')), [avatarUrl, undefined, undefined]);
   assert.equal(rows[1].querySelector('button').getAttribute('aria-label'), `${zh ? '打开入口' : 'Open entry'}: Database`);
   assert.equal(element.querySelector('.lp-detail-actions .lp-primary').textContent, zh ? '运行项目' : 'Run project');
   assert.equal(element.querySelector('[data-action="studio.openProjectSource"]'), null);

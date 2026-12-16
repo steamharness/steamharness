@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { initI18n } from '@steamharness/i18n';
 import { mountEntryWindows } from '../web/ui/entry-windows';
+import { bindStudioProjectAppearance } from '../web/ui/studio-project-appearance';
 
 const projectId = '3bd18168-f4f6-486b-842c-ab9f8098d9d4';
 const entries = [
@@ -40,6 +41,7 @@ it.each(['en', 'zh-CN'] as const)('uses accessible icon actions and compact entr
   expect(document.querySelector('.entry-windows-project')!.textContent).toBe('Aggregate');
   const current = document.querySelector('[data-entry-id="agent"]')!;
   expect(decodeURIComponent(current.querySelector<HTMLImageElement>('img')!.src)).toContain('stroke="#112233"');
+  expect(document.querySelectorAll('.entry-window-icon')).toHaveLength(1);
   expect(current.querySelector('.entry-window-current')!.textContent).toBe(language === 'en' ? 'Current window' : '当前窗口');
   expect(current.querySelector('.entry-window-default')!.textContent).toBe(language === 'en' ? 'Default window' : '默认入口');
   expect(current.querySelector('.entry-window-status')!.textContent).toBe(language === 'en' ? 'running' : '运行中');
@@ -48,6 +50,27 @@ it.each(['en', 'zh-CN'] as const)('uses accessible icon actions and compact entr
   expect(open('agent').textContent).toBe('');
   expect(open('agent').getAttribute('aria-label')).toContain('Agent');
   expect(open('agent').title).toBe(language === 'en' ? 'Open in new browser tab' : '在新的浏览器标签页中打开');
+});
+
+it('updates an open picker from Studio without replaying stale entries or changing the runtime project', () => {
+  const frame = document.createElement('iframe'); document.body.append(frame);
+  const host = frame.contentWindow!; vi.stubGlobal('parent', host);
+  bindStudioProjectAppearance();
+  const project = { id: projectId, entryId: 'agent', entries, defaultEntry: 'agent' };
+  const publish = () => emit({ type: 'state', project, aggregate: { projectId, name: 'Aggregate', defaultEntry: 'agent', entries } });
+  publish(); mounted.trigger.click();
+  const catalog = { defaultEntry: 'agent', entries: [entries[0], { entryId: 'new', name: 'New board', type: 'kanban' }] };
+  const change = { type: 'workflow-host', entryWindowVersion: 1, projectAppearance: { projectId, name: 'Aggregate',
+    published: false, avatarUrl: 'data:image/png;base64,YQ==', catalog } };
+  emit(change, window); expect(open('new')).toBeNull();
+  emit(change, host);
+  expect(open('new')).not.toBeNull(); expect(open('board')).toBeNull();
+  expect(document.querySelector('[data-entry-id="new"] img')).toBeNull();
+  expect(document.querySelector('[data-entry-id="agent"] .entry-window-status')?.textContent).toBe('running');
+  publish(); expect(open('new')).not.toBeNull(); expect(open('board')).toBeNull();
+  expect(project.entries.map(entry => entry.entryId)).toEqual(['agent', 'database', 'board']);
+  const post = vi.spyOn(host, 'postMessage').mockImplementation(() => {});
+  open('new').click(); expect(post).toHaveBeenCalledWith({ type: 'workflow-open-entry', version: 1, projectId, entryId: 'new' }, '*');
 });
 
 it.each(['agent', 'database', 'board'])('opens %s repeatedly in independent browser pages without changing the current view', id => {

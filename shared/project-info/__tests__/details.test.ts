@@ -31,6 +31,7 @@ describe('shared project details', () => {
 		]);
 		expect(page.querySelector('.lp-entry-default')?.textContent).toBe(zh ? '默认入口' : 'Default');
 		expect(page.querySelector('[data-entry-id=bot] img')?.getAttribute('src')).toBe(project.entries?.[0].avatarUrl);
+		expect(page.querySelector('[data-entry-id=workflow] > :first-child')?.className).toBe('lp-entry-identity');
 	});
 
 	it('shows a published project’s Store status once, in its facts', () => {

@@ -70,6 +70,17 @@ test('focusing tools, the Assistant, or ordinary files preserves the current pro
   view.dispose();
 });
 
+test('only the project root inherits project artwork, even after adding an entry', () => {
+  const view = fixture(), entries = project();
+  delete entries[0].projectCard; delete entries[2].projectCard;
+  view.update(entries.slice(0, 2));
+  const root = view.getChildren()[0];
+  assert.ok(view.getTreeItem(root).iconPath);
+  view.update(entries);
+  assert.deepEqual(Array.from(view.getChildren(root), row => !!view.getTreeItem(row).iconPath), [false, true, false]);
+  view.dispose();
+});
+
 test('manifest refresh updates entry metadata and removal clears stale project rows', () => {
   const view = fixture(), original = project();
   view.update(original);

@@ -32,9 +32,14 @@ it('matches the open project, updates mounted and lazy legacy images, and preser
     const previousBadge = document.createElement('span'); previousBadge.className = 'lp-published-badge';
     page.querySelector('.lp-detail-identity')!.prepend(previousBadge);
     send(project.id, uploaded);
-    for (const img of [button.querySelector('img'), reply.querySelector('img'), page.querySelector('.lp-detail-mark img'), page.querySelector('[data-entry-id="main"] img')]) {
+    for (const img of [button.querySelector('img'), reply.querySelector('img'), page.querySelector('.lp-detail-mark img')]) {
       expect(img?.getAttribute('src')).toBe(uploaded);
     }
+    expect(page.querySelector('[data-entry-id="main"] img')).toBeNull();
+    const legacy = document.createElement('div'); legacy.className = 'entry-window-row'; legacy.dataset.entryId = 'main';
+    const inherited = new Image(); legacy.append(inherited); document.body.append(legacy);
+    inherited.src = local; inherited.dispatchEvent(new Event('load'));
+    expect(legacy.querySelector('img')).toBeNull();
     expect(page.querySelector('[data-entry-id="other"] img')?.getAttribute('src')).toBe(projectAvatarDataUrl(separate.projectCard, 'bot'));
     expect(page.querySelector('.lp-detail-title')?.textContent).toBe('Store name'); expect(page.querySelector('.lp-published-badge')).toBeNull();
     expect(page.querySelector('.lp-detail-listing')?.textContent).toBe('Listed in Store');

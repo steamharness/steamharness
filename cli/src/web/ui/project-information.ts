@@ -34,6 +34,7 @@ export function projectInformation(project: Project, { secondaryActions, usage, 
 
   const primary = project.entries.find(entry => entry.entryId === project.defaultEntry);
   const display = hostedAppearance(project.id);
+  const catalog = display?.catalog ?? project;
   const avatarUrl = aggregateAvatar(project);
   const defaultName = project.manifest?.name || project.name;
   return renderProjectDetails(document, {
@@ -42,10 +43,10 @@ export function projectInformation(project: Project, { secondaryActions, usage, 
     version: project.manifest?.version || t('Not declared'), description: project.manifest?.description,
     distribution: display?.distribution ?? project.distribution,
     avatarUrl,
-    entries: project.entries.map(entry => ({
-      entryId: entry.entryId, primary: entry.entryId === project.defaultEntry, type: entry.type,
-      name: resolveProjectName(entry.name, readProjectInfo(entry), language),
-      avatarUrl: entry.projectCard ? projectAvatarDataUrl(entry.projectCard, entry.type) : avatarUrl,
+    entries: catalog.entries.map(entry => ({
+      entryId: entry.entryId, primary: entry.entryId === catalog.defaultEntry, type: entry.type,
+      name: display?.catalog ? entry.name : resolveProjectName(entry.name, readProjectInfo(entry), language),
+      avatarUrl: entry.projectCard ? projectAvatarDataUrl(entry.projectCard, entry.type) : undefined,
     })),
   }, label, {
     title: 'h3', sections, secondaryActions, usage, showWindowStatus: studio, currentWindow: studio,

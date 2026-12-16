@@ -18,7 +18,15 @@ export function projectWindowAppearance(project: Project, local?: RecentMetadata
   };
 }
 
-export type WindowAppearance = ReturnType<typeof projectWindowAppearance>;
+/** Only send the visible declaration, never entry paths, configuration or runtime bindings. */
+export function projectEntryCatalog(project: Project, projects: readonly Project[]) {
+  const names = new Map(projects.filter(item => item.uri === project.uri && item.id === project.id).map(item => [item.entryId, item.name]));
+  return { defaultEntry: project.defaultEntry, entries: project.entries.map(entry => ({
+    entryId: entry.entryId, name: names.get(entry.entryId) ?? entry.name, type: entry.type, projectCard: entry.projectCard,
+  })) };
+}
+
+export type WindowAppearance = ReturnType<typeof projectWindowAppearance> & { catalog?: ReturnType<typeof projectEntryCatalog> };
 export function entryAvatar(project: Project, appearance: WindowAppearance): string {
   return project.projectCard ? projectAvatarDataUrl(project.projectCard, project.projectType) : appearance.avatarUrl;
 }

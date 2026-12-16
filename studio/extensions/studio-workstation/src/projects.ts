@@ -25,7 +25,7 @@ export interface RecentProject {
   projectId?: string;
   distribution?: 'source' | 'release' | 'download';
   artwork?: LibraryArtwork;
-  entries?: { entryId: string; name: string; type: ProjectType; primary: boolean }[];
+  entries?: { entryId: string; name: string; type: ProjectType; primary: boolean; avatarUrl?: string }[];
 }
 
 export const IMPORTED_PROJECTS_KEY = 'studio.importedProjects';

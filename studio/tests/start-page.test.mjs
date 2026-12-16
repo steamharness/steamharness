@@ -156,7 +156,7 @@ test('project details detect and clear Store updates with the launchpad closed',
 test('overview groups current workspace projects and keeps entries in declaration order, including unavailable entries', async t => {
   const f = fixture(t, { language: 'zh-cn' });
   f.setWorkspace(['file:///workspace']);
-  const entries = [{ entryId: 'agent', type: 'bot', name: 'Agent' }, { entryId: 'database', type: 'workflow', name: 'Database' },
+  const entries = [{ entryId: 'agent', type: 'bot', name: 'Agent', projectCard: { icon: 'cpu', iconBackgroundColor: '#164955' } }, { entryId: 'database', type: 'workflow', name: 'Database' },
     { entryId: 'map-2d', type: 'kanban', name: 'Map 2D', projectInfo: { localizedNames: { 'zh-CN': '地图' } } }];
   f.projects = entries.slice(0, 2).reverse().map(({ entryId, type }) => ({ id, aggregateName: 'Aggregate', name: `Resolved ${entryId}`,
     uri: 'file:///workspace/aggregate', folderPath: '/workspace/aggregate', entryId, projectType: type, defaultEntry: 'database',
@@ -173,7 +173,8 @@ test('overview groups current workspace projects and keeps entries in declaratio
     { entryId: 'database', name: 'Resolved database', projectType: 'workflow', available: true },
     { entryId: 'map-2d', name: '地图', projectType: 'kanban', available: false },
   ]);
-  assert.ok(projects[0].entries.every(entry => entry.avatarUrl.startsWith('data:image/svg+xml,')));
+  assert.match(decodeURIComponent(projects[0].entries[0].avatarUrl), /#164955/);
+  assert.ok(projects[0].entries.slice(1).every(entry => !entry.avatarUrl));
   f.setWorkspace([]);
   await f.execute('studio.refreshStart');
   assert.deepEqual((await f.state()).projects, []);

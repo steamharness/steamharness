@@ -24,6 +24,7 @@ export class ProjectIcons implements vscode.Disposable {
   private readonly changes = new vscode.EventEmitter<ReadonlyMap<string, RecentMetadata>>();
   readonly onDidChange = this.changes.event;
   private readonly subscriptions: vscode.Disposable[] = [];
+  private readonly libraryWatchers = new Map<string, vscode.FileSystemWatcher>();
   private timer?: ReturnType<typeof setTimeout>;
   private refreshTimer?: ReturnType<typeof setTimeout>;
   private generation = 0;
@@ -46,6 +47,24 @@ export class ProjectIcons implements vscode.Disposable {
   metadata(uri: string): RecentMetadata | undefined { void this.resolve(uri); return this.cache.get(uri)?.metadata; }
   getVersion(uri: string): string | undefined { return this.metadata(uri)?.version; }
   getAvatarUrl(uri: string): string | undefined { return this.metadata(uri)?.avatarUrl; }
+
+  /** The launchpad has no workspace roots, so a workspace glob cannot see edits in other windows. */
+  watchLibraryManifests(projects: Iterable<RecentProject>): void {
+    if (this.disposed || vscode.workspace.workspaceFolders?.length) return;
+    const active = new Set<string>();
+    for (const project of projects) {
+      if (project.kind !== 'folder' || !project.uri.startsWith('file:')) continue;
+      active.add(project.uri);
+      if (this.libraryWatchers.has(project.uri)) continue;
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.parse(project.uri), 'steamharness.json'));
+      const refresh = () => this.refresh();
+      watcher.onDidCreate(refresh); watcher.onDidChange(refresh); watcher.onDidDelete(refresh);
+      this.libraryWatchers.set(project.uri, watcher);
+    }
+    for (const [uri, watcher] of this.libraryWatchers) {
+      if (!active.has(uri)) { watcher.dispose(); this.libraryWatchers.delete(uri); }
+    }
+  }
 
   refresh(): void {
     if (this.disposed) { return; }
@@ -150,13 +169,16 @@ export class ProjectIcons implements vscode.Disposable {
       if (stat && stat.size > 0 && stat.size <= 2_000_000) artwork.cover = { name: cover, mtime: stat.mtime };
     }
     const entries = manifest.entries.map(entry => ({ entryId: entry.entryId, name: resolveProjectName(entry.name, readProjectInfo(entry), vscode.env.language),
-      type: entry.type, primary: entry.entryId === manifest.defaultEntry }));
+      type: entry.type, primary: entry.entryId === manifest.defaultEntry,
+      ...(entry.projectCard && { avatarUrl: projectAvatarDataUrl(entry.projectCard, entry.type) }) }));
     return { projectType, version: manifest.version, projectId: manifest.projectId, avatarUrl, artwork, distribution, entries,
       projectName: resolveProjectName(manifest.name, readProjectInfo(manifest), vscode.env.language), description: manifest.description };
   }
 
   dispose(): void {
     this.disposed = true; ++this.generation; clearTimeout(this.timer); clearTimeout(this.refreshTimer);
+    for (const watcher of this.libraryWatchers.values()) watcher.dispose();
+    this.libraryWatchers.clear();
     for (const subscription of this.subscriptions) { subscription.dispose(); }
     this.changes.dispose(); this.cache.clear();
   }
