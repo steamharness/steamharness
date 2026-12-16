@@ -6,11 +6,11 @@ import { promisify } from 'node:util';
 import { exists } from './distribution.mjs';
 
 const exec = promisify(execFile);
-const signatureFile = bundle => path.join(path.dirname(bundle), 'studio-notifications-ready');
+const signatureFile = bundle => path.join(path.dirname(bundle), 'studio-macos-ready');
 
 async function signatureStamp(upstream) {
   const hash = createHash('sha256').update('studio-dev-signing-v1\0');
-  for (const source of ['build/lib/studioNotificationPermission.ts', 'src/vs/platform/native/electron-main/studioNotificationPermission.mm']) {
+  for (const source of ['build/lib/studioMacOSNative.ts', 'src/vs/platform/native/electron-main/studioMacOSNative.mm']) {
     hash.update(await readFile(path.join(upstream.directory, source)));
   }
   return hash.digest('hex');
@@ -20,7 +20,7 @@ export async function devElectronIsSigned(upstream, bundle) {
   const stamp = await readFile(signatureFile(bundle), 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
   });
-  return !!stamp && await exists(path.join(bundle, 'Contents/Resources/studio-notification-permission.node')) && stamp === await signatureStamp(upstream);
+  return !!stamp && await exists(path.join(bundle, 'Contents/Resources/studio-macos.node')) && stamp === await signatureStamp(upstream);
 }
 
 export async function noteDevElectronSigned(upstream, bundle) {

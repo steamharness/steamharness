@@ -31,7 +31,11 @@ async function verifyMacApp(bundle, { sourceSha, studioVersion }) {
   const executable = path.join(bundle, 'Contents/MacOS', plistValue('CFBundleExecutable'));
   await run('/usr/bin/lipo', ['-verify_arch', 'arm64', executable], ROOT);
   // Run the archived Electron in Node mode so verification never opens a window.
-  await run(executable, ['-e', 'if (process.arch !== "arm64" || !process.versions.electron) process.exit(1)'], ROOT, { ELECTRON_RUN_AS_NODE: '1' });
+  const nativeAddon = path.join(bundle, 'Contents/Resources/studio-macos.node');
+  await run(executable, ['-e', `
+    const native = require(process.argv[1]);
+    if (process.arch !== 'arm64' || !process.versions.electron || typeof native.getPermission !== 'function' || !native.disableKeychainUserInteraction()) process.exit(1);
+  `, nativeAddon], ROOT, { ELECTRON_RUN_AS_NODE: '1' });
   const toolchain = path.join(app, 'vendor/node');
   const runtime = await readJSON(path.join(toolchain, 'runtime.json'));
   const node = path.join(toolchain, runtime.node);

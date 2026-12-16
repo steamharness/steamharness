@@ -41,10 +41,10 @@ await streamToPromise(vfs.src('package.json')
   .pipe(filter(['**', '!**/app/package.json']))
   .pipe(vfs.dest('.build/electron')));
 if (macBundle) {
-  const { buildStudioNotificationPermission, studioNotificationPermissionName } = await import(pathToFileURL(path.join(upstream.directory, 'build/lib/studioNotificationPermission.ts')));
-  const permissionAddon = path.join(macBundle, 'Contents/Resources', studioNotificationPermissionName);
-  buildStudioNotificationPermission(permissionAddon, arch);
-  await run('/usr/bin/codesign', ['--force', '--sign', '-', permissionAddon], upstream.directory);
+  const { buildStudioMacOSNative, studioMacOSNativeName } = await import(pathToFileURL(path.join(upstream.directory, 'build/lib/studioMacOSNative.ts')));
+  const nativeAddon = path.join(macBundle, 'Contents/Resources', studioMacOSNativeName);
+  buildStudioMacOSNative(nativeAddon, arch);
+  await run('/usr/bin/codesign', ['--force', '--sign', '-', nativeAddon], upstream.directory);
   // Rebranding changes the bundle identifier and invalidates the original Electron signature.
   await run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', '--preserve-metadata=entitlements', macBundle], upstream.directory);
   await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', macBundle], upstream.directory);

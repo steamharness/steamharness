@@ -1,0 +1,232 @@
+diff --git a/build/gulpfile.vscode.ts b/build/gulpfile.vscode.ts
+index 9062c41e26b379899a1c5d3aee7c5c7431534b11..d6c6daf5a406031fd65509e281f24f1452824a44 100644
+--- a/build/gulpfile.vscode.ts
++++ b/build/gulpfile.vscode.ts
+@@ -23,7 +23,7 @@ import * as cp from 'child_process';
+ import * as i18n from './lib/i18n.ts';
+ import { getProductionDependencies, toPackagedLayout } from './lib/dependencies.ts';
+ import { config } from './lib/electron.ts';
+-import { buildStudioNotificationPermission, studioNotificationPermissionName } from './lib/studioNotificationPermission.ts';
++import { buildStudioMacOSNative, studioMacOSNativeName } from './lib/studioMacOSNative.ts';
+ import { createAsar } from './lib/asar.ts';
+ import minimist from 'minimist';
+ import { compileNonNativeExtensionsBuildTask, compileNativeExtensionsBuildTask, compileAllExtensionsBuildTask, compileExtensionMediaBuildTask, cleanExtensionsBuildTask, compileCopilotExtensionBuildTask } from './gulpfile.extensions.ts';
+@@ -384,10 +384,10 @@ function packageTask(platform: string, arch: string, sourceFolderName: string, d
+ 			], { dot: true }));
+ 
+ 		if (platform === 'darwin' && process.platform === 'darwin') {
+-			const directory = path.join(root, '.build', 'studio-notifications', arch);
+-			const permissionAddon = path.join(directory, studioNotificationPermissionName);
+-			buildStudioNotificationPermission(permissionAddon, arch);
+-			result = merge(result, gulp.src(permissionAddon, { base: directory })
++			const directory = path.join(root, '.build', 'studio-macos', arch);
++			const nativeAddon = path.join(directory, studioMacOSNativeName);
++			buildStudioMacOSNative(nativeAddon, arch);
++			result = merge(result, gulp.src(nativeAddon, { base: directory })
+ 				.pipe(rename(f => f.dirname = `${product.nameLong}.app/Contents/Resources`)));
+ 		}
+ 
+diff --git a/build/lib/studioNotificationPermission.ts b/build/lib/studioMacOSNative.ts
+similarity index 70%
+rename from build/lib/studioNotificationPermission.ts
+rename to build/lib/studioMacOSNative.ts
+index 3b724a087400053764c6022130a871b64ee20cf4..f36be7d198f7f38c462d684ced4edbbca652e006 100644
+--- a/build/lib/studioNotificationPermission.ts
++++ b/build/lib/studioMacOSNative.ts
+@@ -7,12 +7,12 @@ import { execFileSync } from 'node:child_process';
+ import { mkdirSync, realpathSync } from 'node:fs';
+ import { dirname, resolve } from 'node:path';
+ 
+-const source = resolve(import.meta.dirname, '../../src/vs/platform/native/electron-main/studioNotificationPermission.mm');
+-export const studioNotificationPermissionName = 'studio-notification-permission.node';
++const source = resolve(import.meta.dirname, '../../src/vs/platform/native/electron-main/studioMacOSNative.mm');
++export const studioMacOSNativeName = 'studio-macos.node';
+ 
+-export function buildStudioNotificationPermission(destination: string, arch: string): void {
++export function buildStudioMacOSNative(destination: string, arch: string): void {
+ 	const nodeHeaders = resolve(dirname(realpathSync(process.execPath)), '../include/node');
+ 	mkdirSync(dirname(destination), { recursive: true });
+ 	execFileSync('/usr/bin/xcrun', ['clang++', '-arch', arch === 'x64' ? 'x86_64' : arch, '-std=c++17', '-fobjc-arc', '-bundle', '-undefined', 'dynamic_lookup', '-mmacosx-version-min=11.0',
+-		'-framework', 'Foundation', '-framework', 'UserNotifications', '-I', nodeHeaders, source, '-o', destination], { stdio: 'inherit' });
++		'-framework', 'Foundation', '-framework', 'Security', '-framework', 'UserNotifications', '-I', nodeHeaders, source, '-o', destination], { stdio: 'inherit' });
+ }
+diff --git a/src/mainImpl.ts b/src/mainImpl.ts
+index 957d887216a59ecbfcac44eeca4aff915d9e8ac5..54e2c97b79c846ce9a9787d9f994c0cc7ec56b8e 100644
+--- a/src/mainImpl.ts
++++ b/src/mainImpl.ts
+@@ -19,6 +19,7 @@ import { resolveNLSConfiguration } from './vs/base/node/nls.js';
+ import { getUNCHost, addUNCHostToAllowlist } from './vs/base/node/unc.js';
+ import { INLSConfiguration } from './vs/nls.js';
+ import { NativeParsedArgs } from './vs/platform/environment/common/argv.js';
++import { disableStudioKeychainUserInteraction } from './vs/platform/encryption/node/studioKeychainPolicy.js';
+ 
+ perf.mark('code/didStartMain');
+ 
+@@ -30,6 +31,11 @@ perf.mark('code/willLoadMainBundle', {
+ });
+ perf.mark('code/didLoadMainBundle');
+ 
++// Apply the keychain interaction policy before Electron is ready or any window opens.
++if (process.platform === 'darwin') {
++	disableStudioKeychainUserInteraction(process.resourcesPath);
++}
++
+ // Enable portable support
+ const portable = configurePortable(product);
+ 
+diff --git a/src/vs/platform/encryption/electron-main/encryptionMainService.ts b/src/vs/platform/encryption/electron-main/encryptionMainService.ts
+index 1b4b1e05f28c77e62ca5165a67aac27b678d488f..1883b6c89f38018b06712d13812f0e84ee801ec2 100644
+--- a/src/vs/platform/encryption/electron-main/encryptionMainService.ts
++++ b/src/vs/platform/encryption/electron-main/encryptionMainService.ts
+@@ -7,6 +7,7 @@ import { safeStorage as safeStorageElectron, app } from 'electron';
+ import { isMacintosh, isWindows } from '../../../base/common/platform.js';
+ import { KnownStorageProvider, IEncryptionMainService, PasswordStoreCLIOption } from '../common/encryptionService.js';
+ import { ILogService } from '../../log/common/log.js';
++import { disableStudioKeychainUserInteraction } from '../node/studioKeychainPolicy.js';
+ 
+ // These APIs are currently only supported in our custom build of electron so
+ // we need to guard against them not being available.
+@@ -20,21 +21,30 @@ const safeStorage: typeof import('electron').safeStorage & Partial<ISafeStorageA
+ export class EncryptionMainService implements IEncryptionMainService {
+ 	_serviceBrand: undefined;
+ 
++	private readonly canUseSafeStorage = !isMacintosh || disableStudioKeychainUserInteraction(process.resourcesPath);
++
+ 	constructor(
+ 		@ILogService private readonly logService: ILogService
+ 	) {
+ 		// if this commandLine switch is set, the user has opted in to using basic text encryption
+-		if (app.commandLine.getSwitchValue('password-store') === PasswordStoreCLIOption.basic) {
++		if (!isMacintosh && app.commandLine.getSwitchValue('password-store') === PasswordStoreCLIOption.basic) {
+ 			this.logService.trace('[EncryptionMainService] setting usePlainTextEncryption to true...');
+ 			safeStorage.setUsePlainTextEncryption?.(true);
+ 			this.logService.trace('[EncryptionMainService] set usePlainTextEncryption to true');
+ 		}
+ 	}
+ 
++	private get storage(): typeof safeStorage {
++		if (!this.canUseSafeStorage) {
++			throw new Error('macOS Safe Storage requires the non-interactive keychain policy.');
++		}
++		return safeStorage;
++	}
++
+ 	async encrypt(value: string): Promise<string> {
+ 		this.logService.trace('[EncryptionMainService] Encrypting value...');
+ 		try {
+-			const result = JSON.stringify(safeStorage.encryptString(value));
++			const result = JSON.stringify(this.storage.encryptString(value));
+ 			this.logService.trace('[EncryptionMainService] Encrypted value.');
+ 			return result;
+ 		} catch (e) {
+@@ -53,7 +63,7 @@ export class EncryptionMainService implements IEncryptionMainService {
+ 			const bufferToDecrypt = Buffer.from(parsedValue.data);
+ 
+ 			this.logService.trace('[EncryptionMainService] Decrypting value...');
+-			const result = safeStorage.decryptString(bufferToDecrypt);
++			const result = this.storage.decryptString(bufferToDecrypt);
+ 			this.logService.trace('[EncryptionMainService] Decrypted value.');
+ 			return result;
+ 		} catch (e) {
+@@ -64,7 +74,7 @@ export class EncryptionMainService implements IEncryptionMainService {
+ 
+ 	isEncryptionAvailable(): Promise<boolean> {
+ 		this.logService.trace('[EncryptionMainService] Checking if encryption is available...');
+-		const result = safeStorage.isEncryptionAvailable();
++		const result = this.canUseSafeStorage && safeStorage.isEncryptionAvailable();
+ 		this.logService.trace('[EncryptionMainService] Encryption is available: ', result);
+ 		return Promise.resolve(result);
+ 	}
+@@ -74,7 +84,7 @@ export class EncryptionMainService implements IEncryptionMainService {
+ 			return Promise.resolve(KnownStorageProvider.dplib);
+ 		}
+ 		if (isMacintosh) {
+-			return Promise.resolve(KnownStorageProvider.keychainAccess);
++			return Promise.resolve(this.canUseSafeStorage ? KnownStorageProvider.keychainAccess : KnownStorageProvider.unknown);
+ 		}
+ 		if (safeStorage.getSelectedStorageBackend) {
+ 			try {
+diff --git a/src/vs/platform/encryption/node/studioKeychainPolicy.ts b/src/vs/platform/encryption/node/studioKeychainPolicy.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..07c575a20018139850f08d6c648465018c2698c7
+--- /dev/null
++++ b/src/vs/platform/encryption/node/studioKeychainPolicy.ts
+@@ -0,0 +1,18 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { createRequire } from 'node:module';
++import { join } from '../../../base/common/path.js';
++
++/** Configures the macOS main process to use the login keychain only without user interaction. */
++export function disableStudioKeychainUserInteraction(resourcesPath: string): boolean {
++	try {
++		const addon = createRequire(import.meta.url)(join(resourcesPath, 'studio-macos.node')) as { disableKeychainUserInteraction(): boolean };
++		return addon.disableKeychainUserInteraction() === true;
++	} catch {
++		// An unavailable policy also disables direct Safe Storage access.
++		return false;
++	}
++}
+diff --git a/src/vs/platform/native/electron-main/nativeHostMainService.ts b/src/vs/platform/native/electron-main/nativeHostMainService.ts
+index f9c35d4db30569d2146f57ebfcbadc9a937bc699..dd2ae834611ea9ddbcff40bc9f06ca1d6bdee55d 100644
+--- a/src/vs/platform/native/electron-main/nativeHostMainService.ts
++++ b/src/vs/platform/native/electron-main/nativeHostMainService.ts
+@@ -1765,7 +1765,7 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
+ 		let permission: IStudioDesktopNotificationStatus['permission'] = isMacintosh || Notification.isSupported() ? 'unknown' : 'unsupported';
+ 		if (isMacintosh) {
+ 			try {
+-				const addon = createRequire(import.meta.url)(join(process.resourcesPath, 'studio-notification-permission.node')) as { getPermission(): Promise<IStudioDesktopNotificationStatus['permission']> };
++				const addon = createRequire(import.meta.url)(join(process.resourcesPath, 'studio-macos.node')) as { getPermission(): Promise<IStudioDesktopNotificationStatus['permission']> };
+ 				permission = await addon.getPermission();
+ 			} catch { /* Builds without the native permission helper still offer a system settings link. */ }
+ 		}
+diff --git a/src/vs/platform/native/electron-main/studioNotificationPermission.mm b/src/vs/platform/native/electron-main/studioMacOSNative.mm
+similarity index 75%
+rename from src/vs/platform/native/electron-main/studioNotificationPermission.mm
+rename to src/vs/platform/native/electron-main/studioMacOSNative.mm
+index 199528f26248789dc89ce07fccc42d8c6f12bb7b..a86d5c06c9dd271de021a34ed155f7bb6efddcb6 100644
+--- a/src/vs/platform/native/electron-main/studioNotificationPermission.mm
++++ b/src/vs/platform/native/electron-main/studioMacOSNative.mm
+@@ -4,6 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ #import <Foundation/Foundation.h>
++#import <Security/SecKeychain.h>
+ #import <UserNotifications/UserNotifications.h>
+ #include <node_api.h>
+ 
+@@ -67,14 +68,30 @@ napi_value GetPermission(napi_env env, napi_callback_info) {
+ 	return promise;
+ }
+ 
++napi_value DisableKeychainUserInteraction(napi_env env, napi_callback_info) {
++	// Electron's macOS Safe Storage uses the legacy login keychain. Set the
++	// interaction policy in this process before it can request the encryption key.
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Wdeprecated-declarations"
++	Boolean interactionAllowed = true;
++	const bool disabled = SecKeychainSetUserInteractionAllowed(false) == errSecSuccess &&
++		SecKeychainGetUserInteractionAllowed(&interactionAllowed) == errSecSuccess && !interactionAllowed;
++#pragma clang diagnostic pop
++	napi_value result;
++	return napi_get_boolean(env, disabled, &result) == napi_ok ? result : nullptr;
++}
++
+ napi_value Init(napi_env env, napi_value exports) {
+ 	napi_value fn;
+ 	if (napi_create_function(env, "getPermission", NAPI_AUTO_LENGTH, GetPermission, nullptr, &fn) == napi_ok) {
+ 		napi_set_named_property(env, exports, "getPermission", fn);
+ 	}
++	if (napi_create_function(env, "disableKeychainUserInteraction", NAPI_AUTO_LENGTH, DisableKeychainUserInteraction, nullptr, &fn) == napi_ok) {
++		napi_set_named_property(env, exports, "disableKeychainUserInteraction", fn);
++	}
+ 	return exports;
+ }
+ 
+ }
+ 
+-NAPI_MODULE(studio_notification_permission, Init)
++NAPI_MODULE(studio_macos, Init)
