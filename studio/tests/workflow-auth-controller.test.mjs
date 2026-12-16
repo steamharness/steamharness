@@ -435,6 +435,33 @@ test('desktop launchpad signs in, restores, and signs out across windows without
   } finally { await rm(localStoragePath, { recursive: true, force: true }); }
 });
 
+test('desktop sign-out survives a lost directory event without reading the OS keyring', async t => {
+  const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-missed-account-event-'));
+  const fs = require('node:fs'), watch = fs.watch;
+  t.mock.method(fs, 'watch', (file, ...args) => path.basename(file) === 'account-sessions'
+    ? { on() {}, close() {} } : watch(file, ...args));
+  try {
+    const first = await fixture(t, {launchpad:true,localStoragePath});
+    await first.commands.get('studio.openLogin')();
+    await first.panel.message({type:'login'});
+    const other = await fixture(t, {launchpad:true,localStoragePath});
+    assert.equal(other.controller.getState().status,'authenticated');
+    await first.commands.get('studio.logout')();
+    const deadline = Date.now() + 5000;
+    while (other.controller.getConnection() && Date.now() < deadline) await delay(25);
+    assert.equal(other.controller.getState().status,'signed-out');
+    await first.commands.get('studio.openLogin')();
+    await first.panel.message({type:'login'});
+    assert.equal(first.controller.getState().status,'authenticated');
+    const third = await fixture(t, {launchpad:true,localStoragePath});
+    await third.commands.get('studio.logout')();
+    const nextDeadline = Date.now() + 5000;
+    while (first.controller.getConnection() && Date.now() < nextDeadline) await delay(25);
+    assert.equal(first.controller.getState().status,'signed-out');
+    assert.deepEqual(other.secretReads,[]);
+  } finally { await rm(localStoragePath,{recursive:true,force:true}); }
+});
+
 test('desktop AI-only sign-in persists independently and protected model keys load only on demand', async t => {
   const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-ai-account-'));
   try {
