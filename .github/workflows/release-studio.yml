@@ -9,6 +9,12 @@ on:
         description: Existing Studio release tag to rebuild
         required: false
         type: string
+      windows_artifact_run:
+        description: Prior Release Studio run ID with a successful Windows build
+        type: string
+      macos_artifact_run:
+        description: Prior Release Studio run ID with a successful macOS build
+        type: string
 
 permissions:
   contents: read
@@ -25,14 +31,22 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+      reuse_artifacts: ${{ steps.release.outputs.reuse_artifacts }}
     steps:
       - name: Resolve the existing release tag
         id: release
         env:
           TAG: ${{ inputs.release_tag || github.ref_name }}
+          WINDOWS_RUN: ${{ inputs.windows_artifact_run }}
+          MACOS_RUN: ${{ inputs.macos_artifact_run }}
         run: |
           [[ "$TAG" =~ ^studio/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
+          reuse_artifacts=false
+          if [[ -n "$WINDOWS_RUN" || -n "$MACOS_RUN" ]]; then
+            [[ "$WINDOWS_RUN" =~ ^[1-9][0-9]*$ && "$MACOS_RUN" =~ ^[1-9][0-9]*$ ]]
+            reuse_artifacts=true
+          fi
+          printf 'tag=%s\nreuse_artifacts=%s\n' "$TAG" "$reuse_artifacts" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
         with:
           ref: refs/tags/${{ steps.release.outputs.tag }}
@@ -50,6 +64,7 @@ jobs:
           node docs/scripts/validate-docs.mjs
   windows:
     needs: validate
+    if: needs.validate.outputs.reuse_artifacts != 'true'
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
@@ -108,6 +123,7 @@ jobs:
           if-no-files-found: error
   macos:
     needs: validate
+    if: needs.validate.outputs.reuse_artifacts != 'true'
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -149,8 +165,13 @@ jobs:
           if-no-files-found: error
   publish:
     needs: [validate, windows, macos]
+    if: >-
+      !cancelled() && needs.validate.result == 'success' &&
+      ((needs.windows.result == 'success' && needs.macos.result == 'success') ||
+      (needs.validate.outputs.reuse_artifacts == 'true' && needs.windows.result == 'skipped' && needs.macos.result == 'skipped'))
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v6
@@ -160,19 +181,66 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24.22.3
+      - name: Verify reused artifacts came from successful release build jobs
+        if: needs.validate.outputs.reuse_artifacts == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINDOWS_RUN: ${{ inputs.windows_artifact_run }}
+          MACOS_RUN: ${{ inputs.macos_artifact_run }}
+        run: |
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-studio.yml" --jq '.id')
+          verify_run() {
+            local run_url="repos/$GITHUB_REPOSITORY/actions/runs/$1"
+            [[ $(gh api "$run_url" --jq '.workflow_id') == "$workflow" ]]
+            gh api "$run_url/jobs" | jq -e --arg job "$2" 'any(.jobs[]; .name == $job and .conclusion == "success")'
+          }
+          verify_run "$WINDOWS_RUN" windows
+          verify_run "$MACOS_RUN" macos
       - uses: actions/download-artifact@v4
         with:
           name: studio-windows-x64
           path: assets
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.windows_artifact_run || github.run_id }}
       - uses: actions/download-artifact@v4
         with:
           name: studio-macos-arm64
           path: assets
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.macos_artifact_run || github.run_id }}
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.validate.outputs.tag }}
         run: |
+          export RELEASE_SHA=$(git rev-parse HEAD)
+          export KERNEL_SHA=$(git rev-parse HEAD:studio/upstream/vscode)
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          const version = process.env.TAG.slice('studio/v'.length);
+          for (const { platform, extension, manifest, checksums } of [
+            { platform: 'win32-x64-user', extension: 'exe', manifest: 'studio-release.json', checksums: 'SHA256SUMS.txt' },
+            { platform: 'darwin-arm64', extension: 'zip', manifest: 'studio-release-darwin-arm64.json', checksums: 'SHA256SUMS-darwin-arm64.txt' },
+          ]) {
+            const file = `SteamHarness-Studio-${version}-${platform}.${extension}`;
+            const record = JSON.parse(readFileSync(`assets/${manifest}`, 'utf8'));
+            const checksum = readFileSync(`assets/${checksums}`, 'utf8').trim();
+            if (record.schemaVersion !== 1 || record.platform !== platform || record.studioVersion !== version ||
+                record.sourceSha !== process.env.RELEASE_SHA || record.kernelSha !== process.env.KERNEL_SHA ||
+                record.file !== file || !/^[a-f0-9]{64}$/.test(record.sha256) || checksum !== `${record.sha256}  ${file}`) {
+              throw new Error(`Studio release manifest does not match the tag for ${platform}`);
+            }
+          }
+          JS
           (cd assets && sha256sum --check SHA256SUMS.txt SHA256SUMS-darwin-arm64.txt)
           node docs/scripts/github-release-notes.mjs "$TAG" > studio-release-notes.md
-          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "SteamHarness Studio ${TAG#studio/}" --notes-file studio-release-notes.md --latest
+          version=${TAG#studio/v}
+          files=(assets/"SteamHarness-Studio-$version-win32-x64-user.exe" assets/"SteamHarness-Studio-$version-darwin-arm64.zip"
+            assets/{SHA256SUMS.txt,SHA256SUMS-darwin-arm64.txt,studio-release.json,studio-release-darwin-arm64.json})
+          if is_draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            [[ "$is_draft" == true ]]
+            gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --notes-file studio-release-notes.md --latest
+          else
+            gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --title "SteamHarness Studio ${TAG#studio/}" --notes-file studio-release-notes.md --latest
+          fi
