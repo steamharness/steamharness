@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,6 +12,7 @@ import { build } from 'esbuild';
 const compiled = await build({ stdin: { resolveDir: process.cwd(), contents: `
   export { AccountController, studioAuthChannel } from './extensions/studio-workstation/src/workflow-auth.ts';
   export { LocalAccountSessions } from './extensions/studio-workstation/src/account-sessions-node.ts';
+  export { LocalUserModelStorage, withUserModelWriteLock } from './extensions/studio-workstation/src/user-models-node.ts';
 ` }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const compiledUserSettings = await build({ entryPoints: ['extensions/studio-workstation/src/workflow-user-settings.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const require = createRequire(import.meta.url);
@@ -22,7 +23,18 @@ class Emitter {
   dispose() { this.listeners.clear(); }
 }
 
-async function fixture(t, { signedIn = true, sessionCookie, platform = true, connect = signedIn && platform, launchpad = false, serverUrl = 'http://127.0.0.1:7126', uiKind = 1, localStoragePath, productInfo, workspaceFactory, startupFetch } = {}) {
+function launchpadSettingsView() {
+  const received = new Emitter(), disposed = new Emitter(), messages = [];
+  return {
+    visible: true, onDidChangeVisibility: () => ({ dispose() {} }), onDidDispose: disposed.event,
+    dispose: () => disposed.fire(), messages,
+    send: message => Promise.all([...received.listeners].map(listener => listener(message))),
+    webview: { cspSource: 'test-source', asWebviewUri: value => value, onDidReceiveMessage: received.event,
+      postMessage: async message => { messages.push(message); return true; } },
+  };
+}
+
+async function fixture(t, { signedIn = true, sessionCookie, platform = true, connect = signedIn && platform, launchpad = false, serverUrl = 'http://127.0.0.1:7126', uiKind = 1, localStoragePath, legacyModels, productInfo, workspaceFactory, startupFetch } = {}) {
   const focus = new Emitter(), secretsChanged = new Emitter(), configuration = new Emitter(), intervals = new Set(), sessions = [];
   const f = { fetch: startupFetch, profile: { userId: 'user', email: 'user@example.test', displayName: 'User', avatarUrl: 'data:image/png;base64,b2xk' }, languagePreference: 'system', requests: 0, requestUrls: [], statuses: [], messages: [], opened: [], copied: [], commands: new Map(), executed: [], serializers: new Map(), panels: [] };
   const defaults = { 'editor.fontSize': 14, 'studio.project.serverUrl': 'https://obsolete.example.test' };
@@ -95,7 +107,7 @@ async function fixture(t, { signedIn = true, sessionCookie, platform = true, con
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, {
     module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), URL, URLSearchParams, btoa, Error, AbortSignal, AbortController, structuredClone, crypto: globalThis.crypto, setTimeout, clearTimeout,
-    process: { platform: process.platform },
+    process: { platform: process.platform, getuid: process.getuid },
     fetch: async (url, options) => {
       f.requests++;
       f.requestUrls.push(url);
@@ -110,15 +122,32 @@ async function fixture(t, { signedIn = true, sessionCookie, platform = true, con
     clearInterval: timer => intervals.delete(timer),
   });
   const localSessions = localStoragePath ? new module.exports.LocalAccountSessions(localStoragePath) : undefined;
+  const modelsDirectory = localStoragePath && path.join(localStoragePath, 'user-models');
+  const modelStorage = modelsDirectory ? new module.exports.LocalUserModelStorage(modelsDirectory) : undefined;
+  const modelWriteLock = modelsDirectory ? run => module.exports.withUserModelWriteLock(modelsDirectory, run) : undefined;
   const unavailable = () => { if (localSessions) throw new Error('OS keychain is unavailable'); };
   const context = { extension: { packageJSON: { version: '0.1.0' } }, subscriptions: [], secrets: {
-    get: async key => { secretReads.push(key); unavailable(); return saved.has(key) ? saved.get(key) : key.startsWith('studio.project') ? stored : undefined; },
+    get: async key => {
+      secretReads.push(key);
+      if (key === 'studio.agent.models' && legacyModels) return JSON.stringify(legacyModels);
+      unavailable();
+      return saved.has(key) ? saved.get(key) : key.startsWith('studio.project') ? stored : undefined;
+    },
     store: async (key, value) => { unavailable(); saved.set(key, value); }, delete: async key => { unavailable(); saved.set(key, undefined); }, onDidChange: secretsChanged.event } };
-  const controller = new module.exports.AccountController(context, undefined, platform, serverUrl, value => createHash('sha256').update(value).digest('hex'), undefined, localSessions, workspaceFactory);
+  const controller = new module.exports.AccountController(context, modelWriteLock, platform, serverUrl, value => createHash('sha256').update(value).digest('hex'),
+    undefined, localSessions, workspaceFactory, undefined, modelStorage);
   await controller.initialize();
-  t.after(() => { controller.dispose(); localSessions?.dispose(); });
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    controller.dispose();
+    modelStorage?.dispose();
+    localSessions?.dispose();
+  };
+  t.after(close);
   if (connect) await controller.connect();
-  return Object.assign(f, { controller, intervals, sessions, vscode, user, workspace, writes, secretReads, saved, localSessions, sessionKey: `studio.project.account.${module.exports.studioAuthChannel}`,
+  return Object.assign(f, { controller, close, intervals, sessions, vscode, user, workspace, writes, secretReads, saved, localSessions, sessionKey: `studio.project.account.${module.exports.studioAuthChannel}`,
     secretChanged: key => secretsChanged.fire({ key }),
     focus: focused => { vscode.window.state.focused = focused; focus.fire({ focused }); },
     poll: () => { for (const timer of intervals) { timer.callback(); } },
@@ -231,14 +260,7 @@ test('launchpad settings reuse the account page without creating an editor or lo
     assert.deepEqual(args, ['Settings']);
     if (current) return;
     ++opens;
-    const received = new Emitter(), disposed = new Emitter(), messages = [];
-    current = {
-      visible: true, onDidChangeVisibility: () => ({ dispose() {} }), onDidDispose: disposed.event,
-      dispose: () => disposed.fire(), messages,
-      send: message => Promise.all([...received.listeners].map(listener => listener(message))),
-      webview: { cspSource: 'test-source', asWebviewUri: value => value, onDidReceiveMessage: received.event,
-        postMessage: async message => { messages.push(message); return true; } },
-    };
+    current = launchpadSettingsView();
     await f.settingsProvider.resolveWebviewView(current, {}, { isCancellationRequested: false });
   };
   await f.commands.get('studio.openSettings')({ section: 'account', target: 'user' });
@@ -426,6 +448,96 @@ test('desktop AI-only sign-in persists independently and protected model keys lo
     await reopened.controller.loadUserModels();
     assert.deepEqual(reopened.secretReads, ['studio.agent.models']);
   } finally { await rm(localStoragePath, { recursive: true, force: true }); }
+});
+
+const customModel = {
+  id: 'custom', name: 'Custom', model: 'example-model', source: 'third-party',
+  apiKind: 'openai-responses', baseUrl: 'https://example.test/v1', apiKey: 'test-custom-model-key',
+};
+
+test('launchpad and project settings share durable models even when their keychains are unavailable', async t => {
+  const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-desktop-models-'));
+  const options = { localStoragePath, signedIn: false };
+  const launchpad = await fixture(t, { ...options, launchpad: true });
+  const project = await fixture(t, options);
+  t.after(async () => { launchpad.close(); project.close(); await rm(localStoragePath, { recursive: true, force: true }); });
+  await launchpad.controller.open({ section: 'models' });
+  const view = launchpadSettingsView();
+  launchpad.settingsProvider.resolveWebviewView(view, {}, { isCancellationRequested: false });
+  await view.send({ type: 'ready' });
+  project.controller.open({ section: 'models' });
+  await project.message({ type: 'ready' });
+  await Promise.all([launchpad.controller.loadUserModels(), project.controller.loadUserModels()]);
+
+  const latest = messages => messages.findLast(message => message.type === 'settings-models')?.state;
+  async function waitForRevision(messages, revision) {
+    const deadline = Date.now() + 5000;
+    while (latest(messages)?.revision !== revision && Date.now() < deadline) await delay(25);
+    assert.equal(latest(messages)?.revision, revision);
+    return latest(messages);
+  }
+  const save = (send, revision, action) => send({ type: 'settings-models', requestId: `edit-${revision}`, revision, ...action });
+
+  await save(view.send, 0, { action: 'save', model: customModel });
+  assert.equal((await waitForRevision(project.messages, 1)).entries[0].name, 'Custom');
+  assert.equal(project.controller.getUserAgentModels()[0].apiKey, customModel.apiKey);
+
+  await save(project.message, 1, { action: 'save', model: { ...customModel, name: 'Edited', apiKey: '' }, attributes: { maxTokens: 4096 } });
+  const edited = await waitForRevision(view.messages, 2);
+  assert.equal(edited.entries[0].name, 'Edited');
+  assert.equal(edited.customModelAttributes.custom.maxTokens, 4096);
+
+  await save(view.send, 2, { action: 'save', model: { ...customModel, id: 'second' } });
+  await waitForRevision(project.messages, 3);
+  await save(project.message, 2, { action: 'delete', id: 'custom' });
+  assert.match(project.messages.at(-1).message, /another window/);
+  await save(project.message, 3, { action: 'default', id: 'second' });
+  assert.equal((await waitForRevision(view.messages, 4)).entries[0].id, 'second');
+  await save(view.send, 4, { action: 'delete', id: 'second' });
+  assert.deepEqual(Array.from((await waitForRevision(project.messages, 5)).entries, model => model.id), ['custom']);
+
+  const directory = path.join(localStoragePath, 'user-models'), file = path.join(directory, 'models.json');
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.revision, 5);
+  assert.equal(saved.defaultModelId, 'custom');
+  assert.equal(saved.models[0].apiKey, customModel.apiKey);
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(directory)).mode & 0o777, 0o700);
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+  }
+  assert.ok(!JSON.stringify([view.messages, project.messages]).includes(customModel.apiKey));
+
+  launchpad.close();
+  project.close();
+  const reopened = await fixture(t, options);
+  await reopened.controller.loadUserModels();
+  assert.equal(reopened.controller.getUserAgentModels()[0].name, 'Edited');
+  assert.equal(reopened.controller.getUserAgentModelAttributes().custom.maxTokens, 4096);
+  assert.deepEqual(reopened.secretReads, []);
+});
+
+test('desktop model migration preserves legacy settings and never restores a deleted model', async t => {
+  const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-desktop-model-migration-'));
+  const legacyModels = { version: 1, revision: 8, models: [customModel, { ...customModel, id: 'second' }],
+    defaultModelId: 'second', modelAttributes: { custom: { maxTokens: 4096 } } };
+  const options = { localStoragePath, signedIn: false, legacyModels };
+  const first = await fixture(t, options);
+  t.after(async () => { first.close(); await rm(localStoragePath, { recursive: true, force: true }); });
+  await first.controller.loadUserModels();
+  const file = path.join(localStoragePath, 'user-models', 'models.json');
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), legacyModels);
+  assert.equal(first.controller.getUserAgentModels()[0].id, 'second');
+  first.controller.open({ section: 'models' });
+  await first.message({ type: 'ready' });
+  await first.message({ type: 'settings-models', requestId: 'delete-default', action: 'delete', id: 'second', revision: 8 });
+  await first.message({ type: 'settings-models', requestId: 'delete-last', action: 'delete', id: 'custom', revision: 9 });
+  first.close();
+
+  const reopened = await fixture(t, options);
+  await reopened.controller.loadUserModels();
+  assert.equal(reopened.controller.getUserAgentModels().length, 0);
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).revision, 10);
+  assert.deepEqual(reopened.secretReads, []);
 });
 
 test('Studio Web polls for approval and signs in without requesting a desktop callback', async t => {

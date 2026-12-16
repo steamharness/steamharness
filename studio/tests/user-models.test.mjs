@@ -13,9 +13,10 @@ const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/
 const module = { exports: {} };
 runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: createRequire(import.meta.url), structuredClone, URL, AbortController, crypto: globalThis.crypto, TextEncoder, Error, Date });
 const { UserModels, USER_MODELS_SECRET } = module.exports;
-const compiledLock = await build({ entryPoints: ['extensions/studio-workstation/src/user-models-node.ts'], bundle: true, platform: 'node', format: 'cjs', write: false });
+const compiledLock = await build({ entryPoints: ['extensions/studio-workstation/src/user-models-node.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const lockModule = { exports: {} };
-runInNewContext(compiledLock.outputFiles[0].text, { module: lockModule, exports: lockModule.exports, require: createRequire(import.meta.url) });
+const require = createRequire(import.meta.url);
+runInNewContext(compiledLock.outputFiles[0].text, { module: lockModule, exports: lockModule.exports, require: id => id === 'vscode' ? {} : require(id) });
 const { withUserModelWriteLock } = lockModule.exports;
 const third = { id: 'custom', name: 'Custom', model: 'model-one', source: 'third-party', apiKind: 'openai-responses', baseUrl: 'https://example.test/v1', apiKey: 'test-only-user-model-key' };
 const system = { id: 'system', name: 'Subscribed', model: 'model-two', source: 'system', credentialId: 'subscription-one' };

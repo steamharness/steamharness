@@ -7,6 +7,7 @@ import type { UserModelDetails } from './user-model-catalog-types';
 import type { UserModelPlans } from './user-model-plan-types';
 
 export const USER_MODELS_SECRET = 'studio.agent.models';
+export type UserModelStorage = Pick<vscode.SecretStorage, 'get' | 'store' | 'onDidChange'>;
 interface StoredModels { revision: number; models: ConfiguredAgentModel[]; defaultModelId?: string; modelAttributes?: Record<string, AgentModelAttributes> }
 
 /** Browser extension hosts share an origin; Node hosts inject a filesystem lock. */
@@ -39,10 +40,11 @@ export class UserModels implements vscode.Disposable {
   private plansFailed = false;
   private connectionIdentity?: string;
   private pending = Promise.resolve();
+  private migration?: Promise<void>;
   private generation = 0;
   private disposed = false;
-  constructor(private readonly secrets: vscode.SecretStorage, private readonly changed: () => void,
-    private readonly writeLock: UserModelWriteLock = webWriteLock) {}
+  constructor(private readonly storage: Pick<UserModelStorage, 'get' | 'store'>, private readonly changed: () => void,
+    private readonly writeLock: UserModelWriteLock = webWriteLock, private readonly legacy?: Pick<UserModelStorage, 'get'>) {}
   private parseSavedModels(value: unknown): ConfiguredAgentModel[] {
     if (!Array.isArray(value)) return parseAgentModels(value);
     const models = value.map(entry => parseAgentModels([entry])[0]!);
@@ -65,10 +67,34 @@ export class UserModels implements vscode.Disposable {
       };
     } catch { throw new Error(t('Unable to read saved models.')); }
   }
+  private migrateLegacy(): Promise<void> | undefined {
+    if (!this.legacy) return;
+    return this.migration ??= this.importLegacy(this.legacy).catch(error => {
+      this.migration = undefined;
+      throw error;
+    });
+  }
+  private async importLegacy(legacy: Pick<UserModelStorage, 'get'>): Promise<void> {
+    if (await this.storage.get(USER_MODELS_SECRET) !== undefined) return;
+    let saved: StoredModels;
+    try {
+      const encoded = await legacy.get(USER_MODELS_SECRET);
+      if (!encoded) return;
+      saved = this.parse(encoded);
+    } catch {
+      // The old keychain may be unavailable. Let the user save a new configuration.
+      return;
+    }
+    await this.writeLock(async () => {
+      if (await this.storage.get(USER_MODELS_SECRET) !== undefined) return;
+      await this.storage.store(USER_MODELS_SECRET, JSON.stringify({ version: 1, ...saved }));
+    });
+  }
   async reload(): Promise<void> {
     const generation = ++this.generation;
     try {
-      const next = this.parse(await this.secrets.get(USER_MODELS_SECRET));
+      await this.migrateLegacy();
+      const next = this.parse(await this.storage.get(USER_MODELS_SECRET));
       if (this.disposed || generation !== this.generation) return;
       if (this.error || JSON.stringify(next) !== JSON.stringify(this.stored)) { this.stored = next; this.error = undefined; this.changed(); }
     } catch {
@@ -227,8 +253,8 @@ export class UserModels implements vscode.Disposable {
     return parseModelAttributes(result);
   }
   update(message: Record<string, unknown>, signal: AbortSignal): Promise<void> {
-    const operation = this.pending.then(() => this.writeLock(async () => {
-      const current = this.parse(await this.secrets.get(USER_MODELS_SECRET));
+    const operation = this.pending.then(() => this.migrateLegacy()).then(() => this.writeLock(async () => {
+      const current = this.parse(await this.storage.get(USER_MODELS_SECRET));
       if (message.revision !== current.revision) { await this.reload(); throw new Error(t('Models changed in another window. Reopen the editor and try again.')); }
       let models = current.models;
       const attributes = parseCustomModelAttributes(current.modelAttributes, models);
@@ -265,7 +291,7 @@ export class UserModels implements vscode.Disposable {
       defaultModelId ??= this.effectiveModels({ ...current, models })[0]?.id;
       this.parseSavedModels(models);
       if (this.disposed || signal.aborted) throw new Error(t('Model changes cancelled.'));
-      const latest = this.parse(await this.secrets.get(USER_MODELS_SECRET));
+      const latest = this.parse(await this.storage.get(USER_MODELS_SECRET));
       if (latest.revision !== current.revision) { await this.reload(); throw new Error(t('Models changed in another window. Reopen the editor and try again.')); }
       if (JSON.stringify(models) === JSON.stringify(current.models) && defaultModelId === current.defaultModelId
         && JSON.stringify(attributes) === JSON.stringify(current.modelAttributes ?? {})) return;
@@ -273,7 +299,7 @@ export class UserModels implements vscode.Disposable {
         revision: current.revision + 1, models, ...(defaultModelId ? { defaultModelId } : {}),
         ...(Object.keys(attributes).length ? { modelAttributes: attributes } : {}),
       };
-      await this.secrets.store(USER_MODELS_SECRET, JSON.stringify({ version: 1, ...next }));
+      await this.storage.store(USER_MODELS_SECRET, JSON.stringify({ version: 1, ...next }));
       if (!this.disposed) { ++this.generation; this.stored = next; this.error = undefined; this.changed(); }
     }));
     this.pending = operation.catch(() => undefined);

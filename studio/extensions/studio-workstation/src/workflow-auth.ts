@@ -14,7 +14,7 @@ import { accountMenuState, accountScopeKey } from './account-menu-state';
 import { readStudioRuntimeVersions, settingsState, settingsViewState, updateSetting } from './settings';
 import type { SettingsOpenOptions, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState, StudioProductInfo, StudioRuntimeVersions } from './settings-types';
 import type { ProjectSidebar } from './project-sidebar';
-import { UserModels, USER_MODELS_SECRET } from './user-models';
+import { UserModels, USER_MODELS_SECRET, type UserModelStorage } from './user-models';
 import { ProjectGrants } from './project-grants';
 import type { UserModelCatalogProvider, UserModelWriteLock } from './user-model-types';
 import type { RemoteAccessHandler, RemoteAccessAction } from './remote-access-types';
@@ -89,9 +89,10 @@ export class AccountController implements vscode.Disposable {
     private readonly serverUrl = DEFAULT_STEAMHARNESS_SERVER_URL, private readonly digest?: (value: string) => string,
     private readonly remoteAccess?: RemoteAccessHandler, private readonly sessions: AccountSessions = context.secrets,
     private readonly workspaceFactory?: (owner: string) => AccountWorkspace,
-    private readonly nativeDevice?: (server: string) => Promise<DeviceIdentity>) {
-    this.userModels = new UserModels(context.secrets, () => { this.modelChanges.fire(); this.publishSettings(); },
-      modelWriteLock);
+    private readonly nativeDevice?: (server: string) => Promise<DeviceIdentity>, modelStorage: UserModelStorage = context.secrets) {
+    const localModels = modelStorage !== context.secrets;
+    this.userModels = new UserModels(modelStorage, () => { this.modelChanges.fire(); this.publishSettings(); },
+      modelWriteLock, localModels ? context.secrets : undefined);
     this.account = new Account(this.configuredServer(), {
       get: async () => {
         const current = await this.sessions.get(SECRET_KEY);
@@ -221,7 +222,7 @@ export class AccountController implements vscode.Disposable {
           if (this.aiSession) void this.reconcileAiSession(event.key, this.aiSession, revision);
         }
       }),
-      context.secrets.onDidChange((event) => {
+      modelStorage.onDidChange((event) => {
         if (event.key === USER_MODELS_SECRET && this.userModelsLoad) { void this.userModels.reload(); }
       }),
       vscode.workspace.onDidChangeConfiguration(() => this.scheduleSettings()),
@@ -231,6 +232,7 @@ export class AccountController implements vscode.Disposable {
     if (vscode.window.onDidChangeWindowState) {
       this.disposables.push(vscode.window.onDidChangeWindowState(state => {
         if (!state.focused) return;
+        if (localModels && this.userModelsLoad) void this.userModels.reload();
         if (this.viewState.section === 'notifications') this.scheduleSettings();
         const { status, user } = this.account.getState();
         const now = Date.now();
@@ -1058,8 +1060,9 @@ export class AccountController implements vscode.Disposable {
 
 export async function activateProjectAccount(context: vscode.ExtensionContext, modelWriteLock?: UserModelWriteLock, platform = false,
   serverUrl?: string, digest?: (value: string) => string, remoteAccess?: RemoteAccessHandler, sessions?: AccountSessions,
-  workspaceFactory?: (owner: string) => AccountWorkspace, nativeDevice?: (server:string)=>Promise<DeviceIdentity>): Promise<AccountController> {
-  const account = new AccountController(context, modelWriteLock, platform, serverUrl, digest, remoteAccess, sessions, workspaceFactory,nativeDevice);
+  workspaceFactory?: (owner: string) => AccountWorkspace, nativeDevice?: (server: string) => Promise<DeviceIdentity>,
+  modelStorage?: UserModelStorage): Promise<AccountController> {
+  const account = new AccountController(context, modelWriteLock, platform, serverUrl, digest, remoteAccess, sessions, workspaceFactory, nativeDevice, modelStorage);
   context.subscriptions.push(account);
   await account.initialize();
   return account;

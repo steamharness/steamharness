@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
@@ -34,8 +34,15 @@ async function fixture(t, source, env = { uiKind: 1 }) {
       return process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME;
     }`,
     './workflow-runtime-node': 'export function createProjectRuntime() { return {}; }',
-    './workflow-auth': 'export const studioAuthChannel="dev"; export async function activateProjectAccount(context, ...options) { context.usesLocalSessions = !!options[5]; return { getConnection() {}, getState() { return { status: "signed-out" }; } }; }',
-    './user-models-node': 'export function withUserModelWriteLock() {}',
+    './workflow-auth': `export const studioAuthChannel = 'dev';
+      export async function activateProjectAccount(context, writeLock, _platform, _server, _digest, _remote, sessions, _workspace, _device, modelStorage) {
+        context.usesLocalSessions = !!sessions;
+        context.modelStorageDirectory = modelStorage?.directory;
+        if (context.globalStorageUri) context.modelLockDirectory = await writeLock(() => undefined);
+        return { getConnection() {}, getState() { return { status: 'signed-out' }; } };
+      }`,
+    './user-models-node': `export class LocalUserModelStorage { constructor(directory) { this.directory = directory; } }
+      export function withUserModelWriteLock(directory) { return directory; }`,
     './node-runtime-host': `export async function activateNodeRuntime() {}`,
   };
   const outfile = path.join(directory, 'entry.mjs');
@@ -102,11 +109,14 @@ for (const [label, env, expectLocal] of [
   ['browser with Node host', { uiKind: 2 }, false],
   ['remote desktop workspace', { uiKind: 1, remoteName: 'ssh-remote' }, false],
 ]) {
-  test(`${label} uses the expected account session backend`, async t => {
+  test(`${label} uses the expected account session and model storage backends`, async t => {
     const { host, directory } = await fixture(t, 'export const platform = true; export function prepare() { process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME = "prepared"; }', env);
     const context = { globalStorageUri: { scheme: 'vscode-userdata', fsPath: directory }, subscriptions: [] };
     await host.activate(context);
     assert.equal(context.usesLocalSessions, expectLocal);
+    const modelsDirectory = expectLocal ? path.join(homedir(), '.steamharness', 'studio', 'user-models') : undefined;
+    assert.equal(context.modelStorageDirectory, modelsDirectory);
+    assert.equal(context.modelLockDirectory, modelsDirectory ?? directory);
   });
 }
 
