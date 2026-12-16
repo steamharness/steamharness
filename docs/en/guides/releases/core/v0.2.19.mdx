@@ -1,0 +1,11 @@
+---
+title: "Core v0.2.19"
+---
+
+# Core v0.2.19
+
+#### Fixed
+
+- Models using OpenAI Responses can call tools with optional parameters. Extra fields filled in by the model no longer block valid image, text, or paginated reads. {/* note: responses-tool-optional-arguments */}
+- Subagent calls now distinguish starting a task from reading an existing result before asking for approval. Empty fields supplied by the model no longer select the wrong operation. {/* note: subagent-padded-arguments */}
+- Bots can set `directory` to `workspace` when calling the shell tool to run a command from the project workspace. {/* note: bot-shell-working-directory */}

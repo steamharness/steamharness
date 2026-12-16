@@ -1,0 +1,20 @@
+---
+title: "Studio v0.1.15"
+---
+
+# Studio v0.1.15
+
+#### 新增
+
+- Windows 和 Apple Silicon macOS 安装包都提供内置模型、系统 AI、Store、IM 和远程项目。普通本地项目可以离线运行。 {/* note: studio-unified-installers */}
+- 「设置 → 模型」可查看和刷新内置模型目录，也可管理自定义模型和默认模型。「系统 AI」显示当前账号的用量和套餐。 {/* note: studio-system-ai-settings */}
+- 项目首次使用 Studio 账号、系统 AI 或自定义模型时会请求授权。在「设置 → 权限 → 项目授权」可以撤销授权。定时任务和 IM Bot 使用模型需要单独的后台授权。 {/* note: studio-project-access */}
+- 安装包内含 Web 工作站。配置 HTTPS 后，在「设置 → 远程访问」启动服务，可使用配对码连接其他设备，也可撤销已配对的设备。 {/* note: studio-bundled-web */}
+- 可在「设置 → 编辑器 → 文件预览」按需安装 CAD、LaTeX、MATLAB 与 Simulink、3D 和 Visio 预览扩展。安装后，这些预览可离线使用。 {/* note: studio-production-preview-extensions */}
+
+#### 修复
+
+- 拒绝或取消模型授权时，对话直接显示对应的结果。对话右上角会反映 Studio 的实际登录状态。 {/* note: studio-model-permission-feedback */}
+- 「始终允许」不依赖系统钥匙串。从一个桌面窗口退出后，其他窗口也会更新登录状态。 {/* note: studio-local-grant-storage */}
+- 从 `package.json` 更新项目的 Core 和 CLI 时，右侧小助手会保留会话，正在进行的任务可以继续。 {/* note: studio-keep-assistant-during-dependency-upgrade */}
+- 已打开的入口列表会随项目声明更新。项目详情只显示明确配置的入口头像。 {/* note: studio-live-entry-list-and-avatars */}

@@ -1,0 +1,20 @@
+---
+title: "Studio v0.1.15"
+---
+
+# Studio v0.1.15
+
+#### Added
+
+- The Windows and Apple Silicon macOS installers both include built-in models, System AI, Store, IM, and remote projects. You can still run ordinary local projects offline. {/* note: studio-unified-installers */}
+- **Settings → Models** lets you view and refresh the built-in catalogue, manage custom models, and choose a default. **System AI** shows your account's usage and plan. {/* note: studio-system-ai-settings */}
+- Studio asks before a project first uses your Studio account, System AI, or a custom model. Revoke access in **Settings → Permissions → Project access**. Scheduled runs and IM Bots need separate permission to use models in the background. {/* note: studio-project-access */}
+- The installer includes the Web workstation. After configuring HTTPS, start it in **Settings → Remote Access** to connect another device with a pairing code. You can revoke paired devices from the same page. {/* note: studio-bundled-web */}
+- Install preview extensions for CAD, LaTeX, MATLAB and Simulink, 3D models, and Visio on demand in **Settings → Editor → File Previews**. Once installed, the previews work offline. {/* note: studio-production-preview-extensions */}
+
+#### Fixed
+
+- Conversations show whether you denied or cancelled a model permission request. The account indicator in the conversation reflects your Studio sign-in. {/* note: studio-model-permission-feedback */}
+- **Always allow** works without the OS keyring. Signing out in one desktop window updates the sign-in state in the other windows. {/* note: studio-local-grant-storage */}
+- Updating a project's Core and CLI versions in `package.json` preserves the sidebar Assistant session and lets its current tasks continue. {/* note: studio-keep-assistant-during-dependency-upgrade */}
+- Open entry lists update when the project declaration changes. Project details show entry avatars only when configured. {/* note: studio-live-entry-list-and-avatars */}

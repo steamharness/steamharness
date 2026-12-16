@@ -1,0 +1,11 @@
+---
+title: "Core v0.2.19"
+---
+
+# Core v0.2.19
+
+#### 修复
+
+- 使用 OpenAI Responses 的模型可调用带可选参数的工具。读取图片、文本或分页结果时，模型补齐的无关参数不会阻止有效读取。 {/* note: responses-tool-optional-arguments */}
+- 子 Agent 调用会在审批前区分新任务和已有结果，避免模型附带空字段时误选操作。 {/* note: subagent-padded-arguments */}
+- Bot 调用 Shell 工具时，可将 `directory` 设为 `workspace`，在项目工作区执行命令。 {/* note: bot-shell-working-directory */}
