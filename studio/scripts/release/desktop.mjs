@@ -1,7 +1,8 @@
-import { cp, lstat, mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ROOT, readJSON } from '../distribution.mjs';
 import { verifyWorkbenchPayload } from '../workbench-payload.mjs';
+import { digest, readComponent, verifyInstalledIm } from '../im-component.mjs';
 
 const repo = path.dirname(ROOT);
 const save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
@@ -15,7 +16,7 @@ export async function stageDesktopWorkbench(source, destination) {
   await rm(destination, { recursive: true });
   await mkdir(destination, { recursive: true });
   for (const name of workbenchFiles) {
-    await cp(path.join(source, name), path.join(destination, name), { recursive: true });
+    await cp(path.join(source, name), path.join(destination, name), { recursive: true, filter: file => !file.endsWith('.map') });
   }
 }
 
@@ -23,14 +24,68 @@ export async function verifyDesktopWorkbench(app) {
   const extension = path.join(app, 'extensions/studio-workstation');
   const manifest = await readJSON(path.join(extension, 'package.json'));
   if (manifest.main !== './dist/extension.js' || manifest.browser !== './dist/extension-web.js' || manifest.l10n !== './l10n') {
-    throw new Error('Unexpected public Studio extension entry point or localization directory.');
+    throw new Error('Unexpected Studio extension entry point or localization directory.');
   }
   await verifyWorkbenchPayload(extension, { createProjects: true });
-  for (const forbidden of ['dist/builtin-im', 'dist/extension-layer.mjs', 'dist/extension-internal.cjs']) {
-    await stat(path.join(extension, forbidden)).then(
-      () => { throw new Error(`Unexpected private payload: ${forbidden}`); },
-      error => { if (error.code !== 'ENOENT') throw error; },
-    );
+  const inventory = await readJSON(path.join(ROOT, 'config/capabilities.json'));
+  const commands = manifest.contributes?.commands ?? [];
+  for (const id of inventory.commands) {
+    if (commands.filter(command => command.command === id).length !== 1) throw new Error(`Missing or duplicate Studio command: ${id}`);
+  }
+  const bundle = await readFile(path.join(extension,'dist/extension.js'), 'utf8');
+  for (const id of [...inventory.commands, ...inventory.settings, ...inventory.services]) {
+    if (!bundle.includes(id)) throw new Error(`Missing Studio capability: ${id}`);
+  }
+  for (const builtin of inventory.builtins) {
+    const release = await readJSON(path.join(extension, 'dist', builtin, 'steamharness.release.json'));
+    if (release.kind !== 'steamharness.project.release' || !release.entries?.length) throw new Error(`Missing built-in: ${builtin}`);
+  }
+  for (const item of await readdir(extension, {recursive:true,withFileTypes:true})) {
+    if (item.isSymbolicLink() || /^(?:server-internal|uni_modules|uniCloud|\.env(?:\..*)?|\.npmrc|extension-layer\.mjs|extension-internal\.cjs|.*\.(?:vue|uvue|uts|map|pem|key|pfx|sqlite))$/i.test(item.name)) {
+      throw new Error(`Unexpected Studio payload: ${item.name}`);
+    }
+    if (item.isFile() && /\.(?:[cm]?js|json|html|css|txt)$/i.test(item.name)) {
+      const content = await readFile(path.join(item.parentPath,item.name),'utf8');
+      if (/-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:ghp_|wai_|sk-proj-)[\w.-]{16,}|\bgithub_pat_[a-zA-Z0-9_]{24,}/.test(content)) {
+        throw new Error(`Unexpected credential in Studio payload: ${item.name}`);
+      }
+    }
+  }
+  const im = await readJSON(path.join(ROOT,'config/im-component.json'));
+  await verifyInstalledIm(path.join(extension,'dist/builtin-im'),await readComponent(ROOT,im));
+  return { im: {version:im.version,protocol:im.protocol,sha256:im.sha256}, capabilities: digest(JSON.stringify(inventory)) };
+}
+
+export async function stageWebRuntime(app, platform) {
+  const web = path.join(app,'vendor/studio-web');
+  const source = path.join(ROOT,'upstream',`vscode-reh-web-${platform}`);
+  await mkdir(web,{recursive:true});
+  for (const name of ['out','node_modules','extensions','product.json','package.json','resources']) {
+    await cp(path.join(source,name),path.join(web,name),{recursive:true,filter: file=>!file.endsWith('.map')});
+  }
+  // The Web host needs its own native modules but runs the exact desktop client.
+  const workstation = 'extensions/studio-workstation';
+  await rm(path.join(web,workstation),{recursive:true,force:true});
+  await cp(path.join(app,workstation),path.join(web,workstation),{recursive:true});
+  await verifyDesktopWorkbench(web);
+  await bundleWebLauncher(app);
+  await verifyWebRuntime(app);
+}
+
+export async function bundleWebLauncher(app) {
+  const { build } = await import('esbuild');
+  await build({ entryPoints:[path.join(ROOT,'scripts/web/installed.mjs')], outfile:path.join(app,'vendor/studio-web.mjs'),
+    bundle:true,platform:'node',format:'esm',target:'node22',minify:true,external:['./client.mjs'],
+    banner:{js:`import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);`} });
+}
+
+export async function verifyWebRuntime(app) {
+  for (const file of ['studio-web.mjs','studio-web/out/server-main.js','studio-web/out/vs/code/browser/workbench/workbench.html',
+    'studio-web/out/vs/workbench/contrib/webview/browser/pre/index.html','studio-web/extensions/studio-workstation/dist/extension.js']) {
+    if (!(await stat(path.join(app,'vendor',file))).isFile()) throw new Error(`Incomplete Studio Web: ${file}`);
+  }
+  if (!await readFile(path.join(app,'vendor/studio-web/out/server-main.js'),'utf8').then(text => text.includes('STEAMHARNESS_STUDIO_WEB_BACKEND_KEY'))) {
+    throw new Error('Studio Web backend lacks the pairing gateway contract.');
   }
 }
 
@@ -61,17 +116,26 @@ export async function stageDesktopRuntime(packagedApp, { bundle, toolchain, npm 
   const main = application.main;
   await writeFile(path.join(packagedApp, 'studio-runtime.mjs'), `import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { app } from 'electron';
+import { installedWebControl } from './vendor/studio-web.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const node = path.join(root, 'vendor/node');
 const bin = process.platform === 'win32' ? node : path.join(node, 'bin');
 process.env.STEAMHARNESS_SERVICE_CHANNEL = 'main';
+for (const key of Object.keys(process.env)) {
+  if (/^STEAMHARNESS_(?:STUDIO_(?:INTERNAL|DEV_|MANIFEST_|WEB_(?:DESKTOP_CONTROL|REGISTRY|BACKEND_KEY))|STORE_(?:DEV_|VERIFY_KEY))/.test(key)) delete process.env[key];
+}
 process.env.STEAMHARNESS_STUDIO_ORIGINAL_PATH = process.env.PATH || '';
 process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME = path.join(node, 'runtime.json');
 process.env.STEAMHARNESS_PROJECT_PACKAGE_DIR = path.join(root, 'vendor/project-packages');
 process.env.STEAMHARNESS_STUDIO_PROJECT_MODULES = path.join(root, 'vendor/developer-assistant/node_modules');
 process.env.PATH = bin + path.delimiter + process.env.STEAMHARNESS_STUDIO_ORIGINAL_PATH;
+const remote = await installedWebControl(path.join(bin, process.platform === 'win32' ? 'node.exe' : 'node'));
+Object.assign(process.env, remote.env);
+app.once('will-quit', () => { void remote.close(); });
 await import(pathToFileURL(path.join(root, ${JSON.stringify(main)})).href);
 `);
   await save(applicationFile, { ...application, main: './studio-runtime.mjs' });
-  return runtime.packages;
+  const { nodeVersion, pnpmVersion } = await readJSON(path.join(vendor,'node/runtime.json'));
+  return { ...runtime.packages, nodeVersion, pnpmVersion };
 }

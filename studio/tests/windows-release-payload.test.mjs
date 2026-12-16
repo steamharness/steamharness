@@ -19,7 +19,7 @@ async function write(root, file, text = '') {
   await writeFile(destination, text);
 }
 
-test('public Windows payload retains the packaged entry points and the declared localization bundle', async t => {
+test('Windows packaging requires the complete command inventory in addition to entry points and localization', async t => {
   const root = await fixture(t);
   const source = path.join(root, 'source');
   const extension = path.join(root, 'resources/app/extensions/studio-workstation');
@@ -35,7 +35,7 @@ test('public Windows payload retains the packaged entry points and the declared 
   await mkdir(path.dirname(extension), { recursive: true });
   await symlink(source, extension, process.platform === 'win32' ? 'junction' : 'dir');
   await stageWindowsWorkbench(source, extension);
-  await verifyWindowsWorkbench(path.join(root, 'resources/app'));
+  await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing or duplicate Studio command/);
   assert.equal(await readFile(path.join(source, 'l10n/bundle.l10n.zh-cn.json'), 'utf8'), '{}');
   await assert.rejects(stageWindowsWorkbench(source, extension), /managed Studio link/);
   const bundle = 'dist/project-templates.mjs';
@@ -46,7 +46,7 @@ test('public Windows payload retains the packaged entry points and the declared 
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: l10n\/bundle\.l10n\.zh-cn\.json/);
 });
 
-test('public Windows releases reject a missing or enabled Workspace Trust default', () => {
+test('Windows releases reject a missing or enabled Workspace Trust default', () => {
   const expected = { sourceSha: 'source-commit', studioVersion: '0.1.11' };
   const product = { commit: expected.sourceSha, studioVersion: expected.studioVersion, updateUrl: 'https://server.steamharness.yuhe.space' };
   const application = { version: expected.studioVersion };
@@ -55,7 +55,7 @@ test('public Windows releases reject a missing or enabled Workspace Trust defaul
   assert.doesNotThrow(() => verifyWindowsProduct({ ...product, workspaceTrustEnabledByDefault: false }, application, expected));
 });
 
-test('public Windows SQLite editor ships the VC runtime beside its backend', async t => {
+test('Windows SQLite editor ships the VC runtime beside its backend', async t => {
   const root = await fixture(t);
   const backend = 'resources/app/extensions/yy0931.vscode-sqlite3-editor/bin';
   await assert.rejects(stageWindowsSqliteRuntime(root), /Missing bundled SQLite editor backend/);

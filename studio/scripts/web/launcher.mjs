@@ -4,11 +4,18 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import { buildChildEnv, ROOT } from '../distribution.mjs';
 import { equalSecret, isSecret, secret, writePrivate } from './sessions.mjs';
 import { json, listen, readJson, startGateway } from './gateway.mjs';
 
-const launchScript = fileURLToPath(new URL('../studio.mjs', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const launchScript = path.join(ROOT, 'scripts/studio.mjs');
+function childEnvironment(extra = {}) {
+  const env = { ...process.env, ...extra };
+  for (const key of Object.keys(env)) {
+    if (/^(?:npm_config_prefix|STEAMHARNESS_STUDIO_WEB_DESKTOP_CONTROL|ELECTRON_RUN_AS_NODE)$/i.test(key)) delete env[key];
+  }
+  return env;
+}
 const excludedExtensions = 'vscode.vscode-api-tests,GitHub.copilot,GitHub.copilot-chat';
 const send = (endpoint, action, signal) => fetch(`http://127.0.0.1:${endpoint.port}/manage`, {
   method: 'POST', signal, headers: { Authorization: `Bearer ${endpoint.key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(action),
@@ -70,10 +77,10 @@ async function claim(directory) {
   return () => rm(file, { force: true });
 }
 
-function codeServer(upstream, args, environment) {
+function codeServer(upstream, args, environment, packaged) {
   const child = spawn(process.execPath, [path.join(upstream, 'out/server-main.js'), ...args], {
-    cwd: upstream, stdio: ['ignore', 'pipe', 'inherit', 'ipc'], env: buildChildEnv({
-      NODE_ENV: 'development', VSCODE_DEV: '1', VSCODE_CWD: ROOT,
+    cwd: upstream, stdio: ['ignore', 'pipe', 'inherit', 'ipc'], env: childEnvironment({
+      NODE_ENV: packaged ? 'production' : 'development', VSCODE_DEV: packaged ? undefined : '1', VSCODE_CWD: packaged ? upstream : ROOT,
       VSCODE_SKIP_BUILTIN_EXTENSIONS: [process.env.VSCODE_SKIP_BUILTIN_EXTENSIONS, excludedExtensions].filter(Boolean).join(','),
       // The managed web host cannot use the desktop-only management capability.
       STEAMHARNESS_STUDIO_WEB_DESKTOP_CONTROL: undefined, ...environment,
@@ -99,7 +106,7 @@ export async function runManagedWeb({ directory, config, prepare }) {
   let upstream, gateway;
   try {
     const settings = await prepare();
-    const client = settings.bundleClient ? await (await import('./client.mjs')).prepareWebClient(settings.upstream,
+    const client = !settings.packaged && settings.bundleClient ? await (await import('./client.mjs')).prepareWebClient(settings.upstream,
       path.join(directory, 'web-client'), config.proxy?.websocketPort === undefined ? {} : {
         origin: config.proxy.workbench.origin, websocketPort: config.proxy.websocketPort,
       }) : undefined;
@@ -108,7 +115,7 @@ export async function runManagedWeb({ directory, config, prepare }) {
     upstream = codeServer(settings.upstream, [...settings.args, '--host=127.0.0.1', '--port=0', '--without-connection-token', '--force-disable-user-env'], {
       STEAMHARNESS_STUDIO_WEB_BACKEND_KEY: proof, STEAMHARNESS_STUDIO_WEB_REGISTRY: registry,
       STEAMHARNESS_STUDIO_WEB_TEMPLATE: client?.template,
-    });
+    }, settings.packaged);
     const port = await new Promise((resolve, reject) => {
       const lines = createInterface({ input: upstream.child.stdout });
       const done = () => { clearTimeout(timer); controller.signal.removeEventListener('abort', interrupted); };
@@ -149,7 +156,7 @@ export async function runManagedWeb({ directory, config, prepare }) {
   }
 }
 
-export async function desktopWebControl({ directory }) {
+export async function desktopWebControl({ directory, executable = process.execPath, entry = launchScript, cwd = ROOT }) {
   const key = secret(), sockets = new Set();
   let owned, start, port, closed = false;
   const unavailable = { running: false, mode: 'desktop', devices: [], localUrls: [], remoteUrls: [] };
@@ -162,9 +169,9 @@ export async function desktopWebControl({ directory }) {
   const startWeb = () => start ??= (async () => {
     if ((await control({ action: 'status' }))?.ok) return;
     if (closed) return;
-    const child = spawn(process.execPath, [launchScript, 'web'], {
-      cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-      env: buildChildEnv({}),
+    const child = spawn(executable, [entry, 'web'], {
+      cwd, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+      env: childEnvironment(), windowsHide: true,
     });
     const exited = new Promise(resolve => { child.once('exit', resolve); child.once('error', () => resolve(1)); });
     const service = owned = { child, exited };

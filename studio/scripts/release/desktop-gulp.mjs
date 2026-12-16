@@ -15,9 +15,9 @@ export function electronAssetResolver(archive, checksums, filename) {
 }
 
 async function runGulp(task) {
-  const platform = /^vscode-(win32-x64|darwin-arm64)-/u.exec(task ?? '')?.[1];
+  const platform = /^vscode-(?:reh-web-)?(win32-x64|darwin-arm64)-/u.exec(task ?? '')?.[1];
   const windowsTask = /^vscode-win32-x64-(?:inno-updater|user-setup)$/u.test(task ?? '');
-  const packageTask = /^vscode-(?:win32-x64|darwin-arm64)-min(?:-ci)?$/u.test(task ?? '');
+  const packageTask = /^vscode-(?:reh-web-)?(?:win32-x64|darwin-arm64)-min(?:-ci)?$/u.test(task ?? '');
   if (!windowsTask && !packageTask) throw new Error('Unsupported desktop release packaging task.');
   const kernel = process.cwd(), studio = path.resolve(kernel, '../..');
   const { electronEnvironment, ensureElectronAsset } = await import(pathToFileURL(path.join(studio, 'scripts/downloads.mjs')));

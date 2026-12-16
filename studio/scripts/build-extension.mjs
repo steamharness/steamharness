@@ -22,16 +22,18 @@ export async function buildExtension({ watch = false } = {}) {
   const monorepo = await resolveMonorepoRoot();
   const [harness, cli] = await Promise.all(['core', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
   await fs.writeFile(path.join(directory, 'dist/project-template-versions.json'), JSON.stringify({ harness: harness.version, cli: cli.version }));
-  const channel = normalizeServiceChannel(process.env.STEAMHARNESS_SERVICE_CHANNEL) ?? 'main';
+  const packaged = process.env.STEAMHARNESS_STUDIO_PACKAGED === '1';
+  const channel = packaged ? 'main' : normalizeServiceChannel(process.env.STEAMHARNESS_SERVICE_CHANNEL) ?? 'main';
   const shared = {
     absWorkingDir: directory,
     entryPoints: ['src/extension.ts'],
     bundle: true,
     external: ['vscode'],
     format: 'cjs',
-    sourcemap: process.env.STEAMHARNESS_STUDIO_PACKAGED !== '1',
+    sourcemap: !packaged,
+    minify: packaged,
     logLevel: 'info',
-    define: { __STEAMHARNESS_STUDIO_PACKAGED__: JSON.stringify(process.env.STEAMHARNESS_STUDIO_PACKAGED === '1'), __STEAMHARNESS_STORE_VERIFY_KEY__: JSON.stringify(process.env.STEAMHARNESS_STORE_VERIFY_KEY?.trim() || store.verifyKey),
+    define: { __STEAMHARNESS_STUDIO_PACKAGED__: JSON.stringify(packaged), __STEAMHARNESS_STORE_VERIFY_KEY__: JSON.stringify(packaged ? store.verifyKey : process.env.STEAMHARNESS_STORE_VERIFY_KEY?.trim() || store.verifyKey),
       __STEAMHARNESS_SERVICE_CHANNEL__: JSON.stringify(channel), __STEAMHARNESS_DEFAULT_SERVER_URL__: JSON.stringify(publicServiceUrls(channel).server),
       __STEAMHARNESS_STUDIO_RUNTIME_VERSIONS__: JSON.stringify({ coreVersion: harness.version, cliVersion: cli.version }) },
   };
@@ -89,7 +91,7 @@ export async function buildExtension({ watch = false } = {}) {
   const codicons = path.dirname(require.resolve('@vscode/codicons/package.json'));
   await fs.cp(path.join(codicons, 'dist'), path.join(directory, 'dist/codicons'), { recursive: true });
   const assistantSource = await builtinProjectDirectory('developer-assistant');
-  await stageIm(ROOT, path.join(directory, 'dist/builtin-im'), assistantSource, process.env.STEAMHARNESS_STUDIO_PACKAGED === '1');
+  await stageIm(ROOT, path.join(directory, 'dist/builtin-im'), assistantSource, packaged);
   const assistantOutput = path.join(directory, 'dist/developer-assistant');
   await buildBuiltinProjectRelease(path.join(assistantOutput, 'project'), assistantSource, async stage => {
     await copyAssistantTemplate(assistantSource, stage, { includeSkills: false });

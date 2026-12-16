@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOT, git, readJSON, run } from '../distribution.mjs';
 import { packProjectRuntime } from '../../../scripts/pack-project-runtime.mjs';
-import { stageDesktopRuntime, stageDesktopWorkbench, verifyDesktopWorkbench } from './desktop.mjs';
+import { stageDesktopRuntime, stageDesktopWorkbench, stageWebRuntime, verifyDesktopWorkbench, verifyWebRuntime } from './desktop.mjs';
 import { hashFile, stageMacToolchain } from './toolchain.mjs';
 
 const repo = path.dirname(ROOT);
@@ -18,6 +18,8 @@ async function verifyMacApp(bundle, { sourceSha, studioVersion }) {
   const app = path.join(bundle, 'Contents/Resources/app');
   const product = await readJSON(path.join(app, 'product.json'));
   const application = await readJSON(path.join(app, 'package.json'));
+  await verifyDesktopWorkbench(app);
+  await verifyWebRuntime(app);
   if (product.commit !== sourceSha || product.studioVersion !== studioVersion || application.version !== studioVersion ||
       application.main !== './studio-runtime.mjs' || Object.hasOwn(product, 'updateUrl')) {
     throw new Error('The macOS package must match the source version and disable in-app updates.');
@@ -59,7 +61,7 @@ export async function packageMacOS(output) {
   if (!/^\d+\.\d+\.\d+$/u.test(studioVersion)) throw new Error('Expected a stable Studio version.');
   const env = {
     STEAMHARNESS_SERVICE_CHANNEL: 'main',
-    STEAMHARNESS_STUDIO_INTERNAL: '0',
+    STEAMHARNESS_STUDIO_PACKAGED: '1',
     STUDIO_STEAMHARNESS_SOURCE: repo,
     STUDIO_CI_SERIAL_BUILD: '1',
     STEAMHARNESS_STUDIO_DISABLE_WORKSPACE_TRUST_BY_DEFAULT: '1',
@@ -90,12 +92,14 @@ export async function packageMacOS(output) {
     await npm(['run', 'setup'], ROOT);
     await stageDesktopWorkbench(path.join(ROOT, 'extensions/studio-workstation'), path.join(kernel, 'extensions/studio-workstation'));
     await run(process.execPath, [path.join(import.meta.dirname, 'desktop-gulp.mjs'), 'vscode-darwin-arm64-min'], kernel, env);
+    await run(process.execPath, [path.join(import.meta.dirname, 'desktop-gulp.mjs'), 'vscode-reh-web-darwin-arm64-min'], kernel, env);
   } finally {
     await writeFile(config, original);
   }
   const bundle = path.join(ROOT, 'upstream/VSCode-darwin-arm64', `${product.nameLong}.app`);
   const app = path.join(bundle, 'Contents/Resources/app');
-  await verifyDesktopWorkbench(app);
+  const components = await verifyDesktopWorkbench(app);
+  await stageWebRuntime(app, 'darwin-arm64');
   const productFile = path.join(app, 'product.json');
   const packagedProduct = await readJSON(productFile);
   delete packagedProduct.updateUrl;
@@ -119,7 +123,7 @@ export async function packageMacOS(output) {
   await writeFile(path.join(output, 'SHA256SUMS-darwin-arm64.txt'), `${sha256}  ${file}\n`);
   await save(path.join(output, 'studio-release-darwin-arm64.json'), {
     schemaVersion: 1, studioVersion, sourceSha, kernelSha, platform: 'darwin-arm64',
-    signing: 'ad-hoc', notarized: false, automaticUpdates: false, runtime, file, sha256,
+    signing: 'ad-hoc', notarized: false, automaticUpdates: false, runtime, components, file, sha256,
   });
 }
 

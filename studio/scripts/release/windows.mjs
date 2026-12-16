@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOT, git, readJSON, run } from '../distribution.mjs';
 import { packProjectRuntime } from '../../../scripts/pack-project-runtime.mjs';
-import { stageDesktopRuntime, stageDesktopWorkbench as stageWindowsWorkbench, verifyDesktopWorkbench as verifyWindowsWorkbench } from './desktop.mjs';
+import { stageDesktopRuntime, stageDesktopWorkbench as stageWindowsWorkbench, verifyDesktopWorkbench as verifyWindowsWorkbench, stageWebRuntime } from './desktop.mjs';
 import { stageWindowsToolchain } from './toolchain.mjs';
 import { ensureWindowsInnoUpdater } from '../windows-updater.mjs';
 import { stageInnoCompiler } from './windows-inno-setup.mjs';
@@ -72,6 +72,8 @@ async function packageWindows() {
   await save(config, { ...product, quality: 'main', updateUrl, win32VersionedUpdate: false });
   const env = {
     STEAMHARNESS_SERVICE_CHANNEL: 'main',
+    STEAMHARNESS_STUDIO_PACKAGED: '1',
+    STUDIO_STEAMHARNESS_SOURCE: repo,
     STEAMHARNESS_STUDIO_DISABLE_WORKSPACE_TRUST_BY_DEFAULT: '1',
     BUILD_SOURCEVERSION: sourceSha,
     VSCODE_QUALITY: 'main',
@@ -98,7 +100,9 @@ async function packageWindows() {
   const innoSetup = await stageInnoCompiler(kernel, path.join(ROOT, '.studio/downloads/inno'));
   const updater = await ensureWindowsInnoUpdater({ win32VersionedUpdate: false });
   await gulp('vscode-win32-x64-min');
-  await verifyWindowsWorkbench(packagedApp);
+  const components = await verifyWindowsWorkbench(packagedApp);
+  await gulp('vscode-reh-web-win32-x64-min');
+  await stageWebRuntime(packagedApp, 'win32-x64');
   const productFile = path.join(packagedApp, 'product.json');
   const packagedProduct = await readJSON(productFile);
   const applicationFile = path.join(packagedApp, 'package.json');
@@ -117,7 +121,7 @@ async function packageWindows() {
   await writeFile(path.join(output, 'SHA256SUMS.txt'), `${sha256}  ${file}\n`);
   await save(path.join(output, 'studio-release.json'), {
     schemaVersion: 1, studioVersion, sourceSha, kernelSha, platform: 'win32-x64-user',
-    signed: false, updateUrl: packagedProduct.updateUrl, runtime, innoSetup, file, sha256,
+    signed: false, updateUrl: packagedProduct.updateUrl, runtime, components, innoSetup, file, sha256,
   });
 }
 

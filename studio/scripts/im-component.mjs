@@ -2,8 +2,9 @@ import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { gunzipSync } from 'node:zlib';
-import { buildBuiltinProjectRelease, stageBuiltinKanban } from './builtin-project-release.mjs';
+import { buildBuiltinProjectRelease, copyBuiltinProjectRelease, stageBuiltinKanban } from './builtin-project-release.mjs';
 
 const limit = 32 * 1024 * 1024;
 const base = 'https://github.com/steamharness/studio-components/releases/download';
@@ -65,10 +66,28 @@ export async function readComponent(root, lock, fetcher=fetch) {
   return verified;
 }
 
+// Load the same TypeScript seal/verification implementation as CLI. Signature
+// preflight runs before npm ci, so only load esbuild during project packaging.
+let compiler;
+async function releaseCompiler() {
+  return compiler ??= (async () => {
+    const { build } = await import('esbuild');
+    const scratch = await mkdtemp(path.join(tmpdir(), 'studio-im-seal-'));
+    try {
+      const outfile = path.join(scratch, 'release.cjs');
+      await build({ entryPoints: [path.resolve(import.meta.dirname, '../../shared/project-manifest/release-node.ts')],
+        outfile, platform: 'node', bundle: true, format: 'cjs', target: 'node22' });
+      return createRequire(import.meta.url)(outfile);
+    } finally { await rm(scratch, { recursive: true, force: true }); }
+  })();
+}
+
 export async function stageIm(root, destination, runtime, packaged) {
+  if (packaged && process.env.STEAMHARNESS_STUDIO_DEV_IM_DIRECTORY !== undefined) throw new Error('Local IM override is forbidden for packaged builds.');
   if (!packaged && process.env.STEAMHARNESS_STUDIO_DEV_IM_DIRECTORY !== undefined) return;
   const lock = JSON.parse(await readFile(path.join(root,'config/im-component.json'),'utf8'));
   if (!lock.version && !packaged) {
+    await rm(destination,{recursive:true,force:true});
     console.warn('Studio: no signed IM component has been published. Local IM development requires a workspace build.');
     return;
   }
@@ -76,14 +95,26 @@ export async function stageIm(root, destination, runtime, packaged) {
   const work=await mkdtemp(path.join(tmpdir(),'studio-im-'));
   try {
     const web=path.join(work,'web');
-    for (const [name,data] of verified) {
-      const target=path.join(web,name);
-      await mkdir(path.dirname(target),{recursive:true}); await writeFile(target,data,{flag:'wx'});
-    }
+    // CLI minifies JS and CSS. Compile just the Kanban shell, then seal the
+    // authenticated bytes unchanged, including the third-party notices.
+    await mkdir(web);
+    await writeFile(path.join(web,'index.html'),verified.get('index.html'));
     await writeFile(path.join(work,'configuration.json'),JSON.stringify({version:2,fields:[]}));
     await writeFile(path.join(work,'steamharness.json'),JSON.stringify({id:project,name:'SteamHarness IM',version:lock.version,defaultEntry:'im',
       entries:[{entryId:'im',name:'IM',type:'kanban',root:'.',configuration:'configuration.json',webApp:{service:'im.steamharness',permissions:['microphone']}}]}));
-    await buildBuiltinProjectRelease(destination,runtime,stage=>stageBuiltinKanban(stage,work,web,'im'));
+    const shell = path.join(work, 'release');
+    await buildBuiltinProjectRelease(shell,runtime,stage=>stageBuiltinKanban(stage,work,web,'im'));
+    const { readProjectReleaseSync, sealProjectRelease } = await releaseCompiler();
+    const manifest = readProjectReleaseSync(shell);
+    for (const [name,data] of verified) {
+      if (name === 'index.html') continue;
+      const target=path.join(shell,'entries/im',name);
+      await mkdir(path.dirname(target),{recursive:true}); await writeFile(target,data,{flag:'wx'});
+    }
+    const inputHash = digest(manifest.inputHash + lock.sha256);
+    sealProjectRelease(shell,{ ...manifest,inputHash,buildId:digest(inputHash+JSON.stringify(manifest.entries)) });
+    await verifyInstalledIm(shell,verified);
+    await copyBuiltinProjectRelease(shell,destination);
     await verifyInstalledIm(destination,verified);
   } finally { await rm(work,{recursive:true,force:true}); }
 }
@@ -103,4 +134,5 @@ export async function verifyInstalledIm(directory, verified) {
     const file=path.join(directory,'entries/im',name);
     if (!(await lstat(file)).isFile() || !(await readFile(file)).equals(content)) throw new Error('Installed IM component mismatch.');
   }
+  (await releaseCompiler()).readProjectReleaseSync(directory);
 }
