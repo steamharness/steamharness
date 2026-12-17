@@ -219,6 +219,75 @@ test('custom models keep protocol, attributes and stream through a scoped relay 
   }
 });
 
+test('System AI catalog preserves retryable failures without exposing upstream errors or headers',async t=>{
+  const f=fixture(t);
+  let fetchCatalog;
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>true,fetcher:()=>fetchCatalog()});
+  const [,ai]=relay.auth(undefined,connection);
+  for (const [reply,status,delay] of [
+    [()=>{throw new TypeError('private-network-detail');},502],
+    [()=>new Response('private-body',{status:503,headers:{'Retry-After':'3','Set-Cookie':'private-cookie'}}),503,'3'],
+    [()=>new Response('private-body',{status:429,headers:{'Retry-After':'private-header'}}),429],
+    [()=>new Response('private-body',{status:403}),403],
+    [()=>new Response('private-body',{status:401}),401],
+    [()=>new Response('not JSON'),502],
+  ]) {
+    fetchCatalog=reply;
+    const response=await request(ai.serverUrl+'/api/ai/catalog',ai.accessToken);
+    assert.equal(response.status,status);
+    assert.equal(response.headers.get('retry-after'),delay??null);
+    assert.equal(response.headers.get('set-cookie'),null);
+    const body=await response.json();
+    assert.equal(body.errCode,status); assert.ok(body.errMessage);
+    assert.doesNotMatch(JSON.stringify(body),/private-|studio-account-original/);
+  }
+  const denied=await request(ai.serverUrl+'/api/ai/catalog','invalid');
+  assert.equal(denied.status,403); assert.equal((await denied.json()).errCode,403);
+});
+
+test('a transient catalog failure before a System AI model call never starts the upstream model',async t=>{
+  const f=fixture(t);
+  let reads=0,posts=0;
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>true,fetcher:async(url,init)=>{
+    if (init.method==='POST') { posts++;return new Response('stream'); }
+    if (++reads===2) throw new TypeError('private-network-detail');
+    return Response.json({errCode:0,data:{credentials:[{id:'group',providerType:'openai-responses',models:['one'],
+      proxyPath:'/api/ai/proxy/v1',credentialToken:'private-token'}]}});
+  }});
+  const [,ai]=relay.auth(undefined,connection);
+  const [item]=(await (await request(ai.serverUrl+'/api/ai/catalog',ai.accessToken)).json()).data.credentials;
+  const call=()=>request(ai.serverUrl+item.proxyPath+'/responses',item.credentialToken,'one');
+  const failure=await call();
+  assert.equal(failure.status,502); assert.doesNotMatch(await failure.text(),/private-/); assert.equal(posts,0);
+  assert.equal((await call()).status,200); assert.equal(posts,1);
+});
+
+for (const retained of [true,false]) test(`concurrent catalog refresh rechecks the current System AI grant and model (retained=${retained})`,async t=>{
+  const f=fixture(t), checking=Promise.withResolvers(), resume=Promise.withResolvers();
+  let hold=false,posts=0;
+  const issued={id:'group',providerType:'openai-responses',models:['one'],proxyPath:'/api/ai/proxy/v1',credentialToken:'private-token'};
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>{
+    if (hold) { hold=false;checking.resolve();await resume.promise; }
+    return true;
+  },fetcher:async(_url,init)=>{
+    if (init.method==='POST') {posts++;return new Response('stream');}
+    return Response.json({errCode:0,data:{credentials:[issued]}});
+  }});
+  const [,ai]=relay.auth(undefined,connection);
+  const read=async()=> (await (await request(ai.serverUrl+'/api/ai/catalog',ai.accessToken)).json()).data.credentials[0];
+  const initial=await read();
+  hold=true;
+  const pending=request(ai.serverUrl+initial.proxyPath+'/responses',initial.credentialToken,'one');
+  try {
+    await checking.promise;
+    issued.models=retained?['one','two']:['two'];
+    await read();
+    issued.models=['one','two']; // The scoped grant must also allow the model, not just the next upstream lookup.
+  } finally {resume.resolve();}
+  assert.equal((await pending).status,retained?200:403);
+  assert.equal(posts,retained?1:0);
+});
+
 test('system access never returns the server credential, enforces provider paths and rotates on logout',async t=>{
   const f=fixture(t); f.select('Always allow');
   const issued={id:'group',name:'Example',platform:'example',providerType:'openai-responses',models:['one'],

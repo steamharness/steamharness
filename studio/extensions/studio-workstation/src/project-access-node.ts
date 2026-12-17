@@ -13,6 +13,19 @@ import type { ConfiguredAgentModel } from './user-model-types';
 
 const nonce = () => randomBytes(32).toString('hex');
 const forbidden = () => { throw new Error('Access denied'); };
+class ModelServiceError extends Error {
+  constructor(readonly status: number, readonly retryAfter?: string | null) {
+    super(t('SteamHarness Server request failed ({0}).', status));
+  }
+}
+
+function retryAfterHeader(value?: string | null): string | undefined {
+  if (!value) return;
+  if (/^\d{1,10}$/.test(value)) return value;
+  const date = Date.parse(value);
+  if (Number.isFinite(date) && new Date(date).toUTCString() === value) return value;
+}
+
 class ProjectPermissionError extends Error {
   constructor(readonly decision: Exclude<GrantDecision,'allowed'> | 'storage', readonly capability: Capability) {
     const label = {account:t('Project account'),system:t('System AI'),custom:t('Custom models'),background:t('Background model use')}[capability];
@@ -133,13 +146,30 @@ export async function projectAccess(options: AccessOptions) {
     if (report && decision !== 'allowed') throw new ProjectPermissionError(decision, capability);
     return decision === 'allowed';
   };
+  // Core owns retry budgets. Only classify upstream failures here, never replay
+  // a model POST or turn a revoked capability into a transient network error.
+  async function modelFetch(url: URL, init: RequestInit & {signal: AbortSignal}) {
+    try { return await fetcher(url, init); }
+    catch (error) {
+      if (init.signal.aborted) return forbidden();
+      throw new ModelServiceError(error instanceof Error && error.name === 'TimeoutError' ? 504 : 502);
+    }
+  }
   async function catalog(connection: Connection, abort: AbortSignal) {
-    const response = await fetcher(endpoint(connection.serverUrl,'/api/ai/catalog'), {redirect:'error',credentials:'omit',signal:abort,
+    const response = await modelFetch(endpoint(connection.serverUrl,'/api/ai/catalog'), {redirect:'error',credentials:'omit',signal:abort,
       headers:{Authorization:`Bearer ${connection.accessToken}`}});
-    if (!response.ok) forbidden();
-    const payload = await response.json() as {errCode:number;data:{credentials:Array<{id:string; name:string; models:string[]; modelDetails:unknown;
+    if (!response.ok) {
+      await response.body?.cancel().catch(()=>{});
+      if (abort.aborted) return forbidden();
+      throw new ModelServiceError(response.status, response.headers.get('retry-after'));
+    }
+    const payload = await response.json().catch(() => {
+      if (abort.aborted) return forbidden();
+      throw new ModelServiceError(502);
+    }) as {errCode:number;data:{credentials:Array<{id:string; name:string; models:string[]; modelDetails:unknown;
       providerType:string;platform:string;defaultModelId?:string;proxyPath:string;credentialToken:string;expiresAt:string}>}};
-    if (payload.errCode!==0 || !Array.isArray(payload.data?.credentials)) forbidden();
+    if (payload?.errCode!==0) return forbidden();
+    if (!Array.isArray(payload.data?.credentials)) throw new ModelServiceError(502);
     return payload.data.credentials;
   }
   async function route(req: IncomingMessage, res: ServerResponse) {
@@ -205,13 +235,20 @@ export async function projectAccess(options: AccessOptions) {
         key=item.apiKey;
       } else {
         const record=Array.from(system.values()).find(item=>item.key===token);
-        if (!record || !ai || !record.models.includes(model) || !await allowed('system', !background, true) || system.get(record.id)!==record) return forbidden();
+        if (!record || !ai || !record.models.includes(model)) return forbidden();
+        // Concurrent catalog reads replace the record object while retaining
+        // its scoped key. Recheck the grant itself after each asynchronous step.
+        const stillGranted = () => {
+          const latest = system.get(record.id);
+          return latest?.key===record.key && latest.providerType===record.providerType && latest.models.includes(model);
+        };
+        if (!await allowed('system', !background, true) || requestSignal.aborted || !stillGranted()) return forbidden();
         anthropic=record.providerType==='anthropic';
         const suffix=anthropic?'/messages':'/responses';
         if (path!==`/system/v1${suffix}`) return forbidden();
         const connection=ai;
         const live=(await catalog(connection,requestSignal)).find(item=>item.id===record.id && item.providerType===record.providerType && item.models.includes(model));
-        if (!live || !await current() || requestSignal.aborted || connection!==ai || system.get(record.id)?.key!==token ||
+        if (!live || !await current() || requestSignal.aborted || connection!==ai || !stillGranted() ||
           !/^\/api\/[a-z0-9/-]+\/v1$/.test(live.proxyPath)) return forbidden();
         targetUrl=endpoint(connection.serverUrl,live.proxyPath+suffix);
         key=live.credentialToken;
@@ -220,7 +257,7 @@ export async function projectAccess(options: AccessOptions) {
       if (anthropic) { headers['x-api-key']=key; headers['anthropic-version']='2023-06-01'; }
       else headers.Authorization=`Bearer ${key}`;
       if (requestSignal.aborted) return forbidden();
-      response=await fetcher(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal});
+      response=await modelFetch(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal});
     }
     if (requestSignal.aborted) {await response.body?.cancel();return forbidden();}
     if (!response.ok) {await response.body?.cancel();res.writeHead(response.status);res.end();return;}
@@ -231,6 +268,15 @@ export async function projectAccess(options: AccessOptions) {
   const server=createServer({requestTimeout:30_000},(req,res)=>{
     void route(req,res).catch(error=>{
       if (res.headersSent || res.destroyed) { res.destroy(); return; }
+      if (error instanceof ModelServiceError || (req.method==='GET' && req.url==='/api/ai/catalog' && !(error instanceof ProjectPermissionError))) {
+        // Never forward the upstream body, exception text, credentials or arbitrary headers.
+        const status = error instanceof ModelServiceError ? error.status : 403;
+        const message = error instanceof ModelServiceError ? error.message : t('Project access was denied.');
+        const delay = error instanceof ModelServiceError && retryAfterHeader(error.retryAfter);
+        res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...(delay && {'Retry-After':delay})});
+        res.end(JSON.stringify({errCode:status,errMessage:message,error:{message}}));
+        return;
+      }
       if (!(error instanceof ProjectPermissionError)) { res.writeHead(403); res.end(); return; }
       const code = `studio_project_access_${error.decision}`;
       // Core reads the Server envelope; custom providers read error.message.
