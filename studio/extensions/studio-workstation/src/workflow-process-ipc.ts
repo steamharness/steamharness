@@ -5,7 +5,7 @@ import path from 'node:path';
 
 export const processProtocol = 1;
 export const maxFrame = 4 * 1024 * 1024;
-export type ProjectReplacementScope = 'project' | 'runtime';
+export type ProjectReplacementScope = 'project' | 'runtime' | { keepAssistant: string };
 export type ProjectProcessSources = [runtimeDirectory: string, ...relatedDirectories: string[]];
 
 export interface ProcessLaunch {

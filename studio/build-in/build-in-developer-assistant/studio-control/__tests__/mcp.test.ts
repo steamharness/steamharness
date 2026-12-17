@@ -51,6 +51,12 @@ it.each(["workspace", "read-only", "auto"])("exposes the Workflow through real s
     expect(JSON.stringify(related.content)).toContain("studio-mcp-result");
     expect(calls).toContainEqual({ operation: "studio.entries.get", input: { projectDir: "projects/notes" }, permissionPolicy });
     for (const [tool, input, operation] of [
+      ["search_store_projects", { query: "notes", page: 2 }, "studio.store.search"],
+      ["get_store_project", { entryId: "store" }, "studio.store.get"],
+      ["get_store_status", { projectDir: "." }, "studio.store.status"],
+      ["download_store_project", { entryId: "store", version: "1.2.3", parentDir: "projects" }, "studio.store.download"],
+      ["update_store_project", { projectDir: "notes", entryId: "store" }, "studio.store.update"],
+      ["publish_store_project", { input: JSON.stringify({ action: "saveProfile", projectDir: ".", title: "Notes", description: "Description", usesSystemAI: false }) }, "studio.store.publish"],
       ["get_kanban_diagnostics", {input:JSON.stringify({projectDir:"/workspace",entryId:"map-2d",call:{instanceId:"page",configurationId:"config",method:"map.getInfo",args:{}}})}, "studio.kanban.diagnostics"],
       ["get_entries", {}, "studio.entries.get"],
       ["get_diagnostics", {}, "studio.diagnostics.get"],
@@ -62,7 +68,7 @@ it.each(["workspace", "read-only", "auto"])("exposes the Workflow through real s
     ] as const) {
       const response = await connection.callTool(tool, input);
       expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-      expect(calls).toContainEqual({ operation, input: tool === "get_kanban_diagnostics" ? JSON.parse((input as {input:string}).input) : input, permissionPolicy });
+      expect(calls).toContainEqual({ operation, input: "input" in input ? JSON.parse(input.input) : input, permissionPolicy });
     }
   } finally {
     await connection?.close();

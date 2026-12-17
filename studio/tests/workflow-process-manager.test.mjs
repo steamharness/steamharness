@@ -201,6 +201,14 @@ test('a detached project survives a host exit, shares compatible leases, and ref
     assert.equal((await request(isolated.ready.url)).status, 'idle');
   } finally { hold.dispose(); }
 
+  const installation = await connect(manager);
+  const storeHold = await manager.hold(project, signal, { keepAssistant: assistantDirectory });
+  try {
+    await installation.closed;
+    await assert.rejects(connect(manager), /being upgraded/);
+    assert.deepEqual(await request(assistant.ready.url), { pid: assistantPid, status: 'done' });
+  } finally { storeHold.dispose(); }
+
   const projectHold = await manager.hold(project, signal);
   try {
     await assistant.retired;
@@ -247,6 +255,7 @@ test('a manager from an older Studio build never receives a broad hold for a run
   const manager = new ProjectProcessManager(data, path.join(data, 'unused.cjs'));
   const signal = AbortSignal.timeout(3_000);
   await assert.rejects(manager.hold(data, signal, 'runtime'), /older Studio project manager/);
+  await assert.rejects(manager.hold(data, signal, { keepAssistant: data }), /older Studio project manager/);
   const hold = await manager.hold(data, signal);
   hold.dispose();
   assert.deepEqual(operations, ['hold']);

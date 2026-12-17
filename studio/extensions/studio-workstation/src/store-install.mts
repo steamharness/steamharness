@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { createTempDirectory, defaultProjectParentDirectory, userHomeDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { MAX_ARCHIVE_BYTES, readProjectArchive } from '@steamharness/project-manifest/archive-node';
@@ -18,6 +18,12 @@ export interface StoreUpgradeInteraction {
 type ImportStage = 'downloading' | 'verifying' | 'extracting' | 'preparing' | 'complete' | 'failed' | 'cancelled';
 type Report = (stage: ImportStage, received: number) => void;
 interface Installation { origin: string; entryId: string; releaseId: string }
+interface AssistantTransfer {
+  signal: AbortSignal;
+  check(): void;
+  parentDir?: string;
+  installed?(result: { projectDir: string; projectId: string; version: string; releaseId: string }): void;
+}
 interface ReplaceTarget { directory: string; id: string; manifest: string }
 type Reidentify = (directory: string, id: string, metadata: Record<string, unknown>) => Promise<void>;
 type ReadArchive = typeof readProjectArchive;
@@ -112,12 +118,12 @@ export async function installStoreArchive(response: Response, release: StoreRele
   } catch (error) { await rm(folder, { recursive: true, force: true }); throw error; }
 }
 
-async function findInstallations(parent: string, known: string[], installation: Pick<Installation, 'origin' | 'entryId'>): Promise<ReplaceTarget[]> {
-  const local = await readdir(parent, { withFileTypes: true }).catch(error => {
+async function findInstallations(parent: string | undefined, known: string[], installation: Pick<Installation, 'origin' | 'entryId'>): Promise<ReplaceTarget[]> {
+  const local = parent && await readdir(parent, { withFileTypes: true }).catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return [];
   });
-  const directories = new Set([...known, ...local.filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => path.join(parent, entry.name))]);
+  const directories = new Set([...known, ...(!local ? [] : local.filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => path.join(parent!, entry.name)))]);
   const found: ReplaceTarget[] = [];
   for (const directory of directories) {
     if (!path.isAbsolute(directory) || directory === path.dirname(directory) || path.basename(directory).startsWith('.')) continue;
@@ -182,7 +188,8 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
       row.cancel?.(); controls.delete(id);
     }
   });
-  async function transfer(entryId: string, target: Target, action: 'import' | 'save', retryId?: string, upgradeDirectory?: string, upgrade?: StoreUpgradeInteraction) {
+  async function transfer(entryId: string, target: Target, action: 'import' | 'save', retryId?: string, upgradeDirectory?: string, upgrade?: StoreUpgradeInteraction, assistant?: AssistantTransfer) {
+    assistant?.check();
     const validTarget = 'releaseId' in target ? storeId.test(target.releaseId) : target.version === undefined || versionPattern.test(target.version);
     if (!storeId.test(entryId) || !validTarget) throw new StudioHttpError(400);
     const connection = account?.getConnection?.();
@@ -200,13 +207,15 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
     if (item.downloadsEnabled === false) throw new StoreDownloadError('downloadsPaused');
     const release = technical.releases.find(r => 'releaseId' in target ? r.id === target.releaseId : r.version === (target.version ?? item.version));
     if (item.id !== entryId || !release || !storeId.test(release.id) || !versionPattern.test(release.version)) throw new StudioHttpError(404);
-    const key = JSON.stringify([scope, auth.origin, action, entryId, release.id, upgradeDirectory]);
+    assistant?.check();
+    const key = JSON.stringify([scope, auth.origin, action, entryId, release.id, upgradeDirectory, assistant?.parentDir]);
     const existing = active.get(key);
+    if (existing && assistant) throw new Error(zh ? '该项目正在传输，请稍后检查。' : 'This project is already being transferred. Check again later.');
     if (existing) return existing;
 
     async function start(release: StoreRelease) {
       const destination = action === 'import'
-        ? vscode.Uri.file(defaultProjectParentDirectory())
+        ? vscode.Uri.file(assistant?.parentDir ?? defaultProjectParentDirectory())
         : await vscode.window.showSaveDialog?.({
           title: `${item.title} · ${release.version}`,
           defaultUri: vscode.Uri.file(path.join(userHomeDirectory(), `project-${release.version}.tar.gz`)),
@@ -217,7 +226,8 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
       const installation = { origin: auth.origin, entryId, releaseId: release.id };
       let replacement: ReplaceTarget | undefined;
       if (action === 'import') {
-        const existing = await findInstallations(destination.fsPath, [...(projects?.listStoreInstallations?.(entryId) ?? []), ...(upgradeDirectory ? [upgradeDirectory] : [])], installation);
+        const existing = upgradeDirectory ? await findInstallations(undefined, [upgradeDirectory], installation)
+          : assistant ? [] : await findInstallations(destination.fsPath, projects?.listStoreInstallations?.(entryId) ?? [], installation);
         if (upgradeDirectory) {
           replacement = existing.find(row => row.directory === upgradeDirectory);
           if (!replacement) throw new Error(zh ? '找不到选中的 Store 实例。' : 'The selected Store installation is unavailable.');
@@ -225,6 +235,10 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
             void vscode.window.showInformationMessage(zh ? '没有可用的新版本。' : 'No newer version is available.');
             return false;
           }
+        } else if (assistant) {
+          const confirm = zh ? '下载并导入' : 'Download and Import';
+          const detail = `${item.title} ${release.version}\n${auth.origin}\n${destination.fsPath}\n\n${zh ? '将新建项目并准备运行环境。' : 'Create a new project and prepare its runtime.'}`;
+          if (await vscode.window.showWarningMessage(confirm, { modal: true, detail }, confirm) !== confirm) return false;
         } else if (existing.length) {
           const replace = zh ? '替换已安装项目' : 'Replace Installation';
           const create = zh ? '新建一个实例' : 'Create Another Instance';
@@ -241,6 +255,9 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
           } else if (selected !== create) return false;
         }
         auth.check();
+        assistant?.check();
+        const selected = upgradeDirectory ?? assistant?.parentDir;
+        if (assistant && selected && await realpath(selected) !== selected) throw new StudioHttpError(409);
       }
       const upgrading = replacement && isNewerStoreVersion(release.version, JSON.parse(replacement.manifest).version);
       const id = retryId ?? randomUUID();
@@ -261,17 +278,19 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
         updates = updates.then(() => vscode.commands.executeCommand('studio.internalProjectTransfer', progress, reveal)).then(() => undefined, () => undefined);
       };
       const controller = new AbortController();
+      const signal = assistant ? AbortSignal.any([assistant.signal, controller.signal]) : controller.signal;
       const listener = account?.onDidChange?.(() => { try { auth.check(); } catch { controller.abort(); } });
-      const check = () => { controller.signal.throwIfAborted(); auth.check(); };
+      const check = () => { signal.throwIfAborted(); assistant?.check(); auth.check(); };
       if (action === 'import') controls.set(id, { scope, serverUrl, cancel: () => controller.abort() });
       let folder: string | undefined;
       try {
         upgrade?.report('downloading', release.version);
         report('downloading', 0);
         await updates;
-        if (action === 'import') await mkdir(destination.fsPath, { recursive: true });
+        check();
+        if (action === 'import' && !replacement && !assistant?.parentDir) await mkdir(destination.fsPath, { recursive: true });
         const archive = await auth.fetch(`${root}/releases/${release.id}/download`, {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
         }, readDownloadError);
         if (action === 'save') {
           const bytes = await readRelease(archive, release, auth.check);
@@ -292,7 +311,8 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
           await updates;
           if (!projects?.prepareDownloadedProject) throw new Error(zh ? '当前 Studio 无法准备项目运行环境。' : 'Project runtime preparation is unavailable in this Studio.');
           const finish = async (directory: string) => {
-            await projects.prepareDownloadedProject!({ directory, id: project.projectId, version: release.version }, controller.signal,
+            check();
+            await projects.prepareDownloadedProject!({ directory, id: project.projectId, version: release.version }, signal,
               line => output?.appendLine(line.trimEnd()));
             check();
             const uri = vscode.Uri.file(directory);
@@ -307,13 +327,13 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
             const original = replacement.directory;
             if (upgrading) {
               upgrade?.report('ready', release.version);
-              if (upgrade?.waitForInstall) await upgrade.waitForInstall(controller.signal);
+              if (upgrade?.waitForInstall) await upgrade.waitForInstall(signal);
               check();
               upgrade?.report('confirming', release.version);
               const install = zh ? '关闭并安装' : 'Close and Install';
               const selection = await vscode.window.showWarningMessage(
                   zh ? `「${item.title}」${release.version} 已下载` : `${item.title} ${release.version} is ready to install`,
-                  { modal: true, detail: zh ? '现在关闭项目并安装更新？' : 'Close the project and install the update now?' }, install,
+                  { modal: true, detail: `${original}\n\n${zh ? '现在关闭项目并安装更新？' : 'Close the project and install the update now?'}` }, install,
               );
               if (selection !== install) controller.abort();
               check();
@@ -326,14 +346,15 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
             let moved = false;
             let installed = false;
             try {
-              hold = await vscode.commands.executeCommand('studio.internalHoldProjectReplacement', original, controller.signal) as { dispose(): void } | undefined;
+              hold = await vscode.commands.executeCommand('studio.internalHoldProjectReplacement', original, signal, !!assistant) as { dispose(): void } | undefined;
               if (!hold) throw new Error('Studio could not pause this installation for replacement');
               check();
-              if (!(await lstat(original)).isDirectory() || await readFile(path.join(original, 'steamharness.json'), 'utf8') !== replacement.manifest) {
+              if (!(await lstat(original)).isDirectory() || (assistant && await realpath(original) !== original) || await readFile(path.join(original, 'steamharness.json'), 'utf8') !== replacement.manifest) {
                 throw new Error(zh ? '本地项目已更改，请重试。' : 'The local project changed. Try again.');
               }
               backup = await mkdtemp(path.join(parent, `.${path.basename(original)}-backup-`));
               await rmdir(backup);
+              check();
               await rename(original, backup);
               moved = true;
               await rename(project.folder, original);
@@ -360,6 +381,7 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
             uri = await finish(folder);
           }
           folder = undefined;
+          assistant?.installed?.({ projectDir: uri.fsPath, projectId: project.projectId, version: release.version, releaseId: release.id });
           controls.delete(id);
           if (scope) controls.set(id, { scope, serverUrl, open: () => vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true }) });
           report('complete', release.size);
@@ -368,10 +390,10 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
         return true;
       } catch (error) {
         if (folder) await rm(folder, { recursive: true, force: true });
-        if (action === 'import' && scope && scope === account?.getAccountScopeKey?.() && serverUrl === account.getConnection?.()?.serverUrl) {
+        if (!assistant && action === 'import' && scope && scope === account?.getAccountScopeKey?.() && serverUrl === account.getConnection?.()?.serverUrl) {
           controls.set(id, { scope, serverUrl, retry: () => transfer(entryId, { releaseId: release.id }, 'import', id, upgradeDirectory) });
         } else controls.delete(id);
-        if (controller.signal.aborted) { report('cancelled', received); return false; }
+        if (signal.aborted) { report('cancelled', received); return false; }
         const message = (error instanceof StoreDownloadError ? error.describe(zh) : error instanceof Error ? error.message : String(error))
           .replaceAll(accessToken, '[redacted]');
         const lines = message.split(/\r?\n/).filter(line => line.trim());
@@ -397,6 +419,12 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
     },
     dispose() { changed?.dispose(); for (const row of controls.values()) row.cancel?.(); controls.clear(); },
     importVersion: (entryId: string, version?: string) => transfer(entryId, { version }, 'import'),
+    async transferForAssistant(entryId: string, options: AssistantTransfer & { version?: string; upgradeDirectory?: string }) {
+      let result: Parameters<NonNullable<AssistantTransfer['installed']>>[0] | undefined;
+      await transfer(entryId, { version: options.version }, 'import', undefined, options.upgradeDirectory, undefined,
+        { ...options, installed: value => { result = value; } });
+      return result;
+    },
     async upgrade(directory: string, interaction?: StoreUpgradeInteraction) {
       const manifest = JSON.parse(await readFile(path.join(directory, 'steamharness.json'), 'utf8'));
       const selected = manifest.storeInstall;

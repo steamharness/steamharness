@@ -5,7 +5,7 @@ import type { InternalLayerHost, VscodeUri } from './vscode-types.ts';
 
 export { StoreDownloadError, storeId } from '../store-install.mts';
 
-const readStoreArchive = createStoreArchiveReader(projectArchive);
+export const readStoreArchive = createStoreArchiveReader(projectArchive);
 
 export function createStoreInstaller(host: Pick<InternalLayerHost, 'account' | 'vscode' | 'projects'> & Partial<Pick<InternalLayerHost, 'output'>>) {
   return createInstaller<VscodeUri>(host, readStoreArchive);

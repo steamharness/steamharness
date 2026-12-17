@@ -1,6 +1,7 @@
 import { createSystemAiAccountProvider } from './system-ai-account.ts';
 import { createUserModelCatalogProvider } from './user-model-catalog.ts';
 import { registerStorePublisher } from './store-publish.ts';
+import { createStoreCatalog, type StoreControlServices } from './store-control.ts';
 import { registerLaunchpadStore } from './store-webview.ts';
 import { registerStorePresentation } from './store-presentation.ts';
 import { createStoreRecommendationsProvider } from './store-recommendations.ts';
@@ -40,7 +41,7 @@ export async function initialize(host: Host, name: string, setup: Setup): Promis
   }
 }
 
-export async function activateServices(host: Host): Promise<void> {
+export async function activateServices(host: Host, store?: StoreControlServices): Promise<void> {
   const { account, vscode } = host;
   const run = (name: string, setup: Setup) => initialize(host, name, setup);
   await run('models', ({ context }) => {
@@ -58,15 +59,19 @@ export async function activateServices(host: Host): Promise<void> {
   });
   await run('remote-projects', registerRemoteProjectIntegrations);
   await run('store', service => {
-    registerLaunchpadStore(service);
+    const installer = registerLaunchpadStore(service);
     const open = () => vscode.env.openExternal(vscode.Uri.parse(storeUrl({ serverUrl: selectedStoreServer(account),
       configuredUrl: process.env.STEAMHARNESS_STUDIO_INTERNAL_STORE_URL, surface: 'web' })));
     service.context.subscriptions.push(vscode.commands.registerCommand('studio.openStoreInBrowser', open));
     service.context.subscriptions.push(vscode.commands.registerCommand('studio.openStore', async () => {
       if (!await vscode.commands.executeCommand('studio.internalRevealStore').then(value => value, () => false)) await open();
     }));
+    if (store) store.catalog = createStoreCatalog(service, installer);
   });
-  await run('store-publish', registerStorePublisher);
+  await run('store-publish', service => {
+    const publish = registerStorePublisher(service);
+    if (store) store.publish = publish;
+  });
   await run('recommendations', service => {
     const readAvatar = registerStorePresentation(service);
     if (host.startPage) service.context.subscriptions.push(host.startPage.registerRecommendationsProvider(createStoreRecommendationsProvider({

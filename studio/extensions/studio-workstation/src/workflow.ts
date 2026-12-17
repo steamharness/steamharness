@@ -134,7 +134,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const source = vscode.Uri.file(directory).toString();
       return source === uri || source.startsWith(`${uri}/`) || uri.startsWith(`${source}/`);
     };
-    return scope === 'runtime' ? overlaps(sources[0]) : sources.some(overlaps);
+    const runtimeOnly = scope === 'runtime' || (typeof scope === 'object' && sources[0] === scope.keepAssistant);
+    return runtimeOnly ? overlaps(sources[0]) : sources.some(overlaps);
   };
   const assertNotUpgrading = (sources: ProjectProcessSources): void => {
     if ([...upgrading].some(([uri, scope]) => usesProject(sources, uri, scope))) { throw new Error(t('This project is being upgraded. Wait for the upgrade to finish.')); }
@@ -900,7 +901,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     vscode.window.registerTreeDataProvider('studio.projects', projectWindows),
     vscode.window.registerWebviewPanelSerializer('studio.project', projectSerializer),
     vscode.window.registerWebviewPanelSerializer('studio.projectTool', projectSerializer),
-    register('studio.internalHoldProjectReplacement', (directory: string, signal: AbortSignal) => prepareProjectReplacement(vscode.Uri.file(directory).toString(), signal, 'project')),
+    register('studio.internalHoldProjectReplacement', async (directory: string, signal: AbortSignal, fromAssistant?: boolean) => {
+      // The Assistant references the installation as a resource, but runs from its own built-in directory.
+      const keepAssistant = fromAssistant === true ? await launcher.localAssistantDirectory?.() : undefined;
+      return prepareProjectReplacement(vscode.Uri.file(directory).toString(), signal, keepAssistant ? { keepAssistant } : 'project');
+    }),
     register('studio.internalOpenProjectSchedules', async (target: { uri?: string; entryId?: string } = {}) => {
       if (!launcher.openProjectSchedules || !vscode.workspace.isTrusted) throw new Error(t('Schedules are available for trusted local Workflow source projects.'));
       let project: Project | undefined;

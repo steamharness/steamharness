@@ -10,7 +10,7 @@ export interface StudioControlBridge {
 export type StudioControlPermissionPolicy = 'read-only' | 'workspace' | 'auto';
 
 export async function startStudioControlBridge(
-  execute: (operation: string, input: Record<string, unknown>, permissionPolicy: StudioControlPermissionPolicy) => Promise<unknown>,
+  execute: (operation: string, input: Record<string, unknown>, permissionPolicy: StudioControlPermissionPolicy, requestSignal: AbortSignal) => Promise<unknown>,
   signal: AbortSignal,
 ): Promise<StudioControlBridge> {
   signal.throwIfAborted();
@@ -42,7 +42,11 @@ export async function startStudioControlBridge(
         throw new Error('Invalid Studio Control request.');
       }
       signal.throwIfAborted();
-      const value = await execute(call.operation, call.input, (call.permissionPolicy ?? 'workspace') as StudioControlPermissionPolicy);
+      const disconnected = new AbortController();
+      response.once('close', () => { if (!response.writableEnded) disconnected.abort(); });
+      if (response.destroyed) return;
+      const value = await execute(call.operation, call.input, (call.permissionPolicy ?? 'workspace') as StudioControlPermissionPolicy,
+        AbortSignal.any([signal, disconnected.signal]));
       reply(response, 200, { ok: true, value });
     } catch (error) {
       reply(response, 400, { ok: false, error: { code: isRecord(error) && typeof error.code === 'string' ? error.code : 'STUDIO_CONTROL_INVALID_REQUEST', message: error instanceof Error ? error.message : String(error) } });

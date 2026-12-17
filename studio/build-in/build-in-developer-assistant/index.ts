@@ -94,6 +94,12 @@ export const executor = steamharness.defineBot<AgentInput>({
     { name: "workflow-studio_set_theme", label: "Studio theme", description: "Change the installed VS Code color theme.", enabled: true, autoApprove: false },
     { name: "workflow-studio_open_terminal", label: "Studio terminal", description: "Open a terminal in a permitted directory without executing commands.", enabled: true, autoApprove: false },
     { name: "workflow-studio_show_view", label: "Studio view", description: "Show Explorer, Search, Source Control, Terminal or Assistant.", enabled: true, autoApprove: false },
+    { name: "workflow-studio_search_store_projects", label: "Search Store projects", description: "Browse or search the Studio Store catalog by keyword and project type.", enabled: true, autoApprove: true },
+    { name: "workflow-studio_get_store_project", label: "Store project details", description: "Read a Store listing, versions, download availability and permitted local installations.", enabled: true, autoApprove: true },
+    { name: "workflow-studio_get_store_status", label: "Store project status", description: "Check a local project's Store binding, profile and code reviews or available updates.", enabled: true, autoApprove: true },
+    { name: "workflow-studio_download_store_project", label: "Download Store project", description: "Download and import a Store version as a new local project.", enabled: true, autoApprove: false },
+    { name: "workflow-studio_update_store_project", label: "Update Store project", description: "Update one selected Store installation to the latest newer version.", enabled: true, autoApprove: false },
+    { name: "workflow-studio_publish_store_project", label: "Publish Store project", description: "Apply for Store publication, save a profile draft, submit it for review, or pack and upload an approved project's code for review.", enabled: true, autoApprove: false },
     {
       name: "workflow-ui_present_card",
       label: "Conversation resource card",

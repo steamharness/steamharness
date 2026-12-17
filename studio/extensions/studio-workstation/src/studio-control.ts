@@ -10,13 +10,14 @@ import type { StudioControlPermissionPolicy } from './studio-control-bridge';
 import type { AgentModelCatalogEntry } from './user-model-types';
 import { AGENT_MODELS_CONFIGURATION_KEY } from '../../../../shared/project-configuration/agent-models';
 import { t } from './localization';
+import { executeStoreControl, storeOperations, type StoreControlServices } from './services/store-control';
 
 const views: Record<string, string> = {
   explorer: 'workbench.view.explorer', search: 'workbench.view.search',
   'source-control': 'workbench.view.scm', terminal: 'workbench.action.terminal.focus',
   assistant: 'studio.openAssistant',
 };
-const operations = ['studio.configurations.get', 'studio.configurations.manage', 'studio.configurations.open', 'studio.state.get', 'studio.entries.get', 'studio.file.open', 'studio.diagnostics.get', 'studio.kanban.diagnostics', 'studio.theme.set', 'studio.terminal.open', 'studio.view.show'];
+const operations = ['studio.configurations.get', 'studio.configurations.manage', 'studio.configurations.open', 'studio.state.get', 'studio.entries.get', 'studio.file.open', 'studio.diagnostics.get', 'studio.kanban.diagnostics', 'studio.theme.set', 'studio.terminal.open', 'studio.view.show', ...Object.keys(storeOperations)];
 
 export const STUDIO_CONTROL_ENTRY_ID = 'studio-control';
 
@@ -31,6 +32,7 @@ export function studioControlWorkspaceAvailable(scope: NonNullable<Project['assi
 }
 
 export function createStudioControlHandler(assistant: NonNullable<Project['assistant']>, signal: AbortSignal, _context: Pick<vscode.ExtensionContext, 'globalState'>, services?: {
+  store?: StoreControlServices;
   configuration(input: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
   systemModelCatalog?(signal: AbortSignal): Promise<{
     entries: AgentModelCatalogEntry[]; unavailable?: boolean; defaultModel?: { credentialId: string; model: string };
@@ -50,7 +52,7 @@ export function createStudioControlHandler(assistant: NonNullable<Project['assis
     if (!studioControlWorkspaceAvailable(assistant, folders)) { throw new Error(t('Studio Control workspace is no longer available.')); }
   };
 
-  return async (operation: string, input: Record<string, unknown>, permissionPolicy: StudioControlPermissionPolicy = 'workspace'): Promise<unknown> => {
+  return async (operation: string, input: Record<string, unknown>, permissionPolicy: StudioControlPermissionPolicy = 'workspace', requestSignal = signal): Promise<unknown> => {
     assertAvailable();
     const allowedPath = async (filename: string, base = workdir): Promise<string> => {
       const candidate = await realpath(path.resolve(base, filename));
@@ -67,6 +69,7 @@ export function createStudioControlHandler(assistant: NonNullable<Project['assis
       return candidate;
     };
     const keys: Record<string, string[]> = {
+      ...storeOperations,
       'studio.configurations.get': ['storage', 'projectDir', 'projectId', 'entryId', 'target', 'id', 'export', 'preview', 'includeModelCatalog'],
       'studio.configurations.manage': ['storage', 'projectDir', 'projectId', 'entryId', 'target', 'call'],
       'studio.configurations.open': ['storage', 'projectDir', 'projectId', 'entryId', 'target'],
@@ -77,6 +80,21 @@ export function createStudioControlHandler(assistant: NonNullable<Project['assis
     };
     if (!Object.hasOwn(keys, operation) || Object.keys(input).some(key => !keys[operation].includes(key))) {
       throw new Error(t('Unsupported Studio Control operation or parameters.'));
+    }
+    if (Object.hasOwn(storeOperations, operation)) {
+      const check = () => { requestSignal.throwIfAborted(); assertAvailable(); };
+      check();
+      const value = await executeStoreControl(services?.store, operation, input, {
+        signal: requestSignal, policy: permissionPolicy, check,
+        resolve: async path => {
+          const directory = await allowedPath(path);
+          if (!(await stat(directory)).isDirectory()) throw new Error(t('Studio Control requires a directory.'));
+          check();
+          return directory;
+        },
+      });
+      check();
+      return value;
     }
     const requiredString = (key: string): string => {
       if (typeof input[key] !== 'string' || !input[key].trim()) { throw new Error(t('Invalid Studio Control parameter: {0}', key)); }

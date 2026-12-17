@@ -6,6 +6,11 @@ Studio Control 是小助手聚合项目内的 `studio-control` Workflow 入口�
 
 | 入口 | 能力 |
 | --- | --- |
+| `search_store_projects` / `get_store_project` | 按 `query`、`type`、`page` 浏览商店；按商店 `entryId` 查询项目详情、版本和有权访问的安装目录 |
+| `get_store_status` | 按 `projectDir` 查询源码项目的资料和代码审核进度，或检查已安装项目是否有新版 |
+| `download_store_project` | 按 `entryId` 下载到新目录，可指定 `version` 和已有的 `parentDir` |
+| `update_store_project` | 按 `entryId` 和 `projectDir` 更新指定实例，替换前须确认 |
+| `publish_store_project` | 申请发布、保存草稿、提交资料或上传代码提审 |
 | `get_configurations` | 查询或完整导出明确的本地/Server 项目的字段、配置、值、选择和版本 |
 | `manage_configurations` | 管理配置和自定义字段、设置或清除值、原子导入；检查版本并拒绝只读写入 |
 | `open_configurations` | 打开目标项目的配置面板 |
@@ -16,6 +21,13 @@ Studio Control 是小助手聚合项目内的 `studio-control` Workflow 入口�
 | `set_theme` | 按状态查询返回的名称切换已安装主题 |
 | `open_terminal` | 在当前权限允许的目录打开终端，不发送或执行命令 |
 | `show_view` | 打开文件、搜索、源代码管理、终端或小助手视图 |
+
+商店写入需要登录，只读模式下不可用。发布前先查 `get_store_status`。`publish_store_project` 的 `input` 是 JSON 字符串，包含 `projectDir` 和 `action`：
+
+1. `apply` 将商店条目 ID 写入源码清单。已绑定的项目跳过这一步。
+2. `saveProfile` 保存 `title`、`description` 和布尔值 `usesSystemAI`。已有资料时传入查询到的 `revisionId`。
+3. `submitProfile` 传入草稿的 `revisionId`。等待资料通过后再提交代码。
+4. `submitCode` 传入清单中的 `version`，打包并上传该版代码提审。取消或待审时停止，重试前重新查询。
 
 配置操作不依赖面板打开。JSON `input` 指定 `storage: "local"` 和 `projectDir` 和 `entryId`，或 `storage: "server"`、`projectId`、`entryId`、`target`。先查询，再给写入操作传返回的 `revision`；值和配置修改显式指定 `id`。导入生成新 ID 并保留当前选择，导出包含全部敏感值。详见[项目配置](../../../../docs/concepts/project-configuration.mdx)。
 

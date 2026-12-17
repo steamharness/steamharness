@@ -32,11 +32,25 @@
     "analysis",
     "builtin-im"
   ],
+  "assistantStoreTools": {
+    "search_store_projects": true,
+    "get_store_project": true,
+    "get_store_status": true,
+    "download_store_project": false,
+    "update_store_project": false,
+    "publish_store_project": false
+  },
   "services": [
     "models",
     "system-ai",
     "store",
     "store-publish",
+    "studio.store.search",
+    "studio.store.get",
+    "studio.store.status",
+    "studio.store.download",
+    "studio.store.update",
+    "studio.store.publish",
     "remote-projects",
     "folder-bots",
     "im",

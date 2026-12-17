@@ -15,7 +15,9 @@ const CORE_TOOL_NAMES = [
 const RUN_SCOPED_CORE_TOOL_NAMES = ["workflow-kv_kv_store"];
 const CODING_TOOL_NAMES = ["read", "write", "edit", "bash", "grep", "find", "ls", "sleep", "runtime_info"];
 const CONTROL_TOOL_NAMES = ["workflow-studio_get_configurations", "workflow-studio_manage_configurations", "workflow-studio_open_configurations", "workflow-studio_studio_state", "workflow-studio_get_entries", "workflow-studio_get_diagnostics", "workflow-studio_get_kanban_diagnostics", "workflow-studio_open_file",
-  "workflow-studio_set_theme", "workflow-studio_open_terminal", "workflow-studio_show_view"];
+  "workflow-studio_set_theme", "workflow-studio_open_terminal", "workflow-studio_show_view",
+  "workflow-studio_search_store_projects", "workflow-studio_get_store_project", "workflow-studio_get_store_status",
+  "workflow-studio_download_store_project", "workflow-studio_update_store_project", "workflow-studio_publish_store_project"];
 const SESSION_TOOL_NAMES = ["tool_search", "codemode", "update_plan", "subagent"];
 const EXPECTED_TOOL_NAMES = [...SESSION_TOOL_NAMES, ...CONTROL_TOOL_NAMES, ...CORE_TOOL_NAMES, ...CODING_TOOL_NAMES];
 
@@ -107,7 +109,8 @@ describe("developer assistant workflow", () => {
     );
     expect(structure.tools?.filter(tool => CONTROL_TOOL_NAMES.includes(tool.name))).toEqual(
       CONTROL_TOOL_NAMES.map(name => expect.objectContaining({ name, enabled: true,
-        autoApprove: ["workflow-studio_get_configurations", "workflow-studio_studio_state", "workflow-studio_get_entries", "workflow-studio_get_diagnostics", "workflow-studio_get_kanban_diagnostics"].includes(name) })),
+        autoApprove: ["workflow-studio_get_configurations", "workflow-studio_studio_state", "workflow-studio_get_entries", "workflow-studio_get_diagnostics", "workflow-studio_get_kanban_diagnostics",
+          "workflow-studio_search_store_projects", "workflow-studio_get_store_project", "workflow-studio_get_store_status"].includes(name) })),
     );
     for (const name of RUN_SCOPED_CORE_TOOL_NAMES) {
       expect(structure.tools?.some((tool) => tool.name === name)).toBe(false);

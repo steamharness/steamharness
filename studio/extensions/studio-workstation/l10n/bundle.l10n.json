@@ -1,4 +1,10 @@
 {
+  "This installation belongs to a different Store. Check the signed-in server.": "This installation belongs to a different Store. Check the signed-in server.",
+  "Store operations are unavailable.": "Store operations are unavailable.",
+  "Sign in to Studio to continue with the Store.": "Sign in to Studio to continue with the Store.",
+  "The Store project or version is unavailable.": "The Store project or version is unavailable.",
+  "Store operation failed. Check the project, connection and Studio transfer details.": "Store operation failed. Check the project, connection and Studio transfer details.",
+  "Read-only mode does not allow Store changes.": "Read-only mode does not allow Store changes.",
   "Ask the project owner for source access. If you have a private share link, open it in your browser to request access.": "Ask the project owner for source access. If you have a private share link, open it in your browser to request access.",
   "No projects have a published version yet. Ask the project owner to upload a version, then refresh.": "No projects have a published version yet. Ask the project owner to upload a version, then refresh.",
   "Retry upload": "Retry upload",

@@ -78,7 +78,7 @@ export async function readComponent(root, lock, fetcher=fetch) {
 // Load the same TypeScript seal/verification implementation as CLI. Signature
 // preflight runs before npm ci, so only load esbuild during project packaging.
 let compiler;
-async function releaseCompiler() {
+export async function releaseCompiler() {
   return compiler ??= (async () => {
     const { build } = await import('esbuild');
     const scratch = await mkdtemp(path.join(tmpdir(), 'studio-im-seal-'));

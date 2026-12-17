@@ -2,7 +2,7 @@ import { cp, lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } fr
 import path from 'node:path';
 import { ROOT, readJSON } from '../distribution.mjs';
 import { verifyWorkbenchPayload } from '../workbench-payload.mjs';
-import { digest, readComponent, verifyInstalledIm } from '../im-component.mjs';
+import { digest, readComponent, releaseCompiler, verifyInstalledIm } from '../im-component.mjs';
 import { hashFile, toolchainLock, verifyToolchain } from './toolchain.mjs';
 
 const repo = path.dirname(ROOT);
@@ -27,6 +27,16 @@ export async function stageDesktopWorkbench(source, destination) {
   }
 }
 
+export function verifyAssistantStoreTools(inventory, main, control) {
+  for (const [name, autoApprove] of Object.entries(inventory.assistantStoreTools)) {
+    const tools = main?.tools?.filter(tool => tool.name === `workflow-studio_${name}`);
+    if (tools?.length !== 1 || !tools[0].enabled || tools[0].autoApprove !== autoApprove
+      || control?.entrypoints?.filter(entry => entry.id === name).length !== 1) {
+      throw new Error(`Missing or misconfigured Assistant Store tool: ${name}`);
+    }
+  }
+}
+
 export async function verifyDesktopWorkbench(app) {
   const extension = path.join(app, 'extensions/studio-workstation');
   const manifest = await readJSON(path.join(extension, 'package.json'));
@@ -47,6 +57,9 @@ export async function verifyDesktopWorkbench(app) {
     const release = await readJSON(path.join(extension, 'dist', builtin, 'steamharness.release.json'));
     if (release.kind !== 'steamharness.project.release' || !release.entries?.length) throw new Error(`Missing built-in: ${builtin}`);
   }
+  const assistant = path.join(extension, 'dist/developer-assistant/project');
+  const { readReleaseStructureSync } = await releaseCompiler();
+  verifyAssistantStoreTools(inventory, readReleaseStructureSync(assistant, 'main')?.report, readReleaseStructureSync(assistant, 'studio-control')?.report);
   for (const item of await readdir(extension, {recursive:true,withFileTypes:true})) {
     if (item.isSymbolicLink() || /^(?:server-internal|uni_modules|uniCloud|\.env(?:\..*)?|\.npmrc|extension-layer\.mjs|extension-internal\.cjs|.*\.(?:vue|uvue|uts|map|pem|key|pfx|sqlite))$/i.test(item.name)) {
       throw new Error(`Unexpected Studio payload: ${item.name}`);

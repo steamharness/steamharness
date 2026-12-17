@@ -102,6 +102,22 @@ describe("VS Code assistant host", () => {
     expect(host.connect).not.toHaveBeenCalled();
   });
 
+  it("keeps Store queries discoverable and hides Store mutations in read-only sessions", async () => {
+    const host = await loadHost({ STEAMHARNESS_STUDIO_CONTROL_MCP_SERVER: JSON.stringify(definition) });
+    for (const policy of ["read-only", "workspace", "auto"]) {
+      const context = { metadata: { studioControlPermissionPolicy: policy } } as unknown as NodeContext;
+      const set = await host.options.createTools!(context) as AgentToolSet;
+      const names = set.catalogs![0]!.allowedTools;
+      for (const name of ["search_store_projects", "get_store_project", "get_store_status"]) expect(names).toContain(`workflow-studio_${name}`);
+      for (const name of ["download_store_project", "update_store_project", "publish_store_project"]) {
+        expect(names?.includes(`workflow-studio_${name}`)).toBe(policy !== "read-only");
+      }
+    }
+    const prompt = createDeveloperAssistantSystemPrompt({ schemaVersion: 2, primaryTarget: { kind: "folder", folderId: "file:///project" }, roots: [], warnings: [] });
+    expect(prompt).toContain("workflow-studio_publish_store_project");
+    expect(prompt).toContain("Stop on cancellation or pending review");
+  });
+
   it("rejects legacy server identities and inline capability secrets before connecting", async () => {
     for (const invalid of [{ ...definition, id: "workflow-desktop" }, { ...definition, environment: { STEAMHARNESS_STUDIO_CONTROL_BRIDGE_TOKEN: "secret" } }]) {
       const host = await loadHost({ STEAMHARNESS_STUDIO_CONTROL_MCP_SERVER: JSON.stringify(invalid) });

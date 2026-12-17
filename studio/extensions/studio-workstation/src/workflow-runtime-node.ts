@@ -18,6 +18,7 @@ import { assistantDependencySources, prepareAssistantApplication, prepareAnalysi
 import { assistantWorkspaceAvailable, createAssistantProject, DEVELOPER_ASSISTANT_PROJECT_ID } from './assistant-workspace';
 import type { Project } from './workflow-types';
 import { createStudioControlHandler, STUDIO_CONTROL_ENTRY_ID, studioControlWorkspaceAvailable } from './studio-control';
+import type { StoreControlServices } from './services/store-control';
 import { startStudioControlBridge, type StudioControlBridge } from './studio-control-bridge';
 import { createStudioAnalysisHandler, studioAnalysisProjects } from './studio-analysis';
 import { createImportRuntimePreparer, hasImportedRuntime } from './project-import-runtime-node';
@@ -61,7 +62,7 @@ interface RuntimeScope {
   processes?: ProjectProcessManager;
 }
 
-export function createProjectRuntime(context: vscode.ExtensionContext, account: AccountController): Launcher {
+export function createProjectRuntime(context: vscode.ExtensionContext, account: AccountController, store?: StoreControlServices): Launcher {
   const sessions = new Map<WebSession, Awaited<ReturnType<typeof projectAccess>> | undefined>();
   const kanbanSessions = new Map<WebSession, StudioKanbanHost>();
   const controller = new AbortController();
@@ -207,6 +208,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   }) : undefined;
   const captureScope = async () => { await workspaceReady; const scope = scopeForAccount(); scope.lifetime.signal.throwIfAborted(); return scope; };
   const configurationService = {
+    store,
     systemModelCatalog: async (signal: AbortSignal) => {
       await account.loadUserModels?.();
       const catalog = await account.getSystemModelCatalog(AbortSignal.any([signal, controller.signal]));
@@ -644,7 +646,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
           studioControl = { url: bridge.url, token: bridge.token, mcpServer: JSON.stringify({
             id: 'workflow-studio', command: [runtime.nodePath, (await resolveProjectCli(directory)).entry, 'mcp', directory, '--entry', STUDIO_CONTROL_ENTRY_ID],
             environment: { PATH: nodeRuntimeEnvironment(runtime).PATH!, ...createProjectCliEnvironment({}, undefined, runtime, authRoot), STEAMHARNESS_LOCAL_ACCOUNT_KEY: scope.workspace?.owner ?? 'local', ...(runtime.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
-            inheritEnvironment: ['STEAMHARNESS_STUDIO_CONTROL_BRIDGE_URL', 'STEAMHARNESS_STUDIO_CONTROL_BRIDGE_TOKEN'], timeout: 30_000,
+            inheritEnvironment: ['STEAMHARNESS_STUDIO_CONTROL_BRIDGE_URL', 'STEAMHARNESS_STUDIO_CONTROL_BRIDGE_TOKEN'], timeout: 300_000,
           }) };
         } else if (trustedAnalysis && project.projectType === 'kanban') {
           bridge = await startStudioControlBridge(createStudioAnalysisHandler(() => readAnalysis(scope), runSignal), runSignal);

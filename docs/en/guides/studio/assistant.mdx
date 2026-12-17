@@ -62,6 +62,23 @@ When you launch the Studio-managed assistant on its own, its terminal and relati
 
 Control requires a Node extension host. Closing the conversation, removing the workspace, or revoking trust invalidates the connection. The `studio-control` subdirectory is not a standalone project. It does not provide the old Desktop Dock, updater, or login-start controls.
 
+## Find, download, and update Store projects
+
+Ask the assistant, “Find a meeting notes Bot in the Store and show me the available versions.” You can browse public listings without signing in. Sign in to Studio to see releases, download a project, or update an installation. Read-only mode allows queries only.
+
+- **Download**: Name the project and version, for example, “Download version 1.2.0 of this Bot.” The default is the currently listed version. Once you confirm the destination, Studio creates a new instance and adds it to your library.
+- **Update**: Specify the installation directory, for example, “Check `./meeting-notes` for updates and install the newer version.” Studio asks before closing and replacing the selected installation. It keeps the project ID and run history and leaves other copies alone.
+
+## Submit a project for Store review
+
+Sign in with an account that can publish to the Store. Save the source project's `steamharness.json`, then tell the assistant which project to submit. For example, “Submit this project for Store review. Show me the listing description first.”
+
+1. When applying for the first time, confirm the project name and server. Studio writes the Store entry ID to the project manifest.
+2. Check the title, description, and System AI declaration. Save a draft or submit the profile for review. You can also submit an existing draft.
+3. Once the profile is approved, ask the assistant to submit the code, for example, “Submit version 1.2.0 for code review.” The version must match the manifest. After confirmation, Studio packs the source and uploads it for review in a single operation.
+
+The Store reviews profiles and code separately. Ask “What's the review status of this project?” to check progress. Submission does not mean the project is listed.
+
 ## Diagnose a Kanban page
 
 `get_kanban_diagnostics` inspects an already open local entry without writing. First pass `projectDir` and `entryId` in the JSON-string `input` to inspect configuration, page instances, and the last 50 Bridge requests.

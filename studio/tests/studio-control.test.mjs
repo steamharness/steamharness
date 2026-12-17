@@ -17,7 +17,7 @@ const [hostCode, bridgeCode] = await Promise.all([compile('studio-control'), com
 function load(code, vscode = {}) {
   const module = { exports: {} };
   runInNewContext(code, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
-    process, Buffer, AbortSignal, TextDecoder, URL, setTimeout, clearTimeout });
+    process, Buffer, AbortController, AbortSignal, TextDecoder, URL, URLSearchParams, setTimeout, clearTimeout });
   return module.exports;
 }
 

@@ -15,6 +15,7 @@ import { NodeAccountWorkspace } from './account-workspace-data-node';
 import { registerDesktopLibraryPreview } from './desktop-library-preview';
 import { DEFAULT_STEAMHARNESS_SERVER_URL } from './workflow-auth-client';
 import { activateServices } from './services/activate';
+import type { StoreControlServices } from './services/store-control';
 import { registerStoreExtensions } from './store-extensions-node';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
@@ -39,6 +40,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     desktopSessions ? server=>nodeDeviceIdentity(join(localDataHome(),'studio','device-identities'),server,'studio',studioAuthChannel) : undefined,
     modelStorage, grantStorage);
   registerStoreExtensions(context, () => account.getState().serverUrl || process.env.STEAMHARNESS_STUDIO_INTERNAL_SERVER_URL || DEFAULT_STEAMHARNESS_SERVER_URL);
-  const runtime = createProjectRuntime(context, account);
-  return activateWorkstation(context, runtime, account, activateServices);
+  const store: StoreControlServices = {};
+  const runtime = createProjectRuntime(context, account, store);
+  return activateWorkstation(context, runtime, account, host => activateServices(host, store));
 }

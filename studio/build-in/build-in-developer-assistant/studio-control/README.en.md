@@ -6,6 +6,11 @@ Open the Assistant project root in Studio to run the `studio-control` entry and 
 
 | Entrypoint | Capability |
 | --- | --- |
+| `search_store_projects` / `get_store_project` | Browse by `query`, `type`, and `page`; use the Store `entryId` to inspect a listing, releases, and installations in scope |
+| `get_store_status` | Check profile and code reviews for a source `projectDir`, or updates for an installation |
+| `download_store_project` | Import an `entryId` into a new folder, optionally specifying a `version` and existing `parentDir` |
+| `update_store_project` | Update the installation selected by `entryId` and `projectDir` after confirmation |
+| `publish_store_project` | Apply, save a draft, submit a profile, or upload code for review |
 | `get_configurations` | Query or fully export fields, profiles, values, selection and revision for an explicit local or Server project |
 | `manage_configurations` | Manage profiles and custom fields, set or clear values, or atomically import; revision checks apply and read-only mode rejects writes |
 | `open_configurations` | Open the selected project's configuration panel |
@@ -16,6 +21,13 @@ Open the Assistant project root in Studio to run the `studio-control` entry and 
 | `set_theme` | Select an installed theme by the name returned by the state tool |
 | `open_terminal` | Open a terminal in a permitted directory without sending or executing commands |
 | `show_view` | Show Explorer, Search, Source Control, Terminal or Assistant |
+
+Store writes require sign-in and are unavailable in read-only mode. Before publishing, call `get_store_status`. Pass `publish_store_project` a JSON string `input` containing `projectDir` and an `action`:
+
+1. `apply` writes the Store entry ID to the source manifest. Skip this step for a bound project.
+2. `saveProfile` saves `title`, `description`, and the boolean `usesSystemAI`. Include the latest `revisionId` if a profile exists.
+3. `submitProfile` takes the draft's `revisionId`. Wait for profile approval before submitting code.
+4. `submitCode` packs and uploads the manifest's `version` for review. Stop on cancellation or pending review and check status before retrying.
 
 Configuration operations work with the panel closed. Pass a JSON `input` with `storage: "local"` plus `projectDir` and `entryId`, or `storage: "server"` plus `projectId`, `entryId` and `target`. Query first, then pass the returned `revision` and explicit profile `id` for value/profile changes. Import generates new IDs and preserves selection. Exports include all sensitive values. See [Project configurations](../../../../docs/en/concepts/project-configuration.mdx).
 

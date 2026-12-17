@@ -21,10 +21,11 @@ class WindowControl {
   private readonly lifetime = new AbortController();
   private readonly targets = new Map<Socket, { url: URL; token: string }>();
   async start(unavailable = 'Studio Control is unavailable.'): Promise<StudioControlBridge> {
-    return startStudioControlBridge(async (operation, input, permissionPolicy) => {
+    return startStudioControlBridge(async (operation, input, permissionPolicy, requestSignal) => {
       const target = this.targets.values().next().value;
       if (!target) throw Object.assign(new Error(unavailable), { code: 'STUDIO_CONTROL_UNAVAILABLE' });
-      const response = await fetch(target.url, { method: 'POST', redirect: 'error', signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(29_000)]),
+      const timeout = operation.startsWith('studio.store.') ? 285_000 : 29_000;
+      const response = await fetch(target.url, { method: 'POST', redirect: 'error', signal: AbortSignal.any([requestSignal, AbortSignal.timeout(timeout)]),
         headers: { Authorization: `Bearer ${target.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ operation, input, permissionPolicy }) });
       const result = await response.json() as { ok: boolean; value?: unknown; error?: { code: string; message: string } };
       if (!response.ok || !result.ok) throw Object.assign(new Error(result.error?.message ?? 'Studio Control is unavailable.'), { code: result.error?.code });
@@ -240,8 +241,10 @@ async function serve(directory: string) {
   const sockets = new Set<Socket>();
   let shuttingDown = false, stopping = 0;
   let emptySince = Date.now();
-  const held = (sources: ProjectProcessSources, { directory, scope }: { directory: string; scope: ProjectReplacementScope }) =>
-    scope === 'runtime' ? overlaps(sources[0], directory) : sources.some(source => overlaps(source, directory));
+  const held = (sources: ProjectProcessSources, { directory, scope }: { directory: string; scope: ProjectReplacementScope }) => {
+    const runtimeOnly = scope === 'runtime' || (typeof scope === 'object' && sources[0] === scope.keepAssistant);
+    return runtimeOnly ? overlaps(sources[0], directory) : sources.some(source => overlaps(source, directory));
+  };
   const blocked = (launch: ProcessLaunch) => stopping > 0 || [...holds.values()].some(hold => held(launch.sources, hold));
   const stopMatching = async (matches: (sources: ProjectProcessSources) => boolean) => {
     await Promise.allSettled([...starting.values()].filter(item => matches(item.launch.sources)).map(item => item.host));
@@ -280,7 +283,7 @@ async function serve(directory: string) {
     readFrames(socket, value => {
       if (state === 'hello' && value.type === 'hello' && isNonce(value.nonce)) {
         state = 'authenticate';
-        send(socket, { type: 'hello', nonce: challenge, proof: proof(key, 'server', value.nonce), runtimeHold: true });
+        send(socket, { type: 'hello', nonce: challenge, proof: proof(key, 'server', value.nonce), runtimeHold: true, storeHold: true });
       } else if (state === 'authenticate' && value.type === 'authenticate' && matches(value.proof, proof(key, 'client', challenge))) {
         state = 'operation';
       } else if (state === 'attached' && value.type === 'input' && value.message && typeof value.message === 'object') {
@@ -293,8 +296,10 @@ async function serve(directory: string) {
             try { await stopMatching(() => true); }
             finally { stopping--; }
             send(socket, { type: 'ok' });
-          } else if ((value.type === 'hold' || value.type === 'hold-runtime') && typeof value.directory === 'string' && path.isAbsolute(value.directory)) {
-            const scope = value.type === 'hold-runtime' ? 'runtime' : 'project';
+          } else if ((value.type === 'hold' || value.type === 'hold-runtime' || value.type === 'hold-store') && typeof value.directory === 'string' && path.isAbsolute(value.directory)) {
+            if (value.type === 'hold-store' && (typeof value.keepAssistant !== 'string' || !path.isAbsolute(value.keepAssistant))) throw new Error('Invalid Assistant directory.');
+            const scope: ProjectReplacementScope = value.type === 'hold-store' ? { keepAssistant: value.keepAssistant }
+              : value.type === 'hold-runtime' ? 'runtime' : 'project';
             const hold = { directory: value.directory, scope } as const;
             holds.set(socket, hold);
             await stopMatching(sources => held(sources, hold));

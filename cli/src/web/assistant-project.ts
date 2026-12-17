@@ -13,6 +13,8 @@ export function isLocalBuiltinAssistant(project: Project): boolean {
 
 const assistantTools = new Set(['read', 'write', 'edit', 'bash', 'grep', 'find', 'ls', 'skill', 'bot_credentials_request', 'bot_credentials_use',
   'workflow-ui_present_card',
+  'workflow-studio_search_store_projects', 'workflow-studio_get_store_project', 'workflow-studio_get_store_status',
+  'workflow-studio_download_store_project', 'workflow-studio_update_store_project', 'workflow-studio_publish_store_project',
   'workflow-studio_studio_state', 'workflow-studio_get_diagnostics', 'workflow-studio_get_kanban_diagnostics', 'workflow-studio_open_file',
   'workflow-studio_set_theme', 'workflow-studio_open_terminal', 'workflow-studio_show_view']);
 

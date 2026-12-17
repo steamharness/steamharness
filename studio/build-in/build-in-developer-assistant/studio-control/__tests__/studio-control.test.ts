@@ -22,11 +22,18 @@ describe("Studio Control workflow", () => {
     expect(() => inspectLocalProjectStructure({ projectDir: path.resolve(import.meta.dirname, "../.."), entryId: "studio-control" })).not.toThrow();
     const { executor } = await import("../index");
     expect(executor.entrypoints?.map(entry => entry.id)).toEqual([
+      "search_store_projects", "get_store_project", "get_store_status", "download_store_project", "update_store_project", "publish_store_project",
       "get_configurations", "manage_configurations", "open_configurations", "studio_state", "get_entries", "open_file", "get_kanban_diagnostics", "get_diagnostics", "set_theme", "open_terminal", "show_view",
     ]);
   });
 
   it.each([
+    ["search_store_projects", { query: " reports ", type: "bot", page: "2" }, "studio.store.search", { query: "reports", type: "bot", page: 2 }],
+    ["get_store_project", { entryId: "store" }, "studio.store.get", { entryId: "store" }],
+    ["get_store_status", { projectDir: "." }, "studio.store.status", { projectDir: "." }],
+    ["download_store_project", { entryId: "store", version: "1.2.3" }, "studio.store.download", { entryId: "store", version: "1.2.3" }],
+    ["update_store_project", { entryId: "store", projectDir: "a" }, "studio.store.update", { entryId: "store", projectDir: "a" }],
+    ["publish_store_project", { input: JSON.stringify({ projectDir: ".", action: "apply" }) }, "studio.store.publish", { projectDir: ".", action: "apply" }],
     ["get_configurations", {input:JSON.stringify({storage:"local",projectDir:"/workspace"})}, "studio.configurations.get", {storage:"local",projectDir:"/workspace"}],
     ["get_configurations", {input:JSON.stringify({storage:"local",projectDir:"/workspace",entryId:"video",includeModelCatalog:true})}, "studio.configurations.get", {storage:"local",projectDir:"/workspace",entryId:"video",includeModelCatalog:true}],
     ["manage_configurations", {input:JSON.stringify({storage:"server",projectId:"project",target:"latest",call:{action:"create",revision:0}})}, "studio.configurations.manage", {storage:"server",projectId:"project",target:"latest",call:{action:"create",revision:0}}],

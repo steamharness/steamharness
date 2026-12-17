@@ -11,7 +11,7 @@ import { t } from './localization';
 import { isWindowsFileInUse } from './filesystem-node';
 import { isNonce, matches, processDirectory, processProtocol, proof, readFrames, send, type ProcessEndpoint, type ProcessLaunch, type ProjectProcessOrigin, type ProjectReplacementScope } from './workflow-process-ipc';
 
-async function open(directory: string, signal: AbortSignal, receive: (value: Record<string, any>) => void, recover: boolean): Promise<{ socket: Socket; runtimeHold: boolean } | undefined> {
+async function open(directory: string, signal: AbortSignal, receive: (value: Record<string, any>) => void, recover: boolean): Promise<{ socket: Socket; runtimeHold: boolean; storeHold: boolean } | undefined> {
   const file = path.join(directory, 'endpoint.json');
   let endpoint: ProcessEndpoint;
   try {
@@ -42,7 +42,7 @@ async function open(directory: string, signal: AbortSignal, receive: (value: Rec
         if (frame.type !== 'hello' || !isNonce(frame.nonce) || !matches(frame.proof, proof(endpoint.secret, 'server', nonce))) { socket.destroy(); return; }
         authenticated = true; clearTimeout(timer);
         send(socket, { type: 'authenticate', proof: proof(endpoint.secret, 'client', frame.nonce) });
-        resolve({ socket, runtimeHold: frame.runtimeHold === true });
+        resolve({ socket, runtimeHold: frame.runtimeHold === true, storeHold: frame.storeHold === true });
         return;
       }
       receive(frame);
@@ -120,7 +120,9 @@ export class ProjectProcessManager {
   async stop(signal: AbortSignal): Promise<void> { (await this.control({ type: 'stop' }, signal, false))?.end(); }
 
   async hold(directory: string, signal: AbortSignal, scope: ProjectReplacementScope = 'project'): Promise<{ dispose(): void }> {
-    const socket = await this.control({ type: scope === 'runtime' ? 'hold-runtime' : 'hold', directory: await realpath(directory).catch(() => path.resolve(directory)) }, signal, true);
+    const hold = typeof scope === 'object' ? { type: 'hold-store', keepAssistant: await realpath(scope.keepAssistant) }
+      : { type: scope === 'runtime' ? 'hold-runtime' : 'hold' };
+    const socket = await this.control({ ...hold, directory: await realpath(directory).catch(() => path.resolve(directory)) }, signal, true);
     return { dispose: () => socket?.end() };
   }
 
@@ -142,7 +144,7 @@ export class ProjectProcessManager {
     if (!connection) return;
     const { socket, runtimeHold } = connection;
     // An older manager may outlive the Studio window. Its broad hold would stop the Assistant.
-    if (frame.type === 'hold-runtime' && !runtimeHold) {
+    if ((frame.type === 'hold-runtime' && !runtimeHold) || (frame.type === 'hold-store' && !connection.storeHold)) {
       socket.end();
       throw new Error(t('An older Studio project manager is still running. Reopen Studio after it exits.'));
     }

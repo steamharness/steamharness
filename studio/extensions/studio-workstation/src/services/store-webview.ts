@@ -52,4 +52,5 @@ export function registerLaunchpadStore(host: Pick<InternalLayerHost, "context" |
     }),
     openExternal: url => vscode.env.openExternal(vscode.Uri.parse(url)),
   });
+  return install;
 }

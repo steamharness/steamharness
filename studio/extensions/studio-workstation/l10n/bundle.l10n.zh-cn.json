@@ -1,4 +1,10 @@
 {
+  "This installation belongs to a different Store. Check the signed-in server.": "该项目安装自其他商店，请检查当前登录的服务器。",
+  "Store operations are unavailable.": "当前无法使用商店功能。",
+  "Sign in to Studio to continue with the Store.": "请先登录 Studio，再继续操作商店。",
+  "The Store project or version is unavailable.": "该商店项目或版本不可用。",
+  "Store operation failed. Check the project, connection and Studio transfer details.": "商店操作失败。请检查项目、网络连接和 Studio 的传输详情。",
+  "Read-only mode does not allow Store changes.": "只读模式下不能下载、更新或发布商店项目。",
   "Ask the project owner for source access. If you have a private share link, open it in your browser to request access.": "请联系项目所有者确认源码访问权限。如果有私有项目分享链接，可在浏览器中打开链接申请访问。",
   "No projects have a published version yet. Ask the project owner to upload a version, then refresh.": "目前没有可下载的项目版本。请让项目所有者上传版本，然后刷新列表。",
   "Retry upload": "重新上传",
