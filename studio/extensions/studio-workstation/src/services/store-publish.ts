@@ -410,16 +410,16 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
           }
         }
       }
-      const confirm = mode === 'apply' ? localized('申请发布项目', 'Request Store Publication')
-        : mode === 'saveProfile' ? localized('保存商店资料草稿', 'Save Store Profile Draft')
-        : mode === 'submitProfile' ? localized('提交资料审核', 'Submit Profile for Review') : localized('提交版本审核', 'Submit Version for Review');
-      const profile = mode === 'saveProfile' ? operation : mode === 'submitProfile' ? previous : undefined;
-      const description = profile ? `${profile.title}\n${localized('使用系统 AI', 'Uses System AI')}: ${profile.usesSystemAI ? localized('是', 'Yes') : localized('否', 'No')}\n${profile.description}`
-        : mode === 'apply' ? localized('Store 将登记项目名称、头像和入口信息，并把条目 ID 写入项目清单。', 'Store will register the name, avatar and entry declaration and write its entry ID to the manifest.')
-        : localized('Studio 将打包当前源码项目，并把此版本提交给 Store 审核。', 'Studio will pack this source project and submit the selected version to Store for review.');
-      const prompt = mode === 'submitCode' ? `${confirm} ${manifest.version}` : confirm;
-      const detail = `${manifest.name}\n${directory}\n${origin}\n\n${description}`;
-      if (await vscode.window.showWarningMessage(prompt, { modal: true, detail }, confirm) !== confirm) return { status: 'cancelled' };
+      // Studio Control has already passed the conversation's tool approval gate.
+      const confirm = mode === 'apply' ? localized('申请发布项目', 'Request Store Publication') : localized('提交版本审核', 'Submit Version for Review');
+      if (!control) {
+        const description = mode === 'apply'
+          ? localized('Store 将登记项目名称、头像和入口信息，并把条目 ID 写入项目清单。', 'Store will register the name, avatar and entry declaration and write its entry ID to the manifest.')
+          : localized('Studio 将打包当前源码项目，并把此版本提交给 Store 审核。', 'Studio will pack this source project and submit the selected version to Store for review.');
+        const prompt = mode === 'submitCode' ? `${confirm} ${manifest.version}` : confirm;
+        const detail = `${manifest.name}\n${directory}\n${origin}\n\n${description}`;
+        if (await vscode.window.showWarningMessage(prompt, { modal: true, detail }, confirm) !== confirm) return { status: 'cancelled' };
+      }
       const subscription = account?.onDidChange?.(() => {
         const active = account.getConnection?.();
         if (active?.accessToken !== connection.accessToken || active?.serverUrl !== connection.serverUrl) changed.abort();
@@ -475,7 +475,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
             } finally { await rm(temporary, { force: true }); }
           } else if (mode === 'saveProfile' || mode === 'submitProfile') {
             const { entryId } = binding!;
-            // A draft can change in place while the confirmation dialog is open.
+            // A draft can change in place between lookup and submission.
             const current = await readOwnedProject(binding!, connection, signal);
             if (!current?.canPublish || JSON.stringify(current.latestRevision) !== JSON.stringify(latest)) throw stale();
             if (mode === 'submitProfile') {
@@ -520,8 +520,9 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
             } finally { await rm(temporary, { recursive: true, force: true }); }
           }
         };
-        const result = vscode.window.withProgress ? await vscode.window.withProgress({ location: 15, title: confirm }, work) : await work();
-        if (control) return result;
+        if (control) return await work();
+        if (vscode.window.withProgress) await vscode.window.withProgress({ location: 15, title: confirm }, work);
+        else await work();
         const consoleLabel = localized('打开发布控制台', 'Open Publishing Console');
         const message = mode === 'apply' ? localized('已将 Store 凭证写入项目清单。', 'Saved the Store binding to the project manifest.') : localized('版本已提交 Store 审核。', 'Submitted the version for Store review.');
         if (await vscode.window.showInformationMessage(message, consoleLabel) === consoleLabel) await openStorePage(projectTarget);

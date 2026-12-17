@@ -36,7 +36,7 @@ const file = fsPath => ({ scheme: 'file', fsPath, toString: () => pathToFileURL(
 const listing = { id: entryId, title: 'Notes', description: 'Write notes', version: '1.0.0', defaultEntry: 'notes',
   entries: [{ entryId: 'notes', name: 'Notes', type: 'bot' }], usesSystemAI: false };
 
-async function fixture(t) {
+async function fixture(t, policy = 'workspace') {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'assistant-store-')));
   const workdir = path.join(root, 'workspace');
   const projectDir = path.join(workdir, 'source');
@@ -52,9 +52,9 @@ async function fixture(t) {
     await rm(root, { recursive: true, force: true });
   });
   const f = { root, workdir, projectDir, filename, manifest, controller, connection: { serverUrl: origin, accessToken: 'fixture-only' },
-    registered: [], confirmations: [], packs: 0, confirm: async button => button };
+    registered: [], confirmations: [], commands: new Map(), packs: 0, confirm: async button => button };
   const vscode = { env: { language: 'en' }, Uri: { file }, workspace: { isTrusted: true, workspaceFolders: [{ uri: file(workdir) }] },
-    commands: { registerCommand: () => ({ dispose() {} }), async executeCommand(id, ...args) {
+    commands: { registerCommand(id, handler) { f.commands.set(id, handler); return { dispose() {} }; }, async executeCommand(id, ...args) {
       if (id === 'studio.internalHoldProjectReplacement') { assert.equal(args[2], true); return { dispose() {} }; }
       if (id === 'studio.internalEditWorkspaceHistory') { f.registered.push(args[3]); return true; }
     } },
@@ -82,11 +82,14 @@ async function fixture(t) {
   const store = { catalog: createStoreCatalog(host, installer), publish: registerStorePublisher(host) };
   const execute = createStudioControlHandler({ workdir, roots: [{ uri: file(workdir).toString(), folderPath: workdir }] }, controller.signal, {}, { store });
   const call = (op, input, policy, signal) => execute(`studio.store.${op}`, input, policy, signal);
-  return Object.assign(f, { call, host, publish: (action, fields) => call('publish', { projectDir, action, ...fields }) });
+  return Object.assign(f, { call, host, publish: (action, fields) => call('publish', { projectDir, action, ...fields }, policy) });
 }
 
-test('Assistant Store publication registers once, preserves draft artwork, and waits for approval before packing', async t => {
-  const f = await fixture(t);
+for (const policy of ['auto', 'workspace']) test(`Assistant Store publication uses no native UI after tool approval (${policy})`, async t => {
+  const f = await fixture(t, policy);
+  for (const method of ['showWarningMessage', 'showInformationMessage', 'showQuickPick', 'withProgress']) {
+    f.host.vscode.window[method] = () => assert.fail(`Unexpected Store UI: ${method}`);
+  }
   const revisionId = randomUUID(), codeId = randomUUID(), avatarMediaId = randomUUID();
   const project = { entryId, listed: false, canPublish: true, latestRevision: null, latestCode: null };
   const posts = [];
@@ -149,7 +152,20 @@ test('Assistant Store publication registers once, preserves draft artwork, and w
   assert.ok(!JSON.stringify(await status()).includes('fixture-only'));
 });
 
-test('Store control rejects credential injection, escaped paths, read-only writes and stale confirmations', async t => {
+test('manual Store commands still require confirmation and cannot opt into silent publishing', async t => {
+  const f = await fixture(t);
+  const uri = file(f.projectDir);
+  f.host.vscode.workspace.workspaceFolders = [{ uri }];
+  f.confirm = () => undefined;
+  const requests = t.mock.method(globalThis, 'fetch', () => assert.fail('no request after cancellation'));
+  const result = await f.commands.get('studio.publishProjectToStore')({ uri: uri.toString(), silent: true });
+  assert.equal(result.status, 'cancelled');
+  assert.equal(f.confirmations.length, 1);
+  assert.equal(f.confirmations[0][0], 'Request Store Publication');
+  assert.equal(requests.mock.callCount(), 0);
+});
+
+test('Store control rejects credential injection, escaped paths, read-only writes and stale sessions', async t => {
   const f = await fixture(t);
   const outside = path.join(f.root, 'other');
   await mkdir(outside);
@@ -164,12 +180,12 @@ test('Store control rejects credential injection, escaped paths, read-only write
   await assert.rejects(f.call('status', { projectDir: outside }), /registered workspace/);
   await assert.rejects(f.publish('apply', { version: '1.0.0' }), /Unsupported/);
   await assert.rejects(f.publish('saveProfile', { title: 'T', description: 'D', usesSystemAI: 'false' }), /Unsupported/);
-  f.confirm = async () => undefined;
-  assert.equal((await f.publish('apply')).status, 'cancelled');
-  f.confirm = async button => { f.connection.accessToken = 'changed'; return button; };
+  await assert.rejects(f.publish('apply', { silent: true }), /Unsupported/);
+  f.host.projects.readProjectDeclaration = async () => { f.connection.accessToken = 'changed'; return f.manifest; };
   await assert.rejects(f.publish('apply'), /account changed/);
-  f.confirm = async button => { f.host.vscode.workspace.isTrusted = false; return button; };
+  f.host.projects.readProjectDeclaration = async () => { f.host.vscode.workspace.isTrusted = false; return f.manifest; };
   await assert.rejects(f.publish('apply'), /Trust/);
+  assert.equal(f.confirmations.length, 0);
   assert.equal(requests.mock.callCount(), 0);
 });
 
@@ -266,10 +282,10 @@ test('Store catalog supports signed-out browsing, then imports and updates only 
   assert.equal(f.registered.at(-1).releaseId, releases[1].id);
 });
 
-test('aborting an Assistant request while confirming prevents a late application', async t => {
+test('aborting a silent Assistant request before registration prevents a late application', async t => {
   const f = await fixture(t);
   const request = new AbortController();
-  f.confirm = button => { request.abort(); return button; };
+  f.host.projects.readProjectDeclaration = async () => { request.abort(); return f.manifest; };
   const requests = t.mock.method(globalThis, 'fetch', () => assert.fail('no operation after cancellation'));
   await assert.rejects(f.call('publish', { projectDir: f.projectDir, action: 'apply' }, 'auto', request.signal), { name: 'AbortError' });
   assert.equal(requests.mock.callCount(), 0);

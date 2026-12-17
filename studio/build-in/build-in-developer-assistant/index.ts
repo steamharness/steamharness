@@ -45,7 +45,10 @@ export const executor = steamharness.defineBot<AgentInput>({
   async createTools(context, input): Promise<AgentToolSet> {
     readAssistantHost();
     const approve = async (toolId: string, args: unknown): Promise<void> => {
-      await toolApproval.approve({ name: toolId, arguments: args }, context);
+      // The Store workflow transports its fields in a JSON string. Show them as fields in the approval card.
+      const approvalArgs = toolId === "workflow-studio_publish_store_project" && args && typeof args === "object"
+        && "input" in args && typeof args.input === "string" ? JSON.parse(args.input) : args;
+      await toolApproval.approve({ name: toolId, arguments: approvalArgs }, context);
     };
 
     // Offer only capability tools used by the assistant.
@@ -99,7 +102,7 @@ export const executor = steamharness.defineBot<AgentInput>({
     { name: "workflow-studio_get_store_status", label: "Store project status", description: "Check a local project's Store binding, profile and code reviews or available updates.", enabled: true, autoApprove: true },
     { name: "workflow-studio_download_store_project", label: "Download Store project", description: "Download and import a Store version as a new local project.", enabled: true, autoApprove: false },
     { name: "workflow-studio_update_store_project", label: "Update Store project", description: "Update one selected Store installation to the latest newer version.", enabled: true, autoApprove: false },
-    { name: "workflow-studio_publish_store_project", label: "Publish Store project", description: "Apply for Store publication, save a profile draft, submit it for review, or pack and upload an approved project's code for review.", enabled: true, autoApprove: false },
+    { name: "workflow-studio_publish_store_project", label: "Publish Store project", description: "Apply for Store publication, save a profile draft, submit it for review, or pack and upload an approved project's code for review.", enabled: true, autoApprove: false, approvalMode: "always" },
     {
       name: "workflow-ui_present_card",
       label: "Conversation resource card",

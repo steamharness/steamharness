@@ -24,7 +24,7 @@ async function loadHost(environment: Record<string, string> = {}, connection?: M
   if (connection) connect.mockResolvedValue(connection);
   for(const [key,value] of Object.entries(environment)) vi.stubEnv(key,value);
   const getConfig = vi.fn((name: string) => environment[name]);
-  const approve = vi.fn(async () => ({ approved: true }));
+  const approve = vi.fn(runtime.createToolApprovalGate().approve).mockResolvedValue({ approved: true });
   globalThis.steamharness = {
     ...runtime,
     getConfig: getConfig as typeof runtime.getConfig,
@@ -89,6 +89,48 @@ describe("VS Code assistant host", () => {
     expect(host.connect).toHaveBeenCalledWith({ ...definition, environment: { STEAMHARNESS_STUDIO_CONTROL_PERMISSION_POLICY: "auto" } },
       expect.objectContaining({ env: expect.objectContaining({ STEAMHARNESS_STUDIO_CONTROL_BRIDGE_TOKEN: "test-capability" }) }));
     await set.close!(); expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("uses the conversation approval card for Store publication and only forwards approved requests", async () => {
+    const gate = installProjectRuntimeGlobal().createToolApprovalGate();
+    const callTool = vi.fn(async () => ({ content: [], isError: false }));
+    const host = await loadHost({ STEAMHARNESS_STUDIO_CONTROL_MCP_SERVER: JSON.stringify(definition) }, {
+      id: "workflow-studio", tools: [{ name: "publish_store_project", inputSchema: { type: "object", properties: { input: { type: "string" } } } }],
+      callTool, close: async () => {},
+    });
+    host.approve.mockImplementation(gate.approve);
+    const publish = host.module.executor.tools!.find(tool => tool.name === "workflow-studio_publish_store_project")!;
+    expect(publish).toMatchObject({ enabled: true, autoApprove: false, approvalMode: "always" });
+    const requestInput = vi.fn(async () => {});
+    let approved: boolean | undefined;
+    let autoApprove = false;
+    const context = {
+      metadata: { studioControlPermissionPolicy: "workspace", runId: "store" },
+      toolPermissions: { requiresUserApproval: false, getTool: () => ({ ...publish, autoApprove }) },
+      userInput: { requestInput, getResolvedInput: async () => approved === undefined ? undefined : { values: { approved } } },
+    } as unknown as NodeContext;
+    const catalog = await host.options.createTools!(context) as AgentToolSet;
+    const set = await catalog.catalogs![0]!.open();
+    const fields = { projectDir: ".", action: "saveProfile", title: "Notes", description: "Read notes", usesSystemAI: false };
+    const args = { input: JSON.stringify(fields) };
+    const execute = () => set.tools[0]!.execute("publish", args);
+    try {
+      await expect(execute()).rejects.toThrow(/waiting for approval/);
+      expect(requestInput).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({
+        type: "tool-approval", toolName: publish.name, toolArguments: fields,
+      }) }));
+      approved = false;
+      await expect(execute()).rejects.toThrow(/rejected/);
+      expect(callTool).not.toHaveBeenCalled();
+      approved = true;
+      await execute();
+      expect(callTool).toHaveBeenCalledWith("publish_store_project", args, undefined);
+      approved = undefined;
+      autoApprove = true;
+      await execute();
+      expect(callTool).toHaveBeenCalledTimes(2);
+      expect(requestInput).toHaveBeenCalledTimes(1);
+    } finally { await set.close!(); }
   });
 
   it("removes injected capability credentials from coding-tool shell environments", async () => {
