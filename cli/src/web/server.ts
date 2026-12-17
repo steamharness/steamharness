@@ -292,6 +292,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     for (const run of projectController?.runs ?? []) if (run.status === 'running') runtime.cancel(run.id);
     broadcast();
   }) : undefined;
+  // Studio can broadcast while the initial account check is still pending.
+  let closing: Promise<void> | undefined;
   let broadcastTimer: ReturnType<typeof setTimeout> | undefined;
   let stateRevision = 0;
   const serverInstanceId = randomBytes(16).toString('hex');
@@ -1182,7 +1184,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     } finally { for (const release of held) release(); }
   };
   let mutations = Promise.resolve();
-  let closing: Promise<void> | undefined;
   const pendingMessages = new Set<Promise<void>>();
   const server = createServer((request, response) => {
     void (async () => {

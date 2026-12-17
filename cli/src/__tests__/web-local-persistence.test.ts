@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import { startEntryWebServer } from '../web/server';
+import { WEB_HOST_ENV } from '../web/runtime';
+import { ConversationOwnership } from '../web/conversation-ownership';
 import type { AgentSessionSnapshot } from 'steamharness/agent';
 import type { Project, Report, Runtime } from '../web/workflow-types';
 
@@ -60,6 +62,26 @@ async function fixture() {
   };
   return { directory, projectId, project, runtime, remoteRequests, start };
 }
+
+it('can broadcast Studio ownership while the initial account check is still pending', async () => {
+  vi.stubEnv(WEB_HOST_ENV, 'studio');
+  const {directory, runtime} = await fixture();
+  const update = vi.spyOn(ConversationOwnership.prototype, 'update');
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  vi.mocked(fetch).mockImplementationOnce(() => { update.mockClear(); return pending; });
+  const starting = startEntryWebServer({ projectDir: directory, dataDir: testDataDirectory(directory), runtime,
+    host: { surface:'editor', connection:{ serverUrl:'https://host.example.test', accessToken:'fixture-account' } } });
+  try {
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith('https://host.example.test/api/auth/me', expect.anything());
+      expect(update).toHaveBeenCalledWith(expect.any(Set), expect.any(Set), expect.any(Function));
+    }, { timeout: 3000 });
+  } finally {
+    finish(Response.json({errCode:0, data:{profile:{userId:'local-user', email:null, displayName:'Local'}}}));
+    services.push(await starting);
+  }
+});
 
 it('persists and reopens offline history through the default host backend without runtime-storage HTTP requests', async () => {
   const { directory, projectId, runtime, remoteRequests, start } = await fixture();
