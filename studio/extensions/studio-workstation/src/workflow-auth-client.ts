@@ -1,7 +1,4 @@
 import { t } from './localization';
-declare const __STEAMHARNESS_DEFAULT_SERVER_URL__: string;
-export const DEFAULT_STEAMHARNESS_SERVER_URL = typeof __STEAMHARNESS_DEFAULT_SERVER_URL__ !== 'undefined'
-  ? __STEAMHARNESS_DEFAULT_SERVER_URL__ : 'http://localhost:7126';
 
 export interface User {
   userId: string;
@@ -300,7 +297,13 @@ export class Account {
     if (!encoded) { this.aiConnection = undefined; this.update('signed-out'); return; }
     try {
       const saved = JSON.parse(encoded) as LoginSession;
-      if (typeof saved.accessToken !== 'string' || !saved.accessToken || normalizeProjectServerUrl(saved.serverUrl) !== this.state.serverUrl) {
+      if (normalizeProjectServerUrl(saved.serverUrl) !== this.state.serverUrl) {
+        // Treat another server's session as absent, including on local sign-out.
+        this.stored = undefined;
+        this.aiConnection = undefined;
+        this.update('signed-out'); return;
+      }
+      if (typeof saved.accessToken !== 'string' || !saved.accessToken) {
         this.aiConnection = undefined;
         await this.save(undefined, epoch); this.update('signed-out'); return;
       }

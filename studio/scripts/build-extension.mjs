@@ -8,7 +8,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { buildDocumentPreviews } from './document-preview.mjs';
 import { normalizeServiceChannel } from '../../shared/service-urls/index.ts';
-import { publicServiceUrls } from '../../shared/service-urls/index.ts';
 import store from '../config/store.json' with { type: 'json' };
 import { copyAssistantTemplate } from './assistant-template.mjs';
 import { buildBuiltinProjectRelease, stageBuiltinKanban } from './builtin-project-release.mjs';
@@ -34,7 +33,7 @@ export async function buildExtension({ watch = false } = {}) {
     minify: packaged,
     logLevel: 'info',
     define: { __STEAMHARNESS_STUDIO_PACKAGED__: JSON.stringify(packaged), __STEAMHARNESS_STORE_VERIFY_KEY__: JSON.stringify(packaged ? store.verifyKey : process.env.STEAMHARNESS_STORE_VERIFY_KEY?.trim() || store.verifyKey),
-      __STEAMHARNESS_SERVICE_CHANNEL__: JSON.stringify(channel), __STEAMHARNESS_DEFAULT_SERVER_URL__: JSON.stringify(publicServiceUrls(channel).server),
+      __STEAMHARNESS_SERVICE_CHANNEL__: JSON.stringify(channel),
       __STEAMHARNESS_STUDIO_RUNTIME_VERSIONS__: JSON.stringify({ coreVersion: harness.version, cliVersion: cli.version }) },
   };
   const options = [

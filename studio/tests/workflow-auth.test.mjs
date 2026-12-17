@@ -265,13 +265,18 @@ test('expired or revoked credentials clear the stored session and cannot reach a
   assert.equal(f.requests.length, requestCount);
 });
 
-test('a different server cannot receive saved credentials', async () => {
+test('a different server cannot use or delete the saved session', async () => {
   const f = fixture();
-  f.stored = JSON.stringify({ serverUrl: 'https://other.workflow.test', accessToken: token });
+  const other = JSON.stringify({ serverUrl: 'https://other.workflow.test', accessToken: token, user });
+  f.stored = other;
   await f.account.restore();
   assert.equal(f.account.getState().status, 'signed-out');
+  assert.equal(f.account.getLocalWorkspaceIdentity(), undefined);
+  assert.equal(f.account.getConnection(), undefined);
+  await f.account.logout();
   assert.equal(f.requests.length, 0);
-  assert.equal(f.stored, undefined);
+  assert.equal(f.stored, other);
+  assert.deepEqual(f.writes, []);
   await f.account.login(serverUrl, f.authorize);
   await f.account.changeServer('https://next.workflow.test');
   assert.equal(f.account.getState().serverUrl, 'https://next.workflow.test');

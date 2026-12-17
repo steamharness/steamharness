@@ -1,8 +1,6 @@
 import { ServerAuthClient, studioProtocols, type DeviceStart, type DeviceIdentity } from '../../../../shared/server-auth/index';
 import { resolvePrincipalAvatarUrl } from '../../../../shared/avatar-fallback/index';
-import type { ServiceChannel } from '../../../../shared/service-urls/index';
-declare const __STEAMHARNESS_SERVICE_CHANNEL__: ServiceChannel;
-export const studioAuthChannel: ServiceChannel = typeof __STEAMHARNESS_SERVICE_CHANNEL__ === 'undefined' ? 'dev' : __STEAMHARNESS_SERVICE_CHANNEL__;
+import { DEFAULT_STEAMHARNESS_SERVER_URL, studioAuthChannel } from './studio-service-channel';
 import { t, locale } from './localization';
 import { localizationHtml } from './localization-host';
 import { webviewContextMenu } from './webview-context-menu';
@@ -23,7 +21,7 @@ import type { AccountSessions } from './account-sessions-node';
 import type { AccountWorkspace } from './account-workspace-data';
 import { publicServiceUrls, serviceChannelFromServerUrl } from '../../../../shared/service-urls/index';
 import {
-  DEFAULT_STEAMHARNESS_SERVER_URL, Account, AuthError, ServerClient, normalizeProjectServerUrl,
+  Account, AuthError, ServerClient, normalizeProjectServerUrl,
   type AccountState, type Connection, type LoginSession,
 } from './workflow-auth-client';
 

@@ -8,9 +8,12 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
+import { studioProtocols } from '../../shared/server-auth/index.ts';
+import { publicServiceUrls } from '../../shared/service-urls/index.ts';
 
 const compiled = await build({ stdin: { resolveDir: process.cwd(), contents: `
-  export { AccountController, studioAuthChannel } from './extensions/studio-workstation/src/workflow-auth.ts';
+  export { AccountController } from './extensions/studio-workstation/src/workflow-auth.ts';
+  export { studioAuthChannel } from './extensions/studio-workstation/src/studio-service-channel.ts';
   export { LocalAccountSessions } from './extensions/studio-workstation/src/account-sessions-node.ts';
   export { LocalUserModelStorage, LocalProjectGrantStorage, withUserModelWriteLock } from './extensions/studio-workstation/src/user-models-node.ts';
 ` }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
@@ -34,13 +37,13 @@ function launchpadSettingsView() {
   };
 }
 
-async function fixture(t, { signedIn = true, sessionCookie, platform = true, connect = signedIn && platform, launchpad = false, serverUrl = 'http://127.0.0.1:7126', uiKind = 1, localStoragePath, legacyModels, productInfo, workspaceFactory, startupFetch } = {}) {
+async function fixture(t, { signedIn = true, sessionCookie, platform = true, connect = signedIn && platform, launchpad = false, serverUrl, uiKind = 1, uriScheme, buildChannel, localStoragePath, legacyModels, productInfo, workspaceFactory, startupFetch } = {}) {
   const focus = new Emitter(), secretsChanged = new Emitter(), configuration = new Emitter(), intervals = new Set(), sessions = [];
   const f = { fetch: startupFetch, profile: { userId: 'user', email: 'user@example.test', displayName: 'User', avatarUrl: 'data:image/png;base64,b2xk' }, languagePreference: 'system', requests: 0, requestUrls: [], statuses: [], messages: [], opened: [], copied: [], commands: new Map(), executed: [], serializers: new Map(), panels: [] };
   const defaults = { 'editor.fontSize': 14, 'studio.project.serverUrl': 'https://obsolete.example.test' };
   const user = {}, workspace = {}, writes = [];
   const saved = new Map();
-  const stored = signedIn ? JSON.stringify({ serverUrl, accessToken: 'test-token', apiKeyId: 'test-key', user: f.profile, sessionCookie }) : undefined;
+  const stored = signedIn ? JSON.stringify({ serverUrl: serverUrl ?? 'http://127.0.0.1:7126', accessToken: 'test-token', apiKeyId: 'test-key', user: f.profile, sessionCookie }) : undefined;
   const secretReads = [];
   const disposable = { dispose() {} };
   const vscode = {
@@ -48,7 +51,7 @@ async function fixture(t, { signedIn = true, sessionCookie, platform = true, con
     Disposable: { from: (...items) => ({ dispose: () => items.forEach(item => item.dispose()) }) },
     Uri: { parse: value => ({ toString: () => value, toJSON: () => value }), joinPath: (_base, ...parts) => ({ toString: () => `file:///extension/${parts.join('/')}` }) },
     ThemeIcon: class { constructor(id) { this.id = id; } }, ViewColumn: { Active: 1 },
-    env: { language: 'en', uiKind, openExternal: async uri => { f.opened.push(uri.toString()); return true; }, clipboard: { writeText: async text => { f.copied.push(text); } } },
+    env: { language: 'en', uiKind, uriScheme, openExternal: async uri => { f.opened.push(uri.toString()); return true; }, clipboard: { writeText: async text => { f.copied.push(text); } } },
     UIKind: { Desktop: 1, Web: 2 },
     version: '1.141.0', extensions: { all: [], onDidChange: configuration.event },
     ConfigurationTarget: { Global: 1, Workspace: 2 },
@@ -106,6 +109,7 @@ async function fixture(t, { signedIn = true, sessionCookie, platform = true, con
   };
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, {
+    __STEAMHARNESS_SERVICE_CHANNEL__: buildChannel,
     module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), URL, URLSearchParams, btoa, Error, AbortSignal, AbortController, structuredClone, crypto: globalThis.crypto, setTimeout, clearTimeout,
     process: { platform: process.platform, getuid: process.getuid },
     fetch: async (url, options) => {
@@ -434,6 +438,42 @@ test('desktop launchpad signs in, restores, and signs out across windows without
     assert.deepEqual(other.secretReads, []);
   } finally { await rm(localStoragePath, { recursive: true, force: true }); }
 });
+
+test('hosts without a Studio protocol keep the standalone build channel and server', async t => {
+  const f = await fixture(t, { uriScheme: 'vscode', buildChannel: 'main', signedIn: false });
+  assert.equal(f.sessionKey, 'studio.project.account.main');
+  assert.equal(f.controller.getState().serverUrl, publicServiceUrls('main').server);
+});
+
+for (const [host, buildChannel] of [['dev', 'main'], ['main', 'dev']]) {
+  test(`${host} desktop keeps its history owner when a ${buildChannel} build replaces the extension`, async t => {
+    const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-channel-'));
+    t.after(() => rm(localStoragePath, { recursive: true, force: true }));
+    const initial = await fixture(t, { localStoragePath, connect: false });
+    const servers = { dev: 'http://127.0.0.1:7126', main: publicServiceUrls('main').server };
+    const sessions = new Map();
+    for (const channel of ['dev', 'main']) {
+      const key = `studio.project.account.${channel}`;
+      const value = JSON.stringify({ serverUrl: servers[channel], accessToken: `test-${channel}`, apiKeyId: 'test-key', user: initial.profile });
+      await initial.localSessions.store(key, value);
+      sessions.set(key, value);
+    }
+    initial.close();
+    const f = await fixture(t, { localStoragePath, uriScheme: studioProtocols[host], buildChannel,
+      serverUrl: host === 'dev' ? servers.dev : undefined, workspaceFactory: owner => ({ owner }) });
+    await f.controller.waitForWorkspaceAccount();
+    const expected = createHash('sha256').update(JSON.stringify([servers[host], f.profile.userId])).digest('hex');
+    assert.equal(f.controller.workspace().owner, expected);
+    assert.equal(f.controller.getConnection()?.accessToken, `test-${host}`);
+    assert.deepEqual(f.requestUrls, [`${servers[host]}/api/auth/me`]);
+    for (const [key, value] of sessions) assert.equal(await f.localSessions.get(key), value);
+    await f.commands.get('studio.logout')();
+    assert.equal(f.controller.workspace().owner, 'local');
+    assert.equal(await f.localSessions.get(`studio.project.account.${host}`), undefined);
+    const other = `studio.project.account.${buildChannel}`;
+    assert.equal(await f.localSessions.get(other), sessions.get(other));
+  });
+}
 
 test('desktop sign-out survives a lost directory event without reading the OS keyring', async t => {
   const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-missed-account-event-'));

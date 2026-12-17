@@ -34,8 +34,7 @@ async function fixture(t, source, env = { uiKind: 1 }) {
       return process.env.STEAMHARNESS_STUDIO_NODE_RUNTIME;
     }`,
     './workflow-runtime-node': 'export function createProjectRuntime() { return {}; }',
-    './workflow-auth': `export const studioAuthChannel = 'dev';
-      export async function activateProjectAccount(context, writeLock, _platform, _server, _digest, _remote, sessions, _workspace, _device, modelStorage, grantStorage) {
+    './workflow-auth': `export async function activateProjectAccount(context, writeLock, _platform, _server, _digest, _remote, sessions, _workspace, _device, modelStorage, grantStorage) {
         context.usesLocalSessions = !!sessions;
         context.grantStorageDirectory = grantStorage?.directory;
         context.modelStorageDirectory = modelStorage?.directory;
