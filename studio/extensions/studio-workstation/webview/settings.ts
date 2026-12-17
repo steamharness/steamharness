@@ -3,7 +3,7 @@ import { SettingsModels } from './settings-models';
 import { SettingsSidebar } from './settings-sidebar';
 import { SettingsPreviews } from './settings-previews';
 import { SettingsRemoteAccess } from './settings-remote-access';
-import { t } from './localization';
+import { locale, t } from './localization';
 import { renderAccountSections } from './account-sections';
 import { SettingsDropdown } from './settings-dropdown';
 import { bindAvatar } from './avatar';
@@ -81,7 +81,10 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
             <div class="settings-studio-update-actions">
               <button id="settings-studio-update-action" type="button" class="secondary" hidden></button>
               <span id="settings-studio-update-status" class="muted" role="status"></span>
-              <progress id="settings-studio-update-progress" max="100" aria-label="${t('Update download progress')}" hidden></progress>
+              <div id="settings-studio-update-meter" class="settings-studio-update-meter" hidden>
+                <progress id="settings-studio-update-progress" max="100" aria-label="${t('Update progress')}" aria-describedby="settings-studio-update-status"></progress>
+                <span id="settings-studio-update-percent" class="muted" aria-hidden="true" hidden></span>
+              </div>
             </div>
           </section>
           <button type="button" class="secondary" data-settings-action="documentation">${t('Documentation')}</button>
@@ -93,7 +96,10 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   const updatePanel = find('settings-studio-update');
   const updateButton = find<HTMLButtonElement>('settings-studio-update-action');
   const updateStatus = find('settings-studio-update-status');
+  const updateMeter = find('settings-studio-update-meter');
   const updateProgress = find<HTMLProgressElement>('settings-studio-update-progress');
+  const updatePercent = find('settings-studio-update-percent');
+  const formatUpdatePercent = new Intl.NumberFormat(locale(), { style: 'percent' });
   let updateState: SettingsStudioUpdate | undefined;
   let updateActive: boolean | undefined;
   let pendingUpdateState: SettingsStudioUpdate | undefined;
@@ -536,14 +542,20 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     if (message.type === 'settings-update') {
       if (!updateActive) return;
       updateState = message.state as SettingsStudioUpdate;
-      const action = updateState.action;
+      const { action, status = '', progress } = updateState;
       updatePanel.hidden = false;
       updateButton.hidden = !action;
       updateButton.textContent = action?.label ?? '';
-      updateStatus.textContent = updateState.status ?? '';
-      updateProgress.hidden = updateState.progress === undefined;
-      if (typeof updateState.progress === 'number') updateProgress.value = updateState.progress;
-      else updateProgress.removeAttribute('value');
+      if (updateStatus.textContent !== status) updateStatus.textContent = status;
+      updateMeter.hidden = progress === undefined;
+      if (typeof progress === 'number') {
+        updateProgress.value = progress;
+        updatePercent.textContent = formatUpdatePercent.format(progress / 100);
+      } else {
+        updateProgress.removeAttribute('value');
+        updatePercent.textContent = '';
+      }
+      updatePercent.hidden = typeof progress !== 'number';
     } else if (message.type === 'settings-update-action-completed') {
       updateButton.disabled = false;
       if (message.completed === false && updateState === pendingUpdateState) {

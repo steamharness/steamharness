@@ -319,10 +319,11 @@ try {
         const updatePanel = page.locator('#settings-studio-update');
         assert.equal((await last('settings-update-watch')).active, true);
         assert.equal(await updatePanel.isVisible(), false, 'About stays version-only until a native updater publishes state');
-        if (theme === 'light' && [280, 1440].includes(width)) {
+        if (theme !== 'contrast' && [280, 1440].includes(width)) {
           const action = page.locator('#settings-studio-update-action');
           const status = page.locator('#settings-studio-update-status');
           const progress = page.locator('#settings-studio-update-progress');
+          const percent = page.locator('#settings-studio-update-percent');
           const label = (en, zh) => language === 'en' ? en : zh;
           const check = { action: { id: 'check', label: label('Check for updates', '检查更新') } };
           await send('settings-update', { state: check });
@@ -340,7 +341,21 @@ try {
           assert.equal(await status.textContent(), label('Checking for updates…', '正在检查更新…'));
           await send('settings-update', { state: { status: label('Downloading update…', '正在下载更新…'), progress: 50 } });
           assert.equal(await progress.isVisible(), true);
+          assert.equal(await progress.getAttribute('aria-label'), label('Update progress', '更新进度'));
           assert.equal(await progress.getAttribute('value'), '50');
+          assert.equal(await percent.textContent(), '50%');
+          await fits();
+          const preparing = label('Preparing installation…', '正在准备安装…');
+          await send('settings-update', { state: { status: preparing, progress: null } });
+          assert.equal(await status.textContent(), preparing);
+          assert.equal(await progress.isVisible(), true);
+          assert.equal(await progress.getAttribute('value'), null);
+          assert.equal(await progress.evaluate(bar => getComputedStyle(bar).appearance), 'auto');
+          assert.equal(await percent.isVisible(), false);
+          await send('settings-update', { state: { status: preparing, progress: 35 } });
+          assert.equal(await progress.getAttribute('value'), '35');
+          assert.equal(await percent.textContent(), '35%');
+          await fits();
           await send('settings-update', { state: { action: { id: 'restart', label: label('Restart to install (v0.1.4)', '重启并安装 (v0.1.4)') } } });
           assert.equal(await progress.isVisible(), false);
           await fits();

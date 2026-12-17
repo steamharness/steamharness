@@ -112,7 +112,10 @@
 .settings-about > p { margin-top: 8px; }
 #settings-studio-update { border-top: 1px solid var(--vscode-panel-border); padding: 16px 0; margin-bottom: 8px; }
 .settings-studio-update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
-.settings-studio-update-actions progress { max-width: 100%; accent-color: var(--vscode-progressBar-background); }
+.settings-studio-update-meter { display: flex; align-items: center; flex: 0 1 180px; min-width: 0; gap: 8px; }
+.settings-studio-update-meter progress { flex: 1; min-width: 0; margin: 0; accent-color: var(--vscode-progressBar-background); }
+.settings-studio-update-meter progress:indeterminate { appearance: auto; }
+.settings-studio-update-meter span { font-variant-numeric: tabular-nums; }
 .settings-about dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 20px; margin: 24px 0; }
 .settings-empty { padding: 24px; color: var(--vscode-descriptionForeground); }
 .settings-empty p + p, .settings-empty button { margin-top: 12px; }

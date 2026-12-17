@@ -59,12 +59,12 @@ test('Windows packaging rejects a missing updater or one with upstream branding'
   }
 });
 
-test('elevated Studio user setup checks in the background and opens the installer only on explicit clicks', async t => {
+async function loadWindowsUpdateService() {
   const { outputFiles } = await build({
     stdin: { contents: `
       export { Win32UpdateService } from './platform/update/electron-main/updateService.win32.js';
       export { Event } from './base/common/event.js';
-      export { VSBuffer, bufferToStream } from './base/common/buffer.js';
+      export { VSBuffer, bufferToStream, newWriteableBufferStream, streamToBuffer } from './base/common/buffer.js';
       export { NullLogService } from './platform/log/common/log.js';
       export { NullTelemetryService } from './platform/telemetry/common/telemetryUtils.js';`,
     resolveDir: fileURLToPath(new URL('../upstream/vscode/src/vs/', import.meta.url)), loader: 'ts' },
@@ -74,7 +74,13 @@ test('elevated Studio user setup checks in the background and opens the installe
   const module = { exports: {} };
   const require = createRequire(import.meta.url);
   compileFunction(outputFiles[0].text, ['module', 'exports', 'require'])(module, module.exports, id => id === 'electron' ? {} : require(id));
-  const { Win32UpdateService, Event, VSBuffer, bufferToStream, NullLogService, NullTelemetryService } = module.exports;
+  return module.exports;
+}
+
+const updater = await loadWindowsUpdateService();
+
+test('elevated Studio user setup checks in the background and opens the installer only on explicit clicks', async t => {
+  const { Win32UpdateService, Event, VSBuffer, bufferToStream, NullLogService, NullTelemetryService } = updater;
   const origin = 'https://updates.example.com';
   const version = 'b'.repeat(40);
   const current = 'a'.repeat(40);
@@ -134,4 +140,63 @@ test('elevated Studio user setup checks in the background and opens the installe
   assert.equal(service.state.type, 'available for download');
   const feed = `${origin}/api/update/win32-${process.arch}-user/main/${current}`;
   assert.deepEqual(requests, ['bg=true&u=none', 'u=none', 'u=none', 'bg=true&u=none'].map(query => `${feed}?${query}`));
+});
+
+test('continuous Windows downloads report progress before the stream finishes', { timeout: 5000 }, async t => {
+  const { Win32UpdateService, Event, VSBuffer, bufferToStream, newWriteableBufferStream, streamToBuffer, NullLogService, NullTelemetryService } = updater;
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-update-progress-'));
+  const origin = 'https://updates.example.com';
+  const update = { version: 'b'.repeat(40), productVersion: '0.1.4', url: `${origin}/api/studio/releases/main/test/download` };
+  const download = newWriteableBufferStream();
+  const writing = Promise.withResolvers();
+  const service = new Win32UpdateService(
+    { when: () => new Promise(() => {}), setRelaunchHandler() {} },
+    { getValue: key => key === 'update.mode' ? 'manual' : false, inspect: () => ({}), onDidChangeConfiguration: Event.None },
+    NullTelemetryService,
+    { isBuilt: true },
+    { request: async ({ callSite }) => callSite === 'updateService.win32.downloadUpdate'
+      ? { res: { statusCode: 200, headers: { 'content-length': '20' } }, stream: download }
+      : { res: { statusCode: 200 }, stream: bufferToStream(VSBuffer.fromString(JSON.stringify(update))) } },
+    new NullLogService(),
+    { writeFile: async (uri, stream) => {
+      const contents = streamToBuffer(stream);
+      writing.resolve();
+      await fs.writeFile(uri.fsPath, (await contents).buffer);
+    } },
+    { isAdmin: async () => false },
+    { target: 'user', studioVersion: '0.1.3', version: '1.141.0', commit: 'a'.repeat(40), quality: 'main', updateUrl: origin, win32VersionedUpdate: false },
+    { whenReady: Promise.resolve(), get() {}, store() {} },
+    { isConnectionMetered: false, onDidChangeIsConnectionMetered: Event.None },
+  );
+  Object.defineProperty(service, 'cachePath', { value: Promise.resolve(root) });
+  t.after(async () => { service.dispose(); await fs.rm(root, { recursive: true, force: true }); });
+  await service.initialize();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const reported = [];
+  const subscription = service.onStateChange(state => {
+    if (state.type === 'downloading' && state.totalBytes === 20) reported.push(state.downloadedBytes);
+  });
+  t.after(() => subscription.dispose());
+  const finished = Event.toPromise(Event.filter(service.onStateChange, state => state.type === 'ready' || state.type === 'idle'));
+  await service.checkForUpdates(true);
+  const firstPhase = await Promise.race([writing.promise.then(() => 'writing'), finished.then(state => state.type)]);
+  assert.equal(firstPhase, 'writing');
+  assert.deepEqual(reported, [0]);
+
+  const chunk = VSBuffer.fromString('test');
+  download.write(chunk);
+  t.mock.timers.tick(150);
+  download.write(chunk);
+  t.mock.timers.tick(150);
+  download.write(chunk);
+  t.mock.timers.tick(200);
+  assert.deepEqual(reported, [0, 12]);
+  assert.equal(service.state.type, 'downloading');
+
+  download.write(chunk);
+  download.end(chunk);
+  assert.equal((await finished).type, 'ready');
+  assert.deepEqual(reported, [0, 12, 20]);
+  t.mock.timers.tick(500);
+  assert.equal(service.state.type, 'ready');
 });

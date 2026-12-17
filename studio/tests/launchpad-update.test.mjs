@@ -75,6 +75,15 @@ for (const [lang, zh] of [['en', false], ['zh-cn', true]]) {
     f.setState({ type: 'downloading', update, totalBytes: 100, downloadedBytes: 42 });
     assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Downloading update…', '正在下载更新…'), '']);
     assert.deepEqual([progress.value, progress.hidden], [42, false]);
+    f.setState({ type: 'updating', update });
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Preparing installation…', '正在准备安装…'), '']);
+    assert.ok(!progress.hidden && !progress.hasAttribute('value'));
+    f.setState({ type: 'updating', update, currentProgress: 2, maxProgress: 5 });
+    assert.deepEqual([progress.value, progress.hidden], [40, false]);
+    for (const maxProgress of [0, -1, Infinity, NaN]) {
+      f.setState({ type: 'updating', update, currentProgress: 2, maxProgress });
+      assert.ok(!progress.hidden && !progress.hasAttribute('value'));
+    }
     f.setState({ type: 'downloaded', update });
     assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Install update (v0.1.4)', '安装更新 (v0.1.4)')]);
     action.click(); await flush();
