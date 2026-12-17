@@ -1,4 +1,5 @@
 import { t } from '../localization';
+import { diagnosticText } from './model-notice';
 import { conversationMessageRequestId, sessionRunning, type ConversationQueuedInput, type ConversationSession } from '../workflow-types';
 import { iconButton } from './ui';
 
@@ -202,7 +203,8 @@ export class ConversationQueue {
       row.retry.disabled = !state.ready || action?.type === 'queue-promote' && state.canExecute === false;
       row.root.draggable = !state.durable && state.ready && !state.pendingIds.has(input.requestId ?? input.id);
       row.error.hidden = !action?.error;
-      if (row.errorText.textContent !== (action?.error ?? '')) row.errorText.textContent = action?.error ?? '';
+      const errorText = action?.error ? diagnosticText(action.error) : '';
+      if (row.errorText.textContent !== errorText) row.errorText.textContent = errorText;
     }
     for (const action of this.actions.values()) {
       if (action.projectUri !== state.projectUri || action.phase !== 'waiting' || !state.ready || action.type === 'queue-promote' && state.canExecute === false) continue;

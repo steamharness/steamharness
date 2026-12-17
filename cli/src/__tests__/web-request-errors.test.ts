@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { initI18n } from '@steamharness/i18n';
 import { renderRequestError, RequestErrorAlert } from '../web/ui/request-error';
+import { InputPrompt } from '../web/ui/input-prompt';
 import type { ConversationMessage, Project } from '../web/workflow-types';
 
 const host = vi.hoisted(() => ({ postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn() }));
@@ -134,6 +135,45 @@ it('describes the last failure separately from the total number of attempts and 
   renderRequestError(root,'API error (429): {"message":"daily_limit_exceeded"}');
   expect(root.querySelector('.request-error-summary')?.textContent).not.toContain('今日');
   expect(root.querySelector('.request-error-attempts')).toBeNull();
+});
+
+it('does not leak credentials through unclassified text, URLs or nested diagnostics', () => {
+  const root = document.createElement('div');
+  for (const raw of [
+    'Lookup failed: https://example:secret-url@host.invalid/path?refresh_token=secret-refresh',
+    'API error (503): {"error":{"message":"Cookie: first=secret-one; second=secret-two","apiKey":"secret-utf8 phrase","refreshToken":"secret-refresh"}}',
+    'API error (401): ' + JSON.stringify({ message: JSON.stringify({ access_token:'secret-embedded' }) }),
+    'API error (400): {"param":"sk-secret-secret-secret","message":"invalid"}',
+    'Upload failed: Authorization: Bearer secret-auth',
+  ]) {
+    renderRequestError(root,raw);
+    expect(root.textContent).not.toContain('secret-');
+    expect(root.textContent).toContain('[redacted]');
+  }
+});
+
+it('also redacts errors shown beside pending input', () => {
+  const prompt = new InputPrompt({ requestId:'id', nodeName:'input', title:'Confirm', params:[] }, {submit(){},stop(){}});
+  prompt.credentialFailed('Request failed: Bearer private-token');
+  expect(prompt.root.querySelector('[role=alert]')?.textContent).toBe('Request failed: Bearer [redacted]');
+});
+
+it('prefers structured errors over HTML in an error field and keeps attempt counts on error pages', () => {
+  const root = document.createElement('div');
+  renderRequestError(root,`API error (429): ${JSON.stringify({code:'insufficient_quota',reason:'DAILY_LIMIT_EXCEEDED',message:page})}`);
+  expect(root.querySelector('.request-error-summary')?.textContent).toBe('Daily model quota exhausted');
+  renderRequestError(root,`The model request failed 11 times in a row (workflow-system-demo API error (403): ${page}).`);
+  expect(root.querySelector('.request-error-attempts')?.textContent).toContain('11');
+  expect(root.querySelector('.request-error-hint')?.textContent).not.toContain('API key');
+  expect(root.querySelector('html,head,body,h1')).toBeNull();
+});
+
+it('does not turn unrelated HTTP and network failures into model or key problems', () => {
+  const root = document.createElement('div');
+  for (const raw of ['HTTP 403: {"code":"storage_denied"}', 'File sync failed: ECONNRESET', 'Git fetch: request timed out', 'HTTP 429: {"type":"upload_rate_limit"}']) {
+    renderRequestError(root,raw);
+    expect(root.textContent).toBe(raw);
+  }
 });
 
 it.each([['en', 'Dismiss error'], ['zh-CN', '关闭错误提示']] as const)('dismisses %s alerts without clearing their validation result or diagnostics', (language, label) => {

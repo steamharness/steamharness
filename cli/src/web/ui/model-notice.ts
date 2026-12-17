@@ -1,13 +1,16 @@
 import { t } from '../localization';
 
-export interface ModelNotice { summary: string; hint: string; attempts?: number }
+export interface ModelNotice { summary: string; hint: string; attempts?: number; projectAccess?: 'cancelled' | 'denied' }
+
+const quotaCodes = ['USAGE_LIMIT_EXCEEDED', 'INSUFFICIENT_QUOTA', 'BILLING_HARD_LIMIT_REACHED'];
+const windowCodes = ['DAILY_LIMIT_EXCEEDED', 'WEEKLY_LIMIT_EXCEEDED', 'MONTHLY_LIMIT_EXCEEDED'];
 
 // Older conversations contain only the provider's formatted diagnostic. Parse
 // the envelope, not status-like numbers or instructions inside arbitrary text.
 export function modelNotice(raw: string): ModelNotice | undefined {
-  const message = raw.trim();
-  const failed = /^The model request failed (\d{1,3}) times in a row \(([\s\S]*)\)\.$/.exec(message);
-  const text = (failed?.[2] ?? message).slice(0, 16_000);
+  const message = raw.slice(0, 16_000).trim();
+  const failed = /^The model request failed (\d{1,3}) times in a row \(/.exec(message);
+  const text = failed ? message.slice(failed[0].length).replace(/\)\.$/, '') : message;
   const notice = (summary: string, hint: string): ModelNotice => ({summary, hint, ...(failed && {attempts: Number(failed[1])})});
   const server = /^(?:SteamHarness Server (?:returned an invalid response|request failed|返回了无效响应|请求失败)|The private AI service credential request failed|内部 AI 服务凭据请求失败)\s*[(（](?:HTTP )?(\d{3})[)）]/i.exec(text);
   const api = /^(?:(?:[^\r\n]{1,180} )?API error \(([45]\d\d)\):\s*|(?:HTTP )?([45]\d\d)(?=[:\s]|$)[:\s]*)/i.exec(text);
@@ -23,8 +26,8 @@ export function modelNotice(raw: string): ModelNotice | undefined {
   }
   const codes = [error?.code, error?.type, error?.reason].filter((v): v is string => typeof v === 'string').map(v => v.toUpperCase());
   const has = (...values: string[]) => values.some(value => codes.includes(value));
-  if (has('STUDIO_PROJECT_ACCESS_CANCELLED')) return notice(t('Model authorization cancelled'), t('Send the message again and allow model access when prompted.'));
-  if (has('STUDIO_PROJECT_ACCESS_DENIED')) return notice(t('Project access denied'), t('Review model access in project permissions before retrying.'));
+  if (status === 403 && has('STUDIO_PROJECT_ACCESS_CANCELLED')) return { ...notice(t('Model authorization cancelled'), t('Send the message again and allow model access when prompted.')), projectAccess:'cancelled' };
+  if (status === 403 && has('STUDIO_PROJECT_ACCESS_DENIED')) return { ...notice(t('Project access denied'), t('Review model access in project permissions before retrying.')), projectAccess:'denied' };
   if (has('STUDIO_PROJECT_ACCESS_STORAGE')) return notice(t('Cannot read project permissions'), t('Check that Studio can access its data folder.'));
   if (text === 'This run configuration is not available to this account.') return notice(t('Run configuration unavailable'), t('Check account permissions or select an accessible configuration.'));
   if (/^(?:This system AI model is unavailable\.|This account has no available server AI credentials\.|当前账户没有可用的服务器 AI 凭据|当前账户没有可供智能体使用的系统 AI 配置)/.test(text)) {
@@ -46,10 +49,13 @@ export function modelNotice(raw: string): ModelNotice | undefined {
   if (server && /invalid response|无效响应/.test(text)) return notice(t('Unexpected server response'), t('Check your network and sign in to SteamHarness again if needed.'));
   // The same alert also reports attachment, file and workspace operations.
   // A status on its own cannot identify the operation as a model request.
-  if (status && !failed && !server && !api?.[1] && !codes.length && !error?.param && !/^\d{3} status code \(no body\)/i.test(text)) return;
+  const provider = !!(failed || server || api?.[1] || /^\d{3} status code \(no body\)/i.test(text));
+  const modelCode = has(...quotaCodes, ...windowCodes, 'INSUFFICIENT_BALANCE', 'RATE_LIMIT_EXCEEDED', 'INVALID_API_KEY',
+    'AUTHENTICATION_ERROR', 'MODEL_NOT_FOUND', 'CONTEXT_LENGTH_EXCEEDED', 'CONTEXT_WINDOW_EXCEEDED');
+  if (status && !provider && !modelCode && !error?.param) return;
   if (status === 429 || status === 402) {
     const reset = t('Wait for the quota to reset or choose a model with a separate quota.');
-    const quota = has('USAGE_LIMIT_EXCEEDED', 'INSUFFICIENT_QUOTA', 'BILLING_HARD_LIMIT_REACHED');
+    const quota = has(...quotaCodes);
     // Before the relay supplied a reason field it returned one of these fixed messages.
     const legacy = quota && typeof error?.message === 'string' ? error.message : '';
     if (has('DAILY_LIMIT_EXCEEDED') || /reason="DAILY_LIMIT_EXCEEDED"|^Daily model quota exhausted\.|^今日模型额度已用完/.test(legacy)) return notice(t('Daily model quota exhausted'), reset);
@@ -75,24 +81,55 @@ export function modelNotice(raw: string): ModelNotice | undefined {
     return param ? notice(t('Model parameter rejected'), t('Check whether this model supports the parameter {0}.',param))
       : notice(t('Model rejected the request'), t('Check the model’s input format, attachments and supported features.'));
   }
-  if (status === 408 || status === 504 || /\b(?:ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|TimeoutError|request timed out)\b/i.test(text)) {
+  // Network codes can also come from git, attachments or project operations.
+  // Only recognize a provider envelope or a standalone transport diagnostic.
+  const transport = provider || /^(?:(?:the )?(?:model )?request timed out|(?:TypeError: )?fetch failed|connection error)\b/i.test(text)
+    || /^(?:Error: )?(?:(?:read|write|connect|getaddrinfo) )?(?:E[A-Z_]{3,}|UND_ERR_[A-Z_]+|TimeoutError|socket hang up)\b/.test(text);
+  if (status === 408 || status === 504 || transport && /\b(?:ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|TimeoutError|request timed out)\b/i.test(text)) {
     return notice(t('Model request timed out'), t('Check your network and try again later.'));
   }
   if (status >= 500) return notice(t('Model service temporarily unavailable'), t('Try again later or select a different model service.'));
-  if (/\b(?:ECONNRESET|EPIPE|UND_ERR_SOCKET|socket hang up)\b|^(?:terminated$|Model connection lost|Upstream response stream was interrupted|Model stream ended without)/i.test(text)) {
+  if (transport && /\b(?:ECONNRESET|EPIPE|UND_ERR_SOCKET|socket hang up)\b/i.test(text)
+    || /^(?:terminated$|Model connection lost|Upstream response stream was interrupted|(?:The )?model stream ended without)/i.test(text)) {
     return notice(t('Model connection interrupted'), t('Check your network. Review completed tool actions before retrying.'));
   }
-  if (/\b(?:ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ENETUNREACH)\b|^(?:TypeError: )?fetch failed\b|^Connection error\.?$/i.test(text)) {
+  if (transport && /\b(?:ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ENETUNREACH)\b|^(?:TypeError: )?fetch failed\b|^Connection error\.?$/i.test(text)) {
     return notice(t('Cannot connect to the model service'), t('Check the network, proxy and service address.'));
   }
   if (failed || api?.[1]) return notice(t('Model request failed'), t('Open the technical details to check the cause before retrying.'));
 }
 
-/** Bound untrusted diagnostics and hide common credentials, including those in legacy reports. */
+const sensitiveKey = /^(?:x[-_])?(?:api[-_]?key|(?:access|refresh|id)?[-_]?token|password|(?:client[-_]?)?secret|(?:set-)?cookie|(?:proxy-)?authorization)$/i;
+
+function maskText(text: string): string {
+  return text.replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[redacted]@')
+    .replace(/(\b(?:set-)?cookie\s*:\s*)[^\r\n]+/gi, '$1[redacted]')
+    .replace(/\b(Bearer|Basic)\s+[^\s"'<>;,]+/gi, '$1 [redacted]')
+    .replace(/(\b(?:api[_-]?key|(?:access|refresh|id)?[_-]?token|password|(?:client[_-]?)?secret|cookie|authorization)["']?\s*[:=]\s*)(?:"[^"\n]*"?|'[^'\n]*'?|[^\s"'&;,<>]+)/gi,'$1[redacted]')
+    .replace(/\bsk-[\w-]{10,}/g, '[redacted]');
+}
+
+// A diagnostic can contain an SDK object whose message is itself a JSON string.
+// Parse complete values before masking; never mutate the conversation record.
+function maskDiagnostic(text: string, depth = 0): string {
+  const start = text.indexOf('{'), end = text.lastIndexOf('}');
+  if (depth < 3 && start >= 0 && end > start) {
+    try {
+      let changed = false;
+      const body = JSON.parse(text.slice(start, end + 1), (key, value) => {
+        const safe = sensitiveKey.test(key) ? '[redacted]' : typeof value === 'string' ? maskDiagnostic(value, depth + 1) : value;
+        if (safe !== value) changed = true;
+        return safe;
+      });
+      const middle = changed ? JSON.stringify(body) : text.slice(start, end + 1);
+      return maskText(text.slice(0, start)) + middle + maskText(text.slice(end + 1));
+    } catch { /* Truncated JSON still needs text redaction. */ }
+  }
+  return maskText(text);
+}
+
 export function diagnosticText(raw: string): string {
   const limit = 16_000;
-  const text = raw.slice(0, limit).replace(/\b(Bearer|Basic)\s+[^\s"'<>;,]+/gi, '$1 [redacted]')
-    .replace(/(\b(?:api[_-]?key|access[_-]?token|token|password|secret|cookie|authorization)["']?\s*[:=]\s*["']?)[^\s"'&;,<>]+/gi,'$1[redacted]')
-    .replace(/\bsk-[\w-]{10,}/g, '[redacted]');
+  const text = maskDiagnostic(raw.slice(0, limit));
   return raw.length > limit ? `${text}\n${t('The response was shortened.')}` : text;
 }

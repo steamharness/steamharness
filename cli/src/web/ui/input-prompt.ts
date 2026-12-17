@@ -1,4 +1,5 @@
 import { t } from '../localization';
+import { diagnosticText } from './model-notice';
 import { validateProjectValues, projectFormValue, type InputRequest, type ParamValues, type Field } from '../workflow-types';
 import { iconButton } from './ui';
 import { rangeField, updateRangeField } from './range-field';
@@ -169,7 +170,7 @@ export class InputPrompt {
       }
       this.form.append(navigation);
     }
-    if (this.error) { const error = document.createElement('p'); error.className = 'error'; error.setAttribute('role', 'alert'); error.textContent = this.error; this.form.append(error); }
+    if (this.error) { const error = document.createElement('p'); error.className = 'error'; error.setAttribute('role', 'alert'); error.textContent = diagnosticText(this.error); this.form.append(error); }
     for (const button of Array.from(this.root.querySelectorAll<HTMLButtonElement>('header > button'))) { button.disabled = this.busy; }
     if (focusName) { Array.from(this.form.querySelectorAll<HTMLElement>('[id]')).find((element) => element.id === focusName)?.focus(); }
   }

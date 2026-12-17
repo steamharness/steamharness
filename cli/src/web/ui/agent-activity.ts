@@ -2,6 +2,7 @@ import { locale, t } from '../localization';
 import type { ConversationMessage, OutputItem } from '../workflow-types';
 import { isInlineConversationImage } from '../conversation-paths';
 import { diagnosticText, modelNotice } from './model-notice';
+import { isComposerOutputItem } from './output-display';
 
 export type ActivityStatus = 'running' | 'success' | 'failed' | 'stopped' | 'waiting';
 export interface AgentActivity {
@@ -26,9 +27,18 @@ const matches = (tool: string, ...names: string[]): boolean => names.some((name)
 /** Keep internal continuations in Trace; only connection retries appear in the answer. */
 export function isSilentAgentRetry(item: OutputItem): boolean {
   if (!['agent-part', 'opencode-part', 'opencode-retry'].includes(String(item.metadata?.kind))) return false;
+  if (item.metadata?.partType && item.metadata.partType !== 'retry') return false;
   let content = record(item.content);
   if (!content && typeof item.content === 'string') { try { content = record(JSON.parse(item.content)); } catch { return false; } }
   return (item.metadata?.partType ?? content?.type) === 'retry' && ['recovery', 'length', 'lost-call'].includes(String(content?.kind));
+}
+
+export function visibleConversationItem(item: OutputItem, composer: boolean): boolean {
+  return item.metadata?.kind !== 'agent-session' && !isSilentAgentRetry(item) && (!composer || !isComposerOutputItem(item));
+}
+
+export function retryStatus(retry: NonNullable<AgentActivity['retry']>, now = Date.now()): string {
+  return retry.configuration ? t('Rechecking permissions') : (retry.retryAt ?? 0) > now ? t('Waiting to retry') : t('Retrying');
 }
 
 function toolAction(toolName: string, input: Record<string, unknown>): Pick<AgentActivity, 'kind' | 'icon' | 'action' | 'target'> {
@@ -161,17 +171,20 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
   return { ...descriptor, ...(toolName && { toolName }), ...(images && { images }), status: resolvedStatus, label: statusTitle(descriptor.action, undefined, resolvedStatus), title: sleepTitle ?? statusTitle(descriptor.action, descriptor.target, resolvedStatus), sections };
 }
 
-export function activeAgentActivity(message: ConversationMessage): AgentActivity | undefined {
-  for (const item of [...(message.items ?? [])].reverse()) {
-    const latest = item === message.items?.at(-1);
+export function activeAgentActivity(message: ConversationMessage, composer = true): AgentActivity | undefined {
+  const items = message.items ?? [];
+  let latest = true;
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (!visibleConversationItem(item, composer)) continue;
     if (!latest && item.metadata?.partType === 'retry') continue;
     const activity = agentActivity(item, message);
     if (latest && activity?.retry && message.status === 'running' && !message.pendingInput && !message.cancelRequested) {
-      const label = activity.retry.configuration ? t('Rechecking permissions')
-        : (activity.retry.retryAt ?? 0) > Date.now() ? t('Waiting to retry') : t('Retrying');
+      const label = retryStatus(activity.retry);
       return { ...activity, label, title:label, status:'running' };
     }
     if (activity?.status === 'running' || activity?.status === 'waiting') { return activity; }
+    latest = false;
   }
 }
 

@@ -10,6 +10,8 @@ export function projectAccessNotice(message?: string, code?: unknown) {
   if (!message) return;
   if (code === 40301 || /^(?:Authorization cancelled: (?:System AI|Custom models)\.|已取消本次(?:系统 AI ?|自定义模型)授权。)$/.test(message)) return t('Cancelled');
   if (code === 40302 || /^(?:Project access denied: (?:System AI|Custom models)\.|已拒绝此项目使用(?:系统 AI|自定义模型)。)$/.test(message)) return t('Denied');
+  const decision = modelNotice(message)?.projectAccess;
+  if (decision) return decision === 'cancelled' ? t('Cancelled') : t('Denied');
 }
 
 /** Dismissing an alert changes its visibility, not the validation result. */
@@ -63,9 +65,13 @@ export function renderRequestError(root: HTMLElement, error?: string): void {
   const status = htmlOffset >= 0 ? responseStatus(message, htmlOffset) : undefined;
   const htmlResponse = htmlOffset >= 0 && (status !== undefined || !message.slice(0, htmlOffset).trim()
     || /\bAPI\s+error\b/i.test(message.slice(0, htmlOffset)) || /<!doctype\s+html\b|<\/(?:html|head|body|title)\s*>/i.test(message));
-  const notice = !htmlResponse && message ? modelNotice(message) : undefined;
+  const model = message ? modelNotice(message) : undefined;
+  // Markup in a JSON error message is not a gateway page. Keep the attempt
+  // count and system-account guidance even when the gateway did return HTML.
+  const notice = !htmlResponse || model?.attempts || /^workflow-system-/i.test(message)
+    || message.slice(0, htmlOffset).includes('{') ? model : undefined;
   root.classList.toggle('request-error', htmlResponse || !!notice);
-  if (!htmlResponse && !notice) { root.textContent = message; return; }
+  if (!htmlResponse && !notice) { root.textContent = diagnosticText(message); return; }
 
   const summary = document.createElement('p'); summary.className = 'request-error-summary';
   summary.textContent = notice?.summary ?? (status ? t('Request failed (HTTP {0}).', status) : t('The service returned an unexpected page.'));

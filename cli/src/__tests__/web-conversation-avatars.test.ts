@@ -95,6 +95,9 @@ it('never relabels a real HTTP 403 as a project authorization choice', () => {
   expect(projectAccessNotice('已取消本次系统 AI 授权。')).toBe('Cancelled');
   expect(projectAccessNotice('Project access denied: Custom models.')).toBe('Denied');
   expect(projectAccessNotice('Permission declined',40302)).toBe('Denied');
+  expect(projectAccessNotice('API error (403): {"code":"studio_project_access_cancelled"}')).toBe('Cancelled');
+  expect(projectAccessNotice('403 {"error":{"code":"studio_project_access_denied"}}')).toBe('Denied');
+  expect(projectAccessNotice('API error (403): {"message":"studio_project_access_denied"}')).toBeUndefined();
   expect(projectAccessNotice('SteamHarness Server returned an invalid response (HTTP 403).',403)).toBeUndefined();
 });
 

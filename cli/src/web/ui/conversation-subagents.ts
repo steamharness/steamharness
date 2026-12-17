@@ -1,6 +1,6 @@
 import type { AgentSessionSnapshot, AgentSessionTask } from 'steamharness/agent';
 import { locale, t } from '../localization';
-import { modelNotice } from './model-notice';
+import { diagnosticText, modelNotice } from './model-notice';
 import { iconHtml, iconButton, updateIcon } from './ui';
 
 type Status = 'running' | 'queued' | 'waiting' | 'needs_review' | 'completed' | 'failed' | 'stopped' | 'stopping' | 'interrupted';
@@ -82,9 +82,9 @@ const taskMeta = (task: ConversationSubagent): string => [t('Task {0}', task.id)
   task.phase && t('Phase: {0}', phaseLabel(task.phase)), task.progress && t('{0}/{1} completed', task.progress.completed, task.progress.total)].filter(Boolean).join(' · ');
 function taskError(task: ConversationSubagent): string {
   if (!task.error) return '';
-  if (task.status === 'needs_review') return t('Reason: {0}', task.error);
+  if (task.status === 'needs_review') return t('Reason: {0}', diagnosticText(task.error));
   const notice = modelNotice(task.error);
-  return notice ? `${notice.summary}\n${notice.hint}` : t('Error: {0}', task.error);
+  return notice ? `${notice.summary}\n${notice.hint}` : t('Error: {0}', diagnosticText(task.error));
 }
 function taskDuration(task: ConversationSubagent, state: ConversationSubagentsState, now: number): string {
   const end = task.endedAt ?? (task.status === 'interrupted' ? state.capturedAt

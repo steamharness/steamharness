@@ -3,8 +3,9 @@ import { t, locale } from '../localization';
 import type { ConversationMessage, Attachment, OutputItem, ResolvedInput, TimerRecord } from '../workflow-types';
 import { conversationResourceCards, type ResourceCard } from '../resource-cards';
 import { captureSelection, escapeHtml, iconHtml, iconButton, markdownHtml, mediaUrl, updateIcon } from './ui';
-import { agentActivity, activeAgentActivity, activityGroupSummary, activityValueText, isSilentAgentRetry, type AgentActivity } from './agent-activity';
-import { RingOutput, isComposerOutputItem, ringOutputContent } from './output-display';
+import { agentActivity, activeAgentActivity, activityGroupSummary, activityValueText, retryStatus, visibleConversationItem, type AgentActivity } from './agent-activity';
+import { diagnosticText } from './model-notice';
+import { RingOutput, ringOutputContent } from './output-display';
 import { attachmentSignature } from './attachment-state';
 import { bindOutputFileLinks, type CheckOutputPaths, type FileLinkTarget } from './output-file-links';
 import { ConversationSubagents, type ConversationSubagentsState } from './conversation-subagents';
@@ -139,7 +140,7 @@ export class ConversationOutput {
     const focusedPlan = !!this.plan && (this.plan.button.contains(document.activeElement) || this.plan.panel.contains(document.activeElement));
     const focusedProgress = focusedPlan || !!this.subagents && (this.subagents.button.contains(document.activeElement) || this.subagents.panel.contains(document.activeElement))
       ? document.activeElement as HTMLElement : undefined;
-    const items = (message.items ?? []).filter(item => item.metadata?.kind !== 'agent-session' && !isSilentAgentRetry(item) && (!this.options.composer || !isComposerOutputItem(item)));
+    const items = (message.items ?? []).filter(item => visibleConversationItem(item, !!this.options.composer));
     const cards = conversationResourceCards(items, projectId, entryId, conversationId, storageSource);
     const cardByItem = new Map(cards.map((card) => [card.itemId, card]));
     const answers = [...new Map([...(message.resolvedInputs ?? []), ...(message.submittingInput ? [message.submittingInput] : [])]
@@ -282,8 +283,11 @@ export class ConversationOutput {
         group.root.classList.toggle('single-activity', !images && block.entries.length === 1);
         if (!images && block.entries.length === 1) { group.root.open = true; }
         const title = group.root.querySelector<HTMLSpanElement>('.activity-group-title')!;
-        title.textContent = title.title = summary.title;
-        group.root.querySelector('summary')!.setAttribute('aria-label', summary.title);
+        if (retry) setRetryTitle(title, summary.title);
+        else {
+          title.textContent = title.title = summary.title;
+          group.root.querySelector('summary')!.setAttribute('aria-label', summary.title);
+        }
         const follow = message.status === 'running' && group.list.scrollHeight - group.list.scrollTop - group.list.clientHeight <= 24;
         const keep = new Set<HTMLElement>();
         for (const [index, entry] of block.entries.entries()) {
@@ -340,8 +344,8 @@ export class ConversationOutput {
       }
       const label = this.pending.querySelector('.pending-label')!;
       const iconOnly = this.options.runningIconOnly === true && message.status === 'running' && !message.cancelRequested;
-      const text = iconOnly ? t('Running') : message.cancelRequested ? t('Stopping...')
-        : message.status === 'sending' ? t('Sending message...') : activeAgentActivity(message)?.title ?? t('Responding...');
+      const text = this.activeRetry ? retryStatus(this.activeRetry.activity.retry!) : iconOnly ? t('Running') : message.cancelRequested ? t('Stopping...')
+        : message.status === 'sending' ? t('Sending message...') : activeAgentActivity(message, !!this.options.composer)?.title ?? t('Responding...');
       label.classList.toggle('sr-only', iconOnly);
       if (label.textContent !== text) { label.textContent = text; }
       if (this.pending.parentElement !== this.root) { this.root.append(this.pending); }
@@ -413,11 +417,12 @@ export class ConversationOutput {
     if (this.activeRetry) {
       const {label,activity} = this.activeRetry;
       const {cause,progress,retryAt,configuration} = activity.retry!;
-      const seconds = retryAt ? Math.ceil((retryAt - Date.now()) / 1000) : 0;
+      const now = Date.now();
+      const seconds = retryAt ? Math.ceil((retryAt - now) / 1000) : 0;
       const state = seconds > 0 ? t('Retry {0} in {1}s',progress,seconds) : t('Retrying {0}',progress).trim();
       setRetryTitle(label, configuration ? `${t('Rechecking permissions')} ${progress}` : `${cause} · ${state}`);
       const pending = this.pending?.querySelector('.pending-label');
-      const status = configuration ? t('Rechecking permissions') : seconds > 0 ? t('Waiting to retry') : t('Retrying');
+      const status = retryStatus(activity.retry!, now);
       if (pending && pending.textContent !== status) pending.textContent = status;
     }
     for (const label of Array.from(this.root.querySelectorAll<HTMLElement>('.timer-duration[data-started]'))) {
@@ -484,7 +489,9 @@ export class ConversationOutput {
         content = replacement;
       }
       content.className = `activity-section${section.error ? ' activity-error' : ''}`;
-      const pre = content.querySelector('pre')!; const text = activityValueText(section.value);
+      const pre = content.querySelector('pre')!;
+      const value = activityValueText(section.value);
+      const text = section.error ? diagnosticText(value) : value;
       if (pre.textContent !== text) { pre.textContent = text; }
     }
     while (body.children.length > activity.sections.length) { body.lastElementChild!.remove(); }

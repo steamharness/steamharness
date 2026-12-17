@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { initI18n } from '@steamharness/i18n';
 import { ConversationOutput } from '../web/ui/conversation-output';
+import { activeAgentActivity } from '../web/ui/agent-activity';
 import type { Attachment, ConversationMessage, OutputItem } from '../web/workflow-types';
 import { markdownHtml } from '../web/ui/ui';
 
@@ -300,6 +301,38 @@ it('summarizes consecutive retries and counts down only for the current active a
     message.status='success';show();expect(summary()).not.toContain('秒');
     expect(group.open).toBe(true);
   } finally { now.mockRestore();initI18n({preference:'en'}); }
+});
+
+it('keeps session metadata out of the retry state and clears stale countdown tooltips after completion', () => {
+  initI18n({ preference:'en' });
+  const root = document.createElement('div'); document.body.append(root);
+  const output = new ConversationOutput(root, {copy(){},plan(){},file(){},image(){},resource(){},runningIconOnly:true}); outputs.push(output);
+  const items: OutputItem[] = [1,2].map(attempt=>({ id:`r${attempt}`, metadata:{kind:'agent-part',partType:'retry'},
+    content:{type:'retry',attempt,maxAttempts:10,retryAt:Date.now()+30_000,reason:'API error (429): 429 status code (no body)'} }));
+  items.push({id:'session', metadata:{kind:'agent-session'},content:{}});
+  const message: ConversationMessage = {role:'assistant',content:'',status:'running',items};
+  output.update(message,'p','main','c',[]);
+  const summary = root.querySelector<HTMLElement>('.activity-group-summary')!;
+  expect(activeAgentActivity(message)?.label).toBe('Waiting to retry');
+  expect(root.querySelector('[role=status]')?.textContent).toBe('Waiting to retry');
+  expect(summary.title).toContain('in ');
+  message.status = 'aborted';output.update(message,'p','main','c',[]);output.tick();
+  expect(summary.title).not.toContain('in ');
+  expect(summary.getAttribute('aria-label')).toBe(summary.textContent);
+});
+
+it('does not re-expose the unmasked error through an expanded agent activity', () => {
+  const root = document.createElement('div'); document.body.append(root);
+  const copy = vi.fn();
+  const output = new ConversationOutput(root,{copy,plan(){},file(){},image(){},resource(){}}); outputs.push(output);
+  const message = 'API error (401): Authorization: Bearer secret-detail';
+  const item = {id:'error', metadata:{kind:'agent-error',partType:'error'},content:{type:'error',message,error:{message}}};
+  output.update({role:'assistant',content:'',status:'failed',error:message,items:[item]},'p','main','c',[]);
+  const detail=root.querySelector<HTMLDetailsElement>('[data-kind=error]')!;detail.open=true;detail.dispatchEvent(new Event('toggle'));
+  expect(detail.textContent).not.toContain('secret-detail');expect(detail.textContent).toContain('[redacted]');
+  detail.querySelector<HTMLButtonElement>('section header button')!.click();
+  expect(copy.mock.calls[0][0]).toBe(detail.querySelector('pre')!.textContent);
+  expect(item.content.message).toBe(message);
 });
 
 it('keeps separate retry budgets and does not guess a delay for an old record', () => {

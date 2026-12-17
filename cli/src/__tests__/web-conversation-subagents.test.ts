@@ -157,7 +157,7 @@ it('keeps newly active work above history and preserves focused details when a t
 it('distinguishes unconfirmed media outcomes from ordinary failures, cancellation and verified completion', () => {
   const { root, render } = mount(), frame = snapshot();
   frame.tasks[0].status = 'failed'; frame.tasks[0].agent!.progress = { completed: 0, total: 3, phase: 'needs_review' };
-  frame.tasks[0].agent!.error = 'MEDIA_RESULT_UNKNOWN: Headers Timeout Error';
+  frame.tasks[0].agent!.error = 'MEDIA_RESULT_UNKNOWN: Headers Timeout Error token=private-value';
   render(frame, 'success'); root.querySelector<HTMLButtonElement>('.subagents-button')!.click();
   const model = conversationSubagents(frame, 1, true)!;
   expect(model.tasks.find(task => task.id === 10)).toMatchObject({ status: 'needs_review', progress: { completed: 0, total: 3 } });
@@ -165,6 +165,7 @@ it('distinguishes unconfirmed media outcomes from ordinary failures, cancellatio
   expect(root.querySelector('.subagents-button')!.textContent).toContain('1 Failed');
   const row = root.querySelector<HTMLElement>('[data-task-id="10"]')!;
   expect(row.dataset.state).toBe('needs_review'); expect(row.textContent).toContain('Reason: MEDIA_RESULT_UNKNOWN');
+  expect(row.textContent).not.toContain('private-value'); expect(row.textContent).toContain('[redacted]');
   frame.tasks[0].agent!.progress!.phase = 'research'; // Legacy snapshots only have the original error marker.
   expect(conversationSubagents(frame, 1, true)!.tasks.find(task => task.id === 10)?.status).toBe('needs_review');
   frame.tasks[0].status = 'aborted';

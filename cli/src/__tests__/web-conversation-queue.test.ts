@@ -137,10 +137,10 @@ it.each(['queue-promote', 'queue-remove'])('retains a failed %s with its error a
   const request = f.action.mock.calls[0][0];
   expect(f.view.receive({ ...request, type: 'error', requestType: 'send', message: 'Wrong operation' })).toBe(false);
   f.state.session.queuedInputs!.shift(); f.update();
-  f.view.receive({ ...request, type: 'error', requestType: type, message: '<failure> Keep this input' });
+  f.view.receive({ ...request, type: 'error', requestType: type, message: '<failure> Keep this input token=private-value' });
   const row = f.row();
   expect(row.label.textContent).toBe('one');
-  expect(row.error.hidden).toBe(false); expect(row.errorText.textContent).toBe('<failure> Keep this input');
+  expect(row.error.hidden).toBe(false); expect(row.errorText.textContent).toBe('<failure> Keep this input token=[redacted]');
   expect(row.root.attributes.get('aria-busy')).toBe('false'); expect(row.status.hidden).toBe(true);
   f.update({ ready: false }); row.retry.click(); expect(f.action).toHaveBeenCalledOnce(); expect(row.retry.disabled).toBe(true);
   f.update({ ready: true }); row.retry.click();
