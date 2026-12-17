@@ -1,5 +1,5 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { isInvalidModelRequest, normalizeAssistantError, providerThrottle } from "./stream-error";
+import { isTerminalModelRequest, normalizeAssistantError, providerThrottle } from "./stream-error";
 import { ProjectConfigurationError } from "../configuration";
 
 /** One initial model request plus at most ten fallback requests. */
@@ -8,7 +8,7 @@ export const AGENT_PROVIDER_MAX_RETRIES = 10;
 /** Extra minimum wait for a throttled request. Never shorten a server deadline
  * to fit the automatic retry window or retry a known billing rejection. */
 export function providerRetryDelay(message: AssistantMessage, attempt: number, baseDelayMs = 500): number | false {
-  if (isInvalidModelRequest(message)) return false;
+  if (isTerminalModelRequest(message)) return false;
   const throttle = providerThrottle(message);
   if (!throttle) return 0;
   if (throttle.exhausted) return false;

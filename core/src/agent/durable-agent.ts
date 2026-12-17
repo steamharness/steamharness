@@ -538,12 +538,13 @@ export class DurableAgent {
                 const attempt = Number(run.continuations["count:transport"] ?? 0) + 1;
                 run.continuations["count:transport"] = attempt;
                 run.retries[entry.id] = attempt;
-                if (attempt > 10) {
+                if (attempt > AGENT_PROVIDER_MAX_RETRIES) {
                   run.failure = `The model request failed ${attempt} times in a row (${reason}).`;
                   break;
                 }
                 await tx.appendEntry(root.id, {
-                  kind: "project.retry", data: { attempt, maxAttempts: 10, kind, reason },
+                  kind: "project.retry", data: { attempt, maxAttempts: AGENT_PROVIDER_MAX_RETRIES, kind, reason,
+                    ...(message.projectRetryAt && { retryAt: message.projectRetryAt }) },
                   edits: [{ target: entry.id, action: "replace", messages: [message] }],
                   model: [{ role: "user", content: createAgentStreamResumePrompt({ kind, reason, keptPartial: true }), timestamp: Date.now() }],
                 });
@@ -552,14 +553,16 @@ export class DurableAgent {
             }, context);
             if (failure) throw new HarnessError({ type: "execution", message: failure });
           }
-          if (last !== undefined && message?.role === "assistant" && message.stopReason === "error") {
+          // A new submission can still see the previous generation's terminal
+          // error. Only the task that produced it may charge a retry or wait.
+          if (last?.byTaskId === api.taskId && message?.role === "assistant" && message.stopReason === "error") {
             const failure = await root.commit(async tx => {
               const run = await tx.doc(RunDoc, root.id, logicalRequestId, null);
               if (last.id <= run.cutoff || run.retries[last.id] !== undefined) return;
               const attempt = Number(run.continuations["count:transport"] ?? 0) + 1;
               run.continuations["count:transport"] = attempt;
               run.retries[last.id] = attempt;
-              if (attempt > 10) {
+              if (attempt > AGENT_PROVIDER_MAX_RETRIES) {
                 run.failure = `The model request failed ${attempt} times in a row (${message.errorMessage ?? "Model request interrupted"}).`;
                 return run.failure;
               }
@@ -569,7 +572,7 @@ export class DurableAgent {
               } });
             }, context);
             if (failure) throw new HarnessError({ type: "execution", message: failure });
-            if (last.byTaskId === api.taskId && message.projectRetryAt && message.projectRetryAt > Date.now()) {
+            if (message.projectRetryAt && message.projectRetryAt > Date.now()) {
               await waitForAgentSleep(message.projectRetryAt, requestContext.abortSignal);
               // A project or child grant can expire during a long cooldown.
               await this.authorizeConfiguration(api, requestContext);

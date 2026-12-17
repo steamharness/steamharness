@@ -291,6 +291,37 @@ test("a durable structured quota rejection does not spend ten model retries", as
   assert.match(f.snapshot().turns[0]!.detail ?? "", /insufficient_quota/);
 });
 
+test("a fresh follow-up never spends a retry on the previous turn's final rejection", { timeout: 5000 }, async t => {
+  const f = session({ compaction: { enabled: false } });
+  f.faux.setResponses([
+    ai.fauxAssistantMessage([], { stopReason: "error", errorMessage: 'provider API error (429): {"code":"insufficient_quota"}' }),
+    ...Array.from({ length: 10 }, () => ai.fauxAssistantMessage([], { stopReason: "error", errorMessage: "HTTP 503" })),
+    ai.fauxAssistantMessage("Finished"),
+  ]);
+  const running = f.instance.prompt("First");
+  t.after(async () => { f.lease.resolve(); await running; await f.instance.close(); });
+  await until(() => f.snapshot()?.turns[0]?.status === "unanswered");
+  await f.instance.control({ type: "submit", requestId: "follow-up", mode: "followUp", prompt: "Retry now" });
+  await until(() => ["done", "unanswered"].includes(f.snapshot()?.turns[1]?.status ?? ""));
+  const retries = f.snapshot().records.filter(row => row.kind === "project.retry");
+  assert.ok(!JSON.stringify(retries).includes("insufficient_quota"));
+  assert.equal(f.snapshot().turns[1]!.status, "done");
+  assert.equal(f.faux.state.callCount, 12);
+  assert.equal(retries.length, 10);
+});
+
+test("a throttled response with partial output exposes the same cooldown as an empty response", async t => {
+  const f = session({ compaction: { enabled: false } });
+  f.faux.setResponses([{ ...ai.fauxAssistantMessage("Already shown", { stopReason: "error", errorMessage: "HTTP 429" }),
+    projectRetryAfterMs: 300 } as ai.AssistantMessage, ai.fauxAssistantMessage("Continued")]);
+  const running = f.instance.prompt("Start");
+  t.after(async () => { f.lease.resolve(); await running; await f.instance.close(); });
+  await until(() => f.snapshot()?.turns[0]?.status === "done");
+  const items = f.snapshot().turns[0]!.items.filter(item => item.metadata?.partType === "retry");
+  assert.equal(items.length, 1);
+  assert.equal(typeof (items[0]!.content as { retryAt?: number }).retryAt, "number");
+});
+
 test("a suspended generation retains its 429 deadline without charging another retry", { timeout: 5000 }, async t => {
   const database = `throttle:${crypto.randomUUID()}`;
   const first = session({ compaction: { enabled: false } }, database);

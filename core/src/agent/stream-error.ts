@@ -8,6 +8,14 @@ const QUOTA_CODES = new Set([
   "INSUFFICIENT_QUOTA", "BILLING_HARD_LIMIT_REACHED", "USAGE_LIMIT_EXCEEDED",
   "DAILY_LIMIT_EXCEEDED", "WEEKLY_LIMIT_EXCEEDED", "MONTHLY_LIMIT_EXCEEDED",
 ]);
+const ACCESS_DECISIONS = new Set(["STUDIO_PROJECT_ACCESS_CANCELLED", "STUDIO_PROJECT_ACCESS_DENIED"]);
+
+function terminalCode(status: number, detail: unknown): string | undefined {
+  if (!detail || typeof detail !== "object") return;
+  const { code, type, reason } = detail as Record<string, unknown>;
+  const allowed = status === 403 ? ACCESS_DECISIONS : status === 429 ? QUOTA_CODES : undefined;
+  return [code, type, reason].find((value): value is string => typeof value === "string" && !!allowed?.has(value.toUpperCase()));
+}
 
 /** SDK adapters throw on 429 before calling onResponse. Capture only the delay,
  * scoped to one attempt, without replacing an embedding host's transport. */
@@ -35,36 +43,34 @@ function providerHttpError(message: AssistantMessage): { status: number; detail:
   if (status) return { status: Number(status[1]), detail: text };
 }
 
+function providerErrorDetail(error: { status: number; detail: string }): Record<string, unknown> | undefined {
+  try {
+    const body = JSON.parse(error.detail.replace(/^[45]\d\d\s+/, ""));
+    return body?.error ?? body;
+  } catch { /* Opaque gateway responses retain the normal retry policy. */ }
+}
+
 export function providerParameterError(message: AssistantMessage): { param: string; message: string } | undefined {
   const error = providerHttpError(message);
   if (error?.status !== 400) return;
-  try {
-    // Responses-compatible endpoints return either a top-level error or an error envelope.
-    const body = JSON.parse(error.detail.replace(/^400\s+/, ""));
-    const detail = body?.error ?? body;
-    if (typeof detail?.param === "string" && detail.param.trim() && typeof detail.message === "string") {
-      return { param: detail.param, message: detail.message };
-    }
-  } catch { /* An unclassified provider failure still uses the retry budget. */ }
+  const detail = providerErrorDetail(error);
+  if (typeof detail?.param === "string" && detail.param.trim() && typeof detail.message === "string") {
+    return { param: detail.param, message: detail.message };
+  }
 }
 
-export function isInvalidModelRequest(message: AssistantMessage): boolean {
+export function isTerminalModelRequest(message: AssistantMessage): boolean {
+  const error = providerHttpError(message);
+  if (error?.status === 403) return !!terminalCode(403, providerErrorDetail(error));
   // Let Durable handle context overflow with its existing compaction path.
-  return !!providerParameterError(message) && !isContextOverflow(message);
+  return error?.status === 400 && !!providerParameterError(message) && !isContextOverflow(message);
 }
 
 export function providerThrottle(message: ThrottledMessage): { retryAfterMs: number; exhausted: boolean } | undefined {
   if (message.stopReason !== "error") return;
   const error = providerHttpError(message);
   if (error?.status !== 429 && message.projectRetryAfterMs === undefined) return;
-  let exhausted = false;
-  if (error) {
-    try {
-      const body = JSON.parse(error.detail.replace(/^429\s+/, ""));
-      const detail = body?.error ?? body;
-      exhausted = [detail?.code, detail?.type, detail?.reason].some(code => typeof code === "string" && QUOTA_CODES.has(code.toUpperCase()));
-    } catch { /* Old relays can return a 429 with no body. */ }
-  }
+  const exhausted = !!error && !!terminalCode(429, providerErrorDetail(error));
   return { retryAfterMs: message.projectRetryAfterMs ?? 0, exhausted };
 }
 
@@ -81,15 +87,20 @@ export function normalizeAssistantError(message: AssistantMessage, signal?: Abor
 export function createAssistantErrorMessage(
   model: Model<Api>, cause: unknown, signal?: AbortSignal, partial?: AssistantMessage,
 ): AssistantMessage {
-  const error = cause as { status?: unknown; statusCode?: unknown; headers?: unknown } | null;
-  const throttled = (error?.status ?? error?.statusCode) === 429;
+  const error = cause as { status?: unknown; statusCode?: unknown; headers?: unknown; error?: unknown } | null;
+  const rawStatus = error?.status ?? error?.statusCode;
+  const status = typeof rawStatus === "string" && /^\d{3}$/.test(rawStatus) ? Number(rawStatus) : rawStatus;
+  // Keep allowlisted decisions in the same envelope as Pi's HTTP adapters.
+  // Arbitrary SDK error objects may contain credentials and must not be copied.
+  const code = status === 403 || status === 429 ? terminalCode(status, error?.error) ?? terminalCode(status, error) : undefined;
+  const diagnostic = describeProviderError(cause);
   return normalizeAssistantError({
     ...(partial ?? { role: "assistant", content: [], api: model.api, provider: model.provider,
       model: model.id, timestamp: Date.now(), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
         totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }),
     stopReason: signal?.aborted || cause instanceof Error && cause.name === "AbortError" ? "aborted" : "error",
-    errorMessage: describeProviderError(cause),
-    ...(throttled && error?.headers instanceof Headers && { projectRetryAfterMs: readRetryAfterMs(error.headers.get("retry-after")) }),
+    errorMessage: code ? `HTTP ${status}: ${JSON.stringify({ code, message: diagnostic })}` : diagnostic,
+    ...(status === 429 && error?.headers instanceof Headers && { projectRetryAfterMs: readRetryAfterMs(error.headers.get("retry-after")) }),
   }, signal);
 }
 

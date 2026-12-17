@@ -27,6 +27,7 @@ For an ordinary Agent, wait for the current `run()` to finish before calling aga
 | HTTP 429 while generating a response | Wait at least until the time or delay in `Retry-After`, up to 120 seconds. Without a valid delay, waits start at about two seconds by default and increase to at most 60 seconds each |
 | HTTP 429 reports an exhausted daily, weekly, or monthly quota, or returns `USAGE_LIMIT_EXCEEDED`, `insufficient_quota`, or `billing_hard_limit_reached` | Stop automatic retries. Check your plan or balance and try again after the quota resets. Switching to another model that shares the quota won't help |
 | HTTP 429 requests a wait over 120 seconds | Stop automatic retries. Try again after the time the service specified |
+| Studio explicitly reports cancelled or denied project authorization | Stop automatic retries for this request. Review project permissions before sending again. HTTP 403 alone does not indicate a user decision |
 | Provider identifies a rejected request parameter in an HTTP 400 response | Keep the original error without resending the same request. Context overflow and search parameter compatibility are handled separately |
 | Failure after partial text | Keep committed text and tool results; durable execution continues with at most 10 connection recoveries |
 | `max_output_tokens` reached | Continue from preserved text with a separate budget of two; exhaustion asks for a larger `maxTokens` or a smaller request |
@@ -55,4 +56,4 @@ Exhausted configuration authorization reports `configuration_error` with its ori
 
 Background progress and completion reports do not resume a failed parent turn. Projects use [submitAgentNotification](/en/core-api/agent/work-queue) to save results for explicit continuation, avoiding repeated wakeups during a persistent outage.
 
-Budget exhaustion displays the final failure reason. Failure and cancellation preserve pending input. Only a successful user round advances the queue.
+Budget exhaustion displays the final failure reason. Failure and cancellation preserve pending input. Only a successful user round advances the queue. Sending a new message starts a new turn with its own retry budget.

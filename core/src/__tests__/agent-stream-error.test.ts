@@ -35,6 +35,28 @@ test("structured usage limits stop immediately while request throttles still ret
   }
 });
 
+test("only explicit project authorization decisions veto a forbidden request retry", () => {
+  const failed = (detail: string) => fauxAssistantMessage([], { stopReason: "error", errorMessage: `provider API error (403): ${detail}` });
+  for (const code of ["studio_project_access_cancelled", "studio_project_access_denied"]) {
+    assert.equal(providerRetryDelay(failed(JSON.stringify({ code, type: "permission_error" })), 1), false);
+    assert.equal(providerRetryDelay(failed(`403 ${JSON.stringify({ error: { code } })}`), 1), false);
+    assert.notEqual(providerRetryDelay(failed(JSON.stringify({ message: code })), 1), false);
+  }
+  assert.notEqual(providerRetryDelay(failed("403 status code (no body)"), 1), false);
+});
+
+test("SDK exceptions keep an explicit quota code without copying the error body or headers", () => {
+  for (const cause of [
+    { status: 429, code: "DAILY_LIMIT_EXCEEDED", message: "No quota" },
+    { statusCode: 429, error: { code: "insufficient_quota", message: "private-value" }, headers: { Authorization: "private-token" } },
+  ]) {
+    const message = createAssistantErrorMessage(model, cause);
+    assert.equal(providerRetryDelay(message, 1), false);
+    assert.match(message.errorMessage!, /daily_limit_exceeded|insufficient_quota/i);
+    assert.doesNotMatch(JSON.stringify(message), /private-/);
+  }
+});
+
 test("Retry-After accepts seconds and HTTP dates but ignores invalid and expired dates", () => {
   const now = Date.UTC(2026, 0, 1);
   assert.equal(readRetryAfterMs("30", now), 30_000);
