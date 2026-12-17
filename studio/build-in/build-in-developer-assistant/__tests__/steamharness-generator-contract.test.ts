@@ -166,6 +166,7 @@ describe("steamharness-generator contract", () => {
     expect(structure.tools?.map((tool) => tool.name)).toEqual([
       "read", "write", "edit", "bash", "grep", "find", "ls", "sleep", "runtime_info",
       "memory_save", "memory_get", "memory_update", "memory_delete", "memory_search", "memory_link", "memory_unlink",
+      "bot_vars", "bot_bindings",
       "bot_files_list", "bot_files_read", "bot_files_write", "bot_files_move", "bot_files_delete", "bot_files_publish",
       "bot_json_summary", "bot_credentials_request", "bot_credentials_use", "update_plan",
     ]);
