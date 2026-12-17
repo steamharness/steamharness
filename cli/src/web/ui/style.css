@@ -407,9 +407,19 @@ main.file-drop-active .composer { outline: 2px solid var(--vscode-focusBorder); 
 .resource-target > .codicon { flex: none; color: var(--muted); }
 .resource-title { min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
 .resource-card-row > .icon-button { flex: none; width: 28px; height: 28px; }
+.kanban-card-row .resource-target { gap: 8px; }
+.kanban-card-row :is(.resource-title, .resource-source) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resource-source { min-width: 0; max-width: 45%; color: var(--muted); font-size: 11px; }
+@container (max-width: 360px) {
+  .kanban-card-row { gap: 2px; padding-inline: 4px; }
+  .kanban-card-row .resource-target { gap: 5px; }
+  .resource-source { max-width: 32%; }
+}
 @container (max-width: 280px) {
-  .resource-card-row { flex-wrap: wrap; }
-  .resource-target { flex-basis: 100%; }
+  .resource-card-row:not(.kanban-card-row) { flex-wrap: wrap; }
+  .resource-card-row:not(.kanban-card-row) .resource-target { flex-basis: 100%; }
+  .kanban-card-row .resource-source { display: none; }
+  .kanban-card-row > .icon-button { width: 24px; }
 }
 .resource-inline { height: 360px; max-height: 70vh; min-height: 160px; border-top: 1px solid var(--border); overflow: auto; }
 .resource-inline[role] { padding: 12px; color: var(--muted); }

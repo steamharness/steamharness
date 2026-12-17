@@ -74,10 +74,20 @@ export class ConversationOutput {
     const card = Array.from(this.root.querySelectorAll<HTMLElement>('.resource-card')).find(card => card.dataset.requestId === reply.requestId);
     if (!card) { return; }
     const preview = card.querySelector<HTMLElement>('.resource-inline')!;
+    if (reply.type !== 'error' && !(reply.type === 'resource-preview' && reply.action === 'inline')) { return; }
+    const refresh = card.querySelector<HTMLButtonElement>('[data-action="refresh"]');
+    if (refresh) { refresh.disabled = false; updateIcon(refresh, 'refresh'); }
     if (reply.type === 'error') { preview.textContent = reply.message; preview.setAttribute('role', 'alert'); }
     if (reply.type === 'resource-preview' && reply.action === 'inline') {
       const frame = document.createElement('iframe'); frame.title = card.querySelector('.resource-title')!.textContent ?? '';
       const address = new URL(reply.url, location.href); address.searchParams.set('resourcePresentation', 'card');
+      const source = card.querySelector<HTMLElement>('.resource-source');
+      if (source) {
+        const name = reply.project?.name;
+        const origin = reply.card?.target?.source === 'server' ? t('Server') : t('Local');
+        source.title = [origin, name].filter(Boolean).join(' / ');
+        source.textContent = name === frame.title ? origin : source.title;
+      }
       frame.src = address.href; frame.sandbox.add('allow-scripts', 'allow-same-origin');
       frame.addEventListener('load', () => this.syncResourceTheme());
       preview.replaceChildren(frame); preview.removeAttribute('role');
@@ -561,17 +571,34 @@ export class ConversationOutput {
     const row = document.createElement('div'); row.className = 'resource-card-row';
     const button = document.createElement('button'); button.className = 'resource-target'; button.title = t('Open resource');
     button.innerHTML = `${iconHtml(card.kind === 'browser' ? 'globe' : card.kind === 'file' ? 'file' : card.kind === 'kanban' ? 'layout' : 'folder')}<span class="resource-title">${escapeHtml(card.title)}</span>`;
+    const kanban = card.kind === 'kanban';
+    if (kanban) {
+      row.classList.add('kanban-card-row');
+      const source = document.createElement('span'); source.className = 'resource-source';
+      source.textContent = card.target.source === 'server' ? t('Server') : t('Local');
+      button.querySelector<HTMLElement>('.resource-title')!.title = card.title;
+      button.append(source);
+    }
     button.addEventListener('click', () => this.options.resource(card, 'open'));
     const preview = document.createElement('div'); preview.className = 'resource-inline'; preview.hidden = true;
-    const toggle = iconButton('eye', t('Show in conversation'), () => {
-      preview.hidden = !preview.hidden; toggle.setAttribute('aria-expanded', String(!preview.hidden)); toggle.title = preview.hidden ? t('Show in conversation') : t('Hide preview');
-      if (preview.hidden) { preview.replaceChildren(); delete root.dataset.requestId; return; }
+    const loadInline = () => {
+      if (refresh) { refresh.disabled = true; updateIcon(refresh, 'loading'); }
       const requestId = crypto.randomUUID(); root.dataset.requestId = requestId; preview.textContent = t('Loading...'); preview.setAttribute('role', 'status');
       this.options.resource(card, 'inline', requestId);
+    };
+    const refresh = kanban ? iconButton('refresh', t('Refresh'), loadInline) : undefined;
+    const toggle = iconButton('eye', t('Show in conversation'), () => {
+      preview.hidden = !preview.hidden; toggle.setAttribute('aria-expanded', String(!preview.hidden));
+      toggle.title = toggle.ariaLabel = preview.hidden ? t('Show in conversation') : t('Hide preview');
+      if (refresh) { refresh.hidden = preview.hidden; }
+      if (preview.hidden) { preview.replaceChildren(); delete root.dataset.requestId; return; }
+      loadInline();
     });
     toggle.setAttribute('aria-expanded', 'false'); toggle.dataset.action = 'inline';
     const separate = iconButton('open-preview', t('Open beside'), () => this.options.resource(card, 'window'));
-    separate.dataset.action = 'window'; row.append(button, toggle, separate); root.append(row, preview);
+    separate.dataset.action = 'window'; row.append(button);
+    if (refresh) { refresh.hidden = true; refresh.dataset.action = 'refresh'; row.append(refresh); }
+    row.append(toggle, separate); root.append(row, preview);
     if (card.kind === 'project' || card.kind === 'kanban') { row.append(iconButton('folder-opened', t('Open project'), () => this.options.resource(card, 'project'))); }
     if (item) {
       const details = document.createElement('div'); details.className = 'resource-call-details'; details.hidden = true;

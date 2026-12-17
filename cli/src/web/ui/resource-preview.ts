@@ -10,6 +10,7 @@ import { createKanbanMethodSession, KANBAN_PREVIEW_READY_MESSAGE, KANBAN_BRIDGE_
 
 type Message = Record<string, any>;
 const app = document.querySelector<HTMLElement>('#app')!;
+const inlineCard = new URL(location.href).searchParams.get('resourcePresentation') === 'card';
 app.className = 'resource-preview-app';
 app.innerHTML = '<header class="resource-preview-toolbar"><div><h1></h1><span></span></div></header><main><div class="resource-preview-status" role="status"></div><div class="resource-preview-content"></div></main><aside id="project-menu" hidden></aside>';
 const host = acquireProjectHost({ live: false }), status = app.querySelector<HTMLElement>('.resource-preview-status')!, content = app.querySelector<HTMLElement>('.resource-preview-content')!;
@@ -60,7 +61,7 @@ function inject(): void {
   const nonce = data.kanban.nonce;
   frame.contentWindow?.postMessage({ type: 'steamharness:kanban-theme', nonce, theme: document.documentElement.dataset.theme }, '*');
   frame.contentWindow?.postMessage({ type: 'steamharness:kanban-configuration', nonce, configuration: data.kanban.configuration }, '*');
-  frame.contentWindow?.postMessage({ type: 'steamharness:kanban-presentation', nonce, presentation: { mode: new URL(location.href).searchParams.get('resourcePresentation') === 'card' ? 'card' : 'fullscreen' } }, '*');
+  frame.contentWindow?.postMessage({ type: 'steamharness:kanban-presentation', nonce, presentation: { mode: inlineCard ? 'card' : 'fullscreen' } }, '*');
   frame.contentWindow?.postMessage({ type: 'steamharness:kanban-keyboard-host', nonce, version: 1, enabled: host.keyboard?.enabled === true }, '*');
 }
 addEventListener('workflow-keyboard-host-change', inject);
@@ -69,6 +70,7 @@ function render(next: ResourcePreviewData): void {
   app.querySelector('header a')?.remove();
   app.querySelector('.resource-preview-back')?.remove();
   app.dataset.format = next.format;
+  app.querySelector('header')!.hidden = inlineCard && next.card.kind === 'kanban';
   app.querySelector('h1')!.textContent = next.card.title;
   app.querySelector('.resource-preview-toolbar span')!.textContent = [next.card.target.source === 'server' ? t('Server') : t('Local'), next.project?.name].filter(Boolean).join(' / ');
   if (next.format === 'image') {
@@ -83,7 +85,7 @@ function render(next: ResourcePreviewData): void {
     frame.src = next.kanban?.url ?? String(next.content); content.append(frame);
     if (next.format === 'kanban') {
       methodSession = createKanbanMethodSession({ nonce: next.kanban!.nonce, getConfiguration: () => next.kanban!.configuration,
-        getPresentation: () => ({ mode: new URL(location.href).searchParams.get('resourcePresentation') === 'card' ? 'card' : 'fullscreen' }),
+        getPresentation: () => ({ mode: inlineCard ? 'card' : 'fullscreen' }),
         postMessage: message => frame?.contentWindow?.postMessage(message, '*') });
       methodTimer = setTimeout(() => { if (methodSession) void pollMethods(methodSession); }, 0);
       status.hidden = false; status.textContent = t('Loading Kanban');

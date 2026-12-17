@@ -176,6 +176,49 @@ it('keeps a plan, trailing citations, usage and resource previews visible outsid
   expect(view.root.querySelector(':scope > .plan-card')).not.toBeNull(); expect(view.process().textContent).toContain('Planning');
 });
 
+it('keeps Kanban metadata and refresh in one row and ignores obsolete replies', () => {
+  const make = document.createElement.bind(document);
+  vi.spyOn(document, 'createElement').mockImplementation((tag, options) => {
+    const element = make(tag, options);
+    if (tag === 'iframe' && !('sandbox' in element)) Object.defineProperty(element, 'sandbox', { value: { add: vi.fn() } });
+    return element;
+  });
+  const view = setup();
+  view.update({ ...turn(), items: [{ ...tool, content: { tool: 'workflow-ui_present_card', status: 'success', input: {
+    action: 'upsert', cardId: 'roadmap', kind: 'kanban', title: 'Roadmap', target: { source: 'current', entryId: 'roadmap' },
+  } } }] });
+  const root = view.root.querySelector<HTMLElement>('.resource-card')!;
+  const toggle = root.querySelector<HTMLButtonElement>('[data-action="inline"]')!;
+  const refresh = root.querySelector<HTMLButtonElement>('.resource-card-row > [data-action="refresh"]')!;
+  const source = root.querySelector<HTMLElement>('.resource-target .resource-source')!;
+  const receive = (requestId: string, extra: object) => window.dispatchEvent(new MessageEvent('message', {
+    data: { requestId, type: 'resource-preview', action: 'inline', url: '/resource/test', ...extra },
+  }));
+  expect(refresh.hidden).toBe(true);
+  toggle.click();
+  const first = root.dataset.requestId!;
+  expect(refresh.disabled).toBe(true);
+  receive(first, { project: { name: 'Roadmap' } });
+  expect(source.textContent).toBe('Local');
+  expect(root.querySelector('iframe')?.title).toBe('Roadmap');
+  expect(refresh.hidden).toBe(false);
+  refresh.click();
+  const second = root.dataset.requestId!;
+  expect(second).not.toBe(first);
+  receive(first, { type: 'error', message: 'stale' });
+  expect(refresh.disabled).toBe(true);
+  receive(second, { type: 'error', message: 'retry' });
+  expect(refresh.disabled).toBe(false);
+  expect(root.querySelector('[role="alert"]')?.textContent).toBe('retry');
+  refresh.click();
+  receive(root.dataset.requestId!, { project: { name: 'Experiments' }, card: { target: { source: 'server' } } });
+  expect(source.textContent).toBe('Server / Experiments');
+  expect(root.querySelector('iframe')?.src).toContain('resourcePresentation=card');
+  toggle.click();
+  expect(refresh.hidden).toBe(true);
+  expect(root.querySelector('iframe')).toBeNull();
+});
+
 it('uses explicit defaults for ordinary projects and defaults Core Agent output to folding', () => {
   const project = { conversation: {} } as Project;
   expect(collapseIntermediateDefault(project, [])).toBe(false);

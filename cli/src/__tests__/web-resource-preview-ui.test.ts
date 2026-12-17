@@ -13,7 +13,7 @@ afterEach(() => {
   vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.replaceChildren();
 });
 
-async function fixture() {
+async function fixture(inline = true) {
   vi.resetModules(); host.postMessage.mockClear(); vi.useFakeTimers(); listeners = new Map();
   const createElement = document.createElement.bind(document);
   vi.spyOn(document, 'createElement').mockImplementation((tag, options) => {
@@ -26,7 +26,7 @@ async function fixture() {
   });
   vi.stubGlobal('addEventListener', (type: string, listener: (event: any) => void) => listeners.set(type, listener));
   vi.stubGlobal('MutationObserver', class { observe() {} disconnect() {} });
-  history.replaceState(null, '', `/resource/original?resourceRef=${encodeURIComponent(JSON.stringify(reference))}&resourcePresentation=card`);
+  history.replaceState(null, '', `/resource/original?resourceRef=${encodeURIComponent(JSON.stringify(reference))}${inline ? '&resourcePresentation=card' : ''}`);
   document.body.innerHTML = '<div id="app"></div>';
   (await import('@steamharness/i18n')).initI18n({ preference: 'en' });
   await import('../web/ui/resource-preview');
@@ -39,6 +39,20 @@ async function fixture() {
   const refresh = document.querySelector<HTMLButtonElement>('header button')!;
   return { receive, last, reply, refresh };
 }
+
+it.each([true, false])('uses the conversation toolbar only for inline Kanban (inline: %s)', async inline => {
+  const f = await fixture(inline);
+  await f.reply({ type: 'resource-data', data: {
+    card: { id: 'map', kind: 'kanban', title: 'Map', target: { source: 'local' } }, format: 'kanban',
+    kanban: { url: '/kanban/map/index.html', nonce: 'one', configuration: { id: 'map', name: 'Map', params: {} } },
+  } });
+  expect(document.querySelector('header')!.hidden).toBe(inline);
+  expect(document.querySelector('iframe')?.title).toBe('Map');
+  if (!inline) {
+    f.refresh.click();
+    expect(f.last()).toMatchObject({ type: 'resource-refresh', reference });
+  }
+});
 
 it('retries a failed map refresh with its saved card reference and replaces the iframe', async () => {
   const f = await fixture();
@@ -78,6 +92,7 @@ it('renders file images and recovers from loading errors without stale image eve
   const data: ResourcePreviewData = { card: { id: 'image', kind: 'file', title: 'Factory boundary', target: { source: 'local', filePath: 'map.png' } },
     format: 'image', content: '/resource-assets/first/image' };
   await f.reply({ type: 'resource-data', data });
+  expect(document.querySelector('header')!.hidden).toBe(false);
   const first = document.querySelector('img')!;
   expect(first.getAttribute('src')).toBe('/resource-assets/first/image');
   expect(first.alt).toBe('Factory boundary'); expect(document.querySelector('pre')).toBeNull();
