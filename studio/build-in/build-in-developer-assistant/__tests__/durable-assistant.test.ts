@@ -194,7 +194,7 @@ it("recovers the actual assistant after SIGKILL without repeating a committed wr
   expect(replay.usage.calls).toBe(resumed.usage.calls);
 }, 45_000);
 
-it("restores the assistant's ask and plan decisions across processes without applying them to a new run", async () => {
+it("restores Auto approve questions and plan decisions across processes without applying them to a new run", async () => {
   const directory = await temporary();
   const ask = await finished(directory, "approval", "ask", "waiting");
   expect(ask.request.metadata?.type).toBe("agent-ask");
@@ -219,19 +219,21 @@ it("restores the assistant's ask and plan decisions across processes without app
 it("retains the original plan, its revision and Build output in session history after approval and reopening", async () => {
   const directory = await temporary();
   const plan = await finished(directory, "approval-session", "plan", "waiting");
-  const text = (snapshot: AgentSessionSnapshot) => snapshot.turns.flatMap(turn => turn.items).filter(item => item.metadata?.partType === "text").map(item => item.content);
-  expect(text(plan.snapshot)).toEqual(["A seven-day reading plan."]);
+  const plans = (snapshot: AgentSessionSnapshot) => snapshot.turns.flatMap(turn => turn.items).filter(item => item.metadata?.plan).map(item => item.content);
+  expect(plans(plan.snapshot)).toEqual(["A seven-day reading plan."]);
   const decisions = [{ requestId: plan.request.requestId, nodeName: plan.request.nodeName,
     values: { decision: "decline", instructions: "Change it to thirty days" }, request: plan.request, submittedAt: new Date().toISOString() }];
   await writeFile(path.join(directory, "decisions.json"), JSON.stringify(decisions));
   const revised = await finished(directory, "approval-session", "revise", "waiting");
   expect(revised.request.requestId).not.toBe(plan.request.requestId);
-  expect(text(revised.snapshot)).toEqual(["A seven-day reading plan.", "A thirty-day reading plan."]);
+  expect(plans(revised.snapshot)).toEqual(["A seven-day reading plan.", "A thirty-day reading plan."]);
   decisions.push({ requestId: revised.request.requestId, nodeName: revised.request.nodeName,
     values: { decision: "approve", instructions: "" }, request: revised.request, submittedAt: new Date().toISOString() });
   await writeFile(path.join(directory, "decisions.json"), JSON.stringify(decisions));
   const approved = await finished(directory, "approval-session", "approve");
-  expect(text(approved.snapshot)).toEqual(["A seven-day reading plan.", "A thirty-day reading plan.", "Approved task completed."]);
+  expect(plans(approved.snapshot)).toEqual(plans(revised.snapshot));
+  expect(approved.snapshot.turns.flatMap(turn => turn.items).filter(item => item.metadata?.partType === "text").map(item => item.content))
+    .toEqual(["Approved task completed."]);
   expect(approved.snapshot.turns).toHaveLength(3);
   expect(approved.snapshot.turns.every(turn => turn.status === "done")).toBe(true);
   expect(await readFile(path.join(directory, "recovered.txt"), "utf8")).toBe("created");

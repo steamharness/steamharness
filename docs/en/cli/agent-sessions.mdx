@@ -37,6 +37,14 @@ The fork button below a response asks for confirmation, then shows creation and 
 
 Creating a branch only changes saved conversation records: it does not call AI, rerun the project or resume old tasks, and works when System AI is unconfigured or unavailable. The original conversation is preserved. Model validation and execution begin when you send new input in the branch.
 
+## Review and execute a plan
+
+If your Agent Bot supports `/plan`, turn on Plan mode and send your task. The Bot can pause to ask questions as it investigates. Submit your answers to continue planning. Even with **Auto approve** enabled, the Bot waits for you to approve the plan.
+
+Open the **Plan** card to read the full proposal. Choose **Execute plan** to switch to Build and start work in the same conversation. To request changes, expand **Revise instructions**, enter your feedback and choose **Revise plan**. The Bot waits for your approval again after revising the plan.
+
+When no confirmation is pending, you can also use `/plan` again to turn off Plan mode. Your next message uses Build in the same conversation. Switching modes does not change tool permissions.
+
 ## Agent batches and pending user messages
 
 A spinner below the reply shows that the Bot is running. After an Agent successfully calls `update_plan` in the current reply, a **Plan** entry appears beside the spinner with the completed count, total and first task in progress.

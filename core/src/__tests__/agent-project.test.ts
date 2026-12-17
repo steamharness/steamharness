@@ -1644,6 +1644,39 @@ test("a plan turn can ask the user, and the answers carry on into the resumed tu
   });
 });
 
+test("a question during revision resumes that revision, not the earlier plan decision", async () => {
+  const { ai, faux, models, model } = await createFauxModel(100_000);
+  let transcript = "";
+  faux.setResponses([
+    ai.fauxAssistantMessage("Initial plan"),
+    ai.fauxAssistantMessage([ai.fauxToolCall("ask_user", { questions: [{ question: "Which tests?" }] })], { stopReason: "toolUse" }),
+    request => { transcript = readRequestLines(request.messages).join("\n"); return ai.fauxAssistantMessage("Revised plan"); },
+  ]);
+  const context = createContext("conv-revision-ask");
+  const requests: UserInputRequest[] = [];
+  const answers = new Map<string, Record<string, string>>();
+  context.userInput = {
+    getResolvedInput: async (requestId, request) => answers.has(requestId)
+      ? { requestId, nodeName: request!.nodeName, values: answers.get(requestId)!, submittedAt: new Date(), request } : undefined,
+    requestInput: request => { requests.push(request); },
+  };
+  const input = { prompt: "Plan changes", requestId: "revision-ask", agent: "plan" as const, errCode: 0, errMessage: "" };
+  const pause = async (nodeName: string) => {
+    const node = createAgentNode({ models, resolvedModel: model });
+    await assert.rejects(async () => {
+      for await (const chunk of node.stream(input, context)) void chunk;
+    }, { type: "user_input_required", nodeName });
+    return requests.at(-1)!.requestId;
+  };
+  const first = await pause("plan-approval");
+  answers.set(first, { decision: "decline", instructions: "Include tests" });
+  const question = await pause("ask-user");
+  answers.set(question, { question_1: "Integration tests" });
+  assert.notEqual(await pause("plan-approval"), first);
+  assert.match(transcript, /Integration tests/);
+  assert.match(transcript, /Include tests/);
+});
+
 test("a build turn is never offered the asking tool", async () => {
   const { ai, faux, models, model } = await createFauxModel();
   faux.setResponses([

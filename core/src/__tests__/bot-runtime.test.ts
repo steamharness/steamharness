@@ -201,7 +201,8 @@ for (const agent of ["build", "plan"] as const) test(`Auto Approve runs all enab
     () => ai.fauxAssistantMessage([ai.fauxText("Finished")]),
   ]);
   const run = context();
-  run.userInput = { getResolvedInput: async () => undefined, requestInput: async () => assert.fail("Auto Approve must not request approval") };
+  const requests: UserInputRequest[] = [];
+  run.userInput = { getResolvedInput: async () => undefined, requestInput: async request => { requests.push(request); } };
   const tools = ["first", "second", "restricted"].map(name => ({ name, enabled: true, autoApprove: false, approvalMode: "always" as const }));
   run.toolPermissions = createProjectToolPermissionContext({ definitions: tools, disabledTools: ["restricted"], userInput: run.userInput, projectName: "bot", runId: "auto" });
   const bot = defineBot({ engine: "agent", tools, agent: { models, resolvedModel: models.getModel("faux", "approval")!, tools: [],
@@ -212,15 +213,49 @@ for (const agent of ["build", "plan"] as const) test(`Auto Approve runs all enab
         return { content: [{ type: "text" as const, text: "ok" }], details: {} };
       } })),
   } });
-  const output = await withUserSettings({ agent: { permissionPolicy: "auto" } }, () => bot.workflow.run({
+  const running = Promise.resolve(withUserSettings({ agent: { permissionPolicy: "auto" } }, () => bot.workflow.run({
     errCode: 0, errMessage: "", prompt: "Use enabled tools", agent, requestId: "auto",
-  }, run));
-  assert.equal(output.errCode, 0);
-  assert.equal(output.agent, agent);
+  }, run)));
+  if (agent === "plan") {
+    await assert.rejects(running, { type: "user_input_required", nodeName: "plan-approval" });
+    assert.deepEqual(requests.map(request => request.metadata?.type), ["agent-plan-approval"]);
+  } else {
+    const output = await running;
+    assert.equal(output.errCode, 0);
+    assert.equal(output.agent, agent);
+    assert.deepEqual(requests, []);
+  }
   assert.deepEqual(calls.sort(), ["first", "second"]);
   assert.ok(advertised.includes("first") && advertised.includes("second") && !advertised.includes("restricted"));
   assert.equal(run.toolPermissions.getTool("first")?.autoApprove, false);
   assert.equal(run.toolPermissions.getTool("restricted")?.enabled, false);
+});
+
+test("switching off Plan re-prepares a legacy durable owner on the same model without replaying its prompt", { timeout: 10_000 }, async () => {
+  const fake = await model();
+  const run = context();
+  const input: AgentInput = { errCode: 0, errMessage: "", prompt: "Investigate", requestId: "owner", agent: "build" };
+  await run.conversation.setValue("steamharness.bot.input:owner", {
+    ...input, agent: "plan", "steamharness.bot.model-selection": JSON.stringify([null, null]),
+  });
+  const prepared: string[] = [];
+  const bot = defineBot({ engine: "agent", agent: { models: fake.models, resolvedModel: fake.resolvedModel },
+    prepareInput(value) { prepared.push(`${value.agent}:${value.prompt}`); return value; } });
+  let markReady!: () => void;
+  const ready = new Promise<void>(resolve => { markReady = resolve; });
+  run.nodeHooks = { onNodeChunk({ chunk }) {
+    if ((chunk as { item?: { metadata?: { kind?: string } } }).item?.metadata?.kind === "agent-session") markReady();
+  } };
+  const scope = run.conversation.conversationId!;
+  const host = createAgentSessionHost(scope, { resume: true });
+  const running = Promise.resolve(bot.workflow.run(input, run));
+  try {
+    await Promise.race([ready, running]);
+    assert.deepEqual(prepared, ["build:Investigate"]);
+    await controlAgentSession(scope, { type: "submit", requestId: "next", prompt: "Execute", mode: "followUp" });
+  } finally { host.close(); await running; }
+  assert.deepEqual(prepared, ["build:Investigate", "build:Execute"]);
+  assert.equal(fake.calls(), 1);
 });
 
 for (const legacy of [false, true]) test(`reconnect reuses the ${legacy ? "legacy" : "current"} prepared input when retrying a completion notification`, { timeout: 10_000 }, async () => {

@@ -100,6 +100,6 @@ If the host requires approval, the completed plan pauses through `user_input_req
 
 Each new plan uses an independent approval `requestId`. A completed revision waits for another decision, even if its text is unchanged; the previous answer cannot automatically approve or decline it. Resuming an existing paused approval still uses that request's original `requestId`.
 
-When a local Agent uses `auto`, Plan mode returns the plan without an approval prompt and does not start a Build turn. Questions that need a user answer still wait for input.
+In CLI Web and Studio, `auto` only approves calls to enabled tools. An Agent Bot still pauses for your answers and waits for you to approve the finished plan. Choose **Execute plan** to switch to Build and run the plan in the same conversation.
 
 Question pauses and plan approval are separate stages: `ask_user` itself neither emits a `plan` event nor requests plan approval. The runtime emits `plan` events and calls `host.approvePlan` only when a turn finishes normally with nonempty plan text after the last tool call. Text before tools is excluded from that plan. Failed, cancelled, or question-paused turns do not submit leftover text as a plan.

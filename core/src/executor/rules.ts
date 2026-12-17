@@ -1923,11 +1923,8 @@ function analyzeSourceFile(
     const property = findStaticPropertyAssignment(objectArg, "conversation");
     try {
       const value = property ? readParamLiteral(property.initializer) : {};
-      analysis.executorConversation = botConversationDefaults(core.engine, value as import("../agent/bot").BotConversationOptions);
       const fields = analysis.executorParams ?? [];
-      assertConversationFooter(analysis.executorConversation.footer, fields);
-      assertConversationCommands(analysis.executorConversation.commands, fields);
-      assertConversationUserInput(analysis.executorConversation.userInput, fields);
+      analysis.executorConversation = botConversationDefaults(core.engine, value as import("../agent/bot").BotConversationOptions, fields);
     } catch (error) {
       analysis.executorConfigurationViolations.push({ type: "project_type_configuration_conflict", name: "conversation", message: `Bot conversation ${property && ts.isObjectLiteralExpression(property.initializer) ? property.initializer.properties.map(p => p.name?.getText(sourceFile)).join(", ") : "settings"}: ${String(error)}`, locations: [createLocation(cwd, filePath, sourceFile, property ?? objectArg)] });
     }

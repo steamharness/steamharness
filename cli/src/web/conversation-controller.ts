@@ -425,7 +425,6 @@ export class ConversationController {
         this.changed(); await this.persist(); this.drain(entry); return;
       }
       const args = projectParamArgs(parameters.fields, input.params, input.states);
-      const previous = owner.agentParameters;
       if (configChanged) {
         if (agentWorkActive(owner)) {
           if (mode === 'reject' && this.promoting.has(entry.id)) throw new Error(t('Wait for active tasks before changing session settings.'));
@@ -435,27 +434,26 @@ export class ConversationController {
         }
         await this.reloadConfiguration(owner, true);
       }
-      const forkEffort = await this.configureForkEffort(entry, owner, input, args, id);
-      if (!forkEffort && this.workflowSettingsChanged(owner, input.entrypointId, args)) {
+      const planIndex = args.indexOf('--plan');
+      const planning = planIndex >= 0 && args[planIndex + 1] !== 'false';
+      const forkEffort = !planning && await this.configureForkEffort(entry, owner, input, args, id);
+      if (planning || (!forkEffort && this.workflowSettingsChanged(owner, input.entrypointId, args))) {
         if (!owner.agent || agentWorkActive(owner)) throw new Error(t('Wait for active tasks before changing session settings.'));
         if (entry !== owner) throw new Error(t('Change workflow settings in the main conversation.'));
         await this.retireAgentOwner(owner);
-        const planIndex = args.indexOf('--plan');
-        if (planIndex >= 0 && args[planIndex + 1] !== 'false') {
-          // A new Plan workflow must plan this input and retain its approval lifecycle.
+        if (planning) {
+          // Each Plan input needs a workflow that can pause, even after another Plan turn.
           if (!preserveDraft) entry.draft = { text: '', attachments: [] };
           this.start(entry, queued); await this.persist(); return;
         }
         owner.agentParameters = { userSettings: this.currentUserSettings(), folderBotProfile, configurationRevision: this.options.configurationRevision?.(), args, entrypointId: input.entrypointId, policies: JSON.parse(JSON.stringify(owner.toolPermissionPolicies ?? {})) };
       }
-      const planIndex = previous?.args.indexOf('--plan') ?? -1;
       if (owner.agentParameters) {
         owner.agentParameters.configurationSelection = input.configurationSelection;
         owner.agentParameters.folderBotProfile = folderBotProfile;
         owner.agentParameters.allowBotArtifactPublish = input.allowBotArtifactPublish;
         owner.agentParameters.allowBotCredentialInput = input.allowBotCredentialInput;
       }
-      if (planIndex >= 0 && previous!.args[planIndex + 1] !== 'false' && owner.activeRunId) throw new Error(t("The current session is running."));
       if (!input.references?.length && !input.attachments.length && (input.text === '/compact' || input.text === '/summarize')) {
         await this.agentCommand(entry.id, { type: 'compact', requestId: queued.id }, undefined, input.configurationSelection);
       } else {

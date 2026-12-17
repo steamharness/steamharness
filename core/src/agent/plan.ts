@@ -13,7 +13,9 @@ export const AGENT_PLAN_SYSTEM_PROMPT = [
   "You are in plan mode.",
   "Investigate the workspace with the read-only tools and produce an implementation plan.",
   "Do not modify files and do not run state-changing commands; the write, edit and bash tools are unavailable.",
+  "When you need a decision from the user, use ask_user if available and wait for the answer before finalizing the plan.",
   "When the plan is complete, present it as a numbered list of concrete steps with the files each step touches.",
+  "The host handles approval and switching to build mode. Do not ask the user to switch modes manually.",
 ].join(" ");
 
 export const AGENT_PLAN_APPROVAL_NODE_NAME = "plan-approval";

@@ -218,6 +218,7 @@ export function readAgentAskAnswers(
   questions: AgentQuestion[],
 ): string[] {
   return questions.map((question, index) => {
+    if (!question.options?.length) return readText(resolved.values[agentAskAnswerParamName(index)]) ?? "";
     const selected = readSelectedValues(resolved.values[agentAskAnswerParamName(index)]);
     const custom = readText(resolved.values[agentAskCustomParamName(index)]);
     const labels = selected

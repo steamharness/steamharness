@@ -1162,7 +1162,8 @@ export class DurableAgentSession {
           epoch: entries.filter(entry => entry.kind === "pi.reset" && entry.id < (submission.entry ?? Infinity)).length,
           ...(submission.entry === undefined ? {} : { entryId: submission.entry }), ...(submission.status === "done" ? { answerId: submission.answer } : {}),
           ...(failure ? { reason: typeof object(failure.data).reason === "string" ? String(object(failure.data).reason) : "model_error" } : submission.status === "unanswered" ? { reason: submission.reason } : {}),
-          ...(typeof detail === "string" ? { detail } : {}), items: mode === "steer" ? [] : projectSessionEntries(visible, partial, submission.requestId, allTasks, live?.tools),
+          ...(typeof detail === "string" ? { detail } : {}), items: mode === "steer" ? [] : projectSessionEntries(visible, partial, submission.requestId, allTasks, live?.tools,
+            data.planMode === true && !failure && submission.status === "done" ? submission.answer : undefined),
           ...(mode === "steer" ? {} : { usage: projectSessionUsage(visible, submission.requestId) }) });
       }
       for (const entry of entries) if (entry.kind.startsWith("project.") || entry.kind === "pi.reset" || entry.kind === "pi.compaction") {
@@ -1230,7 +1231,7 @@ function aggregateUsage(usages: readonly Usage[]): TokenUsageAggregate {
 
 /** Reuse the existing output contract: answers stay flat; reasoning and tools stay details. */
 export function projectSessionEntries(entries: readonly EntryRecord[], partial: AssistantMessage | undefined, scope: string,
-  tasks: readonly TaskRecord<JsonValue, JsonValue, JsonValue>[] = [], liveTools: readonly { taskId?: number; details?: unknown }[] = []): RunOutputItemInput[] {
+  tasks: readonly TaskRecord<JsonValue, JsonValue, JsonValue>[] = [], liveTools: readonly { taskId?: number; details?: unknown }[] = [], planAnswerId?: number): RunOutputItemInput[] {
   const items: RunOutputItemInput[] = [];
   const calls = new Map<string, RunOutputItemInput>();
   const deliveries = new Set<string>();
@@ -1250,9 +1251,17 @@ export function projectSessionEntries(entries: readonly EntryRecord[], partial: 
       title: "Web search", content: { tool: "web_search", input: activity.query ? { query: activity.query } : {},
         output: { sources: activity.sources }, status: activity.status, ...(activity.error ? { error: activity.error } : {}) },
       contentType: "json", collapsed: true, metadata: { kind: "agent-part", partType: "tool", status: activity.status } });
+    // Rebuild the same single card on every snapshot, including after Build takes over.
+    const plan = planAnswerId !== undefined && id === String(planAnswerId) && status === "success"
+      && !message.content.some(block => block.type === "toolCall")
+      ? message.content.map(block => block.type === "text" ? block.text : "").join("") : "";
     for (const [index, block] of message.content.entries()) {
       const itemId = `agent-session-${scope}-${id}-${index}`;
-      if (block.type === "text") items.push({ id: itemId, title: "Output", content: block.text, contentType: "markdown", collapsed: false, metadata: { kind: "agent-part", partType: "text", status, ...timing } });
+      if (block.type === "text" && plan.trim()) {
+        if (index === message.content.findIndex(part => part.type === "text")) items.push({ id: itemId, title: "Plan", content: plan,
+          contentType: "markdown", collapsed: false, metadata: { kind: "agent-notice", plan: true, status, ...timing } });
+      }
+      else if (block.type === "text") items.push({ id: itemId, title: "Output", content: block.text, contentType: "markdown", collapsed: false, metadata: { kind: "agent-part", partType: "text", status, ...timing } });
       else if (block.type === "thinking") items.push({ id: itemId, title: "Thinking", content: { text: block.thinking }, contentType: "json", collapsed: true, metadata: { kind: "agent-part", partType: "reasoning", status, ...timing } });
       else if (block.type === "toolCall" && message.stopReason !== "error" && message.stopReason !== "aborted" && message.stopReason !== "pending") {
         const task = toolTasks.get(`${id}:${block.id}`);

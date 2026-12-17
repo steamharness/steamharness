@@ -155,13 +155,14 @@ const PENDING_ASK_STATE_KEY = "agent.pendingAskUser";
 
 interface PendingAskState {
   runId?: string;
+  revisionId?: string;
   requestId: string;
   questions: AgentQuestion[];
   /** The form the user answered, so the answer keeps its labels. */
   request?: UserInputRequest;
 }
 
-async function readPendingAskState(context: NodeContext): Promise<PendingAskState | undefined> {
+async function readPendingAskState(context: NodeContext, revisionId?: string): Promise<PendingAskState | undefined> {
   if (!context.conversation?.enabled) return undefined;
   const state = await context.conversation.getValue();
   const value = state?.values?.[PENDING_ASK_STATE_KEY];
@@ -170,6 +171,7 @@ async function readPendingAskState(context: NodeContext): Promise<PendingAskStat
   }
 
   const record = value as PendingAskState;
+  if (record.revisionId !== revisionId) return;
   if (typeof context.metadata?.["runId"] === "string" && record.runId !== context.metadata["runId"]) return;
   if (typeof record.requestId !== "string") {
     return undefined;
@@ -274,15 +276,13 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
     let delivery: AgentTool | undefined;
     let credentialTool: AgentTool | undefined;
     let credentialUseTool: AgentTool | undefined;
-    let automaticToolApprovals = false;
     try {
-      const planResume = await resolvePlanResume(context, system.input);
-      // A run parks on either a plan awaiting approval or a question awaiting an answer.
-      runInput = planResume ?? await resolveAskResume(context, system.input) ?? system.input;
-      if (planResume?.planResume !== undefined) runInput.requestId = `${system.input.requestId}:plan:${planResume.planResume.requestId}`;
+      runInput = await resolvePlanResume(context, system.input) ?? system.input;
+      // A revision can itself pause for a question. Keep its submission ID and
+      // only resume answers that belong to that revision, never an earlier one.
+      if (!runInput.planResume?.approved) runInput = await resolveAskResume(context, runInput) ?? runInput;
       const permissionPolicy = resolveAgentPermissionPolicySetting(runInput.permissionPolicy ?? this.options.permissionPolicy);
-      automaticToolApprovals = input.hostInput === undefined && agentToolApprovalsAreAutomatic(permissionPolicy);
-      if (automaticToolApprovals) context = autoApproveEnabledTools(context);
+      if (input.hostInput === undefined && agentToolApprovalsAreAutomatic(permissionPolicy)) context = autoApproveEnabledTools(context);
       botFiles = bot ? resolveBotFiles(context) : undefined;
       const canDeliver = bot && input.hostInput === undefined && parseAgentMode(runInput.agent ?? this.options.mode) !== "plan"
         && permissionPolicy !== "read-only"
@@ -351,7 +351,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
       finally { await closeIgnoringFailure(() => system.close()); await closeIgnoringFailure(toolSet?.close); }
       throw error;
     }
-    const host = bindNodeAgentHost(context, this.name, automaticToolApprovals);
+    const host = bindNodeAgentHost(context, this.name, input);
 
     const mode = parseAgentMode(runInput.agent ?? this.options.mode ?? DEFAULT_AGENT_MODE);
     // A plan resume switches this run to build, which the caller's input does
@@ -795,7 +795,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
       ...runtimeOptions,
       modelResolved: true,
       // Restarting a parked turn requires the original question and its identity.
-      askUser: context.conversation?.enabled ? request => requestAgentAskAnswers(context, request) : undefined,
+      askUser: context.conversation?.enabled ? request => requestAgentAskAnswers(context, request, input.planResume?.requestId) : undefined,
     });
   }
 }
@@ -813,11 +813,12 @@ export function createNodeAgentHost(
   input: AgentInput,
 ): AgentHost {
   const automatic = input.hostInput === undefined && agentToolApprovalsAreAutomatic(input.permissionPolicy);
-  return bindNodeAgentHost(automatic ? autoApproveEnabledTools(context) : context, nodeName, automatic);
+  return bindNodeAgentHost(automatic ? autoApproveEnabledTools(context) : context, nodeName, input);
 }
 
-function bindNodeAgentHost(context: NodeContext, nodeName: string, automatic: boolean): AgentHost {
+function bindNodeAgentHost(context: NodeContext, nodeName: string, input: AgentInput): AgentHost {
   const gate = createToolApprovalGate();
+  const userInput = input.hostInput === undefined && context.conversation?.enabled ? context.userInput : undefined;
   return {
     async approveToolCall(request) {
       const botRequestId = currentBotRequestId(context.projectId, context.entryId);
@@ -830,11 +831,9 @@ function bindNodeAgentHost(context: NodeContext, nodeName: string, automatic: bo
       }, botRequestId ? { ...context, metadata: { ...context.metadata, botRequestId } } : context);
     },
 
-    // Auto Approve returns the requested plan without scheduling a Build turn.
-    ...(context.conversation?.enabled && !automatic && {
+    // Tool auto-approval never decides whether the user wants to start Build.
+    ...(userInput && {
       async approvePlan(request) {
-        const userInput = context.userInput;
-        if (userInput === undefined) return { approved: true, requestId: request.requestId };
         return requestAgentPlanApproval(userInput, { requestId: request.requestId, plan: request.plan, context });
       },
     }),
@@ -868,12 +867,14 @@ function bindNodeAgentHost(context: NodeContext, nodeName: string, automatic: bo
 async function requestAgentAskAnswers(
   context: NodeContext,
   request: { requestId: string; questions: AgentQuestion[] },
+  revisionId?: string,
 ): Promise<never> {
   const userInput = context.userInput;
   const ask = createAgentAskRequest({ requestId: request.requestId, questions: request.questions });
 
   await context.conversation?.setValue(PENDING_ASK_STATE_KEY, {
     runId: typeof context.metadata?.["runId"] === "string" ? context.metadata["runId"] : undefined,
+    revisionId,
     requestId: request.requestId,
     questions: request.questions,
     request: ask,
@@ -909,7 +910,7 @@ async function resolveAskResume(
   context: NodeContext,
   input: AgentInput,
 ): Promise<AgentInput | undefined> {
-  const pending = await readPendingAskState(context);
+  const pending = await readPendingAskState(context, input.planResume?.requestId);
   if (pending === undefined) {
     return undefined;
   }
@@ -983,6 +984,7 @@ async function resolvePlanResume(
   const decision = readAgentPlanDecision(resolved);
   return {
     ...input,
+    requestId: `${input.requestId}:plan:${decision.requestId}`,
     prompt: pending.plan,
     agent: decision.approved ? "build" : "plan",
     planResume: decision,

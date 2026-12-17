@@ -13,7 +13,7 @@ import { createServerRuntimePersistence, emptyRuntimeRecord, type RuntimeHistory
 
 const [directory, scenario, phase] = process.argv.slice(2) as [string, string, string];
 const withFixtureSettings = <T>(run: () => T): T => scenario.startsWith("approval")
-  ? withUserSettings({ agent: { permissionPolicy: "workspace" } }, run) : run();
+  ? withUserSettings({ agent: { permissionPolicy: scenario === "approval" ? "auto" : "workspace" } }, run) : run();
 const faux = ai.fauxProvider({ models: [{ id: "fixture", contextWindow: 100_000, maxTokens: 1_000 }],
   ...(scenario === "blocks" ? { tokensPerSecond: 100, tokenSize: { min: 8, max: 8 } } : {}),
 });

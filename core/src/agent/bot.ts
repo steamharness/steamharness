@@ -7,7 +7,7 @@ import path from 'node:path';
 import { localProjectDirectory, prepareLocalDirectory } from '@steamharness/project-manifest/node';
 import { resolveExecutionAccountDirectory } from '../local-storage-account';
 import type { NodeContext } from "../types/index";
-import type { BotExecutorDefinition, ConversationDefinition, BotParamDeclaration, ExecutorContext, ParamResolveResult, ParamResolverContext } from "../executor/types";
+import type { BotExecutorDefinition, ConversationDefinition, BotParamDeclaration, ExecutorContext, ParamDefinition, ParamResolveResult, ParamResolverContext } from "../executor/types";
 import type { AgentInput, AgentOutputPayload, AgentProjectOptions, AgentToolSet } from "./types";
 import type { AgentSessionOptions, AgentSessionSnapshot } from "./session-types";
 import { normalizeToolPermissionDefinitions, type ToolPermissionDefinition } from "../tool-permissions/index";
@@ -47,6 +47,7 @@ async function initialBotWorkdir(context: NodeContext, base?: string, selected?:
 }
 
 const BOT_INPUT_MODEL_KEY = "steamharness.bot.model-selection";
+const BOT_INPUT_MODE_KEY = "steamharness.bot.mode-selection";
 
 function botModelSelection({ provider, model }: AgentInput): string {
   return JSON.stringify([provider, model]);
@@ -98,7 +99,7 @@ const definitions = new WeakSet<object>();
 export function isDefinedBot(value: object): boolean { return definitions.has(value); }
 
 /** Shared by the source inspector and runtime. */
-export function botConversationDefaults(engine: BotEngine, options: BotConversationOptions = {}): ConversationDefinition {
+export function botConversationDefaults(engine: BotEngine, options: BotConversationOptions = {}, fields: ParamDefinition[] = []): ConversationDefinition {
   if (!options || typeof options !== "object" || Array.isArray(options)) invalid("Bot conversation settings must be an object.");
   assertConversationPresentation(options.collapseIntermediate);
   if (options.recovery?.startup !== undefined && !["automatic", "manual"].includes(options.recovery.startup)) invalid("Bot recovery.startup must be automatic or manual.");
@@ -109,6 +110,15 @@ export function botConversationDefaults(engine: BotEngine, options: BotConversat
   const { recovery, ...presentation } = options;
   if (engine === "llm" && (recovery !== undefined || options.attachments?.files || options.attachments?.videos)) {
     invalid("LLM Bots do not support automatic recovery, file or video attachments.");
+  }
+  assertConversationCommands(presentation.commands, fields);
+  assertConversationFooter(presentation.footer, fields);
+  assertConversationUserInput(presentation.userInput, fields);
+  if (engine === "agent" && presentation.userInput?.effects === undefined
+    && fields.some(field => field.name === "plan" && field.fixedValue === undefined)) {
+    presentation.userInput = { ...presentation.userInput, effects: [
+      { when: { type: "agent-plan-approval", values: { decision: "approve" } }, params: { plan: "false" } },
+    ] };
   }
   return { engine, attachments: { images: true }, ...presentation, collapseIntermediate: options.collapseIntermediate ?? true,
     ...(engine === "agent" ? { recovery: { enabled: true, startup: recovery?.startup ?? "automatic" }, durable: { enabled: true } } as const : {}),
@@ -160,9 +170,8 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
   if (options.engine === "llm") {
     for (const key of ["agent", "memory"]) if (Object.hasOwn(options, key)) invalid(`Bot ${key} requires engine: "agent".`);
     assertBotLLMOptions(options.llm);
-    const conversation = botConversationDefaults("llm", options.conversation);
     const params = botParams("llm", options.llm, options.params);
-    assertBotPresentation(conversation, params);
+    const conversation = botConversationDefaults("llm", options.conversation, normalizeProjectParamDeclarations(params).params);
     const definition = createLLMBot(options, params, conversation);
     definitions.add(definition);
     Object.freeze(definition.workflow);
@@ -178,8 +187,7 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
   const params = botParams("agent", agent, options.params);
   const lockedModel = fixedAgentModel(params);
   const memoryDefaultEnabled = botMemoryDefault(options.memory);
-  const conversation = botConversationDefaults("agent", options.conversation);
-  assertBotPresentation(conversation, params);
+  const conversation = botConversationDefaults("agent", options.conversation, normalizeProjectParamDeclarations(params).params);
   const current = new AsyncLocalStorage<{ input: Input; workdir: string; allowedDirectories?: string[]; executor?: ExecutorContext }>();
   const inputContexts = new WeakMap<object, ExecutorContext>();
   // Two accounts can load this module and use identical conversation and request IDs.
@@ -193,22 +201,23 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
     return tracker;
   }
   const completionKey = (requestId: string, context: NodeContext) => `steamharness.bot.completion:${JSON.stringify([context.projectId, context.entryId, context.actor?.userId, context.conversation.conversationId, requestId])}`;
-  async function readPreparedInput(requestId: string, context: NodeContext, expectedModel?: string): Promise<Input | undefined> {
+  async function readPreparedInput(requestId: string, context: NodeContext, expected?: AgentInput): Promise<Input | undefined> {
     const saved = (await context.conversation.getValue()).values[`steamharness.bot.input:${requestId}`] as
-      (Input & { [BOT_INPUT_MODEL_KEY]?: string }) | undefined;
+      (Input & { [BOT_INPUT_MODEL_KEY]?: string; [BOT_INPUT_MODE_KEY]?: AgentInput["agent"] }) | undefined;
     if (!saved) return;
-    const { [BOT_INPUT_MODEL_KEY]: selection, ...input } = saved;
-    // Older prepared inputs record only the model that the hook returned.
-    if (expectedModel !== undefined && (selection ?? botModelSelection(input)) !== expectedModel) return;
+    const { [BOT_INPUT_MODEL_KEY]: selection, [BOT_INPUT_MODE_KEY]: mode, ...input } = saved;
+    // Older records have only the mode returned by the hook.
+    if (expected && ((selection ?? botModelSelection(input)) !== botModelSelection(expected)
+      || (mode ?? input.agent ?? agent.mode ?? "build") !== (expected.agent ?? agent.mode ?? "build"))) return;
     return applyFolderAgentInput(applyAgentProjectFixedValues(input, params) as Input, context, lockedModel);
   }
   async function prepare(input: AgentInput, context: NodeContext, workdir: string, executor: ExecutorContext | undefined, reuse: boolean): Promise<Input> {
     const requestId = input.requestId ?? String(context.metadata?.runId ?? randomUUID());
     const key = `steamharness.bot.input:${requestId}`;
     const persist = !!options.prepareInput && input.hostInput === undefined;
-    // The durable owner reuses the original request ID when the composer changes models.
-    // Compare the pre-hook selection so reconnecting to the same model keeps a hook's overrides.
-    const selection = persist ? botModelSelection(applyAgentProjectFixedValues(input, params)) : undefined;
+    // A composer change can reattach the original owner ID. Compare pre-hook
+    // selections so a real reconnect still preserves the project's overrides.
+    const selection = persist ? applyAgentProjectFixedValues(input, params) : undefined;
     const saved = persist && reuse ? await readPreparedInput(requestId, context, selection) : undefined;
     if (saved) return { ...saved, workdir: path.resolve(workdir, saved.workdir?.trim() || '.') };
     const scoped = { ...input, workdir, allowedDirectories: context.folderContext ? undefined : input.allowedDirectories?.slice() };
@@ -219,7 +228,9 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
     context.abortSignal?.throwIfAborted();
     const result = applyFolderAgentInput({ ...applyAgentProjectFixedValues(prepared, params), requestId,
       workdir: path.resolve(workdir, prepared.workdir?.trim() || '.') } as Input, context, lockedModel);
-    if (selection !== undefined) await context.conversation.setValue(key, { ...result, [BOT_INPUT_MODEL_KEY]: selection });
+    if (selection !== undefined) await context.conversation.setValue(key, {
+      ...result, [BOT_INPUT_MODEL_KEY]: botModelSelection(selection), [BOT_INPUT_MODE_KEY]: selection.agent ?? agent.mode ?? "build",
+    });
     return result;
   }
   async function complete(requestId: string, output: AgentOutputPayload, context: NodeContext, retry = false): Promise<void> {
@@ -351,13 +362,6 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
   definitions.add(definition);
   Object.freeze(workflow);
   return Object.freeze(definition);
-}
-
-function assertBotPresentation(conversation: ConversationDefinition, params: BotParamDeclaration[]) {
-  const fields = normalizeProjectParamDeclarations(params).params;
-  assertConversationCommands(conversation.commands, fields);
-  assertConversationFooter(conversation.footer, fields);
-  assertConversationUserInput(conversation.userInput, fields);
 }
 
 interface CompletionState { output?: AgentOutputPayload; notified: boolean; error?: string }

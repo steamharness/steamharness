@@ -56,6 +56,7 @@ const RunDoc = defineDocFamily({
 });
 export interface DurableAgentState {
   systemPrompt: string;
+  planMode?: boolean;
   model: Model<Api>;
   thinkingLevel: string;
   tools: AgentTool[];
@@ -401,7 +402,7 @@ export class DurableAgent {
       if (typeof role?.definition?.systemPrompt !== "string") {
         const prepared = await this.session?.botSystemPromptFor(input.conversationId);
         if (prepared === undefined) return this.state.systemPrompt;
-        return [this.state.systemPrompt.startsWith(AGENT_PLAN_SYSTEM_PROMPT) ? AGENT_PLAN_SYSTEM_PROMPT : "", prepared, builtinSkills, this.options.botGuidance].filter(Boolean).join("\n\n");
+        return [this.state.planMode ? AGENT_PLAN_SYSTEM_PROMPT : "", prepared, builtinSkills, this.options.botGuidance].filter(Boolean).join("\n\n");
       }
       return [role.definition.systemPrompt, builtinSkills, this.options.botGuidance].filter(Boolean).join("\n\n");
     }, { tag: false });
@@ -679,7 +680,7 @@ export class DurableAgent {
         if (!await tx.submissionByRequest(root.id, requestId)) await deferAgentNotifications(tx, root.id);
       }, context);
       const submission = resuming ? undefined : await root.submit({ type: "input", content, requestId, whenBusy: "reject",
-        ...(this.session ? { entry: { kind: "project.input", data: { requestId, mode: "reject" } } } : {}) }, context);
+        ...(this.session ? { entry: { kind: "project.input", data: { requestId, mode: "reject", ...(this.state.planMode && { planMode: true }) } } } : {}) }, context);
       this.commandReady.resolve();
       harness.resume();
       if (resuming) {

@@ -114,6 +114,8 @@ Set `conversation.collapseIntermediate` explicitly to `true` or `false` to contr
 
 The current run resumes with its original arguments without replaying completed steps. Effects apply once per accepted request, never for failed submissions, and older parameter refreshes cannot overwrite them. Later matching rules win for the same parameter. For example, an ordinary review node can declare `{ when: { nodeName: "review", values: { accepted: true } }, params: { webSearch: "false" } }` without host-specific business logic.
 
+If an Agent Bot has a switchable `plan` parameter and omits `conversation.userInput.effects`, approving a plan turns off Plan mode in the composer. Subsequent messages use Build. A custom `effects` array replaces this default. Include the `agent-plan-approval` rule from the example above to keep the automatic switch.
+
 Project Assistant defaults to Build and uses a single `/plan` toggle. Its `createInput` maps `paramValues.plan === "true"` to `agent: "plan"` and the footer displays "Plan mode"; executing it again restores Build and hides the notice. `/export` exports every message and execution record in the current session. `/compact` immediately runs Core Agent's real context summarization, displays running and completed or failed states, and persists the summary as the context for subsequent turns while retaining the original conversation body.
 
 ## `ParamStatePatch`

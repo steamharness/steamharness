@@ -1076,7 +1076,7 @@ Bot 的最终答案 item 固定为 `agent-answer`；OpenAI 适配器使用相同
 - `effort` 取 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`（也接受 `ultra`，等同 `max`）；超出模型支持范围时自动收敛到该模型支持的档位。**空字符串表示「交给模型决定」**，pi 用「不指定任何档位」来表达它——也就是 `off`：OpenAI 类端点因此收不到 `reasoningEffort`，与内置 OpenCode 项目的「Model default」一致；对 Anthropic 这一类则会把 `thinking` 显式关掉，想保留推理就挑一个具体档位。完全不传（`undefined`）才表示「没有选择」，本轮沿用运行时/项目自己的档位，无法识别的档位名同样回落到它。
 - `agent` 取 `"build"`（默认，直接执行）或 `"plan"`（只调研并给出计划）。在启用会话且宿主提供用户输入时，plan 模式结束后通过 `user_input_required` 请求批准；批准后按原运行恢复执行。
   plan 模式下这一轮的正文**就是计划**，因此它只渲染成一条 `Plan` 行，不会再出现在主回答正文里（两处都渲染会让同一段文字显示两遍）；plan 轮的 conversation 消息取这条 Plan 行的内容。
-  plan 轮的批准请求与内置 OpenCode 项目一致：一个 `decision` 单选（按计划执行 / 先不执行，各自带说明）加一个 `instructions` 文本框（补充要求，可选）。批准后会暂停并在**同一会话**里以 build 模式带着计划原文继续执行——计划会随恢复提示一起重发，中途发生压缩也不会丢。**拒绝不会结束会话**：它保持 plan 模式，把补充要求与这份计划一起交回计划 agent 修订一版（因此不会改动任何文件，但会再产生一轮模型调用）。待批准的计划存在 conversation value `agent.pendingPlanApproval` 里，恢复时按它取回。
+  Plan 完成后暂停，批准请求包含 `decision` 单选（按计划执行 / 先不执行）和可选的 `instructions` 文本框。批准后在同一会话里切换到 Build，恢复提示会带上计划原文。选择修改时仍用 Plan，根据补充要求修订并再次等待确认。待批准的计划保存在 `agent.pendingPlanApproval`。Agent Bot 的 `plan` 参数可切换且未声明 `conversation.userInput.effects` 时，批准后默认把后续输入的 `plan` 设为 `"false"`；自定义 `effects` 时需显式保留上面的 `agent-plan-approval` 规则才能同步切换。
 - `permissionPolicy` 取 `"inherit"`、`"read-only"`、`"workspace"`（省略时默认）或 `"auto"`；`inherit` 按上文优先级解析用户快照。`read-only` 隐藏写入与命令工具；`workspace` 中内置文件和检索工具只能访问工作区及 `allowedDirectories`；`auto` 允许访问工作区外的路径。本地 Agent 走 Core 工具审批时，有效权限为 `auto` 则直接执行所有已启用的工具，不改写保存的工具设置，也不解除禁用或宿主权限上限。
   > **`bash` 不受路径限制。** 命令以宿主进程的身份在 `workdir` 里执行，`cwd` 只是工作目录而不是沙箱，命令本身可以读写工作区之外的任何位置；`read-only` 之所以更严，是因为它根本不暴露 `bash`。要限制命令的影响范围，只能靠宿主侧的沙箱，不要指望 `permissionPolicy`。参数面板上那句「工作区之外的路径一律拒绝」指的是文件类工具，**不要**据此认为命令也被关在工作区里。
 - `hostInput` 用于「宿主自己保管这一轮的消息历史」的场景（OpenAI / Responses 网关就是这样）：带上它的一轮**不写 conversation 消息，也不读写下面这份 agent 记录**，与内置 Bot 项目在 `input.openai !== undefined` 时的处理一致。项目从 `steamharness.readOpenAIConversationHostInput(context)` 拿到宿主输入时，把它一并放进 `AgentInput` 即可。
@@ -1585,7 +1585,7 @@ Kanban entry 相对聚合根；Workflow/Conversation entry 相对 entry.root。
 
 Bot 的 `conversation.collapseIntermediate` 默认 true：成功后收起中间过程，保留最终答案；false 保留过程。它只控制呈现，不删除历史或改变输出。输入钩子可能在宿主恢复时重新调用，应保持幂等；完成通知按稳定 requestId 去重。
 
-本地 Bot 的有效权限为「自动批准」时，所有已启用的工具直接执行。在其他权限模式下，需要在 Build 中也逐次确认的操作可声明 `tools[].approvalMode: "always"` 与 `autoApprove: false`；允许免确认的查询可设 `autoApprove: true`。本地 Agent 在自动批准下返回 Plan 结果，不弹计划审批，也不会自行开始 Build。
+本地 Bot 的有效权限为「自动批准」时，所有已启用的工具直接执行。在其他权限模式下，需要在 Build 中也逐次确认的操作可声明 `tools[].approvalMode: "always"` 与 `autoApprove: false`；允许免确认的查询可设 `autoApprove: true`。自动批准不代替用户回答 `ask_user` 或确认计划。交互式 Agent Bot 等待用户确认后才在同一会话中切换到 Build 并执行计划。
 
 `collapseIntermediate` 是会话展示字段，控制完成后是否折叠中间过程。
 

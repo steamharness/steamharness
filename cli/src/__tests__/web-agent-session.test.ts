@@ -748,7 +748,7 @@ it('captures configured model names for durable follow-ups without relabeling co
   await f.finish();
 });
 
-it('starts a newly enabled Plan workflow with the new input and its approval lifecycle', async () => {
+it('starts each Plan workflow with the new input and its own approval lifecycle', async () => {
   const f = fixture(); await f.start();
   f.controller!.project.fields.push({ name: 'plan', flag: '--plan', type: 'string' });
   await f.controller!.send({ text: 'Plan the new task', params: { model: 'two', plan: 'true' }, attachments: [] });
@@ -756,6 +756,10 @@ it('starts a newly enabled Plan workflow with the new input and its approval lif
   expect(vi.mocked(f.runtime.run).mock.calls[1][0]).toMatchObject({ resumeAgent: false, args: ['--model', 'two', '--plan', 'true', '--message', 'Plan the new task'] });
   expect(f.controller!.current.messages.at(-2)?.content).toBe('Plan the new task');
   expect(f.runtime.agentControl).not.toHaveBeenCalled();
+  await f.finish();
+  await f.controller.send({ text: 'Another plan', params: { model: 'two', plan: 'true' }, attachments: [] });
+  await vi.waitFor(() => expect(f.runs).toHaveLength(3));
+  expect(vi.mocked(f.runtime.run).mock.calls[2][0]).toMatchObject({ resumeAgent: false, args: ['--model', 'two', '--plan', 'true', '--message', 'Another plan'] });
   await f.finish();
 });
 

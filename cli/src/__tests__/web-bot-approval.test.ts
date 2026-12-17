@@ -9,6 +9,94 @@ import { startEntryWebServer } from './web-test-storage';
 import { testDataDirectory } from './test-data-directory';
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 
+it('pauses for questions and plan revisions under Auto approve, then builds in the same durable conversation', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'bot-plan-approval-'));
+  let app: Awaited<ReturnType<typeof startEntryWebServer>> | undefined;
+  const calls: { tools: string[]; messages: string }[] = [];
+  const server = createServer(async (request, response) => {
+    const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    calls.push({ tools: body.tools.map((tool: { function: { name: string } }) => tool.function.name), messages: JSON.stringify(body.messages) });
+    const ask = calls.length === 1;
+    const delta = ask ? { tool_calls: [{ index: 0, id: 'ask', type: 'function', function: { name: 'ask_user',
+      arguments: JSON.stringify({ questions: [{ question: 'Which directory?' }] }) } }] }
+      : { content: ['First plan', 'Revised plan', 'Built', 'Follow-up', 'Another plan'][calls.length - 2] ?? 'Unexpected call' };
+    const chunk = (delta: unknown, finish_reason: string | null) => `data: ${JSON.stringify({ id: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.end(chunk({ role: 'assistant', ...delta }, null) + chunk({}, ask ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    await mkdir(path.join(directory, 'node_modules'));
+    await symlink(await resolveHarnessRoot(), path.join(directory, 'node_modules/steamharness'), process.platform === 'win32' ? 'junction' : 'dir');
+    await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({ id: crypto.randomUUID(), name: 'Planning', version: '1.0.0', type: 'module', devDependencies: { steamharness: await resolveHarnessVersion() },
+      defaultEntry: 'main', entries: [{ entryId: 'main', type: 'bot', name: 'Planning', root: '.', entry: 'index.ts' }] }));
+    await writeFile(path.join(directory, 'index.ts'), `
+      export const executor = steamharness.defineBot({
+        engine: 'agent', agent: { provider: 'openai', model: 'fixture', apiKind: 'openai-completions', apiKey: 'offline',
+          baseUrl: 'http://127.0.0.1:${(server.address() as { port: number }).port}/v1', paramOptions: { fields: { provider: false, model: false } } },
+        prepareInput(input) { return { ...input, systemPrompt: 'Project instructions' }; },
+      });`);
+    const options = { projectDir: directory, dataDir: testDataDirectory(directory),
+      host: { surface: 'editor' as const, userSettings: { agent: { permissionPolicy: 'auto' as const } } } };
+    app = await startEntryWebServer(options);
+    const post = async (message: object) => {
+      const token = new URL(app!.url).hash.slice('#session='.length);
+      const response = await fetch(`${app!.origin}/api/message`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(message) });
+      expect(response.status, await response.text()).toBe(200);
+    };
+    const current = () => app!.controller.current;
+    const answer = () => current().messages.at(-1)!;
+    const plans = () => answer().items?.filter(item => item.metadata?.plan).map(item => item.content);
+    const waiting = async (type: string) => {
+      await expect.poll(() => !current().activeRunId && answer()?.pendingInput?.metadata?.type, { timeout: 12_000 }).toBe(type);
+      expect(answer().status).toBe('waiting_for_input');
+    };
+    const resume = (values: object) => post({ type: 'resume', messageId: answer().id, requestId: answer().pendingInput!.requestId, values });
+    await post({ type: 'send', text: 'Plan changes', params: { plan: 'true' }, attachments: [] });
+    await waiting('agent-ask');
+    const id = current().id;
+    expect(plans()).toEqual([]);
+    await resume({ question_1: 'source-folder' });
+    await waiting('agent-plan-approval');
+    expect(calls[1].messages).toContain('source-folder');
+    expect(plans()).toEqual(['First plan']);
+    const first = answer().pendingInput!.requestId;
+    await resume({ decision: 'decline', instructions: 'Include tests' });
+    await waiting('agent-plan-approval');
+    expect(answer().pendingInput!.requestId).not.toBe(first);
+    expect(calls[2].messages).toContain('Include tests');
+    expect(plans()).toEqual(['First plan', 'Revised plan']);
+    for (const call of calls) {
+      expect(call.tools).toContain('ask_user');
+      expect(call.tools.filter(name => ['write', 'edit', 'bash'].includes(name))).toEqual([]);
+    }
+    await resume({ decision: 'approve' });
+    await expect.poll(() => answer().content, { timeout: 12_000 }).toBe('Built');
+    expect(answer().pendingInput).toBeUndefined();
+    expect(current().parameterValues?.[''].plan).toBe('false');
+    expect(calls[3].messages).toContain('Execute the approved plan');
+    expect(calls[3].messages).toContain('Revised plan');
+    expect(current().messages).toHaveLength(2);
+    await app.close(); app = await startEntryWebServer(options);
+    expect(current().id).toBe(id);
+    expect(plans()).toEqual(['First plan', 'Revised plan']);
+    await post({ type: 'send', text: 'Continue', params: { plan: 'false' }, attachments: [] });
+    await expect.poll(() => answer().content, { timeout: 12_000 }).toBe('Follow-up');
+    for (const call of calls.slice(3)) {
+      expect(call.tools).not.toContain('ask_user');
+      expect(call.tools).toEqual(expect.arrayContaining(['write', 'edit', 'bash']));
+    }
+    await post({ type: 'send', text: 'Plan again', params: { plan: 'true' }, attachments: [] });
+    await waiting('agent-plan-approval');
+    expect(plans()).toEqual(['Another plan']);
+    expect(calls).toHaveLength(6);
+  } finally {
+    await app?.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 60_000);
+
 it.each(['approve', 'reject', 'auto'] as const)('handles %s for a Bot tool requiring approval without changing the earlier answer', async decision => {
   const automatic = decision === 'auto', approved = decision !== 'reject';
   const directory = await mkdtemp(path.join(os.tmpdir(), 'bot-write-approval-'));

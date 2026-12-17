@@ -48,7 +48,7 @@ import {
   type AgentApiKind,
   type PiRuntime,
 } from "./pi";
-import { createAskUserTool, createBuiltinAgentTools, type AgentToolScope, type TypeboxLike } from "./tools";
+import { createAskUserTool, createBuiltinAgentTools, MUTATING_AGENT_TOOL_NAMES, type AgentToolScope, type TypeboxLike } from "./tools";
 import type {
   AgentEffort,
   AgentContextUsage,
@@ -874,6 +874,7 @@ function applyRunConfiguration(
   options: AgentRuntimeInternalOptions,
 ): void {
   agent.state.thinkingLevel = clampThinkingLevel(pi, parsed.effort);
+  agent.state.planMode = parsed.agent === "plan";
   // Plan mode leads: its read-only contract must not be talked out of by a
   // caller's persona, so the persona is appended rather than substituted.
   const systemPrompt = parsed.agent === "plan"
@@ -889,7 +890,9 @@ function applyRunConfiguration(
   // Built from the run's own scope rather than from the runtime's: a run that
   // names its own `workdir` or `allowedDirectories` means those to be what its
   // tools may touch, and a set built once at construction would ignore both.
-  if (options.botFiles && parsed.agent === "plan") active.delete("bash");
+  if (parsed.agent === "plan") {
+    for (const name of MUTATING_AGENT_TOOL_NAMES) active.delete(name);
+  }
   const allTools = createAgentTools(pi, {
     workdir: parsed.workdir,
     allowedDirectories: parsed.allowedDirectories,

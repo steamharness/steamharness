@@ -67,6 +67,20 @@ test("Conversation footer definitions reject missing and contradictory parameter
   }
 });
 
+test("only a switchable Agent Plan field gets the default effect on approval", () => {
+  const userInput = { hideComposer: false };
+  const bot = defineBot({ engine: "agent", conversation: { userInput } });
+  assert.deepEqual(bot.conversation?.userInput, { hideComposer: false, effects: [
+    { when: { type: "agent-plan-approval", values: { decision: "approve" } }, params: { plan: "false" } },
+  ] });
+  assert.deepEqual(userInput, { hideComposer: false });
+  assert.deepEqual(defineBot({ engine: "agent", conversation: { userInput: { effects: [] } } }).conversation?.userInput?.effects, []);
+  for (const plan of [false, { fixedValue: "true" }] as const) {
+    assert.equal(defineBot({ engine: "agent", agent: { paramOptions: { fields: { plan } } } }).conversation?.userInput, undefined);
+  }
+  assert.equal(defineBot({ engine: "llm", llm: {} }).conversation?.userInput, undefined);
+});
+
 test("Conversation user input configures composer visibility and generic parameter effects", () => {
   const userInput = { hideComposer: false, effects: [{ when: { type: "review", nodeName: "confirm", values: { accepted: true, tags: ["ready"] } }, params: { webSearch: "false" } }] };
   const definition = { agent: { paramOptions: { fields: { plan: false as const } } }, params };
