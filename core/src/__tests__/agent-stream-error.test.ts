@@ -19,6 +19,22 @@ test("empty 429s back off longer than ordinary transport errors without classify
   assert.equal(providerRetryDelay(failure('429 {"error":{"type":"billing_hard_limit_reached"}}'), 1), false);
 });
 
+test("structured usage limits stop immediately while request throttles still retry", async () => {
+  for (const detail of [
+    { code: "USAGE_LIMIT_EXCEEDED", message: 'error: code=429 reason="DAILY_LIMIT_EXCEEDED" message="daily usage limit exceeded" metadata=map[]' },
+    { type: "weekly_limit_exceeded" }, { code: "MONTHLY_LIMIT_EXCEEDED" }, { reason: "DAILY_LIMIT_EXCEEDED" },
+    { code: "RATE_LIMIT_EXCEEDED", message: "DAILY_LIMIT_EXCEEDED" },
+  ]) {
+    let calls = 0;
+    const result = await retryAssistantResponse(async () => ++calls === 1 ? fauxAssistantMessage([], {
+      stopReason: "error", errorMessage: `provider API error (429): ${JSON.stringify({ error: detail })}`,
+    }) : fauxAssistantMessage("Recovered"), undefined, 0);
+    const transient = detail.code === "RATE_LIMIT_EXCEEDED";
+    assert.equal(calls, transient ? 2 : 1);
+    assert.equal(result.stopReason, transient ? "stop" : "error");
+  }
+});
+
 test("Retry-After accepts seconds and HTTP dates but ignores invalid and expired dates", () => {
   const now = Date.UTC(2026, 0, 1);
   assert.equal(readRetryAfterMs("30", now), 30_000);

@@ -4,6 +4,11 @@ import { readRetryAfterMs } from "../provider/llm/retry-after";
 
 type ThrottledMessage = AssistantMessage & { projectRetryAfterMs?: number };
 
+const QUOTA_CODES = new Set([
+  "INSUFFICIENT_QUOTA", "BILLING_HARD_LIMIT_REACHED", "USAGE_LIMIT_EXCEEDED",
+  "DAILY_LIMIT_EXCEEDED", "WEEKLY_LIMIT_EXCEEDED", "MONTHLY_LIMIT_EXCEEDED",
+]);
+
 /** SDK adapters throw on 429 before calling onResponse. Capture only the delay,
  * scoped to one attempt, without replacing an embedding host's transport. */
 export function observeProviderThrottle(api: Api, options?: SimpleStreamOptions) {
@@ -57,7 +62,7 @@ export function providerThrottle(message: ThrottledMessage): { retryAfterMs: num
     try {
       const body = JSON.parse(error.detail.replace(/^429\s+/, ""));
       const detail = body?.error ?? body;
-      exhausted = [detail?.code, detail?.type].some(code => code === "insufficient_quota" || code === "billing_hard_limit_reached");
+      exhausted = [detail?.code, detail?.type, detail?.reason].some(code => typeof code === "string" && QUOTA_CODES.has(code.toUpperCase()));
     } catch { /* Old relays can return a 429 with no body. */ }
   }
   return { retryAfterMs: message.projectRetryAfterMs ?? 0, exhausted };

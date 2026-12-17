@@ -25,7 +25,8 @@ For an ordinary Agent, wait for the current `run()` to finish before calling aga
 | --- | --- |
 | Network error before the model produces output | Exponential backoff with a maximum of eight seconds per wait |
 | HTTP 429 while generating a response | Wait at least until the time or delay in `Retry-After`, up to 120 seconds. Without a valid delay, waits start at about two seconds by default and increase to at most 60 seconds each |
-| HTTP 429 with `insufficient_quota`, `billing_hard_limit_reached`, or a requested wait over 120 seconds | Stop automatic retries. Check your plan or balance for quota errors. For a long wait, try again after the time the service specified |
+| HTTP 429 reports an exhausted daily, weekly, or monthly quota, or returns `USAGE_LIMIT_EXCEEDED`, `insufficient_quota`, or `billing_hard_limit_reached` | Stop automatic retries. Check your plan or balance and try again after the quota resets. Switching to another model that shares the quota won't help |
+| HTTP 429 requests a wait over 120 seconds | Stop automatic retries. Try again after the time the service specified |
 | Provider identifies a rejected request parameter in an HTTP 400 response | Keep the original error without resending the same request. Context overflow and search parameter compatibility are handled separately |
 | Failure after partial text | Keep committed text and tool results; durable execution continues with at most 10 connection recoveries |
 | `max_output_tokens` reached | Continue from preserved text with a separate budget of two; exhaustion asks for a larger `maxTokens` or a smaller request |

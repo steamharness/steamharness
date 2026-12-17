@@ -28,11 +28,11 @@ function retryAfterHeader(value?: string | null): string | undefined {
 
 // Never echo provider text or arbitrary codes to a project. Only recognize a
 // definite quota rejection, with bounded reads even for chunked error pages.
-async function exhaustedModelQuota(response: Response, signal: AbortSignal): Promise<boolean> {
-  if (!response.body) return false;
+async function modelQuotaMessage(response: Response, signal: AbortSignal): Promise<string | undefined> {
+  if (!response.body) return;
   if (!/^application\/json\b/i.test(response.headers.get('content-type') ?? '')) {
     await response.body.cancel().catch(() => {});
-    return false;
+    return;
   }
   try {
     const body = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream,
@@ -40,13 +40,26 @@ async function exhaustedModelQuota(response: Response, signal: AbortSignal): Pro
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of body) {
-      if ((size += chunk.length) > 8_192) return false;
+      if ((size += chunk.length) > 8_192) return;
       chunks.push(chunk);
     }
     const data = JSON.parse(Buffer.concat(chunks).toString());
     const error = data?.error ?? data;
-    return [error?.code, error?.type].some(code => code === 'insufficient_quota' || code === 'billing_hard_limit_reached');
-  } catch { return false; }
+    const codes = [error?.code, error?.type, error?.reason].filter((value): value is string => typeof value === 'string')
+      .map(value => value.toUpperCase());
+    // Some gateways only include the window in a structured reason inside the
+    // message. Never treat free-form text alone as proof of exhausted quota.
+    if (codes.includes('USAGE_LIMIT_EXCEEDED') && typeof error.message === 'string') {
+      const reason = /\breason="((?:DAILY|WEEKLY|MONTHLY)_LIMIT_EXCEEDED)"/.exec(error.message)?.[1];
+      if (reason) codes.push(reason);
+    }
+    if (codes.includes('DAILY_LIMIT_EXCEEDED')) return t('Daily model quota exhausted. Try again after it resets.');
+    if (codes.includes('WEEKLY_LIMIT_EXCEEDED')) return t('Weekly model quota exhausted. Try again after it resets.');
+    if (codes.includes('MONTHLY_LIMIT_EXCEEDED')) return t('Monthly model quota exhausted. Try again after it resets.');
+    if (codes.some(code => ['USAGE_LIMIT_EXCEEDED', 'INSUFFICIENT_QUOTA', 'BILLING_HARD_LIMIT_REACHED'].includes(code))) {
+      return t('Model quota exhausted. Check your plan or balance.');
+    }
+  } catch { /* Unknown or incomplete errors still use the temporary throttle policy. */ }
 }
 
 class ProjectPermissionError extends Error {
@@ -282,11 +295,11 @@ export async function projectAccess(options: AccessOptions) {
       if (requestSignal.aborted) return forbidden();
       response=await modelFetch(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal});
       if (response.status === 429) {
-        const exhausted = await exhaustedModelQuota(response, requestSignal);
+        const quotaMessage = await modelQuotaMessage(response, requestSignal);
         if (requestSignal.aborted) return forbidden();
         const delay = retryAfterHeader(response.headers.get('retry-after'));
-        const code = exhausted ? 'insufficient_quota' : 'rate_limit_exceeded';
-        const message = exhausted ? t('Model quota exhausted. Check your plan or balance.') : t('Too many model requests. Try again later.');
+        const code = quotaMessage ? 'insufficient_quota' : 'rate_limit_exceeded';
+        const message = quotaMessage ?? t('Too many model requests. Try again later.');
         res.writeHead(429, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...(delay && {'Retry-After':delay})});
         res.end(JSON.stringify({error:{code,message}}));
         return;

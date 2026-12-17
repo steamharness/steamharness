@@ -277,6 +277,32 @@ test('model throttling forwards only a validated retry delay and a safe error co
   }
 });
 
+test('model quota windows survive the relay in both languages without leaking provider text',async t=>{
+  const f=fixture(t);
+  let body;
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>true,fetcher:async()=>Response.json(body,{status:429})});
+  const [model]=relay.settings(settings).agent.models;
+  t.after(()=>mod.exports.configureLocalization({},'en'));
+  for(const zh of [true,false]) {
+    mod.exports.configureLocalization(zh?chinese:{},zh?'zh-CN':'en');
+    for(const [detail,expected] of [
+      [{code:'USAGE_LIMIT_EXCEEDED',message:'error: code=429 reason="DAILY_LIMIT_EXCEEDED" message="daily usage limit exceeded" metadata=map[private-data]'},zh?/今日/:/daily/i],
+      [{code:'usage_limit_exceeded',reason:'WEEKLY_LIMIT_EXCEEDED'},zh?/本周/:/weekly/i],
+      [{type:'MONTHLY_LIMIT_EXCEEDED'},zh?/本月/:/monthly/i],
+      [{code:'USAGE_LIMIT_EXCEEDED'},zh?/额度已用完/:/quota exhausted/i],
+      [{code:'RATE_LIMIT_EXCEEDED',message:'private-data DAILY_LIMIT_EXCEEDED'},undefined],
+    ]) {
+      body={error:detail};
+      const response=await request(model.baseUrl+'/chat/completions',model.apiKey,model.model);
+      assert.equal(response.status,429);
+      const result=await response.json();
+      assert.equal(result.error.code,expected?'insufficient_quota':'rate_limit_exceeded');
+      if(expected) assert.match(result.error.message,expected);
+      assert.doesNotMatch(JSON.stringify(result),/private-data|metadata|LIMIT_EXCEEDED/);
+    }
+  }
+});
+
 test('a transient catalog failure before a System AI model call never starts the upstream model',async t=>{
   const f=fixture(t);
   let reads=0,posts=0;
