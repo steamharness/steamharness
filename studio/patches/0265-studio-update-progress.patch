@@ -1,0 +1,134 @@
+diff --git a/src/vs/platform/update/electron-main/updateService.win32.ts b/src/vs/platform/update/electron-main/updateService.win32.ts
+index 0794468888ddad52f99d7debaea70015ca9dbd80..b71adb333744f59debd9698a2340ae15456dcabc 100644
+--- a/src/vs/platform/update/electron-main/updateService.win32.ts
++++ b/src/vs/platform/update/electron-main/updateService.win32.ts
+@@ -8,7 +8,7 @@ import { app } from 'electron';
+ import { unlinkSync, writeFileSync } from 'fs';
+ import { mkdir, readFile, unlink } from 'fs/promises';
+ import { release, tmpdir } from 'os';
+-import { Delayer, ProcessTimeRunOnceScheduler, timeout } from '../../../base/common/async.js';
++import { ProcessTimeRunOnceScheduler, RunOnceScheduler, timeout } from '../../../base/common/async.js';
+ import { VSBuffer } from '../../../base/common/buffer.js';
+ import { CancellationTokenSource } from '../../../base/common/cancellation.js';
+ import { memoize } from '../../../base/common/decorators.js';
+@@ -306,17 +306,25 @@ export class Win32UpdateService extends AbstractUpdateService implements IRelaun
+ 									const contentLength = typeof contentLengthHeader === 'string' ? contentLengthHeader : undefined;
+ 									const totalBytes = contentLength ? parseInt(contentLength, 10) : undefined;
+ 
+-									// Track downloaded bytes and update state periodically using Delayer
+ 									let downloadedBytes = 0;
+-									const progressDelayer = new Delayer<void>(500);
++									const reportProgress = () => {
++										const state = this.state;
++										if (!token.isCancellationRequested && state.type === StateType.Downloading && state.update === update
++											&& (state.downloadedBytes !== downloadedBytes || state.totalBytes !== totalBytes)) {
++											this.setState(State.Downloading(update, explicit, this._overwrite, downloadedBytes, totalBytes, startTime));
++										}
++									};
++									reportProgress();
++									const progressScheduler = new RunOnceScheduler(reportProgress, 500);
+ 									const progressStream = transform<VSBuffer, VSBuffer>(
+ 										context.stream,
+ 										{
+ 											data: data => {
+ 												downloadedBytes += data.byteLength;
+-												progressDelayer.trigger(() => {
+-													this.setState(State.Downloading(update, explicit, this._overwrite, downloadedBytes, totalBytes, startTime));
+-												});
++												// Keep the first scheduled report even as more chunks arrive.
++												if (!progressScheduler.isScheduled()) {
++													progressScheduler.schedule();
++												}
+ 												return data;
+ 											}
+ 										},
+@@ -324,7 +332,11 @@ export class Win32UpdateService extends AbstractUpdateService implements IRelaun
+ 									);
+ 
+ 									return this.fileService.writeFile(URI.file(downloadPath), progressStream)
+-										.finally(() => progressDelayer.dispose());
++										.then(result => {
++											progressScheduler.flush();
++											return result;
++										})
++										.finally(() => progressScheduler.dispose());
+ 								})
+ 								.then(update.sha256hash ? () => checksum(downloadPath, update.sha256hash) : () => undefined)
+ 								.then(() => pfs.Promises.rename(downloadPath, updatePackagePath, false /* no retry */))
+diff --git a/src/vs/workbench/browser/studioLaunchpadUpdate.ts b/src/vs/workbench/browser/studioLaunchpadUpdate.ts
+index 20b220417689bec40fb34af0f58923a50085d67d..36a52d85f9f08d6544b8825129198ddc755fbcbd 100644
+--- a/src/vs/workbench/browser/studioLaunchpadUpdate.ts
++++ b/src/vs/workbench/browser/studioLaunchpadUpdate.ts
+@@ -31,7 +31,7 @@ export class StudioLaunchpadUpdate extends Disposable {
+ 		label.setAttribute('aria-label', label.title);
+ 		this.status.setAttribute('role', 'status');
+ 		this.progress.max = 100;
+-		this.progress.setAttribute('aria-label', t('Update download progress', '更新下载进度'));
++		this.progress.setAttribute('aria-label', t('Update progress', '更新进度'));
+ 		this.action = button('', '', () => { if (updater) { void this.run(updater); } }, 'lp-update-action');
+ 		this.element.append(label, this.action, this.status, this.progress);
+ 		this.render(updater?.state);
+diff --git a/src/vs/workbench/browser/studioUpdateActions.ts b/src/vs/workbench/browser/studioUpdateActions.ts
+index 35d090b555b5a48f58c4e3109109299f8166b646..e50b3f7f6b6817c1473e4484c99951d8b4378db9 100644
+--- a/src/vs/workbench/browser/studioUpdateActions.ts
++++ b/src/vs/workbench/browser/studioUpdateActions.ts
+@@ -12,7 +12,7 @@ export type StudioUpdateAction = 'check' | 'download' | 'apply' | 'restart';
+ interface StudioUpdateView {
+ 	status?: string;
+ 	action?: { id: StudioUpdateAction; label: string; icon: string };
+-	/** Null while downloading without a known size. Omitted outside the download state. */
++	/** Null when the active update stage has an unknown total. Omitted when there is no progress to show. */
+ 	progress?: number | null;
+ }
+ 
+@@ -23,9 +23,15 @@ const actionStates: Record<StudioUpdateAction, StateType> = {
+ 	restart: StateType.Ready,
+ };
+ 
++function progressPercent(current: number | undefined, total: number | undefined): number | null {
++	if (current === undefined || total === undefined || total <= 0 || !Number.isFinite(current) || !Number.isFinite(total)) {
++		return null;
++	}
++	return Math.max(0, Math.min(100, Math.round(current / total * 100)));
++}
++
+ export function studioUpdateView(state: State, t: StudioLabel): StudioUpdateView {
+-	const version = 'update' in state ? state.update?.productVersion : undefined;
+-	const withVersion = (label: string) => version ? `${label} (v${version})` : label;
++	const withVersion = (label: string, version: string | undefined) => version ? `${label} (v${version})` : label;
+ 	switch (state.type) {
+ 		case StateType.Idle:
+ 			return {
+@@ -34,13 +40,13 @@ export function studioUpdateView(state: State, t: StudioLabel): StudioUpdateView
+ 			};
+ 		case StateType.AvailableForDownload:
+ 			return {
+-				action: { id: 'download', label: withVersion(state.canInstall === false ? t('Download installer', '下载安装包') : t('Download update', '下载更新')), icon: 'cloud-download' },
++				action: { id: 'download', label: withVersion(state.canInstall === false ? t('Download installer', '下载安装包') : t('Download update', '下载更新'), state.update.productVersion), icon: 'cloud-download' },
+ 				status: state.canInstall === false ? t('Run the installer after downloading.', '下载后运行安装包。') : undefined,
+ 			};
+ 		case StateType.Downloaded:
+-			return { action: { id: 'apply', label: withVersion(t('Install update', '安装更新')), icon: 'cloud-download' } };
++			return { action: { id: 'apply', label: withVersion(t('Install update', '安装更新'), state.update.productVersion), icon: 'cloud-download' } };
+ 		case StateType.Ready:
+-			return { action: { id: 'restart', label: withVersion(t('Restart to install', '重启并安装')), icon: 'debug-restart' } };
++			return { action: { id: 'restart', label: withVersion(t('Restart to install', '重启并安装'), state.update.productVersion), icon: 'debug-restart' } };
+ 		case StateType.Uninitialized:
+ 			return { status: t('Starting updater…', '正在初始化更新服务…') };
+ 		case StateType.CheckingForUpdates:
+@@ -48,12 +54,12 @@ export function studioUpdateView(state: State, t: StudioLabel): StudioUpdateView
+ 		case StateType.Downloading:
+ 			return {
+ 				status: t('Downloading update…', '正在下载更新…'),
+-				progress: state.totalBytes && state.downloadedBytes !== undefined ? Math.min(100, Math.round(state.downloadedBytes / state.totalBytes * 100)) : null,
++				progress: progressPercent(state.downloadedBytes, state.totalBytes),
+ 			};
+ 		case StateType.Updating:
+-			return { status: t('Preparing installation…', '正在准备安装…') };
++			return { status: t('Preparing installation…', '正在准备安装…'), progress: progressPercent(state.currentProgress, state.maxProgress) };
+ 		case StateType.Overwriting:
+-			return { status: t('Downloading a newer update…', '正在下载较新的更新…') };
++			return { status: t('Downloading a newer update…', '正在下载较新的更新…'), progress: null };
+ 		case StateType.Cancelling:
+ 			return { status: t('Cancelling update…', '正在取消更新…') };
+ 		case StateType.Restarting:
