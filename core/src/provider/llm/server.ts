@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { currentPlatformConnections, type PlatformConnection } from "../../platform-connections";
 import { HarnessError } from "../../workflow/errors";
 import { toAgentModelAttributes } from "./model-attributes";
+import { readRetryAfterMs } from "./retry-after";
 import { createLLMProvider } from "./factory";
 import {
   startLLMProxyBridge,
@@ -466,13 +467,6 @@ async function waitForCatalogRetry(attempt: number, deadline: number, retryAfter
   if (delay >= deadline - performance.now()) return false;
   await sleep(delay);
   return performance.now() < deadline;
-}
-
-function readRetryAfterMs(value: string | null, now: number): number {
-  if (value === null) return 0;
-  if (/^\d+$/.test(value)) return Number(value) * 1_000;
-  const date = Date.parse(value);
-  return Number.isFinite(date) ? Math.max(0, date - now) : 0;
 }
 
 function waitForCatalog<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {

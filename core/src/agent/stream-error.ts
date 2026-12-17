@@ -1,5 +1,24 @@
-import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
+import { readRetryAfterMs } from "../provider/llm/retry-after";
+
+type ThrottledMessage = AssistantMessage & { projectRetryAfterMs?: number };
+
+/** SDK adapters throw on 429 before calling onResponse. Capture only the delay,
+ * scoped to one attempt, without replacing an embedding host's transport. */
+export function observeProviderThrottle(api: Api, options?: SimpleStreamOptions) {
+  const hint: { projectRetryAfterMs?: number } = {};
+  if (!["steamharness-custom", "openai-responses", "openai-completions", "anthropic-messages"].includes(api)) {
+    return { options, hint };
+  }
+  const request = options?.fetch ?? globalThis.fetch;
+  const fetch: typeof request = async (input, init) => {
+    const response = await request(input, init);
+    if (response.status === 429) hint.projectRetryAfterMs = readRetryAfterMs(response.headers.get("retry-after"));
+    return response;
+  };
+  return { options: { ...options, fetch }, hint };
+}
 
 function providerHttpError(message: AssistantMessage): { status: number; detail: string } | undefined {
   if (message.stopReason !== "error" || !message.errorMessage) return;
@@ -29,6 +48,21 @@ export function isInvalidModelRequest(message: AssistantMessage): boolean {
   return !!providerParameterError(message) && !isContextOverflow(message);
 }
 
+export function providerThrottle(message: ThrottledMessage): { retryAfterMs: number; exhausted: boolean } | undefined {
+  if (message.stopReason !== "error") return;
+  const error = providerHttpError(message);
+  if (error?.status !== 429 && message.projectRetryAfterMs === undefined) return;
+  let exhausted = false;
+  if (error) {
+    try {
+      const body = JSON.parse(error.detail.replace(/^429\s+/, ""));
+      const detail = body?.error ?? body;
+      exhausted = [detail?.code, detail?.type].some(code => code === "insufficient_quota" || code === "billing_hard_limit_reached");
+    } catch { /* Old relays can return a 429 with no body. */ }
+  }
+  return { retryAfterMs: message.projectRetryAfterMs ?? 0, exhausted };
+}
+
 /** Preserve provider diagnostics and distinguish caller cancellation from provider aborts. */
 export function normalizeAssistantError(message: AssistantMessage, signal?: AbortSignal): AssistantMessage {
   if (signal?.aborted) return message.stopReason === "aborted" ? message : { ...message, stopReason: "aborted" };
@@ -42,12 +76,15 @@ export function normalizeAssistantError(message: AssistantMessage, signal?: Abor
 export function createAssistantErrorMessage(
   model: Model<Api>, cause: unknown, signal?: AbortSignal, partial?: AssistantMessage,
 ): AssistantMessage {
+  const error = cause as { status?: unknown; statusCode?: unknown; headers?: unknown } | null;
+  const throttled = (error?.status ?? error?.statusCode) === 429;
   return normalizeAssistantError({
     ...(partial ?? { role: "assistant", content: [], api: model.api, provider: model.provider,
       model: model.id, timestamp: Date.now(), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
         totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }),
     stopReason: signal?.aborted || cause instanceof Error && cause.name === "AbortError" ? "aborted" : "error",
     errorMessage: describeProviderError(cause),
+    ...(throttled && error?.headers instanceof Headers && { projectRetryAfterMs: readRetryAfterMs(error.headers.get("retry-after")) }),
   }, signal);
 }
 

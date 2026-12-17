@@ -5,7 +5,7 @@ description: "Model errors, continuation budgets, and cancellation."
 
 # Agent errors and retries
 
-Model failures use the same bounded retry policy regardless of HTTP status, provider, or error wording. An explicit user cancellation is terminal.
+The Agent retries a failed model request up to 10 times. Rate limits and network errors share that budget. Selecting Stop interrupts the wait immediately.
 
 ## Error types
 
@@ -23,7 +23,9 @@ For an ordinary Agent, wait for the current `run()` to finish before calling aga
 
 | Situation | Handling |
 | --- | --- |
-| Model error before output | At most 10 additional requests, exponential backoff, and at most eight seconds per wait |
+| Network error before the model produces output | Exponential backoff with a maximum of eight seconds per wait |
+| HTTP 429 while generating a response | Wait at least until the time or delay in `Retry-After`, up to 120 seconds. Without a valid delay, waits start at about two seconds by default and increase to at most 60 seconds each |
+| HTTP 429 with `insufficient_quota`, `billing_hard_limit_reached`, or a requested wait over 120 seconds | Stop automatic retries. Check your plan or balance for quota errors. For a long wait, try again after the time the service specified |
 | Provider identifies a rejected request parameter in an HTTP 400 response | Keep the original error without resending the same request. Context overflow and search parameter compatibility are handled separately |
 | Failure after partial text | Keep committed text and tool results; durable execution continues with at most 10 connection recoveries |
 | `max_output_tokens` reached | Continue from preserved text with a separate budget of two; exhaustion asks for a larger `maxTokens` or a smaller request |

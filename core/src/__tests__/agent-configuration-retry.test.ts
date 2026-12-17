@@ -42,7 +42,7 @@ test("configuration retries stop during backoff and leave unrelated failures alo
   await assert.rejects(retryAgentConfigurationAccess(async () => { throw invalid; }, { delayMs: 0 }), error => error === invalid);
 });
 
-for (const boundary of ["request", "tool"] as const) for (const denied of [false, true]) test(`durable ${boundary} revalidates configuration and retains its failure category (denied=${denied})`, async t => {
+for (const boundary of ["request", "tool", "cooldown"] as const) for (const denied of [false, true]) test(`durable ${boundary} revalidates configuration and retains its failure category (denied=${denied})`, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), "agent-configuration-retry-"));
   const id = randomUUID(), token = randomUUID(), origin = "https://configuration-retry.test";
   const subject = JSON.stringify([origin, "alice"]);
@@ -86,7 +86,19 @@ for (const boundary of ["request", "tool"] as const) for (const denied of [false
     }] } }), directory, "main"));
   t.after(() => agent.close());
   let snapshot: AgentSessionSnapshot | undefined;
-  agent.subscribe(event => { if ((event as any).type === "project_session") snapshot = (event as any).snapshot; });
+  if (boundary === "cooldown") {
+    const stream = agent.models.streamSimple.bind(agent.models);
+    agent.models.streamSimple = () => {
+      agent.models.streamSimple = stream;
+      throw Object.assign(new Error("Throttled"), { status: 429, headers: new Headers({ "Retry-After": "1" }) });
+    };
+  }
+  agent.subscribe(event => {
+    if ((event as any).type === "project_session") snapshot = (event as any).snapshot;
+    if (boundary === "cooldown" && (event as any).type === "project_retry" && (event as any).kind === "dropped") {
+      denials = denied ? Infinity : 2;
+    }
+  });
   const prompt = () => agent.prompt("Complete the work");
   if (denied) await assert.rejects(prompt(), unavailable());
   else await prompt();
@@ -101,7 +113,7 @@ for (const boundary of ["request", "tool"] as const) for (const denied of [false
     assert.equal(tools, boundary === "tool" ? 1 : 0);
     assert.equal(faux.state.callCount, boundary === "tool" ? 2 : 1);
   }
-  const retries = snapshot!.turns[0]!.items.filter(item => item.metadata?.partType === "retry");
+  const retries = snapshot!.turns[0]!.items.filter(item => item.metadata?.partType === "retry" && (item.content as { kind?: string }).kind === "configuration");
   assert.equal(retries.length, denied ? 10 : 2);
   assert.match(JSON.stringify(retries), /This run configuration is not available to this account/);
   assert.match(JSON.stringify(retries), /Rechecking run configuration|重新校验运行配置/);

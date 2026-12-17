@@ -30,8 +30,8 @@ import type { AgentStorageFactory } from "./storage";
 import { AgentExtensionResources, mergeAgentRegistries, type AgentToolCatalog } from "./extensions";
 import { DurableAgentSession } from "./session";
 import { durableContextMessages } from "./durable-context";
-import { createAssistantErrorMessage, isInvalidModelRequest, normalizeAssistantError } from "./stream-error";
-import { AGENT_PROVIDER_MAX_RETRIES, retryAgentConfigurationAccess } from "./provider-retry";
+import { createAssistantErrorMessage, normalizeAssistantError, observeProviderThrottle } from "./stream-error";
+import { AGENT_PROVIDER_MAX_RETRIES, providerRetryDelay, retryAgentConfigurationAccess } from "./provider-retry";
 import { agentSleepResult, agentSleepSeconds, waitForAgentSleep } from "./tools";
 import { withEnvironmentByteReads } from "./environment-read";
 import type { AgentSessionCommand, AgentSessionOptions, AgentSessionReceipt, AgentSessionSnapshot } from "./session-types";
@@ -418,15 +418,19 @@ export class DurableAgent {
             message.content = message.content.filter(block => block.type !== "toolCall");
           }
           if (message.stopReason === "error") {
-            if (isInvalidModelRequest(message)) return { retry: false as const };
             const root = (await harness.conversation(api.conversationId, context))!;
             const logicalRequestId = this.session ? await this.session.requestIdFor(root.id) : requestId;
             const failures = await root.commit(async tx => Number((await tx.doc(RunDoc, root.id, logicalRequestId, null))
               .continuations["count:transport"] ?? 0) + 1, context);
+            const delay = providerRetryDelay(message, failures, this.options.retryDelayMs);
+            if (delay === false) return { retry: false as const };
             if (failures > AGENT_PROVIDER_MAX_RETRIES) {
               message.errorMessage = `The model request failed ${failures} times in a row (${message.errorMessage || "Model request failed"}).`;
               return { retry: false as const };
             }
+            // Pi persists this message alongside its own backoff checkpoint.
+            // A resumed generation waits only the remainder of the cooldown.
+            if (delay > 0) (message as InterruptedMessage).projectRetryAt = Date.now() + delay;
           }
         },
         onYield: async (message, api) => {
@@ -559,9 +563,18 @@ export class DurableAgent {
                 run.failure = `The model request failed ${attempt} times in a row (${message.errorMessage ?? "Model request interrupted"}).`;
                 return run.failure;
               }
-              await tx.appendEntry(root.id, { kind: "project.retry", data: { attempt, maxAttempts: 10, kind: "dropped", reason: message.errorMessage ?? "Model request interrupted" } });
+              await tx.appendEntry(root.id, { kind: "project.retry", data: {
+                attempt, maxAttempts: AGENT_PROVIDER_MAX_RETRIES, kind: "dropped", reason: message.errorMessage ?? "Model request interrupted",
+                ...(message.projectRetryAt && { retryAt: message.projectRetryAt }),
+              } });
             }, context);
             if (failure) throw new HarnessError({ type: "execution", message: failure });
+            if (last.byTaskId === api.taskId && message.projectRetryAt && message.projectRetryAt > Date.now()) {
+              await waitForAgentSleep(message.projectRetryAt, requestContext.abortSignal);
+              // A project or child grant can expire during a long cooldown.
+              await this.authorizeConfiguration(api, requestContext);
+              await this.session?.authorizeChild(api.conversationId);
+            }
           }
           const compacted = await this.compactBeforeRequest(root, api, requestContext);
           const replaced = notifications || compacted || partials.length > 0;
@@ -938,8 +951,9 @@ export class DurableAgent {
       const interrupted = (cause: unknown) => createAssistantErrorMessage(args[0], cause, args[2]?.signal, partial);
       try {
         let message: AssistantMessage | undefined;
+        const observed = observeProviderThrottle(args[0].api, args[2]);
         try {
-          const source = this.models.streamSimple(args[0], args[1], { ...args[2],
+          const source = this.models.streamSimple(args[0], args[1], { ...observed.options,
             onAgentWebSearch: async (search: AgentWebSearch) => {
               if (!this.options.session || args[2]?.sessionId === this.rootModelSessionId) {
                 try { await this.emitWebSearch(search); }
@@ -965,7 +979,7 @@ export class DurableAgent {
         }
         // Persist the response span with the transcript, before usage/storage
         // work and tool execution. Task lifetimes also include the tool round.
-        message = { ...message, projectTiming: { startedAt, endedAt: Date.now() } } as AssistantMessage;
+        message = { ...message, ...observed.hint, projectTiming: { startedAt, endedAt: Date.now() } } as AssistantMessage;
         const usage = json(message.usage);
         await this.root!.commit(async tx => {
           (await tx.doc(RunDoc, this.root!.id, requestId, null)).usage[recordId] = usage;
@@ -1193,7 +1207,7 @@ function readCompactionSummary(entry: EntryRecord | undefined): string | undefin
   return text?.match(/<summary>\n([\s\S]*)\n<\/summary>/)?.[1];
 }
 
-type InterruptedMessage = AssistantMessage & { projectInterrupted?: string; projectContextUsageInvalid?: boolean };
+type InterruptedMessage = AssistantMessage & { projectInterrupted?: string; projectContextUsageInvalid?: boolean; projectRetryAt?: number };
 
 // The agent owns this store across Harness suspensions; it holds no external resources.
 class AgentMemoryStorage extends MemoryStorage {

@@ -283,6 +283,38 @@ for (const apiKind of ["openai-completions", "openai-responses", "anthropic-mess
   });
 }
 
+for (const apiKind of ["openai-responses", "openai-completions", "anthropic-messages"] as const) {
+  test(`${apiKind} observes Retry-After on HTTP 429 even when the SDK discards the response`, { timeout: 5000 }, async () => {
+    const runtime = await createPiRuntime({ provider: "throttle", model: "test-model",
+      baseUrl: "http://127.0.0.1:9/v1", apiKey: "test-key", apiKind });
+    const times: number[] = [];
+    const stream = await runtime.streamFn(runtime.model, CONTEXT, { maxRetries: 1, fetch: async () => {
+      times.push(Date.now());
+      return new Response(null, { status: 429, headers: { "Retry-After": "1", "X-Private": "never-serialize" } });
+    } });
+    await drain(stream);
+    assert.equal(times.length, 2);
+    assert.ok(times[1]! - times[0]! >= 990);
+    assert.doesNotMatch(JSON.stringify(await stream.result()), /never-serialize/);
+  });
+}
+
+test("explicit quota exhaustion or an excessive Retry-After stops without an early retry", { timeout: 5000 }, async () => {
+  const runtime = await createPiRuntime({ provider: "throttle", model: "test-model",
+    baseUrl: "http://127.0.0.1:9/v1", apiKey: "test-key", apiKind: "openai-responses" });
+  for (const quota of [true, false]) {
+    let requests = 0;
+    const stream = await runtime.streamFn(runtime.model, CONTEXT, { maxRetries: 1, fetch: async () => {
+      requests++;
+      return quota ? Response.json({ error: { code: "insufficient_quota", message: "No balance" } }, { status: 429 })
+        : new Response(null, { status: 429, headers: { "Retry-After": "3600" } });
+    } });
+    await drain(stream);
+    assert.equal(requests, 1);
+    assert.match((await stream.result()).errorMessage ?? "", quota ? /insufficient_quota/ : /3600/);
+  }
+});
+
 test("the wrapper spends the budget, so each attempt is a single request", async () => {
   const ai = await import("@earendil-works/pi-ai");
   const { models, state } = scriptedModels(ai, [[{ type: "done" }]]);

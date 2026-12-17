@@ -2,9 +2,31 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fauxAssistantMessage, type Api, type Model } from "@earendil-works/pi-ai";
 import { createAssistantErrorMessage, normalizeAssistantError } from "../agent/stream-error";
-import { retryAssistantResponse, waitBeforeRetry } from "../agent/provider-retry";
+import { providerRetryDelay, retryAssistantResponse, waitBeforeRetry } from "../agent/provider-retry";
+import { readRetryAfterMs } from "../provider/llm/retry-after";
 
 const model = { api: "faux", provider: "faux", id: "test" } as Model<Api>;
+
+test("empty 429s back off longer than ordinary transport errors without classifying arbitrary text as quota", () => {
+  const failure = (errorMessage: string) => fauxAssistantMessage([], { stopReason: "error", errorMessage });
+  const throttled = failure("example API error (429): 429 status code (no body)");
+  for (const [attempt, max] of [[1, 2000], [4, 16000], [10, 60000]] as const) {
+    const delay = providerRetryDelay(throttled, attempt);
+    assert.ok(delay !== false && delay >= max * 0.75 && delay <= max);
+  }
+  assert.equal(providerRetryDelay(failure("503 upstream error 429"), 10), 0);
+  assert.notEqual(providerRetryDelay(failure('429 {"message":"insufficient_quota"}'), 1), false);
+  assert.equal(providerRetryDelay(failure('429 {"error":{"type":"billing_hard_limit_reached"}}'), 1), false);
+});
+
+test("Retry-After accepts seconds and HTTP dates but ignores invalid and expired dates", () => {
+  const now = Date.UTC(2026, 0, 1);
+  assert.equal(readRetryAfterMs("30", now), 30_000);
+  assert.equal(readRetryAfterMs(new Date(now + 60_000).toUTCString(), now), 60_000);
+  for (const value of [null, "-1", "30 seconds", "1.5", "not a date", new Date(now - 10_000).toUTCString()]) {
+    assert.equal(readRetryAfterMs(value, now), 0);
+  }
+});
 
 for (const errorMessage of ["Upstream response stream was interrupted", "未知供应商错误", "", undefined,
   "401 invalid API key", "422 invalid argument", "insufficient_quota", "context_length_exceeded", "read ECONNRESET"]) {

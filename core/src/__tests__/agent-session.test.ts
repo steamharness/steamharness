@@ -260,6 +260,72 @@ for (const boundary of ["create", "iterate", "result"] as const) {
   }
 }
 
+test("durable generation respects the provider cooldown and shares the retry budget with other failures", { timeout: 5000 }, async t => {
+  const f = session({ compaction: { enabled: false } }); t.after(() => f.instance.close()); f.lease.resolve();
+  const times: number[] = [];
+  const base = f.instance.models.streamSimple.bind(f.instance.models);
+  f.faux.setResponses([ai.fauxAssistantMessage("Finished")]);
+  f.instance.models.streamSimple = (...args) => {
+    times.push(Date.now());
+    if (times.length === 1) throw Object.assign(new Error("Too many requests"), { status: 429,
+      headers: new Headers({ "Retry-After": "1", "X-Private": "secret-header" }) });
+    if (times.length === 2) throw Object.assign(new Error("Unavailable"), { status: 503 });
+    return base(...args);
+  };
+  await f.instance.prompt("Continue");
+  assert.equal(times.length, 3);
+  assert.ok(times[1]! - times[0]! >= 990);
+  const turn = f.snapshot().turns[0]!;
+  assert.equal(turn.status, "done");
+  const records = f.snapshot().records.filter(record => record.kind === "project.retry");
+  assert.deepEqual(records.map(record => (record.data as { attempt: number }).attempt), [1, 2]);
+  assert.doesNotMatch(JSON.stringify(records), /secret-header/);
+});
+
+test("a durable structured quota rejection does not spend ten model retries", async t => {
+  const f = session({ compaction: { enabled: false } }); t.after(() => f.instance.close()); f.lease.resolve();
+  f.faux.setResponses([ai.fauxAssistantMessage([], { stopReason: "error",
+    errorMessage: 'provider API error (429): {"code":"insufficient_quota","message":"Check billing"}' }), ai.fauxAssistantMessage("Wrong")]);
+  await f.instance.prompt("Continue");
+  assert.equal(f.faux.state.callCount, 1);
+  assert.match(f.snapshot().turns[0]!.detail ?? "", /insufficient_quota/);
+});
+
+test("a suspended generation retains its 429 deadline without charging another retry", { timeout: 5000 }, async t => {
+  const database = `throttle:${crypto.randomUUID()}`;
+  const first = session({ compaction: { enabled: false } }, database);
+  first.instance.models.streamSimple = () => { throw Object.assign(new Error("Too many requests"), { status: 429,
+    headers: new Headers({ "Retry-After": "1" }) }); };
+  const running = first.instance.prompt("Continue");
+  t.after(async () => { first.suspend.resolve(); await running; await first.instance.close(); });
+  await until(() => !!first.snapshot()?.records.some(record => record.kind === "project.retry"));
+  const { retryAt } = first.snapshot().records.find(record => record.kind === "project.retry")!.data as { retryAt: number };
+  assert.ok(retryAt > Date.now());
+  first.suspend.resolve(); await running; await first.instance.close();
+  const second = session({ compaction: { enabled: false } }, database, true);
+  let sentAt = 0;
+  second.faux.setResponses([() => { sentAt = Date.now(); return ai.fauxAssistantMessage("Finished"); }]);
+  const resumed = second.instance.prompt("Reattach");
+  t.after(async () => { second.lease.resolve(); await resumed; await second.instance.close(); });
+  await until(() => second.snapshot()?.turns[0]?.status === "done");
+  assert.ok(sentAt >= retryAt - 5);
+  assert.equal(second.faux.state.callCount, 1);
+  assert.equal(second.snapshot().records.filter(record => record.kind === "project.retry").length, 1);
+});
+
+test("a user stop interrupts a durable rate-limit wait before the next model request", { timeout: 5000 }, async t => {
+  const f = session({ compaction: { enabled: false } });
+  let calls = 0;
+  f.instance.models.streamSimple = () => { calls++; throw Object.assign(new Error("Too many requests"), { status: 429,
+    headers: new Headers({ "Retry-After": "60" }) }); };
+  const running = f.instance.prompt("Continue");
+  t.after(async () => { f.suspend.resolve(); await running; await f.instance.close(); });
+  await until(() => !!f.snapshot()?.records.some(record => record.kind === "project.retry"));
+  await f.instance.control({ type: "cancel", requestId: "stop", scope: "foreground" });
+  await until(() => f.snapshot()?.turns[0]?.reason === "aborted");
+  assert.equal(calls, 1);
+});
+
 test("synchronous provider exceptions exhaust exactly ten durable retries", { timeout: 5000 }, async t => {
   const f = session({ compaction: { enabled: false } }); t.after(() => f.instance.close()); f.lease.resolve();
   let calls = 0;

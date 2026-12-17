@@ -13,8 +13,8 @@ import type { AgentModelAttributes } from "./types";
 import type { TypeboxLike } from "./tools";
 import { HarnessError } from "../workflow/errors";
 import { withAgentWebSearch, resolveAgentWebSearch } from "./web-search";
-import { createAssistantErrorMessage, isInvalidModelRequest, normalizeAssistantError } from "./stream-error";
-import { AGENT_PROVIDER_MAX_RETRIES, waitBeforeRetry } from "./provider-retry";
+import { createAssistantErrorMessage, normalizeAssistantError, observeProviderThrottle } from "./stream-error";
+import { AGENT_PROVIDER_MAX_RETRIES, providerRetryDelay, waitBeforeRetry } from "./provider-retry";
 export { AGENT_PROVIDER_MAX_RETRIES, waitBeforeRetry } from "./provider-retry";
 
 /**
@@ -244,16 +244,8 @@ export async function createPiRuntime(options: PiRuntimeOptions): Promise<PiRunt
 /**
  * `models.streamSimple` with a retry budget this wrapper spends itself.
  *
- * Every model error uses the same fallback, whether returned by the provider
- * or thrown during setup, iteration or result retrieval. Error text and HTTP
- * status do not decide whether to retry. Caller cancellation stays terminal.
- *
- * The budget is spent in exactly one place.
- * pi is handed `maxRetries: 0`, so every attempt is a single request: letting
- * both layers retry would multiply them (a ten-attempt budget became a hundred
- * requests, each waiting out its own backoff). The cost is that a `retry-after`
- * the provider asked for is no longer honoured — this backoff is the whole
- * wait — which is the right trade for a budget the user asked to be ten.
+ * Keep pi's own retries disabled: setup, iteration and result retrieval share
+ * a single budget, including throttled requests with a provider deadline.
  *
  * A retry is only safe while no content has been produced: once a token reached
  * the consumer, pi's agent loop holds half an answer for this call, and
@@ -269,24 +261,13 @@ function createRetryingStreamFn(ai: PiAiModule, models: MutableModels, apiKey: s
     const requestOptions: SimpleStreamOptions = { ...options, ...(apiKey === undefined ? {} : { apiKey }), maxRetries: 0 };
     const budget = options?.maxRetries ?? AGENT_PROVIDER_MAX_RETRIES;
     const requestContext = ai.normalizeContext(toolCalling ? context : { ...context, tools: undefined });
-    let first: AssistantMessageEventStream;
-    try {
-      options?.signal?.throwIfAborted();
-      first = models.streamSimple(model, requestContext, requestOptions);
-    } catch (cause) {
-      const error = createAssistantErrorMessage(model, cause, options?.signal);
-      first = ai.createAssistantMessageEventStream();
-      first.push({ type: "error", reason: error.stopReason as "error" | "aborted", error }); first.end(error);
-    }
     const stream = ai.createAssistantMessageEventStream();
     void pumpAssistantStream({
-      ai,
       models,
       model,
       context: requestContext,
       requestOptions,
       stream,
-      first,
       budget,
       ...(options?.signal === undefined ? {} : { signal: options.signal }),
     });
@@ -297,14 +278,12 @@ function createRetryingStreamFn(ai: PiAiModule, models: MutableModels, apiKey: s
 }
 
 interface AssistantStreamPumpOptions {
-  ai: PiAiModule;
   models: MutableModels;
   model: Model<Api>;
   context: Context;
   requestOptions: SimpleStreamOptions;
   /** The stream the consumer is reading; this wrapper owns its lifecycle. */
   stream: AssistantMessageEventStream;
-  first: AssistantMessageEventStream;
   /** Retries this call may still spend; every attempt after the first costs one. */
   budget: number;
   signal?: AbortSignal;
@@ -318,7 +297,7 @@ interface AssistantStreamPumpOptions {
  * waiting forever.
  */
 async function pumpAssistantStream(options: AssistantStreamPumpOptions): Promise<void> {
-  const { ai, models, model, context, requestOptions, stream, budget, signal } = options;
+  const { models, model, context, requestOptions, stream, budget, signal } = options;
   // What the consumer has already been told about this call. `start` alone does
   // not count as content — the adapters push it as soon as the response headers
   // land, so a stream that dies before its first token leaves the consumer with
@@ -335,9 +314,10 @@ async function pumpAssistantStream(options: AssistantStreamPumpOptions): Promise
 
   for (let attempt = 0; ; attempt += 1) {
     let message: AssistantMessage | undefined;
+    const observed = observeProviderThrottle(model.api, requestOptions);
     try {
       signal?.throwIfAborted();
-      const attemptStream = attempt === 0 ? options.first : models.streamSimple(model, context, requestOptions);
+      const attemptStream = models.streamSimple(model, context, observed.options);
       for await (const event of attemptStream) {
         if (event.type === "done" || event.type === "error") {
           message = event.type === "done" ? event.message : event.error;
@@ -364,12 +344,15 @@ async function pumpAssistantStream(options: AssistantStreamPumpOptions): Promise
       stream.push({ type: "done", reason: message.stopReason as "stop" | "length" | "toolUse" | "deferred", message });
       stream.end(message); return;
     }
-    if (contentSent || attempt >= budget || message.stopReason === "aborted" || signal?.aborted || isInvalidModelRequest(message)) {
-      stream.push({ type: "error", reason: message.stopReason, error: message });
-      stream.end(message); return;
+    const failure = { ...message, ...observed.hint };
+    const delay = contentSent || attempt >= budget || message.stopReason === "aborted" || signal?.aborted
+      ? false : providerRetryDelay(failure, attempt + 1);
+    if (delay === false) {
+      stream.push({ type: "error", reason: message.stopReason, error: failure });
+      stream.end(failure); return;
     }
 
-    if (!(await waitBeforeRetry(attempt + 1, signal))) {
+    if (!(await waitBeforeRetry(attempt + 1, signal, undefined, delay))) {
       stream.push({
         type: "error",
         reason: "aborted",

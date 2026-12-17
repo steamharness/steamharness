@@ -1,7 +1,7 @@
 import type { Api, AssistantMessage, Context, Message, Model, MutableModels, Usage } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentContextUsage } from "./types";
-import { createAssistantErrorMessage, normalizeAssistantError } from "./stream-error";
+import { createAssistantErrorMessage, normalizeAssistantError, observeProviderThrottle } from "./stream-error";
 import { retryAssistantResponse } from "./provider-retry";
 
 /**
@@ -194,11 +194,12 @@ export async function compactAgentMessages(options: {
   const summary = await summarizeAgentMessages({
     models: { completeSimple: (...args) => retryAssistantResponse(async () => {
       let message: AssistantMessage;
-      try { message = normalizeAssistantError(await options.models.completeSimple(...args), args[2]?.signal); }
+      const observed = observeProviderThrottle(args[0].api, args[2]);
+      try { message = normalizeAssistantError(await options.models.completeSimple(args[0], args[1], observed.options), args[2]?.signal); }
       catch (cause) { message = createAssistantErrorMessage(args[0], cause, args[2]?.signal); }
       // Accounting failures are host failures, outside the provider catch.
       await options.onUsage?.(message.usage);
-      return message;
+      return message.stopReason === "error" ? { ...message, ...observed.hint } : message;
     }, options.signal, options.retryDelayMs) },
     model: options.model,
     messages: head,
