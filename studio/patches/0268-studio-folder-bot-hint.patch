@@ -1,0 +1,116 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 24b3adc6c95d85a74ae506ea39d036369ad2e2bb..e387afe837243d1f3b47e361439d1c44af7e95f2 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -184,6 +184,17 @@
+ .lp-card-line .lp-state { flex: none; color: var(--lp-accent); }
+ .lp-library-card .lp-published-badge { position: absolute; z-index: 1; inset-block-start: 5px; inset-inline-start: 5px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 3px; background: var(--lp-panel); font-size: 14px; }
+ .studio-launchpad .lp-group-back { margin-block: 12px 4px; color: var(--lp-accent); }
++.lp-folder-bot-hint {
++	display: flex; align-items: flex-start; gap: 10px; margin-block-start: 16px; padding: 12px 14px;
++	background: color-mix(in srgb,var(--lp-accent) 6%,var(--lp-bg)); border-inline-start: 3px solid var(--vscode-contrastBorder,var(--lp-accent));
++	overflow-wrap: anywhere;
++}
++.lp-folder-bot-hint > .codicon { flex: none; margin-block-start: 1px; color: var(--lp-accent); }
++.lp-folder-bot-hint strong { color: var(--lp-strong); font-weight: 600; }
++.studio-launchpad .lp-folder-bot-hint p { margin-block-start: 4px; }
++.lp-folder-bot-hint a { display: inline-block; max-inline-size: 100%; color: var(--lp-accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
++.lp-folder-bot-hint a:hover { color: var(--vscode-textLink-activeForeground,var(--lp-accent)); }
++.lp-folder-bot-hint a:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
+ .lp-group-filters { margin-block-end: 12px; }
+ .lp-group-filters button { max-inline-size: 100%; overflow-wrap: anywhere; }
+ .studio-launchpad .lp-group .lp-shelf-head h2 { font-weight: 400; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 6fa3225482820065325a071daedd5f4664e9c9f0..90274b5e5f5564d1e9901d531bb66c222c69526a 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -32,10 +32,15 @@ type DetailActionSource = 'local' | 'account';
+ interface LibraryGroupSelection { uri: string; tag?: string }
+ interface DetailActionState { key: string; items: LibraryDetailAction[]; loading?: boolean }
+ 
++function isPlainFolder(project: LaunchpadProject): boolean {
++	return project.kind === 'folder' && !project.projectType && !project.distribution && !project.remote && !project.managed && !project.builtin;
++}
++
+ export interface LibraryActions {
+ 	readPublished?: PublishedReader;
+ 	rememberPublished?(key: string, result: PublishedProjects, ids: readonly string[]): void;
+ 	storeAvailable?(): boolean;
++	openStore?(): void;
+ 	publishedCover?(key: string): Promise<string | undefined>;
+ 	create(): void;
+ 	importProjects(): void;
+@@ -477,6 +482,25 @@ export class LaunchpadLibrary extends Disposable {
+ 		};
+ 	}
+ 
++	private folderBotHint(project: LaunchpadProject): HTMLElement {
++		const t = this.t;
++		const hint = element('aside', 'lp-folder-bot-hint');
++		hint.setAttribute('role', 'note');
++		const text = element('div');
++		const title = element('strong', '', t('Try opening this folder with a Bot', '推荐用 Bot 打开此文件夹'));
++		const message = element('p', '', t('Choose a Bot to help organize files, summarize documents, or review code.', '根据任务选择合适的 Bot，帮你整理文件、总结文档或审查代码。'));
++		if (this.actions.openStore && this.actions.storeAvailable?.() !== false) {
++			const link = element('a', '', t('Browse the Store', '去商店找找'));
++			link.href = '#lp-page-store';
++			link.dataset.key = 'folder-bot-store:' + project.uri;
++			link.addEventListener('click', event => { event.preventDefault(); this.actions.openStore?.(); });
++			message.append(t(' Need a different Bot? ', '没有合适的 Bot？'), link);
++		}
++		text.append(title, message);
++		hint.append(icon(studioBotIcon), text);
++		return hint;
++	}
++
+ 	private parentProject(project: LaunchpadProject): LaunchpadProject | undefined {
+ 		const parent = project.parentUri ? this.projects.get(project.parentUri) : undefined;
+ 		return parent && !parent.parentUri ? parent : undefined;
+@@ -737,7 +761,7 @@ export class LaunchpadLibrary extends Disposable {
+ 				case 'source': return p.distribution === 'source';
+ 				case 'instances': return !!p.managed;
+ 				case 'running': return !p.missing && this.activeProjects.has(p.uri);
+-				case 'folder': return p.kind === 'folder' && !p.projectType && !p.distribution && !p.remote;
++				case 'folder': return isPlainFolder(p);
+ 				case 'product': return !p.missing && members?.has(p.uri) === true;
+ 				default: return true;
+ 			}
+@@ -852,10 +876,14 @@ export class LaunchpadLibrary extends Disposable {
+ 			const detail = projectDetails(selected, t, { actions: [primary, more], secondaryActions, usage: usage?.element,
+ 				runtimeDependencies: this.projectRuntimeDependencies(selected), versionAction: this.projectStoreUpdate(selected),
+ 				openEntry: canRun ? runProject : undefined });
++			// Before inspection, a runnable project can look like a plain folder. Even empty folders get artwork after inspection.
++			const hint = isPlainFolder(selected) && selected.artwork && !selected.missing ? this.folderBotHint(selected) : undefined;
++			if (hint) { primary.closest('header')?.after(hint); }
+ 			// Local actions resolve independently of IM. Update each group only when its actions change.
+ 			const local = this.detailActions(selected, 'local'), account = this.detailActions(selected, 'account');
+ 			this.updateDetailActions = () => {
+ 				bot.update(management ? [] : local?.items, more);
++				if (hint) { hint.hidden = !local?.items.some(item => item.id === 'create-folder-bot'); }
+ 				management?.update(local?.items);
+ 				im.update(account?.items);
+ 				secondaryActions.hidden = Array.from(secondaryActions.children).every(group => group.hasAttribute('hidden'));
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 519c5cc2c4a4f724ab6fe01809d1333d3ca50101..f21810151e00531ac6984a306fd2a0f426cd927e 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -124,9 +124,11 @@ export class StudioLaunchpadView extends Disposable {
+ 		for (const node of [chrome, utilities, resources, this.consoleButton, this.accountButton]) { resize.observe(node); }
+ 		this._register(addDisposableListener(chrome.ownerDocument.fonts, 'loadingdone', () => fitResourceLabels.schedule()));
+ 		const navigation = element('div', 'lp-navigation'); this.tabs.setAttribute('role', 'tablist'); this.tabs.setAttribute('aria-label', t('Launchpad navigation', '启动台导航'));
++		let storeTab: HTMLButtonElement | undefined;
+ 		for (const [id, name] of [['store', t('Store', '商店')], ['library', t('Library', '仓库')], ['community', t('Community', '社区')], ['profile', t('My Studio', '我的')]] as const) {
+ 			if (id === 'profile' && !actions.profile) { continue; }
+ 			const b = button(name, '', () => this.select(id)); b.id = `lp-tab-${id}`; b.dataset.tab = id; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', `lp-page-${id}`); this.tabs.append(b);
++			if (id === 'store') { storeTab = b; }
+ 		}
+ 		this.tabs.addEventListener('keydown', e => {
+ 			const buttons = Array.from(this.tabs.querySelectorAll('button')), i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+@@ -136,6 +138,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		navigation.append(this.tabs);
+ 		this.library = this._register(new LaunchpadLibrary(t, {
+ 			...actions,
++			openStore: () => { this.select('store'); storeTab?.focus({ preventScroll: true }); },
+ 			readStoreUpdate: project => this.state?.platform ? commands.executeCommand<string>('studio.internalGetStoreProjectUpdate', { uri: project.uri }) : Promise.resolve(undefined),
+ 			installStoreUpdate: (project, install) => commands.executeCommand('studio.upgradeStoreInstallation', { uri: project.uri, waitForInstall: true, install }),
+ 			project: (project, entryId) => project.remote ? this.runRemoteAction('studio.internalOpenRemoteLibraryProject', project) : actions.project(project, entryId),
