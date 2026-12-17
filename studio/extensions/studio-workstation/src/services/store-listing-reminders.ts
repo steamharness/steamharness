@@ -12,8 +12,8 @@ interface ReadyListing {
   version: string;
 }
 
-export function storeConsoleUrl(origin: string, entryId: string) {
-  const url = new URL(storeProjectConsolePath(entryId), origin);
+export function storeConsoleUrl(origin: string, entryId?: string) {
+  const url = new URL(entryId ? storeProjectConsolePath(entryId) : '/store', origin);
   if (url.hostname === '127.0.0.1' && url.port === '7126') url.hostname = 'localhost';
   return url.href;
 }
@@ -61,7 +61,7 @@ export function registerListingReminders({ account, context, vscode }: Pick<Inte
       const message = pending.length === 1
         ? zh ? `小助手：${name} 的资料和代码均已通过审核，请到控制台点击「确认上架」。` : `Assistant: Both reviews passed for ${name}. Select Confirm listing in the Console.`
         : zh ? `小助手：${pending.length} 个项目的资料和代码均已通过审核，请到控制台确认上架。` : `Assistant: ${pending.length} projects passed both reviews. Confirm their listings in the Console.`;
-      const url = pending.length === 1 ? storeConsoleUrl(request.origin, first.entryId) : new URL('/store', request.origin).href;
+      const url = storeConsoleUrl(request.origin, pending.length === 1 ? first.entryId : undefined);
       void Promise.resolve(vscode.window.showInformationMessage(message, open)).then(async action => {
         if (action === open && current()) await vscode.env.openExternal(vscode.Uri.parse(url));
       }).catch(() => undefined);

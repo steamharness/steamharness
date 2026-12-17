@@ -6,6 +6,7 @@ import { isTransientProjectRead, ProjectPublishUnconfirmedError, type ProjectTra
 
 export interface ProjectUploadDetails {
   projectId: string;
+  storeEntryId?: string;
   name: string;
   version: string;
   serverUrl: string;
@@ -33,7 +34,7 @@ export class ProjectUploadPanel implements vscode.Disposable {
 
   constructor(private readonly details: ProjectUploadDetails, private readonly upload: Upload,
     private readonly loadGuidance: (signal: AbortSignal) => Promise<UploadGuidance>) {
-    this.links = uploadConsoleLinks(details.serverUrl, details.projectId);
+    this.links = uploadConsoleLinks(details.serverUrl, details.projectId, details.storeEntryId);
   }
 
   get running(): boolean { return this.state === 'running' || this.state === 'cancelling'; }
@@ -124,7 +125,7 @@ export class ProjectUploadPanel implements vscode.Disposable {
       const guidance = await this.loadGuidance(request.signal);
       if (!request.signal.aborted) this.guidance = guidance;
     } catch {
-      if (!request.signal.aborted) this.guidance = { message: t('Store status could not be loaded. Open Versions or refresh the status to continue.') };
+      if (!request.signal.aborted) this.guidance = { message: t('Store status could not be loaded. Refresh the status to try again.') };
     } finally {
       if (this.guidanceRequest === request) { this.guidanceRequest = undefined; this.publish(); }
     }

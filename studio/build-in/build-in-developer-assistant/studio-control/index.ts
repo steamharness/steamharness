@@ -81,7 +81,7 @@ export const executor = steamharness.defineExecutor<StudioControlInput, StudioCo
     }),
     steamharness.defineEntrypoint({
       id: "publish_store_project", title: "Publish a project to the Store",
-      description: "Use get_store_status first. JSON string input: {projectDir,action}. apply registers source and writes the Store binding. saveProfile also needs title, description, usesSystemAI (boolean), and revisionId if a profile exists; saves a draft only. submitProfile requires the current draft revisionId. submitCode requires version (saved x.y.z) and packs, uploads and submits without waiting for profile approval. Submit both in the same turn when requested, skipping pending or approved work. Only the user can confirm listing in the Console after both pass.",
+      description: "Use get_store_status first. JSON string input: {projectDir,action}. apply registers source and writes the Store binding. saveProfile also needs title, description, usesSystemAI (boolean), and revisionId if a profile exists; saves a draft only. submitProfile requires the current draft revisionId. submitCode requires version (saved x.y.z) and packs, uploads and submits without waiting for profile approval. Submit both in the same turn when requested. Skip pending work and valid approvals for the requested version. Resubmit code after unlisting when code.approvalValid=false. Only the user can confirm listing in the Console after both pass.",
       workflow: studioControlProject,
       params: [{ name: "input", flag: "--input", type: "string", required: true, label: "Store publication request (JSON)" }],
       createInput: ({ paramValues }) => createInput("studio.store.publish", JSON.parse(readRequiredString(paramValues, "input"))),

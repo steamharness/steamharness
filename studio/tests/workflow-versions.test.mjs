@@ -618,7 +618,8 @@ test('a Server share stays in the library transfer until preparation succeeds an
 
 
 const approvedProfile = { status: 'approved' };
-const publication = { projectId: id, canPublish: true, latestVersion: '1.0.0', listed: false, storeVersion: null, latestRevision: null, latestCode: null };
+const binding = { origin: 'https://steamharness.test', entryId: otherId };
+const publication = { projectId: otherId, canPublish: true, latestVersion: '1.0.0', listed: false, storeVersion: null, latestRevision: null, latestCode: null };
 for (const [name, changes, guidance, storeAction] of [
   ['first listing', {}, /Fill in the Store listing/, 'Fill in Store listing'],
   ['draft', { latestRevision: { status: 'draft' } }, /listing is saved/, 'Review Store listing'],
@@ -626,15 +627,19 @@ for (const [name, changes, guidance, storeAction] of [
   ['rejected profile', { latestRevision: { status: 'rejected' } }, /Changes were requested for the Store listing/, 'Edit Store listing'],
   ['pending profile', { latestRevision: { status: 'pending' } }, /submit code now/, 'View listing review'],
   ['both reviews passed', { latestRevision: approvedProfile, latestCode: { status: 'approved', content: { version: '1.0.0' } }, readyToList: true }, /Confirm listing in the Console/, 'Open Store project'],
-  ['approved profile', { latestRevision: approvedProfile }, /Submit code for review for version 1.0.0/],
-  ['pending code for a previous version', { latestRevision: approvedProfile, latestCode: { status: 'pending', content: { version: '0.9.0' } } }, /version 0.9.0 is under review/],
-  ['rejected code', { latestRevision: approvedProfile, latestCode: { status: 'rejected', content: { version: '1.0.0' } } }, /Changes were requested for this code/],
-  ['superseded version', { latestRevision: approvedProfile, latestVersion: '1.1.0' }, /Only the latest development version/],
-  ['previous version still online', { listed: true, storeVersion: '0.9.0', latestRevision: approvedProfile }, /Submit code for review for version 1.0.0/],
-  ['live version', { listed: true, storeVersion: '1.0.0', canPublish: false }, /1.0.0 is live/],
+  ['approved profile', { latestRevision: approvedProfile }, /Submit code for review for version 1.0.0/, 'Open Store project'],
+  ['pending code for a previous version', { latestRevision: approvedProfile, latestCode: { status: 'pending', content: { version: '0.9.0' } } }, /version 0.9.0 is under review/, 'Open Store project'],
+  ['pending code with rejected profile', { latestRevision: { status: 'rejected' }, latestCode: { status: 'pending', content: { version: '1.0.0' } } }, /Changes were requested for the Store listing/, 'Edit Store listing'],
+  ['pending profile with rejected code', { latestRevision: { status: 'pending' }, latestCode: { status: 'rejected', content: { version: '1.0.0' } } }, /Changes were requested for this code/, 'Open Store project'],
+  ['pending profile after unlisting', { latestRevision: { status: 'pending' }, latestCode: { status: 'approved', content: { version: '1.0.0' } }, codeReviewValid: false }, /submit code now/, 'View listing review'],
+  ['rejected code', { latestRevision: approvedProfile, latestCode: { status: 'rejected', content: { version: '1.0.0' } } }, /Changes were requested for this code/, 'Open Store project'],
+  ['previous version still online', { listed: true, storeVersion: '0.9.0', latestVersion: '0.9.0', latestRevision: approvedProfile }, /Submit code for review for version 1.0.0/, 'Open Store project'],
+  ['different code awaiting listing', { readyToList: true, latestRevision: approvedProfile, latestCode: { status: 'approved', content: { version: '0.9.0' } } }, /Submit code for review for version 1.0.0/, 'Open Store project'],
+  ['live version', { listed: true, storeVersion: '1.0.0', canPublish: false }, /1.0.0 is live/, 'Open Store project'],
   ['no publishing grant', { canPublish: false }, /permission to publish/],
 ]) test(`after upload: ${name} shows the applicable manual next step`, async t => {
   const f = fixture(t);
+  f.manifest.store = binding;
   f.read = url => url.includes('/api/store/') ? Response.json({ errCode: 0, data: { ...publication, ...changes } }) : undefined;
   await f.command('studio.uploadProject'); await f.submit();
   await until(() => !!f.uploadState.guidance);
@@ -642,17 +647,28 @@ for (const [name, changes, guidance, storeAction] of [
   assert.match(f.uploadState.guidance.message, guidance);
   assert.equal(f.uploadState.guidance.storeAction, storeAction);
   const paths = f.requests.filter(request => request.url.includes('/api/store/'));
-  assert.deepEqual(paths.map(request => [new URL(request.url).pathname, request.init.method]), [[`/api/store/projects/${id}`, 'GET']]);
+  assert.deepEqual(paths.map(request => [new URL(request.url).pathname, request.init.method]), [[`/api/store/projects/${otherId}`, 'GET']]);
   const base = `https://steamharness.test/detail/${id}`;
-  assert.deepEqual(f.uploadState.links, { versions: `${base}/versions`, store: `${base}/store` });
+  const store = `https://steamharness.test/store/projects/${otherId}`;
+  assert.deepEqual(f.uploadState.links, { versions: `${base}/versions`, store });
   await f.uploadPanel.send({type:'open-console', destination:'versions', url:'https://other.test'});
   assert.equal(f.browserLink, `${base}/versions`);
   await f.uploadPanel.send({type:'open-console', destination:'store'});
-  assert.equal(f.browserLink, base + (storeAction ? '/store' : '/versions'));
+  assert.equal(f.browserLink, storeAction ? store : `${base}/versions`);
+});
+
+for (const store of [undefined, { ...binding, origin: 'https://other.test' }]) test(`no Store lookup with ${store ? 'foreign' : 'absent'} binding`, async t => {
+  const f = fixture(t);
+  f.manifest.store = store;
+  await f.command('studio.uploadProject'); await f.submit();
+  await until(() => !!f.uploadState.guidance);
+  assert.equal(f.requests.some(request => request.url.includes('/api/store/')), false);
+  assert.match(f.uploadState.guidance.message, /Store binding/);
 });
 
 test('a failed Store read preserves the upload result and refresh only rechecks Store status', async t => {
   const f = fixture(t); let available = false;
+  f.manifest.store = binding;
   f.read = url => !url.includes('/api/store/') ? undefined : available
     ? Response.json({errCode:0,data:publication}) : Response.json({errCode:404,errMessage:'Unavailable'}, {status:404});
   await f.command('studio.uploadProject'); await f.submit();
@@ -664,6 +680,7 @@ test('a failed Store read preserves the upload result and refresh only rechecks 
 
 test('a late publication status from the upload account is discarded after switching accounts', async t => {
   const f = fixture(t); const reply = Promise.withResolvers();
+  f.manifest.store = binding;
   f.read = url => url.includes('/api/store/') ? reply.promise : undefined;
   await f.command('studio.uploadProject'); await f.submit();
   assert.equal(f.uploadState.state,'completed'); assert.ok(f.uploadState.links.versions); assert.equal(f.uploadState.guidance,undefined);

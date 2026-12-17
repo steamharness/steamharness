@@ -159,6 +159,7 @@ describe("VS Code assistant host", () => {
     expect(prompt).toContain("workflow-studio_publish_store_project");
     expect(prompt).toContain("without waiting for profile approval");
     expect(prompt).toContain("readyToList");
+    expect(prompt).toContain("code.approvalValid=false");
     expect(prompt).toContain("Never perform the final listing");
   });
 

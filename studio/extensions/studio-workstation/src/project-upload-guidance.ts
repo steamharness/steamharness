@@ -1,12 +1,13 @@
 import { t } from './localization';
 import { AuthError, normalizeProjectServerUrl } from './workflow-auth-client';
 import type { ProjectServerClient } from './steamharness-server-projects';
+import { storeProjectConsolePath } from '../../../../shared/service-urls/store-publication';
 
 type ReviewStatus = 'draft' | 'pending' | 'approved' | 'rejected' | 'withdrawn';
 interface PublicationState {
   projectId: string;
   canPublish: boolean;
-  latestVersion: string | null;
+  codeReviewValid?: boolean;
   listed: boolean;
   readyToList?: boolean;
   storeVersion: string | null;
@@ -19,12 +20,12 @@ export interface UploadGuidance {
   storeAction?: string;
 }
 
-export function uploadConsoleLinks(serverUrl: string, projectId: string) {
+export function uploadConsoleLinks(serverUrl: string, projectId: string, storeEntryId?: string) {
   const url = new URL(normalizeProjectServerUrl(serverUrl));
   // Local Studio API sessions use 127.0.0.1; the development Console signs in on localhost.
   if (url.hostname === '127.0.0.1' && url.port === '7126') url.hostname = 'localhost';
   const base = `${url.href.replace(/\/$/, '')}/detail/${encodeURIComponent(projectId)}`;
-  return { versions: `${base}/versions`, store: `${base}/store` };
+  return { versions: `${base}/versions`, store: new URL(storeEntryId ? storeProjectConsolePath(storeEntryId) : '/store', url).href };
 }
 
 function restricted(): UploadGuidance {
@@ -42,35 +43,38 @@ export async function readUploadGuidance(client: ProjectServerClient, projectId:
   if (state?.projectId !== projectId || typeof state.canPublish !== 'boolean' || state.latestRevision === undefined) {
     throw new Error(t('The server returned an invalid response.'));
   }
-  if (state.readyToList && state.canPublish && state.latestCode?.status === 'approved' && state.latestRevision?.status === 'approved') {
+  if (state.readyToList && state.canPublish && state.latestCode?.status === 'approved' && state.latestCode.content.version === version && state.latestRevision?.status === 'approved') {
     return { message: t('Both reviews passed for version {0}. Confirm listing in the Console.', state.latestCode.content.version), storeAction: t('Open Store project') };
   }
   if (state.listed && state.storeVersion === version) {
-    return { message: t('Version {0} is live in the Store. Open Versions to view its publication record.', version) };
-  }
-  const code = state.latestCode;
-  if (code?.status === 'pending') {
-    return { message: t('Code for version {0} is under review. Track its progress in Versions.', code.content.version) };
+    return { message: t('Version {0} is live in the Store.', version), storeAction: t('Open Store project') };
   }
   if (!state.canPublish) return restricted();
+  const code = state.latestCode;
   const profile = state.latestRevision;
-  if (!profile) return { message: t('Fill in the Store listing. You can submit code for review at the same time.'), storeAction: t('Fill in Store listing') };
-  switch (profile.status) {
-    case 'draft':
-    case 'withdrawn':
-      return { message: t('Your Store listing is saved. Open it and submit it for review.'), storeAction: t('Review Store listing') };
-    case 'rejected':
-      return { message: t('Changes were requested for the Store listing. Read the feedback, edit the listing and resubmit.'), storeAction: t('Edit Store listing') };
-    case 'pending':
-      return { message: code?.status === 'approved' && code.content.version === version
-        ? t('Code approved. Your Store listing is under review.')
-        : t('Your Store listing is under review. You can submit code now.'), storeAction: t('View listing review') };
-    case 'approved':
-      if (state.latestVersion !== version) return { message: t('Only the latest development version can be submitted. Check the current version in Versions.') };
-      if (code?.status === 'rejected' && code.content.version === version) {
-        return { message: t('Changes were requested for this code version. Open Versions to read the feedback before submitting again.') };
-      }
-      return { message: t('Your Store listing is approved. In Versions, select Submit code for review for version {0}.', version) };
-    default: throw new Error(t('The server returned an invalid response.'));
+  if (profile?.status === 'rejected') {
+    return { message: t('Changes were requested for the Store listing. Read the feedback, edit the listing and resubmit.'), storeAction: t('Edit Store listing') };
   }
+  if (code?.status === 'rejected' && code.content.version === version) {
+    return { message: t('Changes were requested for this code version. Check the review feedback in the Console.'), storeAction: t('Open Store project') };
+  }
+  const approved = code?.status === 'approved' && code.content.version === version && state.codeReviewValid !== false;
+  if (!profile) {
+    return { message: approved || code?.status === 'pending' ? t('Fill in Store listing')
+      : t('Fill in the Store listing. You can submit code for review at the same time.'), storeAction: t('Fill in Store listing') };
+  }
+  if (profile.status === 'draft' || profile.status === 'withdrawn') {
+    return { message: t('Your Store listing is saved. Open it and submit it for review.'), storeAction: t('Review Store listing') };
+  }
+  if (code?.status === 'pending') {
+    return { message: t('Code for version {0} is under review.', code.content.version), storeAction: t('Open Store project') };
+  }
+  if (profile.status === 'pending') {
+    return { message: approved ? t('Code approved. Your Store listing is under review.')
+      : t('Your Store listing is under review. You can submit code now.'), storeAction: t('View listing review') };
+  }
+  if (profile.status === 'approved') {
+    return { message: t('Your Store listing is approved. Submit code for review for version {0}.', version), storeAction: t('Open Store project') };
+  }
+  throw new Error(t('The server returned an invalid response.'));
 }

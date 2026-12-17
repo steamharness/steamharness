@@ -149,6 +149,8 @@ for (const policy of ['auto', 'workspace']) test(`Assistant Store publication us
   await assert.rejects(submit(), /already in review/);
   project.latestCode.status = 'approved';
   assert.equal((await status()).readyToList, false);
+  await assert.rejects(submit(), /already approved/);
+  assert.equal(f.packs, 2, 'do not repackage approved code while the profile is pending');
   project.latestRevision.status = 'approved';
   project.readyToList = true;
   const ready = await status();
@@ -159,6 +161,14 @@ for (const policy of ['auto', 'workspace']) test(`Assistant Store publication us
   assert.equal(f.packs, 2);
   assert.equal(posts.length, 5);
   assert.ok(!JSON.stringify(await status()).includes('fixture-only'));
+  project.readyToList = false;
+  project.codeReviewValid = false;
+  project.current = { version: '1.0.0' };
+  const unlisted = await status();
+  assert.equal(unlisted.code.approvalValid, false);
+  assert.equal(unlisted.nextAction, 'resubmitCode');
+  assert.equal((await submit()).status, 'pending');
+  assert.equal(f.packs, 3, 'unlisted code needs a new review even when the original review passed');
 });
 
 test('manual Store commands still require confirmation and cannot opt into silent publishing', async t => {

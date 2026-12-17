@@ -280,16 +280,21 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     const previous = JSON.stringify(this.account.getConnection());
     await this.saveUploadDocuments(project);
     let connection: Connection | undefined, version: string, distribution: ProjectUploadSession['distribution'];
+    let storeEntryId: string | undefined;
     try {
-      version = await this.readUploadVersion(project);
+      const manifest = await this.readUploadManifest(project);
+      version = manifest.version;
       if (JSON.stringify(this.account.getConnection()) !== previous) throw new Error(t('Account changed. Try again.'));
       connection = await this.account.connectForAction(t('Sign in to continue the upload check for {0}. No files will be uploaded until you confirm.', project.aggregateName || project.name), this.lifetime.signal);
       if (!connection) return;
+      if (manifest.store?.origin === new URL(connection.serverUrl).origin && PROJECT_UUID_PATTERN.test(manifest.store.entryId)) {
+        storeEntryId = manifest.store.entryId.toLowerCase();
+      }
       const targetConnection = connection;
       distribution = await this.progress(t('Preparing upload...'), async (signal, report) => {
         await this.checkUpload(project, targetConnection, signal, version);
         const prepared = await this.launcher.prepareDistribution?.(project, false, signal, message => report({ message })) ?? { directory: project.folderPath, mode: 'source' as const };
-        await this.readUploadVersion(project, version);
+        await this.readUploadManifest(project, version);
         this.assertUploadAvailable(project, targetConnection, signal);
         return prepared;
       });
@@ -313,14 +318,18 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
       throw error;
     }
     const session = { project, version, connection, distribution };
-    const panel = new ProjectUploadPanel({ projectId: project.id, name: project.name, version, serverUrl: connection.serverUrl, directory: distribution.directory,
+    const panel = new ProjectUploadPanel({ projectId: project.id, storeEntryId, name: project.name, version, serverUrl: connection.serverUrl, directory: distribution.directory,
       distributionMode: distribution.mode === 'release' ? t('Release') : t('Source'),
       entries: (distribution.entries ?? (project.entries ?? []).map(entry => entry.entryId)).join(', '),
     }, (notes, signal, report) => this.submitUpload(session, notes, signal, report), async signal => {
       if (JSON.stringify(this.account.getConnection()) !== JSON.stringify(session.connection)) {
         return { message: t('Switch back to the account used for this upload to view its Store status.') };
       }
-      return readUploadGuidance(new ProjectServerClient(session.connection), project.id, version, signal);
+      const current = await this.readUploadManifest(project, version);
+      if (!storeEntryId || current.store?.entryId.toLowerCase() !== storeEntryId || current.store.origin !== new URL(session.connection.serverUrl).origin) {
+        return { message: t('Check the Store binding in the source project before submitting a version for review.') };
+      }
+      return readUploadGuidance(new ProjectServerClient(session.connection), storeEntryId, version, signal);
     });
     this.uploadView?.panel.dispose();
     this.uploadView = { session, panel };
@@ -340,7 +349,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     if (!this.localProjects.some(current => current.uri === project.uri && current.id === project.id)) throw new Error(t('The project is no longer open.'));
   }
 
-  private async readUploadVersion(project: Project, expected?: string): Promise<string> {
+  private async readUploadManifest(project: Project, expected?: string): Promise<{ version: string; store?: { origin: string; entryId: string } }> {
     let manifest;
     try { manifest = JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(vscode.Uri.parse(project.uri), 'steamharness.json')))); }
     catch { throw new UploadManifestError(t('Declare a valid project UUID and version in steamharness.json first.')); }
@@ -348,13 +357,14 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     if (manifest.id.toLowerCase() !== project.id.toLowerCase()) throw new UploadManifestError(t('The project manifest changed. Check the project ID again.'));
     if (typeof manifest.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(manifest.version)) throw new UploadManifestError(t('Set a version in x.y.z format in steamharness.json before uploading.'));
     if (expected !== undefined && manifest.version !== expected) throw new UploadManifestError(t('Project version changed. Try uploading again.'));
-    return manifest.version;
+    const store = typeof manifest.store?.entryId === 'string' && typeof manifest.store.origin === 'string' ? manifest.store : undefined;
+    return { version: manifest.version, store };
   }
 
   /** Always check the saved source and current account, never an inferred local ID or a cached project list. */
   private async checkUpload(project: Project, connection: Connection, signal: AbortSignal, expected: string): Promise<UploadRevisions | undefined> {
     this.assertUploadAvailable(project, connection, signal);
-    const version = await this.readUploadVersion(project, expected);
+    const { version } = await this.readUploadManifest(project, expected);
     this.assertUploadAvailable(project, connection, signal);
     const client = new ProjectServerClient(connection), id = project.id.toLowerCase();
     let result;
@@ -370,7 +380,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     if (result.state === 'unregistered') throw new UploadManifestError(t('This project ID is not registered on this server. Open the source steamharness.json to request a server ID.'), true);
     if (!result.canUpload) throw new Error(t('Ask a system administrator for Upload projects permission and the project owner for a Developer or higher role. Then choose Upload Project again.'));
     if (result.versionExists) throw new UploadManifestError(t('Version {0} already exists. Change steamharness.json version before uploading.', version));
-    await this.readUploadVersion(project, version);
+    await this.readUploadManifest(project, version);
     this.assertUploadAvailable(project, connection, signal);
     return result.publicationRevisions;
   }
@@ -408,7 +418,7 @@ export class VersionsView implements vscode.WebviewViewProvider, vscode.Disposab
     const revisions = await this.checkUpload(project, connection, signal, version);
     const prepared = await this.launcher.prepareDistribution?.(project, false, signal, message => progress({ message })) ?? distribution;
     if (prepared.mode !== distribution.mode || prepared.directory !== distribution.directory) throw new Error(t('Distribution mode changed. Try uploading again.'));
-    await this.readUploadVersion(project, version);
+    await this.readUploadManifest(project, version);
     this.assertUploadAvailable(project, connection, signal);
     await this.launcher.uploadProject!({ ...project, folderPath: prepared.directory, manifest: { ...project.manifest, version } }, releaseLog, signal, progress, revisions);
   }

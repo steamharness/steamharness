@@ -5,7 +5,8 @@ import { registerListingReminders } from '../extensions/studio-workstation/src/s
 
 for (const language of ['en', 'zh-cn']) test(`Assistant reminds the current publisher once per approved pair (${language})`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const origin = 'https://server.example';
+  const origin = language === 'en' ? 'https://server.example' : 'http://127.0.0.1:7126';
+  const consoleOrigin = language === 'en' ? origin : 'http://localhost:7126';
   const item = { entryId: randomUUID(), profileRevisionId: randomUUID(), codeRevisionId: randomUUID(), title: 'Notebook', version: '1.0.0' };
   const values = new Map(), subscriptions = [], notices = [], opened = [];
   let accountId = 'owner', focus, accountChanged, pending, items = [], refreshes = 0;
@@ -40,7 +41,7 @@ for (const language of ['en', 'zh-cn']) test(`Assistant reminds the current publ
   await tick(60_000);
   assert.equal(notices.length, 1);
   pending(); await tick(1);
-  assert.deepEqual(opened, [`${origin}/store/projects/${item.entryId}`]);
+  assert.deepEqual(opened, [`${consoleOrigin}/store/projects/${item.entryId}`]);
   subscriptions.pop().dispose();
   start();
   await tick(1_000);
@@ -56,7 +57,12 @@ for (const language of ['en', 'zh-cn']) test(`Assistant reminds the current publ
   assert.equal(refreshes, 2);
   accountId = 'another'; accountChanged(); pending(); await tick(1);
   assert.equal(opened.length, 1, 'an old action must not open a different account');
+  items = [item, { ...item, entryId: randomUUID(), codeRevisionId: randomUUID(), profileRevisionId: randomUUID() }];
+  await tick(1_000);
+  assert.equal(notices.length, 3);
+  pending(); await tick(1);
+  assert.equal(opened.at(-1), `${consoleOrigin}/store`);
   subscriptions.pop().dispose();
   await tick(60_000);
-  assert.equal(notices.length, 2);
+  assert.equal(notices.length, 3);
 });

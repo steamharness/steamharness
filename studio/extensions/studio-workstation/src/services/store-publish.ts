@@ -41,6 +41,7 @@ interface StoreProjectDetails {
 interface OwnedStoreProject {
   entryId: string;
   readyToList?: boolean;
+  codeReviewValid?: boolean;
   canPublish: boolean;
   listed: boolean;
   latestRevision: StoreReviewRevision;
@@ -51,6 +52,11 @@ interface OwnedStoreProject {
 function reviewStatus(revision: StoreReviewRevision): ReviewStatus {
   if (revision === null) return 'unsubmitted';
   return revision && revisionStatuses.includes(revision.status) ? revision.status : 'unverified';
+}
+
+function approvedCode(owned: OwnedStoreProject, version: unknown): boolean {
+  return typeof version === 'string' && owned.latestCode?.status === 'approved' && owned.latestCode.content?.version === version
+    && (owned.codeReviewValid ?? (owned.listed || owned.readyToList === true || !owned.current));
 }
 
 function readStoreBinding(input: unknown): Binding | undefined {
@@ -154,7 +160,8 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
         review: { profile: reviewStatus(owned.latestRevision), code: reviewStatus(owned.latestCode) },
         canEditProfile: editable && !!owned.latestRevision,
         canPrefillProfile: editable && !!projects?.readProjectDeclaration,
-        canSubmitVersion: owned.canPublish && !!projects?.packProject && !pendingCode && !(owned.readyToList && owned.latestCode?.content?.version === version),
+        canSubmitVersion: owned.canPublish && !!projects?.packProject && !pendingCode && !approvedCode(owned, version)
+          && !(owned.listed && owned.current?.version === version),
         codeReviewUrl: typeof reviewId === 'string' && UUID_PATTERN.test(reviewId)
           ? publicationUrl(origin, ['store', 'submissions', reviewId]) : undefined,
         consoleUrl: pageUrl(origin, true, binding, version),
@@ -388,9 +395,10 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
             reason: revision?.reason, reviewUrl: revision && UUID_PATTERN.test(revision.id) ? reviewUrl(revision.id) : undefined });
           return { ...base, entryId: binding.entryId, status: 'bound', listed: owned.listed, canPublish: owned.canPublish,
             readyToList: owned.readyToList === true,
-            nextAction: owned.readyToList && owned.canPublish ? 'confirmListingInConsole' : undefined,
+            nextAction: !owned.canPublish ? undefined : owned.readyToList ? 'confirmListingInConsole'
+              : owned.latestCode?.status === 'approved' && owned.codeReviewValid === false ? 'resubmitCode' : undefined,
             profile: { ...review(owned.latestRevision), title: previous?.title, description: previous?.description, usesSystemAI: previous?.usesSystemAI },
-            code: { ...review(owned.latestCode), version: owned.latestCode?.content?.version }, listedVersion: owned.current?.version,
+            code: { ...review(owned.latestCode), version: owned.latestCode?.content?.version, approvalValid: owned.codeReviewValid }, listedVersion: owned.current?.version,
             consoleUrl: storeConsoleUrl(origin, binding.entryId) };
         }
         if (!owned?.canPublish) {
@@ -406,6 +414,10 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
         }
         if (mode === 'submitCode' && owned.listed && owned.current?.version === manifest.version) {
           throw new Error(localized('该版本已上架。', 'This version is already listed.'));
+        }
+        if (mode === 'submitCode' && approvedCode(owned, manifest.version)) {
+          throw new Error(localized('该版本代码已通过审核，请检查资料审核进度，无需重复上传。',
+            'This code version is already approved. Check the profile review instead of uploading again.'));
         }
         if (mode === 'saveProfile' || mode === 'submitProfile') {
           if (latest === undefined || latest?.status === 'pending' || latest?.id !== operation.revisionId || (latest && !previous)
