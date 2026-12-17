@@ -7,7 +7,7 @@ import { ROOT, git, readJSON, run } from '../distribution.mjs';
 import { packProjectRuntime } from '../../../scripts/pack-project-runtime.mjs';
 import { stageDesktopRuntime, stageDesktopWorkbench as stageWindowsWorkbench, verifyDesktopWorkbench as verifyWindowsWorkbench, stageWebRuntime } from './desktop.mjs';
 import { stageWindowsToolchain } from './toolchain.mjs';
-import { ensureWindowsInnoUpdater } from '../windows-updater.mjs';
+import { buildWindowsInnoUpdater, verifyPackagedWindowsInnoUpdater } from './windows-updater.mjs';
 import { stageInnoCompiler } from './windows-inno-setup.mjs';
 
 export { stageWindowsWorkbench, verifyWindowsWorkbench };
@@ -17,6 +17,7 @@ const kernel = path.join(ROOT, 'upstream/vscode');
 const output = path.resolve(process.argv[2] || path.join(repo, '.release/studio'));
 const workbench = path.join(ROOT, 'extensions/studio-workstation');
 const packagedApp = path.join(ROOT, 'upstream/VSCode-win32-x64/resources/app');
+const packagedTools = path.resolve(packagedApp, '../../tools');
 const config = path.join(ROOT, 'config/product.json');
 const releaseNotes = 'https://docs.steamharness.yuhe.space/guides/releases/studio';
 const updateUrl = 'https://server.steamharness.yuhe.space';
@@ -69,6 +70,7 @@ async function packageWindows() {
   const product = await readJSON(config);
   const { studioVersion } = product;
   if (!/^\d+\.\d+\.\d+$/u.test(studioVersion)) throw new Error('Expected a stable Studio version.');
+  const updater = await buildWindowsInnoUpdater(path.join(ROOT, '.studio/release-inno-updater'));
   await save(config, { ...product, quality: 'main', updateUrl, win32VersionedUpdate: false });
   const env = {
     STEAMHARNESS_SERVICE_CHANNEL: 'main',
@@ -100,7 +102,6 @@ async function packageWindows() {
   await stageWindowsWorkbench(workbench, destination);
   const gulp = task => run(process.execPath, [path.join(import.meta.dirname, 'desktop-gulp.mjs'), task], kernel, env);
   const innoSetup = await stageInnoCompiler(kernel, path.join(ROOT, '.studio/downloads/inno'));
-  const updater = await ensureWindowsInnoUpdater({ win32VersionedUpdate: false });
   await gulp('vscode-win32-x64-min');
   const components = await verifyWindowsWorkbench(packagedApp);
   await gulp('vscode-reh-web-win32-x64-min');
@@ -114,6 +115,8 @@ async function packageWindows() {
   const runtime = await stageDesktopRuntime(packagedApp, { bundle, toolchain, npm: (args, cwd) => npm(args, cwd, env) });
   await cp(updater.file, path.join(kernel, 'build/win32/inno_updater.exe'));
   await gulp('vscode-win32-x64-inno-updater');
+  await cp(updater.license, path.join(packagedTools, path.basename(updater.license)));
+  const innoUpdater = await verifyPackagedWindowsInnoUpdater(path.join(packagedTools, 'inno_updater.exe'));
   await stageWindowsSqliteRuntime(path.resolve(packagedApp, '../..'));
   await gulp('vscode-win32-x64-user-setup');
   await mkdir(output, { recursive: true });
@@ -123,7 +126,7 @@ async function packageWindows() {
   await writeFile(path.join(output, 'SHA256SUMS.txt'), `${sha256}  ${file}\n`);
   await save(path.join(output, 'studio-release.json'), {
     schemaVersion: 1, studioVersion, sourceSha, kernelSha, platform: 'win32-x64-user',
-    signed: false, updateUrl: packagedProduct.updateUrl, runtime, components, innoSetup, file, sha256,
+    signed: false, updateUrl: packagedProduct.updateUrl, runtime, components, innoSetup, innoUpdater, file, sha256,
   });
 }
 

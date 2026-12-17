@@ -101,7 +101,9 @@ jobs:
           corepack enable pnpm
           if ($LASTEXITCODE -ne 0) { throw 'Corepack setup failed.' }
           Get-PSDrive C,D | Select-Object Name,Free
-      - name: Check out the pinned Microsoft updater
+      # Older tags use the prebuilt upstream updater and its verified cache.
+      - name: Check out the pinned Microsoft updater for older tags
+        if: hashFiles('studio/scripts/windows-updater.mjs') != ''
         uses: actions/checkout@v6
         with:
           repository: microsoft/vscode
@@ -110,7 +112,8 @@ jobs:
           sparse-checkout: build/win32/inno_updater.exe
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Verify and cache the Windows updater
+      - name: Verify and cache the Windows updater for older tags
+        if: hashFiles('studio/scripts/windows-updater.mjs') != ''
         shell: pwsh
         run: |
           @'

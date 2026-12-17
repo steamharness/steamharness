@@ -8,47 +8,54 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { compileFunction } from 'node:vm';
 import { build } from 'esbuild';
-import { ensurePinnedWindowsUpdater, ensureWindowsInnoUpdater, LEGACY_WINDOWS_UPDATER, windowsUpdaterAsset } from '../scripts/windows-updater.mjs';
+import { applyWindowsUpdaterBranding, verifyPackagedWindowsInnoUpdater, WINDOWS_UPDATER_SOURCE } from '../scripts/release/windows-updater.mjs';
 
-const bytes = Buffer.from('MZ pinned native updater fixture');
-const asset = { version: '0.0.1', sourceCommit: 'a'.repeat(40), sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, url: 'https://example.com/updater.exe' };
+const brandingInputs = {
+  'resources/resources.rc.template': 'CAPTION "Visual Studio Code"\nLTEXT "Updating Visual Studio Code..."\nVALUE "ProductName", "Visual Studio Code"\nVALUE "FileDescription", "VSCode Inno Updater"',
+  'src/gui.rs': 'Visual Studio Code is updating...',
+  'src/main.rs': 'Failed to install Visual Studio Code update.\nVisual Studio Code',
+  'src/util.rs': 'Please verify there are no Visual Studio Code processes still executing.\nVisual Studio Code - Updater',
+};
 
-test('non-versioned Windows installations select the legacy folder-compatible updater', async () => {
-  assert.equal(windowsUpdaterAsset({ win32VersionedUpdate: false }), LEGACY_WINDOWS_UPDATER);
-  assert.equal(LEGACY_WINDOWS_UPDATER.version, '0.23.0');
-  for (const product of [{}, { win32VersionedUpdate: true }]) {
-    assert.equal(windowsUpdaterAsset(product), undefined);
-    assert.equal(await ensureWindowsInnoUpdater(product, { download: () => assert.fail('Versioned installation must keep its upstream updater') }), undefined);
+async function updaterSourceFixture(t) {
+  const source = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-updater-'));
+  t.after(() => fs.rm(source, { recursive: true, force: true }));
+  for (const [relative, content] of Object.entries(brandingInputs)) {
+    const file = path.join(source, relative);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, content);
+  }
+  return source;
+}
+
+test('the legacy Windows updater brands the native caption, fallback label and error messages', async t => {
+  const source = await updaterSourceFixture(t);
+  await applyWindowsUpdaterBranding(source);
+  for (const [relative, upstream] of Object.entries(brandingInputs)) {
+    assert.equal(await fs.readFile(path.join(source, relative), 'utf8'), upstream
+      .replaceAll('Visual Studio Code', 'SteamHarness Studio').replace('VSCode Inno Updater', 'SteamHarness Studio Updater'));
   }
 });
 
-test('updater cache verifies bytes, reuses a valid artifact and repairs corruption', async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-updater-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  let calls = 0;
-  const fetchFile = async (url, file) => { assert.equal(url, asset.url); calls++; await fs.writeFile(file, bytes); };
-  const file = await ensurePinnedWindowsUpdater(asset, root, fetchFile);
-  assert.deepEqual(await fs.readFile(file), bytes);
-  assert.equal(await ensurePinnedWindowsUpdater(asset, root, fetchFile), file);
-  assert.equal(calls, 1);
-  await fs.writeFile(file, Buffer.alloc(bytes.length));
-  assert.equal(await ensurePinnedWindowsUpdater(asset, root, fetchFile), file);
-  assert.equal(calls, 2);
-  assert.deepEqual(await fs.readdir(path.dirname(file)), ['inno_updater.exe']);
+test('updater branding fails if the pinned dialog resource no longer matches', async t => {
+  const source = await updaterSourceFixture(t);
+  await fs.writeFile(path.join(source, 'resources/resources.rc.template'), 'CAPTION "Upstream changed"');
+  await assert.rejects(applyWindowsUpdaterBranding(source), /Unexpected Windows updater branding/);
 });
 
-test('interrupted, truncated and wrong-hash updater downloads never enter the cache', async t => {
+test('Windows packaging rejects a missing updater or one with upstream branding', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-updater-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  for (const fetchFile of [
-    async (_url, file) => { await fs.writeFile(file, bytes); throw new Error('interrupted'); },
-    async (_url, file) => fs.writeFile(file, bytes.subarray(0, 3)),
-    async (_url, file) => fs.writeFile(file, Buffer.alloc(bytes.length)),
-  ]) {
-    await assert.rejects(ensurePinnedWindowsUpdater(asset, root, fetchFile));
-    const directories = await fs.readdir(root);
-    assert.equal(directories.length, 1);
-    assert.deepEqual(await fs.readdir(path.join(root, directories[0])), []);
+  const file = path.join(root, 'inno_updater.exe');
+  await assert.rejects(verifyPackagedWindowsInnoUpdater(file), { code: 'ENOENT' });
+  const branded = Buffer.concat([Buffer.from('MZ'), Buffer.from('SteamHarness Studio\0Updating SteamHarness Studio...\0', 'utf16le')]);
+  await fs.writeFile(file, branded);
+  assert.deepEqual(await verifyPackagedWindowsInnoUpdater(file), {
+    version: '0.23.0', sourceCommit: WINDOWS_UPDATER_SOURCE.commit, sha256: createHash('sha256').update(branded).digest('hex'),
+  });
+  for (const unbranded of [Buffer.from('MZ'), ...['utf8', 'utf16le'].map(encoding => Buffer.concat([branded, Buffer.from('Visual Studio Code', encoding)]))]) {
+    await fs.writeFile(file, unbranded);
+    await assert.rejects(verifyPackagedWindowsInnoUpdater(file), /does not have SteamHarness Studio branding/);
   }
 });
 
