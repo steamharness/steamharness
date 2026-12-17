@@ -91,6 +91,7 @@ export interface VscodeLike {
     executeCommand<T = unknown>(command: string, ...args: unknown[]): Thenable<T>;
   };
   window: {
+    readonly state?: { readonly focused: boolean };
     tabGroups?: { readonly all: readonly VscodeTabGroup[]; close(group: VscodeTabGroup): Thenable<boolean> };
     registerWebviewViewProvider?(id: string, provider: {
       resolveWebviewView(view: VscodeWebviewView, context: unknown, token: { readonly isCancellationRequested: boolean }): void;

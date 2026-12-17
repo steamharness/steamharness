@@ -26,8 +26,8 @@ Store writes require sign-in and are unavailable in read-only mode. Before publi
 
 1. `apply` writes the Store entry ID to the source manifest. Skip this step for a bound project.
 2. `saveProfile` saves `title`, `description`, and the boolean `usesSystemAI`. Include the latest `revisionId` if a profile exists.
-3. `submitProfile` takes the draft's `revisionId`. Wait for profile approval before submitting code.
-4. `submitCode` packs and uploads the manifest's `version` for review. Stop on cancellation or pending review and check status before retrying.
+3. `submitProfile` takes the draft's `revisionId`. `submitCode` takes the manifest's `version`. Submit both in the same turn without waiting for either approval. Retry only the part that needs changes.
+4. When `get_store_status` returns `readyToList: true`, direct the user to `consoleUrl` to select **Confirm listing**. The tool cannot list a project. `listed` may describe an older live version.
 
 Configuration operations work with the panel closed. Pass a JSON `input` with `storage: "local"` plus `projectDir` and `entryId`, or `storage: "server"` plus `projectId`, `entryId` and `target`. Query first, then pass the returned `revision` and explicit profile `id` for value/profile changes. Import generates new IDs and preserves selection. Exports include all sensitive values. See [Project configurations](../../../../docs/en/concepts/project-configuration.mdx).
 

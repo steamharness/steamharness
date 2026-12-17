@@ -76,10 +76,10 @@ Sign in with an account that can publish to the Store. Save the source project's
 With **Auto approve**, the assistant proceeds directly. If approval is required, you approve the tool call in the conversation without a separate Store dialog. To review the description first, say “Prepare a draft, but don't submit it yet.”
 
 1. On the first application, Studio writes the Store entry ID to the project manifest.
-2. The assistant can save the title, description, and System AI declaration or submit an existing draft for profile review.
-3. Once the profile is approved, ask the assistant to submit the code, for example, “Submit version 1.2.0 for code review.” The version must match the manifest. Studio packs the source and uploads it for review in a single operation.
+2. The assistant saves the listing information and uploads the code using the version in the manifest. Both reviews can run in parallel. If a reviewer requests changes, revise and resubmit just that part.
+3. When both reviews pass, the assistant notifies you in Studio. Select **Go to Console**, check the name and version, then select **Confirm listing**. You take this step even with Auto approve enabled.
 
-The Store reviews profiles and code separately. Ask “What's the review status of this project?” to check progress. Submission does not mean the project is listed.
+Ask “What's the review status of this project?” to check progress. Until you confirm, a new project stays private and an existing listing keeps its previous information and version. If Studio was closed during review, reopen it and sign in with the same account to receive the reminder.
 
 ## Diagnose a Kanban page
 

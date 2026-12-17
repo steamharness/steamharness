@@ -26,8 +26,8 @@ Studio Control 是小助手聚合项目内的 `studio-control` Workflow 入口�
 
 1. `apply` 将商店条目 ID 写入源码清单。已绑定的项目跳过这一步。
 2. `saveProfile` 保存 `title`、`description` 和布尔值 `usesSystemAI`。已有资料时传入查询到的 `revisionId`。
-3. `submitProfile` 传入草稿的 `revisionId`。等待资料通过后再提交代码。
-4. `submitCode` 传入清单中的 `version`，打包并上传该版代码提审。取消或待审时停止，重试前重新查询。
+3. `submitProfile` 传入草稿的 `revisionId`，`submitCode` 传入清单中的 `version`。资料和代码可在同一轮分别提审，无需等待另一项通过。只重试需要修改的那一项。
+4. `get_store_status` 返回 `readyToList: true` 时，提醒用户打开 `consoleUrl` 点击 **确认上架**。工具不执行上架；`listed` 可能指仍在线的旧版本。
 
 配置操作不依赖面板打开。JSON `input` 指定 `storage: "local"` 和 `projectDir` 和 `entryId`，或 `storage: "server"`、`projectId`、`entryId`、`target`。先查询，再给写入操作传返回的 `revision`；值和配置修改显式指定 `id`。导入生成新 ID 并保留当前选择，导出包含全部敏感值。详见[项目配置](../../../../docs/concepts/project-configuration.mdx)。
 

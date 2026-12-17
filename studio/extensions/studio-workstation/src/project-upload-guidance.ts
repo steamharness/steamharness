@@ -8,6 +8,7 @@ interface PublicationState {
   canPublish: boolean;
   latestVersion: string | null;
   listed: boolean;
+  readyToList?: boolean;
   storeVersion: string | null;
   latestRevision: { status: ReviewStatus } | null;
   latestCode: { status: ReviewStatus; content: { version: string } } | null;
@@ -41,6 +42,9 @@ export async function readUploadGuidance(client: ProjectServerClient, projectId:
   if (state?.projectId !== projectId || typeof state.canPublish !== 'boolean' || state.latestRevision === undefined) {
     throw new Error(t('The server returned an invalid response.'));
   }
+  if (state.readyToList && state.canPublish && state.latestCode?.status === 'approved' && state.latestRevision?.status === 'approved') {
+    return { message: t('Both reviews passed for version {0}. Confirm listing in the Console.', state.latestCode.content.version), storeAction: t('Open Store project') };
+  }
   if (state.listed && state.storeVersion === version) {
     return { message: t('Version {0} is live in the Store. Open Versions to view its publication record.', version) };
   }
@@ -50,7 +54,7 @@ export async function readUploadGuidance(client: ProjectServerClient, projectId:
   }
   if (!state.canPublish) return restricted();
   const profile = state.latestRevision;
-  if (!profile) return { message: t('Fill in the Store listing and submit it for review. Once approved, you can submit the code.'), storeAction: t('Fill in Store listing') };
+  if (!profile) return { message: t('Fill in the Store listing. You can submit code for review at the same time.'), storeAction: t('Fill in Store listing') };
   switch (profile.status) {
     case 'draft':
     case 'withdrawn':
@@ -58,7 +62,9 @@ export async function readUploadGuidance(client: ProjectServerClient, projectId:
     case 'rejected':
       return { message: t('Changes were requested for the Store listing. Read the feedback, edit the listing and resubmit.'), storeAction: t('Edit Store listing') };
     case 'pending':
-      return { message: t('Your Store listing is under review. Once approved, open Versions to submit the code.'), storeAction: t('View listing review') };
+      return { message: code?.status === 'approved' && code.content.version === version
+        ? t('Code approved. Your Store listing is under review.')
+        : t('Your Store listing is under review. You can submit code now.'), storeAction: t('View listing review') };
     case 'approved':
       if (state.latestVersion !== version) return { message: t('Only the latest development version can be submitted. Check the current version in Versions.') };
       if (code?.status === 'rejected' && code.content.version === version) {

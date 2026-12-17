@@ -157,7 +157,9 @@ describe("VS Code assistant host", () => {
     }
     const prompt = createDeveloperAssistantSystemPrompt({ schemaVersion: 2, primaryTarget: { kind: "folder", folderId: "file:///project" }, roots: [], warnings: [] });
     expect(prompt).toContain("workflow-studio_publish_store_project");
-    expect(prompt).toContain("Stop on cancellation or pending review");
+    expect(prompt).toContain("without waiting for profile approval");
+    expect(prompt).toContain("readyToList");
+    expect(prompt).toContain("Never perform the final listing");
   });
 
   it("rejects legacy server identities and inline capability secrets before connecting", async () => {

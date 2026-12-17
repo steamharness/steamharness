@@ -4,6 +4,7 @@ import { lstat, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { publicationUrl, storeProfileDescriptionLimit, storeProfileTitleLimit, storeProjectEditorPath } from '../../../../../shared/service-urls/store-publication.ts';
+import { registerListingReminders, storeConsoleUrl } from './store-listing-reminders.ts';
 import { selectedStoreServer, storeUrl } from './store.ts';
 import { readStoreArchive } from './store-install.ts';
 import { accountRequest, responseData, StudioHttpError } from './studio-platform.ts';
@@ -39,6 +40,7 @@ interface StoreProjectDetails {
 }
 interface OwnedStoreProject {
   entryId: string;
+  readyToList?: boolean;
   canPublish: boolean;
   listed: boolean;
   latestRevision: StoreReviewRevision;
@@ -87,7 +89,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
   const zh = vscode.env.language.startsWith('zh');
   const localized = (chinese: string, english: string) => zh ? chinese : english;
   const versionPattern = /^\d+\.\d+\.\d+$/;
-  let busy = false;
+  const activeWrites = new Set<Publication['action']>();
   let openingProfile = false;
   const lifetime = new AbortController();
   const workspace = vscode.workspace;
@@ -152,7 +154,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
         review: { profile: reviewStatus(owned.latestRevision), code: reviewStatus(owned.latestCode) },
         canEditProfile: editable && !!owned.latestRevision,
         canPrefillProfile: editable && !!projects?.readProjectDeclaration,
-        canSubmitVersion: owned.canPublish && !!projects?.packProject && !pendingCode,
+        canSubmitVersion: owned.canPublish && !!projects?.packProject && !pendingCode && !(owned.readyToList && owned.latestCode?.content?.version === version),
         codeReviewUrl: typeof reviewId === 'string' && UUID_PATTERN.test(reviewId)
           ? publicationUrl(origin, ['store', 'submissions', reviewId]) : undefined,
         consoleUrl: pageUrl(origin, true, binding, version),
@@ -307,13 +309,14 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
   };
 
   const run = async (operation: Publication | { action: 'submitCode'; version?: undefined }, target?: unknown, control?: { directory: string; scope: StoreScope }) => {
-    if (busy) {
+    const mode = operation.action;
+    const otherReview = mode === 'submitCode' ? 'submitProfile' : mode === 'submitProfile' ? 'submitCode' : undefined;
+    if (mode !== 'status' && activeWrites.size && !(otherReview && activeWrites.size === 1 && activeWrites.has(otherReview))) {
       if (control) throw new Error(localized('商店发布操作进行中，请稍后重试。', 'Store publication is busy. Try again later.'));
       return;
     }
-    busy = true;
+    if (mode !== 'status') activeWrites.add(mode);
     try {
-      const mode = operation.action;
       const requestedUri = requestedProjectUri(target);
       const candidates = sourceFolders();
       const selectable = mode === 'submitCode' ? candidates.filter(item => available.some(project => project.uri === item.uri.toString() && project.canSubmitVersion)) : candidates;
@@ -384,9 +387,11 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
           const review = (revision: StoreReviewRevision) => ({ status: reviewStatus(revision), revisionId: revision?.id,
             reason: revision?.reason, reviewUrl: revision && UUID_PATTERN.test(revision.id) ? reviewUrl(revision.id) : undefined });
           return { ...base, entryId: binding.entryId, status: 'bound', listed: owned.listed, canPublish: owned.canPublish,
+            readyToList: owned.readyToList === true,
+            nextAction: owned.readyToList && owned.canPublish ? 'confirmListingInConsole' : undefined,
             profile: { ...review(owned.latestRevision), title: previous?.title, description: previous?.description, usesSystemAI: previous?.usesSystemAI },
             code: { ...review(owned.latestCode), version: owned.latestCode?.content?.version }, listedVersion: owned.current?.version,
-            consoleUrl: pageUrl(origin, true, binding, manifest.version) };
+            consoleUrl: storeConsoleUrl(origin, binding.entryId) };
         }
         if (!owned?.canPublish) {
           refreshStoreDetails();
@@ -396,8 +401,8 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
           refreshStoreDetails(false);
           throw new Error(localized('已有代码版本正在审核。可在项目详情中查看进度。', 'A code version is already in review. View its progress in Project Details.'));
         }
-        if (mode === 'submitCode' && latest?.status !== 'approved') {
-          throw new Error(localized('请先提交商店资料并等待审核通过。', 'Submit the Store profile and wait for approval first.'));
+        if (mode === 'submitCode' && owned.readyToList && owned.latestCode?.content?.version === manifest.version) {
+          throw new Error(localized('资料和代码已通过审核，请到控制台确认上架。', 'Both reviews passed. Confirm listing in the Console.'));
         }
         if (mode === 'submitCode' && owned.listed && owned.current?.version === manifest.version) {
           throw new Error(localized('该版本已上架。', 'This version is already listed.'));
@@ -442,7 +447,8 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
             if (!response.ok || result?.errCode !== 0) {
               const code = result?.data?.code;
               const messages: Record<string, string> = {
-                profileApprovalRequired: localized('请先提交商店资料并等待审核通过。', 'Submit the Store profile and wait for approval first.'),
+                profileApprovalRequired: localized('当前服务器要求先通过资料审核。', 'This server requires profile approval first.'),
+                immutableVersion: localized('该版本已发布，请使用新的版本号。', 'This version is already published. Use a new version number.'),
                 pendingRevision: localized('已有版本在审核中，或此版本已发布。', 'A version is pending review, or this version is already published.'),
                 storePublishPermissionRequired: localized('当前账号需要 Store 发布权限。', 'Your account needs permission to publish to Store.'),
               };
@@ -530,7 +536,7 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
     } catch (error) {
       if (control) throw error;
       if (!lifetime.signal.aborted) await vscode.window.showWarningMessage(error instanceof Error ? error.message : String(error));
-    } finally { busy = false; }
+    } finally { activeWrites.delete(mode); }
   };
   const openProfile = async (target: unknown, mode: StoreEditorMode) => {
     if (openingProfile) return;
@@ -550,5 +556,6 @@ export function registerStorePublisher({ account, context, projects, vscode }: H
     vscode.commands.registerCommand('studio.prefillStoreProjectProfile', target => openProfile(target, 'prefill')),
   );
   refreshStoreDetails();
+  registerListingReminders({ account, context, vscode }, () => refreshStoreDetails(false));
   return (directory: string, operation: Publication, scope: StoreScope) => run(operation, undefined, { directory, scope });
 }

@@ -45,6 +45,7 @@
     "system-ai",
     "store",
     "store-publish",
+    "/api/store/projects/ready-to-list",
     "studio.store.search",
     "studio.store.get",
     "studio.store.status",

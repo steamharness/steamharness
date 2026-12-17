@@ -51,7 +51,7 @@ export const executor = steamharness.defineExecutor<StudioControlInput, StudioCo
     }),
     steamharness.defineEntrypoint({
       id: "get_store_status", title: "Check Store reviews or project updates",
-      description: "Inspect an explicit local project directory. For source projects check publication binding, profile and code review status and revision IDs. For downloaded projects check the installed version and available update. Does not change anything.",
+      description: "Check a local source project's Store binding, independent review statuses and revision IDs. When readyToList is true, direct the publisher to consoleUrl to confirm listing. listed refers to the current live version. For installations check available updates. Read-only.",
       workflow: studioControlProject,
       params: [{ name: "projectDir", flag: "--project-dir", type: "string", required: true, label: "Local project directory" }],
       createInput: ({ paramValues }) => createInput("studio.store.status", { projectDir: readRequiredString(paramValues, "projectDir") }),
@@ -81,7 +81,7 @@ export const executor = steamharness.defineExecutor<StudioControlInput, StudioCo
     }),
     steamharness.defineEntrypoint({
       id: "publish_store_project", title: "Publish a project to the Store",
-      description: "Use get_store_status first. JSON string input: {projectDir,action}. apply registers source and writes the Store binding. saveProfile also needs title, description, usesSystemAI (boolean), and revisionId if a profile exists; saves a draft only. submitProfile requires the current draft revisionId. submitCode requires version (saved x.y.z) and an approved profile; packing, upload and code review submission are one operation. Use only with explicit permission. Stop on cancellation or pending review; submission is not approval.",
+      description: "Use get_store_status first. JSON string input: {projectDir,action}. apply registers source and writes the Store binding. saveProfile also needs title, description, usesSystemAI (boolean), and revisionId if a profile exists; saves a draft only. submitProfile requires the current draft revisionId. submitCode requires version (saved x.y.z) and packs, uploads and submits without waiting for profile approval. Submit both in the same turn when requested, skipping pending or approved work. Only the user can confirm listing in the Console after both pass.",
       workflow: studioControlProject,
       params: [{ name: "input", flag: "--input", type: "string", required: true, label: "Store publication request (JSON)" }],
       createInput: ({ paramValues }) => createInput("studio.store.publish", JSON.parse(readRequiredString(paramValues, "input"))),

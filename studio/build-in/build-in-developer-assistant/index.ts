@@ -102,7 +102,7 @@ export const executor = steamharness.defineBot<AgentInput>({
     { name: "workflow-studio_get_store_status", label: "Store project status", description: "Check a local project's Store binding, profile and code reviews or available updates.", enabled: true, autoApprove: true },
     { name: "workflow-studio_download_store_project", label: "Download Store project", description: "Download and import a Store version as a new local project.", enabled: true, autoApprove: false },
     { name: "workflow-studio_update_store_project", label: "Update Store project", description: "Update one selected Store installation to the latest newer version.", enabled: true, autoApprove: false },
-    { name: "workflow-studio_publish_store_project", label: "Publish Store project", description: "Apply for Store publication, save a profile draft, submit it for review, or pack and upload an approved project's code for review.", enabled: true, autoApprove: false, approvalMode: "always" },
+    { name: "workflow-studio_publish_store_project", label: "Publish Store project", description: "Apply for Store publication, save a draft and submit profile and code for independent reviews. The user confirms listing in the Console.", enabled: true, autoApprove: false, approvalMode: "always" },
     {
       name: "workflow-ui_present_card",
       label: "Conversation resource card",

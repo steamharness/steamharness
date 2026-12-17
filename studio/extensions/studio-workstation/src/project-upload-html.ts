@@ -36,7 +36,7 @@ body,textarea{scrollbar-width:thin;scrollbar-color:transparent transparent}
 @media(max-width:420px){dl{grid-template-columns:1fr;gap:4px}dd+dt{margin-top:6px}}
 </style></head><body><main>
 <h1>${escape(t('Upload Project'))}</h1>
-<p id="upload-help">${escape(t('Uploading adds a development version to the Console. To list it in the Store, submit the listing for review, then submit the code once the listing is approved.'))}</p>
+<p id="upload-help">${escape(t('Uploading adds a development version to the Console. Store profile and code reviews can run in parallel. Confirm listing in the Console once both pass.'))}</p>
 <dl>${rows.filter(([, value]) => value).map(([label, value]) => `<dt>${escape(label)}</dt><dd>${escape(value)}</dd>`).join('')}</dl>
 <form id="form"><label for="notes">${escape(t('Release Notes'))}</label><textarea id="notes" rows="6" readonly></textarea>
 <div class="actions"><button id="submit" type="submit" hidden>${escape(t('Upload'))}</button>
