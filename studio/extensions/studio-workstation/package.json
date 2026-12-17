@@ -32,6 +32,7 @@
     "onCommand:studio.internalImportStoreVersion",
     "onCommand:studio.internalPreviewForFile",
     "onCommand:studio.openStoreInBrowser",
+    "onView:studio.developerAssistant",
     "onView:studio.launchpadStore",
     "onCommand:studio.internalOpenBotCredentials",
     "onUri",

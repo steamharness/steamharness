@@ -11,10 +11,10 @@ const compile = async file => ts.transpileModule(await readFile(new URL(file, ro
 const [model, registration] = await Promise.all([compile('common/studioSidebar.ts'), compile('browser/parts/auxiliarybar/studioSidebarTabs.ts')]);
 const ids = values => Array.from(values, value => value.id);
 const tab = (id, icon = 'layout') => ({ id, viewId: `studio.${id}`, title: id, icon });
-const assistant = { ...tab('studio-assistant', 'steamharness-bot'), viewId: 'studio.developerAssistant' };
+const assistant = { ...tab('studio-assistant', 'steamharness-bot'), viewId: 'studio.developerAssistant', title: 'Project Assistant' };
 const board = tab('studio-sidebar.board'), bot = tab('studio-sidebar.bot', 'steamharness-bot');
 
-function fixture({ visible = true, saved, active, emptyContainer, whenRestored = Promise.resolve() } = {}) {
+function fixture({ visible = true, saved, active, emptyContainer, whenRestored = Promise.resolve(), studio = true, assistantTitle = assistant.title } = {}) {
   const commands = new Map(), containers = new Map(), views = new Map(), opens = [], registered = [], events = new Set();
   const parts = { AUXILIARYBAR_PART: 'workbench.parts.auxiliarybar' };
   const registry = {
@@ -55,6 +55,8 @@ function fixture({ visible = true, saved, active, emptyContainer, whenRestored =
   };
   const models = {}, globals = {
     Emitter: class { event = listener => events.add(listener); fire() { for (const listener of events) listener(); } },
+    default: studio ? { studioVersion: '0.1.17' } : {},
+    studioBotIcon: assistant.icon, studioLocaleStrings: { projectAssistant: assistantTitle },
     CommandsRegistry: { registerCommand: (id, run) => commands.set(id, run) },
     Registry: { as: extension => extension === 'containers' ? registry : viewRegistry },
     Extensions: { ViewContainersRegistry: 'containers', ViewsRegistry: 'views' },
@@ -71,9 +73,31 @@ function fixture({ visible = true, saved, active, emptyContainer, whenRestored =
     hideSidebar() { visible = false; },
     sync(tabs) { commands.get('studio.internalSyncSidebarTabs')({ get: service => services[service] }, tabs); },
     listed: () => models.applyStudioSidebarOrder([{ id: 'other-view', pinned: false }, ...[...containers.keys()].map(id => ({ id, pinned: false }))]),
-    opens, views, registered,
+    opens, containers, views, registered,
   };
 }
+
+test('Studio exposes the bundled Assistant before its extension registers a provider', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../extensions/studio-workstation/package.json', import.meta.url), 'utf8'));
+  assert.ok(manifest.activationEvents.includes(`onView:${assistant.viewId}`));
+  for (const assistantTitle of ['Project Assistant', '小助手']) {
+    const f = fixture({ visible: false, assistantTitle });
+    const container = f.containers.get(assistant.id);
+    const [view] = f.views.get(assistant.id);
+    assert.equal(container.title.value, assistantTitle);
+    assert.deepEqual(ids(f.listed()), [assistant.id, 'other-view']);
+    assert.equal(view.id, assistant.viewId);
+    assert.equal(view.type, 'webview');
+    assert.deepEqual(f.opens, []);
+
+    await f.sync([{ ...assistant, title: assistantTitle }, board]);
+    assert.equal(f.containers.get(assistant.id), container);
+    assert.equal(f.views.get(assistant.id)[0], view);
+    assert.deepEqual(f.registered, [assistant.id, board.id]);
+    assert.deepEqual(f.opens, []);
+  }
+  assert.deepEqual(ids(fixture({ studio: false }).listed()), ['other-view']);
+});
 
 test('native project tabs restore the previous selection and reorder without recreating the views', async () => {
   const f = fixture({ saved: board.id });
