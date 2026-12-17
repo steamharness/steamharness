@@ -404,7 +404,7 @@ addEventListener('message', event => {
     if (!connected) { dialogs.close(); }
   } else if (message?.type === 'params' && message.requestId === requestId && message.entrypointId === entrypointId) {
     resolving = false;
-    if (message.error) { element('parameter-error').textContent = message.error; element('parameter-error').hidden = false; }
+    if (message.error) { renderRequestError(element('parameter-error'), message.error); }
     else { element('parameter-error').hidden = true; paramStates = message.params ?? {}; draft().values = message.values ?? draft().values; }
     controls();
   } else if (message?.type === 'attachments') {

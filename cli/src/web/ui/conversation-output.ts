@@ -31,6 +31,16 @@ interface OutputOptions {
 interface OutputView { root: HTMLElement; signature: string; filesSignature: string }
 interface OutputEntry { key: string; item?: OutputItem; answer?: ResolvedInput; card?: ResourceCard; text?: string; timer?: TimerRecord; activity?: AgentActivity }
 interface ActivityGroup { root: HTMLDetailsElement; list: HTMLDivElement }
+interface ActiveRetry { label: HTMLElement; activity: AgentActivity }
+
+function setRetryTitle(label: HTMLElement, value: string): void {
+  if (label.textContent === value) return;
+  label.textContent = value;
+  if (label.hasAttribute('title')) label.title = value;
+  const summary = label.closest('summary')!;
+  summary.title = value;
+  summary.setAttribute('aria-label', value);
+}
 type OutputBlock = OutputEntry | { key: string; entries: OutputEntry[] };
 
 const memoryWriteTools = new Set(['memory_save', 'memory_update', 'memory_delete', 'memory_link', 'memory_unlink']);
@@ -56,6 +66,7 @@ export class ConversationOutput {
   private readonly replyImages: ReplyImages;
   private readonly displays = new Map<HTMLElement, RingOutput>();
   private pending?: HTMLDivElement;
+  private activeRetry?: ActiveRetry;
   private subagents?: ConversationSubagents;
   private plan?: ConversationPlan;
   private planState?: ConversationPlanState;
@@ -160,7 +171,10 @@ export class ConversationOutput {
         if (entry.activity.images?.length === 1 && entry.activity.images[0].path) {
           const { path, src } = entry.activity.images[0]; viewed.set(imageKey(path), src);
         }
-        if (last && 'entries' in last && !!last.entries[0].activity?.images === images) { last.entries.push(entry); }
+        const prior = last && 'entries' in last ? last.entries.at(-1)?.activity : undefined;
+        const retry = entry.activity.retry;
+        const sameSequence = retry ? prior?.retry?.configuration === retry.configuration && retry.attempt !== 1 : !prior?.retry;
+        if (last && 'entries' in last && !!prior?.images === images && sameSequence) { last.entries.push(entry); }
         else { blocks.push({ key: `${images ? 'images' : 'activity'}:${entry.key}`, entries: [entry] }); }
         if (entry.card && !(entry.activity.kind === 'read' && entry.card.kind === 'file')) {
           blocks.push({ key: `resource:${entry.key}`, card: entry.card });
@@ -242,6 +256,8 @@ export class ConversationOutput {
     }
     this.processToggle.hidden = !fold;
     const activeGroups = new Set<string>();
+    const previousRetry = this.activeRetry;
+    this.activeRetry = undefined;
     const visibleRoots: HTMLElement[] = [], processRoots: HTMLElement[] = [];
     for (const block of blocks) {
       let root: HTMLElement;
@@ -249,16 +265,20 @@ export class ConversationOutput {
       if ('entries' in block) {
         activeGroups.add(block.key);
         const images = !!block.entries[0].activity?.images;
+        const latest = block.entries.at(-1)!.activity!;
+        const retry = latest.retry;
         let group = this.groups.get(block.key);
         if (!group) {
-          const root = document.createElement('details'); root.className = 'activity-group'; root.open = true;
+          const root = document.createElement('details'); root.className = 'activity-group'; root.open = !retry;
           root.classList.toggle('viewed-images', images);
-          root.innerHTML = `<summary class="activity-group-summary">${iconHtml(images ? 'file-media' : 'search')}<span class="activity-group-title"></span>${iconHtml('chevron-down')}</summary>`;
+          root.innerHTML = `<summary class="activity-group-summary">${iconHtml(images ? 'file-media' : retry ? 'refresh' : 'search')}<span class="activity-group-title"></span>${iconHtml('chevron-down')}</summary>`;
           const list = document.createElement('div'); list.className = 'activity-list'; root.append(list);
           group = { root, list }; this.groups.set(block.key, group);
         }
         const summary = activityGroupSummary(block.entries.map((entry) => entry.activity!));
         group.root.dataset.state = summary.status;
+        if (retry && block.entries.length > 1 && group.root.classList.contains('single-activity') && !group.list.querySelector('details[open]')) group.root.open = false;
+        if (retry) group.root.dataset.kind = 'retries';
         group.root.classList.toggle('single-activity', !images && block.entries.length === 1);
         if (!images && block.entries.length === 1) { group.root.open = true; }
         const title = group.root.querySelector<HTMLSpanElement>('.activity-group-title')!;
@@ -272,6 +292,9 @@ export class ConversationOutput {
           if (current !== row) { group.list.insertBefore(row, current); }
         }
         for (const child of Array.from(group.list.children)) { if (!keep.has(child as HTMLElement)) { child.remove(); } }
+        if (retry && block === blocks.at(-1) && message.status === 'running' && !message.cancelRequested && !message.pendingInput) {
+          this.activeRetry = {label: block.entries.length === 1 ? group.list.querySelector<HTMLElement>('.activity-title')! : title, activity:latest};
+        }
         if (follow) { followList = group.list; }
         root = group.root;
       } else { root = renderEntry(block); }
@@ -280,6 +303,9 @@ export class ConversationOutput {
         if (!visibleRoots.includes(this.process!.root)) visibleRoots.push(this.process!.root);
       } else { visibleRoots.push(root); }
       if (followList) { followList.scrollTop = followList.scrollHeight; }
+    }
+    if (previousRetry && previousRetry.label !== this.activeRetry?.label && previousRetry.label.classList.contains('activity-title')) {
+      setRetryTitle(previousRetry.label, previousRetry.activity.title);
     }
     const move = (parent: HTMLElement, root: HTMLElement, before: Element | null): void => {
       // Preserve live previews when a failed turn moves them into/out of its process.
@@ -384,6 +410,16 @@ export class ConversationOutput {
 
   tick(): void {
     this.subagents?.tick();
+    if (this.activeRetry) {
+      const {label,activity} = this.activeRetry;
+      const {cause,progress,retryAt,configuration} = activity.retry!;
+      const seconds = retryAt ? Math.ceil((retryAt - Date.now()) / 1000) : 0;
+      const state = seconds > 0 ? t('Retry {0} in {1}s',progress,seconds) : t('Retrying {0}',progress).trim();
+      setRetryTitle(label, configuration ? `${t('Rechecking permissions')} ${progress}` : `${cause} · ${state}`);
+      const pending = this.pending?.querySelector('.pending-label');
+      const status = configuration ? t('Rechecking permissions') : seconds > 0 ? t('Waiting to retry') : t('Retrying');
+      if (pending && pending.textContent !== status) pending.textContent = status;
+    }
     for (const label of Array.from(this.root.querySelectorAll<HTMLElement>('.timer-duration[data-started]'))) {
       const duration = Math.max(0, Date.now() - new Date(label.dataset.started!).getTime());
       label.textContent = `${(duration / 1000).toFixed(1)}s`;

@@ -272,7 +272,10 @@ it('uses code defaults instead of saved UI preferences, replays folded history, 
   const failed = document.querySelector<HTMLDetailsElement>('.conversation-process')!;
   expect(failed.open).toBe(false); expect(failed.parentElement!.children).toHaveLength(1);
   const error = document.querySelector<HTMLElement>('.message-error')!;
-  expect(error.hidden).toBe(false); expect(error.textContent).toBe('Request timed out after retrying');
+  expect(error.hidden).toBe(false);
+  expect(error.querySelector('.request-error-summary')?.textContent).toBe('Model request timed out');
+  expect(error.querySelector('.request-error-hint')?.textContent).toContain('network');
+  expect(error.querySelector('details pre')?.textContent).toBe('Request timed out after retrying');
   document.querySelector<HTMLButtonElement>('.conversation-process-toggle')!.click(); expect(failed.open).toBe(true);
   emit('three', { ...turn(), status: 'running' });
   expect(document.querySelector('.conversation-process')).toBeNull(); expect(error.hidden).toBe(true);

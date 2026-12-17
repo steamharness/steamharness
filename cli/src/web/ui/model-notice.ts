@@ -1,0 +1,98 @@
+import { t } from '../localization';
+
+export interface ModelNotice { summary: string; hint: string; attempts?: number }
+
+// Older conversations contain only the provider's formatted diagnostic. Parse
+// the envelope, not status-like numbers or instructions inside arbitrary text.
+export function modelNotice(raw: string): ModelNotice | undefined {
+  const message = raw.trim();
+  const failed = /^The model request failed (\d{1,3}) times in a row \(([\s\S]*)\)\.$/.exec(message);
+  const text = (failed?.[2] ?? message).slice(0, 16_000);
+  const notice = (summary: string, hint: string): ModelNotice => ({summary, hint, ...(failed && {attempts: Number(failed[1])})});
+  const server = /^(?:SteamHarness Server (?:returned an invalid response|request failed|返回了无效响应|请求失败)|The private AI service credential request failed|内部 AI 服务凭据请求失败)\s*[(（](?:HTTP )?(\d{3})[)）]/i.exec(text);
+  const api = /^(?:(?:[^\r\n]{1,180} )?API error \(([45]\d\d)\):\s*|(?:HTTP )?([45]\d\d)(?=[:\s]|$)[:\s]*)/i.exec(text);
+  const status = Number(server?.[1] ?? api?.[1] ?? api?.[2] ?? /; HTTP ([45]\d\d)(?:;|$)/.exec(text)?.[1]);
+  const system = !!server || /^workflow-system-/i.test(text);
+  const detail = api ? text.slice(api[0].length).replace(/^[45]\d\d\s+/, '') : text;
+  let error: Record<string, unknown> | undefined;
+  if (detail.startsWith('{')) {
+    try {
+      const body = JSON.parse(detail);
+      error = body?.error ?? body;
+    } catch { /* A truncated or non-JSON response still has a status. */ }
+  }
+  const codes = [error?.code, error?.type, error?.reason].filter((v): v is string => typeof v === 'string').map(v => v.toUpperCase());
+  const has = (...values: string[]) => values.some(value => codes.includes(value));
+  if (has('STUDIO_PROJECT_ACCESS_CANCELLED')) return notice(t('Model authorization cancelled'), t('Send the message again and allow model access when prompted.'));
+  if (has('STUDIO_PROJECT_ACCESS_DENIED')) return notice(t('Project access denied'), t('Review model access in project permissions before retrying.'));
+  if (has('STUDIO_PROJECT_ACCESS_STORAGE')) return notice(t('Cannot read project permissions'), t('Check that Studio can access its data folder.'));
+  if (text === 'This run configuration is not available to this account.') return notice(t('Run configuration unavailable'), t('Check account permissions or select an accessible configuration.'));
+  if (/^(?:This system AI model is unavailable\.|This account has no available server AI credentials\.|当前账户没有可用的服务器 AI 凭据|当前账户没有可供智能体使用的系统 AI 配置)/.test(text)) {
+    return notice(t('System AI model unavailable'), t('Check your account and plan, then refresh the model list.'));
+  }
+  if (/^(?:The selected AI model is no longer configured\.|Add a model in (?:user settings|Project configurations) before running this project\.)/.test(text)) {
+    return notice(t('No model selected'), t('Add a model in settings or select an available model.'));
+  }
+  if (/^This project only allows system AI\./.test(text)) return notice(t('This project requires System AI'), t('Select a system model instead of a custom model.'));
+  if (/^(?:Could not connect to the private AI service to load credentials|无法连接内部 AI 服务获取凭据)/.test(text)) {
+    return notice(t('Cannot load System AI credentials'), t('Check your network and sign in to SteamHarness again if needed.'));
+  }
+  if (/^(?:The selected server AI credential is no longer valid|The server AI credential expired|System AI requires a Server connection|所选服务器 AI 凭据已失效|服务器 AI 凭据已过期)/.test(text)) {
+    return notice(t('System AI credentials unavailable'), t('Sign in to SteamHarness again, then refresh the model list.'));
+  }
+  if (/^(?:The private AI service returned an invalid AI credential catalog|内部 AI 服务返回了无效的 AI 凭据目录)/.test(text)) {
+    return notice(t('Cannot load System AI credentials'), t('Refresh the model list. If the problem persists, check the server configuration.'));
+  }
+  if (server && /invalid response|无效响应/.test(text)) return notice(t('Unexpected server response'), t('Check your network and sign in to SteamHarness again if needed.'));
+  // The same alert also reports attachment, file and workspace operations.
+  // A status on its own cannot identify the operation as a model request.
+  if (status && !failed && !server && !api?.[1] && !codes.length && !error?.param && !/^\d{3} status code \(no body\)/i.test(text)) return;
+  if (status === 429 || status === 402) {
+    const reset = t('Wait for the quota to reset or choose a model with a separate quota.');
+    const quota = has('USAGE_LIMIT_EXCEEDED', 'INSUFFICIENT_QUOTA', 'BILLING_HARD_LIMIT_REACHED');
+    // Before the relay supplied a reason field it returned one of these fixed messages.
+    const legacy = quota && typeof error?.message === 'string' ? error.message : '';
+    if (has('DAILY_LIMIT_EXCEEDED') || /reason="DAILY_LIMIT_EXCEEDED"|^Daily model quota exhausted\.|^今日模型额度已用完/.test(legacy)) return notice(t('Daily model quota exhausted'), reset);
+    if (has('WEEKLY_LIMIT_EXCEEDED') || /reason="WEEKLY_LIMIT_EXCEEDED"|^Weekly model quota exhausted\.|^本周模型额度已用完/.test(legacy)) return notice(t('Weekly model quota exhausted'), reset);
+    if (has('MONTHLY_LIMIT_EXCEEDED') || /reason="MONTHLY_LIMIT_EXCEEDED"|^Monthly model quota exhausted\.|^本月模型额度已用完/.test(legacy)) return notice(t('Monthly model quota exhausted'), reset);
+    if (quota) return notice(t('Model quota exhausted'), t('Check your plan or balance. Models on the same plan may share this quota.'));
+    if (status === 402 || has('INSUFFICIENT_BALANCE')) return notice(t('Model billing issue'),t('Check your plan or balance. Models on the same plan may share this quota.'));
+    const delay = /\(Retry-After: (\d{1,10})s exceeds the \d+s automatic retry limit\.\)$/.exec(text)?.[1];
+    return notice(t('Model requests limited'), delay ? t('The service requested a wait of {0} seconds. Try again after that interval.', delay)
+      : t('Try again later. If this continues, check the request limits and remaining quota.'));
+  }
+  if (status === 401 || has('INVALID_API_KEY', 'AUTHENTICATION_ERROR')) return notice(t('Model authentication failed'),
+    system ? t('Sign in to SteamHarness again, then refresh the model list.') : t('Check the API key in model settings and replace it if it has expired.'));
+  if (status === 403) return notice(t('Model access denied'), system ? t('Check your plan and whether this account has permission to use the model.') : t('Check the API key and whether it has access to this model.'));
+  if (status === 404 || status === 405 || has('MODEL_NOT_FOUND')) return notice(t('Model or endpoint not found'),
+    system ? t('Check your account and plan, then refresh the model list.') : t('Check the API URL, API type and model name in your model settings.'));
+  if (has('CONTEXT_LENGTH_EXCEEDED','CONTEXT_WINDOW_EXCEEDED') || /^(?:context (?:window|length) exceeded|prompt is too long)/i.test(detail)) {
+    return notice(t('Model context limit reached'), t('Shorten the input, remove large attachments, or start a new conversation.'));
+  }
+  if (status === 413) return notice(t('Model request too large'), t('Reduce attachment sizes or send the content in smaller parts.'));
+  if (status === 400 || status === 422) {
+    const param = typeof error?.param === 'string' && /^[\w.[\]-]{1,100}$/.test(error.param) ? diagnosticText(error.param) : undefined;
+    return param ? notice(t('Model parameter rejected'), t('Check whether this model supports the parameter {0}.',param))
+      : notice(t('Model rejected the request'), t('Check the model’s input format, attachments and supported features.'));
+  }
+  if (status === 408 || status === 504 || /\b(?:ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|TimeoutError|request timed out)\b/i.test(text)) {
+    return notice(t('Model request timed out'), t('Check your network and try again later.'));
+  }
+  if (status >= 500) return notice(t('Model service temporarily unavailable'), t('Try again later or select a different model service.'));
+  if (/\b(?:ECONNRESET|EPIPE|UND_ERR_SOCKET|socket hang up)\b|^(?:terminated$|Model connection lost|Upstream response stream was interrupted|Model stream ended without)/i.test(text)) {
+    return notice(t('Model connection interrupted'), t('Check your network. Review completed tool actions before retrying.'));
+  }
+  if (/\b(?:ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ENETUNREACH)\b|^(?:TypeError: )?fetch failed\b|^Connection error\.?$/i.test(text)) {
+    return notice(t('Cannot connect to the model service'), t('Check the network, proxy and service address.'));
+  }
+  if (failed || api?.[1]) return notice(t('Model request failed'), t('Open the technical details to check the cause before retrying.'));
+}
+
+/** Bound untrusted diagnostics and hide common credentials, including those in legacy reports. */
+export function diagnosticText(raw: string): string {
+  const limit = 16_000;
+  const text = raw.slice(0, limit).replace(/\b(Bearer|Basic)\s+[^\s"'<>;,]+/gi, '$1 [redacted]')
+    .replace(/(\b(?:api[_-]?key|access[_-]?token|token|password|secret|cookie|authorization)["']?\s*[:=]\s*["']?)[^\s"'&;,<>]+/gi,'$1[redacted]')
+    .replace(/\bsk-[\w-]{10,}/g, '[redacted]');
+  return raw.length > limit ? `${text}\n${t('The response was shortened.')}` : text;
+}

@@ -229,6 +229,7 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .activity-icon, .activity-state, .activity-chevron { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 16px; height: 16px; }
 .activity-icon .codicon, .activity-state .codicon { font-size: 14px; }
 .activity-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-group[data-kind=retries] :is(.activity-group-title, .activity-title) { white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .activity-title:has(.activity-file) { display: flex; align-items: center; gap: 4px; }
 .activity-title > span { flex-shrink: 0; }
 .activity-chevron { opacity: 0; }

@@ -19,6 +19,14 @@ Model and effort use separate Quick controls in the default Agent and assistant.
 
 CLI Web accepts host user model snapshots and updates. Bind a model parameter with `userSetting: { key: "agent.model", mode: "default" }` to open available choices before **Add model** opens Studio settings. Explicit choices become conversation overrides; resetting follows the user default. Entries may also use project model configuration APIs; standalone CLI does not persist Studio user models. Third-party keys are excluded from page state, ordinary history and exports, and durable sessions adopt changes after active work finishes. See [user settings](/en/core-api/user-settings#user-models-and-agents-without-connection-configuration).
 
+## When a model request fails
+
+“Model requests limited · Retry 4/10 in 18s” means the fourth retry is pending. You don’t need to resend the message. A countdown appears only when the wait time is known. Expand a group of consecutive retries to see each failure, or select **Stop** to interrupt the wait.
+
+If the daily, weekly, or monthly quota is exhausted, wait for it to reset or select a model with a separate quota. “Model requests limited” alone does not confirm an exhausted quota. If the problem persists, check the request limits and remaining quota.
+
+When automatic retries stop, check the last failure and the suggested next step. Expand **Technical details** to see the status code and other diagnostics. Before repeating a write or publish operation, verify whether it already succeeded.
+
 ## Forking conversations
 
 If an Agent conversation is open or running in another CLI Web window, click **Fork conversation** next to the read-only notice. The new conversation opens with the saved history. Send a message in the fork to continue while the original window keeps running.

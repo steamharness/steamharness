@@ -264,11 +264,57 @@ it.each(['recovery', 'length', 'lost-call'])('silently continues %s while preser
   expect(root.querySelectorAll('[data-kind="retry"]')).toHaveLength(1);
   expect(root.querySelector('[data-item-id="internal"]')).toBeNull();
   expect(root.querySelector('[data-item-id="network"]')).not.toBeNull();
-  expect(root.querySelector('.pending')?.textContent).toBe('Responding...');
+  expect(root.querySelector('.pending')?.textContent).toBe('Retrying');
   expect(root.textContent).toContain('Partial answer');
   output.update({ role: 'assistant', status: 'success', content: '', items }, 'project', "main", 'conversation', []);
   expect(root.querySelectorAll('[data-kind="retry"]')).toHaveLength(1);
   expect(root.querySelector('.pending')).toBeNull();
+});
+
+it('summarizes consecutive retries and counts down only for the current active attempt', () => {
+  initI18n({preference:'zh-CN'});
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+  try {
+    const root = document.createElement('div'); document.body.append(root);
+    const output = new ConversationOutput(root, {copy(){},plan(){},file(){},image(){},resource(){}}); outputs.push(output);
+    const attempt = (n:number): OutputItem => ({id:`attempt-${n}`,metadata:{kind:'agent-part',partType:'retry',status:'success'},
+      content:{type:'retry',kind:'dropped',attempt:n,maxAttempts:10,retryAt:Date.now()+17_500,reason:'provider API error (429): {"code":"rate_limit_exceeded"}'}});
+    const items = [attempt(1),attempt(2)];
+    const message: ConversationMessage = {role:'assistant',content:'',status:'running',items};
+    const show = () => output.update(message,'p','main','c',[]);
+    show();
+    const group = root.querySelector<HTMLDetailsElement>('.activity-group')!;
+    const summary = () => group.querySelector('summary')!.textContent;
+    expect(group.open).toBe(false);
+    expect(root.querySelector('.pending-label')?.textContent).toBe('等待重试');
+    expect(summary()).toContain('请求受限');expect(summary()).toContain('2/10');expect(summary()).toContain('18 秒');
+    group.open = true; now.mockReturnValue(Date.now()+5000); output.tick();
+    expect(summary()).toContain('13 秒');expect(group.open).toBe(true);
+    expect(group.querySelectorAll('[data-kind=retry]')).toHaveLength(2);
+    now.mockReturnValue(Date.now()+13000); output.tick();
+    expect(summary()).toContain('正在重试');expect(summary()).not.toContain('秒');
+    expect(root.querySelector('.pending-label')?.textContent).toBe('正在重试');
+    message.cancelRequested = true;show();expect(summary()).not.toMatch(/秒|正在/);
+    message.cancelRequested = false;items.push({id:'reply',contentType:'markdown',content:'Answer'});show();
+    expect(summary()).not.toMatch(/秒|正在/);expect(root.textContent).toContain('Answer');
+    message.status='success';show();expect(summary()).not.toContain('秒');
+    expect(group.open).toBe(true);
+  } finally { now.mockRestore();initI18n({preference:'en'}); }
+});
+
+it('keeps separate retry budgets and does not guess a delay for an old record', () => {
+  initI18n({ preference:'en' });
+  const root = document.createElement('div'); document.body.append(root);
+  const output = new ConversationOutput(root, {copy(){},plan(){},file(){},image(){},resource(){}}); outputs.push(output);
+  const items = [1,2,1].map((attempt,index) => ({id:`r${index}`, metadata:{kind:'agent-part',partType:'retry'},
+    content:{type:'retry',kind:'dropped',attempt,maxAttempts:10,reason:'API error (503): 503 status code (no body)'}}));
+  output.update({role:'assistant',content:'',status:'running',items},'p','main','c',[]);
+  const groups = root.querySelectorAll('.activity-group');
+  expect(groups).toHaveLength(2);
+  expect(groups[0].textContent).not.toContain('Retrying');
+  expect(groups[1].querySelector('.activity-title')?.textContent).toBe('Model service temporarily unavailable · Retrying 1/10');
+  output.update({role:'assistant',content:'',status:'aborted',items},'p','main','c',[]);
+  expect(root.textContent).not.toContain('Retrying');
 });
 
 it('keeps the retry at its interruption point through completion, expansion and history replay', () => {

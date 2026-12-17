@@ -47,7 +47,10 @@ it('keeps internal recovery in the running presentation until success or a termi
   expect(document.querySelector<HTMLElement>('.message-connection')!.hidden).toBe(true);
   message.status = 'failed'; message.error = 'Model connection lost after 10 retries';
   await render();
-  expect(error.hidden).toBe(false); expect(error.textContent).toBe(message.error); expect(actions.hidden).toBe(false);
+  expect(error.hidden).toBe(false); expect(actions.hidden).toBe(false);
+  expect(error.querySelector('.request-error-summary')?.textContent).toBe('Model connection interrupted');
+  expect(error.querySelector('.request-error-hint')?.textContent).toContain('completed tool actions');
+  expect(error.querySelector('details pre')?.textContent).toBe(message.error);
   expect(document.querySelector('.message-output .pending')).toBeNull();
   expect(document.querySelector('.message-metadata')?.textContent).toContain('Failed');
 });

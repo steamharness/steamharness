@@ -68,6 +68,20 @@ it('keeps the response label, discloses real progress and preserves row identity
   panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); expect(panel.hidden).toBe(true); expect(document.activeElement).toBe(button);
 });
 
+it('shows the model failure and next step for a failed child without replacing its recorded error', () => {
+  initI18n({ preference:'zh-CN' });
+  const {root,render} = mount(), frame = snapshot();
+  const message = 'provider API error (429): {"code":"insufficient_quota","reason":"DAILY_LIMIT_EXCEEDED"}';
+  frame.history[1].details = {status:'faulted',error:{message}};
+  render(frame);
+  root.querySelector<HTMLButtonElement>('.subagents-button')!.click();
+  const visible = root.querySelector('[data-task-id="13"] .subagent-error')?.textContent;
+  expect(visible).toContain('今日模型额度已用完');
+  expect(visible).toContain('重置');
+  expect(visible).not.toContain('API error');
+  expect(conversationSubagents(frame, 1, true)?.tasks[3].error).toBe(message);
+});
+
 it('retains last known state offline, disables navigation, and uses the current owner after reconnect', () => {
   const { root, open, render } = mount(), frame = snapshot(); render(frame); root.querySelector<HTMLButtonElement>('.subagents-button')!.click();
   const row = root.querySelector<HTMLDetailsElement>('[data-task-id="10"]')!; row.open = true;

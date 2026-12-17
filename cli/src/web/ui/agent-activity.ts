@@ -1,6 +1,7 @@
 import { locale, t } from '../localization';
 import type { ConversationMessage, OutputItem } from '../workflow-types';
 import { isInlineConversationImage } from '../conversation-paths';
+import { diagnosticText, modelNotice } from './model-notice';
 
 export type ActivityStatus = 'running' | 'success' | 'failed' | 'stopped' | 'waiting';
 export interface AgentActivity {
@@ -13,6 +14,7 @@ export interface AgentActivity {
   title: string;
   sections: { label: string; value: unknown; error?: boolean }[];
   toolName?: string;
+  retry?: { cause: string; attempt?: number; progress: string; retryAt?: number; configuration: boolean };
   images?: { src: string; path?: string }[];
 }
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -90,6 +92,17 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
   const status = activityStatus(item.metadata?.status ?? content.status, message);
   const toolName = type === 'tool' ? text(content.tool) : undefined;
   const sections: AgentActivity['sections'] = [];
+  if (type === 'retry') {
+    const reason = text(content.reason) ?? text(content.message) ?? '';
+    const configuration = content.kind === 'configuration';
+    const cause = configuration ? t('Permission check') : modelNotice(reason)?.summary ?? t('Model request failed');
+    const attempt = typeof content.attempt === 'number' && Number.isSafeInteger(content.attempt) ? content.attempt : undefined;
+    const progress = attempt ? `${attempt}${Number.isSafeInteger(content.maxAttempts) ? `/${content.maxAttempts}` : ''}` : '';
+    const retryAt = typeof content.retryAt === 'number' && Number.isSafeInteger(content.retryAt) ? content.retryAt : undefined;
+    if (reason) sections.push({ label: t('Technical details'), value: diagnosticText(reason) });
+    const title = progress ? `${cause} · ${t('Retry {0}', progress)}` : cause;
+    return { kind:'retry', icon:'refresh', status, action:t('Retry'), label:cause, title, sections, retry:{cause,attempt,progress,retryAt,configuration} };
+  }
   let descriptor: Pick<AgentActivity, 'kind' | 'icon' | 'action' | 'target'>;
   let sleepTitle: string | undefined;
   let images: AgentActivity['images'];
@@ -127,7 +140,6 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
   } else {
     const descriptors: Record<string, Pick<AgentActivity, 'kind' | 'icon' | 'action'>> = {
       reasoning: { kind: 'reasoning', icon: 'lightbulb', action: t("Thinking") },
-      retry: { kind: 'retry', icon: 'refresh', action: t("Retry") },
       stream_recovery: { kind: 'retry', icon: 'refresh', action: t("Reconnect") },
       compaction: { kind: 'compaction', icon: 'fold', action: t("Compact context") },
       patch: { kind: 'patch', icon: 'diff', action: t("Apply changes") },
@@ -143,7 +155,6 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
     if (value !== undefined && value !== '') {
       sections.push({ label: type === 'reasoning' ? t("Reasoning") : type === 'error' ? t("Error") : t("Details"), value, error: type === 'error' });
     }
-    if (type === 'retry') { descriptor = { ...descriptor, target: content.attempt ? `${content.attempt}${content.maxAttempts ? ` / ${content.maxAttempts}` : ''}` : undefined }; }
     if (type === 'file') { descriptor = { ...descriptor, target: first(content, 'filename', 'path', 'name') }; }
   }
   const resolvedStatus = type === 'error' ? 'failed' : status;
@@ -152,12 +163,21 @@ export function agentActivity(item: OutputItem, message?: ConversationMessage): 
 
 export function activeAgentActivity(message: ConversationMessage): AgentActivity | undefined {
   for (const item of [...(message.items ?? [])].reverse()) {
+    const latest = item === message.items?.at(-1);
+    if (!latest && item.metadata?.partType === 'retry') continue;
     const activity = agentActivity(item, message);
+    if (latest && activity?.retry && message.status === 'running' && !message.pendingInput && !message.cancelRequested) {
+      const label = activity.retry.configuration ? t('Rechecking permissions')
+        : (activity.retry.retryAt ?? 0) > Date.now() ? t('Waiting to retry') : t('Retrying');
+      return { ...activity, label, title:label, status:'running' };
+    }
     if (activity?.status === 'running' || activity?.status === 'waiting') { return activity; }
   }
 }
 
 export function activityGroupSummary(activities: AgentActivity[]): { title: string; status: ActivityStatus } {
+  const latest = activities.at(-1);
+  if (latest?.retry) return { title:latest.title, status:latest.status };
   if (activities[0]?.images) {
     const count = activities.reduce((total, activity) => total + (activity.images?.length ?? 0), 0);
     return { title: count === 1 ? t('Viewed 1 image') : t('Viewed {0} images', count), status: 'success' };

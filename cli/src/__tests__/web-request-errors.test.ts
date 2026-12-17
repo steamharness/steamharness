@@ -77,11 +77,63 @@ it('preserves expanded diagnostics through updates, clears them on retry, and ke
   expect(root.hidden).toBe(true); expect(root.textContent).toBe('');
   renderRequestError(root, failure);
   expect(root.querySelector('details')!.open).toBe(false);
-  for (const error of ['Run failure', 'API error (401): Invalid API key', 'Please enter <model>.', 'Expected an <html> element.']) {
+  for (const error of ['Run failure', 'Please enter <model>.', 'Expected an <html> element.', 'Saved 429 records', '404 files changed', 'HTTP 403: File access denied', 'Cannot parse JSON: {"code":"insufficient_quota"}']) {
     renderRequestError(root, error);
     expect(root.textContent).toBe(error); expect(root.querySelector('details')).toBeNull();
     expect(root.classList.contains('request-error')).toBe(false);
   }
+});
+
+it.each([
+  ['workflow-system-example:9 API error (429): {"code":"insufficient_quota","reason":"DAILY_LIMIT_EXCEEDED"}', '今日', '重置'],
+  ['429 {"error":{"type":"WEEKLY_LIMIT_EXCEEDED"}}', '本周', '重置'],
+  ['429 {"error":{"code":"USAGE_LIMIT_EXCEEDED","message":"reason=\\"MONTHLY_LIMIT_EXCEEDED\\""}}', '本月', '重置'],
+  ['API error (429): {"code":"insufficient_quota"}', '额度已用完', '余额'],
+  ['API error (429): 429 status code (no body)', '请求受限', '额度'],
+  ['API error (429): {"code":"rate_limit_exceeded"}', '请求受限', '稍后'],
+  ['API error (429): 429 status code (no body) (Retry-After: 3600s exceeds the 120s automatic retry limit.)', '请求受限', '3600'],
+  ['workflow-system-example:9 API error (401): 401 status code (no body)', '身份验证', '登录'],
+  ['configured-demo API error (401): Invalid API key', '身份验证', 'API 密钥'],
+  ['workflow-system-example:9 API error (403): 403 status code (no body)', '访问', '权限'],
+  ['API error (403): {"code":"studio_project_access_cancelled"}', '已取消', '授权'],
+  ['API error (403): {"code":"studio_project_access_denied"}', '已拒绝', '权限'],
+  ['SteamHarness Server returned an invalid response (HTTP 403).', '响应异常', '登录'],
+  ['Could not connect to the private AI service to load credentials: https://example.invalid', '系统 AI', '网络'],
+  ['The server AI credential expired and could not be refreshed.', '凭据不可用', '登录'],
+  ['The private AI service returned an invalid AI credential catalog.', '系统 AI', '服务端配置'],
+  ['This system AI model is unavailable. Check your account and model settings.', '模型不可用', '套餐'],
+  ['API error (400): {"error":{"code":"context_length_exceeded"}}', '上下文', '新对话'],
+  ['API error (400): {"param":"tools[2].strict","message":"unsupported"}', '参数', 'tools[2].strict'],
+  ['API error (413): 413 status code (no body)', '过大', '附件'],
+  ['configured-demo API error (404): 404 status code (no body)', '找不到', '模型名称'],
+  ['API error (503): {"message":"Private gateway failure"}', '暂时不可用', '稍后'],
+  ['API error (504): timeout', '超时', '网络'],
+  ['TypeError: fetch failed; cause: read ECONNRESET', '中断', '网络'],
+  ['This run configuration is not available to this account.', '运行配置', '权限'],
+])('provides a localized reason and next step for %s', (raw, title, hint) => {
+  initI18n({ preference:'zh-CN' });
+  const root = document.createElement('div');
+  renderRequestError(root, raw);
+  expect(root.querySelector('.request-error-summary')?.textContent).toContain(title);
+  expect(root.querySelector('.request-error-hint')?.textContent).toContain(hint);
+  expect(root.querySelector('details')?.open).toBe(false);
+  expect(root.querySelector('pre')?.textContent).toBe(raw);
+});
+
+it('describes the last failure separately from the total number of attempts and redacts diagnostics', () => {
+  const root = document.createElement('div');
+  const raw = 'The model request failed 11 times in a row (workflow-system-example:9 API error (429): {"code":"insufficient_quota","reason":"DAILY_LIMIT_EXCEEDED","message":"Authorization: Bearer private-value","api_key":"secret-value"}).';
+  renderRequestError(root,raw);
+  expect(root.querySelector('.request-error-summary')?.textContent).toMatch(/daily/i);
+  expect(root.querySelector('.request-error-hint')?.textContent).toMatch(/reset/);
+  expect(root.querySelector('.request-error-attempts')?.textContent).toContain('11');
+  expect(root.textContent).not.toMatch(/private-value|secret-value/);
+  initI18n({preference:'zh-CN'});renderRequestError(root,raw);
+  expect(root.querySelector('.request-error-summary')?.textContent).toContain('今日');
+  expect(root.querySelector('.request-error-attempts')?.textContent).toContain('11');
+  renderRequestError(root,'API error (429): {"message":"daily_limit_exceeded"}');
+  expect(root.querySelector('.request-error-summary')?.textContent).not.toContain('今日');
+  expect(root.querySelector('.request-error-attempts')).toBeNull();
 });
 
 it.each([['en', 'Dismiss error'], ['zh-CN', '关闭错误提示']] as const)('dismisses %s alerts without clearing their validation result or diagnostics', (language, label) => {
