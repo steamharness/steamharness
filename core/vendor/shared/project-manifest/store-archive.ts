@@ -20,6 +20,14 @@ export function createStoreArchiveReader<Entry extends { type: string; path: str
     const seenPaths = new Set<string>();
     for (const entry of entries) {
       if (!entry.path) continue;
+      // Use Studio's installation constraints on every host, including a Linux review server.
+      if (entry.path.split('/').some(part => /[:*?"<>|]|[. ]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
+        || part.toLowerCase() === '.steamharness')) {
+        throw new ArchiveError(422, `Invalid Store project path: ${entry.path}`);
+      }
+      if (entry.path === 'steamharness.json' && entry.data.length >= 2_000_000) {
+        throw new ArchiveError(422, 'The Store project manifest is too large to install.');
+      }
       const key = archivePathKey(entry.path);
       if (seenPaths.has(key)) {
         throw new ArchiveError(422, `The project archive contains a duplicate path: ${entry.path}`);
