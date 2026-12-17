@@ -14,6 +14,7 @@ async function checkRunActions(detail, t, hasAccountService, mode) {
   if (hasAccountService) await header.getByRole('button', { name: bot, exact: true }).waitFor();
   assert.deepEqual(await header.locator(':scope > button').allTextContents(), hasAccountService ? [run, bot, ''] : [run, '']);
   assert.equal(await detail.locator('.lp-detail-secondary [data-detail-action="create-folder-bot"]').count(), 0);
+  assert.equal(await detail.locator('.lp-folder-bot-hint').count(), 0);
   assert.equal(await detail.getByRole('region', { name: t('Bot instances', 'Bot 分身'), exact: true }).count(), 0);
 }
 
@@ -110,7 +111,10 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   await detail.getByText(t('Development source', '开发源码'), { exact: true }).waitFor();
   await checkRunActions(detail, t, hasAccountService, 'IDE');
   await checkDetailActionLayout(page, detail);
+  await row('Project 5').click();
+  const hint = detail.getByRole('note');
   if (!hasAccountService) {
+    assert.equal(await hint.count(), 0);
     assert.equal(await botGroup.count(), 0);
     assert.equal(await imGroup.count(), 0);
     assert.equal(await index.locator('.lp-index-toggle').count(), 0);
@@ -120,6 +124,24 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
 
   // Local creation does not require IM sign-in or an eligible Bot entry in the target project.
   await page.evaluate(() => { window.guest = true; window.signOut(); });
+  await withBot.waitFor();
+  await hint.getByText(t('Try opening this folder with a Bot', '推荐用 Bot 打开此文件夹'), { exact: true }).waitFor();
+  assert.equal(await detail.locator('.lp-detail-head + .lp-folder-bot-hint').count(), 1);
+  const storeLink = hint.getByRole('link', { name: t('Browse the Store', '去商店找找'), exact: true });
+  const viewport = page.viewportSize();
+  await screenshot('folder-bot-hint');
+  await page.setViewportSize({ ...viewport, width: 360 });
+  assert.ok(await hint.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth));
+  assert.ok(await storeLink.evaluate(link => link.getBoundingClientRect().height <= Math.ceil(parseFloat(getComputedStyle(link).lineHeight))));
+  await screenshot('folder-bot-hint-narrow');
+  const url = page.url();
+  if (language === 'zh-cn') await storeLink.click();
+  else await storeLink.press('Enter');
+  assert.equal(await home.locator('#lp-tab-store').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'lp-tab-store');
+  assert.equal(page.url(), url);
+  await page.setViewportSize(viewport);
+  await libraryTab.click();
   for (const name of ['Project 6', 'folder.code-workspace', 'Project 8']) {
     await row(name).click();
     await checkRunActions(detail, t, hasAccountService, name === 'Project 6' ? 'Steam' : 'IDE');

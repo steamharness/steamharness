@@ -264,6 +264,33 @@ for (const language of ['en', 'zh-cn']) {
     assert.deepEqual(calls, [['artifacts', bot.uri, 'qa'], ['memory', bot.uri, 'ops']]);
   });
 
+  test(`only inspected plain folders with a local Bot action suggest opening with a Bot (${language})`, async t => {
+    const local = Promise.withResolvers();
+    let storeAvailable = false;
+    const f = fixture(t, language, {
+      detailActions: (_project, source) => source === 'local' ? local.promise : undefined,
+      storeAvailable: () => storeAvailable, openStore: () => {},
+    });
+    const folder = f.project('Empty', { artwork: { files: [] } });
+    const others = [{ artwork: undefined }, { missing: true }, { kind: 'workspace' }, { managed: true },
+      { remote: true }, { projectType: 'bot' }, { distribution: 'source' }, { distribution: 'release' }, { distribution: 'download' }]
+      .map((extra, i) => f.project(`Other${i}`, { artwork: {}, ...extra }));
+    f.library.update([folder, ...others], [], true, '');
+    const hint = () => f.library.element.querySelector('.lp-folder-bot-hint:not([hidden])');
+    f.library.show(folder.uri);
+    assert.equal(hint(), null);
+    local.resolve([{ id: 'create-folder-bot', label: 'Open with Bot' }]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(hint().textContent, language === 'zh-cn' ? /整理文件/ : /organize files/);
+    assert.equal(hint().querySelector('a'), null);
+    storeAvailable = true;
+    for (const project of others) {
+      f.library.show(project.uri);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(hint(), null, project.name);
+    }
+  });
+
   test(`the header promotes the local Bot action only for the selected project (${language})`, async t => {
     const stale = Promise.withResolvers(), current = Promise.withResolvers(), pending = Promise.withResolvers();
     const calls = [], f = fixture(t, language, {
