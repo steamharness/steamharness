@@ -26,6 +26,29 @@ function retryAfterHeader(value?: string | null): string | undefined {
   if (Number.isFinite(date) && new Date(date).toUTCString() === value) return value;
 }
 
+// Never echo provider text or arbitrary codes to a project. Only recognize a
+// definite quota rejection, with bounded reads even for chunked error pages.
+async function exhaustedModelQuota(response: Response, signal: AbortSignal): Promise<boolean> {
+  if (!response.body) return false;
+  if (!/^application\/json\b/i.test(response.headers.get('content-type') ?? '')) {
+    await response.body.cancel().catch(() => {});
+    return false;
+  }
+  try {
+    const body = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream,
+      {signal: AbortSignal.any([signal, AbortSignal.timeout(1_000)])});
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of body) {
+      if ((size += chunk.length) > 8_192) return false;
+      chunks.push(chunk);
+    }
+    const data = JSON.parse(Buffer.concat(chunks).toString());
+    const error = data?.error ?? data;
+    return [error?.code, error?.type].some(code => code === 'insufficient_quota' || code === 'billing_hard_limit_reached');
+  } catch { return false; }
+}
+
 class ProjectPermissionError extends Error {
   constructor(readonly decision: Exclude<GrantDecision,'allowed'> | 'storage', readonly capability: Capability) {
     const label = {account:t('Project account'),system:t('System AI'),custom:t('Custom models'),background:t('Background model use')}[capability];
@@ -258,6 +281,16 @@ export async function projectAccess(options: AccessOptions) {
       else headers.Authorization=`Bearer ${key}`;
       if (requestSignal.aborted) return forbidden();
       response=await modelFetch(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal});
+      if (response.status === 429) {
+        const exhausted = await exhaustedModelQuota(response, requestSignal);
+        if (requestSignal.aborted) return forbidden();
+        const delay = retryAfterHeader(response.headers.get('retry-after'));
+        const code = exhausted ? 'insufficient_quota' : 'rate_limit_exceeded';
+        const message = exhausted ? t('Model quota exhausted. Check your plan or balance.') : t('Too many model requests. Try again later.');
+        res.writeHead(429, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...(delay && {'Retry-After':delay})});
+        res.end(JSON.stringify({error:{code,message}}));
+        return;
+      }
     }
     if (requestSignal.aborted) {await response.body?.cancel();return forbidden();}
     if (!response.ok) {await response.body?.cancel();res.writeHead(response.status);res.end();return;}

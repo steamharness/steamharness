@@ -245,6 +245,38 @@ test('System AI catalog preserves retryable failures without exposing upstream e
   assert.equal(denied.status,403); assert.equal((await denied.json()).errCode,403);
 });
 
+test('model throttling forwards only a validated retry delay and a safe error code, without replaying the POST',async t=>{
+  const f=fixture(t);
+  let reply,posts=0;
+  const relay=await projectAccess({...f,target,trustedBuiltin:true,current:async()=>true,fetcher:async(url,init)=>{
+    if(init.method==='POST'){posts++;return reply;}
+    return Response.json({errCode:0,data:{credentials:[{id:'group',providerType:'openai-responses',models:['one'],
+      proxyPath:'/api/ai/proxy/v1',credentialToken:'private-token'}]}});
+  }});
+  const [,ai]=relay.auth(undefined,connection);
+  const [item]=(await (await request(ai.serverUrl+'/api/ai/catalog',ai.accessToken)).json()).data.credentials;
+  const date=new Date(Date.now()+30_000).toUTCString();
+  for (const [delay,body,code] of [
+    ['30',null,'rate_limit_exceeded'],
+    [date,'<html>private-body</html>','rate_limit_exceeded'],
+    ['private-header',JSON.stringify({error:{code:'private-code',message:'private-message'}}),'rate_limit_exceeded'],
+    ['1',JSON.stringify({error:{code:'insufficient_quota',message:'private-message'}}),'insufficient_quota'],
+    ['3',JSON.stringify({error:{code:'insufficient_quota',message:'x'.repeat(16_384)}}),'rate_limit_exceeded'],
+  ]) {
+    reply=new Response(body,{status:429,headers:{'content-type':'application/json','Retry-After':delay,
+      'set-cookie':'private-cookie','x-private':'private-value'}});
+    const before=posts;
+    const response=await request(ai.serverUrl+item.proxyPath+'/responses',item.credentialToken,'one');
+    assert.equal(posts,before+1);
+    assert.equal(response.status,429);
+    assert.equal(response.headers.get('retry-after'),delay==='private-header'?null:delay);
+    assert.equal(response.headers.get('set-cookie'),null);assert.equal(response.headers.get('x-private'),null);
+    const error=await response.json();
+    assert.equal(error.error.code,code);assert.ok(error.error.message);
+    assert.doesNotMatch(JSON.stringify(error),/private-|studio-account-original/);
+  }
+});
+
 test('a transient catalog failure before a System AI model call never starts the upstream model',async t=>{
   const f=fixture(t);
   let reads=0,posts=0;
