@@ -155,7 +155,7 @@ try {
           },
           detailActions: async (project, source) => project.uri === folderBot.uri ? (source === 'local' ? [
             ['profile', zh ? '分身档案…' : 'Profile…', 'settings-gear'], ['clone', zh ? '复制分身…' : 'Clone…', 'copy'],
-            ['export', zh ? '导出模板…' : 'Export template…', 'export'], ['import', zh ? '导入模板…' : 'Import template…', 'cloud-upload'],
+            ['export', zh ? '导出模板…' : 'Export template…', 'export'],
           ] : [['contact', zh ? '添加到 IM 通讯录' : 'Add to IM contacts', 'comment-discussion']])
             .map(([id, label, icon]) => ({ id, label, icon })) : undefined,
           openBotCredentials: (project, entryId, modal) => {
@@ -455,12 +455,12 @@ try {
 
     await page.evaluate(() => window.showManagedActions());
     const actions = management.locator('.lp-detail-group-actions');
-    await actions.locator('[data-detail-action=import]').waitFor();
+    await actions.locator('[data-detail-action=export]').waitFor();
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await actions.count(), 1);
     assert.deepEqual(await actions.getByRole('button').allTextContents(), zh
-      ? ['产物库', '记忆管理', '变量与绑定', '凭据管理', '分身档案…', '复制分身…', '导出模板…', '导入模板…']
-      : ['Artifact library', 'Memory management', 'Variables and bindings', 'Credential management', 'Profile…', 'Clone…', 'Export template…', 'Import template…']);
+      ? ['产物库', '记忆管理', '变量与绑定', '凭据管理', '分身档案…', '复制分身…', '导出模板…']
+      : ['Artifact library', 'Memory management', 'Variables and bindings', 'Credential management', 'Profile…', 'Clone…', 'Export template…']);
     for (const width of [1440, 850, 410]) {
       await page.setViewportSize({ width, height: 840 });
       const layout = await management.evaluate(group => {

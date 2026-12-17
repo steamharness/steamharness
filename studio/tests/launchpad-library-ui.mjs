@@ -6,6 +6,17 @@ import { checkLaunchpadBackButton } from './launchpad-back-button-ui.mjs';
 
 export const primaryFolderBotName = 'Folder Bot 1 · Standard agent development';
 
+async function checkRunActions(detail, t, hasAccountService, mode) {
+  const header = detail.locator('.lp-detail-actions');
+  const run = t(`Run project (${mode})`, `运行项目（${mode}）`);
+  const bot = t('Open with Bot…', '用 Bot 打开…');
+  await header.getByRole('button', { name: run, exact: true }).waitFor();
+  if (hasAccountService) await header.getByRole('button', { name: bot, exact: true }).waitFor();
+  assert.deepEqual(await header.locator(':scope > button').allTextContents(), hasAccountService ? [run, bot, ''] : [run, '']);
+  assert.equal(await detail.locator('.lp-detail-secondary [data-detail-action="create-folder-bot"]').count(), 0);
+  assert.equal(await detail.getByRole('region', { name: t('Bot instances', 'Bot 分身'), exact: true }).count(), 0);
+}
+
 async function checkDetailActionLayout(page, detail, screenshot) {
   const viewport = page.viewportSize();
   try {
@@ -92,12 +103,12 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   const botName = number => number === 1 ? primaryFolderBotName : `Folder Bot ${number}`;
   const botGroup = detail.getByRole('region', { name: t('Bot instances', 'Bot 分身'), exact: true });
   const imGroup = detail.getByRole('region', { name: t('IM integration', 'IM 集成'), exact: true });
-  const withBot = botGroup.getByRole('button', { name: t('Open with Bot…', '用 Bot 打开…'), exact: true });
+  const withBot = detail.locator('.lp-detail-actions').getByRole('button', { name: t('Open with Bot…', '用 Bot 打开…'), exact: true });
   const libraryTab = home.locator('#lp-tab-library');
   const choose = (en, zh) => page.getByRole('menuitem', { name: t(en, zh), exact: true }).click({ delay: 150 });
   await row('Project 8').click();
   await detail.getByText(t('Development source', '开发源码'), { exact: true }).waitFor();
-  assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Run project', '运行项目'), t('Switch to window', '切换到项目窗口'), '']);
+  await checkRunActions(detail, t, hasAccountService, 'IDE');
   await checkDetailActionLayout(page, detail);
   if (!hasAccountService) {
     assert.equal(await botGroup.count(), 0);
@@ -111,7 +122,7 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   await page.evaluate(() => { window.guest = true; window.signOut(); });
   for (const name of ['Project 6', 'folder.code-workspace', 'Project 8']) {
     await row(name).click();
-    await withBot.waitFor();
+    await checkRunActions(detail, t, hasAccountService, name === 'Project 6' ? 'Steam' : 'IDE');
     const glyph = withBot.locator('.codicon-steamharness-bot');
     assert.equal(await glyph.getAttribute('aria-hidden'), 'true');
     assert.match(decodeURIComponent(await glyph.evaluate(node => getComputedStyle(node, '::before').maskImage)), /M12 8V4H8/u);
@@ -411,24 +422,26 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   await page.evaluate(()=>window.editProject(23,false)); await detail.getByText(t('Open','已打开'),{exact:true}).waitFor();
   assert.equal(await openCount(),before,'browsing the library must not open or focus a project');
   if (hasAccountService) await productAction.waitFor();
-  assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Run project','运行项目'),t('Switch to window','切换到项目窗口'),'']);
+  await checkRunActions(detail, t, hasAccountService, 'IDE');
   await checkDetailActionLayout(page, detail, async width => {
     if (width === 1440) await screenshot('project-details');
   });
   const request = () => page.evaluate(()=>JSON.parse(JSON.stringify(window.openRequests.at(-1))));
   const expectEntry = async (path, studioProjectEntry) => assert.deepEqual(await request(), {openables:[{kind:'folderUri',path}],forceNewWindow:true,studioProjectEntry});
-  await detail.getByRole('button',{name:t('Switch to window','切换到项目窗口')}).click();
+  await detail.getByRole('button',{name:t('Project actions','项目操作'),exact:true}).click();
+  await choose('Switch to window','切换到项目窗口');
   await page.waitForFunction(() => window.actions.at(-1)?.[0] === 'focus' && window.actions.at(-1)[1] === 23);
-  await detail.getByRole('button',{name:t('Run project','运行项目'),exact:true}).click(); await expectEntry('/projects/Project 8',{});
+  await detail.getByRole('button',{name:t('Run project (IDE)','运行项目（IDE）'),exact:true}).click(); await expectEntry('/projects/Project 8',{});
   await detail.getByRole('button',{name:`${t('Open entry','打开入口')}: Chat`,exact:true}).click(); await expectEntry('/projects/Project 8',{entryId:'chat'});
   await tab('library').click(); assert.equal(await library.locator('[aria-current=page]').count(),0);
   await library.locator('.lp-recent .lp-library-card').first().click(); await detail.getByText(t('Workspace','工作区'),{exact:true}).waitFor();
   assert.equal(await openCount(),before+3);
   await detail.getByRole('button',{name:t('Open in new window','在新窗口打开')}).click(); assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),['open','workspaceUri',true]);
-  await row('folder.code-workspace').click(); await detail.getByRole('button',{name:t('Open in IDE','在 IDE 中打开')}).click();
+  await row('folder.code-workspace').click(); await detail.getByRole('button',{name:t('Run project (IDE)','运行项目（IDE）'),exact:true}).click();
   await expectEntry('/projects/folder.code-workspace',{});
   await row('Project 4').click(); await detail.getByText(t('Release package','发行包')).waitFor();
-  await detail.getByRole('button',{name:t('Open in Steam mode','在 Steam 模式打开')}).click();
+  await checkRunActions(detail, t, hasAccountService, 'Steam');
+  await detail.getByRole('button',{name:t('Run project (Steam)','运行项目（Steam）'),exact:true}).click();
   await expectEntry('/projects/Project 4',{});
   await detail.getByRole('button',{name:`${t('Open entry','打开入口')}: Release board`,exact:true}).click(); await expectEntry('/projects/Project 4',{entryId:'board'});
   await row('Project 1').click(); await row('Project 1').click({button:'right'}); await choose('Remove from history…','移除打开记录…');
@@ -506,7 +519,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   await page.waitForFunction(()=>typeof window.resumeHistory==='function'); await page.evaluate(()=>window.resumeHistory());
   await detail.getByRole('heading',{name:'Imported folder',exact:true}).waitFor(); assert.equal(await find.inputValue(),'');
   if (hasAccountService) {
-    const withBot = detail.getByRole('region',{name:t('Bot instances','Bot 分身'),exact:true}).getByRole('button',{name:t('Open with Bot…','用 Bot 打开…'),exact:true});
+    const withBot = detail.locator('.lp-detail-actions').getByRole('button',{name:t('Open with Bot…','用 Bot 打开…'),exact:true});
     await page.waitForFunction(()=>window.actions.some(([id,project])=>id==='studio.listLibraryProjectActions' && project.name==='Imported folder'));
     await withBot.waitFor(); // The account action has not resolved.
     await withBot.focus();
@@ -601,7 +614,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   }
   await create.hover(); assert.notEqual(await create.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)'); await page.mouse.move(0,0);
   await screenshot('narrow');
-  await cards.filter({hasText:'Project 8'}).click(); await detail.getByRole('button',{name:t('Switch to window','切换到项目窗口')}).waitFor();
+  await cards.filter({hasText:'Project 8'}).click(); await checkRunActions(detail, t, hasAccountService, 'IDE');
   assert.ok(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
   await detail.getByText(t('Default','默认入口')).scrollIntoViewIfNeeded(); await tab('library').click();
   await page.evaluate(()=>{window.closeProject();window.clearHistory();}); await cards.first().waitFor({state:'detached'});

@@ -412,7 +412,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     return {isFile,isDirectory:!isFile,size:window.coverBytes.length*3/4};
   } };
   const contextKeys = { createScoped:()=>contextKeys, createKey:()=>({set(){},reset(){},get(){}}), dispose(){} };
-  const webviews = { createWebviewOverlay(init) { return new OverlayWebview(init,layout,this,contextKeys); }, createWebviewElement({title}) {
+  const webviews = { createWebviewOverlay(init) { return new OverlayWebview(init,layout,this,contextKeys,{onDidChangeSizes:Event.None},{onDidColorThemeChange:Event.None}); }, createWebviewElement({title}) {
     const frame = document.createElement('iframe'); frame.title = title; frame.style.cssText = 'width:100%;height:100%;border:0;display:block';
     const messages = new Emitter(); const receive=e=>{if(e.source===frame.contentWindow && e.data.fixtureHost) messages.fire({message:e.data.fixtureHost});};
     let owner=window;
@@ -913,7 +913,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
   assert.equal(await row.isVisible(), false);
   await cards.getByText(name, { exact: true }).click();
   const details = library.locator('.lp-project-details');
-  const open = details.getByRole('button', { name: steam, exact: true });
+  const open = details.getByRole('button', { name: t('Run project (Steam)', '运行项目（Steam）'), exact: true });
   await open.waitFor();
   assert.equal(await details.getByRole('button', { name: /\bIDE\b|Open with Bot|用 Bot 打开/ }).count(), 0);
   await details.getByRole('button', { name: t('Project actions', '项目操作'), exact: true }).click();
@@ -974,7 +974,9 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
     const row = page.locator('.lp-index-row[data-key="index:file:///projects/account-project"]');
     const dot = row.locator('.lp-index-dot-open');
     const sameName = page.locator('.lp-index-row[data-key="index:file:///projects/another/account-project"]');
-    const switched = page.getByRole('button', { name: t('Switch to window', '切换到项目窗口'), exact: true });
+    const more = page.locator('.lp-detail-actions').getByRole('button', { name: t('Project actions', '项目操作'), exact: true });
+    const switched = page.getByRole('menuitem', { name: t('Switch to window', '切换到项目窗口'), exact: true });
+    const switchWindow = async () => { await more.click(); await switched.click({ delay: 150 }); };
     await row.click();
     await page.evaluate(() => {
       window.publishProjectScope(false, 'a'.repeat(64), ['/projects/account-project', '/projects/another/account-project']);
@@ -989,7 +991,7 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true', 'an existing selection stays visible when a second copy appears');
     await toggle.click();
     assert.ok(await row.isHidden());
-    await switched.waitFor();
+    await page.locator('.lp-detail-facts').getByText(t('Open', '已打开'), { exact: true }).waitFor();
     await variants.press('Enter');
     await dot.waitFor();
     assert.equal(await row.getAttribute('aria-description'), t('Open', '已打开'));
@@ -1007,16 +1009,18 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
     assert.equal(await page.evaluate(() => window.actions.findLast(([id])=>id==='studio.internalSetLibraryPinned')[1]), 'a'.repeat(64));
     assert.equal(await page.locator('.lp-index-row[data-key="index:file:///projects/other-owner"]').count(), 0);
     await row.click();
-    await switched.click();
+    await switchWindow();
     await page.waitForFunction(() => window.actions.some(([action, id]) => action === 'focus' && id === 73));
     const count = await page.evaluate(() => window.openRequests.length);
-    await page.getByRole('button', { name: t('Run project', '运行项目'), exact: true }).click();
+    await page.getByRole('button', { name: t('Run project (IDE)', '运行项目（IDE）'), exact: true }).click();
     await page.waitForFunction(count => window.openRequests.length === count + 1, count);
     const focused = await page.evaluate(() => window.actions.filter(([action]) => action === 'focus').length);
     await page.evaluate(() => window.setScopedProjectWindow(73, 'a'.repeat(64), false, undefined, false));
-    await switched.click();
+    await switchWindow();
     await dot.waitFor({ state: 'detached' });
+    await more.click();
     assert.equal(await switched.count(), 0, 'another account’s window must not keep the same project marked open');
+    await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => window.actions.filter(([action]) => action === 'focus').length), focused);
     assert.equal(await page.evaluate(() => window.openRequests.length), count + 1, 'a stale switch must not turn into an open request');
     await page.evaluate(() => {
@@ -1024,7 +1028,7 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
       window.publishProjectScope(false, 'b'.repeat(64));
     });
     await dot.waitFor();
-    await switched.click();
+    await switchWindow();
     await page.waitForFunction(() => window.actions.some(([action, id]) => action === 'focus' && id === 70));
     await page.evaluate(() => {
       const path = '/profile/scoped-bot.code-workspace';
@@ -1036,7 +1040,7 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
     const botDot = bot.locator('.lp-index-dot-open');
     await botDot.waitFor();
     await bot.click();
-    await switched.click();
+    await page.getByRole('button', { name: t('Switch to window', '切换到项目窗口'), exact: true }).click();
     await page.waitForFunction(() => window.actions.some(([action, id]) => action === 'focus' && id === 75));
     await page.evaluate(() => window.setScopedProjectWindow(75, 'b'.repeat(64), false));
     await botDot.waitFor({ state: 'detached' });
@@ -1290,7 +1294,7 @@ try {
       await library.getByRole('heading',{name:'Imported folder',exact:true}).waitFor();
       assert.equal(await page.evaluate(()=>window.actions.findLast(([id])=>id==='studio.internalEditWorkspaceHistory')[1] === window.previewHint.owner),true);
       await row(hasAccountService ? title : 'Account project').click();
-      await library.getByRole('button',{name:label('Run project','运行项目'),exact:true}).click();
+      await library.getByRole('button',{name:label('Run project (IDE)','运行项目（IDE）'),exact:true}).click();
       await page.waitForFunction(()=>window.openRequests.length===2 && window.openRequests[1].studioProjectEntry);
       if (hasAccountService) {
         await page.evaluate(() => { window.holdScopedSocialSnapshot = true; window.updateAccount({status:'authenticated'}); });

@@ -468,7 +468,7 @@ async function checkBotReconnect(origin, previewOrigin) {
     await library.locator('.lp-library-loading').waitFor({ state: 'hidden', timeout: 60_000 });
     await importFolder(home, path.join(directory, 'bot'));
     const openedAt = performance.now();
-    const tab = await openTab(home, () => library.locator('.lp-project-details').getByRole('button', { name: 'Run project', exact: true }).click());
+    const tab = await openTab(home, () => library.locator('.lp-project-details').getByRole('button', { name: 'Run project (IDE)', exact: true }).click());
     const failures = [];
     tab.on('requestfailed', request => { if (request.resourceType() === 'document') failures.push(`${new URL(request.url()).origin}: ${request.failure()?.errorText}`); });
     const eventLog = [];
@@ -680,15 +680,17 @@ regression: try {
   const recent = aliasLaunchpad.locator('.lp-library-card').filter({ hasText: path.basename(workspace) }).first();
   await recent.click();
   const launchpadUrl = aliasLaunchpad.url();
-  const projectTab = await openTab(aliasLaunchpad, () => appDetails.getByRole('button', { name: 'Open in workbench' }).click());
+  const runLocal = appDetails.getByRole('button', { name: 'Run project (IDE)', exact: true });
+  await runLocal.waitFor();
+  await appDetails.getByRole('button', { name: 'Project actions', exact: true }).click();
+  const projectTab = await openTab(aliasLaunchpad, () => aliasLaunchpad.getByRole('menuitem', { name: 'Open in workbench' }).click({ delay: 150 }));
   await projectTab.waitForURL(url => url.searchParams.get('folder') === workspace);
   await projectTab.locator('[id="studio.showLaunchpad"] a').click();
   assert.equal(aliasLaunchpad.url(), launchpadUrl);
-  assert.equal(await appDetails.getByRole('button', { name: 'Open in workbench' }).isVisible(), true);
+  assert.equal(await runLocal.isVisible(), true);
   assert.equal(new URL(aliasPage.url()).searchParams.get('folder'), workspace);
   await projectTab.close();
   await aliasPage.close();
-  const runLocal = appDetails.getByRole('button', { name: 'Run project', exact: true });
   const localRunTab = await openTab(aliasLaunchpad, () => runLocal.click());
   try {
     await localRunTab.waitForURL(url => url.searchParams.get('folder') === workspace);
@@ -836,7 +838,7 @@ regression: try {
       await home.getByRole('tab', { name: zh ? '仓库' : 'Library', exact: true }).click();
       await importFolder(launchpad, workspace, zh);
       const details = home.locator('.lp-project-details');
-      const run = details.getByRole('button', { name: zh ? /^打开入口:/ : 'Run project', exact: !zh });
+      const run = details.getByRole('button', { name: zh ? /^打开入口:/ : 'Run project (IDE)', exact: !zh });
       const runTab = await openTab(launchpad, () => run.click());
       try {
         await runTab.waitForURL(url => url.searchParams.get('folder') === workspace);

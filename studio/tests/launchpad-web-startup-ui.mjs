@@ -53,7 +53,7 @@ try {
       const cards=[...document.querySelectorAll('.lp-library-card')];
       if (cards.some(card=>/hidden\.code-workspace|^unknown$/u.test(card.querySelector('.lp-project-name')?.textContent)) || document.querySelector('.lp-empty')) window.phases.push('incorrect');
       const card=cards.find(b=>b.querySelector('.lp-project-name')?.textContent==='Known Bot' && b.querySelector('.lp-card-tags small')?.textContent==='Bot');
-      if(card && !window.firstCard) requestAnimationFrame(()=>{if(window.firstCard)return;window.firstCard=performance.now();card.click();document.querySelector('button[data-key^="open:"]').click();});
+      if(card && !window.firstCard) requestAnimationFrame(()=>{if(window.firstCard)return;window.firstCard=performance.now();card.click();document.querySelector('.lp-detail-actions button[data-key^="run:"]').click();});
     }).observe(document,{subtree:true,childList:true});
   });
   for(const scenario of ['cold','reload']) {

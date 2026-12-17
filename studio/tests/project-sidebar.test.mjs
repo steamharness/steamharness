@@ -12,6 +12,7 @@ import { register } from 'tsx/esm/api';
 register();
 const { activateServices } = await import('../extensions/studio-workstation/src/services/activate.ts');
 const { FolderBotStore } = await import('../extensions/studio-workstation/src/services/folder-bot-store.ts');
+const { FolderBots } = await import('../extensions/studio-workstation/src/services/folder-bots.ts');
 
 const require = createRequire(import.meta.url);
 const { outputFiles: [bundle] } = await build({ stdin: { contents: `
@@ -106,6 +107,19 @@ function fixture(t, initial, options = {}) {
   });
   return { ...module.exports, vscode, sidebar, start, output, calls, tabs, commands, views, sessions, revoke: () => { trusted = false; commands.get('studio.internalSidebarTrustChanged')(); }, prefs: () => prefs };
 }
+
+test('project details offer Bot creation or instance management without template import', async t => {
+  const folder = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-bot-actions-')));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const vscode = { env: { language: 'en' }, window: { showSaveDialog: () => assert.fail('listing must not prompt') } };
+  const bots = new FolderBots({ vscode, projects: {} }, folder);
+  const instance = await bots.store.create(folder, 'Assistant', { kind: 'assistant' });
+  const uri = pathToFileURL(folder).href;
+  assert.deepEqual(await bots.actions({ uri }), [{ id: 'create-folder-bot', label: 'Open with Bot…' }]);
+  assert.deepEqual(await bots.actions({ uri, missing: true }), []);
+  const actions = await bots.actions({ uri: pathToFileURL(bots.store.workspace(instance.id)).href, managed: true });
+  assert.deepEqual(actions.map(action => action.id), ['edit-folder-bot-profile', 'copy-folder-bot', 'export-folder-bot-template']);
+});
 
 test('a managed window binds the chosen Bot even when library commands conflict', async t => {
   const home = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-folder-bot-')));

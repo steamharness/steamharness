@@ -316,15 +316,13 @@ export class FolderBots {
 
   async actions(value: unknown) {
     const row = imRecord(value);
-    const importAction = this.host.vscode.window.showSaveDialog ? [{ id: 'import-folder-bot-template', label: this.t('导入模板…', 'Import template…'), icon: 'cloud-upload' }] : [];
     if (row.managed) return !row.missing && await this.fromUri(row.uri) ? [
       { id: 'edit-folder-bot-profile', label: this.t('分身档案…', 'Folder Bot profile…'), icon: 'settings-gear' },
       { id: 'copy-folder-bot', label: this.t('复制分身…', 'Duplicate Bot…'), icon: 'copy' },
       ...(this.host.vscode.window.showSaveDialog ? [{ id: 'export-folder-bot-template', label: this.t('导出模板…', 'Export template…'), icon: 'export' }] : []),
-      ...importAction,
     ] : [];
     if (row.missing || !await localDirectory(row.uri)) return [];
-    return [{ id: 'create-folder-bot', label: this.t('用 Bot 打开…', 'Open with Bot…') }, ...importAction];
+    return [{ id: 'create-folder-bot', label: this.t('用 Bot 打开…', 'Open with Bot…') }];
   }
 
   async run(uri: unknown, action: unknown) {

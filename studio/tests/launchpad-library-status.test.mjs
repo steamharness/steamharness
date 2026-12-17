@@ -264,6 +264,39 @@ for (const language of ['en', 'zh-cn']) {
     assert.deepEqual(calls, [['artifacts', bot.uri, 'qa'], ['memory', bot.uri, 'ops']]);
   });
 
+  test(`the header promotes the local Bot action only for the selected project (${language})`, async t => {
+    const stale = Promise.withResolvers(), current = Promise.withResolvers(), pending = Promise.withResolvers();
+    const calls = [], f = fixture(t, language, {
+      detailActions: (project, source) => source === 'local' ? (project.name === 'Old' ? stale : current).promise : undefined,
+      runDetailAction: (project, id) => { calls.push([project.uri, id]); return pending.promise; },
+    });
+    const old = f.project('Old', { distribution: 'source' }), project = f.project('Current', { distribution: 'download' });
+    f.library.update([old, project], [], true, '');
+    f.library.show(old.uri);
+    f.library.show(project.uri);
+    const header = f.library.element.querySelector('.lp-detail-actions');
+    const run = header.firstElementChild, more = header.lastElementChild;
+    run.focus();
+    stale.resolve([{ id: 'create-folder-bot', label: 'Stale' }]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([...header.children], [run, more]);
+    const label = language === 'zh-cn' ? '用 Bot 打开…' : 'Open with Bot…';
+    current.resolve([{ id: 'create-folder-bot', label }]);
+    await new Promise(resolve => setImmediate(resolve));
+    const bot = header.querySelector('[data-detail-action="create-folder-bot"]');
+    assert.deepEqual([...header.children], [run, bot, more]);
+    assert.equal(run.textContent, language === 'zh-cn' ? '运行项目（Steam）' : 'Run project (Steam)');
+    assert.equal(bot.textContent, label);
+    assert.equal(f.window.document.activeElement, run);
+    assert.ok(f.library.element.querySelector('.lp-detail-secondary').hidden);
+    bot.click(); bot.click();
+    assert.ok(bot.disabled);
+    assert.deepEqual(calls, [[project.uri, 'create-folder-bot']]);
+    pending.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(f.library.element.querySelector('.lp-detail-actions [data-detail-action="create-folder-bot"]:enabled'));
+  });
+
   test(`folder Bot actions join the existing toolbar without moving focus (${language})`, async t => {
     let resolveLocal;
     const local = new Promise(resolve => { resolveLocal = resolve; });

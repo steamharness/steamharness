@@ -167,7 +167,7 @@ try {
   await launchpad(page).getByRole('tab', { name: 'Library', exact: true }).click();
   await card(page).click();
   const details = launchpad(page).locator('.lp-project-details');
-  const tab = await popup(page, () => details.getByRole('button', { name: 'Run project', exact: true }).click());
+  const tab = await popup(page, () => details.getByRole('button', { name: 'Run project (IDE)', exact: true }).click());
   const workflowFrame = () => until(async () => {
     for (const candidate of tab.frames()) {
       if (await candidate.locator('#app[data-connection="connected"] #run-list .session').first().isVisible().catch(() => false)) return candidate;
@@ -188,6 +188,7 @@ try {
   }, 'The desktop runner did not see the completed Web run.');
   assert.equal(runs[1].id, first.id);
   console.log('[OK] Both Studio CLI hosts stayed open and saw completed runs written from Web and desktop.');
+  if (await frame.locator('#menu-toggle').isVisible()) await frame.locator('#menu-toggle').click();
   await frame.locator('#new').click();
   await echo.locator('input[type="text"]').fill('Survives refresh');
   await frame.locator('#run').click();
