@@ -43,6 +43,10 @@ function pendingAgentInput(turn: AgentSessionSnapshot['turns'][number]): boolean
   // results, not an executing turn or a user input awaiting admission.
   return turn.status === 'placed' || turn.status === 'queued' && turn.mode !== 'report' && !turn.hiddenInput;
 }
+function agentWorkActive(owner: ConversationSession): boolean {
+  const agent = owner.agent;
+  return agent ? !!agent.tasks.length || agent.foreground || agent.turns.some(pendingAgentInput) : !!owner.activeRunId;
+}
 function forkReferences<T>(value: T, result: ForkIsolation): T {
   const replacements = [...result.replacements].sort((a, b) => b.from.length - a.from.length);
   const files = new Map(result.files.map(file => [file.id, file]));
@@ -257,8 +261,36 @@ export class ConversationController {
     if (saved?.agent.models === undefined || current.agent.models === undefined) return !isDeepStrictEqual(saved, current);
     // Persisted history omits credentials. Restore the matching reference before
     // comparing so resuming an approval cannot retire an unchanged model owner.
-    try { return !isDeepStrictEqual(parseUserSettings(hydrateUserSettings(saved, current)), current); }
+    try {
+      const previous = parseUserSettings(hydrateUserSettings(saved, current));
+      if (isDeepStrictEqual(previous, current)) return false;
+      // A live worker keeps its snapshot until idle. Reordering the host catalog
+      // must not block a parent input when the effective model is unchanged.
+      if (!owner.activeRunId || !owner.agent || !agentWorkActive(owner) || previous.agent.permissionPolicy !== current.agent.permissionPolicy) return true;
+      const { args, entrypointId } = owner.agentParameters;
+      const field = projectParameters(this.project, entrypointId).fields.find(field => field.name === 'model' && field.userSetting?.key === 'agent.model');
+      if (!field?.flag) return true;
+      const index = args.indexOf(field.flag);
+      const selected = (settings: UserSettings) => settings.agent.models?.find(model =>
+        (this.project.agentModelPolicy?.allowThirdParty !== false || model.source === 'system') && (index < 0 || model.id === args[index + 1]));
+      const model = selected(previous);
+      return !model || !isDeepStrictEqual(model, selected(current))
+        || !isDeepStrictEqual(previous.agent.modelAttributes?.[model.id], current.agent.modelAttributes?.[model.id]);
+    }
     catch { return true; }
+  }
+  private inputConfigurationChanged(owner: ConversationSession, input: Pick<ConversationQueuedInput, 'allowBotArtifactPublish' | 'allowBotCredentialInput' | 'configurationSelection'>,
+    profile = this.options.folderBotProfile?.()): boolean {
+    const previous = owner.agentParameters;
+    return !!previous && (previous.allowBotArtifactPublish !== input.allowBotArtifactPublish
+      || previous.allowBotCredentialInput !== input.allowBotCredentialInput || this.settingsChanged(owner, profile)
+      || previous.configurationRevision !== this.options.configurationRevision?.()
+      || !!input.configurationSelection && !isDeepStrictEqual(previous.configurationSelection, input.configurationSelection));
+  }
+  private workflowSettingsChanged(owner: ConversationSession, entrypointId: string | undefined, args: string[]): boolean {
+    const previous = owner.agentParameters;
+    return !!previous && (!isDeepStrictEqual(previous.args, args) || previous.entrypointId !== entrypointId
+      || !isDeepStrictEqual(previous.policies, owner.toolPermissionPolicies ?? {}));
   }
   async create(force = false): Promise<void> {
     const blank = force ? undefined : this.sessions.find((entry) => !entry.origin && !archivedConversation(this.project, entry) && !entry.forkSource && !entry.agent && !entry.agentOwnerId && !entry.messages.length && !entry.activeRunId && !entry.queuedInputs?.length && !entry.draft?.text && !entry.draft?.attachments.length && !entry.draft?.references?.length);
@@ -376,15 +408,16 @@ export class ConversationController {
     if (editingId && !entry.queuedInputs?.some(item => item.id === editingId)) throw new Error(t('Queued message no longer exists.'));
     if (this.project.conversation?.durable?.enabled && (entry.agent || entry.activeRunId || entry.agentOwnerId)) {
       const owner = this.owner(entry);
-      const folderBotProfile = this.options.folderBotProfile?.();
-      const capabilitiesChanged = owner.agentParameters?.allowBotArtifactPublish !== input.allowBotArtifactPublish
-        || owner.agentParameters?.allowBotCredentialInput !== input.allowBotCredentialInput;
       if (owner.agentInterrupted) await this.agentCommand(owner.id, { type: 'snapshot', requestId: `interrupt:${id}` });
       if (owner.messages.some(message => message.pendingInput)) throw new Error(t("Awaiting confirmation"));
+      const folderBotProfile = this.options.folderBotProfile?.();
+      const configChanged = this.inputConfigurationChanged(owner, input, folderBotProfile);
+      delete queued.configurationPending;
+      delete queued.hostQueued;
       if (mode === 'followUp' && (this.promoting.has(entry.id) || this.agentBusy(entry) || !this.draining.has(entry.id) && entry.queuedInputs?.length && (editingId || this.queueCanContinue(entry)))) {
         if (!this.project.conversation?.inputQueue?.enabled) throw new Error(t('The current session is running.'));
         queued.hostQueued = true;
-        if (owner.agentParameters && (capabilitiesChanged || this.settingsChanged(owner, folderBotProfile) || owner.agentParameters.configurationRevision !== this.options.configurationRevision?.())) queued.configurationPending = true;
+        if (configChanged) queued.configurationPending = true;
         const index = editingId ? entry.queuedInputs!.findIndex(item => item.id === editingId) : -1;
         if (index >= 0) { queued.id = entry.queuedInputs![index].id; entry.queuedInputs![index] = queued; }
         else (entry.queuedInputs ??= []).push(queued);
@@ -393,10 +426,9 @@ export class ConversationController {
       }
       const args = projectParamArgs(parameters.fields, input.params, input.states);
       const previous = owner.agentParameters;
-      const configChanged = previous && (capabilitiesChanged || this.settingsChanged(owner, folderBotProfile) || previous.configurationRevision !== this.options.configurationRevision?.()
-        || input.configurationSelection && !isDeepStrictEqual(previous.configurationSelection, input.configurationSelection));
       if (configChanged) {
-        if (!owner.agent && owner.activeRunId || owner.agent?.tasks.length || owner.agent?.foreground || owner.agent?.turns.some(pendingAgentInput)) {
+        if (agentWorkActive(owner)) {
+          if (mode === 'reject' && this.promoting.has(entry.id)) throw new Error(t('Wait for active tasks before changing session settings.'));
           (entry.queuedInputs ??= []).push({ ...queued, hostQueued: true, configurationPending: true });
           if (!preserveDraft) entry.draft = { text: '', attachments: [] };
           this.changed(); await this.persist(); return;
@@ -404,9 +436,8 @@ export class ConversationController {
         await this.reloadConfiguration(owner, true);
       }
       const forkEffort = await this.configureForkEffort(entry, owner, input, args, id);
-      const changed = !forkEffort && previous && (JSON.stringify(previous.args) !== JSON.stringify(args) || previous.entrypointId !== input.entrypointId || JSON.stringify(previous.policies) !== JSON.stringify(owner.toolPermissionPolicies));
-      if (changed) {
-        if (owner.agent?.tasks.length || owner.agent?.foreground || owner.agent?.turns.some(pendingAgentInput) || !owner.agent) throw new Error(t('Wait for active tasks before changing session settings.'));
+      if (!forkEffort && this.workflowSettingsChanged(owner, input.entrypointId, args)) {
+        if (!owner.agent || agentWorkActive(owner)) throw new Error(t('Wait for active tasks before changing session settings.'));
         if (entry !== owner) throw new Error(t('Change workflow settings in the main conversation.'));
         await this.retireAgentOwner(owner);
         const planIndex = args.indexOf('--plan');
@@ -1122,7 +1153,7 @@ export class ConversationController {
     const existing = this.reloading.get(owner.id);
     if (existing) return existing;
     if (this.disposed || !owner.agent || !owner.agentParameters || !force && !this.settingsChanged(owner) && owner.agentParameters.configurationRevision === this.options.configurationRevision?.()
-      || owner.agent.tasks.length || owner.agent.foreground || owner.agent.turns.some(pendingAgentInput)
+      || agentWorkActive(owner)
       || this.sessions.some(entry => (entry.agentOwnerId ?? entry.id) === owner.id && entry.messages.some(message => message.pendingInput))) return Promise.resolve();
     // Defer cancellation until the snapshot's receipts have been acknowledged.
     const reload = Promise.resolve().then(async () => {
@@ -1268,6 +1299,11 @@ export class ConversationController {
     if (archivedConversation(this.project, entry) || this.options.canStart?.() === false || !explicit && (this.options.canDrain?.(entry) === false || !this.queueCanContinue(entry)) || this.draining.has(entry.id) || this.promoting.has(entry.id)
       || entry.agentInterrupted || (this.project.conversation?.durable?.enabled ? this.agentBusy(entry) : entry.activeRunId)
       || entry.messages.some((message) => message.pendingInput || message.cancelRequested || message.recovering) || entry.draft?.editingQueueId || this.disposed || this.removing.has(entry.id)) { return; }
+    // A completed parent may still have children running. Do not repeatedly
+    // dequeue and requeue a message that needs the next configuration snapshot.
+    const next = entry.queuedInputs?.[0];
+    if (next && this.project.conversation?.durable?.enabled && agentWorkActive(this.owner(entry))
+      && this.inputConfigurationChanged(this.owner(entry), next)) return;
     const input = entry.queuedInputs?.shift();
     if (input) {
       if (this.project.conversation?.durable?.enabled) {
@@ -1673,6 +1709,15 @@ export class ConversationController {
       if (durable && agent) {
         const targetId = entry.agentConversationId ?? agent.conversationId;
         const generation = agent.tasks.find(task => task.conversationId === targetId && task.kind === 'pi.generation' && !task.background);
+        // A child outlives cancellation of this generation. Check host-held
+        // input first so an incompatible change cannot stop the current reply.
+        if (generation && owner === entry && !this.queuedAgentTurn(entry, selected)
+          && agent.tasks.some(task => task.background || task.conversationId !== targetId)) {
+          const args = projectParamArgs(projectParameters(this.project, selected.entrypointId).fields, selected.params, selected.states);
+          if (this.inputConfigurationChanged(owner, selected) || this.workflowSettingsChanged(owner, selected.entrypointId, args)) {
+            throw new Error(t('Wait for active tasks before changing session settings.'));
+          }
+        }
         // Abort just this reply, without withdrawing durably queued inputs or stopping the owner.
         if (generation) await this.agentCommand(entry.id, { type: 'cancel', scope: 'task', targetId,
           taskId: generation.id, requestId: `promote-stop:${requestId}:${generation.id}` }, undefined, undefined, owner.activeRunId);
@@ -1697,7 +1742,6 @@ export class ConversationController {
       try {
         if (durable) {
           await this.send(input, entry, true, input.requestId ?? input.id, 'reject');
-          if (findInput()?.configurationPending) throw new Error(t('Wait for active tasks before changing session settings.'));
         } else {
           if (entry.draft?.editingQueueId) entry.draft = { text: '', attachments: [] };
           this.start(entry, { ...input, requestId: input.requestId ?? input.id });

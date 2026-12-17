@@ -1969,6 +1969,106 @@ it('edits, removes and immediately sends host-held messages without stopping the
   await f.finish();
 });
 
+const selected = { id: 'one', name: 'Selected', source: 'system' as const, credentialId: 'account', model: 'actual-one' };
+const other = { id: 'two', name: 'Other', source: 'system' as const, credentialId: 'another', model: 'actual-two' };
+
+function withBackgroundChild(initial: AgentSessionSnapshot, foreground: boolean): AgentSessionSnapshot {
+  const task = { id: 42, kind: 'pi.generation', conversationId: 1, label: 'Reply', status: 'running', background: false, stopping: false, blockedOn: [] };
+  const root = { ...initial.turns[0], status: foreground ? 'placed' as const : 'unanswered' as const, answerId: undefined, reason: foreground ? undefined : 'aborted' };
+  return { ...initial, revision: 2, foreground, backgroundCount: 1,
+    conversations: [...initial.conversations, { id: 2, parentId: 1, title: 'Research', background: true }],
+    tasks: [...(foreground ? [task] : []), { ...task, id: 43, kind: 'project.delegation', background: true }, { ...task, id: 44, conversationId: 2 }],
+    turns: [root, { requestId: 'child', conversationId: 2, prompt: 'Research', mode: 'reject', status: 'placed', epoch: 0, items: [] }] };
+}
+
+it.each(['promote', 'retry', 'send'] as const)('accepts %s on the same parent model while a delegated child runs across a catalog reorder', async action => {
+  let settings: import('steamharness').UserSettings = { agent: { permissionPolicy: 'auto', models: [other, selected] } };
+  const f = fixture(undefined, () => settings);
+  f.controller.project.fields[0].userSetting = { key: 'agent.model', mode: 'default' };
+  await f.start('placed', true);
+  const owner = f.controller.current, initial = f.snapshot(), worker = owner.activeRunId;
+  const background = withBackgroundChild(initial, false);
+  f.emit(action === 'promote' ? withBackgroundChild(initial, true) : background);
+  settings = { agent: { ...settings.agent, models: [selected, other] } };
+  f.controller.configurationChanged();
+  vi.mocked(f.runtime.agentControl!).mockImplementation(async (_run, command) => {
+    if (command.type === 'cancel') f.emit({ ...background, revision: 3 });
+    return { requestId: command.requestId, conversationId: 1, status: 'accepted' };
+  });
+  const input = { text: 'Prioritize this', params: { model: 'one' }, attachments: [], allowBotCredentialInput: true as const };
+  if (action === 'retry') owner.queuedInputs = [{ ...input, id: 'queued', requestId: 'insert', createdAt: 1, hostQueued: true, configurationPending: true }];
+  else await f.controller.send(input, owner, true, 'insert');
+  if (action !== 'send') await f.controller.promoteQueued('insert', owner, 'queue-click');
+  const commands = vi.mocked(f.runtime.agentControl!).mock.calls.map(([, command]) => command);
+  expect(commands).toEqual([
+    ...(action === 'promote' ? [expect.objectContaining({ type: 'cancel', scope: 'task', taskId: 42 })] : []),
+    expect.objectContaining({ type: 'submit', targetId: 1, requestId: 'insert', prompt: input.text, mode: action === 'send' ? 'followUp' : 'reject' }),
+  ]);
+  expect(owner.activeRunId).toBe(worker);
+  expect(owner.agent?.tasks).toEqual(background.tasks);
+  expect(owner.agentParameters!.userSettings!.agent.models![0].id).toBe('two');
+  expect(owner.queuedInputs).toEqual([]);
+  expect(owner.agentInputs?.insert.configurationPending).toBeUndefined();
+  expect(f.runtime.cancel).not.toHaveBeenCalled();
+  await f.finish();
+});
+
+it.each(['catalog', 'permissions'] as const)('drains a parent follow-up at the correct boundary after a %s change', async kind => {
+  let settings: import('steamharness').UserSettings = { agent: { permissionPolicy: 'auto', models: [other, selected] } };
+  const f = fixture(undefined, () => settings);
+  f.controller.project.fields[0].userSetting = { key: 'agent.model', mode: 'default' };
+  await f.start('placed');
+  const owner = f.controller.current, initial = f.snapshot();
+  f.emit(withBackgroundChild(initial, true));
+  settings = { agent: { permissionPolicy: kind === 'permissions' ? 'read-only' : 'auto', models: [selected, other] } };
+  vi.mocked(f.runtime.agentControl!).mockImplementation(async (_run, command) => ({ requestId: command.requestId, conversationId: 1, status: 'accepted' }));
+  await f.controller.send({ text: 'Continue', params: { model: 'one' }, attachments: [] }, owner, true, 'next');
+  const background = withBackgroundChild(initial, false);
+  f.emit({ ...background, revision: 3, turns: [...initial.turns, background.turns[1]] });
+  if (kind === 'catalog') {
+    await vi.waitFor(() => expect(f.runtime.agentControl).toHaveBeenCalledExactlyOnceWith(owner.activeRunId,
+      expect.objectContaining({ type: 'submit', requestId: 'next', mode: 'followUp' }), owner.id, []));
+    expect(f.runtime.cancel).not.toHaveBeenCalled();
+  } else {
+    await new Promise(resolve => setImmediate(resolve));
+    expect(owner.queuedInputs).toMatchObject([{ requestId: 'next', configurationPending: true }]);
+    expect(f.runtime.agentControl).not.toHaveBeenCalled();
+    expect(f.runtime.cancel).not.toHaveBeenCalled();
+    f.emit({ ...initial, revision: 4 });
+    await vi.waitFor(() => expect(f.runs).toHaveLength(2));
+    expect(vi.mocked(f.runtime.run).mock.calls[1][0]).toMatchObject({ userSettings: settings,
+      agentCommands: [{ command: { type: 'submit', requestId: 'next' } }] });
+    f.emit({ ...initial, ownerId: 'reloaded', receipts: [{ requestId: 'next', conversationId: 1, status: 'accepted' }] });
+  }
+  expect(owner.queuedInputs).toEqual([]);
+  await f.finish();
+});
+
+it.each(['permissions', 'model', 'selection', 'default', 'credential', 'revision'] as const)('checks a real %s change before stopping the parent for a queued message', async kind => {
+  let revision = 0;
+  let settings: import('steamharness').UserSettings = { agent: { permissionPolicy: 'auto', models: [selected, other] } };
+  const f = fixture(() => revision, () => settings);
+  f.controller.project.fields[0].userSetting = { key: 'agent.model', mode: 'default' };
+  const params: Record<string, string> = kind === 'default' ? {} : { model: 'one' };
+  await f.controller.send({ text: 'First', params, attachments: [], allowBotCredentialInput: true });
+  await vi.waitFor(() => expect(f.runs).toHaveLength(1));
+  const owner = f.controller.current, initial = f.snapshot();
+  f.emit(withBackgroundChild(initial, true));
+  if (kind === 'permissions') settings = { agent: { ...settings.agent, permissionPolicy: 'read-only' } };
+  if (kind === 'model') settings = { agent: { ...settings.agent, models: [{ ...selected, credentialId: 'changed' }, other] } };
+  if (kind === 'default') settings = { agent: { ...settings.agent, models: [other, selected] } };
+  if (kind === 'revision') revision++;
+  await f.controller.send({ text: 'Next', params: kind === 'selection' ? { model: 'two' } : params,
+    attachments: [], allowBotCredentialInput: kind === 'credential' ? undefined : true }, owner, true, 'next');
+  await expect(f.controller.promoteQueued('next', owner, 'click')).rejects.toThrow(/active tasks|活动任务/);
+  expect(f.runtime.agentControl).not.toHaveBeenCalled();
+  expect(f.runtime.cancel).not.toHaveBeenCalled();
+  expect(owner.queuedInputs?.map(item => item.id)).toEqual(['next']);
+  expect(owner.agent?.foreground).toBe(true);
+  owner.queuedInputs = [];
+  await f.finish();
+});
+
 it.each([false, true])('cancels only the active generation before sending the promoted input (already admitted=%s)', async admitted => {
   const f = fixture(); await f.start('placed'); const owner = f.controller.current, initial = f.snapshot();
   const task = { id: 42, kind: 'pi.generation', conversationId: 1, label: 'Reply', status: 'running', background: false, stopping: false, blockedOn: [] };

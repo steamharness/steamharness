@@ -273,6 +273,79 @@ it.each(['agent', 'llm'] as const)('%s Bot uses Studio host user models without 
   }
 }, 60_000);
 
+it('sends a queued message through the live worker while a background subagent keeps running after a catalog refresh', async () => {
+  vi.stubEnv(WEB_HOST_ENV, 'studio');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'agent-interject-'));
+  const id = crypto.randomUUID(), clientId = crypto.randomUUID(), storage = runtimeStorageService();
+  let app: Awaited<ReturnType<typeof startWebServer>> | undefined;
+  let finishChild: (() => void) | undefined, parentWaiting = false, inserted = 0;
+  const upstream = createServer(async (request, response) => {
+    if (await storage.handle(request, response)) return;
+    if (request.method === 'GET') {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ errCode: 0, data: { id, profile: { userId: 'fixture', displayName: 'Fixture' } } })); return;
+    }
+    let raw = ''; for await (const chunk of request) raw += chunk;
+    const body = JSON.parse(raw), last = body.messages.at(-1);
+    const child = JSON.stringify(last.content).includes('Background research');
+    const followUp = last.role === 'user' && JSON.stringify(last.content).includes('Priority input');
+    if (followUp) inserted++;
+    const start = last.role === 'user' && JSON.stringify(last.content).includes('Start work');
+    const delta = start ? { tool_calls: [{ index: 0, id: 'delegate', type: 'function', function: { name: 'subagent',
+      arguments: JSON.stringify({ task: 'Background research', background: true }) } }] } : { content: followUp ? 'Priority answer' : 'Working' };
+    const event = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: 'chunk', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(event({ role: 'assistant', ...delta }, null));
+    const finish = () => response.end(event({}, start ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
+    if (child) finishChild = finish;
+    else if (last.role === 'tool') parentWaiting = true;
+    else finish();
+  });
+  try {
+    upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
+    const origin = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
+    await mkdir(path.join(directory, 'node_modules'));
+    await symlink(await resolveHarnessRoot(), path.join(directory, 'node_modules/steamharness'), process.platform === 'win32' ? 'junction' : 'dir');
+    await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({ type: 'module', id, name: 'agent-interject', version: '1.0.0',
+      devDependencies: { steamharness: await resolveHarnessVersion() }, defaultEntry: 'main', entries: [{ entryId: 'main', name: 'Main', type: 'bot', root: '.', entry: 'index.ts' }] }));
+    await writeFile(path.join(directory, 'index.ts'), `export const executor = steamharness.defineBot({ engine: 'agent',
+      agent: { modelSource: 'user-settings', tools: [], session: { subagents: { tools: [] } } },
+      tools: [{ name: 'subagent', enabled: true, autoApprove: true }] });`);
+    const models = ['first', 'pinned'].map(id => ({ id, name: id, model: id, source: 'third-party' as const,
+      apiKind: 'openai-completions' as const, baseUrl: `${origin}/v1`, apiKey: 'offline' }));
+    app = await startWebServer({ projectDir: directory, dataDir: testDataDirectory(directory), host: { surface: 'editor',
+      userSettings: { agent: { permissionPolicy: 'auto', models } }, connection: { serverUrl: origin, accessToken: 'fixture' } } });
+    const post = async (message: object) => {
+      const response = await fetch(`${app!.origin}/api/message`, { method: 'POST', headers: {
+        Authorization: `Bearer ${new URL(app!.url).hash.slice('#session='.length)}`, 'Content-Type': 'application/json',
+      }, body: JSON.stringify({ ...message, clientId }) });
+      if (!response.ok) throw new Error(await response.text());
+      await response.arrayBuffer();
+    };
+    const send = { type: 'send', params: { model: 'pinned' }, attachments: [] };
+    await post({ ...send, text: 'Start work' });
+    const session = app.controller!.current;
+    await expect.poll(() => !!finishChild && parentWaiting && session.agent?.tasks.some(task => task.kind === 'project.delegation')).toBe(true);
+    const ownerId = session.agent!.ownerId, childId = session.agent!.tasks.find(task => task.kind === 'project.delegation')!.id;
+    await app.setHostUserSettings({ agent: { permissionPolicy: 'auto', models: [...models].reverse() } });
+    const inputId = crypto.randomUUID();
+    await post({ ...send, text: 'Priority input', requestId: inputId });
+    expect(session.queuedInputs?.map(input => input.id)).toEqual([inputId]);
+    await post({ type: 'queue-promote', id: inputId, requestId: crypto.randomUUID() });
+    await expect.poll(() => session.messages.find(message => message.sessionRequestId === inputId && message.role === 'assistant')?.status).toBe('success');
+    expect(session.messages.at(-1)?.content).toBe('Priority answer');
+    expect(session.agent?.ownerId).toBe(ownerId);
+    expect(session.agent?.tasks.some(task => task.id === childId)).toBe(true);
+    expect(session.queuedInputs).toEqual([]);
+    finishChild!();
+    await expect.poll(() => session.agent?.history.find(task => task.id === childId)?.status).toBe('completed');
+    expect(inserted).toBe(1);
+  } finally {
+    await app?.close(); await new Promise<void>(resolve => { upstream.close(() => resolve()); upstream.closeAllConnections(); });
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 45_000);
+
 // Exercise the real page protocol, configuration service and worker. Only the upstream HTTP service is fake.
 it.each(['agent', 'llm'] as const)('%s Bot runs saved system and third-party models with refreshed scoped credentials', async engine => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'configured-agent-runtime-'));
