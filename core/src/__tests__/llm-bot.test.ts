@@ -63,6 +63,7 @@ test("LLM Bot recovers from a failed system AI catalogue read without replaying 
   t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     if (String(url) === `${ai.serverUrl}/api/ai/catalog`) {
       if (++catalogReads === 1) throw new TypeError("fetch failed");
+      if (catalogReads === 2) return new Response(null, { status: 403 });
       return Response.json({ errCode: 0, errMessage: "", data: {
         credentials: [{ id: selected.credentialId, name: "System AI", platform: "openai", providerType: "openai-responses",
           models: [selected.model], proxyPath: "/api/ai/proxy/provider%3A4", credentialToken: "proxy-token",
@@ -81,7 +82,7 @@ test("LLM Bot recovers from a failed system AI catalogue read without replaying 
     [AGENT_MODELS_CONFIGURATION_KEY]: [selected],
   } }, () => bot.workflow.run({ ...input("catalog-recovery", "Hello"), model: selected.id }, run)));
 
-  assert.equal(catalogReads, 2);
+  assert.equal(catalogReads, 3);
   assert.deepEqual(modelRequests, [selected.model]);
   assert.deepEqual((await run.conversation.getValue()).messages.map(message => [message.role, message.content]), [
     ["user", "Hello"], ["assistant", "Recovered reply"],

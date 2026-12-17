@@ -20,8 +20,9 @@ Call `getServerLLMCredentials({ signal })` to obtain the catalogue available to 
 | The account or service URL changes | Load the corresponding catalogue |
 | One caller cancels its wait | Other callers' shared refresh continues |
 | A catalogue request hits a network error, timeout, rate limit, or temporary service failure | Retry up to twice within the 30-second refresh budget |
+| A legacy proxy returns HTTP 403 with an empty body or a non-JSON error page | Clear cached credentials and retry the catalogue request within the same budget |
 
-Authentication and permission errors are not retried. If the service asks the client to wait longer than the time left, the client returns the error.
+Retrying the catalogue request does not resend user messages, call the model or run tools again. An explicit access denial, a sign-in challenge or a requested delay longer than the remaining budget ends the refresh immediately.
 
 Catalogues and short-lived tokens remain in memory. Server still authorizes every model request.
 

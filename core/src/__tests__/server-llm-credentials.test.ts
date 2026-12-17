@@ -482,6 +482,35 @@ test("server AI shares retries after a connection failure and a temporary HTTP f
   assert.equal(reads, 3);
 });
 
+test("server AI shares the catalogue retry budget for an empty relay 403 and a gateway failure", async t => {
+  const connection = { serverUrl: "http://127.0.0.1:12345", accessToken: "scoped-account" };
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL) => {
+    assert.equal(String(url), `${connection.serverUrl}/api/ai/catalog`);
+    if (++reads === 1) return new Response(null, { status: 403 });
+    if (reads === 2) return new Response("Gateway unavailable", { status: 502 });
+    return createCatalogResponse();
+  });
+  const lists = await Promise.all([getServerLLMCredentials({ connection }), getServerLLMCredentials({ connection })]);
+  assert.deepEqual(lists.map(list => list[0]?.id), ["provider:4", "provider:4"]);
+  assert.equal(reads, 3);
+});
+
+test("an ambiguous 403 clears the cached token even if the final catalogue attempt fails differently", async t => {
+  const connection = { serverUrl: "https://catalog-interrupted.example.test", accessToken: "account-token" };
+  let reads = 0, posts = 0;
+  t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL) => {
+    if (!String(url).endsWith("/api/ai/catalog")) { posts++; return llmSSE("openai-responses"); }
+    if (++reads === 1) return createCatalogResponse({ expiresAt: new Date(Date.now() + 30_000).toISOString() });
+    if (reads === 2) return new Response("<html>gateway</html>", { status: 403 });
+    return new Response(null, { status: 503 });
+  });
+  const [credential] = await getServerLLMCredentials({ connection });
+  await assert.rejects(credential!.createProvider({ model: 'gpt-test' }).chat({ prompt: 'hello' }));
+  assert.equal(reads, 4);
+  assert.equal(posts, 0);
+});
+
 test("server AI retries a timeout while reading a successful catalogue response", async t => {
   const connection = { serverUrl: "https://catalog-timeout.example.test", accessToken: "account-token" };
   const signals: (AbortSignal | null | undefined)[] = [];
@@ -503,6 +532,9 @@ test("server AI does not retry denial, invalid catalogue data, or a rate limit b
   const connection = { serverUrl: "https://catalog-no-retry.example.test", accessToken: "account-token" };
   for (const [response, message] of [
     [Response.json({ errCode: 401, errMessage: "Sign in required" }, { status: 401 }), /Sign in required/],
+    [Response.json({ errCode: 40302, errMessage: "Access denied" }, { status: 403 }), /Access denied/],
+    [new Response(null, { status: 403, headers: { "Retry-After": "30" } }), /HTTP 403/],
+    [new Response(null, { status: 403, headers: { "WWW-Authenticate": "Bearer" } }), /HTTP 403/],
     [new Response("Not JSON"), /invalid response/],
     [Response.json({ errCode: 429, errMessage: "Slow down" }, { status: 429, headers: { "Retry-After": "30" } }), /Slow down/],
   ] as const) {

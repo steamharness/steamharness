@@ -334,7 +334,8 @@ class ServerLLMCredentialManager {
       await this.refresh(signal ?? undefined);
     } catch (error) {
       const status = error instanceof HarnessError ? error.metadata?.status : undefined;
-      if (current && readExpiry(current.expiresAt) > this.now() && status !== 401 && status !== 403 && status !== 404) {
+      signal?.throwIfAborted();
+      if (current && current === this.findCredential(credentialId) && readExpiry(current.expiresAt) > this.now() && status !== 401 && status !== 403 && status !== 404) {
         return current.credentialToken;
       }
       throw error;
@@ -385,7 +386,7 @@ class ServerLLMCredentialManager {
     for (let attempt = 0; ; attempt++) {
       const timeout = Math.min(CATALOG_ATTEMPT_TIMEOUT_MS, Math.ceil(deadline - performance.now()));
       let response: Response;
-      let payload: ApiResponse<ServerLLMCredentialCatalog>;
+      let payload: ApiResponse<ServerLLMCredentialCatalog> | undefined;
       try {
         response = await this.fetchImpl(url, {
           headers: {
@@ -408,17 +409,20 @@ class ServerLLMCredentialManager {
           },
         });
       }
-      if (RETRYABLE_CATALOG_STATUSES.has(response.status) && await waitForCatalogRetry(
+      // Older relays returned an empty 403 even for a dropped connection. Never
+      // reuse a cached token after a denial, including during the retry window.
+      if (response.status === 401 || response.status === 403 || response.status === 404) this.catalog = undefined;
+      const opaqueForbidden = response.status === 403 && !payload && !response.headers.has("www-authenticate");
+      if ((opaqueForbidden || RETRYABLE_CATALOG_STATUSES.has(response.status)) && await waitForCatalogRetry(
         attempt, deadline, readRetryAfterMs(response.headers.get("retry-after"), this.now()),
       )) continue;
-      return this.acceptCatalogResponse(response, payload);
+      return this.acceptCatalogResponse(response, payload ?? invalidApiResponse(response.status));
     }
   }
 
   private acceptCatalogResponse(
     response: Response, payload: ApiResponse<ServerLLMCredentialCatalog>,
   ): ServerLLMCredentialCatalog {
-    if (response.status === 401 || response.status === 403 || response.status === 404) this.catalog = undefined;
     if (response.status === 404) {
       throw new HarnessError({
         type: "input_validation",
@@ -717,20 +721,25 @@ function readOptionalThinkingLevelMap(value: unknown): Record<string, string | n
   return Object.keys(map).length === 0 ? undefined : map;
 }
 
-async function readApiResponse<T>(response: Response): Promise<ApiResponse<T>> {
+async function readApiResponse<T>(response: Response): Promise<ApiResponse<T> | undefined> {
   try {
     const payload = await response.json() as unknown;
     if (isRecord(payload) && typeof payload.errCode === "number" && typeof payload.errMessage === "string") {
       return payload as unknown as ApiResponse<T>;
     }
+    // Other JSON error formats can still be genuine access denials.
+    return invalidApiResponse(response.status);
   } catch (error) {
-    // Retry an interrupted successful response, not malformed JSON or an HTTP denial.
     if (response.ok && !(error instanceof SyntaxError)) throw error;
+    return undefined;
   }
+}
+
+function invalidApiResponse<T>(status: number): ApiResponse<T> {
   return {
-    errCode: response.status,
-    errMessage: `SteamHarness Server returned an invalid response (HTTP ${response.status}).`,
-    steamHarnessI18n: createI18nDescriptor("projectServerInvalidResponse", { status: response.status }),
+    errCode: status,
+    errMessage: `SteamHarness Server returned an invalid response (HTTP ${status}).`,
+    steamHarnessI18n: createI18nDescriptor("projectServerInvalidResponse", { status }),
   };
 }
 
