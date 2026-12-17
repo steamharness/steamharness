@@ -1018,6 +1018,7 @@ export function normalizeAgentEvent(event: {
   if (event.type === "project_session") return [{ type: "session", snapshot: event["snapshot"] as import("./session-types").AgentSessionSnapshot }];
   if (event.type === "project_retry") return [{ type: "retry", attempt: Number(event["attempt"]),
     maxAttempts: Number(event["maxAttempts"] ?? AGENT_PROVIDER_MAX_RETRIES), reason: String(event["reason"]),
+    ...(typeof event["retryAt"] === "number" && { retryAt: event["retryAt"] }),
     kind: (event["kind"] ?? "dropped") as AgentTurnContinuationKind }];
   if (event.type === "message_update") {
     const update = isRecord(event["assistantMessageEvent"]) ? event["assistantMessageEvent"] : undefined;

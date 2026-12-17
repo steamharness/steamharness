@@ -167,7 +167,7 @@ See [Agent permissions, context, and plans](/en/core-api/agent/context).
 | `sources` | Sources returned by the current assistant response: `sources: { url, title?, citedText? }[]`. |
 | `plan` | Plan text start / end. |
 | `compaction` | Compaction start / end; the end event carries the summary. |
-| `retry` | An attempt at carrying on a turn whose stream died mid-answer, hit the model's output limit, or lost a tool call, with `attempt` / `maxAttempts` / `reason` / `kind` (`dropped` / `length` / `lost-call`). |
+| `retry` | A model retry, continuation, or configuration permission check. Includes `attempt`, `maxAttempts`, `reason`, and `kind`. For rate limits, `retryAt` may give the earliest retry time in Unix milliseconds. See [Errors and retries](/en/core-api/agent/errors). |
 | `context_usage` | Current context occupancy at run start, during streaming, after tool results, and after compaction. |
 | `approval` | Plan approval outcome. |
 

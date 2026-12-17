@@ -49,7 +49,9 @@ description: "模型错误、续写预算与停止行为。"
 
 ## 事件与界面
 
-`retry.kind` 区分 `dropped`、`recovery`、`length`、`lost-call` 和 `configuration`，`attempt` 与 `maxAttempts` 描述对应预算。配置重校验有独立文案；CLI Web 与 Studio 在正文中显示网络重试，其他续写及配置校验保留在 Trace 与导出中。
+`retry.kind` 区分 `dropped`、`recovery`、`length`、`lost-call` 和 `configuration`。`attempt` 从 1 开始，`maxAttempts` 表示最多重试次数，不含首次请求。限流等待时间已知时，事件的 `retryAt` 和输出项的 `content.retryAt` 表示最早重试时间（Unix 毫秒）。
+
+CLI Web 与 Studio 在正文中区分模型请求重试和配置权限复核。其他内部续写保留在 Trace 与导出中。界面只对当前仍在等待的尝试显示倒计时，详情见[模型请求失败时](/cli/agent-sessions#模型请求失败时)。
 
 超过预算后显示最终失败原因。失败与取消保留待发输入，只有成功的用户轮次才继续推进队列。
 

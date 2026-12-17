@@ -47,7 +47,9 @@ Usage is retained for every attempt. A fully successful model request resets con
 
 ## Events and display
 
-`retry.kind` distinguishes `dropped`, `recovery`, `length`, `lost-call`, and `configuration`. `attempt` and `maxAttempts` describe the relevant budget. Configuration checks have their own wording. CLI Web and Studio display network retries in the conversation; other continuations and configuration checks remain in Trace and exports.
+`retry.kind` distinguishes `dropped`, `recovery`, `length`, `lost-call`, and `configuration`. `attempt` starts at 1. `maxAttempts` counts retries, excluding the initial request. When the service cooldown is known, the event’s `retryAt` and the output item’s `content.retryAt` give the earliest retry time in Unix milliseconds.
+
+CLI Web and Studio distinguish model request retries from configuration permission checks. Other internal continuations remain in Trace and exports. Only the current pending attempt shows a countdown. See [When a model request fails](/en/cli/agent-sessions#when-a-model-request-fails).
 
 Exhausted configuration authorization reports `configuration_error` with its original diagnostic. The budget belongs to the input; another tool or request boundary does not restart it. Host execution failures retain `execution_error` rather than being relabeled as model failures.
 

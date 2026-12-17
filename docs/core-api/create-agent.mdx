@@ -170,7 +170,7 @@ const agent = await steamharness.createAgent({
 | `sources` | 本次 assistant 响应返回的来源，包含 `sources: { url, title?, citedText? }[]`。 |
 | `plan` | plan 正文的 start / end。 |
 | `compaction` | 压缩的 start / end，结束事件会带上摘要。 |
-| `retry` | 回答中途断流、撞上模型输出上限、或工具调用丢失后继续本轮的尝试，带上 `attempt` / `maxAttempts` / `reason` / `kind`（`dropped` / `length` / `lost-call`）。 |
+| `retry` | 模型重试、续写或配置权限复核。包含 `attempt`、`maxAttempts`、`reason` 和 `kind`。限流时可带 `retryAt`（最早重试时间，Unix 毫秒），详见[错误与重试](/core-api/agent/errors)。 |
 | `context_usage` | 运行开始、流式消息、工具结果和压缩后的当前上下文占用。 |
 | `approval` | plan 审批结果。 |
 

@@ -28,7 +28,7 @@ function retryAfterHeader(value?: string | null): string | undefined {
 
 // Never echo provider text or arbitrary codes to a project. Only recognize a
 // definite quota rejection, with bounded reads even for chunked error pages.
-async function modelQuotaMessage(response: Response, signal: AbortSignal): Promise<string | undefined> {
+async function modelQuotaError(response: Response, signal: AbortSignal): Promise<{message: string; reason?: string} | undefined> {
   if (!response.body) return;
   if (!/^application\/json\b/i.test(response.headers.get('content-type') ?? '')) {
     await response.body.cancel().catch(() => {});
@@ -53,11 +53,11 @@ async function modelQuotaMessage(response: Response, signal: AbortSignal): Promi
       const reason = /\breason="((?:DAILY|WEEKLY|MONTHLY)_LIMIT_EXCEEDED)"/.exec(error.message)?.[1];
       if (reason) codes.push(reason);
     }
-    if (codes.includes('DAILY_LIMIT_EXCEEDED')) return t('Daily model quota exhausted. Try again after it resets.');
-    if (codes.includes('WEEKLY_LIMIT_EXCEEDED')) return t('Weekly model quota exhausted. Try again after it resets.');
-    if (codes.includes('MONTHLY_LIMIT_EXCEEDED')) return t('Monthly model quota exhausted. Try again after it resets.');
+    if (codes.includes('DAILY_LIMIT_EXCEEDED')) return {reason:'DAILY_LIMIT_EXCEEDED', message:t('Daily model quota exhausted. Try again after it resets.')};
+    if (codes.includes('WEEKLY_LIMIT_EXCEEDED')) return {reason:'WEEKLY_LIMIT_EXCEEDED', message:t('Weekly model quota exhausted. Try again after it resets.')};
+    if (codes.includes('MONTHLY_LIMIT_EXCEEDED')) return {reason:'MONTHLY_LIMIT_EXCEEDED', message:t('Monthly model quota exhausted. Try again after it resets.')};
     if (codes.some(code => ['USAGE_LIMIT_EXCEEDED', 'INSUFFICIENT_QUOTA', 'BILLING_HARD_LIMIT_REACHED'].includes(code))) {
-      return t('Model quota exhausted. Check your plan or balance.');
+      return {message:t('Model quota exhausted. Check your plan or balance.')};
     }
   } catch { /* Unknown or incomplete errors still use the temporary throttle policy. */ }
 }
@@ -295,13 +295,13 @@ export async function projectAccess(options: AccessOptions) {
       if (requestSignal.aborted) return forbidden();
       response=await modelFetch(targetUrl,{method:'POST',body:JSON.stringify(input),headers,redirect:'error',credentials:'omit',signal:requestSignal});
       if (response.status === 429) {
-        const quotaMessage = await modelQuotaMessage(response, requestSignal);
+        const quota = await modelQuotaError(response, requestSignal);
         if (requestSignal.aborted) return forbidden();
         const delay = retryAfterHeader(response.headers.get('retry-after'));
-        const code = quotaMessage ? 'insufficient_quota' : 'rate_limit_exceeded';
-        const message = quotaMessage ?? t('Too many model requests. Try again later.');
+        const error = quota ? {code:'insufficient_quota', ...quota}
+          : {code:'rate_limit_exceeded', message:t('Too many model requests. Try again later.')};
         res.writeHead(429, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...(delay && {'Retry-After':delay})});
-        res.end(JSON.stringify({error:{code,message}}));
+        res.end(JSON.stringify({error}));
         return;
       }
     }

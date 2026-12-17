@@ -308,6 +308,8 @@ export type AgentStreamEvent =
       attempt: number;
       maxAttempts: number;
       reason: string;
+      /** Earliest provider retry time in Unix milliseconds, when a cooldown is known. */
+      retryAt?: number;
       kind: AgentTurnContinuationKind;
     }
   | { type: "context_usage"; usage: AgentContextUsage }

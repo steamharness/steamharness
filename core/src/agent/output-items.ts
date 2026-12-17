@@ -363,6 +363,7 @@ export function createAgentCompactionChunks(options: {
 export function createAgentRetryChunks(options: {
   itemId: string;
   attempt: number;
+  retryAt?: number;
   maxAttempts: number;
   reason: string;
   kind?: AgentTurnContinuationKind;
@@ -377,6 +378,7 @@ export function createAgentRetryChunks(options: {
       type: "retry",
       status: "success",
       attempt: options.attempt,
+      ...(Number.isSafeInteger(options.retryAt) && { retryAt: options.retryAt }),
       maxAttempts: options.maxAttempts,
       reason: options.reason,
       kind: options.kind ?? "dropped",

@@ -301,6 +301,8 @@ test("a suspended generation retains its 429 deadline without charging another r
   await until(() => !!first.snapshot()?.records.some(record => record.kind === "project.retry"));
   const { retryAt } = first.snapshot().records.find(record => record.kind === "project.retry")!.data as { retryAt: number };
   assert.ok(retryAt > Date.now());
+  const retryDeadline = (snapshot: AgentSessionSnapshot) => (snapshot.turns[0]?.items.find(item => item.metadata?.partType === "retry")?.content as { retryAt?: number })?.retryAt;
+  assert.equal(retryDeadline(first.snapshot()), retryAt);
   first.suspend.resolve(); await running; await first.instance.close();
   const second = session({ compaction: { enabled: false } }, database, true);
   let sentAt = 0;
@@ -309,6 +311,7 @@ test("a suspended generation retains its 429 deadline without charging another r
   t.after(async () => { second.lease.resolve(); await resumed; await second.instance.close(); });
   await until(() => second.snapshot()?.turns[0]?.status === "done");
   assert.ok(sentAt >= retryAt - 5);
+  assert.equal(retryDeadline(second.snapshot()), retryAt);
   assert.equal(second.faux.state.callCount, 1);
   assert.equal(second.snapshot().records.filter(record => record.kind === "project.retry").length, 1);
 });

@@ -610,6 +610,7 @@ class AgentStreamNode extends BaseStreamNode<AgentInput, OutputItemStreamChunk, 
             yield* createAgentRetryChunks({
               itemId: createAgentOutputItemId(`retry-${outputScopeId}-${++retryIndex}`),
               attempt: event.attempt,
+              retryAt: event.retryAt,
               maxAttempts: event.maxAttempts,
               reason: event.reason,
               kind: event.kind,
