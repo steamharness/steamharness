@@ -278,9 +278,15 @@ export class Account {
 
   private async readStoredSession(): Promise<number | undefined> {
     const readingEpoch = this.epoch;
-    await this.writes.catch(() => undefined);
-    const encoded = await this.secrets.get();
-    if (readingEpoch !== this.epoch) { return; }
+    let encoded: string | undefined;
+    for (;;) {
+      const pendingWrites = this.writes;
+      await pendingWrites.catch(() => undefined);
+      encoded = await this.secrets.get();
+      if (readingEpoch !== this.epoch) { return; }
+      // A login can queue its save while a background read is still in flight.
+      if (pendingWrites === this.writes) { break; }
+    }
     if (this.initialized && encoded === this.stored) {
       // A transient verification failure must not strand a cached session.
       return this.session && this.state.status === 'error' ? this.epoch : undefined;

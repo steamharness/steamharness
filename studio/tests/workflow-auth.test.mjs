@@ -138,6 +138,39 @@ test('desktop browser login verifies the issued token and keeps it out of public
 
 });
 
+test('a delayed session read cannot sign out an account after browser login saves it', async () => {
+  const f = fixture();
+  await f.account.restore();
+  const authorize = Promise.withResolvers();
+  const readStarted = Promise.withResolvers();
+  const releaseRead = Promise.withResolvers();
+  const get = f.secrets.get;
+  f.secrets.get = async () => {
+    f.secrets.get = get;
+    const previous = await get();
+    readStarted.resolve();
+    await releaseRead.promise;
+    return previous;
+  };
+  const login = f.account.login(serverUrl, async () => {
+    await authorize.promise;
+    return f.authorize();
+  });
+  const restore = f.account.restore();
+  await readStarted.promise;
+  authorize.resolve();
+  try {
+    await login;
+    assert.equal(f.account.getState().status, 'authenticated');
+  } finally {
+    releaseRead.resolve();
+    await restore;
+  }
+  assert.equal(f.account.getState().status, 'authenticated');
+  assert.deepEqual(f.account.getConnection(), { serverUrl, accessToken: token });
+  assert.equal(JSON.parse(f.stored).accessToken, token);
+});
+
 test('account avatars accept Server image data URLs and local storage URLs', async () => {
   const f = fixture();
   for (const avatarUrl of [
