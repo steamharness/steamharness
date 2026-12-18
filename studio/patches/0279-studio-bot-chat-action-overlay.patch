@@ -1,0 +1,34 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index d0ee48fb836..0dd85ca6e89 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -8,12 +8,16 @@
+ .lp-index-children .lp-chat-history { margin-inline-start: 14px; }
+ .lp-chat-history .lp-chat-none { padding: 6px; }
+ .lp-chat-tree .lp-index-dot-waiting { color: var(--vscode-editorWarning-foreground); }
+-.lp-chat-row { display: flex; align-items: center; gap: 2px; border-radius: 5px; min-width: 0; min-height: 32px; padding-inline-end: 2px; }
++.lp-chat-row { position: relative; display: flex; align-items: center; border-radius: 5px; min-width: 0; min-height: 32px; }
+ .lp-chat-row:hover { background: var(--lp-hover); }
+ .lp-chat-row:has([aria-current=true]) { background: var(--vscode-list-inactiveSelectionBackground,var(--lp-hover)); color: var(--vscode-list-inactiveSelectionForeground,var(--lp-strong)); }
+ .studio-launchpad .lp-chat-row > button:not(.lp-tool) { justify-content: start; min-width: 0; flex: 1; gap: 7px; padding: 6px 6px; background: transparent; height: auto; text-align: start; }
+-.studio-launchpad .lp-chat-row > .lp-tool { opacity: 0; width: 24px; height: 24px; flex: none; }
+-.lp-chat-row:is(:hover,:focus-within) > .lp-tool { opacity: 1; }
++.studio-launchpad .lp-chat-row > .lp-tool { position: absolute; inset-inline-end: 2px; width: 24px; height: 24px; opacity: 0; pointer-events: none; }
++.lp-chat-row:hover > .lp-tool,.lp-chat-row > .lp-tool:focus-visible { opacity: 1; pointer-events: auto; }
++.lp-chat-row:hover > .lp-chat-link:has(+ .lp-tool) > :is(time,.codicon:last-child),
++.lp-chat-link:has(+ .lp-tool:focus-visible) > :is(time,.codicon:last-child) { opacity: 0; }
++.lp-chat-row time { min-width: 16px; text-align: end; }
++.lp-chat-link:has(+ .lp-tool) > .lp-chat-text:last-child { padding-inline-end: 24px; }
+ .lp-chat-row small,.lp-chat-row time { color: var(--lp-muted); font-size: 11px; }
+ .lp-chat-row .lp-chat-text { display: grid; gap: 2px; min-width: 0; flex: 1; }
+ .lp-chat-row .lp-chat-text > * { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+@@ -30,9 +34,6 @@
+ .lp-chat-choices { width: min(420px, 100%); min-height: 0; max-height: min(60%, 420px); text-align: start; }
+ .studio-launchpad .lp-chat-choices .lp-index-row { flex: none; height: 38px; }
+ .lp-chat-choices .lp-purpose { max-width: 60%; }
+-@media (max-width: 700px) {
+-	.studio-launchpad .lp-chat-row > .lp-tool { opacity: 1; }
+-}
+ @media (prefers-reduced-motion: no-preference) {
+ 	.monaco-workbench:not(.monaco-reduce-motion) .lp-chat-running.codicon { animation: codicon-spin 1.5s linear infinite; }
+ }
