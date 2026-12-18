@@ -75,9 +75,13 @@ it('defers offscreen reply images, cancels discarded requests and ignores result
     const loadImage = vi.fn((_session: string, _message: string, _path: string, _signal: AbortSignal) => new Promise<Blob>(resolve => { finish = resolve; }));
     const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image() {}, loadImage, resource() {} });
     const update = (content: string) => output.update({ role: 'assistant', id: 'reply', content }, 'p', 'main', 's', []);
-    update('![Preview](/work/preview.png)');
+    const preview = '![Preview](/work/preview.png)';
+    update(preview);
+    const deferred = root.querySelector('img')!;
+    update(preview + ' continued');
+    expect(root.querySelector('img')).toBe(deferred);
     expect(loadImage).not.toHaveBeenCalled();
-    enter!(root.querySelector('img')!);
+    enter!(deferred);
     expect(loadImage).toHaveBeenCalledTimes(1);
     update('Replaced');
     expect(loadImage.mock.calls[0][3].aborted).toBe(true);
@@ -96,15 +100,40 @@ it('loads a generated image once while streaming, keeps ordinary links and code 
     const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image, loadImage, resource() {} }); outputs.push(output);
     const content = '![外观](</work/图%20片.png>)\n\n[link](/work/other.png)\n\n`![code](/work/other.png)`';
     const render = (text: string) => output.update({ role: 'assistant', id: 'reply', status: 'running', content: text }, 'p', 'main', 's', []);
-    render(content); render(content + '\n\nNext');
+    render(content);
+    const preview = root.querySelector('img')!;
+    render(content + '\n\nNext');
+    expect(root.querySelector('img')).toBe(preview);
     expect(loadImage).toHaveBeenCalledTimes(1);
     expect(loadImage).toHaveBeenCalledWith('s', 'reply', '/work/图 片.png', expect.any(AbortSignal));
     expect(root.querySelector('img')!.hasAttribute('src')).toBe(false);
     await vi.waitFor(() => expect(root.querySelector('img')?.src).toBe('blob:preview'));
-    root.querySelector('img')!.click(); expect(image).toHaveBeenCalledWith('blob:preview', '外观');
+    render(content + '\n\nNext paragraph');
+    expect(root.querySelector('img')).toBe(preview);
+    expect(preview.src).toBe('blob:preview');
+    preview.click(); expect(image).toHaveBeenCalledExactlyOnceWith('blob:preview', '外观');
     expect(root.querySelector('code')?.textContent).toContain('![code]');
     render('Done'); expect(revoke).toHaveBeenCalledWith('blob:preview');
   } finally { vi.unstubAllGlobals(); }
+});
+
+it('keeps distinct previews in a streaming Markdown item and replaces only changed sources', () => {
+  const root = document.createElement('div'), image = vi.fn(); document.body.append(root);
+  const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image, resource() {} }); outputs.push(output);
+  const render = (content: string, status = 'running') => output.update({ role: 'assistant', id: 'answer', content: '', status,
+    items: [readImage('read', '/work/mobile.png'), { id: 'text', contentType: 'markdown', content }] }, 'p', 'main', 's', []);
+  const previews = () => [...root.querySelectorAll<HTMLImageElement>('.message-content img')];
+  const mobile = '![Mobile](/work/mobile.png)', dark = '![Dark](https://example.com/dark.png)';
+  render(`${mobile}\n\n${dark}\n\n${mobile}`);
+  const [first, second, third] = previews();
+  render(`${mobile}\n\n${dark}\n\n${mobile} continued`);
+  expect(previews()[0]).toBe(first); expect(previews()[1]).toBe(second); expect(previews()[2]).toBe(third);
+  render(`${mobile}\n\n![Light](https://example.com/light.png)\n\n${mobile} continued\n\nDone`, 'success');
+  expect(previews()[0]).toBe(first); expect(previews()[2]).toBe(third);
+  expect(previews()[1].src).toBe('https://example.com/light.png');
+  expect(second.isConnected).toBe(false);
+  third.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  expect(image).toHaveBeenCalledExactlyOnceWith(`data:image/png;base64,${imagePart.data}`, 'Mobile');
 });
 
 it('falls back to a checked file link without issuing browser requests to local paths', async () => {
@@ -112,11 +141,20 @@ it('falls back to a checked file link without issuing browser requests to local 
   const loadImage = vi.fn().mockRejectedValue(new Error('Missing')), path = vi.fn();
   const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image() {}, loadImage, resource() {}, path,
     checkPaths: async paths => new Set(paths) }); outputs.push(output);
-  output.update({ role: 'assistant', id: 'reply', status: 'success', content: '![missing](/work/no.png)\n\n![invalid](/work/../private.png)\n\n![doc](/work/file.txt)' }, 'p', 'main', 's', []);
+  const content = '![missing](/work/no.png)\n\n![invalid](/work/../private.png)\n\n![doc](/work/file.txt)';
+  const render = (suffix: string) => output.update({ role: 'assistant', id: 'reply', content: content + suffix }, 'p', 'main', 's', []);
+  render('');
   expect(loadImage).toHaveBeenCalledTimes(1);
   await vi.waitFor(() => expect(root.querySelector('.image-unavailable a[href]')).not.toBeNull());
   root.querySelector('a')!.click(); expect(path).toHaveBeenCalledWith({ path: '/work/no.png' });
   expect(root.querySelector('img')).toBeNull();
+  const next = '\n\n![Next](https://example.com/next.png)';
+  render(next);
+  await vi.waitFor(() => expect(root.querySelector('.image-unavailable')).not.toBeNull());
+  const preview = root.querySelector('img')!;
+  render(next + ' more');
+  expect(root.querySelector('img:last-child[src]')).toBe(preview);
+  expect(loadImage).toHaveBeenCalledTimes(1);
 });
 
 it.each(['en', 'zh-CN'] as const)('uses one stable Bot spinner without repeating the active command in %s', language => {

@@ -3,6 +3,30 @@ import { isInlineConversationImage } from '../conversation-paths';
 export type LoadReplyImage = (sessionId: string, messageId: string, path: string, signal: AbortSignal) => Promise<Blob>;
 interface ImageRequest { controller: AbortController; url?: string; pending: Promise<string | undefined> }
 
+// A local path acquires a blob or viewed-image URL after rendering.
+const sourceOf = (image: HTMLImageElement) => image.dataset.workflowImage ?? image.getAttribute('src');
+
+/** Keep decoded images and pending observers across text deltas in the same output item. */
+export function reuseMarkdownImages(previous: HTMLElement, next: HTMLElement): void {
+  const selector = '.message-content img.preview-image';
+  const images = next.querySelectorAll<HTMLImageElement>(selector);
+  if (!images.length) return;
+  // An earlier image may already have fallen back to a link. Match repeated sources in DOM order.
+  const existing = new Map<string, HTMLImageElement[]>();
+  for (const old of Array.from(previous.querySelectorAll<HTMLImageElement>(selector)).reverse()) {
+    const source = sourceOf(old);
+    if (!source) continue;
+    const matches = existing.get(source);
+    if (matches) matches.push(old); else existing.set(source, [old]);
+  }
+  for (const image of images) {
+    const old = existing.get(sourceOf(image) ?? '')?.pop();
+    if (!old || old.alt !== image.alt || old.title !== image.title || old.className !== image.className
+      || old.dataset.workflowFile !== image.dataset.workflowFile || old.dataset.workflowImage !== image.dataset.workflowImage) continue;
+    image.replaceWith(old);
+  }
+}
+
 /** One reply may rebuild its Markdown on each text delta. Share in-flight reads and revoke discarded URLs. */
 export class ReplyImages {
   private readonly requests = new Map<string, ImageRequest>();
@@ -27,6 +51,8 @@ export class ReplyImages {
       const key = JSON.stringify([sessionId, messageId, path]);
       active.add(key);
       if (this.bound.get(image) === key) continue;
+      this.unwatch(image);
+      image.removeAttribute('src');
       this.bound.set(image, key);
       const start = () => {
         const request = this.request(key, sessionId, messageId, path);

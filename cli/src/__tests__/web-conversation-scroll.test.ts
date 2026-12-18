@@ -66,6 +66,14 @@ it('keeps batched resource cards and asynchronous layout changes visible until t
   };
   emit(); frame();
   expect(top).toBe(600);
+  // The browser paints after ResizeObserver, before a callback queued for the next frame.
+  message.items = [{ id: 'reply', contentType: 'markdown', content: '![Preview](https://example.com/shot.png)\n\nMore' }];
+  emit();
+  height += 260; resize();
+  expect(top).toBe(height - viewport);
+  height += 80; resize();
+  expect(top).toBe(height - viewport);
+  transcript.dispatchEvent(new Event('scroll')); frame();
   height = 700; clamp();
   height = 1600;
   message.items = [card('document'), card('index')];
@@ -146,8 +154,8 @@ it('keeps batched resource cards and asynchronous layout changes visible until t
   emit('another-session'); frame();
   expect(top).toBe(2740);
 
-  height = 3300; resize();
-  window.dispatchEvent(new Event('pagehide')); frame();
+  height = 3300; emit();
+  window.dispatchEvent(new Event('pagehide')); resize(); frame();
   expect(top).toBe(2740);
   window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); frame();
   expect(top).toBe(3040);

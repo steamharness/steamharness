@@ -220,7 +220,11 @@ function initialize(): void {
     transcriptScrollTop = transcript.scrollTop;
     syncTranscriptLayout();
   });
-  const transcriptResize = new ResizeObserver(syncTranscriptLayout);
+  const transcriptResize = new ResizeObserver(() => {
+    // Image dimensions can arrive after animation callbacks. Pin before this frame is painted.
+    followTranscriptEnd();
+    syncTranscriptLayout();
+  });
   transcriptResize.observe(transcript);
   transcriptResize.observe(transcriptContent);
   const paramError = document.querySelector<HTMLDivElement>('#parameter-error')!;
@@ -1349,15 +1353,16 @@ function initialize(): void {
   }
 
   function updateLatest(): void { latest.hidden = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 100; }
+  function followTranscriptEnd(): void {
+    if (!followingLatest || transcriptScrollbarActive) return;
+    transcript.scrollTop = transcript.scrollHeight;
+    transcriptScrollTop = transcript.scrollTop;
+  }
   function syncTranscriptLayout(): void {
     if (transcriptLayoutFrame !== undefined) { return; }
     transcriptLayoutFrame = requestAnimationFrame(() => {
       transcriptLayoutFrame = undefined;
-      // Composer changes and asynchronously sized content must settle before following the end.
-      if (followingLatest && !transcriptScrollbarActive) {
-        transcript.scrollTop = transcript.scrollHeight;
-        transcriptScrollTop = transcript.scrollTop;
-      }
+      followTranscriptEnd();
       transcriptScrollHeight = transcript.scrollHeight;
       transcriptViewportHeight = transcript.clientHeight;
       updateLatest();

@@ -11,7 +11,7 @@ import { bindOutputFileLinks, type CheckOutputPaths, type FileLinkTarget } from 
 import { ConversationSubagents, type ConversationSubagentsState } from './conversation-subagents';
 import { ConversationPlan, conversationPlan, type ConversationPlanState } from './conversation-plan';
 import { renderResultCard } from './result-card';
-import { imageKey, ReplyImages, type LoadReplyImage } from './reply-images';
+import { imageKey, ReplyImages, reuseMarkdownImages, type LoadReplyImage } from './reply-images';
 
 interface OutputOptions {
   composer?: boolean;
@@ -201,7 +201,10 @@ export class ConversationOutput {
         const root = entry.answer ? this.answer(entry.answer, message.submittingInput?.requestId === entry.answer.requestId)
           : entry.timer ? this.timer(entry.timer) : activity ? this.activity(activity, entry.key, entry.card) : entry.card ? this.card(entry.card, entry.item) : entry.item ? this.item(entry.item, files) : this.markdown(entry.text ?? '', files);
         if (view?.root instanceof HTMLDetailsElement && root instanceof HTMLDetailsElement) { root.open = view.root.open; }
-        if (view) { this.release(view.root); view.root.replaceWith(root); }
+        if (view) {
+          reuseMarkdownImages(view.root, root);
+          this.release(view.root); view.root.replaceWith(root);
+        }
         view = { root, signature, filesSignature: entryFilesSignature }; this.views.set(entry.key, view);
       }
       view.filesSignature = entryFilesSignature;
