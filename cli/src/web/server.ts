@@ -267,6 +267,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const memoryScope = localBot ? botMemoryDirectoryScope(project, folderBot) : undefined;
   const memoryDirectories = memoryStore?.manage && memoryScope && descriptor.runtime?.botMemoryDirectoryVersion === 1
     ? createWebBotMemoryDirectories(memoryScope, { storageDir, runtimeDirectory, projectId: project.id, persistence: runtimePersistence, createPersistence: createLocalRuntimePersistence }) : undefined;
+  const localStorageIdentity = `local:${activityDirectory}`;
   let storageIdentity = '';
   let storageEpoch = 0;
   let storageReset = Promise.resolve();
@@ -450,8 +451,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   applyUserSettings();
   conversationController = isProject || isKanban ? undefined : new ConversationController(project, runtime, saved, {
     canRun: session => (!folderBot || (folderBot.background ? session.origin === 'host' && backgroundAdmissions.has(session.id) : !session.origin)) && (ownership?.execute(session.id) ?? true),
-    canStart: () => storageReady,
-    canDrain: session => storageReady && !session.origin,
+    canStart: () => storageReady && account.status !== 'checking',
+    canDrain: session => storageReady && account.status !== 'checking' && !session.origin,
     credentialConversationHost,
     credentialAutomaticHost,
     credentialPermissionCeiling: folderBot?.permissionCeiling,
@@ -481,10 +482,13 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     return { params, states: resolved.params, configurationSelection };
   }) : undefined;
   const refreshHistory = async (restoreHostId?: string) => {
+    // A Studio page can navigate while the host is replacing its connection.
+    // Do not acquire a writer or apply drafts to the outgoing projection.
+    if (conversationHistory && !storageReady) await storageReset;
     const epoch = storageEpoch;
+    if (!storageReady) return;
     const acquired = ownership?.takeAcquired() ?? new Set<string>();
     for (const id of controller?.executingIds ?? []) acquired.delete(id);
-    if (!storageReady) return;
     const history = await conversationHistory?.refresh(acquired);
     if (epoch !== storageEpoch || !history?.sessions) return;
     const local = new Map(controller.sessions.map(session => [session.id, session]));
@@ -547,34 +551,44 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (projectController) { await projectController.stop('Workflow login changed.'); }
   };
   const resetRuntimeStorage = () => {
-    storageEpoch++;
-    storageReady = Boolean(options.runtimePersistence); storageIdentity = ''; storageError = undefined;
+    const epoch = ++storageEpoch;
+    storageReady = !conversationHistory && Boolean(options.runtimePersistence); storageIdentity = ''; storageError = undefined;
     const resetting = storageReset.then(async () => {
       await conversationHistory?.reset(); await workflowHistory?.reset(); await ownership?.reset();
-      conversationController?.replace(await conversationHistory?.read() ?? {});
-      projectController?.replace(await workflowHistory?.read() ?? {}, { observing: !!workflowAccess });
+      const history = await conversationHistory?.read();
+      const runs = await workflowHistory?.read();
+      if (epoch !== storageEpoch) return;
+      if (history) {
+        conversationController!.replace(history);
+        // The local account directory is already fixed by the host. Remote
+        // verification must not block local edits or reload over them later.
+        storageIdentity = localStorageIdentity;
+        storageReady = true;
+      }
+      if (runs) projectController?.replace(runs, { observing: !!workflowAccess });
       // CLI Web sign-in reloads the same local history; keep its per-page selection.
       if (hostManaged || signedOut) selections.clear();
+      if (history) broadcast();
     });
     storageReset = resetting.catch(() => undefined); return resetting;
   };
   const initializeRuntimeStorage = (): Promise<void> => {
     if (isKanban) return Promise.resolve();
-    const identity = `local:${activityDirectory}`;
-    if (storageIdentity === identity && storageReady) return Promise.resolve();
+    if (storageIdentity === localStorageIdentity && storageReady) return Promise.resolve();
     const epoch = storageEpoch;
     if (storageInitialization?.epoch === epoch) return storageInitialization.promise;
     if (conversationController?.hasRuns || projectController?.runs.some(run => run.status === 'running')) return Promise.resolve();
     const initializing = (async () => {
     await storageReset;
     if (epoch !== storageEpoch) return;
+    if (storageIdentity === localStorageIdentity && storageReady) return;
     try {
       const history = await conversationHistory?.read();
       const runs = await workflowHistory?.read();
       if (epoch !== storageEpoch) return;
       if (history) { saved = history; conversationController?.replace(history); }
       if (runs) projectController?.replace(runs, { observing: !!workflowAccess });
-      storageIdentity = identity; storageReady = true; storageError = undefined;
+      storageIdentity = localStorageIdentity; storageReady = true; storageError = undefined;
     } catch (error) {
       if (epoch !== storageEpoch) return;
       storageReady = false; storageError = String((error as Error).message);

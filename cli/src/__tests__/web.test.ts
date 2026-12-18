@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { parseWebArgs } from '../web';
 import { startEntryWebServer as startWebServer } from './web-test-storage';
+import { startEntryWebServer as startLocalWebServer } from '../web/server';
 import { createWebRuntime, sanitizeWebWorkerEnvironment } from '../web/runtime';
 import { readCliAuthConfig, writeCliAuthConfig } from '../auth-config';
 import { resolveOnlineConnections } from '../online';
@@ -23,6 +24,7 @@ import { initI18n } from '@steamharness/i18n';
 import { t } from '../web/localization';
 import { resolveHarnessRoot } from './harness-source';
 import { ConversationState } from '../web/conversation-state';
+import { ConversationHistory } from '../web/conversation-history';
 
 const folders: string[] = [];
 const services: Awaited<ReturnType<typeof startWebServer>>[] = [];
@@ -67,7 +69,7 @@ async function initialState(events: Response) {
   } finally { await reader.cancel(); }
 }
 
-async function fixture(host?: WebHostConfiguration, beforeStart?: () => Promise<void>, projectType: Project['projectType'] = 'bot', online = false) {
+async function fixture(host?: WebHostConfiguration, beforeStart?: () => Promise<void>, projectType: Project['projectType'] = 'bot', online = false, start = startWebServer) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'steamharness-web-')); folders.push(directory);
   vi.stubEnv('STEAMHARNESS_CLI_AUTH_DIR', path.join(directory, 'auth')); vi.stubEnv('STEAMHARNESS_SERVER_URL', ''); vi.stubEnv('STEAMHARNESS_SERVER_ADMIN_KEY', '');
   const project: Project = {entryId:"main",aggregateName:"Test aggregate",defaultEntry:"main",entryRoot:directory,entries:[{entryId:"main",name:"Main",type:"workflow",root:".",entry:"index.ts"}], id: randomUUID(), uri: '', folderPath: directory, name: 'Test conversation', projectType, fields: [{ name: 'model', flag: '--model', type: 'string', panel: 'auxiliary' }], paramLayout: { actions: [{ kind: 'auxiliary', id: 'ai', label: 'AI', params: ['model'] }] }, paramResolver: { enabled: true }, entrypoints: [], tools: [{ name: 'read', enabled: true, autoApprove: false }] };
@@ -88,7 +90,7 @@ async function fixture(host?: WebHostConfiguration, beforeStart?: () => Promise<
     deleteFiles: vi.fn(async () => {}), cancelConversation: vi.fn(async () => {}), deleteConversation: vi.fn(async () => {}),
   };
   await beforeStart?.();
-  const app = await startWebServer({ projectDir: directory, dataDir: path.join(testDataDirectory(directory)), runtime, host,
+  const app = await start({ projectDir: directory, dataDir: path.join(testDataDirectory(directory)), runtime, host,
     initialPlatform: online ? await resolveOnlineConnections(['project']) : undefined }); services.push(app);
   const token = new URLSearchParams(new URL(app.url).hash.slice(1)).get('session');
   const auth = await fetch(`${app.origin}/api/session`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
@@ -1143,6 +1145,73 @@ describe('steamharness web', () => {
     expect((await post({ type: 'verify' })).ok).toBe(true);
     await vi.waitFor(async () => expect(await accountState(app, cookie)).toMatchObject({ status: 'expired' }));
     expect(stop).not.toHaveBeenCalled();
+  });
+
+  it('opens local Bot history and saves parameters while Studio is still verifying its account', async () => {
+    // Studio uses the local SQLite store, not the injected in-memory backend.
+    const { app, post, runtime } = await fixture({ surface: 'editor', platform: true }, undefined, 'bot', false, startLocalWebServer);
+    const clientId = randomUUID(), id = app.controller!.activeId;
+    await app.controller!.persist();
+    await app.controller!.create(true);
+    const realFetch = globalThis.fetch;
+    const serverUrl = 'https://studio-account.test';
+    let finish!: (value: Response) => void, startCheck!: () => void;
+    const verify = new Promise<Response>(resolve => { finish = resolve; });
+    const started = new Promise<void>(resolve => { startCheck = resolve; });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, options) => {
+      if (String(input) !== `${serverUrl}/api/auth/me`) return realFetch(input, options);
+      startCheck(); return verify;
+    });
+    const checking = app.setHostConnection({ serverUrl, accessToken: 'studio-token' });
+    try {
+      await started;
+      const draft = { text: 'Unsent draft', attachments: [] };
+      const navigation = await post({ type: 'navigate', clientId, id, requestId: 1, updates: [{ id, draft }] });
+      expect(await navigation.json()).toMatchObject({ messages: [
+        { type: 'state', activeId: id, runtimeStorage: { ready: true }, account: { status: 'checking' } },
+        { type: 'navigated', activeId: id },
+      ] });
+      const params = await post({ type: 'resolve', clientId, sessionId: id, requestId: 2, params: { model: 'local' } });
+      expect((await params.json()).messages[0]).toMatchObject({ type: 'params', params: expect.any(Object) });
+      expect(runtime.run).not.toHaveBeenCalled();
+    } finally {
+      finish(Response.json({ errCode: 0, data: { profile: { userId: 'host', email: null, displayName: 'Studio' } } }));
+      await checking;
+    }
+    const ready = await (await post({ type: 'ready', clientId })).json();
+    expect(ready.messages[0]).toMatchObject({ activeId: id, runtimeStorage: { ready: true }, account: { status: 'authenticated' } });
+    expect(app.controller!.current.draft?.text).toBe('Unsent draft');
+    expect((await post({ type: 'send', clientId, sessionId: id, text: 'Continue', params: {}, attachments: [] })).ok).toBe(true);
+    await app.controller!.idle();
+    expect(runtime.run).toHaveBeenCalledOnce();
+  });
+
+  it('waits for the local history reload and keeps navigation usable after a failed Studio check', async () => {
+    const { app, post } = await fixture({ surface: 'editor', platform: true }, undefined, 'bot', false, startLocalWebServer);
+    const clientId = randomUUID(), id = app.controller!.activeId;
+    await app.controller!.persist();
+    await app.controller!.create(true);
+    const realFetch = globalThis.fetch, read = ConversationHistory.prototype.read;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, options) => String(input) === 'https://studio-account.test/api/auth/me'
+      ? Promise.resolve(Response.json({}, { status: 401 })) : realFetch(input, options));
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => { release = resolve; });
+    const reload = vi.spyOn(ConversationHistory.prototype, 'read').mockImplementationOnce(async function (this: ConversationHistory) {
+      await paused; return read.call(this);
+    });
+    const checking = app.setHostConnection({ serverUrl: 'https://studio-account.test', accessToken: 'expired-studio-token' });
+    let navigation: Promise<Response>;
+    try {
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+      navigation = post({ type: 'navigate', clientId, id, requestId: 1, updates: [] });
+      await vi.waitFor(() => expect(app.pendingMessages).toHaveLength(1));
+    } finally { release(); await checking; }
+    expect((await navigation).ok).toBe(true);
+    expect(reload).toHaveBeenCalledOnce();
+    const ready = await (await post({ type: 'ready', clientId })).json();
+    expect(ready.messages[0]).toMatchObject({ activeId: id, runtimeStorage: { ready: true }, account: { status: 'expired' } });
+    expect((await post({ type: 'draft', sessionId: id, clientId, text: 'Still editable', attachments: [] })).ok).toBe(true);
+    expect(app.controller!.current.draft?.text).toBe('Still editable');
   });
 
   it('attaches the Studio account without cancelling idle Agent history', async () => {
