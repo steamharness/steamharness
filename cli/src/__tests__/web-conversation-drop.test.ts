@@ -461,6 +461,57 @@ it('previews a mixed browser selection without converting imported copies into m
   expect(JSON.stringify(f.requests('send').at(-1))).not.toContain('Notes');
 });
 
+it('shows non-interactive thumbnails before queued text, retaining them across snapshots and dropping broken previews', async () => {
+  const f = await fixture();
+  const current = session('first');
+  const photo: Attachment = { id: 'first', name: 'a.png', size: 100, kind: 'image', mimeType: 'image/png', storage: 'local', createdAt: '', previewUrl: '/api/file/first' };
+  const file: Attachment = { ...photo, id: 'doc', name: 'notes.md', kind: 'file', mimeType: 'text/markdown', previewUrl: '/api/file/doc' };
+  const second = { ...photo, id: 'second', name: 'b.png', previewUrl: '/api/file/second' };
+  const queued = { id: 'q', text: 'Compare these', params: {}, createdAt: 1, attachments: [photo, file, second] };
+  current.queuedInputs = [queued, { ...queued, id: 'plain', text: 'No image', attachments: [] }];
+  const refresh = () => f.receive('first', false, [structuredClone(current)]);
+  refresh();
+  const row = document.querySelector<HTMLElement>('.queued-input[data-id=q]')!;
+  const images = () => [...row.querySelectorAll('img')];
+  const label = row.querySelector('.queued-input-label')!;
+  expect(images().map(img => img.getAttribute('src'))).toEqual(['/api/file/first', '/api/file/second']);
+  expect(label.previousElementSibling?.contains(images()[0])).toBe(true);
+  expect(label.textContent).toBe('Compare these');
+  expect(document.querySelector('.queued-input[data-id=plain] img')).toBeNull();
+  const first = images()[0]; first.click();
+  expect(first.closest('button, a, [role=button]')).toBeNull(); expect(first.draggable).toBe(false);
+  expect(dialogs.image).not.toHaveBeenCalled();
+  queued.text = ''; refresh();
+  expect(images()[0]).toBe(first); expect(label.textContent).toBe('a.png, notes.md, b.png');
+  first.dispatchEvent(new Event('error')); refresh(); expect(images().map(img => img.alt)).toEqual(['b.png']);
+  queued.attachments = [file]; refresh();
+  expect(images()).toHaveLength(0); expect(label.textContent).toBe('notes.md');
+});
+
+it('hands a local picker image to the pending row without persisting its URL or releasing it before acknowledgement', async () => {
+  const f = await fixture('en', { ...project, conversation: { inputQueue: { enabled: true } } });
+  const current = session('first'); current.activeRunId = 'running';
+  f.receive('first', false, [current], { running: true });
+  const selected = f.choose('files'), path = '/work/shot.png';
+  const refs = [{ path, name: 'shot.png', kind: 'file' as const }];
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', class extends URL { static createObjectURL() { return 'blob:queued'; } static revokeObjectURL = revoke; });
+  f.emit({ ...selected, type: 'files-selected', selection: captureHostPaths([path]) });
+  f.emit({ ...selected, type: 'path-references', references: refs });
+  f.emit({ type: 'draft-file-preview', path, target: selected.target, file: new Blob(['png']) });
+  document.querySelector<HTMLButtonElement>('#send')!.click();
+  const send = f.requests('send').at(-1);
+  expect(send).toMatchObject({ attachments: [], references: refs });
+  expect(JSON.stringify([send, host.setState.mock.calls])).not.toContain('blob:queued');
+  const thumbnail = () => document.querySelector<HTMLImageElement>('#input-queue img');
+  expect(thumbnail()?.src).toBe('blob:queued'); expect(revoke).not.toHaveBeenCalled();
+  current.queuedInputs = [{ id: 'server-id', requestId: send.requestId, text: '', attachments: [], references: refs, params: {}, createdAt: 1 }];
+  f.receive('first', false, [current], { running: true });
+  expect(thumbnail()?.src).toBe('blob:queued'); expect(revoke).not.toHaveBeenCalled();
+  current.queuedInputs = []; f.receive('first', false, [current]);
+  expect(thumbnail()).toBeNull(); expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:queued');
+});
+
 it('keeps a native path preview scoped to the active picker and preserves adjacent cards while it arrives', async () => {
   const f = await fixture(), selected = f.choose('files');
   const path = '/work/local.png', refs = [references[0], { path, name: 'local.png', kind: 'file' }];

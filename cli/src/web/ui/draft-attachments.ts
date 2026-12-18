@@ -1,13 +1,13 @@
 import type { PathReference } from '../conversation-paths';
 import type { Attachment } from '../workflow-types';
 import { t } from '../localization';
+import { attachmentImageUrl, photoName } from './attachment-state';
 import { documentCover, draftDocument } from './draft-document';
 import { iconButton, iconHtml } from './ui';
 
 type FileItem = Attachment | PathReference;
 interface Tile { item: HTMLElement; signature: string; source?: Blob; cancel: AbortController; url?: string }
 const keyOf = (file: FileItem) => 'id' in file ? `file:${file.id}` : `path:${file.path}`;
-const photo = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;
 const maxBytes = 10 * 1024 * 1024;
 
 /** Preview bytes belong to the picker, never to the persisted draft or the Bot input. */
@@ -30,7 +30,7 @@ export class DraftAttachments {
   }
 
   remember(session: string, path: string, file: Blob): void {
-    if (!file.size || file.size > maxBytes || !photo.test(path) && !draftDocument.test(path)) return;
+    if (!file.size || file.size > maxBytes || !photoName.test(path) && !draftDocument.test(path)) return;
     const key = JSON.stringify([session, path]);
     this.sources.delete(key); this.sources.set(key, file);
     let bytes = 0, count = 0;
@@ -38,6 +38,18 @@ export class DraftAttachments {
       bytes += blob.size;
       if (bytes > 50 * 1024 * 1024 || ++count > 64) this.sources.delete(id);
     }
+  }
+
+  /** Transfer ownership of picker URLs before clearing the submitted draft. */
+  takeImages(references: PathReference[]): Map<string, string> {
+    const images = new Map<string, string>();
+    for (const reference of references) {
+      const tile = this.tiles.get(keyOf(reference));
+      if (!tile?.url) continue;
+      images.set(reference.path, tile.url);
+      delete tile.url;
+    }
+    return images;
   }
 
   update(scope: string, session: string, files: Attachment[], references: PathReference[]): void {
@@ -58,13 +70,13 @@ export class DraftAttachments {
       const item = document.createElement('div'); item.className = 'attachment';
       const tile: Tile = { item, signature, source, cancel: new AbortController() };
       if (!('id' in file)) { item.classList.add('path-reference'); item.dataset.path = file.path; }
-      const url = 'id' in file ? file.previewUrl : undefined;
-      if (url && 'id' in file && (file.kind === 'image' && file.mimeType.startsWith('image/') || photo.test(file.name))) this.picture(tile, file, url, t('Image'));
-      else if (source && photo.test(file.name) && typeof URL.createObjectURL === 'function') {
+      const imageUrl = 'id' in file ? attachmentImageUrl(file) : undefined;
+      if (imageUrl) this.picture(tile, file, imageUrl, t('Image'));
+      else if (source && photoName.test(file.name) && typeof URL.createObjectURL === 'function') {
         const ext = file.name.split('.').at(-1)!.toLowerCase().replace('jpg', 'jpeg');
         tile.url = URL.createObjectURL(source.slice(0, source.size, `image/${ext}`));
         this.picture(tile, file, tile.url, file.name);
-      } else this.file(tile, file, url);
+      } else this.file(tile, file, 'id' in file ? file.previewUrl : undefined);
       const remove = iconButton('close', 'id' in file ? t('Remove attachment') : t('Remove path reference'), () => this.actions.remove(file));
       remove.ariaLabel = `${remove.title}: ${file.name}`; item.append(remove);
       if (previous) {

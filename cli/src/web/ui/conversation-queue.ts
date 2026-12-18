@@ -1,4 +1,5 @@
 import { t } from '../localization';
+import { attachmentImageUrl } from './attachment-state';
 import { diagnosticText } from './model-notice';
 import { conversationMessageRequestId, sessionRunning, type ConversationQueuedInput, type ConversationSession } from '../workflow-types';
 import { iconButton } from './ui';
@@ -28,6 +29,8 @@ interface PendingAction extends QueueAction {
 }
 interface QueueRow {
   root: HTMLDivElement;
+  images: HTMLSpanElement;
+  imageSignature: string;
   label: HTMLSpanElement;
   status: HTMLSpanElement;
   edit: HTMLButtonElement;
@@ -44,6 +47,7 @@ export class ConversationQueue {
   private scope = '';
   private readonly rows = new Map<string, QueueRow>();
   private readonly actions = new Map<string, PendingAction>();
+  private readonly pickerImages = new Map<string, Map<string, string>>();
   private readonly heading = document.createElement('div');
   private readonly title = document.createElement('span');
   private readonly list = document.createElement('div');
@@ -74,8 +78,32 @@ export class ConversationQueue {
         ? session.messages.some(message => conversationMessageRequestId(message) === (action.input.requestId ?? action.id))
         : !session.queuedInputs?.some(input => this.matches(action, input)) && !state.pendingIds.has(action.input.requestId ?? action.id))) this.actions.delete(key);
     }
+    if (this.pickerImages.size) {
+      const retained = new Set<string>();
+      for (const session of state.sessions) {
+        for (const input of session.queuedInputs ?? []) retained.add(this.key(input.requestId ?? input.id, session.id));
+      }
+      for (const action of this.actions.values()) {
+        if (action.projectUri === state.projectUri) retained.add(this.key(action.input.requestId ?? action.input.id, action.sessionId));
+      }
+      this.releaseImages(retained);
+    }
     this.render();
   }
+
+  rememberImages(requestId: string, images: Map<string, string>): void {
+    if (images.size) this.pickerImages.set(this.key(requestId), images);
+  }
+
+  private releaseImages(retained?: Set<string>): void {
+    for (const [key, images] of this.pickerImages) {
+      if (retained?.has(key)) continue;
+      for (const url of images.values()) URL.revokeObjectURL(url);
+      this.pickerImages.delete(key);
+    }
+  }
+
+  dispose(): void { this.releaseImages(); }
 
   receive(message: Record<string, any>): boolean {
     if (message.type !== 'queue-updated' && message.type !== 'error') return false;
@@ -99,7 +127,7 @@ export class ConversationQueue {
       conversationMessageRequestId(message) === (input.requestId ?? input.id)));
   }
 
-  private key(id: string): string { return JSON.stringify([this.state!.projectUri, this.state!.session.id, id]); }
+  private key(id: string, sessionId = this.state!.session.id): string { return JSON.stringify([this.state!.projectUri, sessionId, id]); }
   private matches(action: PendingAction, input: Pick<ConversationQueuedInput, 'id' | 'requestId'>): boolean {
     return action.id === input.id || action.input.id === input.id || (action.input.requestId ?? action.id) === (input.requestId ?? input.id);
   }
@@ -126,7 +154,10 @@ export class ConversationQueue {
 
   private createRow(id: string): QueueRow {
     const root = document.createElement('div'); root.className = 'queued-input'; root.dataset.id = id;
+    const summary = document.createElement('span'); summary.className = 'queued-input-summary';
+    const images = document.createElement('span'); images.className = 'queued-input-images'; images.hidden = true;
     const label = document.createElement('span'); label.className = 'queued-input-label';
+    summary.append(images, label);
     const status = document.createElement('span'); status.className = 'queued-input-status'; status.setAttribute('role', 'status');
     const controls = document.createElement('div'); controls.className = 'queued-input-actions';
     const edit = iconButton('edit', t('Edit'), () => this.options.edit(id));
@@ -145,7 +176,7 @@ export class ConversationQueue {
       if (action?.phase === 'failed') this.act(id, action.type);
     });
     error.append(errorText, retry);
-    controls.append(edit, up, send, remove); root.append(label, status, controls, error);
+    controls.append(edit, up, send, remove); root.append(summary, status, controls, error);
     root.addEventListener('dragstart', event => { if (root.draggable) event.dataTransfer?.setData('application/x-studio-queue', id); });
     root.addEventListener('dragover', event => { if (root.draggable && event.dataTransfer?.types.includes('application/x-studio-queue')) event.preventDefault(); });
     root.addEventListener('drop', event => {
@@ -156,7 +187,33 @@ export class ConversationQueue {
       const ids = queue.filter(input => input.id !== source).map(input => input.id); ids.splice(ids.indexOf(id), 0, source);
       this.options.reorder(ids);
     });
-    return { root, label, status, edit, up, send, remove, error, errorText, retry };
+    return { root, images, imageSignature: '[]', label, status, edit, up, send, remove, error, errorText, retry };
+  }
+
+  private renderImages(row: QueueRow, input: ConversationQueuedInput): void {
+    const photos: [string, string][] = [];
+    for (const file of input.attachments) {
+      const url = attachmentImageUrl(file);
+      if (url) photos.push([file.name, url]);
+    }
+    const local = this.pickerImages.get(this.key(input.requestId ?? input.id));
+    for (const file of input.references ?? []) {
+      const url = local?.get(file.path);
+      if (url) photos.push([file.name, url]);
+    }
+    const signature = JSON.stringify(photos);
+    if (row.imageSignature === signature) return;
+    row.imageSignature = signature;
+    row.images.hidden = !photos.length;
+    row.images.replaceChildren(...photos.map(([name, url]) => {
+      const image = document.createElement('img');
+      image.alt = name; image.draggable = false; image.decoding = 'async'; image.loading = 'lazy';
+      image.addEventListener('error', () => {
+        image.remove(); row.images.hidden = !row.images.childElementCount;
+      }, { once: true });
+      image.src = url;
+      return image;
+    }));
   }
 
   private render(): void {
@@ -190,6 +247,7 @@ export class ConversationQueue {
       // Keep untouched rows in place while snapshots stream in.
       if (this.list.children[index] !== row.root) this.list.insertBefore(row.root, this.list.children[index] ?? null);
       const action = this.actionFor(input);
+      this.renderImages(row, input);
       const text = input.text || [...input.attachments, ...(input.references ?? [])].map(file => file.name).join(', ');
       if (row.label.textContent !== text) row.label.textContent = text;
       row.label.title = text;

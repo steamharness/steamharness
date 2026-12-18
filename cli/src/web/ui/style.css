@@ -429,6 +429,9 @@ main.file-drop-active .composer { outline: 2px solid var(--vscode-focusBorder); 
 .queue-heading, .queued-input, .editing-queue { display: flex; align-items: center; gap: 4px; min-height: 32px; }
 .queue-heading { justify-content: space-between; font-size: 11px; color: var(--muted); }
 .queued-input { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+.queued-input-summary { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.queued-input-images { display: flex; flex: none; gap: 4px; max-width: 60%; overflow-x: auto; scrollbar-width: none; }
+.queued-input-images img { flex: none; width: 24px; height: 24px; object-fit: cover; border: 1px solid var(--control-border); border-radius: 4px; background: var(--surface); }
 .queued-input-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .queued-input-status { max-width: 120px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .queued-input-actions { grid-column: 3; display: flex; flex-shrink: 0; gap: 4px; }

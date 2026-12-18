@@ -45,7 +45,8 @@ function fixture(durable = true) {
   const update = (patch: Partial<typeof state> = {}) => { Object.assign(state, patch); view.update(state); };
   const row = (id = 'one') => {
     const rootRow = root.children[1].children.find(row => row.dataset.id === id)!;
-    const [label, status, controls, error] = rootRow.children;
+    const [summary, status, controls, error] = rootRow.children;
+    const [, label] = summary.children;
     const [edit, up, send, remove] = controls.children;
     return { root: rootRow, label, status, edit, up, send, remove, error, errorText: error.children[0], retry: error.children[1] };
   };

@@ -1651,9 +1651,11 @@ function initialize(): void {
       const session = currentSession()!;
       const input = { id: crypto.randomUUID(), text: conversationMentions.text(), params: structuredClone(values()), entrypointId: entrypoint.value,
         attachments: structuredClone(draftFiles), ...(draftReferences.length ? { references: structuredClone(draftReferences) } : {}), createdAt: Date.now() };
+      const queued = !!editingQueueId || state.running || pendingSend() || !session.queuePaused && !!session.queuedInputs?.length;
+      if (queued && draftReferences.length) queueView.rememberImages(input.id, draftStrip.takeImages(draftReferences));
       submissions.add({ projectUri: state.project.uri, sessionId: session.id, input, phase: 'pending', replacesId: editingQueueId,
         modelName: conversationModelName({ params: input.params, states: paramStates }, currentParameters().fields),
-        queued: !!editingQueueId || state.running || pendingSend() || !session.queuePaused && !!session.queuedInputs?.length });
+        queued });
       paramsNeedInit ||= resolving || inputTimer !== undefined || currentParameters().fields.some(field => field.resolveOnInput);
       cancelParameterRequest();
       delete parameterEdits[formKey]; conversationMentions.setText(''); draftFiles = []; draftReferences = []; editingQueueId = undefined;
@@ -1797,7 +1799,7 @@ function initialize(): void {
   latest.addEventListener('click', () => { followingLatest = true; syncTranscriptLayout(); });
   window.addEventListener('resize', () => { fileMenu.close(); sizeComposer(); syncTranscriptLayout(); positionHistory(); });
   window.addEventListener('pagehide', event => {
-    if (!event.persisted) { fileIcons.dispose(); draftStrip.dispose(); }
+    if (!event.persisted) { fileIcons.dispose(); draftStrip.dispose(); queueView.dispose(); }
     else if (state) preferredSessionId = state.activeId;
     takeoverRequest = undefined;
     fileMenu.close();
