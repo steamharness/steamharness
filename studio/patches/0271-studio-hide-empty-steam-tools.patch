@@ -1,0 +1,116 @@
+diff --git a/src/vs/workbench/browser/layout.ts b/src/vs/workbench/browser/layout.ts
+index 6bbc3266aacc6d9daa6cd0ef764d0cea630e6f2e..913948feded6733660515035908ccbf11e5a2c74 100644
+--- a/src/vs/workbench/browser/layout.ts
++++ b/src/vs/workbench/browser/layout.ts
+@@ -57,7 +57,7 @@ import { ITelemetryService } from '../../platform/telemetry/common/telemetry.js'
+ import { IAuxiliaryWindowService } from '../services/auxiliaryWindow/browser/auxiliaryWindowService.js';
+ import { CodeWindow, mainWindow } from '../../base/browser/window.js';
+ import { localize } from '../../nls.js';
+-import { shouldRecoverStudioIdeVisibility, studioModeState } from './parts/studioMode.js';
++import { shouldRecoverStudioIdeVisibility, studioModeState, studioSteamWorkspaceState } from './parts/studioMode.js';
+ import { isStudioSidebarTab } from '../common/studioSidebar.js';
+ 
+ //#region Layout Implementation
+@@ -2971,7 +2971,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 
+ 		// If auxiliary bar becomes visible, show last active pane composite or default pane composite
+ 		else if (!hidden && !this.paneCompositeService.getActivePaneComposite(ViewContainerLocation.AuxiliaryBar)) {
+-			let viewletToOpen: string | undefined = this.paneCompositeService.getLastActivePaneCompositeId(ViewContainerLocation.AuxiliaryBar);
++			// Reopening an empty Steam bar must not recreate the tool that was just closed.
++			let viewletToOpen: string | undefined = studioModeState.steam && !studioSteamWorkspaceState.tabs.length
++				? 'studio-steam-tools' : this.paneCompositeService.getLastActivePaneCompositeId(ViewContainerLocation.AuxiliaryBar);
+ 
+ 			// verify that the viewlet we try to open has views before we default to it
+ 			// otherwise fall back to any view that has views still refs #111463
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts b/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
+index 22d2deaf9570420180081ecc94a157b3c6947b67..f402995a97db57f66e7bc3593c21d55c47ea9d09 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
+@@ -12,7 +12,7 @@ import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '..
+ import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+ import { ICommandService } from '../../../../platform/commands/common/commands.js';
+ import { studioModeState, studioSteamToolDefinitions, isStudioSteamToolAvailable, studioSteamWorkspaceState, StudioSteamTab } from '../../../browser/parts/studioMode.js';
+-import { EditorResourceAccessor, EditorsOrder, IUntypedEditorInput, SideBySideEditor } from '../../../common/editor.js';
++import { EditorCloseContext, EditorResourceAccessor, EditorsOrder, IUntypedEditorInput, SideBySideEditor } from '../../../common/editor.js';
+ import { EditorInput } from '../../../common/editor/editorInput.js';
+ import { IViewDescriptorService } from '../../../common/views.js';
+ import { GroupsOrder, IEditorGroup, IEditorGroupsService, IEmbeddedEditorPart } from '../../../services/editor/common/editorGroupsService.js';
+@@ -177,6 +177,12 @@ export class StudioSteamWorkspace extends Disposable {
+ 				opening = { editor: event.editor, revision: this.visibilityRevision };
+ 			}));
+ 			this.partLifetime.add(group.onDidModelChange(() => this.refresh.schedule()));
++			this.partLifetime.add(group.onDidCloseEditor(({ editor, context }) => {
++				// Moves and preview replacements can briefly empty the group without closing a tool.
++				if (this.enabled && context === EditorCloseContext.UNKNOWN && !group.editors.length) {
++					this.syncEditors(this.editorCategory(editor));
++				}
++			}));
+ 			this.partLifetime.add(group.onDidActiveEditorChange(() => {
+ 				this.syncEditors();
+ 				const codePreview = (this.active === 'editor' || this.category(this.tabs.find(tab => tab.id === this.active)) === 'editor') && id === 'editor';
+@@ -402,6 +408,7 @@ export class StudioSteamWorkspace extends Disposable {
+ 		if (!this.enabled) { return false; }
+ 		const category = !instance && (this.tools.has(id) || this.parts.has(id));
+ 		const closing = this.tabs.filter(tab => category ? this.category(tab) === id : tab.id === id);
++		if (!closing.length && !(category && this.tools.has(id))) { return false; }
+ 		const wasActive = category ? this.category(this.tabs.find(tab => tab.id === this.active)) === id || this.active === id : this.active === id;
+ 		if (category && id === 'terminal') { ++this.movingTerminals; }
+ 		try {
+@@ -411,12 +418,13 @@ export class StudioSteamWorkspace extends Disposable {
+ 				if (!this.enabled || !this.nativeGroups.includes(tab.group)) { return false; }
+ 			}
+ 		} finally { if (category && id === 'terminal') { --this.movingTerminals; } }
+-		if (category) { this.tools.delete(id); this.selectedInstances.delete(id); this.selectedEditors.delete(id); }
+-		this.syncEditors();
++		if (category) { this.forgetTool(id); }
++		this.syncEditors(category ? id : undefined);
++		if (!studioSteamWorkspaceState.tabs.length) { return true; }
+ 		if (wasActive) {
+ 			const remaining = this.tabs.find(tab => tab.id === this.active) ?? this.tabs.find(tab => this.category(tab) === id) ?? this.tabs.at(-1);
+ 			if (remaining) { await this.select(remaining.id, true); }
+-			else if (!category && this.tools.has('editor') && this.active === 'editor') { await this.openTool('editor'); }
++			else if (this.tools.has('editor')) { await this.openTool('editor'); }
+ 			else { await this.home(); }
+ 		} else { this.publish(); }
+ 		return true;
+@@ -474,7 +482,14 @@ export class StudioSteamWorkspace extends Disposable {
+ 		return `${id}:${group.id}`;
+ 	}
+ 
+-	private syncEditors(): void {
++	private forgetTool(id: string): void {
++		this.tools.delete(id);
++		this.selectedInstances.delete(id);
++		this.selectedEditors.delete(id);
++		if (this.active === id) { this.active = undefined; }
++	}
++
++	private syncEditors(closedTool?: string): void {
+ 		const previous = this.tabs.find(tab => tab.id === this.active);
+ 		let revealHome = false;
+ 		const previousCategories = new Set(this.tabs.map(tab => this.category(tab)));
+@@ -482,8 +497,9 @@ export class StudioSteamWorkspace extends Disposable {
+ 		for (const tab of this.tabs) { this.tools.add(this.category(tab)); }
+ 		if (this.enabled) {
+ 			for (const id of previousCategories) {
+-				if (id !== 'editor' && !this.tabs.some(tab => this.category(tab) === id)) { this.tools.delete(id); }
++				if (id !== 'editor' && !this.tabs.some(tab => this.category(tab) === id)) { this.forgetTool(id); }
+ 			}
++			if (closedTool === 'editor' && !this.tabs.length) { this.forgetTool('editor'); }
+ 		}
+ 		if (this.active && !this.tabs.some(tab => tab.id === this.active) && this.active !== 'editor') {
+ 			const id = this.category(previous);
+@@ -494,7 +510,12 @@ export class StudioSteamWorkspace extends Disposable {
+ 			revealHome = this.enabled && !!previous && !this.active;
+ 		}
+ 		this.publish();
+-		if (revealHome) { void this.views.openView(HOME_VIEW, false).catch(onUnexpectedError); }
++		if (studioSteamWorkspaceState.tabs.length) {
++			if (revealHome) { void this.views.openView(HOME_VIEW, false).catch(onUnexpectedError); }
++		} else if (this.enabled && closedTool && !this.pendingViews.size && this.layout.isVisible(Parts.AUXILIARYBAR_PART)) {
++			++this.visibilityRevision;
++			this.layout.setPartHidden(true, Parts.AUXILIARYBAR_PART);
++		}
+ 	}
+ 
+ 	private revealEditor(editor: EditorInput, group: IEditorGroup): void {
