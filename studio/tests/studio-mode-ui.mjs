@@ -480,19 +480,58 @@ export default executor;`);
           inactive: inactive && { background: getComputedStyle(inactive.querySelector('.tab-fill')).backgroundColor,
             gutter: inactive.offsetHeight - inactive.querySelector('.tab-fill').offsetHeight } };
       });
-      for (const file of ['index.ts', 'configuration.json']) {
-        await call({ action: 'file', path: path.join(project, file), preview: false, column: 1 });
-      }
-      const ideStrip = page.locator('.studio-title-tabs:visible').first();
-      await ideStrip.locator('.tab.active .label-name').waitFor();
-      await page.mouse.move(300, 400);
-      const reference = await tabStyle(ideStrip);
+      const fileTabStyles = async (host, mode) => {
+        for (const file of ['index.ts', 'configuration.json']) {
+          await call({ action: 'file', path: path.join(project, file), preview: false, column: 1 });
+        }
+        const row = host.locator('.tabs-and-actions-container:visible').filter({ has: page.locator('.tab.active') }).first();
+        await row.locator('.tab.active .label-name').getByText('configuration.json', { exact: true }).waitFor();
+        const sample = async () => {
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          return tabStyle(row);
+        };
+        const leaveTabs = async () => {
+          const rect = await row.boundingBox();
+          await page.mouse.move(rect.x + rect.width - 10, rect.y + 5);
+          await row.locator('.tab:is(:hover, .hovered)').waitFor({ state: 'detached', timeout: 3000 });
+        };
+        await leaveTabs();
+        const result = { normal: await sample() };
+        await row.screenshot({ path: path.join(proof, `${language}-${mode}-tabs.png`) });
+        await row.locator('.tab:not(.active)').first().hover();
+        result.hover = await sample();
+        await leaveTabs();
+        const configure = (key, value) => call({ action: 'configure', key, value });
+        await configure('window.density.editorTabHeight', 'compact');
+        await host.locator('.title.tabs.compact-height:visible').first().waitFor();
+        result.compact = await sample();
+        await configure('window.density.editorTabHeight', 'default');
+        for (const option of ['wrapTabs', 'pinnedTabsOnSeparateRow']) {
+          await configure(`workbench.editor.${option}`, true);
+          result[option] = await sample();
+          await configure(`workbench.editor.${option}`, false);
+        }
+        await call({ action: 'theme', theme: 'Default Dark Modern' });
+        await page.locator('.monaco-workbench.vs-dark').first().waitFor();
+        result.dark = await sample();
+        await call({ action: 'theme', theme: 'Default Light Modern' });
+        await page.locator('.monaco-workbench.vs').first().waitFor();
+        return result;
+      };
+      await call({ action: 'theme', theme: 'Default Light Modern' });
+      await page.locator('.monaco-workbench.vs').first().waitFor();
+      await command('workbench.action.closeAllEditors');
+      const ideStyles = await fileTabStyles(page.locator('.part.editor:not(.studio-steam-editors):visible'), 'ide');
+      const reference = ideStyles.normal;
       assert.ok(parseFloat(reference.radius) > 0 && reference.inactive);
-      await ideStrip.screenshot({ path: path.join(proof, `${language}-ide-tabs.png`) });
       await command('workbench.action.closeAllEditors');
       await steam.click();
       await page.locator('.studio-mode-switcher.steam[aria-busy=false]').waitFor();
       const tools = page.locator('.part.auxiliarybar');
+      const steamStyles = await fileTabStyles(tools.locator('.studio-steam-editors[data-tool=editor]:visible'), 'steam');
+      assert.deepEqual(steamStyles, ideStyles);
+      await tools.locator('.studio-steam-tab[data-tab=editor] .studio-steam-tab-close').click();
+      check(`${language}: IDE and Steam file tabs match during hover, density, grouping and theme changes`);
       const assistant = tools.locator('.studio-steam-tab[data-tab=assistant]');
       const trace = tools.locator('.studio-steam-tab[data-tab=trace]');
       const editors = tools.locator('.studio-steam-editors[data-tool=assistant]:visible');
