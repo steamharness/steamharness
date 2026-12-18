@@ -480,6 +480,56 @@ it.each([false, true])('reuses Send now rows across stop and restart snapshots (
   expect(send.ariaLabel).toBe('Stop');
 });
 
+it('keeps Stop available and retires the Send now preview when a different queued turn starts first', async () => {
+  const f = await fixture();
+  const entry: ConversationSession = { ...session('chat'), activeRunId: 'worker', messages: [
+    { id: 'input', role: 'user', content: 'Task' }, { id: 'reply', role: 'assistant', content: 'Working', status: 'running' },
+  ], queuedInputs: ['older', 'later', 'priority'].map(id => ({ id, text: id, params: {}, attachments: [], createdAt: 1 })) };
+  const state = (running: boolean) => f.receive([structuredClone(entry)], entry.id, { readOnly: false }, undefined, running);
+  const send = document.querySelector<HTMLButtonElement>('#send')!;
+  state(true);
+  document.querySelector<HTMLButtonElement>('#input-queue [data-id="priority"] button[title="Send now"]')!.click();
+  await Promise.resolve();
+  const action = host.postMessage.mock.calls.map(([message]) => message).find(message => message.type === 'queue-promote');
+  Object.assign(entry.messages[1], { status: 'aborted' });
+  entry.queuedInputs!.shift();
+  entry.messages.push({ id: 'older-input', role: 'user', content: 'older', sessionRequestId: 'older' },
+    { id: 'older-reply', role: 'assistant', content: '', status: 'running', sessionRequestId: 'older' });
+  state(true);
+  f.emit({ ...action, type: 'queue-updated' });
+  await Promise.resolve();
+  expect(send.ariaLabel).toBe('Stop'); expect(send.disabled).toBe(false);
+  expect(document.querySelector('[data-message-id="promotion:priority:assistant"]')).toBeNull();
+  expect(document.querySelectorAll('#input-queue [data-id="priority"]')).toHaveLength(1);
+  send.click();
+  expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'stop', runId: 'worker' }));
+  delete entry.activeRunId; entry.queuePaused = true; entry.messages.at(-1)!.status = 'aborted';
+  state(false);
+  expect(send.ariaLabel).toBe('Send'); expect(send.getAttribute('aria-busy')).toBe('false');
+  expect(document.querySelectorAll('#transcript .message.user')).toHaveLength(2);
+});
+
+it('lets Stop cancel a pending Send now without leaving a sending bubble after a late receipt', async () => {
+  const f = await fixture();
+  const entry: ConversationSession = { ...session('chat'), activeRunId: 'worker', messages: [
+    { id: 'reply', role: 'assistant', content: 'Working', status: 'running' },
+  ], queuedInputs: [{ id: 'next', text: 'Next', params: {}, attachments: [], createdAt: 1 }] };
+  f.receive([structuredClone(entry)], entry.id, { readOnly: false }, undefined, true);
+  const button = document.querySelector<HTMLButtonElement>('#input-queue button[title="Send now"]')!;
+  button.click(); button.click(); await Promise.resolve();
+  const actions = host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === 'queue-promote');
+  expect(actions).toHaveLength(1);
+  const send = document.querySelector<HTMLButtonElement>('#send')!;
+  expect(send.ariaLabel).toBe('Stop'); expect(send.disabled).toBe(false);
+  send.click();
+  f.emit({ ...actions[0], type: 'queue-updated' });
+  delete entry.activeRunId; entry.queuePaused = true; entry.messages[0].status = 'aborted';
+  f.receive([entry], entry.id, { readOnly: false }, undefined, false);
+  expect(document.querySelectorAll('#input-queue [data-id="next"]')).toHaveLength(1);
+  expect(document.querySelector('[data-message-id^="promotion:"]')).toBeNull();
+  expect(send.ariaLabel).toBe('Send'); expect(send.getAttribute('aria-busy')).toBe('false');
+});
+
 it('restores a queued message and discards its preview if Send now fails', async () => {
   const f = await fixture();
   const entry: ConversationSession = { ...session('chat'), activeRunId: 'worker', messages: [

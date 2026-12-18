@@ -34,7 +34,7 @@ interface ControllerOptions {
   log(message: string): void;
 }
 type CredentialPolicy = UserSettings['agent']['permissionPolicy'];
-interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; parking?: true; agentReady?: true; finished: Promise<void> }
+interface RunTask { sessionId: string; credentialInput?: true; credentialPolicy?: CredentialPolicy; credentialRequests?: Set<string>; cancelled: boolean; stopping?: boolean; parking?: true; agentReady?: true; admittedInputs?: WeakSet<ConversationQueuedInput>; finished: Promise<void> }
 interface PendingSave { promise: Promise<void>; resolve(): void; reject(error: unknown): void }
 const isLiveInput = (request?: InputRequest): boolean => !!(request?.credential || request?.credentialUse) || request?.metadata?.type === 'tool-approval' && request.metadata.live === true;
 type ForkIsolation = { replacements: { from: string; to: string }[]; files: Attachment[]; empty?: true };
@@ -86,8 +86,8 @@ export class ConversationController {
   private disposed = false;
   private readonly reloading = new Map<string, Promise<void>>();
   private readonly removing = new Set<string>();
-  private readonly draining = new Set<string>();
-  private readonly promoting = new Set<string>();
+  private readonly draining = new Map<string, ConversationQueuedInput>();
+  private readonly promoting = new Map<string, { id: string; done: Promise<void>; stopped?: boolean }>();
   private readonly isolating = new Map<string, Promise<ForkIsolation | undefined>>();
   private readonly agentWaiters = new Map<string, { ownerId: string; targetId?: number; requestId: string; promise: Promise<AgentSessionReceipt>; resolve(receipt: AgentSessionReceipt): void; reject(error: Error): void }>();
   private agentSave?: ReturnType<typeof setTimeout>;
@@ -403,7 +403,8 @@ export class ConversationController {
     if (this.project.projectType === 'bot' && !input.text.trim() && !input.attachments.length && !input.references?.length) { return; }
     const id = requestId ?? globalThis.crypto.randomUUID();
     const queued: ConversationQueuedInput = { ...input, id, requestId: id, createdAt: Date.now(), params: { ...input.params }, attachments: [...input.attachments] };
-    if (entry.messages.some(message => message.id === id || message.sessionRequestId === id || message.input?.requestId === id) || entry.queuedInputs?.some(item => item.id === id || item.requestId === id)) return;
+    if (entry.messages.some(message => message.id === id || message.sessionRequestId === id || message.input?.requestId === id)
+      || entry.queuedInputs?.some(item => item.id === id || item.requestId === id) || this.admitted(entry, id)) return;
     const editingId = editingQueueId ?? entry.draft?.editingQueueId;
     if (editingId && !entry.queuedInputs?.some(item => item.id === editingId)) throw new Error(t('Queued message no longer exists.'));
     if (this.project.conversation?.durable?.enabled && (entry.agent || entry.activeRunId || entry.agentOwnerId)) {
@@ -905,7 +906,14 @@ export class ConversationController {
     return child;
   }
   private acknowledgeAgent(owner: ConversationSession, receipt: AgentSessionReceipt): void {
+    const task = owner.activeRunId && this.tasks.get(owner.activeRunId);
     for (const session of this.sessions) if ((session.agentOwnerId ?? session.id) === owner.id) {
+      // A durable receipt can precede the first snapshot of the new turn. Keep
+      // this worker busy until projection consumes its exact input metadata.
+      const input = session.agentInputs?.[receipt.requestId];
+      if (task && receipt.submissionId !== undefined && input && (session.agentConversationId ?? owner.agent?.conversationId) === receipt.conversationId) {
+        (task.admittedInputs ??= new WeakSet()).add(input);
+      }
       session.agentCommands = session.agentCommands?.filter(item => item.command.requestId !== receipt.requestId || (item.command.targetId ?? owner.agent?.conversationId ?? receipt.conversationId) !== receipt.conversationId);
     }
     for (const [key, waiter] of this.agentWaiters) if (waiter.ownerId === owner.id && waiter.requestId === receipt.requestId && (waiter.targetId ?? owner.agent?.conversationId ?? receipt.conversationId) === receipt.conversationId) {
@@ -1284,12 +1292,18 @@ export class ConversationController {
     }
     return false;
   }
+  private admitted(entry: ConversationSession, id?: string): boolean {
+    if (!entry.agentInputs) return false;
+    const runId = this.owner(entry).activeRunId;
+    const inputs = runId && this.tasks.get(runId)?.admittedInputs;
+    return !!inputs && (id === undefined ? Object.values(entry.agentInputs).some(input => inputs.has(input)) : inputs.has(entry.agentInputs[id]));
+  }
   private agentBusy(entry: ConversationSession): boolean {
     const owner = this.owner(entry), agent = owner.agent;
     if (!agent) return !!owner.activeRunId;
     const id = entry.agentConversationId ?? agent.conversationId;
     return (agent.contexts.find(context => context.conversationId === id)?.foreground ?? (id === agent.conversationId && agent.foreground))
-      || agent.turns.some(turn => turn.conversationId === id && pendingAgentInput(turn))
+      || agent.turns.some(turn => turn.conversationId === id && pendingAgentInput(turn)) || this.admitted(entry)
       || !!entry.agentCommands?.some(({ command }) => command.type === 'submit' && (command.targetId ?? id) === id
         && !agent.turns.some(turn => turn.conversationId === id && turn.requestId === command.requestId && ['done', 'unanswered'].includes(turn.status)));
   }
@@ -1305,8 +1319,9 @@ export class ConversationController {
     const input = entry.queuedInputs?.shift();
     if (input) {
       if (this.project.conversation?.durable?.enabled) {
-        this.draining.add(entry.id); const queued = { ...input, hostQueued: true }; delete input.hostQueued; delete input.configurationPending;
+        this.draining.set(entry.id, input); const queued = { ...input, hostQueued: true }; delete input.hostQueued; delete input.configurationPending;
         return this.send(input, entry, true, input.requestId ?? input.id).catch(error => {
+          if (entry.messages.some(message => conversationMessageRequestId(message) === (queued.requestId ?? queued.id))) return;
           if (!entry.queuedInputs?.some(item => item.id === queued.id)) (entry.queuedInputs ??= []).unshift(queued);
           entry.queuePaused = true; this.options.log(String(error));
         }).finally(() => { this.draining.delete(entry.id); this.changed(); void this.persist().catch(error => this.options.log(String(error))); this.drain(entry); });
@@ -1316,6 +1331,12 @@ export class ConversationController {
     }
   }
   async stop(entry = this.current, requestId: string = globalThis.crypto.randomUUID()): Promise<void> {
+    for (const [id, action] of this.promoting) {
+      if (id === entry.id || this.sessions.some(session => session.id === id && session.agentOwnerId === entry.id)) action.stopped = true;
+    }
+    return this.stopRun(entry, requestId);
+  }
+  private async stopRun(entry: ConversationSession, requestId: string = globalThis.crypto.randomUUID()): Promise<void> {
     if (archivedConversation(this.project, entry)) return;
     // Root cancellation must mark the run synchronously, before late chunks
     // or completion events can land in the same turn of the event loop.
@@ -1689,71 +1710,79 @@ export class ConversationController {
   }
   async promoteQueued(id: string, entry = this.current, requestId: string = globalThis.crypto.randomUUID()): Promise<void> {
     this.assertCurrentEngine(entry);
+    const active = this.promoting.get(entry.id);
+    if (active) {
+      if (active.id === id) return active.done;
+      throw new Error(t('The current session is running.'));
+    }
+    const done = this.sendQueuedNow(id, entry, requestId);
+    this.promoting.set(entry.id, { id, done });
+    try { await done; }
+    finally { this.promoting.delete(entry.id); this.drain(entry); }
+  }
+  private async sendQueuedNow(id: string, entry: ConversationSession, requestId: string): Promise<void> {
     await this.ensureIndependentFork(entry);
-    if (this.promoting.has(entry.id)) throw new Error(t('The current session is running.'));
+    if (this.promoting.get(entry.id)?.stopped) throw new Error(t('Stopped'));
     const findInput = () => entry.queuedInputs?.find(input => input.id === id || input.requestId === id);
     const selected = findInput();
     const inputId = selected?.requestId ?? selected?.id ?? id;
     const alreadySent = () => entry.messages.some(message => conversationMessageRequestId(message) === inputId);
     if (!selected) {
-      if (alreadySent()) return;
+      const draining = this.draining.get(entry.id);
+      if (alreadySent() || this.admitted(entry, inputId) || draining?.id === id || draining?.requestId === id) return;
       throw new Error(t('Queued message no longer exists.'));
     }
     if (this.options.canStart?.() === false) throw new Error(t('Project data is unavailable. Follow the Server setup guidance and choose Check again.'));
     const durable = this.project.conversation?.durable?.enabled;
-    this.promoting.add(entry.id);
-    try {
-      const owner = this.owner(entry), agent = owner.agent;
-      if (durable && agent) {
-        const targetId = entry.agentConversationId ?? agent.conversationId;
-        const generation = agent.tasks.find(task => task.conversationId === targetId && task.kind === 'pi.generation' && !task.background);
-        // A child outlives cancellation of this generation. Check host-held
-        // input first so an incompatible change cannot stop the current reply.
-        if (generation && owner === entry && !this.queuedAgentTurn(entry, selected)
-          && agent.tasks.some(task => task.background || task.conversationId !== targetId)) {
-          const args = projectParamArgs(projectParameters(this.project, selected.entrypointId).fields, selected.params, selected.states);
-          if (this.inputConfigurationChanged(owner, selected) || this.workflowSettingsChanged(owner, selected.entrypointId, args)) {
-            throw new Error(t('Wait for active tasks before changing session settings.'));
-          }
+    const owner = this.owner(entry), agent = owner.agent;
+    if (durable && agent) {
+      const targetId = entry.agentConversationId ?? agent.conversationId;
+      const generation = agent.tasks.find(task => task.conversationId === targetId && task.kind === 'pi.generation' && !task.background);
+      // A child outlives cancellation of this generation. Check host-held
+      // input first so an incompatible change cannot stop the current reply.
+      if (generation && owner === entry && !this.queuedAgentTurn(entry, selected)
+        && agent.tasks.some(task => task.background || task.conversationId !== targetId)) {
+        const args = projectParamArgs(projectParameters(this.project, selected.entrypointId).fields, selected.params, selected.states);
+        if (this.inputConfigurationChanged(owner, selected) || this.workflowSettingsChanged(owner, selected.entrypointId, args)) {
+          throw new Error(t('Wait for active tasks before changing session settings.'));
         }
-        // Abort just this reply, without withdrawing durably queued inputs or stopping the owner.
-        if (generation) await this.agentCommand(entry.id, { type: 'cancel', scope: 'task', targetId,
-          taskId: generation.id, requestId: `promote-stop:${requestId}:${generation.id}` }, undefined, undefined, owner.activeRunId);
-      } else if (entry.activeRunId || entry.messages.some(message => message.pendingInput || message.cancelRequested || message.recovering)) {
-        await this.stop(entry);
       }
-      if (this.disposed || this.removing.has(entry.id) || !this.sessions.includes(entry)) throw new Error(t('Conversation no longer exists.'));
-      // Cancellation can stream new snapshots, replacing the queue array or admitting this input.
-      const input = findInput();
-      if (!input) {
-        if (alreadySent()) return;
-        throw new Error(t('Queued message no longer exists.'));
-      }
-      const turn = this.queuedAgentTurn(entry, input);
-      if (turn) {
-        await this.agentCommand(entry.id, { type: 'promote', requestId, inputId: turn.requestId });
-        return;
-      }
-      const queue = entry.queuedInputs!;
-      const index = queue.indexOf(input);
-      queue.splice(index, 1);
-      try {
-        if (durable) {
-          await this.send(input, entry, true, input.requestId ?? input.id, 'reject');
-        } else {
-          if (entry.draft?.editingQueueId) entry.draft = { text: '', attachments: [] };
-          this.start(entry, { ...input, requestId: input.requestId ?? input.id });
-        }
-      } catch (error) {
-        const latest = entry.queuedInputs ??= [];
-        if (!latest.some(item => item.id === input.id)) latest.splice(Math.min(index, latest.length), 0, input);
-        this.changed(); await this.persist(); throw error;
-      }
-      await this.persist();
-    } finally {
-      this.promoting.delete(entry.id);
-      this.drain(entry);
+      // Abort just this reply, without withdrawing durably queued inputs or stopping the owner.
+      if (generation) await this.agentCommand(entry.id, { type: 'cancel', scope: 'task', targetId,
+        taskId: generation.id, requestId: `promote-stop:${requestId}:${generation.id}` }, undefined, undefined, owner.activeRunId);
+    } else if (entry.activeRunId || entry.messages.some(message => message.pendingInput || message.cancelRequested || message.recovering)) {
+      await this.stopRun(entry);
     }
+    if (this.promoting.get(entry.id)?.stopped) throw new Error(t('Stopped'));
+    if (this.disposed || this.removing.has(entry.id) || !this.sessions.includes(entry)) throw new Error(t('Conversation no longer exists.'));
+    // Cancellation can stream new snapshots, replacing the queue array or admitting this input.
+    const input = findInput();
+    if (!input) {
+      if (alreadySent()) return;
+      throw new Error(t('Queued message no longer exists.'));
+    }
+    const turn = this.queuedAgentTurn(entry, input);
+    if (turn) {
+      await this.agentCommand(entry.id, { type: 'promote', requestId, inputId: turn.requestId });
+      return;
+    }
+    const queue = entry.queuedInputs!;
+    const index = queue.indexOf(input);
+    queue.splice(index, 1);
+    try {
+      if (durable) {
+        await this.send(input, entry, true, input.requestId ?? input.id, 'reject');
+      } else {
+        if (entry.draft?.editingQueueId) entry.draft = { text: '', attachments: [] };
+        this.start(entry, { ...input, requestId: input.requestId ?? input.id });
+      }
+    } catch (error) {
+      if (alreadySent()) return;
+      const latest = entry.queuedInputs ??= [];
+      if (!latest.some(item => item.id === input.id)) latest.splice(Math.min(index, latest.length), 0, input);
+      this.changed(); await this.persist(); throw error;
+    }
+    await this.persist();
   }
   private queuedAgentTurn(entry: ConversationSession, input: ConversationQueuedInput) {
     if (!this.project.conversation?.durable?.enabled) return;

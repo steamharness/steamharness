@@ -747,8 +747,8 @@ function initialize(): void {
     const pendingStop = stopping?.phase === 'pending';
     const activeSession = currentSession();
     const promoting = !!activeSession && queueView.promoting(state.project.uri, activeSession);
-    const pendingPromotion = promoting && !hasInput;
     const stop = composerCanStop();
+    const pendingPromotion = promoting && !hasInput && !stop;
     updateIcon(sendButton, pendingStop || pendingPromotion ? 'loading' : stop ? 'debug-stop' : sendBlocked() || uploading ? 'loading' : conversation ? 'arrow-up' : 'play');
     sendButton.title = sendButton.ariaLabel = pendingStop ? t("Stopping...") : pendingPromotion ? t("Sending") : stop ? t("Stop") : editingQueueId ? t("Save queued message") : conversation ? t("Send") : t("Run");
     sendButton.setAttribute('aria-busy', String(pendingStop || pendingPromotion));
@@ -1395,6 +1395,7 @@ function initialize(): void {
     if (fromServer) submissions.retain(next.project.uri, new Set(next.sessions.map(session => session.id)));
     next = { ...next, sessions: next.sessions.map(session => submissions.project(next.project.uri, session, fromServer)) };
     state = next;
+    queueView.reconcilePromotions(next.project.uri, next.sessions);
     if (settingsDialog && (settingsDialog.session !== next.activeId || settingsDialog.readOnly !== readOnly() || !next.botSettings || hostHistory())) settingsDialog.close();
     const artifactScope = next.botArtifactScope;
     const botIdentity = artifactScope?.instance ? t('Bot instance: {0}', artifactScope.label) : t('Original Bot: {0}', artifactScope?.label ?? next.project.name);
@@ -1692,6 +1693,7 @@ function initialize(): void {
       runId: currentSession()?.activeRunId, agentOwner: currentSession()?.agent?.ownerId, serverInstanceId: state.serverInstanceId,
       taskIds: currentSession()?.agent?.tasks.map(task => task.id), phase: 'pending' };
     stopRequests.set(key, request);
+    queueView.stopPromotions(request.projectUri, request.sessionId);
     // Allow the host to restore the process before waiting for its cancellation receipt.
     request.timer = setTimeout(() => finishStop({ ...request, type: 'error', message: t("The server did not confirm the stop request.") }), 90_000);
     render(state, false);

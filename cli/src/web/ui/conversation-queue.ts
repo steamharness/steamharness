@@ -25,6 +25,7 @@ interface PendingAction extends QueueAction {
   requestedAt: number;
   input: ConversationQueuedInput;
   index: number;
+  previousReply?: string;
   error?: string;
 }
 interface QueueRow {
@@ -40,6 +41,13 @@ interface QueueRow {
   error: HTMLDivElement;
   errorText: HTMLSpanElement;
   retry: HTMLButtonElement;
+}
+
+function lastReplyId(session: ConversationSession): string | undefined {
+  for (let i = session.messages.length - 1; i >= 0; --i) {
+    const message = session.messages[i];
+    if (message.role === 'assistant' && message.status !== 'sending') return message.id;
+  }
 }
 
 export class ConversationQueue {
@@ -117,6 +125,33 @@ export class ConversationQueue {
     return true;
   }
 
+  reconcilePromotions(projectUri: string, sessions: ConversationSession[]): void {
+    for (const [key, action] of this.actions) {
+      if (action.type !== 'queue-promote' || action.projectUri !== projectUri) continue;
+      const session = sessions.find(session => session.id === action.sessionId);
+      if (!session) continue;
+      const id = action.input.requestId ?? action.id;
+      // The automatic queue can win the race with a click or a late transport error.
+      if (session.messages.some(message => conversationMessageRequestId(message) === id)) {
+        if (action.phase === 'failed' || action.phase === 'waiting') this.actions.delete(key);
+        continue;
+      }
+      if (action.phase !== 'accepted') continue;
+      const queued = session.queuedInputs?.find(input => this.matches(action, input));
+      // Ignore stale snapshots of the original reply. If another turn has
+      // started or this input was cancelled before placement, it is still queued.
+      if (queued && ((queued.requestId ?? queued.id) !== id || lastReplyId(session) !== action.previousReply
+        || session.agent?.turns.some(turn => turn.conversationId === (session.agentConversationId ?? session.agent?.conversationId)
+          && turn.requestId === id && turn.status === 'queued' && turn.mode === 'reject'))) this.actions.delete(key);
+    }
+  }
+
+  stopPromotions(projectUri: string, sessionId: string): void {
+    for (const [key, action] of this.actions) {
+      if (action.projectUri === projectUri && action.sessionId === sessionId && action.type === 'queue-promote' && action.phase !== 'failed') this.actions.delete(key);
+    }
+  }
+
   promotedInputs(projectUri: string, sessionId: string): ConversationQueuedInput[] {
     return [...this.actions.values()].filter(action => action.projectUri === projectUri && action.sessionId === sessionId
       && action.type === 'queue-promote' && action.phase !== 'failed').map(action => ({ ...action.input, createdAt: action.requestedAt }));
@@ -145,7 +180,7 @@ export class ConversationQueue {
     if (previous && previous.phase !== 'failed') return;
     const actionId = previous?.id ?? (type === 'queue-promote' ? input.requestId ?? id : id);
     this.actions.set(this.key(actionId), { projectUri: state.projectUri, sessionId: state.session.id, id: actionId, type, input,
-      requestedAt: Date.now(),
+      requestedAt: Date.now(), previousReply: lastReplyId(state.session),
       index: previous?.index ?? state.session.queuedInputs!.indexOf(input),
       requestId: previous?.type === type ? previous.requestId : crypto.randomUUID(), phase: 'waiting' });
     this.render();

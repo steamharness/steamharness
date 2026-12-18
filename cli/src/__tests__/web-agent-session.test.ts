@@ -2092,7 +2092,8 @@ it.each([false, true])('cancels only the active generation before sending the pr
     }
     return { requestId: command.requestId, conversationId: 1, status: 'accepted' };
   });
-  const promotion = f.controller.promoteQueued(input.id, owner, 'queue-click');
+  const promotion = Promise.all([f.controller.promoteQueued(input.id, owner, 'queue-click'),
+    f.controller.promoteQueued(input.id, owner, 'second-click')]);
   try {
     await vi.waitFor(() => expect(f.runtime.agentControl).toHaveBeenCalledOnce());
     expect(f.runtime.agentControl).toHaveBeenNthCalledWith(1, owner.activeRunId,
@@ -2152,6 +2153,50 @@ it('sends new input after stopping even when old presentation metadata has no ad
   expect(owner.queuedInputs?.map(input => input.id)).toEqual(['waiting']);
   expect(owner.queuePaused).toBe(true);
   await f.finish();
+});
+
+it('holds the next queued input until the acknowledged follow-up appears and finishes', async () => {
+  const f = fixture(); await f.start('placed'); const owner = f.controller.current, initial = f.snapshot();
+  const control = vi.mocked(f.runtime.agentControl!);
+  control.mockImplementation(async (_run, command) => ({ requestId: command.requestId, conversationId: 1, status: 'accepted', submissionId: 3 }));
+  for (const id of ['first', 'second', 'third']) await f.controller.send({ text: id, params: { model: 'one' }, attachments: [] }, owner, true, id);
+  f.emit({ ...initial, revision: 2 });
+  await vi.waitFor(() => expect(control).toHaveBeenCalled());
+  const submitted = () => control.mock.calls.map(([, command]) => command.requestId);
+  await f.controller.promoteQueued('first', owner, 'late-click');
+  await f.controller.send({ text: 'first', params: { model: 'one' }, attachments: [] }, owner, true, 'first');
+  expect(submitted()).toEqual(['first']);
+  expect(owner.queuedInputs?.map(input => input.id)).toEqual(['second', 'third']);
+  const first: AgentSessionTurn = { requestId: 'first', conversationId: 1, prompt: 'first', mode: 'followUp', status: 'placed', epoch: 0, items: [], entryId: 4 };
+  f.emit({ ...initial, revision: 3, foreground: true, turns: [...initial.turns, first] });
+  expect(submitted()).toEqual(['first']);
+  f.emit({ ...initial, revision: 4, turns: [...initial.turns, { ...first, status: 'done', answerId: 5 }] });
+  await vi.waitFor(() => expect(submitted()).toEqual(['first', 'second']));
+  expect(owner.queuedInputs?.map(input => input.id)).toEqual(['third']);
+  await f.finish();
+});
+
+it('does not restart the worker if Stop overtakes a pending Send now interruption', async () => {
+  const f = fixture(); await f.start('placed'); const owner = f.controller.current, initial = f.snapshot();
+  f.emit({ ...initial, revision: 2, foreground: true, turns: [{ ...initial.turns[0], status: 'placed', answerId: undefined }],
+    tasks: [{ id: 42, kind: 'pi.generation', conversationId: 1, label: 'Reply', status: 'running', background: false, stopping: false, blockedOn: [] }] });
+  await f.controller.send({ text: 'Next', params: { model: 'one' }, attachments: [] }, owner, true, 'next');
+  let release!: () => void;
+  const control = vi.mocked(f.runtime.agentControl!);
+  control.mockImplementation(async (_run, command) => {
+    if (command.type === 'cancel' && command.scope === 'task') await new Promise<void>(resolve => { release = resolve; });
+    return { requestId: command.requestId, conversationId: 1, status: 'accepted' };
+  });
+  const promotion = f.controller.promoteQueued('next', owner, 'click');
+  await vi.waitFor(() => expect(control).toHaveBeenCalledOnce());
+  const stop = f.controller.stop(owner);
+  release();
+  await expect(promotion).rejects.toThrow(/Stopped|停止/);
+  await stop;
+  expect(control.mock.calls.map(([, command]) => command.type)).toEqual(['cancel', 'cancel']);
+  expect(owner.queuedInputs?.map(input => input.id)).toEqual(['next']);
+  expect(owner.queuePaused).toBe(true); expect(f.controller.running).toBe(false);
+  expect(f.runtime.run).toHaveBeenCalledOnce();
 });
 
 it('holds concurrent follow-ups while an actual submit command is still awaiting admission', async () => {
