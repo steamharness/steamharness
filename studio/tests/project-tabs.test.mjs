@@ -16,6 +16,31 @@ const chinese = JSON.parse(await readFile(new URL('../extensions/studio-workstat
 const uri = value => ({ scheme: new URL(value).protocol.slice(0, -1), fsPath: new URL(value).protocol === 'file:' ? fileURLToPath(value) : '', toString: () => value });
 
 for (const language of ['en', 'zh-cn']) {
+  test(`${language}: Steam tabs include fresh local and Store imports, deduplicate entries and ignore stale folders`, async () => {
+    const module = { exports: {} }, picks = [];
+    const vscode = { Uri: { parse: uri }, window: { showQuickPick: async choices => { picks.push(choices); return choices[1]; } } };
+    runInNewContext(compiled.outputFiles[0].text, { exports: module.exports, module, require: name => name === 'vscode' ? vscode : require(name) });
+    const { libraryProjectTabs, chooseProjectTab, configureLocalization } = module.exports;
+    configureLocalization(language === 'en' ? {} : chinese, language);
+    const local = pathToFileURL(path.resolve('/library/video')).href;
+    const store = pathToFileURL(path.resolve('/library/store')).href;
+    const history = { recent: [{ uri: local, kind: 'folder' }, { uri: 'file:///unavailable', kind: 'folder' }], imported: [] };
+    const icons = { async inspect(root) {
+      if (root.toString() === local) return { projectId: 'video', projectName: 'Video', entries: [{ entryId: 'main', name: 'Board' }, { entryId: 'cut', name: 'Cut' }] };
+      if (root.toString() === store) return { projectId: 'installed', projectName: 'Music', entries: [{ entryId: 'main', name: 'Music' }] };
+      throw new Error('offline');
+    } };
+    assert.equal((await libraryProjectTabs(history, icons)).length, 2);
+    history.imported.push({ uri: local, id: 'video' }, { uri: store, id: 'installed', storeRelease: { entryId: 'store' } });
+    const library = await libraryProjectTabs(history, icons);
+    const choice = await chooseProjectTab([{ uri: local, entryId: 'main' }], undefined, library);
+    assert.deepEqual(Array.from(picks[0].slice(0,-1), row => row.label), ['Video / Board', 'Video / Cut', 'Music']);
+    assert.equal(choice.uri.toString(), local);
+    assert.equal(choice.entryId, 'cut');
+    assert.equal(choice.library.id, 'video');
+    history.imported[1].id = 'stale';
+    assert.equal((await libraryProjectTabs(history, icons)).length, 2);
+  });
   test(`${language}: project tabs choose existing or external projects and cancellation leaves the window alone`, async () => {
     const dialogs = [], picks = [], module = { exports: {} };
     let selection, folder;

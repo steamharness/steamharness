@@ -10,9 +10,9 @@ const environment: NodeJS.ProcessEnv = Object.fromEntries(environmentKeys.map(ke
 // Capability credentials belong only to the control child, never to coding-tool shells.
 for (const key of ["STEAMHARNESS_STUDIO_CONTROL_MCP_SERVER", ...environmentKeys]) delete process.env[key];
 
-const storeWrites = new Set(["download_store_project", "update_store_project", "publish_store_project"]);
+const projectWrites = new Set(["download_store_project", "update_store_project", "publish_store_project", "import_local_project"]);
 const toolNames = new Set(["get_configurations", "manage_configurations", "open_configurations", "studio_state", "get_entries", "open_file", "get_diagnostics", "get_kanban_diagnostics", "set_theme", "open_terminal", "show_view",
-  "search_store_projects", "get_store_project", "get_store_status", ...storeWrites]);
+  "search_store_projects", "get_store_project", "get_store_status", ...projectWrites]);
 
 export async function createStudioControlTools(approve: (toolId: string, args: unknown) => Promise<void>, permissionPolicy: DeveloperAssistantPermissionPolicy,
   enabled: (toolId: string) => boolean): Promise<AgentToolSet> {
@@ -24,7 +24,7 @@ export async function createStudioControlTools(approve: (toolId: string, args: u
     || environmentKeys.some(key => !definition.inheritEnvironment?.includes(key))) {
     throw new Error("Invalid Studio Control MCP configuration.");
   }
-  const allowed = new Set([...toolNames].filter(name => (permissionPolicy !== "read-only" || !storeWrites.has(name)) && enabled(`workflow-studio_${name}`)));
+  const allowed = new Set([...toolNames].filter(name => (permissionPolicy !== "read-only" || !projectWrites.has(name)) && enabled(`workflow-studio_${name}`)));
   if (!allowed.size) return { tools: [] };
   return { tools: [], catalogs: [{ id: "workflow-studio", allowedTools: [...allowed].map(name => `workflow-studio_${name}`), open: async () => {
     const connection = await steamharness.connectMcpServer({ ...definition,

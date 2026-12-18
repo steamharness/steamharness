@@ -983,6 +983,8 @@
   "Browser": "浏览器",
   "Browse a website in a workspace tab": "在工作区标签页中浏览网站",
   "Open Other Project": "打开其它项目",
+  "Read-only mode does not allow project imports.": "只读模式下不能导入项目。",
+  "Select a matching local source project to import.": "请选择与项目 ID 匹配的本地源码项目进行导入。",
   "Run another project in a workspace tab": "在工作区标签页中运行另一个项目",
   "Choose Project Folder...": "选择项目文件夹…",
   "Choose a project to open in a workspace tab": "选择要在工作区标签页中打开的项目",

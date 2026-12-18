@@ -55,7 +55,7 @@ async function fixture(t, services) {
   };
   const controller = new AbortController();
   const state = new Map([[IMPORTED_PROJECTS_KEY, []]]);
-  const execute = load(hostCode, vscode).createStudioControlHandler({ workdir, roots }, controller.signal, { globalState: { get: key => state.get(key) } }, services);
+  const execute = load(hostCode, vscode).createStudioControlHandler({ workdir, roots }, controller.signal, { globalState: { get: key => state.get(key), update: async (key, value) => state.set(key, value) } }, services);
   return { execute, vscode, events, controller, roots, workdir, linked, outside, uri, state };
 }
 
@@ -68,6 +68,27 @@ test('entry queries return the aggregate registrations and reject removed operat
   const result=await f.execute('studio.entries.get',{});
   assert.equal(result.projectId,ids[0]);assert.equal(result.defaultEntry,'main');assert.equal(result.entries[0].entryId,'main');
   await assert.rejects(f.execute('studio.relatedProjects.get',{}),/Unsupported/);
+});
+
+test('an explicit local import registers one verified source for the library without running it or opening a window', async t => {
+  const f = await fixture(t);
+  const directory = path.join(f.workdir, 'board');
+  await mkdir(directory);
+  await saveManifest(directory, manifest(ids[0]));
+  const { projectDir, projectId } = await f.execute('studio.entries.get', { projectDir: 'board' });
+  assert.equal(f.state.get(IMPORTED_PROJECTS_KEY).length, 0, 'reading entries is not an import');
+  const input = { projectDir, projectId };
+  await assert.rejects(f.execute('studio.project.import', input, 'read-only'), /Read-only/);
+  await assert.rejects(f.execute('studio.project.import', { ...input, projectId: ids[1] }), /matching local/);
+  await assert.rejects(f.execute('studio.project.import', { ...input, projectDir: f.outside }), /registered workspace/);
+  assert.equal(f.state.get(IMPORTED_PROJECTS_KEY).length, 0);
+  for (const policy of ['workspace', 'auto']) assert.equal((await f.execute('studio.project.import', input, policy)).imported, true);
+  const imported = f.state.get(IMPORTED_PROJECTS_KEY);
+  assert.equal(imported.length, 1);
+  assert.equal(imported[0].id, projectId);
+  assert.equal(imported[0].uri, pathToFileURL(projectDir).href);
+  assert.equal(f.state.get('studio.recentProjects').length, 1);
+  assert.deepEqual(f.events, [['view', 'studio.refreshProjects'], ['view', 'studio.refreshProjects']]);
 });
 
 test('Kanban runtime diagnostics enforce project paths and entry types under every permission policy', async t => {
@@ -145,6 +166,11 @@ test('managed assistant files and terminals use the project home while the open 
   assert.equal((await execute('studio.terminal.open', {})).cwd, home);
   assert.equal((await execute('studio.file.open', { filePath: 'plan.md' })).filePath, path.join(home, 'plan.md'));
   assert.equal((await execute('studio.entries.get', {})).projectDir, buildDir);
+  const child = path.join(home, 'video');
+  await mkdir(child);
+  await saveManifest(child, manifest(ids[1]));
+  assert.equal((await execute('studio.entries.get', { projectDir: 'video' })).projectDir, child);
+  await assert.rejects(execute('studio.project.import', { projectDir: buildDir, projectId: ids[0] }), /matching local/);
   await assert.rejects(execute('studio.file.open', { filePath: path.join(f.outside, 'index.ts') }), /only access/);
   f.vscode.workspace.workspaceFolders = [];
   await assert.rejects(execute('studio.terminal.open', {}), /workspace is no longer available/);

@@ -123,6 +123,18 @@ export const executor = steamharness.defineExecutor<StudioControlInput, StudioCo
       createInput: ({ paramValues }) => createInput("studio.entries.get", optionalString(paramValues, "projectDir")),
     }),
     steamharness.defineEntrypoint({
+      id: "import_local_project", title: "Import a local project into Studio",
+      description: "When asked to import a local source project into Studio, pass projectDir and projectId from get_entries. Adds it to the current library without opening a window, installing dependencies or running code. Unavailable in read-only mode.",
+      workflow: studioControlProject,
+      params: [
+        { name: "projectDir", flag: "--project-dir", type: "string", required: true, label: "Project directory" },
+        { name: "projectId", flag: "--project-id", type: "string", required: true, label: "Project ID" },
+      ],
+      createInput: ({ paramValues }) => createInput("studio.project.import", {
+        projectDir: readRequiredString(paramValues, "projectDir"), projectId: readRequiredString(paramValues, "projectId"),
+      }),
+    }),
+    steamharness.defineEntrypoint({
       id: "open_file",
       title: "Open a file in Studio",
       description: "Open an existing file allowed by the selected permission policy and optionally reveal a one-based line and column. Auto approve allows files outside the workspace. Does not modify file contents.",

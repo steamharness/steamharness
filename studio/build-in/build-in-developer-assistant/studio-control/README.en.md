@@ -16,6 +16,7 @@ Open the Assistant project root in Studio to run the `studio-control` entry and 
 | `open_configurations` | Open the selected project's configuration panel |
 | `studio_state` | Read the run's permission policy, path access, workspace, active editor, installed themes and supported views |
 | `get_entries` | Read registered entries, types and code roots |
+| `import_local_project` | Add a local source project to the current library using `projectDir` and `projectId` from `get_entries`. Does not run the project. Unavailable in read-only mode. |
 | `open_file` | Open a permitted file at an optional one-based line and column |
 | `get_diagnostics` | Read VS Code errors and warnings within the permission scope or for one file |
 | `set_theme` | Select an installed theme by the name returned by the state tool |

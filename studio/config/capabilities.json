@@ -3,6 +3,7 @@
   "commands": [
     "studio.enterSteamMode",
     "studio.toggleMode",
+    "studio.openProjectInTab",
     "studio.openRemoteProjects",
     "studio.addRemoteProject",
     "studio.linkRemoteCredentials",
@@ -44,6 +45,7 @@
   },
   "services": [
     "studio.steamAvailable",
+    "studio.project.import",
     "models",
     "system-ai",
     "store",

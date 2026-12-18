@@ -62,6 +62,14 @@ When you launch the Studio-managed assistant on its own, its terminal and relati
 
 Control requires a Node extension host. Closing the conversation, removing the workspace, or revoking trust invalidates the connection. The `studio-control` subdirectory is not a standalone project. It does not provide the old Desktop Dock, updater, or login-start controls.
 
+## Preview and import local projects
+
+When the assistant creates a Kanban project in a workspace subfolder, you can preview it directly in the conversation. Previewing it does not add it to your library.
+
+To keep the project in your library, say “Import the Kanban project you just created into Studio.” The assistant verifies the directory and project ID before adding the source project to your current library. Importing does not install dependencies or run the project. Read-only mode does not allow imports.
+
+In Steam mode, select **Open Other Project**, then choose the project and entry to open in a tab in the current window. The list includes new imports and local Store installations. If the picker was already open, reopen it to see the latest list.
+
 ## Find, download, and update Store projects
 
 Ask the assistant, “Find a meeting notes Bot in the Store and show me the available versions.” You can browse public listings without signing in. Sign in to Studio to see releases, download a project, or update an installation. Read-only mode allows queries only.

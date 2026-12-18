@@ -27,7 +27,7 @@ import { bindProjectResourceCards, type ResourceCardResult } from './workflow-re
 import type { ProjectIcons } from './project-icons';
 import { openProjectFolder, openReleaseProjectWindow } from './project-window';
 import { StudioModeController, type ReleaseStartupIssue } from './studio-mode';
-import { chooseProjectTab } from './project-tabs';
+import { chooseProjectTab, libraryProjectTabs } from './project-tabs';
 import { ProjectWindowsProvider } from './project-windows-view';
 import { SideResourcePreview } from './workflow-resource-preview';
 import type { ProjectSidebar } from './project-sidebar';
@@ -53,7 +53,7 @@ class ProjectCatalog {
 
 export async function activateProject(context: vscode.ExtensionContext, launcher: Launcher, output: vscode.OutputChannel, account: AccountController, projectIcons: ProjectIcons,
   sidebar: ProjectSidebar, dependencyProgress: ProjectDependencyProgress): Promise<{
-  getProjects(): Project[]; getAppearance(project: Project): WindowAppearance; onDidChangeProjects: vscode.Event<void>;
+  getProjects(): Project[]; getAppearance(project: Project): WindowAppearance; onDidChangeProjects: vscode.Event<void>; refreshResources(): Promise<void>;
 }> {
   const provider = new ProjectCatalog();
   const listings = new PublishedProjectLookup();
@@ -86,6 +86,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   const terminals = new Map<vscode.Terminal, string>();
   const sessions = new Set<WebSession>();
   const sessionSources = new Map<WebSession, ProjectProcessSources>();
+  const sessionScopes = new WeakMap<WebSession, ReturnType<AccountController['workspace']>>();
   const sessionStops = new Map<WebSession, () => Promise<void>>();
   const upgrading = new Map<string, ProjectReplacementScope>();
   let disposed = false, scanEpoch = 0;
@@ -142,19 +143,46 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     if ([...upgrading].some(([uri, scope]) => usesProject(sources, uri, scope))) { throw new Error(t('This project is being upgraded. Wait for the upgrade to finish.')); }
   };
   const externalProjects = new Map<string, Project>();
+  let resourceEpoch = 0;
+  const refreshResources = async () => {
+    const epoch = ++resourceEpoch;
+    if (!sessions.size || disposed || !vscode.workspace.isTrusted) return;
+    const scope = account.workspace?.();
+    const imported = await resourceProjectDirectories(context, launcher.readLocalProjectId);
+    if (disposed || epoch !== resourceEpoch || account.workspace?.() !== scope || !vscode.workspace.isTrusted) return;
+    const directories = [...new Set([...provider.projects.map(project => project.folderPath), ...imported])];
+    for (const session of sessions) {
+      const previous = sessionSources.get(session);
+      if (!previous || sessionScopes.get(session) !== scope) continue;
+      session.updateResourceProjects(directories);
+      sessionSources.set(session, [previous[0], ...directories]);
+    }
+  };
   const sidebarProjects = new WeakSet<Project>();
   const findProject = (uri: string, entryId?: string): Project | undefined => {
     const candidates = [...provider.projects, ...externalProjects.values()].filter(project => project.uri === uri);
     return candidates.find(project => project.entryId === (entryId ?? project.defaultEntry));
   };
-  const resolveProjectTab = async (uri: vscode.Uri, entryId?: string): Promise<Project> => {
+  const resolveProjectTab = async (uri: vscode.Uri, entryId?: string, library?: { id?: string; current(): boolean }): Promise<Project> => {
+    if (uri.scheme !== 'file' || uri.authority || uri.query || uri.fragment) throw new Error(t('Select a SteamHarness project folder.'));
     const known = findProject(uri.toString(), entryId);
-    if (known) { return known; }
+    if (library) {
+      if (library.id && launcher.readLocalProjectId && await launcher.readLocalProjectId(uri.fsPath) !== library.id) {
+        throw new Error(t('The project entry has changed or is no longer available.'));
+      }
+      if (!library.current() || (known && library.id && known.id !== library.id)) throw new Error(t('The project entry has changed or is no longer available.'));
+    }
+    if (known && (!library || findWorkspace(known)?.running)) return known;
     const inspected = await launcher.inspect([uri.fsPath]);
-    const candidates = inspected.projects.map(project => ({...project, uri: uri.toString()}));
+    if (library && !library.current()) throw new Error(t('The project entry has changed or is no longer available.'));
+    const candidates = inspected.projects.filter(project => project.folderPath === uri.fsPath && (!library?.id || project.id === library.id))
+      .map(project => ({...project, uri: uri.toString()}));
     const project = candidates.find(project => project.entryId === (entryId ?? project.defaultEntry));
     if (!project) throw new Error(inspected.errors.join("\n") || t("Select a SteamHarness project folder."));
-    if (!disposed) for (const candidate of candidates) externalProjects.set(projectWindowKey(candidate), candidate);
+    if (!disposed) for (const candidate of candidates) {
+      const key = projectWindowKey(candidate);
+      if (!externalProjects.has(key) || !findWorkspace(candidate)?.running) externalProjects.set(key, candidate);
+    }
     return project;
   };
   const projectAvailable = (project: Project): boolean => {
@@ -240,6 +268,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     let scopeListener: vscode.Disposable | undefined;
     let session: WebSession;
     let sources: ProjectProcessSources;
+    const initialResourceEpoch = resourceEpoch;
     try {
       if ('reveal' in panel && loadingLabel) {
         panel.title = projectDisplayName(project);
@@ -269,6 +298,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     } finally { scopeListener?.dispose(); signal?.removeEventListener('abort', abort); starting.delete(controller); startingSources.delete(controller); startingDone.delete(controller); finishStarting(); disposedPanel.dispose(); }
     sessions.add(session);
     sessionSources.set(session, sources);
+    sessionScopes.set(session, account.workspace?.());
+    if (initialResourceEpoch !== resourceEpoch) void refreshResources().catch(error => output.appendLine(String(error)));
     const listeners: vscode.Disposable[] = [];
     let frameReady!: () => void;
     const ready = new Promise<void>(resolve => { frameReady = resolve; });
@@ -847,8 +878,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       ? { message: result.errors[0] || t('Studio could not find the default project entry. Check the project files and retry.'), action: t('Retry') } : undefined;
     provider.projects = result.projects.filter(project => byPath.has(project.folderPath)).map(project => ({ ...project, uri: byPath.get(project.folderPath)!.toString() }));
     launcher.updateAnalysisProjects?.(provider.projects);
-    const resourceDirectories = [...new Set(provider.projects.map(project => project.folderPath))];
-    for (const session of sessions) session.updateResourceProjects(resourceDirectories);
+    await refreshResources();
+    if (disposed || epoch !== scanEpoch || upgrading.size) return;
     for (const error of result.errors) { output.appendLine(`Workflow inspection: ${error}`); }
     provider.refresh(); updateEntry();
   };
@@ -1034,10 +1065,27 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     register('studio.openProjectWindow', (target?: Project) => openProjectWindow(target)),
     register('studio.openProjectInTab', async (target?: string) => {
       if (!vscode.workspace.isTrusted) { throw new Error(t('Trust the current workspace first.')); }
-      const tab = await chooseProjectTab([...provider.projects, ...externalProjects.values()], target);
-      if (!tab || disposed) { return; }
-      const project = await resolveProjectTab(tab.uri, tab.entryId);
-      if (!disposed) { await openProject(project, undefined, undefined, true); }
+      await account.waitForWorkspaceAccount?.();
+      const scope = account.workspace?.();
+      const current = () => !disposed && vscode.workspace.isTrusted && account.workspace?.() === scope;
+      const library = target ? [] : await libraryProjectTabs(readProjectHistory(context), projectIcons, launcher.isBuiltinProjectDirectory);
+      if (!current()) return;
+      const opened = [...provider.projects, ...[...externalProjects.values()].filter(project => findWorkspace(project)?.running)]
+        .filter(project => !launcher.isBuiltinProjectDirectory?.(project.folderPath));
+      const tab = await chooseProjectTab(opened, target, library);
+      if (!tab || !current()) return;
+      const available = () => {
+        if (!current()) return false;
+        if (!tab.library) return true;
+        const history = readProjectHistory(context), uri = tab.uri.toString();
+        return history.recent.some(row => row.kind === 'folder' && row.uri === uri) || history.imported.some(row => row.uri === uri);
+      };
+      if (tab.library && !await vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust', tab.uri.toString(), true)) {
+        throw new Error(t('Trust this project folder before running it.'));
+      }
+      if (!available()) return;
+      const project = await resolveProjectTab(tab.uri, tab.entryId, tab.library && { ...tab.library, current: available });
+      if (available()) await openProject(project, undefined, undefined, true);
     }),
     vscode.commands.registerCommand('studio.internalUpdateWindowChrome', (chrome: ProjectWindowChrome) => { if (chrome.revision >= windowChrome.revision) { windowChrome = chrome; syncWindowChrome(); } }),
     vscode.commands.registerCommand('studio.internalCancelSteamPreparation', () => steamPreparation?.abort()),
@@ -1128,5 +1176,5 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   await initialScan;
   projectScanReady = true;
   updateEntry();
-  return { getProjects: () => [...provider.projects], getAppearance: appearance, onDidChangeProjects: provider.onDidChange };
+  return { getProjects: () => [...provider.projects], getAppearance: appearance, onDidChangeProjects: provider.onDidChange, refreshResources };
 }

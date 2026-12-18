@@ -91,6 +91,7 @@ export const executor = steamharness.defineBot<AgentInput>({
     { name: "workflow-studio_open_configurations", label: "Open project configurations", description: "Display the configuration panel for a specific project and storage.", enabled: true, autoApprove: false },
     { name: "workflow-studio_studio_state", label: "Studio state", description: "Read the current Studio workspace, editor and supported capabilities.", enabled: true, autoApprove: true },
     { name: "workflow-studio_get_entries", label: "Project entries", description: "Read the permitted aggregate project identity and registered entry IDs, names and types.", enabled: true, autoApprove: true },
+    { name: "workflow-studio_import_local_project", label: "Import local project", description: "Add a verified local source project to the current Studio library without running it.", enabled: true, autoApprove: false, approvalMode: "always" },
     { name: "workflow-studio_get_diagnostics", label: "Studio diagnostics", description: "Read errors and warnings within the selected permission policy's file scope.", enabled: true, autoApprove: true },
     { name: "workflow-studio_get_kanban_diagnostics", label: "Kanban runtime diagnostics", description: "Read the open Kanban preview's configuration, bridge failures and registered readOnly page methods; query actual image readiness without changing project data.", enabled: true, autoApprove: true },
     { name: "workflow-studio_open_file", label: "Open file in Studio", description: "Open a permitted file and reveal a line and column.", enabled: true, autoApprove: false },
@@ -106,7 +107,7 @@ export const executor = steamharness.defineBot<AgentInput>({
     {
       name: "workflow-ui_present_card",
       label: "Conversation resource card",
-      description: "Show, update, pin, or remove a file or browser resource card in the conversation.",
+      description: "Show, update, pin, or remove a file, browser, project or Kanban resource card in the conversation.",
       enabled: true,
       autoApprove: true,
     },

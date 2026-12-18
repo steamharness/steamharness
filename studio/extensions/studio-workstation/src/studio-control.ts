@@ -2,7 +2,8 @@ import * as vscode from 'vscode';
 import path from 'node:path';
 import { realpath, stat } from 'node:fs/promises';
 import type { AssistantWorkspaceFolder, Project } from './workflow-types';
-import { projectId } from './projects';
+import { projectId, rememberImportedProjects, rememberProjects } from './projects';
+import { readProjectHistory, updateProjectHistory } from './project-history';
 import { readProjectDocument } from './project-catalog';
 import { selectProjectEntry } from '@steamharness/project-manifest';
 import { readProjectDeclarationFromDirectory } from '@steamharness/project-manifest/node';
@@ -17,7 +18,7 @@ const views: Record<string, string> = {
   'source-control': 'workbench.view.scm', terminal: 'workbench.action.terminal.focus',
   assistant: 'studio.openAssistant',
 };
-const operations = ['studio.configurations.get', 'studio.configurations.manage', 'studio.configurations.open', 'studio.state.get', 'studio.entries.get', 'studio.file.open', 'studio.diagnostics.get', 'studio.kanban.diagnostics', 'studio.theme.set', 'studio.terminal.open', 'studio.view.show', ...Object.keys(storeOperations)];
+const operations = ['studio.configurations.get', 'studio.configurations.manage', 'studio.configurations.open', 'studio.state.get', 'studio.entries.get', 'studio.project.import', 'studio.file.open', 'studio.diagnostics.get', 'studio.kanban.diagnostics', 'studio.theme.set', 'studio.terminal.open', 'studio.view.show', ...Object.keys(storeOperations)];
 
 export const STUDIO_CONTROL_ENTRY_ID = 'studio-control';
 
@@ -31,7 +32,7 @@ export function studioControlWorkspaceAvailable(scope: NonNullable<Project['assi
     && scope.roots.every(root => folders.some(folder => folder.uri === root.uri && folder.folderPath === root.folderPath));
 }
 
-export function createStudioControlHandler(assistant: NonNullable<Project['assistant']>, signal: AbortSignal, _context: Pick<vscode.ExtensionContext, 'globalState'>, services?: {
+export function createStudioControlHandler(assistant: NonNullable<Project['assistant']>, signal: AbortSignal, context: Pick<vscode.ExtensionContext, 'globalState'>, services?: {
   store?: StoreControlServices;
   configuration(input: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
   systemModelCatalog?(signal: AbortSignal): Promise<{
@@ -73,7 +74,7 @@ export function createStudioControlHandler(assistant: NonNullable<Project['assis
       'studio.configurations.get': ['storage', 'projectDir', 'projectId', 'entryId', 'target', 'id', 'export', 'preview', 'includeModelCatalog'],
       'studio.configurations.manage': ['storage', 'projectDir', 'projectId', 'entryId', 'target', 'call'],
       'studio.configurations.open': ['storage', 'projectDir', 'projectId', 'entryId', 'target'],
-      'studio.state.get': [], 'studio.entries.get': ['projectDir'], 'studio.file.open': ['filePath', 'line', 'column'],
+      'studio.state.get': [], 'studio.entries.get': ['projectDir'], 'studio.project.import': ['projectDir', 'projectId'], 'studio.file.open': ['filePath', 'line', 'column'],
       'studio.diagnostics.get': ['filePath'], 'studio.theme.set': ['theme'],
       'studio.kanban.diagnostics': ['projectDir', 'entryId', 'call'],
       'studio.terminal.open': ['cwd'], 'studio.view.show': ['view'],
@@ -101,6 +102,8 @@ export function createStudioControlHandler(assistant: NonNullable<Project['assis
       return input[key].trim();
     };
     const optionalString = (key: string): string | undefined => input[key] === undefined ? undefined : requiredString(key);
+    // With no project argument inspect the running aggregate. Explicit paths are relative to the coding workspace.
+    const projectDirectory = () => allowedPath(optionalString('projectDir') ?? assistant.workdir);
     const position = (key: string): number | undefined => {
       if (input[key] === undefined) { return undefined; }
       if (!Number.isSafeInteger(input[key]) || (input[key] as number) < 1) { throw new Error(t('Invalid Studio Control parameter: {0}', key)); }
@@ -108,7 +111,7 @@ export function createStudioControlHandler(assistant: NonNullable<Project['assis
     };
     switch (operation) {
       case 'studio.kanban.diagnostics': {
-        const directory = await allowedPath(optionalString('projectDir') ?? '.', assistant.workdir);
+        const directory = await projectDirectory();
         await allowedPath(path.join(directory, 'steamharness.json'));
         const declaration = await readProjectDeclarationFromDirectory(directory);
         const entry = selectProjectEntry(declaration, requiredString('entryId'));
@@ -200,16 +203,36 @@ export function createStudioControlHandler(assistant: NonNullable<Project['assis
           theme: vscode.workspace.getConfiguration('workbench').get<string>('colorTheme'),
           themes: installedThemes(), views: Object.keys(views), operations };
       }
+      case 'studio.project.import':
       case 'studio.entries.get': {
-        const directory = await allowedPath(optionalString('projectDir') ?? '.', assistant.workdir);
+        const importing = operation === 'studio.project.import';
+        if (importing && permissionPolicy === 'read-only') throw new Error(t('Read-only mode does not allow project imports.'));
+        const directory = await (importing ? allowedPath(requiredString('projectDir')) : projectDirectory());
         if (!(await stat(directory)).isDirectory()) { throw new Error(t('Studio Control requires a directory.')); }
         await allowedPath(path.join(directory, 'steamharness.json'));
-        const manifest = await readProjectDocument(vscode.Uri.file(directory));
-        const id = projectId((manifest as { id?: unknown } | null)?.id);
-        if (!id) { throw new Error(t('Studio Control requires a Workflow project directory.')); }
         const aggregate = await readProjectDeclarationFromDirectory(directory);
+        const id = aggregate.projectId;
         assertAvailable();
-        return { projectId: id, projectDir: directory, entries: aggregate.entries, defaultEntry: aggregate.defaultEntry };
+        const result = { projectId: id, projectDir: directory, entries: aggregate.entries, defaultEntry: aggregate.defaultEntry };
+        if (!importing) return result;
+        const doc = await readProjectDocument(vscode.Uri.file(directory)) as Record<string, unknown>;
+        if (projectId(requiredString('projectId')) !== id || doc.storeInstall !== undefined || doc.builtinRelease !== undefined || doc.distribution !== undefined
+          || doc.id !== undefined && projectId(doc.id) !== id
+          || (managedProjectDir && ['builds', 'entries', 'workspaces'].some(folder => contains(path.join(managedProjectDir, folder), directory)))) {
+          throw new Error(t('Select a matching local source project to import.'));
+        }
+        const uri = vscode.Uri.file(directory).toString(), name = aggregate.name;
+        await updateProjectHistory(context, history => {
+          requestSignal.throwIfAborted(); assertAvailable();
+          if (history.imported.some(row => row.uri === uri && row.storeRelease)) throw new Error(t('Select a matching local source project to import.'));
+          return { imported: rememberImportedProjects(history.imported, [{ uri, id, name }]),
+            recent: rememberProjects(history.recent, [{ uri, label: name, kind: 'folder', lastOpened: Date.now() }], 50) };
+        });
+        assertAvailable();
+        if (!readProjectHistory(context).imported.some(row => row.uri === uri && row.id === id)) throw new Error(t('The project entry has changed or is no longer available.'));
+        await vscode.commands.executeCommand('studio.refreshProjects');
+        requestSignal.throwIfAborted(); assertAvailable();
+        return { ...result, imported: true };
       }
       case 'studio.file.open': {
         const line = position('line'), column = position('column');

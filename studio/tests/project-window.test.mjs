@@ -40,7 +40,7 @@ async function fixture(t, language = 'en', browser = false) {
     workspace: { workspaceFolders: [], testMetadata: () => f.metadata, getConfiguration: () => ({ get: (_key, fallback) => fallback }),
       onDidChangeWorkspaceFolders: () => disposable, onDidChangeConfiguration: () => disposable,
       fs: { stat: async () => { if (f.statError) { throw f.statError; } if (f.missing) { throw { code: 'FileNotFound' }; } return { type: 2 }; } } },
-    window: { createOutputChannel: () => ({ appendLine() {}, dispose() {} }), showOpenDialog: async () => f.folders,
+    window: { onDidChangeWindowState: () => disposable, createOutputChannel: () => ({ appendLine() {}, dispose() {} }), showOpenDialog: async () => f.folders,
       showErrorMessage: async message => { f.errors.push(message); }, showWarningMessage: async (message, options, ...buttons) => {
         f.warnings.push(message); f.warningDialogs.push({ message, options, buttons });
         return f.warningChoice?.(buttons);

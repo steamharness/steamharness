@@ -23,7 +23,7 @@ describe("Studio Control workflow", () => {
     const { executor } = await import("../index");
     expect(executor.entrypoints?.map(entry => entry.id)).toEqual([
       "search_store_projects", "get_store_project", "get_store_status", "download_store_project", "update_store_project", "publish_store_project",
-      "get_configurations", "manage_configurations", "open_configurations", "studio_state", "get_entries", "open_file", "get_kanban_diagnostics", "get_diagnostics", "set_theme", "open_terminal", "show_view",
+      "get_configurations", "manage_configurations", "open_configurations", "studio_state", "get_entries", "import_local_project", "open_file", "get_kanban_diagnostics", "get_diagnostics", "set_theme", "open_terminal", "show_view",
     ]);
   });
 
@@ -43,6 +43,7 @@ describe("Studio Control workflow", () => {
     ["get_entries", {}, "studio.entries.get", {}],
     ["get_entries", { projectDir: "" }, "studio.entries.get", {}],
     ["get_entries", { projectDir: " projects/notes " }, "studio.entries.get", { projectDir: "projects/notes" }],
+    ["import_local_project", { projectDir: " projects/notes ", projectId: "notes" }, "studio.project.import", { projectDir: "projects/notes", projectId: "notes" }],
     ["open_file", { filePath: " index.ts ", line: "2", column: "3" }, "studio.file.open", { filePath: "index.ts", line: 2, column: 3 }],
     ["get_diagnostics", { filePath: "index.ts" }, "studio.diagnostics.get", { filePath: "index.ts" }],
     ["set_theme", { theme: "Default Dark Modern" }, "studio.theme.set", { theme: "Default Dark Modern" }],

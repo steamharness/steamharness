@@ -328,7 +328,11 @@ export async function activate(
   if (launcher.openBotCredentials) {
     context.subscriptions.push(vscode.commands.registerCommand('studio.internalOpenBotCredentials', launcher.openBotCredentials));
   }
-  register('studio.refreshProjects', async () => { await recent.reconcile(); icons.refresh(); recent.refresh(); });
+  let syncResources: (() => Promise<void>) | undefined;
+  register('studio.refreshProjects', async () => {
+    await recent.reconcile(); icons.refresh(); recent.refresh();
+    await syncResources?.();
+  });
   register('studio.newFile', async () => {
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument());
   });
@@ -379,6 +383,15 @@ export async function activate(
   const dependencyProgress = new ProjectDependencyProgress();
   context.subscriptions.push(dependencyProgress);
   const workflows = await activateProject(context, launcher, output, account, icons, sidebar, dependencyProgress);
+  let resourceTimer: ReturnType<typeof setTimeout> | undefined;
+  syncResources = async () => { clearTimeout(resourceTimer); await workflows.refreshResources?.(); };
+  const scheduleResources = () => {
+    clearTimeout(resourceTimer);
+    resourceTimer = setTimeout(() => void syncResources?.().catch(error => output.appendLine(String(error))), 200);
+  };
+  context.subscriptions.push(recent.onDidChangeTreeData(scheduleResources),
+    vscode.window.onDidChangeWindowState(state => { if (state.focused) scheduleResources(); }),
+    { dispose() { clearTimeout(resourceTimer); syncResources = undefined; } });
   context.subscriptions.push(new StudioStartController(context, launcher, account, { ...workflows, getFolderBotWorkspace: () => sidebar.folderBotWorkspace }, recent,
     project => saveRecent(previous => rememberProjects(previous, [{ uri: vscode.Uri.file(project.directory).toString(), label: project.name, kind: 'folder', lastOpened: Date.now() }],
       recentLimit())), output, dependencyProgress));

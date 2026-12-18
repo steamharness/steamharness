@@ -16,7 +16,7 @@ const chinese = JSON.parse(await readFile(new URL('../extensions/studio-workstat
 const source = ts.createSourceFile('workflow.ts', await readFile(new URL('../extensions/studio-workstation/src/workflow.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
 const initializers = new Map();
 function visit(node) {
-  if (ts.isVariableDeclaration(node) && ['findProject', 'findWorkspace', 'currentProject', 'chromeFor', 'syncPanelChrome', 'projectSerializer', 'revealProject', 'createProjectPanel', 'trackProjectOpening', 'createWorkspace', 'openProject', 'openProjectWindow', 'openCard'].includes(node.name.getText(source))) {
+  if (ts.isVariableDeclaration(node) && ['findProject', 'findWorkspace', 'currentProject', 'chromeFor', 'syncPanelChrome', 'projectSerializer', 'revealProject', 'createProjectPanel', 'trackProjectOpening', 'createWorkspace', 'openProject', 'openProjectWindow', 'openCard', 'refreshResources', 'resolveProjectTab'].includes(node.name.getText(source))) {
     initializers.set(node.name.getText(source), node.initializer.getText(source));
   }
   ts.forEachChild(node, visit);
@@ -25,11 +25,48 @@ visit(source);
 function load(name, bindings = {}) {
   assert.ok(initializers.has(name));
   const compiled = ts.transpileModule(`(${initializers.get(name)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return runInNewContext(compiled, { setTimeout, clearTimeout, clearInterval, setInterval: (...args) => setInterval(...args).unref(),
+  return runInNewContext(compiled, { resourceEpoch: 0, setTimeout, clearTimeout, clearInterval, setInterval: (...args) => setInterval(...args).unref(),
     t: (text, ...args) => text.replace(/\{(\d+)\}/g, (_match, index) => String(args[index])), Error, Promise, AbortController, URL, URLSearchParams, crypto: globalThis.crypto, vscode: { ViewColumn: { One: 1 } }, entryAvatar: (_project, view) => view.avatarUrl, appearance: p => ({ projectId: p.id, name: p.name, avatarUrl: 'data:image/svg+xml,icon' }),
     projectEntryCatalog, usesProjectIdentity: p => !p.assistant && !p.folderBot && !p.builtin, appearanceChanges: { event: () => ({ dispose() {} }) }, projectWindowKey: p => `${p.uri}#entry=${p.entryId}`, provider:{projects:[]},resourceProjectDirectories:async()=>[],context:{}, account: { platform: false }, ...bindings });
 }
 const revealProject = load('revealProject');
+
+test('running conversations retain imported resources across rescans and reject late or cross-account updates', async () => {
+  const owner = {}, updates = [], delayed = Promise.withResolvers();
+  let active = owner, read = () => delayed.promise;
+  const session = { updateResourceProjects(rows) { updates.push(Array.from(rows)); } };
+  const sessionSources = new Map([[session, ['/assistant']]]);
+  const refresh = load('refreshResources', { disposed: false, vscode: { workspace: { isTrusted: true } }, launcher: {},
+    sessions: new Set([session]), sessionSources, sessionScopes: new WeakMap([[session, owner]]), account: { workspace: () => active },
+    provider: { projects: [{ folderPath: '/open' }] }, resourceProjectDirectories: () => read() });
+  const first = refresh();
+  read = async () => ['/open', '/imported'];
+  await refresh();
+  delayed.resolve(['/removed']); await first;
+  assert.deepEqual(Array.from(sessionSources.get(session)), ['/assistant', '/open', '/imported']);
+  read = async () => [];
+  await refresh();
+  active = {}; read = async () => ['/other-account']; await refresh();
+  assert.deepEqual(updates, [['/open', '/imported'], ['/open']]);
+});
+
+test('a library selection opens the selected entry from the matching folder and identity only', async () => {
+  const uri = { scheme: 'file', fsPath: '/board', toString: () => 'file:///board' };
+  const externalProjects = new Map(), candidate = { folderPath: '/board', entryId: 'other', defaultEntry: 'main', id: 'video' };
+  let inspected = 0;
+  const resolve = load('resolveProjectTab', { findProject: () => undefined, disposed: false, externalProjects,
+    launcher: { readLocalProjectId: async () => 'video', inspect: async () => {
+      inspected++;
+      return { projects: [{ ...candidate, folderPath: '/elsewhere' }, candidate], errors: [] };
+    } } });
+  await assert.rejects(resolve(uri, 'other', { id: 'video', current: () => false }), /no longer available/);
+  await assert.rejects(resolve(uri, 'other', { id: 'stale', current: () => true }), /no longer available/);
+  assert.equal(inspected, 0);
+  assert.equal(externalProjects.size, 0);
+  const selected = await resolve(uri, 'other', { id: 'video', current: () => true });
+  assert.equal(selected.folderPath, '/board');
+  assert.equal(externalProjects.get('file:///board#entry=other'), selected);
+});
 
 test('Steam targets its primary project while a different tool has focus and restores IDE selection', () => {
   const root = { uri: 'file:///main', entryId: 'default', defaultEntry: 'default' };
@@ -217,7 +254,7 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
     appearanceChanges: { event(callback) { appearanceListeners.add(callback); return { dispose: () => appearanceListeners.delete(callback) }; },
       fire() { for (const listener of appearanceListeners) listener(); } },
     vscode, launcher, workspaces, sessions, settling, opening, t: localize, account: { platform: false }, starting: new Map(), startingDone: new Map(), startingSources: new Map(),
-    sessionSources: new Map(), sessionStops: new Map(), provider, externalProjects, projectAvailable: () => true,
+    sessionSources: new Map(), sessionScopes: new WeakMap(), resourceEpoch: 0, sessionStops: new Map(), provider, externalProjects, projectAvailable: () => true,
     assertNotUpgrading() {}, projectDisplayName: project => project.name, theme: () => 'dark',
     trace: { bind: adapter }, fileIcons: { bind: adapter }, bindProjectClipboard: adapter,
     bindProjectPathPicker: webview => ({ ...adapter(), receive: message => {
