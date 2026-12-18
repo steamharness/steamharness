@@ -18,8 +18,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const assistant={...source,uri:'file:///assistant',name:'Assistant',projectId:crypto.randomUUID(),builtin:true,entries:undefined};
   const state={recent:[source,release,folder],builtinProjects:[assistant],windows:[],platform:false,notices:[],notificationUnread:false,canCreate:false};
   const groups=[{key:'project',uris:[source.uri,release.uri],projectId:source.projectId,entryId:'main',sessions:[
-    {id:first,title:'Review the proposal',updatedAt:Date.now(),status:'running',executingUri:release.uri},
-    {id:second,title:'IM discussion',im:true,updatedAt:Date.now()-120000}]},
+    {id:second,title:'IM discussion',im:true,pinnedAt:Date.now(),updatedAt:Date.now()-120000},
+    {id:first,title:'Review the proposal',updatedAt:Date.now(),status:'running',executingUri:release.uri}]},
     {key:'instance',uris:[folder.uri],projectId:source.projectId,entryId:'main',sessions:[{id:third,title:'Update documents',status:'waiting',updatedAt:1}]},
     {key:'assistant',uris:[assistant.uri],projectId:assistant.projectId,entryId:'main',sessions:[]}];
   const commands={async executeCommand(id){if(id==='studio.internalListBotChats')return {groups,blocked:[]};}};
@@ -27,13 +27,16 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     keys:{createScoped(){return {dispose(){}};}},webviews:{createWebviewElement(){
       const emitter=new Emitter(); let id;
       return {setContextKeyService(){}, onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
-        mountTo(surface){ const input=JSON.parse(this.state);events.push(['mount',input.uri]);id=input.conversationId||crypto.randomUUID();
+        mountTo(surface){ const input=JSON.parse(this.state);events.push(['mount',input.uri,!!input.create,input.conversationId]);id=input.conversationId||crypto.randomUUID();
           queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id}})); },
         postMessage({botChat:b}){events.push([b.action,b.id,b.text]);if(b.action==='open')id=b.id;
           if(b.action==='new')id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId}}));},
         dispose(){emitter.dispose();events.push(['dispose']);}};}},views:{async resolve(){}}};
   const view=new StudioLaunchpadView(document.documentElement.lang,{botChats, hoverService:{setupDelayedHover:()=>({dispose(){}})}}, {}, commands, {warn:msg=>events.push(['warn',msg])});
-  document.body.append(view.element);view.update(state);window.resetOwner=()=>view.update({...state,account:{workspaceOwner:'changed'}});
+  document.body.append(view.element);
+  view.update(document.documentElement.lang==='en'?{...state,recent:[],builtinProjects:[]}:state);
+  window.loadLibrary=()=>view.update(state);
+  window.resetOwner=()=>{for(const g of groups)g.sessions=[];view.update({...state,account:{workspaceOwner:'changed'}});};
   window.libraryDetail=()=>view.select('library',folder.uri);
   window.addCopy=()=>{const other={...source,uri:'file:///team/other',path:'/team/other',projectId:crypto.randomUUID()};
     groups.push({key:'other',uris:[other.uri],projectId:other.projectId,entryId:'main',sessions:[]});view.update({...state,recent:[...state.recent,other]});};
@@ -53,35 +56,46 @@ try {
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
     assert.equal(await page.locator('[role=tab]').last().getAttribute('data-tab'), 'chats');
     await page.locator('#lp-tab-chats').click();
+    if (lang === 'en') {
+      await page.locator('.lp-chat-placeholder').getByText('No available Bots').waitFor();
+      assert.equal(await page.evaluate(() => actions.length), 0);
+      await page.evaluate(() => loadLibrary());
+    }
     const rail = page.locator('.lp-chat-rail'), list = rail.locator('.lp-index-projects');
     const variant = uri => list.locator('.lp-index-row[data-uri="file:///' + uri + '"]');
     const current = () => rail.locator('.lp-index-line:has(> .lp-chat-history) > .lp-index-row');
     const query = rail.locator('input');
     await list.locator('.lp-variants-toggle').waitFor();
     assert.equal(await page.locator('.lp-chat-head, .lp-chat-body select').count(), 0);
-    assert.equal(await rail.locator('.lp-chat-link').count(), 0);
+    assert.equal(await page.locator('.lp-chat-body textarea, .lp-chat-composer, .lp-chat-choose, .lp-chat-new, .lp-chat-actions .codicon-add').count(), 0);
+    await rail.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Review the proposal'}).waitFor();
+    assert.equal(await current().getAttribute('data-uri'), 'file:///release', 'the most recently updated chat is opened in its running copy, ahead of an older pinned item');
+    assert.deepEqual(await page.evaluate(() => actions[0].slice(0,3)), ['mount','file:///release',false]);
     assert.equal(await rail.locator('.lp-index-builtin .lp-section-toggle').getAttribute('aria-expanded'), 'false');
     assert.equal(await list.locator('.lp-variants-toggle .lp-project-name').textContent(), 'Research');
-    await query.fill('IM discussion');
-    assert.equal(await rail.locator('.lp-chat-link').count(), 0, 'search must not reveal histories before choosing a copy');
+    await query.fill('Update documents');
+    assert.equal(await rail.locator('.lp-chat-link').count(), 0, 'search must not reveal another Bot’s history');
     await query.fill('');
+    await list.locator('.lp-variants-toggle').click();
     await list.locator('.lp-variants-toggle').click();
     assert.deepEqual(await list.locator('.lp-index-children .lp-index-row').evaluateAll(rows => rows.map(r => r.dataset.uri)), ['file:///source','file:///release']);
     assert.equal(await variant('release').locator('.lp-index-dot-running').count(), 1);
     assert.equal(await variant('source').locator('.lp-index-dot-running').count(), 0);
-    assert.equal(await rail.locator('.lp-chat-link').count(), 0);
+    assert.equal(await page.evaluate(() => actions.length), 1, 'expanding a group does not start another Bot');
     await variant('source').click();
     assert.equal(await current().getAttribute('data-uri'), 'file:///source');
     assert.equal(await rail.locator('.lp-chat-link').count(), 2);
+    assert.deepEqual(await page.evaluate(() => actions.at(-1).slice(0,3)), ['mount','file:///source',false]);
+    assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').getAttribute('title'), 'IM discussion');
+    assert.equal(await page.locator('.lp-chat-placeholder').isVisible(), false);
+    await variant('source').click();
+    assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 2, 'reselecting the Bot keeps the native page');
     await variant('release').click();
     assert.equal(await current().getAttribute('data-uri'), 'file:///release');
     assert.equal(await rail.locator('.lp-chat-history').count(), 1);
-    assert.deepEqual(await page.evaluate(() => actions), []);
-    if (process.env.STUDIO_CHAT_TEST_SCREENSHOT && lang === 'zh-cn') { await page.screenshot({ path: process.env.STUDIO_CHAT_TEST_SCREENSHOT }); }
-    await page.locator('.lp-chat-composer textarea').fill('Draft');
-    await page.locator('.lp-chat-choose').click();
-    assert.equal(await page.evaluate(() => actions.find(a => a[0] === 'draft')?.[2]), 'Draft');
-    assert.equal(await page.evaluate(() => actions.find(a => a[0] === 'mount')[1]), 'file:///release');
+    assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').textContent(), 'Review the proposal');
+    assert.equal(await page.locator('.lp-chat-body textarea, .lp-chat-composer, .lp-chat-choose').count(), 0);
+    assert.equal(await rail.locator('.lp-chat-new').count(), 0);
     await variant('source').click();
     await rail.getByText('Review the proposal', {exact:true}).click();
     assert.equal(await current().getAttribute('data-uri'), 'file:///release');
@@ -89,7 +103,7 @@ try {
     assert.equal(await page.evaluate(() => actions.at(-1)[1]), 'file:///release');
     await page.locator('#lp-tab-library').click();
     await page.locator('#lp-tab-chats').click();
-    assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 2);
+    assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 5);
     await page.locator('.lp-chat-rail input').fill('IM discussion');
     assert.equal(await page.locator('.lp-chat-link').count(), 1);
     assert.equal(await page.locator('.lp-chat-history .lp-chat-link + button').count(), 0);
@@ -108,16 +122,26 @@ try {
     assert.equal(await variant('team/other').locator('.lp-variant-location').textContent(), 'other');
     await variant('team/other').click();
     assert.equal(await rail.locator('.lp-chat-link').count(), 0);
+    assert.deepEqual(await page.evaluate(() => actions.at(-1).slice(0,3)), ['mount','file:///team/other',false], 'a fresh Bot supplies its own initial conversation');
+    assert.equal(await page.locator('.lp-chat-placeholder').isVisible(), false);
     await variant('review.code-workspace').click();
     await page.setViewportSize({width: 520, height: 680});
-    await rail.locator('.lp-chat-link').filter({hasText:'Update documents'}).click();
+    await variant('review.code-workspace').click();
     await rail.waitFor({state:'hidden'});
     const toggle=page.locator('.lp-navigation [aria-controls="lp-chat-rail"]');
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     await toggle.click(); await rail.waitFor();
     await page.evaluate(() => resetOwner());
+    await page.setViewportSize({width: 1280, height:780});
+    await page.locator('.lp-chat-choices').waitFor();
     assert.equal(await page.evaluate(() => actions.at(-1)[0]), 'dispose');
     assert.equal(await rail.locator('.lp-chat-link').count(),0);
+    assert.equal(await page.locator('.lp-chat-body textarea, .lp-chat-composer, .lp-chat-new').count(),0);
+    assert.equal(await page.locator('.lp-chat-placeholder h2').textContent(),lang==='zh-cn'?'选择 Bot':'Choose a Bot');
+    if (process.env.STUDIO_CHAT_TEST_SCREENSHOT && lang === 'zh-cn') { await page.screenshot({path:process.env.STUDIO_CHAT_TEST_SCREENSHOT}); }
+    await page.locator('.lp-chat-choices .lp-index-row').filter({hasText:'Reviewer'}).click();
+    assert.deepEqual(await page.evaluate(() => actions.at(-1).slice(0,3)), ['mount','file:///review.code-workspace',false]);
+    assert.equal(await page.evaluate(() => actions.some(a=>a[0]==='new'||a[0]==='draft'||a[0]==='mount'&&a[2])),false);
     assert.deepEqual(errors, []);
     await page.evaluate(() => stopChat()); await page.close();
   }
