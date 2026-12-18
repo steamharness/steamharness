@@ -12,6 +12,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { Emitter, Event } from './src/vs/base/common/event.ts';
   const events=window.actions=[], first=crypto.randomUUID(), second=crypto.randomUUID(), third=crypto.randomUUID();
   const source={uri:'file:///source',name:'Research',path:'/source',projectType:'bot',projectId:crypto.randomUUID(),kind:'folder',distribution:'source',lastOpened:10};
+  source.entries=[{entryId:'main',name:'Research',type:'bot',primary:true},{entryId:'build',name:'Build',type:'workflow'}];
   const release={...source,uri:'file:///release',path:'/release',distribution:'release',lastOpened:1};
   const folder={...source,uri:'file:///review.code-workspace',name:'Reviewer',path:'/Documents/Project',kind:'workspace',managed:true,distribution:undefined};
   const state={recent:[source,release,folder],windows:[],platform:false,notices:[],notificationUnread:false,canCreate:false};
@@ -32,6 +33,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const view=new StudioLaunchpadView(document.documentElement.lang,{botChats, hoverService:{setupDelayedHover:()=>({dispose(){}})}}, {}, commands, {warn:msg=>events.push(['warn',msg])});
   document.body.append(view.element);view.update(state);window.resetOwner=()=>view.update({...state,account:{workspaceOwner:'changed'}});
   window.libraryDetail=()=>view.select('library',folder.uri);
+  window.addCopy=()=>{const other={...source,uri:'file:///team/other',path:'/team/other',projectId:crypto.randomUUID()};
+    groups.push({key:'other',uris:[other.uri],projectId:other.projectId,entryId:'main',sessions:[]});view.update({...state,recent:[...state.recent,other]});};
   window.stopChat=()=>view.dispose();
 ` }, tsconfig: `${kernel}src/tsconfig.json`, bundle: true, write: false, platform: 'browser', format: 'iife', outdir: 'unused', loader: { '.ttf': 'dataurl', '.woff2': 'dataurl' } });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
@@ -51,6 +54,7 @@ try {
     await page.locator('.lp-chat-composer textarea').fill('Draft');
     assert.equal(await page.locator('.lp-chat-live .lp-chat-link').count(), 2);
     assert.equal(await page.locator('.lp-chat-toggle').count(), 2);
+    assert.equal(await page.locator('.lp-chat-toggle strong').first().textContent(), 'Research');
     assert.deepEqual(await page.evaluate(() => actions), []);
     if (process.env.STUDIO_CHAT_TEST_SCREENSHOT && lang === 'zh-cn') { await page.screenshot({ path: process.env.STUDIO_CHAT_TEST_SCREENSHOT }); }
     await page.locator('.lp-chat-choose').click();
@@ -72,10 +76,14 @@ try {
     await page.locator('.lp-chat-live [aria-current=true]').filter({hasText:'Reviewer'}).waitFor();
     await page.addStyleTag({ content: `body{--vscode-foreground:#e2e2e2;--vscode-descriptionForeground:#b0b0b0;--vscode-sideBar-background:#222;--vscode-editor-background:#191919}` });
     assert.equal(await page.locator('.lp-chat-live [aria-current=true]').count(), 1);
+    await page.evaluate(() => addCopy());
+    await page.locator('.lp-chat-path').filter({hasText:'/team/other'}).waitFor();
+    assert.equal(await page.locator('.lp-chat-path').count(), 3);
     await page.setViewportSize({width: 520, height: 680});
     await page.locator('.lp-chat-live .lp-chat-link').filter({hasText:'Reviewer'}).click();
     await page.locator('.lp-chat-workspace').waitFor();
     assert.equal(await page.locator('.lp-chat-rail').isVisible(), false);
+    assert.equal(await page.locator('.lp-chat-head > button').getAttribute('aria-expanded'), 'false');
     await page.evaluate(() => resetOwner());
     assert.equal(await page.evaluate(() => actions.at(-1)[0]), 'dispose');
     assert.deepEqual(errors, []);

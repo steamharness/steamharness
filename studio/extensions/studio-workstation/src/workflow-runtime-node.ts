@@ -403,8 +403,11 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
           install: (directory, manager) => installProjectDependencies({ directory, signal: combined, log, runtime, runtimeReplacement: manager }) });
       },
     },
-    startLegacyLocalFrame: async (origin, options) => startLegacyLocalFrame(origin, options.hideAccount, options.projectAppearance
-      ? await readFile(path.join(context.extensionUri.fsPath, 'dist', 'project-appearance-ui.js')) : undefined),
+    startLegacyLocalFrame: async (origin, options) => {
+      const asset = (name: string) => readFile(path.join(context.extensionUri.fsPath, 'dist', name));
+      return startLegacyLocalFrame(origin, options.hideAccount, options.projectAppearance ? await asset('project-appearance-ui.js') : undefined,
+        options.botChat ? { script: await asset('bot-chat-ui.js'), style: await asset('bot-chat-ui.css') } : undefined);
+    },
     downloadDirectory: path.join(userHomeDirectory(), 'Downloads'),
     nodeRuntime: async () => {
       const runtime = await selectedRuntime();

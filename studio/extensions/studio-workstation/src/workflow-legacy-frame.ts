@@ -3,18 +3,25 @@ import type { AddressInfo } from 'node:net';
 
 // Keep the pinned project runtime and its checks. Adapt only the legacy entry page.
 const appearanceAsset = '/studio-project-appearance.js';
-export async function startLegacyLocalFrame(origin: URL, hideAccount = true, appearanceScript?: Buffer): Promise<{ port: number; dispose(): void }> {
+export async function startLegacyLocalFrame(origin: URL, hideAccount = true, appearanceScript?: Buffer, chat?: { script: Buffer; style: Buffer }): Promise<{ port: number; dispose(): void }> {
   if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' || !origin.port) throw new Error('Invalid local CLI address.');
   // The caller remaps its frame URL to this listener after startup.
   const { hostname, port } = origin;
   const server = createServer((incoming, outgoing) => {
     const pathname = incoming.url?.split('?', 1)[0] ?? '';
+    if (chat && incoming.method === 'GET' && (pathname === `${origin.pathname}assets/workflow-ui.js` || pathname === `${origin.pathname}assets/workflow-ui.css`)) {
+      const script = pathname.endsWith('.js');
+      outgoing.writeHead(200, { 'content-type': script ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8',
+        'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
+      outgoing.end(script ? chat.script : chat.style);
+      return;
+    }
     if (appearanceScript && pathname === appearanceAsset && incoming.method === 'GET') {
       outgoing.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
       outgoing.end(appearanceScript);
       return;
     }
-    const entryPage = incoming.method === 'GET' && /^\/entries\/[a-zA-Z0-9_-]+\/$/u.test(pathname);
+    const entryPage = (hideAccount || !!appearanceScript) && incoming.method === 'GET' && /^\/entries\/[a-zA-Z0-9_-]+\/$/u.test(pathname);
     const upstream = request({ hostname, port, path: incoming.url, method: incoming.method,
       headers: { ...incoming.headers, ...(entryPage ? { 'accept-encoding': 'identity' } : {}) } }, response => {
       response.on('error', () => outgoing.destroy());

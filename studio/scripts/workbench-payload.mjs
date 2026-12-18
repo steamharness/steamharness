@@ -10,6 +10,7 @@ export async function verifyWorkbenchPayload(extension, { createProjects = false
   const files = [manifest.main, manifest.browser, 'dist/extension.js', 'dist/project-templates.mjs', 'dist/project-template-versions.json',
     'package.nls.json', 'package.nls.zh-cn.json', path.posix.join(manifest.l10n, 'bundle.l10n.json'), path.posix.join(manifest.l10n, 'bundle.l10n.zh-cn.json'),
     'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs', 'dist/bot-management-worker.mjs',
+    'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css',
     'dist/document-preview/main.js', 'dist/document-preview/main.css', 'dist/developer-assistant/project/steamharness.release.json',
     'dist/analysis/steamharness.release.json'];
   for (const file of new Set(files)) {

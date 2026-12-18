@@ -37,3 +37,32 @@ test('legacy entry pages use the presentation adapter while the project keeps it
   assert.equal(await (await fetch(new URL('/studio-project-appearance.js', address))).text(), 'static adapter');
   assert.equal((await fetch(new URL('api/state', address))).status, 401);
 });
+
+test('the launchpad adapts only the selected entry UI and keeps the original session and API checks', async t => {
+  const upstream = createServer((req, res) => {
+    if (req.url === '/entries/main/api/message' && req.method === 'POST' && req.headers.authorization === 'Bearer fixture') {
+      res.writeHead(200); res.end('project'); return;
+    }
+    if (req.url.startsWith('/entries/main/?')) {
+      res.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': "script-src 'self'" }); res.end('original'); return;
+    }
+    res.writeHead(401); res.end('requires session');
+  });
+  upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening'); t.after(() => upstream.close());
+  const address = new URL(`http://127.0.0.1:${upstream.address().port}/entries/main/`);
+  const adapter = await startLegacyLocalFrame(address, false, undefined, { script: Buffer.from('launchpad'), style: Buffer.from('styles') });
+  t.after(() => adapter.dispose()); address.port = String(adapter.port);
+  const page = await fetch(new URL('?studioBotChats=1', address));
+  assert.equal(page.headers.get('content-security-policy'), "script-src 'self'");
+  assert.equal(await page.text(), 'original');
+  const asset = new URL('assets/workflow-ui.js', address);
+  const script = await fetch(asset);
+  assert.equal(await script.text(), 'launchpad');
+  assert.equal(script.headers.get('cache-control'), 'no-store');
+  assert.equal(await (await fetch(new URL('assets/workflow-ui.css', address))).text(), 'styles');
+  assert.equal((await fetch(new URL('/entries/other/assets/workflow-ui.js', address))).status, 401);
+  assert.equal((await fetch(asset, { method: 'POST' })).status, 401);
+  const api = new URL('api/message', address);
+  assert.equal((await fetch(api, { method: 'POST' })).status, 401);
+  assert.equal(await (await fetch(api, { method: 'POST', headers: { authorization: 'Bearer fixture' } })).text(), 'project');
+});

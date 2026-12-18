@@ -263,7 +263,7 @@ export async function startProjectCli(options: {
               throw new Error(t("The project CLI does not support the current VS Code Web protocol. Update the project's @steamharness/cli."));
             }
             url.pathname = `/entries/${options.entryId}/`;
-            settle(undefined, { ...message, url: url.href }); return;
+            settle(undefined, { ...message, installedCliVersion: version, url: url.href }); return;
           } catch (error) { failed(error instanceof Error ? error : new Error(String(error))); return; }
         }
       };

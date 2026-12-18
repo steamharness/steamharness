@@ -274,6 +274,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const ready = new Promise<void>(resolve => { frameReady = resolve; });
     let closed = false;
     let preview: Awaited<ReturnType<NonNullable<Launcher['previewWeb']>>> | undefined;
+    let chatPort: number | undefined;
     let previewRevision = 0, retiredPreview = Promise.resolve();
     const retirePreview = () => {
       previewRevision++;
@@ -285,7 +286,9 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const revision = ++previewRevision;
       await retiredPreview;
       if (session.ready.studioPreviewProtocolVersion !== 1) throw new Error(t("Update this project's SteamHarness CLI to run it in Studio Web."));
-      const mounted = await launcher.previewWeb(session.ready.url, 'project', session.botCredentialPreviewKey);
+      const source = new URL(session.ready.url);
+      if (chatPort) source.port = String(chatPort);
+      const mounted = await launcher.previewWeb(source.href, 'project', session.botCredentialPreviewKey);
       if (closed || revision !== previewRevision) { await mounted.dispose(); throw new Error(t('The project is no longer open.')); }
       return preview = mounted;
     };
@@ -311,7 +314,13 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const localAddress = new URL(session.ready.url);
       const botChats = sidebar?.viewType === 'studio.launchpadBotChat';
       if (botChats && session.ready.studioBotChatsVersion !== 1) {
-        throw new ChatUpgradeRequired();
+        const ready = session.ready;
+        if (!launcher.startLegacyLocalFrame || ready.studioBotChatsVersion !== undefined || ready.studioDetachProtocolVersion !== 1
+          || ready.projectAppearanceProtocolVersion !== 3 || !['0.2.20', '0.2.21'].includes(ready.installedCliVersion ?? '')) throw new ChatUpgradeRequired();
+        const adapter = await launcher.startLegacyLocalFrame(new URL(localAddress), { hideAccount: false, projectAppearance: false, botChat: true });
+        if (closed) { adapter.dispose(); throw new Error('Workflow workspace has closed.'); }
+        listeners.push(adapter);
+        chatPort = adapter.port; localAddress.port = String(chatPort);
       }
       const initialPreview = await mountPreview();
       const hideLegacyAccount = !account.platform && session.ready.systemAiConnectionProtocolVersion !== 2;

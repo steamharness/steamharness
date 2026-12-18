@@ -13,6 +13,7 @@ export interface WebReady {
   type: 'ready'; protocolVersion: number; hostProtocolVersion: number; url: string;
   assistantProtocolVersion?: number;
   studioBotChatsVersion?: number;
+  installedCliVersion?: string;
   studioDetachProtocolVersion?: number;
   localStorageVersion?: number;
   accountProtocolVersion?: number;
@@ -119,7 +120,7 @@ export interface Launcher {
   updateAnalysisProjects?(projects: Project[]): void;
   holdProjectReplacement?(directory: string, signal: AbortSignal, scope: import('./workflow-process-ipc').ProjectReplacementScope): Promise<{ dispose(): void }>;
   start(project: Project, surface: 'editor' | 'assistant', signal?: AbortSignal, options?: { resourceProjects?: string[]; embedded?: boolean; background?: boolean; backgroundBotCredentials?: BackgroundBotCredentialAccess }): Promise<WebSession>;
-  startLegacyLocalFrame?(origin: URL, options: { hideAccount: boolean; projectAppearance: boolean }): Promise<{ port: number; dispose(): void }>;
+  startLegacyLocalFrame?(origin: URL, options: { hideAccount: boolean; projectAppearance: boolean; botChat?: boolean }): Promise<{ port: number; dispose(): void }>;
   cliEntry(projectDir: string): Promise<string>;
   dispose(): void;
 }
