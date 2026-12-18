@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "14ee372e7f69e2535dd5a9452458e39582750b19",
+  "commit": "ce823ebf9939c7e7a3fdc4c4a494fa8108e3d3ab",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -274,6 +274,7 @@
     "0277-studio-native-bot-chat-start.patch": "b62b3e18d001a821023a1c1671f81d2ea81dad245761ba94727ad37f735edced",
     "0278-studio-fixed-bot-rail.patch": "4827791e414cd1c3bebb8e48f43a35d90b2fb280221775967bddc6e5229c841b",
     "0279-studio-bot-chat-action-overlay.patch": "8db0b775f928ac148d084bd847f6961aee79ed1d94741c75615dfec9666459d0",
-    "0280-studio-bot-chat-pins.patch": "12965f724f488d159ea844fbe936d897a50e643ff84d45e178b4210d37e8856b"
+    "0280-studio-bot-chat-pins.patch": "12965f724f488d159ea844fbe936d897a50e643ff84d45e178b4210d37e8856b",
+    "0281-studio-keep-bot-chats-alive.patch": "eba877994dd89f3d8f3ccf9abcc4f3c85a2cb83dc5740b22888cbacdcc697753"
   }
 }
