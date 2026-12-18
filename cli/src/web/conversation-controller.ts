@@ -10,7 +10,7 @@ import { credentialUnavailable, credentialUseSupported, parseBotCredentialUse, p
 import { credentialCaptureCard } from './bot-credential-capture-card';
 import { HistoryUpdates } from './history-pins';
 import {
-  applyOutputChunk, outputText, validateProjectValues, projectParameters, projectParamArgs, projectParamValue, resolvedProjectValues, projectFormValue, sessionRunning, messageSettled, conversationModelName, conversationMessageRequestId, archivedConversation,
+  applyOutputChunk, outputText, validateProjectValues, projectParameters, projectParamArgs, projectParamValue, resolvedProjectValues, projectFormValue, sessionRunning, messageSettled, conversationModelName, conversationMessageRequestId, archivedConversation, compactionInput,
   type ConversationSession, type ConversationMessage, type ConversationQueuedInput, type ConversationDraftUpdate, type Attachment,
   type Project, type Runtime, type Run, type ParamValues,
   type InputRequest, type ResolvedInput,
@@ -86,8 +86,9 @@ export class ConversationController {
   private disposed = false;
   private readonly reloading = new Map<string, Promise<void>>();
   private readonly removing = new Set<string>();
-  private readonly draining = new Map<string, ConversationQueuedInput>();
-  private readonly promoting = new Map<string, { id: string; done: Promise<void>; stopped?: boolean }>();
+  private readonly draining = new Map<string, { input: ConversationQueuedInput; done: Promise<void> }>();
+  private readonly promoting = new Map<string, { id: string; done: Promise<void> }>();
+  private readonly stopVersions = new WeakMap<ConversationSession, number>();
   private readonly isolating = new Map<string, Promise<ForkIsolation | undefined>>();
   private readonly agentWaiters = new Map<string, { ownerId: string; targetId?: number; requestId: string; promise: Promise<AgentSessionReceipt>; resolve(receipt: AgentSessionReceipt): void; reject(error: Error): void }>();
   private agentSave?: ReturnType<typeof setTimeout>;
@@ -176,7 +177,7 @@ export class ConversationController {
     if (!agent || !anchor || !messageSettled(anchor) || anchor.recovering) return false;
     if (agent.foreground || agent.contexts.some(context => context.foreground) || agent.tasks.length || agent.turns.some(pendingAgentInput)) return false;
     return !this.sessions.some(session => (session.agentOwnerId ?? session.id) === task.sessionId
-      && (session.agentCommands?.length || session.messages.some(message => message.pendingInput || message.submittingInput || message.cancelRequested || message.recovering)));
+      && (session.agentCommands?.length || this.admitted(session) || session.messages.some(message => message.pendingInput || message.submittingInput || message.cancelRequested || message.recovering)));
   }
   /** Park only idle, resumable workers. Their final save still needs the execution lease. */
   parkIdleAgent(id: string): Promise<void> | undefined {
@@ -391,13 +392,28 @@ export class ConversationController {
       { id: globalThis.crypto.randomUUID(), role: 'assistant', content, status: 'success', createdAt: now });
     entry.updatedAt = now; this.changed(); await this.persist();
   }
+  // Stop can arrive while a save or configuration change is still awaiting I/O,
+  // before there is an Agent command waiter to reject.
+  private stopGuard(entry: ConversationSession): () => void {
+    const version = this.stopVersions.get(entry);
+    return () => {
+      if (this.stopVersions.get(entry) !== version) throw Object.assign(new Error(t('Stopped')), { code: 'AGENT_COMMAND_CANCELLED' });
+    };
+  }
   async send(input: Omit<ConversationQueuedInput, 'id' | 'createdAt'>, entry = this.current, preserveDraft = false, requestId?: string, mode: 'steer' | 'followUp' | 'reject' = 'followUp', editingQueueId?: string): Promise<void> {
     this.assertCurrentEngine(entry);
     if (this.options.canStart?.() === false) throw new Error(t('Project data is unavailable. Follow the Server setup guidance and choose Check again.'));
     const parameters = projectParameters(this.project, input.entrypointId);
     validateProjectValues(parameters.fields, input.params, input.states);
     if (this.disposed || this.removing.has(entry.id) || !this.sessions.includes(entry)) { throw new Error(t("Conversation no longer exists.")); }
+    const checkStop = this.stopGuard(entry);
     const isolation = await this.ensureIndependentFork(entry);
+    checkStop();
+    const draining = this.draining.get(entry.id);
+    const fromQueue = draining?.input === input;
+    if (draining && !fromQueue && (draining.input.requestId ?? draining.input.id) === requestId) return draining.done;
+    const promotion = this.promoting.get(entry.id);
+    if (mode === 'followUp' && promotion && promotion.id === requestId) return promotion.done;
     if (isolation) input = forkReferences(input, isolation);
     if (this.project.projectType !== 'bot' && input.text) { this.rawArgs(input.text); }
     if (this.project.projectType === 'bot' && !input.text.trim() && !input.attachments.length && !input.references?.length) { return; }
@@ -410,12 +426,13 @@ export class ConversationController {
     if (this.project.conversation?.durable?.enabled && (entry.agent || entry.activeRunId || entry.agentOwnerId)) {
       const owner = this.owner(entry);
       if (owner.agentInterrupted) await this.agentCommand(owner.id, { type: 'snapshot', requestId: `interrupt:${id}` });
+      checkStop();
       if (owner.messages.some(message => message.pendingInput)) throw new Error(t("Awaiting confirmation"));
       const folderBotProfile = this.options.folderBotProfile?.();
       const configChanged = this.inputConfigurationChanged(owner, input, folderBotProfile);
       delete queued.configurationPending;
       delete queued.hostQueued;
-      if (mode === 'followUp' && (this.promoting.has(entry.id) || this.agentBusy(entry) || !this.draining.has(entry.id) && entry.queuedInputs?.length && (editingId || this.queueCanContinue(entry)))) {
+      if (mode === 'followUp' && (this.promoting.has(entry.id) || this.agentBusy(entry) || !fromQueue && (draining || entry.queuedInputs?.length && (editingId || this.queueCanContinue(entry))))) {
         if (!this.project.conversation?.inputQueue?.enabled) throw new Error(t('The current session is running.'));
         queued.hostQueued = true;
         if (configChanged) queued.configurationPending = true;
@@ -434,14 +451,17 @@ export class ConversationController {
           this.changed(); await this.persist(); return;
         }
         await this.reloadConfiguration(owner, true);
+        checkStop();
       }
       const planIndex = args.indexOf('--plan');
       const planning = planIndex >= 0 && args[planIndex + 1] !== 'false';
       const forkEffort = !planning && await this.configureForkEffort(entry, owner, input, args, id);
+      checkStop();
       if (planning || (!forkEffort && this.workflowSettingsChanged(owner, input.entrypointId, args))) {
         if (!owner.agent || agentWorkActive(owner)) throw new Error(t('Wait for active tasks before changing session settings.'));
         if (entry !== owner) throw new Error(t('Change workflow settings in the main conversation.'));
         await this.retireAgentOwner(owner);
+        checkStop();
         if (planning) {
           // Each Plan input needs a workflow that can pause, even after another Plan turn.
           if (!preserveDraft) entry.draft = { text: '', attachments: [] };
@@ -455,7 +475,7 @@ export class ConversationController {
         owner.agentParameters.allowBotArtifactPublish = input.allowBotArtifactPublish;
         owner.agentParameters.allowBotCredentialInput = input.allowBotCredentialInput;
       }
-      if (!input.references?.length && !input.attachments.length && (input.text === '/compact' || input.text === '/summarize')) {
+      if (compactionInput(input)) {
         await this.agentCommand(entry.id, { type: 'compact', requestId: queued.id }, undefined, input.configurationSelection);
       } else {
         // The running Agent transport takes image bytes only; other files remain readable by path.
@@ -1071,7 +1091,9 @@ export class ConversationController {
     if (!entry || this.disposed) throw new Error(t("Conversation no longer exists."));
     this.assertCurrentEngine(entry);
     const previousTarget = entry.agentConversationId ?? (this.isolating.has(entry.id) ? entry.forkSource?.agentConversationId : undefined);
+    const checkStop = command.type === 'cancel' ? undefined : this.stopGuard(entry);
     const isolation = await this.ensureIndependentFork(entry);
+    checkStop?.();
     if (isolation) {
       command = { ...forkReferences(command, isolation), ...(command.targetId === previousTarget ? { targetId: undefined } : {}) };
       if (attachments) attachments = forkReferences(attachments, isolation);
@@ -1085,6 +1107,7 @@ export class ConversationController {
     if (stored && !isDeepStrictEqual(stored.command, prepared)) throw new Error('The requestId was used for another command.');
     if (!stored) (entry.agentCommands ??= []).push({ command: prepared, scopeId: entry.id, attachments });
     await this.persist();
+    checkStop?.();
     const key = JSON.stringify([owner.id, prepared.targetId ?? null, command.requestId]);
     const existingWaiter = this.agentWaiters.get(key);
     if (existingWaiter) return existingWaiter.promise;
@@ -1160,7 +1183,7 @@ export class ConversationController {
     if (existing) return existing;
     if (this.disposed || !owner.agent || !owner.agentParameters || !force && !this.settingsChanged(owner) && owner.agentParameters.configurationRevision === this.options.configurationRevision?.()
       || agentWorkActive(owner)
-      || this.sessions.some(entry => (entry.agentOwnerId ?? entry.id) === owner.id && entry.messages.some(message => message.pendingInput))) return Promise.resolve();
+      || this.sessions.some(entry => (entry.agentOwnerId ?? entry.id) === owner.id && (this.admitted(entry) || entry.messages.some(message => message.pendingInput)))) return Promise.resolve();
     // Defer cancellation until the snapshot's receipts have been acknowledged.
     const reload = Promise.resolve().then(async () => {
       const paused = owner.queuePaused;
@@ -1319,20 +1342,24 @@ export class ConversationController {
     const input = entry.queuedInputs?.shift();
     if (input) {
       if (this.project.conversation?.durable?.enabled) {
-        this.draining.set(entry.id, input); const queued = { ...input, hostQueued: true }; delete input.hostQueued; delete input.configurationPending;
-        return this.send(input, entry, true, input.requestId ?? input.id).catch(error => {
+        const queued = { ...input, hostQueued: true }; delete input.hostQueued; delete input.configurationPending;
+        const done = this.send(input, entry, true, input.requestId ?? input.id).catch(error => {
           if (entry.messages.some(message => conversationMessageRequestId(message) === (queued.requestId ?? queued.id))) return;
           if (!entry.queuedInputs?.some(item => item.id === queued.id)) (entry.queuedInputs ??= []).unshift(queued);
-          entry.queuePaused = true; this.options.log(String(error));
+          entry.queuePaused = true; throw error;
         }).finally(() => { this.draining.delete(entry.id); this.changed(); void this.persist().catch(error => this.options.log(String(error))); this.drain(entry); });
+        this.draining.set(entry.id, { input, done });
+        // Background draining logs a failure. An overlapping Send now needs the original rejection.
+        return done.catch(error => this.options.log(String(error)));
       }
       try { this.start(entry, input); }
       catch (error) { entry.queuedInputs!.unshift(input); this.options.log(String(error)); this.changed(); }
     }
   }
   async stop(entry = this.current, requestId: string = globalThis.crypto.randomUUID()): Promise<void> {
-    for (const [id, action] of this.promoting) {
-      if (id === entry.id || this.sessions.some(session => session.id === id && session.agentOwnerId === entry.id)) action.stopped = true;
+    for (const session of this.sessions) {
+      if (session !== entry && session.agentOwnerId !== entry.id) continue;
+      this.stopVersions.set(session, (this.stopVersions.get(session) ?? 0) + 1);
     }
     return this.stopRun(entry, requestId);
   }
@@ -1710,6 +1737,8 @@ export class ConversationController {
   }
   async promoteQueued(id: string, entry = this.current, requestId: string = globalThis.crypto.randomUUID()): Promise<void> {
     this.assertCurrentEngine(entry);
+    const draining = this.draining.get(entry.id);
+    if (draining && (draining.input.id === id || draining.input.requestId === id)) return draining.done;
     const active = this.promoting.get(entry.id);
     if (active) {
       if (active.id === id) return active.done;
@@ -1718,18 +1747,19 @@ export class ConversationController {
     const done = this.sendQueuedNow(id, entry, requestId);
     this.promoting.set(entry.id, { id, done });
     try { await done; }
-    finally { this.promoting.delete(entry.id); this.drain(entry); }
+    finally { this.promoting.delete(entry.id); }
+    this.drain(entry);
   }
   private async sendQueuedNow(id: string, entry: ConversationSession, requestId: string): Promise<void> {
+    const checkStop = this.stopGuard(entry);
     await this.ensureIndependentFork(entry);
-    if (this.promoting.get(entry.id)?.stopped) throw new Error(t('Stopped'));
+    checkStop();
     const findInput = () => entry.queuedInputs?.find(input => input.id === id || input.requestId === id);
     const selected = findInput();
     const inputId = selected?.requestId ?? selected?.id ?? id;
     const alreadySent = () => entry.messages.some(message => conversationMessageRequestId(message) === inputId);
     if (!selected) {
-      const draining = this.draining.get(entry.id);
-      if (alreadySent() || this.admitted(entry, inputId) || draining?.id === id || draining?.requestId === id) return;
+      if (alreadySent() || this.admitted(entry, inputId)) return;
       throw new Error(t('Queued message no longer exists.'));
     }
     if (this.options.canStart?.() === false) throw new Error(t('Project data is unavailable. Follow the Server setup guidance and choose Check again.'));
@@ -1753,7 +1783,7 @@ export class ConversationController {
     } else if (entry.activeRunId || entry.messages.some(message => message.pendingInput || message.cancelRequested || message.recovering)) {
       await this.stopRun(entry);
     }
-    if (this.promoting.get(entry.id)?.stopped) throw new Error(t('Stopped'));
+    checkStop();
     if (this.disposed || this.removing.has(entry.id) || !this.sessions.includes(entry)) throw new Error(t('Conversation no longer exists.'));
     // Cancellation can stream new snapshots, replacing the queue array or admitting this input.
     const input = findInput();
@@ -1778,6 +1808,8 @@ export class ConversationController {
       }
     } catch (error) {
       if (alreadySent()) return;
+      // A previous success must not silently retry this failed manual submission as a follow-up.
+      entry.queuePaused = true;
       const latest = entry.queuedInputs ??= [];
       if (!latest.some(item => item.id === input.id)) latest.splice(Math.min(index, latest.length), 0, input);
       this.changed(); await this.persist(); throw error;

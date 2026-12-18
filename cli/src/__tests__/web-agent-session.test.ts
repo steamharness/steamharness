@@ -2155,6 +2155,57 @@ it('sends new input after stopping even when old presentation metadata has no ad
   await f.finish();
 });
 
+it('reports the actual failure when Send now catches an automatic dispatch in flight', async () => {
+  const f = fixture(); await f.start('placed'); const entry = f.controller.current;
+  let reject!: (error: Error) => void;
+  vi.mocked(f.runtime.agentControl!).mockImplementation(() => new Promise((_, fail) => { reject = fail; }));
+  await f.controller.send({ text: 'Next', params: { model: 'one' }, attachments: [] }, entry, true, 'next');
+  f.emit({ ...f.snapshot(), revision: 2 });
+  await vi.waitFor(() => expect(f.runtime.agentControl).toHaveBeenCalledOnce());
+  const promotion = f.controller.promoteQueued('next', entry, 'click');
+  const result = expect(promotion).rejects.toThrow('Admission failed');
+  reject(new Error('Admission failed'));
+  await result;
+  await vi.waitFor(() => expect(entry.queuePaused).toBe(true));
+  expect(entry.queuedInputs?.map(input => input.id)).toEqual(['next']);
+  expect(f.runtime.agentControl).toHaveBeenCalledOnce();
+  await f.finish();
+});
+
+it('does not park or reconfigure an acknowledged input before its first turn snapshot', async () => {
+  let revision = 0;
+  const f = fixture(() => revision); await f.start(); const entry = f.controller.current;
+  f.runtime.suspend = vi.fn();
+  vi.mocked(f.runtime.agentControl!).mockResolvedValue({ requestId: 'next', conversationId: 1, status: 'accepted', submissionId: 4 });
+  await f.controller.send({ text: 'Next', params: { model: 'one' }, attachments: [] }, entry, true, 'next');
+  expect(f.controller.reloadBusy).toBe(true);
+  expect(f.controller.parkIdleAgent(entry.id)).toBeUndefined();
+  revision++; f.controller.configurationChanged(); await Promise.resolve();
+  expect(f.runtime.cancel).not.toHaveBeenCalled(); expect(f.runtime.suspend).not.toHaveBeenCalled();
+  const initial = f.snapshot();
+  f.emit({ ...initial, revision: 2, turns: [...initial.turns, { requestId: 'next', prompt: 'Next', conversationId: 1,
+    status: 'done', mode: 'followUp', epoch: 0, entryId: 3, answerId: 4, items: [] }] });
+  await vi.waitFor(() => expect(f.runtime.cancel).toHaveBeenCalledOnce());
+  await f.controller.idle();
+});
+
+it('does not deliver a promoted input when Stop arrives during the command checkpoint', async () => {
+  const f = fixture(); await f.start(); const entry = f.controller.current;
+  entry.queuePaused = true;
+  entry.queuedInputs = [{ id: 'next', text: 'Next', params: { model: 'one' }, attachments: [], createdAt: 1, hostQueued: true }];
+  let release!: () => void;
+  f.save.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+  vi.mocked(f.runtime.agentControl!).mockResolvedValue({ requestId: 'next', conversationId: 1, status: 'accepted', submissionId: 4 });
+  const promotion = f.controller.promoteQueued('next', entry, 'click');
+  await vi.waitFor(() => expect(entry.agentCommands?.[0].command.type).toBe('submit'));
+  const result = expect(promotion).rejects.toMatchObject({ code: 'AGENT_COMMAND_CANCELLED' });
+  const stop = f.controller.stop(entry);
+  release(); await Promise.all([stop, result]);
+  expect(f.runtime.agentControl).not.toHaveBeenCalled(); expect(f.runtime.run).toHaveBeenCalledOnce();
+  expect(entry.queuedInputs?.map(input => input.id)).toEqual(['next']);
+  expect(entry.agentCommands).toEqual([]);
+});
+
 it('holds the next queued input until the acknowledged follow-up appears and finishes', async () => {
   const f = fixture(); await f.start('placed'); const owner = f.controller.current, initial = f.snapshot();
   const control = vi.mocked(f.runtime.agentControl!);
@@ -2210,6 +2261,26 @@ it('holds concurrent follow-ups while an actual submit command is still awaiting
   expect(f.runtime.agentControl).toHaveBeenCalledOnce();
   expect(owner.queuedInputs).toMatchObject([{ requestId: 'next-follow-up', hostQueued: true }]);
   accept(); await first; await f.finish();
+});
+
+it('keeps a failed Send now queued for explicit retry when the preceding reply completed successfully', async () => {
+  const f = fixture(); await f.start('placed'); const entry = f.controller.current;
+  await f.controller.send({ text: 'Priority', params: { model: 'one' }, attachments: [] }, entry, true, 'priority');
+  const control = vi.mocked(f.runtime.agentControl!);
+  control.mockRejectedValue(new Error('Admission failed'));
+  // The terminal snapshot schedules automatic draining in the same tick as the click.
+  f.emit({ ...f.snapshot(), revision: 2 });
+  await expect(f.controller.promoteQueued('priority', entry, 'click')).rejects.toThrow('Admission failed');
+  await new Promise(resolve => setImmediate(resolve));
+  expect(control).toHaveBeenCalledOnce();
+  expect(entry.queuePaused).toBe(true);
+  expect(entry.queuedInputs?.map(input => input.id)).toEqual(['priority']);
+  control.mockResolvedValueOnce({ requestId: 'priority', conversationId: 1, status: 'accepted', submissionId: 4 });
+  await f.controller.promoteQueued('priority', entry, 'click');
+  const expected = expect.objectContaining({ type: 'submit', requestId: 'priority', mode: 'reject' });
+  expect(control.mock.calls.map(([, command]) => command)).toEqual([expected, expected]);
+  expect(entry.queuedInputs).toEqual([]);
+  await f.finish();
 });
 
 it('preserves old host queues across snapshots and restores a failed manual send into the latest queue array', async () => {

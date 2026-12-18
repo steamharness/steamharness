@@ -366,6 +366,18 @@ export function conversationMessageRequestId(message: ConversationMessage): stri
   return message.sessionRequestId ?? message.input?.requestId ?? agentInput ?? message.id?.replace(/^steer:/, '');
 }
 
+export function compactionInput(input: Pick<ConversationQueuedInput, 'text' | 'attachments' | 'references'>): boolean {
+  return !input.references?.length && !input.attachments.length && (input.text === '/compact' || input.text === '/summarize');
+}
+
+// Compaction creates a task, not a user message and assistant reply.
+export function compactionAccepted(session: ConversationSession, input: ConversationQueuedInput, id: string): boolean {
+  const agent = session.agent;
+  return !!agent && compactionInput(input) && agent.receipts.some(receipt => receipt.requestId === id
+    && receipt.conversationId === (session.agentConversationId ?? agent.conversationId)
+    && receipt.status === 'accepted' && receipt.taskId !== undefined && receipt.submissionId === undefined);
+}
+
 export function sessionRunning(session: ConversationSession): boolean {
   if (session.agentInterrupted || session.recoveryPaused) return false;
   if (!session.agent) return !!session.activeRunId;
