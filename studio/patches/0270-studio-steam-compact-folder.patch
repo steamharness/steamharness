@@ -1,0 +1,194 @@
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index dcc91313d9ceb9d7a5508555df4350b9ac641b41..3b272f40ec21f2c4a18a5625984d02ce475e6d69 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -230,6 +230,25 @@
+ 	.monaco-workbench .studio-steam-window-chrome:not(.studio-rail-open) .studio-project-avatar { width: 18px; height: 18px; }
+ }
+ 
++/* Count only usable width in the caption queries, excluding native traffic lights. */
++.monaco-workbench .studio-steam-window-chrome.studio-folder-chrome { padding-inline: 8px; gap: 6px; }
++.monaco-workbench.mac:not(.web):not(.fullscreen) .studio-steam-window-chrome.studio-folder-chrome { padding-left: calc(8px + 70px / var(--zoom-factor, 1)); }
++.monaco-workbench.mac:not(.web):not(.fullscreen) .studio-steam-window-chrome.studio-folder-chrome .studio-project-caption { margin-left: 0; }
++.monaco-workbench .studio-folder-chrome .studio-mode-switcher { flex-shrink: 0; }
++@container studio-caption (max-width: 176px) {
++	.monaco-workbench .studio-folder-chrome .studio-project-name { gap: 0; }
++	.monaco-workbench .studio-folder-chrome .studio-project-label { width: 0; }
++}
++@container studio-caption (max-width: 159px) {
++	.monaco-workbench .studio-folder-chrome:has(.studio-project-menu:not(:empty)) .studio-project-search { display: none; }
++}
++@container studio-caption (max-width: 129px) {
++	.monaco-workbench .studio-folder-chrome .studio-project-search { display: none; }
++}
++@container studio-caption (max-width: 97px) {
++	.monaco-workbench .studio-folder-chrome .studio-project-caption { display: none; }
++}
++
+ .monaco-workbench :is(.studio-steam-window-chrome, .studio-rail-slot) button:focus-visible,
+ .monaco-workbench .studio-steam-toggle-tools:focus-visible,
+ .monaco-workbench .studio-steam-tool:focus-visible {
+diff --git a/src/vs/workbench/browser/parts/studioMode.ts b/src/vs/workbench/browser/parts/studioMode.ts
+index 89c78713e33cf2cb55bf5bba0637aa5fafedd336..aa3e97facafd2f0e9859566250f361107d3a64b8 100644
+--- a/src/vs/workbench/browser/parts/studioMode.ts
++++ b/src/vs/workbench/browser/parts/studioMode.ts
+@@ -256,6 +256,8 @@ export class StudioModeSwitcher extends Disposable {
+ 		};
+ 		const positionMode = (): number => {
+ 			const active = studioModeState.steam;
++			const folderChrome = active && studioModeState.state.kind === 'folder';
++			dock.classList.toggle('studio-folder-chrome', folderChrome);
+ 			const win = getWindow(dock);
+ 			const side = !active && layout.isVisible(Parts.SIDEBAR_PART) ? layout.getContainer(win, Parts.SIDEBAR_PART) : undefined;
+ 			const editor = active ? layout.getContainer(win, Parts.EDITOR_PART) : undefined;
+@@ -304,7 +306,10 @@ export class StudioModeSwitcher extends Disposable {
+ 				// Always advertise the title-row inset, even while the menu owns the controls.
+ 				// The frame can then collapse immediately without waiting for a round trip.
+ 				const preferred = menuWidth === undefined ? 244 : 340;
+-				const compactWidth = Math.max(0, Math.min(preferred, projectWidth - rightInset - 8, Math.floor(projectWidth * 0.55)));
++				// A narrow folder already shows its path below the title row, so the
++				// window controls can use the whole row without covering a project title.
++				const available = Math.max(0, projectWidth - rightInset - 8);
++				const compactWidth = Math.min(preferred, available, folderChrome ? projectWidth : Math.floor(projectWidth * 0.55));
+ 				dock.style.width = `${expanded && menuWidth ? menuWidth - 1 : compactWidth}px`;
+ 				return compactWidth;
+ 			} else {
+diff --git a/src/vs/workbench/contrib/studioMode/browser/media/studioFolder.css b/src/vs/workbench/contrib/studioMode/browser/media/studioFolder.css
+index 3dba2c1b674e0ac44709feb5aed1c3c41fa93fd1..811e2a688f8549394fad10685f5cd4ea3c10cc82 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/media/studioFolder.css
++++ b/src/vs/workbench/contrib/studioMode/browser/media/studioFolder.css
+@@ -46,6 +46,7 @@
+ }
+ .studio-folder .sf-views, .studio-folder .sf-toolbar > button, .studio-folder .sf-crumbs > * { flex: none; }
+ .studio-folder .sf-toolbar > button, .studio-folder .sf-views button { display: grid; place-items: center; width: 29px; height: 28px; padding: 0; }
++.studio-folder .sf-toolbar > .sf-folderOptions { display: none; }
+ .studio-folder button:disabled { opacity: .38; cursor: default; }
+ .studio-folder button:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground); }
+ .studio-folder button:focus-visible, .studio-folder .sf-search:focus-within { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+@@ -116,4 +117,24 @@
+ @container (max-width: 510px) {
+ 	.studio-folder :is(.sf-columns, .sf-item) { grid-template-columns: minmax(0, 1fr) 86px; }
+ 	.studio-folder :is(.sf-columns, .sf-item) .sf-modified { display: none; }
++	.studio-folder:not(.sf-icons) .sf-label:has(.sf-extension) { display: flex; }
++	.studio-folder .sf-stem { overflow: hidden; text-overflow: ellipsis; }
++	.studio-folder .sf-extension { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
++}
++@container (max-width: 420px) {
++	.studio-folder header { padding: 0; }
++	.studio-folder header > * { display: none !important; }
++}
++@container (max-width: 340px) {
++	.studio-folder .sf-toolbar { display: grid; grid-template-columns: repeat(3, 26px) minmax(0, 1fr) 28px; gap: 5px 3px; padding: 6px 8px; }
++	.studio-folder .sf-toolbar > button { width: 100%; }
++	.studio-folder .sf-crumbs { margin: 0; }
++	.studio-folder .sf-search { grid-column: 1 / -2; width: 100%; margin: 0; }
++	.studio-folder .sf-toolbar > :is(.sf-showDotFiles, .sf-sort, .sf-views) { display: none; }
++	.studio-folder .sf-toolbar > .sf-folderOptions { display: grid; }
++	.studio-folder :is(.sf-columns, .sf-item) { grid-template-columns: minmax(0, 1fr); }
++	.studio-folder :is(.sf-columns, .sf-item) .sf-size { display: none; }
++	.studio-folder .sf-viewport, .studio-folder .sf-columns { margin-inline: 5px; }
++	.studio-folder .sf-columns button, .studio-folder .sf-item > .sf-name, .studio-folder footer { padding-inline: 7px; }
++	.studio-folder:not(.sf-icons) .sf-name { gap: 6px; }
+ }
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioFolderEditor.ts b/src/vs/workbench/contrib/studioMode/browser/studioFolderEditor.ts
+index f2f234ee0c2b6137078c9068c14f03e32d19db5e..788d0b59c69c60fea039cac17d407c2d86c0c8c4 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioFolderEditor.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioFolderEditor.ts
+@@ -6,7 +6,7 @@
+ import './media/studioFolder.css';
+ import { addDisposableListener, Dimension, getWindow } from '../../../../base/browser/dom.js';
+ import { StandardMouseEvent } from '../../../../base/browser/mouseEvent.js';
+-import { toAction } from '../../../../base/common/actions.js';
++import { Separator, SubmenuAction, toAction } from '../../../../base/common/actions.js';
+ import { RunOnceScheduler } from '../../../../base/common/async.js';
+ import { CancellationToken } from '../../../../base/common/cancellation.js';
+ import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
+@@ -71,7 +71,7 @@ class StudioFolderEditor extends EditorPane {
+ 			this.browser.value = this.instantiation.createInstance(FolderBrowser, this.host, folders[0]);
+ 		}
+ 	}
+-	layout(size: Dimension): void { this.host.style.height = `${size.height}px`; this.browser.value?.render(); }
++	layout(size: Dimension): void { this.host.style.height = `${size.height}px`; this.browser.value?.layout(); }
+ 	override clearInput(): void { this.browser.clear(); super.clearInput(); }
+ 	override focus(): void { this.browser.value?.focus(); }
+ }
+@@ -148,10 +148,12 @@ class FolderBrowser extends Disposable {
+ 		search.append(icon('search'), this.filter);
+ 		const views = element('div', 'sf-views');
+ 		views.append(control('list', 'list-flat', () => this.switchView(false)), control('grid', 'table', () => this.switchView(true)));
++		const options = control('folderOptions', 'ellipsis', () => this.optionsMenu());
++		options.setAttribute('aria-haspopup', 'menu');
+ 		toolbar.append(control('back', 'chevron-left', () => this.history('back')), control('forward', 'chevron-right', () => this.history('forward')),
+ 			control('up', 'arrow-up', () => this.up()), this.crumbs, control('refresh', 'refresh', () => this.refresh.schedule(0)),
+-			search, control('showDotFiles', 'eye', () => { this.preferences.showDotFiles = !this.preferences.showDotFiles; this.update(0); }),
+-			control('sort', 'sort-precedence', () => this.sortMenu()), views);
++			search, control('showDotFiles', 'eye', () => this.toggleDotFiles()),
++			control('sort', 'sort-precedence', () => this.menu.showContextMenu({ getAnchor: () => this.controls.get('sort')!, getActions: () => this.sortActions() })), views, options);
+ 		for (const id of columns) {
+ 			const column = button(this.labels[id], '', () => this.sort(id), `sf-${id}`);
+ 			column.append(icon('chevron-up')); this.header.append(column);
+@@ -185,6 +187,11 @@ class FolderBrowser extends Disposable {
+ 
+ 	focus(): void { this.viewport.focus({ preventScroll: true }); }
+ 
++	layout(): void {
++		this.crumbs.scrollLeft = this.crumbs.scrollWidth;
++		this.render();
++	}
++
+ 	private save(): void {
+ 		this.storage.store(stateKey, { ...this.preferences, path: this.position.path, selected: this.position.selected, scroll: this.viewport.scrollTop }, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+ 	}
+@@ -309,10 +316,24 @@ class FolderBrowser extends Disposable {
+ 		});
+ 	}
+ 
+-	private sortMenu(): void {
+-		this.menu.showContextMenu({ getAnchor: () => this.controls.get('sort')!,
+-			getActions: () => columns.map(id => toAction({ id: `studio.folder.sort.${id}`, label: this.labels[id],
+-				checked: this.preferences.sort === id, run: () => this.sort(id) })) });
++	private toggleDotFiles(): void {
++		this.preferences.showDotFiles = !this.preferences.showDotFiles;
++		this.update(0);
++	}
++
++	private optionsMenu(): void {
++		this.menu.showContextMenu({ getAnchor: () => this.controls.get('folderOptions')!, getActions: () => [
++			toAction({ id: 'studio.folder.list', label: this.labels.list, checked: !this.preferences.grid, run: () => this.switchView(false) }),
++			toAction({ id: 'studio.folder.grid', label: this.labels.grid, checked: this.preferences.grid, run: () => this.switchView(true) }),
++			new Separator(),
++			new SubmenuAction('studio.folder.sort', this.labels.sort, this.sortActions()),
++			toAction({ id: 'studio.folder.showDotFiles', label: this.labels.showDotFiles, checked: this.preferences.showDotFiles, run: () => this.toggleDotFiles() }),
++		] });
++	}
++
++	private sortActions() {
++		return columns.map(id => toAction({ id: `studio.folder.sort.${id}`, label: this.labels[id],
++			checked: this.preferences.sort === id, run: () => this.sort(id) }));
+ 	}
+ 
+ 	private sort(id: SortColumn): void {
+@@ -387,7 +408,7 @@ class FolderBrowser extends Disposable {
+ 	private clearRows(): void { this.rows.clear(); this.canvas.replaceChildren(); }
+ 
+ 	// Both layouts virtualize by row. Keep the same DOM nodes across mouse clicks and metadata updates.
+-	render(scroll?: number): void {
++	private render(scroll?: number): void {
+ 		this.perRow = this.preferences.grid ? Math.max(1, Math.floor(this.viewport.clientWidth / 124)) : 1;
+ 		this.canvas.style.height = `${Math.ceil(this.visible.length / this.perRow) * this.rowHeight}px`;
+ 		if (scroll !== undefined) { this.viewport.scrollTop = scroll; }
+@@ -422,7 +443,13 @@ class FolderBrowser extends Disposable {
+ 			? element('span', 'sf-icon ' + getIconClasses(this.models, this.languages, item.resource, item.directory ? FileKind.FOLDER : FileKind.FILE).join(' '))
+ 			: icon(item.directory ? 'folder' : 'file');
+ 		glyph.classList.add('sf-icon');
+-		const name = element('span', 'sf-name'); name.append(glyph, element('span', 'sf-label', item.name));
++		const name = element('span', 'sf-name');
++		const label = element('span', 'sf-label');
++		const dot = item.directory ? -1 : item.name.lastIndexOf('.');
++		if (dot > 0 && dot < item.name.length - 1) {
++			label.append(element('span', 'sf-stem', item.name.slice(0, dot)), element('span', 'sf-extension', item.name.slice(dot)));
++		} else { label.textContent = item.name; }
++		name.append(glyph, label);
+ 		row.append(name, element('span', 'sf-modified'), element('span', 'sf-type', item.type), element('span', 'sf-size'));
+ 		this.canvas.append(row); this.rows.set(item, row); this.metadata(item);
+ 		return row;
