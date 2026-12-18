@@ -164,7 +164,7 @@ async function kanbanUsage(root: string, entry: ProjectEntry, entries: readonly 
   } catch { return unavailable; }
 }
 
-async function readDatabase<T>(base: string, file: string, missing: T, query: (db: DatabaseSync) => T, counted?: Set<string>): Promise<T> {
+export async function readDatabase<T>(base: string, file: string, missing: T, query: (db: DatabaseSync) => T, counted?: Set<string>): Promise<T> {
   const info = await beneath(base, file);
   const sidecars = ['-wal', '-shm', '-journal'].map(suffix => file + suffix);
   const [wal, shm, journal] = await Promise.all(sidecars.map(sidecar => beneath(base, sidecar)));

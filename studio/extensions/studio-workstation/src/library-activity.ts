@@ -32,11 +32,11 @@ function processAlive(pid: unknown): boolean {
   catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
 }
 
-interface ActivityRun { id: string; changedAt: number; running: boolean }
+interface ActivityRun { id: string; changedAt: number; running: boolean; sessionId?: string; waiting: boolean }
 interface EntryActivity { pid: number; directory?: string; identifiedByRuntime: boolean; runs: ActivityRun[] }
 type LegacyDirectory = (projectId: string, pid: number) => Promise<string | undefined>;
 
-function directoryKey(directory: string): string {
+export function directoryKey(directory: string): string {
   const absolute = path.resolve(directory);
   return process.platform === 'win32' ? absolute.toLowerCase() : absolute;
 }
@@ -48,7 +48,7 @@ async function projectDirectory(uri: string): Promise<string | undefined> {
   } catch { return undefined; }
 }
 
-async function readEntryActivity(root: string, project: string, entry: string, now: number, legacyDirectory?: LegacyDirectory): Promise<EntryActivity[]> {
+export async function readEntryActivity(root: string, project: string, entry: string, now: number, legacyDirectory?: LegacyDirectory): Promise<EntryActivity[]> {
   const directory = path.join(root, 'entries', entry, 'activity');
   const files = await readdir(directory, { withFileTypes: true }).catch(() => []);
   const activity: EntryActivity[] = [];
@@ -67,7 +67,8 @@ async function readEntryActivity(root: string, project: string, entry: string, n
       for (const run of lease.runs) {
         // History-only observations have no run transition from this process.
         if (typeof run?.id !== 'string' || typeof run.status !== 'string' || !Number.isFinite(run.changedAt) || run.changedAt > lease.updatedAt + 5_000) continue;
-        runs.push({ id: run.id, changedAt: run.changedAt, running: run.status === 'running' });
+        runs.push({ id: run.id, changedAt: run.changedAt, running: run.status === 'running', waiting: run.status === 'waiting_for_input',
+          sessionId: typeof run.sessionId === 'string' && uuid.test(run.sessionId) ? run.sessionId : undefined });
       }
       if (runs.length) activity.push({ pid: lease.pid, directory: origin === undefined ? undefined : directoryKey(origin), identifiedByRuntime: origin !== undefined, runs });
     } catch { /* A partial, malformed, or retired lease does not prove activity. */ }

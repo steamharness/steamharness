@@ -45,6 +45,7 @@ import { canAccessBotCredentialStorage } from './bot-credential-metadata';
 import { createBotCredentialTargetResolver } from './bot-credential-list';
 import { registerWebBotCredentialManagement } from './bot-credential-management';
 import { registerBotManagementView } from './bot-management-view';
+import { createBotChatRuntime } from './bot-chat-runtime';
 import { localAccountDirectory, localDataHome, localProjectDirectory, prepareLocalDirectory, readProjectDeclarationFromDirectory } from '@steamharness/project-manifest/node';
 import { PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
 import type { AccountWorkspace } from './account-workspace-data';
@@ -309,12 +310,11 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const credentialOwner = () => account.workspace?.()?.owner ?? null;
   const credentialFolderTrusted = (directory: string) => vscode.commands.executeCommand<boolean>(browser ? 'studio.internalIsWebBotFolderTrusted'
     : 'studio.internalSidebarProjectTrust', vscode.Uri.file(directory).toString(), false);
+  const chatTarget = { assistantId: DEVELOPER_ASSISTANT_PROJECT_ID, isBuiltinProjectDirectory, localAssistantDirectory: assistantDirectory,
+    resolveManaged: account.platform ? (uri: string) => vscode.commands.executeCommand<ManagedUsageTarget | undefined>('studio.internalResolveFolderBotUsage', uri) : undefined,
+    trusted: credentialFolderTrusted };
   if (desktop || browser) context.subscriptions.push(registerBotManagementView(context, { captureScope,
-    currentOwner: () => account.workspace?.()?.owner ?? null,
-    target: { assistantId: DEVELOPER_ASSISTANT_PROJECT_ID, isBuiltinProjectDirectory, localAssistantDirectory: assistantDirectory,
-      resolveManaged: account.platform ? uri => vscode.commands.executeCommand<ManagedUsageTarget | undefined>('studio.internalResolveFolderBotUsage', uri) : undefined,
-      trusted: credentialFolderTrusted,
-    },
+    currentOwner: credentialOwner, target: chatTarget,
   }));
   const resolveCredentialTarget = createBotCredentialTargetResolver({ isBuiltinProjectDirectory, localAssistantDirectory: assistantDirectory,
     resolveManaged: account.platform ? uri => vscode.commands.executeCommand<ManagedUsageTarget | undefined>('studio.internalResolveFolderBotUsage', uri) : undefined,
@@ -389,6 +389,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   };
   return {
     available: true,
+    botChats: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget) : undefined,
     runtimeDependencies: !localProjectHost ? undefined : {
       bundleDirectory: runtimePackageDirectory && path.isAbsolute(runtimePackageDirectory) ? runtimePackageDirectory : undefined,
       inspect: (candidate, signal) => inspectRuntimeDependencies(candidate, runtimePackageDirectory, AbortSignal.any([signal, controller.signal]), runtimeNpmLatest),
@@ -611,7 +612,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         .map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name }));
       // A launch from the library uses the release's own folder, never an unrelated open workspace.
       const ownFolder = !project.assistant && project.id === DEVELOPER_ASSISTANT_PROJECT_ID && project.distribution === 'release'
-        && isBuiltinProjectDirectory(project.folderPath) && roots.find(root => root.folderPath === project.folderPath);
+        && isBuiltinProjectDirectory(project.folderPath) && (roots.find(root => root.folderPath === project.folderPath)
+          ?? (!roots.length && !project.folderBot && options?.embedded ? { uri: project.uri, folderPath: project.folderPath, name: project.name } : undefined));
       const workspaceAssistant = project.assistant ?? (ownFolder ? { standalone: true, workdir: ownFolder.folderPath, roots: [ownFolder] } : undefined);
       const managedWorkspace = workspaceAssistant?.standalone === true && !project.folderBot && project.distribution === 'release'
         && isBuiltinProjectDirectory(project.folderPath) && workspaceAssistant.workdir === project.folderPath && workspaceAssistant.roots.length === 1;
@@ -640,7 +642,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         if (trustedAssistant && (project.assistant || assistantAggregate)) {
           const directory = project.assistant ? await assistantDirectory() : project.folderPath;
           const assistantScope = (managedWorkspace ? workspaceAssistant : assistant) ?? { workdir: directory, roots };
-          if (!studioControlWorkspaceAvailable(assistantScope, roots)) { throw new Error(t('Studio Control workspace is no longer available.')); }
+          // The launchpad shares the standalone assistant's managed home. Its control
+          // handler still checks real workspace roots on every editor operation.
+          if (!(managedWorkspace && !roots.length) && !studioControlWorkspaceAvailable(assistantScope, roots)) { throw new Error(t('Studio Control workspace is no longer available.')); }
           bridge = await startStudioControlBridge(createStudioControlHandler(assistantScope, runSignal, context, configurationService,
             projectHome && await realpath(projectHome)), runSignal);
           studioControl = { url: bridge.url, token: bridge.token, mcpServer: JSON.stringify({

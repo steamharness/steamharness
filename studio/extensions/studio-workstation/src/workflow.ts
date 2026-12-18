@@ -33,6 +33,7 @@ import { SideResourcePreview } from './workflow-resource-preview';
 import type { ProjectSidebar } from './project-sidebar';
 import { findProjectCandidates, ignoredProjectDirectories } from './project-candidates';
 import { registerRuntimeDependencyIndicators } from './project-runtime-dependency-lenses';
+import { ChatUpgradeRequired, registerBotChatView } from './bot-chat-view';
 import type { ProjectDependencyProgress } from './project-dependency-progress';
 import type { ProjectProcessSources, ProjectReplacementScope } from './workflow-process-ipc';
 
@@ -308,6 +309,10 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     });
     try {
       const localAddress = new URL(session.ready.url);
+      const botChats = sidebar?.viewType === 'studio.launchpadBotChat';
+      if (botChats && session.ready.studioBotChatsVersion !== 1) {
+        throw new ChatUpgradeRequired();
+      }
       const initialPreview = await mountPreview();
       const hideLegacyAccount = !account.platform && session.ready.systemAiConnectionProtocolVersion !== 2;
       const legacyAppearance = usesProjectIdentity(project) && (session.ready.projectAppearanceProtocolVersion ?? 0) < 3;
@@ -575,10 +580,14 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const renderFrame = () => {
         previousAppearance = readAppearance();
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { botChats, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;
+        if (frameLoaded && session.ready.studioBotChatsVersion === 1) {
+          void panel.webview.postMessage({ type: 'workflow-host', revealConversation: id });
+          return;
+        }
         selection = { id, revision: globalThis.crypto.randomUUID() };
         renderFrame();
       };
@@ -730,17 +739,19 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   };
   const assistant = new AssistantViewProvider(context, launcher, output,
     (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, 'restore'), true, context.subscriptions, false);
-  void sidebar.start(assistant, () => provider.projects, async (project, view, signal, conversationId) => {
+  const mountBot = async (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create = false) => {
     sidebarProjects.add(project);
     try {
-      const running = await createWorkspace(project, undefined, view, undefined, signal, false, project.projectType === 'bot' ? 'restore' : undefined, conversationId);
+      const running = await createWorkspace(project, undefined, view, undefined, signal, false, create ? 'new' : project.projectType === 'bot' ? 'restore' : undefined, conversationId);
       void running.closed.then(() => sidebarProjects.delete(project));
       return running;
     } catch (error) {
       sidebarProjects.delete(project);
       throw error;
     }
-  });
+  };
+  void sidebar.start(assistant, () => provider.projects, mountBot);
+  if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot));
   const mode = new StudioModeController(context, output, account.platform);
   const trace = new TraceView(context, openProject, output);
   const prepareProjectReplacement = async (uri: string, signal: AbortSignal, scope: ProjectReplacementScope): Promise<vscode.Disposable> => {
@@ -1003,7 +1014,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const select = () => provider.projects.find(project => project.uri === uri && project.entryId === (entryId ?? project.defaultEntry));
       let project = select();
       if (!project) { await refresh(); project = select(); }
-      if (!project || !projectAvailable(project) || conversationId && (project.projectType !== 'bot' || project.defaultEntry !== project.entryId)
+      if (!project || !projectAvailable(project) || conversationId && project.projectType !== 'bot'
         || botPanel && project.projectType !== 'bot') { throw new Error(t('The project entry has changed or is no longer available.')); }
       if (lockedWindow || await vscode.commands.executeCommand<boolean>('studio.internalIsReleaseWindow').then(Boolean, () => false)) {
         await vscode.commands.executeCommand('studio.internalLaunchProjectEntry', { uri, entryId: project.entryId, conversationId, botArtifacts, botMemory });
@@ -1023,7 +1034,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     vscode.commands.registerCommand('studio.internalCancelSteamPreparation', () => steamPreparation?.abort()),
     vscode.commands.registerCommand('studio.internalPrepareSteamProject', async (projectUri?: string, entryId?: string, conversationId?: string, botArtifacts?: true, botMemory?: true) => {
       const project = projectUri ? findProject(projectUri, entryId) : currentProject();
-      if (conversationId !== undefined && (!projectConversationId(conversationId) || project?.projectType !== 'bot' || project.defaultEntry !== project.entryId)) return false;
+      if (conversationId !== undefined && (!projectConversationId(conversationId) || project?.projectType !== 'bot')) return false;
       if (!project || !projectAvailable(project)) {
         if (entryId !== undefined) { throw new Error(t('The project entry has changed or is no longer available.')); }
         return false;

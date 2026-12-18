@@ -1,0 +1,77 @@
+import * as vscode from 'vscode';
+import { Worker } from 'node:worker_threads';
+import { readBinding, type TargetInput, type TargetOptions } from './bot-management-target';
+import type { BotChatSource, readBotChats } from './bot-chat-history';
+import type { Launcher } from './workflow-cli-types';
+import type { Project } from './workflow-types';
+
+interface Scope { data: string; lifetime: AbortController; workspace?: { owner: string } }
+type Summary = Awaited<ReturnType<typeof readBotChats>>;
+
+function readHistory(file: string, scope: Scope, sources: BotChatSource[], previous: Map<string, string>): Promise<Summary> {
+  const signal = AbortSignal.any([scope.lifetime.signal, AbortSignal.timeout(15_000)]);
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(file, { execArgv: [], workerData: { kind: 'bot-chats', storage: scope.data, sources, previous } });
+    const abort = () => { void worker.terminate(); reject(signal.reason); };
+    signal.addEventListener('abort', abort, { once: true });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', () => { signal.removeEventListener('abort', abort); reject(new Error('Bot history worker stopped.')); });
+  });
+}
+
+const valid = (target: TargetInput) => typeof target?.uri === 'string' && (target.entryId === undefined || typeof target.entryId === 'string')
+  && (target.projectId === undefined || typeof target.projectId === 'string');
+
+export function createBotChatRuntime(worker: string, captureScope: () => Promise<Scope>, options: TargetOptions): NonNullable<Launcher['botChats']> {
+  const current = (scope: Scope, owner: unknown) => !scope.lifetime.signal.aborted && vscode.workspace.isTrusted && (scope.workspace?.owner ?? null) === owner;
+  const history = new WeakMap<Scope, Map<string, Summary[number]>>();
+  return {
+    async list(owner, targets) {
+      const scope = await captureScope();
+      if (!current(scope, owner) || !Array.isArray(targets)) return;
+      const sources: BotChatSource[] = [];
+      const blocked: TargetInput[] = [];
+      for (let offset = 0; offset < targets.length; offset += 12) {
+        if (!current(scope, owner)) return;
+        await Promise.all(targets.slice(offset, offset + 12).map(async target => {
+          if (!valid(target)) return;
+          const binding = await readBinding(target, options).catch(() => undefined);
+          if (!binding || binding === 'untrusted') { blocked.push(target); return; }
+          sources.push({ uri: target.uri, directory: binding.canonical, ...binding.bot, instanceId: binding.instanceId });
+        }));
+      }
+      sources.sort((a, b) => a.uri.localeCompare(b.uri) || a.entryId.localeCompare(b.entryId));
+      blocked.sort((a, b) => a.uri.localeCompare(b.uri) || (a.entryId ?? '').localeCompare(b.entryId ?? ''));
+      const cached = history.get(scope);
+      const previous = new Map<string, string>();
+      cached?.forEach(group => { if (group.revision && group.sessions) previous.set(group.key, group.revision); });
+      const result = sources.length ? await readHistory(worker, scope, sources, previous) : [];
+      if (!current(scope, owner)) return;
+      const groups = result.map(group => group.sessions || group.unavailable ? group : { ...group, sessions: cached?.get(group.key)?.sessions });
+      history.set(scope, new Map(groups.map(group => [group.key, group])));
+      return { groups: groups.map(({ revision: _, ...group }) => group), blocked };
+    },
+    async resolve(input, inspect, signal) {
+      const scope = await captureScope();
+      if (!valid(input) || !current(scope, input.owner)) return;
+      const binding = await readBinding(input, options);
+      if (!binding || binding === 'untrusted') return;
+      const { canonical, bot, instanceId } = binding;
+      const check = async () => {
+        if (signal.aborted || !current(scope, input.owner)) return false;
+        const next = await readBinding(input, options);
+        return !!next && next !== 'untrusted' && next.canonical === canonical && next.directory === binding.directory
+          && next.bot.entryId === bot.entryId && next.bot.projectId === bot.projectId && next.instanceId === instanceId
+          && next.release === binding.release && current(scope, input.owner) && !signal.aborted;
+      };
+      if (signal.aborted || !current(scope, input.owner)) return;
+      const project = instanceId ? await vscode.commands.executeCommand<Project>('studio.internalInspectFolderBotChat', input.uri, input.owner)
+        : (await inspect([canonical], { signal })).projects.find(p => p.id === bot.projectId && p.entryId === bot.entryId);
+      if (!project || project.projectType !== 'bot' || project.id !== bot.projectId || project.entryId !== bot.entryId
+        || project.folderBot?.id !== instanceId || project.folderPath !== canonical || !await check()) return;
+      return { project: { ...project, uri: input.uri }, check };
+    },
+  };
+}

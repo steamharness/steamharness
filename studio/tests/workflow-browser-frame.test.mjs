@@ -10,6 +10,29 @@ const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/
 const module = { exports: {} };
 runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, URL, globalThis: { crypto: webcrypto } });
 
+test('launchpad only accepts conversation and draft receipts from the selected CLI frame', () => {
+  const id = webcrypto.randomUUID(), flushed = webcrypto.randomUUID();
+  for (const botChats of [true, false]) {
+    const origin = 'http://127.0.0.1:3000';
+    const html = module.exports.projectFrameHtml(`${origin}/entries/secondary/`, 'Chat', 'file:///project', 'light', 'nonce', 'en',
+      undefined, 'restore', false, false, true, { id, revision: webcrypto.randomUUID() }, { botChats });
+    const posted = [];
+    const dom = new JSDOM(html, { runScripts: 'dangerously', url: 'https://studio.test/', beforeParse(window) {
+      window.acquireVsCodeApi = () => ({ postMessage: message => posted.push(message), setState() {} });
+    } });
+    try {
+      const frame = dom.window.document.querySelector('iframe');
+      const url = new URL(frame.src);
+      assert.equal(url.searchParams.has('studioBotChats'), botChats);
+      assert.equal(url.searchParams.get('conversationId'), id);
+      const send = (from, target) => dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source: frame.contentWindow, origin: from,
+        data: { type: 'workflow-bot-chat', version: 1, id: target, flushed, draft: 'private draft' } }));
+      send('https://other.test', id); send(origin, 'invalid'); send(origin, id);
+      assert.deepEqual(posted.filter(row => row.type === 'workflow-bot-chat').map(row => ({ ...row })), botChats ? [{ type: 'workflow-bot-chat', id, flushed }] : []);
+    } finally { dom.window.close(); }
+  }
+});
+
 test('clipboard image imports use the native paste route and return only the requested image', () => {
   const received = [];
   const html = module.exports.projectFrameHtml('http://127.0.0.1:3000/', 'Workflow', 'file:///project', 'dark', 'nonce');

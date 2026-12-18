@@ -38,3 +38,15 @@ test('blocking browser storage does not prevent the workbench from opening', () 
   const tab = { get sessionStorage() { throw new Error('Storage unavailable'); } };
   assert.equal(readStudioWebProjectEntry(tab, target, folder), undefined);
 });
+
+test('Bot chat selection is a validated one-shot request, also for managed workspaces', () => {
+  const tab = { sessionStorage: storage() };
+  const id = '1c141100-cb4a-4a96-9a78-751acc47aa1a';
+  for (const uri of [folder, 'file:///bots/reviewer.code-workspace']) {
+    writeStudioWebProjectEntry(tab.sessionStorage, target, 'secondary', id);
+    assert.deepEqual({ ...readStudioWebProjectEntry(tab, target, uri) }, { uri, entryId: 'secondary', conversationId: id });
+    assert.equal(readStudioWebProjectEntry(tab, target, uri)?.conversationId, undefined);
+    writeStudioWebProjectEntry(tab.sessionStorage, target, 'secondary', 'not-a-session');
+    assert.equal(readStudioWebProjectEntry(tab, target, uri), undefined);
+  }
+});

@@ -12,6 +12,8 @@ import type { ProjectUsageSnapshot } from './project-usage-types';
 export interface WebReady {
   type: 'ready'; protocolVersion: number; hostProtocolVersion: number; url: string;
   assistantProtocolVersion?: number;
+  studioBotChatsVersion?: number;
+  studioDetachProtocolVersion?: number;
   localStorageVersion?: number;
   accountProtocolVersion?: number;
   webAppProtocolVersion?: number;
@@ -67,6 +69,10 @@ export interface WebSession {
 }
 export interface Launcher {
   available: boolean;
+  botChats?: {
+    list(owner: unknown, targets: import('./bot-management-target').TargetInput[]): Promise<unknown>;
+    resolve(input: import('./bot-management-target').TargetInput & { owner: string | null }, inspect: Launcher['inspect'], signal: AbortSignal): Promise<{ project: Project; check(): Promise<boolean> } | undefined>;
+  };
   runtimeDependencies?: {
     bundleDirectory?: string;
     inspect(candidate: import('./project-runtime-dependencies-node').RuntimeDependencyCandidate, signal: AbortSignal): Promise<import('./project-runtime-dependencies-node').RuntimeDependencyInspection | undefined>;

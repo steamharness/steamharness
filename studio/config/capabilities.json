@@ -57,6 +57,8 @@
     "studio.store.publish",
     "remote-projects",
     "folder-bots",
+    "studio.launchpadBotChat",
+    "studio.internalListBotChats",
     "im",
     "social"
   ]

@@ -1,0 +1,77 @@
+import path from 'node:path';
+import { lstat } from 'node:fs/promises';
+import { localEntryDirectory } from '@steamharness/project-manifest/node';
+import { readDatabase } from './project-usage-reader';
+import { directoryKey, readEntryActivity } from './library-activity';
+import { projectConversationId } from './workflow-webview';
+
+export interface BotChatSource {
+  uri: string; directory: string; projectId: string; entryId: string; instanceId?: string;
+}
+interface ChatSummary {
+  id: string; title: string; updatedAt: number; pinnedAt: number; im: boolean;
+  status?: 'waiting' | 'running' | 'background' | 'failed'; executingUri?: string;
+}
+
+/** Read each account/entry/instance once, including when several releases share it. */
+export async function readBotChats({ storage, sources, previous }: { storage: string; sources: BotChatSource[]; previous?: Map<string, string> }) {
+  const groups = new Map<string, BotChatSource[]>();
+  for (const source of sources) {
+    const key = JSON.stringify([source.projectId, source.entryId, source.instanceId]);
+    const group = groups.get(key) ?? [];
+    group.push(source);
+    groups.set(key, group);
+  }
+  return Promise.all([...groups].map(async ([key, copies]) => {
+    const { projectId, entryId, instanceId } = copies[0];
+    const uris = copies.map(copy => copy.uri);
+    const root = localEntryDirectory(storage, projectId, entryId, instanceId ? { instanceId } : undefined);
+    try {
+      const activity = await readEntryActivity(path.dirname(path.dirname(root)), projectId, entryId, Date.now());
+      const latest = new Map<string, { at: number; id: string; uri?: string; waiting: boolean; running: boolean }>();
+      for (const lease of activity) {
+        const uri = instanceId || !lease.directory && copies.length === 1 ? uris[0]
+          : copies.find(copy => directoryKey(copy.directory) === lease.directory)?.uri;
+        for (const run of lease.runs) {
+          if (!run.sessionId) continue;
+          const previous = latest.get(run.id);
+          if (previous && (previous.at > run.changedAt || previous.at === run.changedAt && !previous.running)) continue;
+          latest.set(run.id, { id: run.sessionId, at: run.changedAt, running: run.running, waiting: run.waiting, uri });
+        }
+      }
+      const live = new Map<string, { uri?: string; waiting: boolean }>();
+      for (const run of latest.values()) {
+        if (run.waiting || run.running && !live.get(run.id)?.waiting) live.set(run.id, run);
+      }
+      const file = path.join(root, 'runtime', 'history.sqlite');
+      const stamps = await Promise.all([file, file + '-wal', file + '-journal'].map(async filename => {
+        const info = await lstat(filename, { bigint: true }).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        return info && `${info.dev}:${info.ino}:${info.mtimeNs}:${info.ctimeNs}:${info.size}`;
+      }));
+      const revision = JSON.stringify([stamps, [...live].map(([id, run]) => [id, run.uri, run.waiting])]);
+      if (previous?.get(key) === revision) return { key, uris, projectId, entryId, revision };
+      // Project history can contain large traces, credentials and draft attachments.
+      // Only scalar presentation fields leave this read-only worker.
+      const sessions = await readDatabase<ChatSummary[]>(storage, file, [], db => {
+        const rows = db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
+          json_extract(record,'$.state.origin') AS origin, json_extract(record,'$.state.pinnedAt') AS pinned,
+          json_extract(record,'$.state.updatedAt') AS updated, json_extract(record,'$.state.createdAt') AS created,
+          json_extract(record,'$.messages[#-1].value.status') AS status,
+          json_type(record,'$.messages[#-1].value.pendingInput') AS pending,
+          json_extract(record,'$.state.agent.backgroundCount') AS background
+          FROM history WHERE kind='conversation' AND deleted=0 AND json_valid(record)`).all();
+        return rows.flatMap<ChatSummary>(row => {
+          if (!projectConversationId(row.key) || typeof row.title !== 'string') return [];
+          const active = live.get(row.key);
+          return [{ id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
+            pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,
+            status: active?.waiting || row.pending === 'object' ? 'waiting' : active ? Number(row.background) > 0 ? 'background' : 'running'
+              : row.status === 'failed' ? 'failed' : undefined }];
+        }).sort((a, b) => b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt);
+      });
+      return { key, uris, projectId, entryId, sessions, revision };
+    } catch { return { key, uris, projectId, entryId, unavailable: true as const }; }
+  }));
+}

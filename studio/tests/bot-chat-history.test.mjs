@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { register } from 'tsx/esm/api';
+
+register();
+const { localEntryDirectory } = await import('@steamharness/project-manifest/node');
+const { readBotChats } = await import('../extensions/studio-workstation/src/bot-chat-history.ts');
+
+test('Bot tree separates instances and entries, deduplicates shared copies and ignores stale leases without reading message bodies', async t => {
+  const storage = await mkdtemp(path.join(tmpdir(), 'studio-chat-list-'));
+  t.after(() => rm(storage, { recursive: true, force: true }));
+  const projectId = randomUUID(), instanceId = randomUUID(), sessionId = randomUUID(), im = randomUUID(), waiting = randomUUID();
+  const source = { projectId, entryId: 'main', directory: '/src', uri: 'file:///src' };
+  const sources = [source, { ...source, directory: '/release', uri: 'file:///release' }, { ...source, entryId: 'second' }, { ...source, instanceId, uri: 'file:///review.code-workspace' }];
+  const directory = localEntryDirectory(storage, projectId, 'main');
+  const file = path.join(directory, 'runtime', 'history.sqlite');
+  await mkdir(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE history(kind TEXT,key TEXT,deleted INTEGER,record TEXT)');
+  const insert = (id, state, message = {}, deleted = 0) => db.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation', id, deleted, JSON.stringify({ state, messages: [{ value: { ...message, content: 'private content' } }] }));
+  insert(sessionId, { title: 'Main', updatedAt: 100 });
+  insert(im, { title: 'IM call', origin: 'host', pinnedAt: 2 });
+  insert(waiting, { title: 'Approval', updatedAt: 90 }, { pendingInput: { secret: 'do not expose' } });
+  insert(randomUUID(), { title: 'Deleted' }, {}, 1);
+  db.close();
+  await mkdir(path.join(directory, 'activity'));
+  const now = Date.now();
+  const write = updatedAt => writeFile(path.join(directory, 'activity', `${projectId}.json`), JSON.stringify({ version: 1, projectId, entryId: 'main', pid: process.pid, projectDirectory: '/release', updatedAt,
+    runs: [{ id: 'a', sessionId, status: 'running', changedAt: updatedAt }] }));
+  await write(now);
+  const result = await readBotChats({ storage, sources });
+  assert.equal(result.length, 3);
+  assert.deepEqual(result[0].uris, [source.uri, sources[1].uri]);
+  assert.deepEqual(result[0].sessions.map(s => s.id), [im, sessionId, waiting]);
+  assert.equal(result[0].sessions[0].im, true);
+  assert.equal(result[0].sessions[1].executingUri, sources[1].uri);
+  assert.equal(result[0].sessions[1].status, 'running');
+  assert.equal(result[0].sessions[2].status, 'waiting');
+  assert.doesNotMatch(JSON.stringify(result), /private content|do not expose/);
+  assert.deepEqual(result.slice(1).map(g => g.sessions), [[], []]);
+  await write(now - 25_000);
+  assert.equal((await readBotChats({ storage, sources }))[0].sessions[1].status, undefined);
+  assert.deepEqual(await readdir(path.dirname(file)), ['history.sqlite']);
+  assert.deepEqual(await readdir(path.join(storage, 'projects', projectId)), ['entries']);
+  const previous = new Map(result.map(group => [group.key, group.revision]));
+  const refresh = await readBotChats({ storage, sources, previous });
+  assert.equal(refresh[0].sessions[1].status, undefined, 'stale lease changes the summary even when the database is unchanged');
+  assert.equal(refresh[1].sessions, undefined, 'unmodified entries do not need another query');
+});

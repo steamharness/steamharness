@@ -16,8 +16,8 @@ export interface BotStorageTarget {
   recheck(): Promise<boolean>;
 }
 
-interface TargetInput { uri: string; projectId?: string; entryId?: string }
-interface TargetOptions {
+export interface TargetInput { uri: string; projectId?: string; entryId?: string }
+export interface TargetOptions {
   assistantId: string;
   isBuiltinProjectDirectory(directory: string): boolean;
   localAssistantDirectory(): Promise<string>;
@@ -35,7 +35,7 @@ async function releaseStamp(directory: string): Promise<string | undefined> {
   }
 }
 
-async function readBinding(input: TargetInput, options: TargetOptions) {
+export async function readBinding(input: TargetInput, options: TargetOptions) {
   const { uri, projectId, entryId } = input;
   // An unregistered source has an empty declared ID. The filesystem reader supplies its local identity.
   if (uri.length > 16_384 || entryId !== undefined && !isProjectEntryId(entryId)

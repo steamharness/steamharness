@@ -543,6 +543,12 @@ export async function registerFolderBots(host: InternalLayerHost,
     register('studio.listFolderBotActions', (project, owner) => inScope(owner, () => bots.actions(project)));
     register('studio.runFolderBotAction', (uri, action, owner) => inScope(owner, () => bots.run(uri, action)));
     register('studio.internalResolveFolderBotUsage', uri => bots.inCurrentAccount(() => bots.usageTarget(uri)));
+    register('studio.internalInspectFolderBotChat', (uri, owner) => inScope(owner, async () => {
+      const row = await bots.fromUri(uri);
+      if (!row || !await bots.usageTarget(uri)) return;
+      const project = await bots.inspect(row, AbortSignal.timeout(45_000));
+      return { ...project, uri, requiresLogin: false };
+    }));
   });
   return bots;
 }

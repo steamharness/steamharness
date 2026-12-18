@@ -1,0 +1,50 @@
+import * as vscode from 'vscode';
+import type { AssistantConversation } from './assistant-view';
+import type { Launcher } from './workflow-cli-types';
+import type { Project } from './workflow-types';
+import { projectConversationId } from './workflow-webview';
+
+type Mount = (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create?: boolean) => Promise<AssistantConversation>;
+
+export class ChatUpgradeRequired extends Error {}
+
+export function registerBotChatView(launcher: Launcher, mount: Mount): vscode.Disposable {
+  const runtime = launcher.botChats!;
+  return vscode.Disposable.from(vscode.commands.registerCommand('studio.internalListBotChats', runtime.list),
+    vscode.window.registerWebviewViewProvider('studio.launchpadBotChat', {
+      async resolveWebviewView(view, context, token) {
+        const input = context.state as Parameters<typeof runtime.resolve>[0] & { request: string; conversationId?: string; create?: boolean };
+        if (!projectConversationId(input?.request)) return;
+        const lifetime = new AbortController();
+        let running: AssistantConversation | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const stop = () => {
+          if (lifetime.signal.aborted) return;
+          lifetime.abort(); clearTimeout(timer);
+          subscription.dispose(); cancelled.dispose();
+          void running?.dispose();
+        };
+        const fail = (reason: string) => {
+          if (lifetime.signal.aborted) return;
+          stop();
+          void Promise.resolve(vscode.commands.executeCommand('studio.internalBotChatFailed', input.request, reason)).catch(() => undefined);
+        };
+        const subscription = view.onDidDispose(stop);
+        const cancelled = token.onCancellationRequested(stop);
+        try {
+          if (token.isCancellationRequested) { stop(); return; }
+          if (input.conversationId !== undefined && !projectConversationId(input.conversationId)) { fail('missing'); return; }
+          const target = await runtime.resolve(input, launcher.inspect, lifetime.signal);
+          if (!target || lifetime.signal.aborted) { fail('missing'); return; }
+          running = await mount(target.project, view, lifetime.signal, input.conversationId, input.create === true && !input.conversationId);
+          if (lifetime.signal.aborted) { await running.dispose(); return; }
+          void running.closed.then(() => fail('closed'));
+          const recheck = async () => {
+            if (!await target.check().catch(() => false)) { fail('missing'); return; }
+            if (!lifetime.signal.aborted) timer = setTimeout(recheck, 4000);
+          };
+          await recheck();
+        } catch (error) { fail(error instanceof ChatUpgradeRequired ? 'upgrade' : 'failed'); }
+      },
+    }, { webviewOptions: { retainContextWhenHidden: true } }));
+}
