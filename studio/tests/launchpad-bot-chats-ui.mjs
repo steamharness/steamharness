@@ -19,7 +19,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const state={recent:[source,release,folder],builtinProjects:[assistant],windows:[],platform:false,notices:[],notificationUnread:false,canCreate:false};
   const groups=[{key:'project',uris:[source.uri,release.uri],projectId:source.projectId,entryId:'main',sessions:[
     {id:second,title:'IM discussion',im:true,pinnedAt:Date.now(),updatedAt:Date.now()-120000},
-    {id:first,title:'Review the proposal',updatedAt:Date.now(),status:'running',executingUri:release.uri}]},
+    {id:first,title:'Review the proposal',updatedAt:Date.now(),status:'running',executingUri:release.uri},
+    {id:crypto.randomUUID(),title:'Compare the proposal with the previous version',updatedAt:Date.now()-19*3600000}]},
     {key:'instance',uris:[folder.uri],projectId:source.projectId,entryId:'main',sessions:[{id:third,title:'Update documents',status:'waiting',updatedAt:1}]},
     {key:'assistant',uris:[assistant.uri],projectId:assistant.projectId,entryId:'main',sessions:[]}];
   const commands={async executeCommand(id){if(id==='studio.internalListBotChats')return {groups,blocked:[]};}};
@@ -89,6 +90,34 @@ try {
     assert.deepEqual(await page.evaluate(() => actions[0].slice(0,3)), ['mount','file:///release',false]);
     assert.equal(await rail.locator('.lp-index-builtin .lp-section-toggle').getAttribute('aria-expanded'), 'false');
     assert.equal(await list.locator('.lp-variants-toggle .lp-project-name').textContent(), 'Research');
+    const timed = rail.locator('.lp-chat-row').filter({hasText:'Compare the proposal'});
+    const link = timed.locator('.lp-chat-link'), more = timed.locator('.lp-tool');
+    const appearance = () => timed.evaluate(row => {
+      const time = row.querySelector('time'), action = row.querySelector('.lp-tool');
+      return [getComputedStyle(time).opacity, getComputedStyle(action).opacity, getComputedStyle(action).pointerEvents];
+    });
+    await query.hover();
+    const titleBounds = await timed.locator('.lp-chat-text').boundingBox();
+    const rowBounds = await timed.boundingBox(), timeBounds = await timed.locator('time').boundingBox();
+    assert.ok(rowBounds.x + rowBounds.width - timeBounds.x - timeBounds.width <= 8, 'time ends at the row padding');
+    assert.deepEqual(await appearance(), ['1', '0', 'none']);
+    await link.hover();
+    assert.deepEqual(await appearance(), ['0', '1', 'auto']);
+    assert.deepEqual(await timed.locator('.lp-chat-text').boundingBox(), titleBounds);
+    const actionBounds = await more.boundingBox();
+    assert.ok(actionBounds.x < timeBounds.x + timeBounds.width && actionBounds.x >= titleBounds.x + titleBounds.width);
+    await more.click();
+    await page.locator('.lp-dialog[open]').waitFor();
+    await page.keyboard.press('Escape');
+    await query.hover();
+    await link.focus(); await page.keyboard.press('Tab');
+    assert.equal(await more.evaluate(el => document.activeElement === el), true);
+    assert.deepEqual(await appearance(), ['0', '1', 'auto']);
+    await query.focus();
+    assert.deepEqual(await appearance(), ['1', '0', 'none']);
+    const readOnlyTime = rail.locator('.lp-chat-row').filter({hasText:'IM discussion'}).locator('time');
+    await readOnlyTime.hover();
+    assert.equal(await readOnlyTime.evaluate(el => getComputedStyle(el).opacity), '1');
     await query.fill('Update documents');
     assert.equal(await rail.locator('.lp-chat-link').count(), 0, 'search must not reveal another Bot’s history');
     await query.fill('');
@@ -100,7 +129,7 @@ try {
     assert.equal(await page.evaluate(() => actions.length), 1, 'expanding a group does not start another Bot');
     await variant('source').click();
     assert.equal(await current().getAttribute('data-uri'), 'file:///source');
-    assert.equal(await rail.locator('.lp-chat-link').count(), 2);
+    assert.equal(await rail.locator('.lp-chat-link').count(), 3);
     assert.deepEqual(await page.evaluate(() => actions.at(-1).slice(0,3)), ['mount','file:///source',false]);
     assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').getAttribute('title'), 'IM discussion');
     assert.equal(await page.locator('.lp-chat-placeholder').isVisible(), false);
