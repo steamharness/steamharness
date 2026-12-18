@@ -72,6 +72,33 @@ it('keeps launchpad navigation external, follows another writer and flushes thro
   } finally { history.replaceState(null, '', '/'); }
 });
 
+it('applies explicit launchpad pins to the target history and keeps IM actions read-only', async () => {
+  const parent = { postMessage: vi.fn() };
+  vi.stubGlobal('parent', parent);
+  history.replaceState(null, '', '?projectView=launchpad&studioBotChats=1');
+  try {
+    const f = await fixture({ readOnly: false });
+    const command = (action: string, id: string, pinned?: boolean) => window.dispatchEvent(new MessageEvent('message', {
+      source: window.parent, data: { type: 'workflow-host', botChat: { action, id, pinned } },
+    }));
+    const actions = () => f.sent().filter(m => m.type === 'session-action');
+    command('pin', 'fork', true);
+    expect(actions().at(-1)).toMatchObject({ id: 'fork', action: 'pin', pinned: true });
+    const im = { id: 'im', title: 'IM', origin: 'host', messages: [] };
+    f.emit({ ...f.state, sessions: [...f.sessions, im] });
+    parent.postMessage.mockClear();
+    f.emit({ ...f.state, sessions: [f.sessions[0], { ...f.sessions[1], pinnedAt: 456 }, im] });
+    expect(parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-bot-chat', id: 'source' }), '*');
+    command('pin', 'fork', true);
+    command('pin', 'fork', false);
+    command('pin', 'im', true); command('delete', 'im'); command('rename', 'im'); command('export', 'im');
+    expect(actions().map(m => [m.id, m.action, m.pinned])).toEqual([
+      ['fork', 'pin', true], ['fork', 'pin', true], ['fork', 'pin', false], ['im', 'export', undefined],
+    ]);
+    expect(f.navigations()).toHaveLength(0);
+  } finally { history.replaceState(null, '', '/'); }
+});
+
 it('forks from the read-only notice while the other window runs and opens the independent branch', async () => {
   const f = await fixture({ readOnly: true, reason: 'running' });
   const button = document.querySelector<HTMLButtonElement>('.conversation-access .conversation-fork')!;

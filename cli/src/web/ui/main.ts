@@ -239,8 +239,8 @@ function initialize(): void {
   const moreHistory = document.querySelector<HTMLButtonElement>('#load-more-history')!;
   const allHistorySearch = document.querySelector<HTMLInputElement>('#search-all-history')!;
   const historyPopover = document.querySelector<HTMLDivElement>('#history-popover')!;
-  const historyAction = (action: string, id: string, session: ConversationSession) => {
-    if (action === 'pin') post({ type: 'session-action', id, action, pinned: !historyItemPinned(session) });
+  const historyAction = (action: string, id: string, session: ConversationSession, pinned = !historyItemPinned(session)) => {
+    if (action === 'pin') post({ type: 'session-action', id, action, pinned });
     else post({ type: 'session-action', id, action, currentTitle: session.title });
   };
   const sessionMenu = new HistoryMenu(document.querySelector<HTMLElement>('#session-menu')!,
@@ -954,7 +954,9 @@ function initialize(): void {
     const session = currentSession();
     if (!session) return;
     const flushed = flushId && !draftUpdates.size && !uploading && !submitting && !pendingSend() ? flushId : undefined;
-    const signature = JSON.stringify([session.id, session.title, session.pinnedAt, session.origin, state.sessions.length, state.running]);
+    // A launchpad menu may pin a different conversation without selecting it.
+    const pins = state.sessions.filter(historyItemPinned).map(item => [item.id, item.pinnedAt]);
+    const signature = JSON.stringify([session.id, session.title, pins, session.origin, state.sessions.length, state.running]);
     if (notified === signature && !flushed) return;
     if (flushed) flushId = undefined;
     notified = signature;
@@ -1898,7 +1900,9 @@ function initialize(): void {
         const session = state?.sessions.find(item => item.id === request.id);
         if (!session) return;
         if (request.action === 'open') navigate(session.id);
-        else if (!session.origin && ['rename', 'pin', 'delete'].includes(request.action)) historyAction(request.action, session.id, session);
+        else if (request.action === 'export' || !session.origin && ['rename', 'pin', 'delete'].includes(request.action)) {
+          historyAction(request.action, session.id, session, typeof request.pinned === 'boolean' ? request.pinned : undefined);
+        }
       }
       return;
     }
