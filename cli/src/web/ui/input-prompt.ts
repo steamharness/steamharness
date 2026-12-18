@@ -1,7 +1,7 @@
 import { t } from '../localization';
 import { diagnosticText } from './model-notice';
 import { validateProjectValues, projectFormValue, type InputRequest, type ParamValues, type Field } from '../workflow-types';
-import { iconButton } from './ui';
+import { iconButton, iconHtml } from './ui';
 import { rangeField, updateRangeField } from './range-field';
 
 interface PromptOptions {
@@ -30,10 +30,18 @@ export class InputPrompt {
       const value = request.defaultValues?.[field.name] ?? field.defaultValue ?? '';
       this.values[field.name] = projectFormValue(field, value);
     }
-    this.root.className = 'input-prompt';
-    const title = document.createElement('h2'); title.textContent = request.credentialUse ? t('Use a saved Bot credential') : request.credential ? t('Bot credential') : request.title;
+    const plan = !secure && request.metadata?.type === 'agent-plan-approval';
+    this.root.className = plan ? 'input-prompt plan-prompt' : 'input-prompt';
+    const title = document.createElement('h2');
+    title.textContent = request.credentialUse ? t('Use a saved Bot credential') : request.credential ? t('Bot credential')
+      : plan ? t('Implement this plan?') : request.title;
+    this.root.setAttribute('aria-label', title.textContent);
     const header = document.createElement('header'); header.append(title, iconButton('close', t("End run"), this.options.stop)); this.root.append(header);
-    if (!secure && request.description) { const description = document.createElement('p'); description.textContent = request.description; this.root.append(description); }
+    if (!secure && request.description) {
+      const description = document.createElement('p'); description.textContent = request.description;
+      if (plan) description.className = 'sr-only';
+      this.root.append(description);
+    }
     this.root.append(this.form);
     this.form.addEventListener('submit', (event) => { event.preventDefault(); });
     this.render();
@@ -50,12 +58,13 @@ export class InputPrompt {
   }
 
   private submit(values = this.values): void {
+    if (this.busy) return;
     try { validateProjectValues(this.request.params, values); this.busy = true; this.error = ''; this.render(); this.options.submit(values); }
-    catch (error) { this.error = String(error instanceof Error ? error.message : error); this.render(); }
+    catch (error) { this.busy = false; this.error = String(error instanceof Error ? error.message : error); this.render(); }
   }
 
   private securePromptButton(label: string, waitingLabel = label): HTMLButtonElement {
-    const open = this.button(this.openingCredential ? waitingLabel : label, () => { this.openingCredential = true; this.error = ''; this.render(); this.options.credential?.(); });
+    const open = this.button(this.openingCredential ? waitingLabel : label, () => { this.openingCredential = true; this.error = ''; this.render(); this.options.credential?.(); }, 'prompt-primary');
     open.disabled ||= this.openingCredential || !this.options.credential;
     if (this.openingCredential) open.setAttribute('aria-busy', 'true');
     return open;
@@ -63,25 +72,39 @@ export class InputPrompt {
 
   private renderPlan(): void {
     const instructions = document.createElement('textarea');
-    instructions.placeholder = t("Revise instructions"); instructions.ariaLabel = t("Revise instructions"); instructions.rows = 3;
+    instructions.placeholder = t('What should change?'); instructions.ariaLabel = t('Revise instructions'); instructions.rows = 1;
+    instructions.id = `prompt-${this.request.requestId}-instructions`;
     instructions.value = String(this.values.instructions ?? ''); instructions.disabled = this.busy;
-    const modify = this.button(t("Revise plan"), () => {
-      if (!String(this.values.instructions ?? '').trim()) { instructions.focus(); return; }
-      this.submit({ decision: 'decline', instructions: this.values.instructions });
+    const approve = this.button(t('Execute plan'), () => this.submit({ decision: 'approve', instructions: instructions.value }), 'plan-approve');
+    const marker = document.createElement('span'); marker.className = 'plan-marker'; marker.setAttribute('aria-hidden', 'true');
+    const arrow = document.createElement('span'); arrow.innerHTML = iconHtml('arrow-right');
+    approve.prepend(marker); approve.append(arrow);
+    const row = document.createElement('div'); row.className = 'plan-revision'; row.innerHTML = iconHtml('edit');
+    const revise = () => {
+      if (instructions.value.trim()) this.submit({ decision: 'decline', instructions: instructions.value });
+    };
+    const modify = this.button(t('Revise plan'), revise, 'prompt-primary');
+    const skip = this.button(t('Not now'), this.options.stop);
+    skip.title = t('End this run without executing the plan');
+    const update = () => {
+      this.values.instructions = instructions.value;
+      skip.hidden = !!instructions.value.trim(); modify.hidden = !skip.hidden;
+    };
+    instructions.addEventListener('input', update);
+    instructions.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.shiftKey) return;
+      event.preventDefault(); event.stopPropagation(); revise();
     });
-    instructions.addEventListener('input', () => { this.values.instructions = instructions.value; modify.disabled = this.busy || !instructions.value.trim(); });
-    modify.disabled = this.busy || !instructions.value.trim();
-    const details = document.createElement('details'); const summary = document.createElement('summary'); summary.textContent = t("Revise instructions");
-    details.open = !!this.values.instructions; details.append(summary, instructions, modify);
-    details.addEventListener('toggle', () => { if (details.open) { instructions.focus(); } });
-    this.form.append(this.button(t("Execute plan"), () => this.submit({ decision: 'approve', instructions: this.values.instructions ?? '' }), 'plan-approve'), details);
+    update(); row.append(instructions, skip, modify); this.form.append(approve, row);
   }
 
   private field(field: Field): HTMLElement {
     const root = document.createElement('div'); root.className = 'prompt-field';
     const label = document.createElement('label'); label.textContent = `${field.label || field.name}${field.required ? ' *' : ''}`;
     root.append(label);
-    if (field.description) { const description = document.createElement('p'); description.textContent = field.description; root.append(description); }
+    if (field.description && field.description !== this.request.title) {
+      const description = document.createElement('p'); description.textContent = field.description; root.append(description);
+    }
     const value = this.values[field.name];
     if (field.type === 'file' || field.control === 'audio') {
       let names = '';
@@ -89,9 +112,11 @@ export class InputPrompt {
         const files = JSON.parse(String(value || '[]'));
         names = (Array.isArray(files) ? files : [files]).map(file => file?.name ?? '').join(', ');
       } catch { /* An empty field has no file selection. */ }
-      const selected = document.createElement('span'); selected.textContent = names;
+      const selected = document.createElement('span'); selected.textContent = names; selected.hidden = !names;
       root.append(selected, this.button(t("Choose files"), () => this.options.files?.(field.name)));
     } else if (field.options?.length) {
+      root.setAttribute('role', field.multiple || field.control === 'checkboxes' ? 'group' : 'radiogroup');
+      root.setAttribute('aria-label', field.label || field.name);
       const multiple = field.multiple || field.control === 'checkboxes';
       for (const option of field.options) {
         const row = document.createElement('label'); row.className = 'prompt-choice';
@@ -150,23 +175,24 @@ export class InputPrompt {
     else if (this.request.metadata?.type === 'tool-approval') {
       if (this.request.metadata.toolArguments !== undefined) { const details = document.createElement('details'); const summary = document.createElement('summary'); summary.textContent = t("Tool input"); const pre = document.createElement('pre'); pre.textContent = JSON.stringify(this.request.metadata.toolArguments, null, 2); details.append(summary, pre); this.form.append(details); }
       const actions = document.createElement('div'); actions.className = 'prompt-navigation';
-      actions.append(this.button(t("Approve execution"), () => this.submit({ approved: 'true' })), this.button(t("Deny"), () => this.submit({ approved: 'false' }))); this.form.append(actions);
+      actions.append(this.button(t('Deny'), () => this.submit({ approved: 'false' })), this.button(t('Approve execution'), () => this.submit({ approved: 'true' }), 'prompt-primary')); this.form.append(actions);
     }
     else {
       for (const field of this.request.params.filter((field) => (field.step ?? 1) === this.steps[this.index])) { this.form.append(this.field(field)); }
       const navigation = document.createElement('div'); navigation.className = 'prompt-navigation';
       if (this.steps.length > 1) {
-        const previous = this.button('\u2039', () => { this.index--; this.render(); }); previous.disabled = this.busy || this.index === 0; previous.ariaLabel = t("Previous question");
-        const count = document.createElement('span'); count.textContent = `${this.index + 1} / ${this.steps.length}`;
-        const next = this.button('\u203a', () => { this.index++; this.render(); }); next.disabled = this.busy || this.index === this.steps.length - 1; next.ariaLabel = t("Next question");
-        navigation.append(previous, count, next);
+        const steps = document.createElement('div'); steps.className = 'prompt-steps';
+        const previous = iconButton('chevron-left', t('Previous question'), () => { this.index--; this.render(); }); previous.disabled = this.busy || this.index === 0;
+        const count = document.createElement('span'); count.textContent = `${this.index + 1} / ${this.steps.length}`; count.setAttribute('aria-live', 'polite');
+        const next = iconButton('chevron-right', t('Next question'), () => { this.index++; this.render(); }); next.disabled = this.busy || this.index === this.steps.length - 1;
+        steps.append(previous, count, next); navigation.append(steps);
       }
-      if (this.index === this.steps.length - 1) {
+      if (!this.steps.length || this.index === this.steps.length - 1) {
         navigation.append(this.button(t("Resume run"), () => {
           const unconfirmed = this.request.params.find((field) => field.options?.length && field.required && !this.touched.has(field.name));
           if (unconfirmed) { this.error = t("Please confirm {0}", unconfirmed.label || unconfirmed.name); this.index = this.steps.indexOf(unconfirmed.step ?? 1); this.render(); return; }
           this.submit();
-        }), this.button(t("End run"), this.options.stop));
+        }, 'prompt-primary'));
       }
       this.form.append(navigation);
     }

@@ -102,6 +102,7 @@ function initialize(): void {
       <section id="chats"><nav id="session-list" aria-label="${t("Conversation history")}"></nav><button id="load-more-history" class="all-history" hidden>${icon('chevron-down')}<span>${t("Load more")}</span></button><button id="all-history" class="all-history" aria-haspopup="dialog" aria-controls="history-popover" aria-expanded="false" popovertarget="history-popover" hidden></button><div id="no-history" class="no-history" hidden>${t("No conversations")}</div></section>
     </aside>
     <main><div class="transcript-area"><div id="transcript" class="transcript" role="log" aria-label="${t("Conversation messages")}" aria-live="polite" aria-relevant="additions"><div id="transcript-content" class="transcript-content"></div></div><button id="latest" class="icon-button latest-button" title="${t("Go to latest message")}" aria-label="${t("Go to latest message")}" hidden>${icon('arrow-down')}</button></div>
+      <div class="prompt-dock" hidden></div>
       <footer class="composer-area">
         <div id="input-queue" class="input-queue" hidden></div><div id="editing-queue" class="editing-queue" hidden><span>${t("Edit queued message")}</span><button id="cancel-queue-edit" class="icon-button" title="${t("Cancel editing")}" aria-label="${t("Cancel editing")}">${icon('close')}</button></div>
         <section id="parameters" aria-label="${t("Run parameters")}">
@@ -201,6 +202,7 @@ function initialize(): void {
   let historyTrigger: HTMLButtonElement | undefined;
   const textarea = document.querySelector<HTMLTextAreaElement>('#message')!;
   const composerArea = document.querySelector<HTMLElement>('.composer-area')!;
+  const promptDock = document.querySelector<HTMLElement>('.prompt-dock')!;
   const transcript = document.querySelector<HTMLDivElement>('#transcript')!;
   const transcriptContent = document.querySelector<HTMLDivElement>('#transcript-content')!;
   const sendButton = document.querySelector<HTMLButtonElement>('#send')!;
@@ -434,13 +436,15 @@ function initialize(): void {
         scheduled = false;
         const composer = document.querySelector<HTMLElement>('.composer-area')!, menu = document.querySelector<HTMLElement>('#mention-menu');
         const inputHeight = Math.max(0, (parseFloat(textarea.style.height) || 72) - textarea.getBoundingClientRect().height);
-        const value = { type: 'view-layout', composerHeight: Math.max(40, Math.ceil(composer.getBoundingClientRect().height + inputHeight)),
+        const height = promptDock.hidden ? composer.getBoundingClientRect().height + inputHeight : promptDock.scrollHeight;
+        const value = { type: 'view-layout', composerHeight: Math.max(40, Math.ceil(height)),
           menuHeight: menu && !menu.hidden ? Math.min(360, menu.scrollHeight + 16) : 0 };
         const signature = JSON.stringify(value);
         if (signature !== previous) { previous = signature; vscode.postMessage(value); }
       });
     };
     new ResizeObserver(report).observe(document.querySelector('.composer-area')!);
+    new ResizeObserver(report).observe(promptDock);
     new MutationObserver(report).observe(document.querySelector('#mention-menu')!, { attributes: true, attributeFilter: ['hidden'], childList: true });
   }
 
@@ -1232,7 +1236,7 @@ function initialize(): void {
         runningIconOnly: state?.project.projectType === 'bot',
         artifact: item => library.card(item, !hostHistory() && !embeddedConversation),
         loadImage: !embeddedConversation && !hostHistory() && state?.project.projectType === 'bot' && !document.body.dataset.remoteViewer ? requestConversationImage : undefined,
-        copy, plan: (text) => dialogs.plan(text), file: (id) => post({ type: 'open-file', id }),
+        copy, plan: (text) => dialogs.plan(text), downloadPlan: vscode.downloadPlan, file: (id) => post({ type: 'open-file', id }),
         path: target => post({ type: 'open-path', ...target }), checkPaths: vscode.checkOutputPaths,
         browser: url => post({ type: 'open-url', url }),
         subagent: (conversationId, ownerId) => post({ type: 'agent-open', conversationId, agentOwner: ownerId, requestId: beginAgentNavigation('open') }),
@@ -1346,10 +1350,13 @@ function initialize(): void {
         credential: state?.botCredentials && !embeddedConversation ? () => post({ type: 'bot-credential-input', messageId: message.id, requestId: request.requestId }) : undefined,
         stop: () => post({ type: 'stop' }),
         files: (name) => post({ type: 'attach', messageId: message.id, requestId: message.pendingInput!.requestId, paramName: name, ...fileSelectionOptions(message.pendingInput!.params.find(field => field.name === name)) }),
-      }); view.promptRoot.append(view.prompt.root);
-      if (readOnly() || message.status === 'running') { view.prompt.setBusy(true); }
+      });
     } else if (hostHistory() || !message.pendingInput || message.pendingInput.credentialUse) { view.prompt?.root.remove(); view.prompt = undefined; }
-    else { view.prompt?.setBusy(readOnly() || message.status === 'running' || !!message.submittingInput, message.error ?? ''); }
+    if (view.prompt) {
+      const parent = hideComposer() ? promptDock : view.promptRoot;
+      if (view.prompt.root.parentElement !== parent) parent.append(view.prompt.root);
+      view.prompt.setBusy(readOnly() || message.status === 'running' || !!message.submittingInput || !!message.cancelRequested, message.error ?? '');
+    }
   }
 
   function subagentState(session: ConversationSession): ConversationSubagentsState | undefined {
@@ -1500,6 +1507,7 @@ function initialize(): void {
       for (const view of messages.values()) { view.output?.dispose(); } messages.clear();
       subagentOutput = undefined;
       transcriptContent.replaceChildren();
+      promptDock.replaceChildren();
       operationError.show();
       sizeComposer();
     }
@@ -1569,8 +1577,10 @@ function initialize(): void {
       if (latestOutput) {
         subagentOutput?.moveSubagentsTo(latestOutput); latestOutput.updateSubagents(subagentState(session)); subagentOutput = latestOutput;
       } else { subagentOutput?.updateSubagents(); subagentOutput = undefined; }
-      for (const [id, view] of messages) { if (!active.has(id)) { view.output?.dispose(); view.root.remove(); messages.delete(id); } }
+      for (const [id, view] of messages) { if (!active.has(id)) { view.output?.dispose(); view.prompt?.root.remove(); view.root.remove(); messages.delete(id); } }
     }
+    if (!session.messages.length) promptDock.replaceChildren();
+    promptDock.hidden = !promptDock.childElementCount;
     messageIndex.update(indexedMessages);
     contentSearch.refresh();
     if (fromServer) { retryingMessage = undefined; }

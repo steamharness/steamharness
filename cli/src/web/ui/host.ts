@@ -20,7 +20,22 @@ import { acquireHostKeyboard } from './host-keyboard';
 import { prepareImageFiles } from './image-cropper';
 
 type Message = Record<string, any>;
-export interface Host { requestBotSettings?(sessionId: string, collection: import('steamharness/runtime-storage').BotSettingCollection, input: object): Promise<import('steamharness/runtime-storage').BotSettingsResult>; postMessage(message: Message): void | Promise<void | boolean>; getState(): unknown; setState(state: unknown): void; fileUrl?(id: string): string; keyboard?: ReturnType<typeof acquireHostKeyboard>; editing?: { readonly enabled: boolean }; readonly canOpenAttachments?: boolean; checkOutputPaths?: CheckOutputPaths; readonly canRevealAttachments?: boolean; readonly resolveLocalFiles?: (files: File[]) => Promise<string[] | undefined>; copyText?(text: string): Promise<boolean>; reloadProject?(draft?: Message): Promise<void> }
+export interface Host {
+  requestBotSettings?(sessionId: string, collection: import('steamharness/runtime-storage').BotSettingCollection, input: object): Promise<import('steamharness/runtime-storage').BotSettingsResult>;
+  postMessage(message: Message): void | Promise<void | boolean>;
+  getState(): unknown;
+  setState(state: unknown): void;
+  fileUrl?(id: string): string;
+  keyboard?: ReturnType<typeof acquireHostKeyboard>;
+  editing?: { readonly enabled: boolean };
+  readonly canOpenAttachments?: boolean;
+  checkOutputPaths?: CheckOutputPaths;
+  readonly canRevealAttachments?: boolean;
+  readonly resolveLocalFiles?: (files: File[]) => Promise<string[] | undefined>;
+  copyText?(text: string): Promise<boolean>;
+  downloadPlan?(text: string): void;
+  reloadProject?(draft?: Message): Promise<void>;
+}
 interface EditTarget { element: HTMLElement; selection?: { start: number; end: number; direction: 'forward' | 'backward' | 'none'; value: string } }
 
 export function acquireProjectHost(options: { live?: boolean; connectionBanner?: boolean; conversationPage?: boolean } = {}): Host {
@@ -440,6 +455,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     },
     editing: { get enabled() { return editHost; } },
     copyText,
+    downloadPlan: content => handleReply({ type: 'download', name: 'plan.md', content, mimeType: 'text/markdown;charset=utf-8' }),
     reloadProject: async (draft) => {
       if (draft) await connection.request(draft);
       const reply = (await connection.request({ type: 'project-reload' })).find(message => message.type === 'project-reloaded');

@@ -19,6 +19,7 @@ interface OutputOptions {
   displayText?(text: string): string;
   copy(text: string, button: HTMLButtonElement): void;
   plan(text: string): void;
+  downloadPlan?(text: string): void;
   file(id: string): void;
   artifact?(item: OutputItem): HTMLElement;
   path?(target: FileLinkTarget): void;
@@ -66,6 +67,7 @@ export class ConversationOutput {
   private readonly activities = new Map<string, AgentActivity>();
   private readonly replyImages: ReplyImages;
   private readonly displays = new Map<HTMLElement, RingOutput>();
+  private readonly planObservers = new Map<HTMLElement, ResizeObserver>();
   private pending?: HTMLDivElement;
   private activeRetry?: ActiveRetry;
   private subagents?: ConversationSubagents;
@@ -125,6 +127,8 @@ export class ConversationOutput {
     this.subagents?.remove();
     this.plan?.remove(); this.progressSummary.remove();
     for (const display of this.displays.values()) { display.dispose(); } this.displays.clear();
+    for (const observer of this.planObservers.values()) observer.disconnect();
+    this.planObservers.clear();
   }
 
   private syncProcessToggle(): void {
@@ -133,7 +137,10 @@ export class ConversationOutput {
     this.processToggle.title = this.processToggle.ariaLabel = open ? t('Hide intermediate steps') : t('Show intermediate steps');
   }
 
-  private release(root: HTMLElement): void { this.displays.get(root)?.dispose(); this.displays.delete(root); }
+  private release(root: HTMLElement): void {
+    this.displays.get(root)?.dispose(); this.displays.delete(root);
+    this.planObservers.get(root)?.disconnect(); this.planObservers.delete(root);
+  }
 
   update(message: ConversationMessage, projectId: string, entryId: string, conversationId: string, files: Attachment[], storageSource: 'local' | 'server' = 'local', filesSignature = attachmentSignature(files), collapseIntermediate = false, displaySignature = '', progressMessage = message): void {
     const restoreSelection = captureSelection(this.root);
@@ -246,8 +253,9 @@ export class ConversationOutput {
     }));
     const hasFinal = finalIndex >= 0 && !blocks.slice(finalIndex + 1).some(block => 'entries' in block
       && !(finalIsAgentProse && isMemoryMaintenance(block) && block.entries.every(entry => entry.activity?.status === 'success')));
-    const fold = collapseIntermediate && !message.pendingInput && !message.submittingInput && !message.cancelRequested
-      && (failed || message.status === 'success' && !message.error && hasFinal) && intermediate.size > 0;
+    const reviewingPlan = message.pendingInput?.metadata?.type === 'agent-plan-approval' && items.some(item => item.metadata?.plan === true);
+    const fold = collapseIntermediate && !message.submittingInput && !message.cancelRequested && intermediate.size > 0
+      && (message.pendingInput ? reviewingPlan && hasFinal && !message.error : failed || message.status === 'success' && !message.error && hasFinal);
     if (fold && !this.process) {
       const root = document.createElement('details'); root.className = 'conversation-process';
       root.id = `conversation-process-${crypto.randomUUID()}`;
@@ -554,6 +562,38 @@ export class ConversationOutput {
     return root;
   }
 
+  private planCard(text: string): HTMLElement {
+    const card = document.createElement('section'); card.className = 'plan-card';
+    const header = document.createElement('header');
+    const label = document.createElement('span'); label.className = 'plan-caption';
+    label.innerHTML = iconHtml('lightbulb'); label.append(t('Plan'));
+    const expand = iconButton('screen-full', t('View full plan'), () => this.options.plan(text));
+    expand.setAttribute('aria-haspopup', 'dialog');
+    const copy = iconButton('copy', t('Copy plan'), () => this.options.copy(text, copy));
+    header.append(label);
+    const download = this.options.downloadPlan;
+    if (download) header.append(iconButton('cloud-download', t('Download plan as Markdown'), () => download(text)));
+    header.append(copy, expand);
+    const preview = document.createElement('div'); preview.className = 'plan-preview';
+    const article = document.createElement('article'); article.className = 'message-content plan-markdown';
+    article.innerHTML = markdownHtml(text);
+    // The preview opens the full document. Do not leave clipped links in the tab order.
+    for (const image of article.querySelectorAll('img')) image.replaceWith(image.alt);
+    for (const link of article.querySelectorAll('a')) link.removeAttribute('href');
+    for (const summary of article.querySelectorAll('summary')) summary.tabIndex = -1;
+    preview.append(article); card.append(header, preview);
+    preview.addEventListener('click', event => {
+      event.preventDefault();
+      if (window.getSelection()?.isCollapsed === false) return;
+      expand.focus({ preventScroll: true }); this.options.plan(text);
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => preview.classList.toggle('clipped', article.offsetHeight > preview.clientHeight));
+      observer.observe(preview); observer.observe(article); this.planObservers.set(card, observer);
+    }
+    return card;
+  }
+
   private item(item: OutputItem, files: Attachment[]): HTMLElement {
     if (item.metadata?.kind === 'bot-artifact') {
       if (this.options.artifact) return this.options.artifact(item);
@@ -565,11 +605,7 @@ export class ConversationOutput {
       const display = new RingOutput(item); this.displays.set(display.root, display); return display.root;
     }
     const text = typeof item.content === 'string' ? item.content : JSON.stringify(item.content, null, 2) ?? '';
-    if (item.metadata?.plan === true) {
-      const root = document.createElement('details'); root.className = 'output-detail plan-card';
-      const summary = document.createElement('summary'); summary.innerHTML = `${iconHtml('notebook')}<span>${t("Plan")}</span><p class="plan-preview">${escapeHtml(text.slice(0, 180))}</p>`;
-      summary.addEventListener('click', (event) => { event.preventDefault(); this.options.plan(text); }); root.append(summary); return root;
-    }
+    if (item.metadata?.plan === true) return this.planCard(text);
     if (!item.collapsed && ['markdown', 'text', undefined].includes(item.contentType)) {
       if (item.contentType === 'text') {
         const root = document.createElement('div'); root.className = 'message-content plain-output'; root.textContent = this.options.displayText?.(text) ?? text;

@@ -20,7 +20,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'); history.replaceState(null, '', '/');
 });
 
-async function fixture(query = '', saved?: object, surface: 'bot' | 'workflow' = 'bot') {
+async function fixture(query = '', saved?: object, surface: 'bot' | 'workflow' = 'bot', definition = project) {
   vi.resetModules(); vi.useFakeTimers(); host.postMessage.mockReset(); host.getState.mockReturnValue(saved); host.setState.mockReset();
   document.documentElement.lang = 'en';
   history.replaceState(null, '', `/${query}`);
@@ -43,13 +43,48 @@ async function fixture(query = '', saved?: object, surface: 'bot' | 'workflow' =
   else await import('../web/ui/main');
   const emit = (message: object) => window.dispatchEvent(new MessageEvent('message', { data: message }));
   const receive = (sessions: ConversationSession[], activeId = 'running', conversationAccess: ConversationAccess = { readOnly: activeId === 'running' }, conversationUi?: KanbanConversationUi, running = activeId === 'running') => {
-    emit({ type: 'state', project, sessions, activeId, running, conversationAccess, conversationUi });
+    emit({ type: 'state', project: definition, sessions, activeId, running, conversationAccess, conversationUi });
     const callbacks = [...frames.values()]; frames.clear(); for (const callback of callbacks) callback(0);
   };
   const requests = () => host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === 'navigate');
   const savedState = () => host.setState.mock.calls.at(-1)?.[0];
   return { receive, emit, requests, savedState, input: document.querySelector<HTMLTextAreaElement>('#message')! };
 }
+
+it('keeps the pending prompt in the composer position across refreshes and removes it on session changes', async () => {
+  const f = await fixture('?projectLocale=zh-CN');
+  const pending = session('review'), other = session('other');
+  pending.messages.push({ id: 'proposal', role: 'assistant', content: '', status: 'waiting_for_input',
+    pendingInput: { requestId: 'review-1', nodeName: 'plan-approval', title: 'Review', metadata: { type: 'agent-plan-approval' },
+      params: [{ name: 'decision', type: 'string' }, { name: 'instructions', type: 'string' }] } });
+  const publish = () => f.receive([pending, other], pending.id, { readOnly: false });
+  publish();
+  const dock = document.querySelector<HTMLElement>('.prompt-dock')!;
+  const composer = document.querySelector<HTMLElement>('.composer-area')!;
+  expect(composer.hidden).toBe(true); expect(dock.hidden).toBe(false);
+  expect(dock.querySelector('h2')?.textContent).toBe('是否执行这份计划？');
+  const feedback = dock.querySelector('textarea')!;
+  feedback.value = '调整范围'; feedback.dispatchEvent(new Event('input'));
+  publish();
+  expect(dock.querySelector('textarea')).toBe(feedback);
+  expect(feedback.value).toBe('调整范围');
+  dock.querySelector<HTMLButtonElement>('.prompt-primary')!.click();
+  expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'resume', messageId: 'proposal',
+    requestId: 'review-1', values: { decision: 'decline', instructions: '调整范围' } }));
+  document.querySelector<HTMLButtonElement>('[data-session-id="other"]')!.click();
+  expect(dock.hidden).toBe(true); expect(dock.childElementCount).toBe(0); expect(composer.hidden).toBe(false);
+});
+
+it('keeps an opt-in composer visible alongside its inline input request', async () => {
+  const f = await fixture('', undefined, 'bot', { ...project, conversation: { userInput: { hideComposer: false } } });
+  const current = session('review');
+  current.messages.push({ id: 'reply', role: 'assistant', content: '', status: 'waiting_for_input',
+    pendingInput: { requestId: 'question', nodeName: 'ask', title: 'Review', params: [] } });
+  f.receive([current], current.id);
+  expect(document.querySelector('.message-prompt > .input-prompt')).not.toBeNull();
+  expect(document.querySelector('.prompt-dock[hidden]')).not.toBeNull();
+  expect(document.querySelector('.composer-area[hidden]')).toBeNull();
+});
 
 it('shows the current conversation actions and renders unpinned titles as text', async () => {
   const f = await fixture('?projectLocale=zh-CN');

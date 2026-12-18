@@ -31,8 +31,24 @@ function fixture(embedded = true) {
     await host.postMessage({ type: 'session-action', action: 'export', id: 'conversation-1' });
     await Promise.resolve();
   };
-  return { parent, window, receive, download, link, emitted, createObjectURL, revokeObjectURL };
+  return { parent, window, receive, download, downloadPlan: host.downloadPlan!, link, emitted, createObjectURL, revokeObjectURL };
 }
+
+it('downloads the original plan Markdown locally or via the negotiated Studio save dialog', async () => {
+  const f = fixture();
+  const text = '# Plan\n\n1. **Inspect** the file\n2. Test it';
+  f.downloadPlan(text);
+  expect(f.link.download).toBe('plan.md');
+  const file = f.createObjectURL.mock.calls[0][0] as Blob;
+  expect(file.type).toBe('text/markdown;charset=utf-8');
+  expect(await file.text()).toBe(text);
+  f.receive(f.parent, { downloadVersion: 1 });
+  f.downloadPlan(text);
+  expect(f.parent.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'workflow-download', version: 1,
+    requestId: expect.any(String), name: 'plan.md', content: text }, '*');
+  expect(f.link.click).toHaveBeenCalledOnce();
+  expect(request).not.toHaveBeenCalled();
+});
 
 it('hands exports to Studio after its capability handshake and preserves other export replies', async () => {
   const f = fixture();

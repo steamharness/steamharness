@@ -41,7 +41,13 @@ Creating a branch only changes saved conversation records: it does not call AI, 
 
 If your Agent Bot supports `/plan`, turn on Plan mode and send your task. The Bot can pause to ask questions as it investigates. Submit your answers to continue planning. Even with **Auto approve** enabled, the Bot waits for you to approve the plan.
 
-Open the **Plan** card to read the full proposal. Choose **Execute plan** to switch to Build and start work in the same conversation. To request changes, expand **Revise instructions**, enter your feedback and choose **Revise plan**. The Bot waits for your approval again after revising the plan.
+The **Plan** card previews Markdown headings, lists and other formatting. Click the preview or the expand button to read the full plan. The toolbar also lets you copy the full Markdown or download it as `plan.md`.
+
+Choose what happens next at the bottom of the conversation:
+
+- **Execute plan**: The Bot switches to Build and starts work in the same conversation. It also receives any additional instructions you entered.
+- **Revise plan**: Enter your feedback and click **Revise plan** or press Enter. Use Shift+Enter for a new line. The Bot waits for your approval again after revising the plan.
+- **Not now**: Leave the feedback field empty and choose **Not now** to end the run. The plan stays in the conversation.
 
 When no confirmation is pending, you can also use `/plan` again to turn off Plan mode. Your next message uses Build in the same conversation. Switching modes does not change tool permissions.
 

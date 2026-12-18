@@ -106,12 +106,13 @@ export class ConversationTools {
   }
   private show(title: string): void {
     const opener = this.open ? this.opener : document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    this.close(); this.opener = opener; this.dialog.classList.remove('image-dialog', 'project-information-dialog', 'attachment-details-dialog');
+    this.close(); this.opener = opener; this.dialog.classList.remove('image-dialog', 'project-information-dialog', 'attachment-details-dialog', 'plan-dialog');
     this.title.textContent = title; this.title.removeAttribute('title'); this.body.replaceChildren(); this.body.setAttribute('aria-busy', 'false'); this.dialog.showModal();
   }
 
   plan(content: string): void {
-    this.show(t("Plan")); const article = document.createElement('article'); article.className = 'message-content'; article.innerHTML = markdownHtml(content);
+    this.show(t("Plan")); this.dialog.classList.add('plan-dialog');
+    const article = document.createElement('article'); article.className = 'message-content plan-markdown'; article.innerHTML = markdownHtml(content);
     bindOutputFileLinks(article, { file() {}, path: this.settings.path, checkPaths: this.settings.checkPaths, browser: this.settings.browser }); this.body.append(article);
   }
 
