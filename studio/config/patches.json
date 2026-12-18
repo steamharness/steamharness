@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "aa532951e9f9910c80ad262db06afe43f65104e1",
+  "commit": "7bf2c24953b79b68a7e0b5a8e55fbc9e2872469d",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -262,6 +262,7 @@
     "0265-studio-update-progress.patch": "e8321ab5f6b4b600fab8beded179daca5fd7df002a6ac2f3c68c9fc08b476c51",
     "0266-studio-assistant-startup-tab.patch": "d075961d064c326595d19c8da7d5679306f927b9f54abab704d82f06a8ea7632",
     "0267-studio-project-detail-actions.patch": "82314eb4323722fe517e436bb6223a414628d35eb5c1052634960f51a270521b",
-    "0268-studio-folder-bot-hint.patch": "b3e5696c869f1ef0d02af53038fcf0167d9baf1c108952b150160c0acee500e2"
+    "0268-studio-folder-bot-hint.patch": "b3e5696c869f1ef0d02af53038fcf0167d9baf1c108952b150160c0acee500e2",
+    "0269-studio-steam-folder-browser.patch": "7d8a97a7e7dc57c60f59ba655f48fa78090097cdba6b7e55bbd7553cc0e0e736"
   }
 }
