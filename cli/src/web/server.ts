@@ -33,7 +33,7 @@ import { createProjectActions } from './workflow-actions';
 import { migrateProjectHistory, type WorkspaceContract } from './workflow-workspace';
 import { createWebRuntime, cliRoot, WEB_HOST_ENV, type WebConnection } from './runtime';
 import { redactProjectData, projectWithUserSettings, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, archivedConversation, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState } from './workflow-types';
-import { conversationResourceCards, type ResourceCardReference } from './resource-cards';
+import { conversationResourceCards, inspectedCardDirectory, type ResourceCardReference } from './resource-cards';
 import type { AccountState } from './workflow-auth-client';
 import { sharedWebLogin, signOutCliAccount } from './account-auth';
 import type { WebHostConfiguration } from './host-config';
@@ -742,7 +742,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     }
     const card = conversationResourceCards(items, project.id, project.entryId, scopeId, 'local').find(card => card.id === reference.cardId);
     if (!card) { throw new Error(t('This resource no longer exists.')); }
-    return { card, reference: source };
+    return { card, reference: source, inspectedDirectory: isLocalBuiltinAssistant(project) ? inspectedCardDirectory(items, card, project.id) : undefined };
   };
   const handleMessage = async (message: Message, allowDelivery = false, allowCredentials = false, page?: AbortSignal, pinnedId?: string): Promise<Message[]> => {
     const checkPage = () => { if (page?.aborted) throw new Error(t('Connection changed.')); };
@@ -826,8 +826,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     }
     if (['resource-data', 'resource-refresh'].includes(message.type)) {
       // Only a saved card may restore an expired preview; never accept a client-supplied resource target.
-      const card = message.reference ? findResourceCard(message.reference).card : resources.get(String(message.id)).card;
-      const preview = await resources.open(card);
+      const saved = message.reference ? findResourceCard(message.reference) : undefined;
+      const preview = await resources.open(saved?.card ?? resources.get(String(message.id)).card, saved?.inspectedDirectory);
       return [{ type: 'resource-data', requestId: message.requestId, id: preview.id, data: preview.data }];
     }
     if (message.type === 'resource-bridge') { return [{ type: 'resource-bridge', requestId: message.requestId, value: await resources.bridge(String(message.id), message.call) }]; }
@@ -837,8 +837,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (message.type === 'resource-kanban-diagnostics') { return [{ type: 'kanban-diagnostics-result', requestId: message.requestId, value: await resources.diagnostics(message.target) }]; }
     if (message.type === 'resource') {
       if (!['open', 'inline', 'window', 'project', undefined].includes(message.action)) { throw new Error(t('Invalid resource action.')); }
-      const { card, reference } = findResourceCard(message as ResourceCardReference);
-      const preview = await resources.open(card);
+      const { card, reference, inspectedDirectory } = findResourceCard(message as ResourceCardReference);
+      const preview = await resources.open(card, inspectedDirectory);
       return [{ type: 'resource-preview', requestId: message.requestId, cardId: card.id, action: message.action ?? 'open',
         id: preview.id, url: `${preview.url}&resourceRef=${encodeURIComponent(JSON.stringify(reference))}`, card, project: preview.data.project }];
     }

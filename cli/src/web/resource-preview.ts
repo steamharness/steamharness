@@ -2,6 +2,7 @@ import {readCachedConfigurationFile} from 'steamharness';
 import {readConfigurationFile} from './configuration-files';
 import { createLocalProjectConfigurationStore } from 'steamharness';
 import { applyConfigurationAction,configurationSnapshot, type ProjectConfigurationState } from '@steamharness/project-configuration';
+import { readProjectDeclarationFromDirectory } from '@steamharness/project-manifest/node';
 import { randomUUID } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -10,6 +11,7 @@ import {
   parseKanbanBridgeCall, parseKanbanMethodInvocation, type KanbanInjectedConfiguration,
 } from '@steamharness/kanban-project';
 import type { ResourceCard } from './resource-cards';
+import { isLocalBuiltinAssistant } from './assistant-project';
 import type { Project, Runtime } from './workflow-types';
 import type { WebConnection } from './runtime';
 import { KanbanPreview } from './kanban-preview';
@@ -95,7 +97,23 @@ export class ResourcePreviews {
     return result.data;
   }
 
-  async resolve(card: ResourceCard): Promise<Project | undefined> {
+  private async assistantChild(directory: string, id: string, entryId: string): Promise<boolean> {
+    const assistant = this.owner.assistant;
+    if (!assistant || !isLocalBuiltinAssistant(this.owner) || !path.isAbsolute(directory)) return false;
+    // get_entries returns a canonical path. Recheck it on every open, including restored conversations.
+    for (const { folderPath } of assistant.roots) {
+      const root = await realpath(folderPath).catch(() => undefined);
+      if (!root || !insideProject(root, directory)) continue;
+      const child = path.relative(root, directory).split(path.sep)[0];
+      if (!child || (assistant.storageScope === 'managed-project' && /^(builds|entries|workspaces)$/i.test(child))) continue;
+      if (await realpath(directory).catch(() => undefined) !== directory) return false;
+      const declaration = await readProjectDeclarationFromDirectory(directory).catch(() => undefined);
+      return declaration?.projectId.toLowerCase() === id.toLowerCase() && declaration.entries.some(entry => entry.entryId === entryId);
+    }
+    return false;
+  }
+
+  async resolve(card: ResourceCard, inspectedDirectory?: string): Promise<Project | undefined> {
     if (card.kind === 'browser') { return; }
     const id = card.target.projectId ?? this.owner.id;
     const entryId = card.target.entryId ?? this.owner.entryId;
@@ -117,23 +135,29 @@ export class ResourcePreviews {
       if (!project) { throw new Error(t('The resource project is unavailable.')); }
       return { ...project, uri: pathToFileURL(root).href };
     }
+    const inspectTarget = async (root: string) => {
+      // A resource can belong to another entry than this runtime's conversation.
+      const inspected = await this.runtime.inspect([root], entryId);
+      const project = inspected.projects.find(project => project.id.toLowerCase() === id.toLowerCase() && project.entryId === entryId
+        && path.resolve(project.folderPath) === root);
+      if (!project) { throw new Error(t('The resource project is unavailable.')); }
+      return { ...project, uri: pathToFileURL(root).href };
+    };
+    if (workspace && inspectedDirectory && await this.assistantChild(inspectedDirectory, id, entryId)) {
+      return inspectTarget(inspectedDirectory);
+    }
     for (const directory of new Set([...this.resourceProjects(), ...(workspace ? [workspace] : [])])) {
       let root: string, pkg;
       try { root = await realpath(directory); pkg = JSON.parse(await readFile(path.join(root, 'steamharness.json'), 'utf8')); }
       catch { continue; }
-      if (String(pkg.id).toLowerCase() !== id.toLowerCase()) { continue; }
-      // A resource can belong to another entry than this runtime's conversation.
-      const inspected = await this.runtime.inspect([root], entryId);
-      const project = inspected.projects.find(project => project.id.toLowerCase() === id.toLowerCase() && project.entryId === entryId);
-      if (!project) { throw new Error(t('The resource project is unavailable.')); }
-      return { ...project, uri: pathToFileURL(root).href };
+      if (String(pkg.id).toLowerCase() === id.toLowerCase()) return inspectTarget(root);
     }
     throw new Error(t('The resource project is unavailable. Import or open the target project first.'));
   }
 
-  async open(card: ResourceCard): Promise<{ id: string; data: ResourcePreviewData; url: string }> {
+  async open(card: ResourceCard, inspectedDirectory?: string): Promise<{ id: string; data: ResourcePreviewData; url: string }> {
     const generation = this.generation;
-    const project = await this.resolve(card);
+    const project = await this.resolve(card, inspectedDirectory);
     const id = randomUUID(), data: ResourcePreviewData = { card, project }, entry: PreviewEntry = { data, controller: new AbortController() };
     const target = card.target;
     if (card.kind === 'file') {

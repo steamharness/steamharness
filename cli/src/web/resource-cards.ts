@@ -22,6 +22,28 @@ export interface ResourceCard {
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const string = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value.trim() : undefined;
 
+// A saved get_entries result identifies a candidate, never a filesystem permission.
+export function inspectedCardDirectory(items: OutputItem[], card: ResourceCard, assistantId: string): string | undefined {
+  if (card.target.source !== 'local' || !['kanban', 'project'].includes(card.kind)) return;
+  const index = items.findIndex((item, i) => (item.id ?? String(i)) === card.itemId);
+  if (record(items[index]?.content)?.tool !== 'workflow-ui_present_card') return;
+  for (let i = index - 1; i >= 0; i--) {
+    const item = items[i]!, content = record(item.content);
+    if (item.metadata?.partType !== 'tool' || content?.tool !== 'workflow-studio_get_entries' || content.status !== 'success') continue;
+    const parts = record(content.output)?.content;
+    if (!Array.isArray(parts) || parts.length !== 1) continue;
+    const text = record(parts[0])?.text;
+    if (typeof text !== 'string') continue;
+    let run;
+    try { run = record(JSON.parse(text)); } catch { continue; }
+    const output = record(run?.output), value = record(output?.value);
+    if (run?.projectId === assistantId && run.entryId === 'studio-control' && run.entrypointId === 'get_entries' && run.status === 'success'
+      && output?.errCode === 0 && output.operation === 'studio.entries.get' && typeof value?.projectDir === 'string'
+      && value.projectId === card.target.projectId && Array.isArray(value.entries)
+      && value.entries.some(entry => record(entry)?.entryId === card.target.entryId)) return value.projectDir;
+  }
+}
+
 // Core tool results carry the same resourceCard / present_card contract used by Desktop.
 export function conversationResourceCards(items: OutputItem[], projectId: string, entryId: string, conversationId: string, storageSource: 'local' | 'server' = 'local'): ResourceCard[] {
   const cards = new Map<string, ResourceCard>();

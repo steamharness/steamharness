@@ -7,6 +7,7 @@ import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { initI18n } from '@steamharness/i18n';
 import { ResourcePreviews } from '../web/resource-preview';
+import { DEVELOPER_ASSISTANT_PROJECT_ID } from '../web/assistant-project';
 import { startEntryWebServer as startWebServer } from './web-test-storage';
 import { cacheVerifiedConfigurationTemplate,createLocalProjectConfigurationStore } from 'steamharness';
 import { createConfigurationState,createPublicationDraft,freezeConfigurationTemplate } from '@steamharness/project-configuration';
@@ -144,6 +145,27 @@ describe('resource previews', () => {
   it('does not guess a local directory from a card project UUID', async () => {
     const { previews, card, runtime } = await fixture();
     await expect(previews.open(card('project', { source: 'local', projectId: 'unknown' }))).rejects.toThrow();
+    expect(runtime.inspect).not.toHaveBeenCalled();
+  });
+
+  it('revalidates inspected child identities and never follows a replacement link or an arbitrary card path', async () => {
+    const { root, owner, board, runtime, storageDir, card } = await fixture();
+    const workdir = path.join(root, 'allowed');
+    await mkdir(workdir);
+    const link = path.join(workdir, 'swapped');
+    await symlink(board.folderPath, link, process.platform === 'win32' ? 'junction' : 'dir');
+    owner.id = DEVELOPER_ASSISTANT_PROJECT_ID;
+    owner.assistant = { workdir, roots: [{ uri: 'file:///allowed', folderPath: workdir, name: 'Allowed' }] };
+    const previews = new ResourcePreviews(owner, runtime, storageDir, () => undefined);
+    openedPreviews.push(previews);
+    const target = card('kanban', { source: 'local', projectId: board.id, projectDir: board.folderPath });
+    for (const hint of [undefined, link, board.folderPath]) await expect(previews.resolve(target, hint)).rejects.toThrow('unavailable');
+    owner.assistant.roots[0]!.folderPath = root;
+    await expect(previews.resolve(card('file', { source: 'local', projectId: board.id, filePath: 'index.ts' }), board.folderPath)).rejects.toThrow('unavailable');
+    await expect(previews.resolve(card('project', { source: 'local', projectId: board.id, entryId: 'other' }), board.folderPath)).rejects.toThrow('unavailable');
+    await expect(previews.resolve(card('project', { source: 'local', projectId: 'wrong' }), board.folderPath)).rejects.toThrow('unavailable');
+    owner.id = 'ordinary-bot';
+    await expect(previews.resolve(target, board.folderPath)).rejects.toThrow('unavailable');
     expect(runtime.inspect).not.toHaveBeenCalled();
   });
 

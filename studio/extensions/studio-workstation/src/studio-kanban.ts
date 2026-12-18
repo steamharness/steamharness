@@ -1,7 +1,8 @@
 import { realpath } from 'node:fs/promises';
+import path from 'node:path';
 import type { WebSession } from './workflow-cli-types';
 
-export interface StudioKanbanHost { directory: string; resourceEntryId?: string }
+export interface StudioKanbanHost { directory: string; resourceEntryId?: string; roots?: string[] }
 interface RuntimeDiagnostics {
   projectId?: string; entryId?: string; available?: boolean;
   instances?: { instanceId: string }[]; requests?: { startedAt: number }[]; previews?: unknown[];
@@ -18,11 +19,17 @@ export async function readStudioKanbanDiagnostics(
   signal.throwIfAborted();
   const matches: { session: WebSession; resourceEntryId?: string }[] = [];
   for (const [session, host] of sessions) {
-    let directory: string;
-    try { directory = await realpath(host.directory); } catch { continue; }
-    if (directory !== input.projectDir) continue;
-    if (host.resourceEntryId) matches.push({ session, resourceEntryId: host.resourceEntryId });
-    else if (session.ready.project.id === input.projectId
+    if (host.resourceEntryId) {
+      // The assistant owns the card, but its project may be nested under a workspace root.
+      for (const folder of host.roots ?? [host.directory]) {
+        const directory = await realpath(folder).catch(() => undefined);
+        if (!directory) continue;
+        const relative = path.relative(directory, input.projectDir);
+        if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
+        matches.push({ session, resourceEntryId: host.resourceEntryId });
+        break;
+      }
+    } else if (await realpath(host.directory).catch(() => undefined) === input.projectDir && session.ready.project.id === input.projectId
       && session.ready.project.entries.some(entry => entry.entryId === input.entryId && entry.type === 'kanban')) matches.push({ session });
   }
   if (!matches.length) return { available: false, reason: 'preview-not-open', projectId: input.projectId, entryId: input.entryId, instances: [], requests: [] };

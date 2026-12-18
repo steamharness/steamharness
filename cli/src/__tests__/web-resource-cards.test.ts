@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { conversationResourceCards } from '../web/resource-cards';
+import { conversationResourceCards, inspectedCardDirectory } from '../web/resource-cards';
 import type { OutputItem } from '../web/workflow-types';
 
 describe('custom tool resource cards', () => {
@@ -18,6 +18,20 @@ describe('custom tool resource cards', () => {
       { id: 'map-2d', kind: 'project', title: 'Map', target: presentation.target, itemId: 'tool-call', preview: true, pinned: true },
     ]);
     expect(conversationResourceCards([item('map_open_kanban', output, 'failed')], projectId, 'main', conversationId)).toEqual([]);
+  });
+
+  it('only associates an explicit card with a preceding successful inspection of the same project and entry', () => {
+    const target = { source: 'local', projectId: 'board', entryId: 'map' };
+    const present = item('workflow-ui_present_card', { action: 'upsert', cardId: 'map', kind: 'kanban', target });
+    const inspect = (id = 'board', status = 'success') => ({ ...item('workflow-studio_get_entries', { content: [{ type: 'text', text: JSON.stringify({
+      projectId, entryId: 'studio-control', entrypointId: 'get_entries', status, output: { errCode: 0, operation: 'studio.entries.get',
+        value: { projectId: id, entries: [{ entryId: 'map' }], projectDir: '/board' } },
+    }) }] }), id: 'inspection' });
+    const directory = (items: OutputItem[]) => inspectedCardDirectory(items, conversationResourceCards(items, projectId, 'main', conversationId)[0]!, projectId);
+    expect(directory([inspect(), present])).toBe('/board');
+    expect(directory([present, inspect()])).toBeUndefined();
+    expect(directory([inspect('different'), present])).toBeUndefined();
+    expect(directory([inspect('board', 'failed'), present])).toBeUndefined();
   });
 
   it('updates a Kanban card without losing its configuration and removes it by id', () => {

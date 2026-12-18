@@ -822,9 +822,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         void session.closed.then(() => sessionBridge?.close());
         try { if (options?.resourceProjects) session.updateResourceProjects(options.resourceProjects); }
         catch (error) { await session.close(); throw error; }
-        if (project.assistant || session.ready.project.entries.some(entry => entry.type === 'kanban')) {
-          kanbanSessions.set(session, { directory: project.assistant?.workdir ?? project.folderPath,
-            ...(project.assistant ? { resourceEntryId: project.entryId } : {}) });
+        if (assistant || session.ready.project.entries.some(entry => entry.type === 'kanban')) {
+          kanbanSessions.set(session, { directory: assistant?.workdir ?? project.folderPath,
+            ...(assistant ? { resourceEntryId: project.entryId, roots: assistant.roots.map(root => root.folderPath) } : {}) });
           void session.closed.then(() => kanbanSessions.delete(session));
         }
         return session;

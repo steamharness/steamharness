@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { register } from 'tsx/esm/api';
@@ -52,6 +52,21 @@ test('routes card diagnostics through the owning assistant entry without requiri
     return Response.json({ messages: [{ type: 'kanban-diagnostics-result', value }] });
   });
   assert.deepEqual(result, value);
+});
+
+test('an assistant can inspect the card for a generated child but not a sibling of its workspace', async t => {
+  const f = await fixture(t);
+  const child = path.join(f.directory, 'board');
+  await mkdir(child);
+  const target = { ...f.input, projectDir: child };
+  f.sessions.set(f.session, { directory: f.directory, resourceEntryId: 'main' });
+  const result = await readStudioKanbanDiagnostics(f.sessions, target, f.signal, async (_url, options) => {
+    assert.deepEqual(JSON.parse(options.body).target, target);
+    return Response.json({ messages: [{ type: 'kanban-diagnostics-result', value: { ...target, available: true } }] });
+  });
+  assert.equal(result.available, true);
+  assert.equal((await readStudioKanbanDiagnostics(f.sessions, { ...target, projectDir: f.directory + '-other' }, f.signal,
+    () => assert.fail('outside workspace'))).available, false);
 });
 
 test('merges assistant cards and the workspace, then invokes only the host owning the chosen instance', async t => {
