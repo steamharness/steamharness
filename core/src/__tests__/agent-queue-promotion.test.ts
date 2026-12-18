@@ -33,6 +33,42 @@ function session(options: AgentSessionOptions = {}, storageKey?: string, resumeS
   return { instance, faux, lease, snapshot: () => snapshot };
 }
 
+test('an immediate input after cancelling a generation runs once ahead of admitted follow-ups', async t => {
+  const f = session(), first = latch(), selected = latch();
+  let waiting = false;
+  const requests: string[] = [];
+  f.instance.state.tools = [{ name: 'hold', label: 'Hold', description: 'Wait for cancellation', replay: 'safe', parameters: ai.Type.Object({}),
+    execute: async (_id, _args, signal) => {
+      waiting = true;
+      signal?.addEventListener('abort', first.resolve, { once: true });
+      await first.promise;
+      return { content: [ai.fauxText('Released')], details: {} };
+    } }];
+  f.faux.setResponses([ai.fauxAssistantMessage([ai.fauxToolCall('hold', {})], { stopReason: 'toolUse' }),
+    async request => { requests.push(JSON.stringify(request.messages.at(-1))); await selected.promise; return ai.fauxAssistantMessage('Priority answer'); },
+    ...[1, 2].map(index => (request: { messages: unknown[] }) => {
+      requests.push(JSON.stringify(request.messages.at(-1))); return ai.fauxAssistantMessage(`Answer ${index}`);
+    }),
+  ]);
+  f.instance.requestId = 'original';
+  const running = f.instance.prompt('Original task');
+  t.after(async () => { first.resolve(); selected.resolve(); f.lease.resolve(); await running; await f.instance.close(); });
+  await until(() => waiting && !!f.snapshot()?.tasks.some(task => task.kind === 'pi.generation'));
+  for (const id of ['older', 'later']) await f.instance.control({ type: 'submit', requestId: id, prompt: id, mode: 'followUp' });
+  const taskId = f.snapshot()!.tasks.find(task => task.kind === 'pi.generation')!.id;
+  await f.instance.control({ type: 'cancel', scope: 'task', requestId: 'stop-original', taskId });
+  const command = { type: 'submit' as const, mode: 'reject' as const, requestId: 'priority', prompt: 'Inspect image', images: [{ data: 'AA==', mimeType: 'image/png' }] };
+  const receipt = await f.instance.control(command);
+  await until(() => requests.length === 1 && !!f.snapshot()?.turns.some(turn => turn.requestId === 'priority'));
+  assert.match(requests[0], /Inspect image/); assert.match(requests[0], /AA==/);
+  assert.deepEqual(f.snapshot()!.turns.filter(turn => turn.status === 'queued').map(turn => turn.requestId), ['older', 'later']);
+  assert.deepEqual(await f.instance.control(command), receipt);
+  selected.resolve();
+  await until(() => f.snapshot()?.turns.filter(turn => turn.status === 'done').length === 3);
+  assert.equal(requests.length, 3); assert.match(requests[1], /older/); assert.match(requests[2], /later/);
+  assert.equal(f.snapshot()!.turns.filter(turn => turn.requestId === 'priority').length, 1);
+});
+
 for (const scenario of ['live owner', 'reopened receipt', 'queued reset', 'acknowledged before failure'] as const) {
   test(`an idle promotion starts the selected persisted input after failure (${scenario})`, async t => {
     const registry = createRegistry();

@@ -32,7 +32,7 @@ Every command has a stable `requestId` and optional numeric `targetId` from the 
 
 | `type` | Fields and effect |
 | --- | --- |
-| `submit` | `prompt`, optional `images`, and `mode: "steer" \| "followUp" \| "reject"`. Steer applies at a tool boundary; followUp queues another turn; reject refuses busy input. An idle steer becomes an ordinary answered turn. |
+| `submit` | `prompt`, optional `images`, and `mode: "steer" \| "followUp" \| "reject"`. `steer` adds input at a tool boundary or starts a new turn when idle. `followUp` queues input in order. `reject` refuses input while busy. When idle, it starts the new input immediately and leaves other queued messages in their original order. |
 | `withdraw` | `inputId` is the input requestId. Consumed inputs return `already_placed` / `settled`; withdrawal never undoes side effects. |
 | `promote` | `inputId` is a queued input's requestId. During an active turn, change it to steer for the next tool boundary. When idle, including after a failed turn, start a new turn with that input after applying queued resets and other context writes. Preserve its identity and images, and save the state and receipt atomically. Consumed inputs return `already_placed` / `settled` and are never resent. |
 | `compact` | Optional `instructions`; create a background compaction task coordinated with active work. |

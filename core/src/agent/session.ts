@@ -5,7 +5,7 @@ import { Type, clampThinkingLevel, type AssistantMessage, type Models, type Usag
 import {
   AgentDoc, CompactionTask, GenerationTask, InboxDoc, LiveDoc, ProviderDoc, ToolTask, UsageDoc, configure, defineDoc, defineExtension, defineTask, hook,
   type Conversation, type ConversationId, type ConversationWatch, type EntryDraft, type EntryId, type EntryRecord,
-  type Harness, type JsonObject, type Registry, type TaskId, type Storage, type SubmissionRecord,
+  type Harness, type InputSubmissionDraft, type JsonObject, type Registry, type TaskId, type Storage, type SubmissionRecord,
   type ToolRegistration, type TaskGraphWatch, type Cursor, type Tx, type AgentChange, type TaskRecord, type RegistryReader, type TaskOutcome,
 } from "@earendil-works/pi-durable";
 import type { RunOutputItemInput } from "../node/output/index";
@@ -46,8 +46,17 @@ async function startPromotedInput(tx: Tx, conversationId: ConversationId, reques
   const input = plain(item);
   input.entry ??= { kind: "project.input" };
   input.entry.data = { ...object(input.entry.data) as JsonObject, requestId, mode: "followUp" };
+  await placePriorityInput(tx, conversationId, requestId, input, record.id);
+  return true;
+}
+
+/** Start only the selected input, preserving older follow-ups and applying queued context writes first. */
+async function placePriorityInput(tx: Tx, conversationId: ConversationId, requestId: string,
+  input: Pick<InputSubmissionDraft, "content" | "entry">, queuedId?: SubmissionRecord["id"]) {
+  const live = await tx.doc(LiveDoc, conversationId);
+  const inbox = await tx.doc(InboxDoc, conversationId);
   let head = (await tx.latestHeadMarker(conversationId))?.head;
-  await deferAgentNotifications(tx, conversationId, record.id);
+  await deferAgentNotifications(tx, conversationId, queuedId);
   for (const write of inbox.items.filter(queued => queued.mode === "write")) {
     if (write.mode !== "write") continue;
     if (typeof write.entry.head === "number" && head !== undefined && write.entry.head < head) {
@@ -58,12 +67,13 @@ async function startPromotedInput(tx: Tx, conversationId: ConversationId, reques
     tx.placeSubmission(write.id, entry.id);
     if (write.entry.head !== undefined) head = write.entry.head === "self" ? entry.id : write.entry.head as EntryId;
   }
-  const entry = await tx.appendEntry(conversationId, { kind: input.entry.kind, data: input.entry.data,
+  const entry = await tx.appendEntry(conversationId, { kind: input.entry?.kind ?? "project.input", data: input.entry?.data,
     model: [{ role: "user", content: input.content, timestamp: Date.now() }] });
-  tx.placeSubmission(record.id, entry.id);
-  inbox.items = inbox.items.filter(queued => queued.mode !== "write" && queued.id !== record.id);
-  live.run = { taskId: await tx.createTask(GenerationTask, {}, { conversationId, ownership: { kind: "conversation" } }), inputs: [record.id] };
-  return true;
+  if (queuedId !== undefined) tx.placeSubmission(queuedId, entry.id);
+  const id = queuedId ?? (await tx.createSubmission({ conversationId, requestId, type: "input", status: "placed", entry: entry.id })).id;
+  inbox.items = inbox.items.filter(queued => queued.mode !== "write" && queued.id !== id);
+  live.run = { taskId: await tx.createTask(GenerationTask, {}, { conversationId, ownership: { kind: "conversation" } }), inputs: [id] };
+  return id;
 }
 const validConcurrency = (value: number | null | undefined) => value == null || Number.isSafeInteger(value) && value > 0;
 const concurrencyLimit = (value: number | null | undefined) => value === null ? Infinity : value ?? 3;
@@ -292,12 +302,26 @@ export class DurableAgentSession {
     finally { release(); if (this.workMutations.get(taskId) === current) this.workMutations.delete(taskId); }
   }
 
-  private submitManagedInput(child: Conversation, input: Parameters<Conversation["submit"]>[0], ctx: typeof context): ReturnType<Conversation["submit"]>;
-  private submitManagedInput(child: Conversation, input: Parameters<Conversation["submit"]>[0], ctx: typeof context, returnSettled: true): Promise<Awaited<ReturnType<Conversation["submit"]>> | undefined>;
-  private async submitManagedInput(child: Conversation, input: Parameters<Conversation["submit"]>[0], ctx: typeof context, returnSettled = false) {
+  private submitManagedInput(child: Conversation, input: InputSubmissionDraft, ctx: typeof context): Promise<Pick<SubmissionRecord, "id">>;
+  private submitManagedInput(child: Conversation, input: InputSubmissionDraft, ctx: typeof context, returnSettled: true): Promise<Pick<SubmissionRecord, "id"> | undefined>;
+  private async submitManagedInput(child: Conversation, input: InputSubmissionDraft, ctx: typeof context, returnSettled = false) {
+    const submit = async () => {
+      // After cancelling just the generation, Pi's normal idle boundary would
+      // start the oldest queued follow-up instead of this immediate request.
+      const { requestId } = input;
+      if (input.whenBusy === "reject" && requestId) {
+        const id = await child.commit(async tx => {
+          if ((await tx.doc(LiveDoc, child.id)).run || !(await tx.doc(InboxDoc, child.id)).items.some(item => item.mode !== "write")
+            || await tx.submissionByRequest(child.id, requestId)) return;
+          return placePriorityInput(tx, child.id, requestId, input);
+        }, ctx);
+        if (id !== undefined) { this.harness.resume(); return { id }; }
+      }
+      return child.submit(input, ctx);
+    };
     const record = await this.harness.commit(tx => tx.conversation(child.id), ctx);
     const role = record?.owner && await this.harness.snapshot(AgentRoleDoc, child.id, ctx);
-    if (!record?.owner || !role?.workId) return child.submit(input, ctx);
+    if (!record?.owner || !role?.workId) return submit();
     return this.mutateWork(record.owner.taskId, async () => {
       // A tool replay after settlement must still acknowledge a message that
       // was already admitted, rather than turn its successful delivery red.
@@ -308,7 +332,7 @@ export class DurableAgentSession {
         if (returnSettled) return undefined;
         throw new Error("The agent is settling or stopped. Retry settled work before sending more input.");
       }
-      return child.submit(input, ctx);
+      return submit();
     });
   }
 
