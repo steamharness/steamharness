@@ -22,6 +22,7 @@ const toolsToggleOnly = process.env.STEAMHARNESS_UI_FOCUS === 'tools-toggle';
 const steamChromeOnly = process.env.STEAMHARNESS_UI_FOCUS === 'steam-chrome';
 const sidebarTabsOnly = process.env.STEAMHARNESS_UI_FOCUS === 'sidebar-tabs';
 const steamTabsOnly = process.env.STEAMHARNESS_UI_FOCUS === 'steam-tabs';
+const folderOnly = process.env.STEAMHARNESS_UI_FOCUS === 'folder';
 const attachmentPreviewOnly = process.argv.includes('--attachment-preview');
 const projectDependencyLink = process.platform === 'win32' ? 'junction' : 'dir';
 const windows = process.platform === 'win32';
@@ -150,9 +151,81 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     if (workstation) { assert.equal((await call({ action: 'state' })).extensionPath, workstation); }
     const steam = page.locator('.studio-mode-toggle');
     const ide = page.locator('.studio-mode-ide');
-    await steam.waitFor(); assert.equal(await steam.isDisabled(), true);
-    await command('studio.enterSteamMode'); assert.equal(await page.locator('.studio-steam-mode').count(), 0);
-    check(`${language}: ordinary folder stays in IDE mode`);
+    await steam.waitFor(); await until(() => steam.isEnabled(), Boolean, 'Folder mode unavailable');
+    assert.equal(await steam.getAttribute('aria-pressed'), 'false');
+    check(`${language}: ordinary folders start in IDE with Steam available`);
+
+    if (folderOnly || !process.env.STEAMHARNESS_UI_FOCUS && !attachmentPreviewOnly) {
+      const docs = path.join(folder, 'Design 资料');
+      await mkdir(docs); await mkdir(path.join(docs, 'Drafts'));
+      await writeFile(path.join(docs, 'notes 2.txt'), 'First draft');
+      await writeFile(path.join(docs, 'notes 10.txt'), 'Revised draft with more text');
+      await writeFile(path.join(docs, '.hidden'), '');
+      const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Folder preview']]), 'Design');
+      await writeFile(path.join(docs, 'Budget.xlsx'), XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }));
+      const folderView = page.locator('.studio-folder:visible');
+      const item = name => folderView.locator('.sf-item').filter({ has: page.getByText(name, { exact: true }) });
+      const input = folderView.locator('input');
+      const tabs = page.locator('.studio-steam-editors[data-tool=editor]:visible .tab');
+      await steam.click(); await item('Design 资料').waitFor();
+      assert.equal(await input.getAttribute('placeholder'), language === 'en' ? 'Filter this folder' : '筛选当前文件夹');
+      assert.equal(await page.locator('.studio-steam-toggle-tools').getAttribute('aria-expanded'), 'false');
+      await item('Design 资料').dblclick(); await item('.hidden').waitFor();
+      assert.deepEqual(await folderView.locator('.sf-label').allTextContents(), ['Drafts', '.hidden', 'Budget.xlsx', 'notes 2.txt', 'notes 10.txt']);
+      await folderView.locator('.sf-showDotFiles').click(); assert.equal(await item('.hidden').count(), 0);
+      await input.fill('NOTES'); assert.equal(await folderView.locator('.sf-item').count(), 2); await input.fill('');
+      await folderView.locator('button.sf-size').click();
+      await item('notes 2.txt').locator('.sf-size').getByText(/11\s*B/).waitFor();
+      await folderView.locator('button.sf-name').click();
+      await item('notes 2.txt').click();
+      await page.screenshot({ path: path.join(proof, `${language}-folder-list.png`) });
+      await folderView.locator('.sf-grid').click(); await item('Drafts').click(); await page.keyboard.press('Enter');
+      await folderView.locator('.sf-message:visible').getByText(language === 'en' ? 'This folder is empty.' : '此文件夹为空。').waitFor();
+      await folderView.locator('.sf-back').click(); await item('Drafts').waitFor();
+      await folderView.locator('.sf-forward').click(); await folderView.locator('.sf-crumbs').getByText('Drafts').waitFor();
+      await folderView.locator('.sf-up').click(); await item('Drafts').waitFor();
+      await writeFile(path.join(docs, 'review.md'), 'Auto refresh'); await item('review.md').waitFor({ timeout: 8000 });
+      await page.screenshot({ path: path.join(proof, `${language}-folder-grid.png`) });
+      await item('notes 2.txt').dblclick(); await tabs.filter({ hasText: 'notes 2.txt' }).waitFor();
+      await item('notes 2.txt').dblclick(); assert.equal(await tabs.filter({ hasText: 'notes 2.txt' }).count(), 1);
+      await item('Budget.xlsx').dblclick(); await tabs.filter({ hasText: 'Budget.xlsx' }).waitFor();
+      await until(async () => { for (const frame of page.frames()) { if (await frame.getByText('Folder preview', { exact: true }).first().isVisible().catch(() => false)) return true; } }, Boolean, 'Missing spreadsheet preview', 15000);
+      await page.screenshot({ path: path.join(proof, `${language}-folder-preview.png`) });
+      if (folderOnly) {
+        await call({ action: 'theme', theme: 'Default Dark Modern' });
+        await page.locator('.monaco-workbench.vs-dark').first().waitFor();
+        await page.setViewportSize({ width: 840, height: 620 });
+        await folderView.locator('.sf-list').click();
+        assert.equal(await folderView.evaluate(view => view.scrollWidth <= view.clientWidth), true);
+        assert.equal(await folderView.locator('button.sf-type').isVisible(), false);
+        assert.equal(await folderView.locator('.sf-columns').evaluate(header => [...header.children].every(column => column.getBoundingClientRect().bottom <= header.getBoundingClientRect().bottom)), true);
+        await page.screenshot({ path: path.join(proof, `${language}-folder-narrow.png`) });
+        await folderView.locator('.sf-grid').click();
+        await page.setViewportSize({ width: 1440, height: 960 });
+      }
+      await command('studio.enterIdeMode'); await folderView.waitFor({ state: 'hidden' });
+      await command('studio.enterSteamMode'); await item('notes 2.txt').waitFor();
+      assert.equal(await folderView.locator('.sf-grid').getAttribute('aria-pressed'), 'true');
+      assert.equal(await item('.hidden').count(), 0);
+      if (folderOnly) {
+        await rm(readyFile, { force: true });
+        const reloaded = page.waitForEvent('domcontentloaded', { timeout: 60_000 });
+        await call({ action: 'reload' }); await reloaded;
+        bridge = await until(readReady, value => value.port || value.error, 'Reloaded test bridge did not start', 120_000);
+        assert.equal(bridge.error, undefined); await item('Drafts').waitFor();
+        assert.equal(await folderView.locator('.sf-grid').getAttribute('aria-pressed'), 'true');
+        await Promise.all(Array.from({ length: 240 }, (_, i) => writeFile(path.join(docs, 'Drafts', `item-${i}.txt`), String(i))));
+        await item('Drafts').dblclick(); await item('item-0.txt').waitFor();
+        await item('item-0.txt').click(); await page.keyboard.press('End');
+        await item('item-239.txt').waitFor(); assert.ok(await folderView.locator('.sf-item').count() < 200);
+        await rm(path.join(docs, 'Drafts'), { recursive: true });
+        await item('Design 资料').waitFor({ timeout: 10000 });
+        check(`${language}: reload, virtualized keyboard navigation and recovery after directory deletion`);
+      }
+      await command('studio.enterIdeMode'); await command('workbench.action.closeAllEditors');
+      await rm(docs, { recursive: true });
+      check(`${language}: browser navigation, filters, natural ordering, refresh, right-side text and workbook, IDE round trip`);
+    }
 
     if (language === 'en') {
       const geometry = await page.locator('.studio-steam-window-chrome').evaluate(dock => {
@@ -279,7 +352,8 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
       response.end('data: [DONE]\n\n');
     });
     model.listen(0, '127.0.0.1'); await once(model, 'listening');
-    const project = path.join(folder, 'conversation'); await mkdir(project);
+    const project = folderOnly ? path.join(folder, 'conversation') : folder;
+    if (folderOnly) await mkdir(project);
     await mkdir(path.join(project, 'node_modules/@steamharness'), { recursive: true });
     await symlink(path.join(sourceRoot, 'core'), path.join(project, 'node_modules/steamharness'), projectDependencyLink);
     await symlink(path.join(sourceRoot, 'cli'), path.join(project, 'node_modules/@steamharness/cli'), projectDependencyLink);
@@ -304,6 +378,12 @@ export default executor;`);
         apiKey: 'mode-fixture-key', baseUrl: `http://127.0.0.1:${model.address().port}/v1` }] }];
     await writeFile(path.join(project, 'configuration.json'), JSON.stringify({ version: 1, fields: configurationFields }));
     await command('studio.refreshProjectView');
+    if (folderOnly) {
+      await steam.click(); await page.locator('.studio-folder .sf-label').getByText('conversation', { exact: true }).waitFor();
+      assert.equal(await page.locator('.webview-overlay-content:visible').count(), 0);
+      check(`${language}: a nested project does not take over the parent browser`);
+      continue;
+    }
     await until(() => steam.isEnabled(), Boolean, 'Project mode did not become available');
     const partState = () => page.evaluate(() => Object.fromEntries(['activitybar', 'sidebar', 'panel', 'auxiliarybar', 'titlebar', 'statusbar'].map(part => {
       const element = document.querySelector(`.part.${part}`), rect = element?.getBoundingClientRect();

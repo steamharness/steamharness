@@ -158,7 +158,8 @@ function fixture(t, saved = new Map(), initialState = {}, initiallyRendered = tr
     } }, { error: error => errors.push(String(error)) }, { createInstance: (_ctor, parent) => {
       assert.ok(parent, 'The tools workspace must mount in a rendered auxiliary bar'); f.workspaceCreations++;
       return {
-        get hasProject() { return f.projectOpen; },
+        get hasProject() { return f.projectOpen || f.folderOpen; },
+        openFolder: async () => { f.folderOpen = true; calls.push('folder'); return true; },
         activate: () => views.openView('studio.steamTools', true),
         home: () => views.openView('studio.steamTools', true),
         openTool: id => {
@@ -166,7 +167,7 @@ function fixture(t, saved = new Map(), initialState = {}, initiallyRendered = tr
           if (tool.command) { calls.push(['command', tool.command]); return f.toolCommand?.(tool.command); }
           return views.openView(tool.view, true);
         },
-        deactivate: async () => undefined, select() {}, close() {}, dispose() {},
+        deactivate: async () => { f.folderOpen = false; }, select() {}, close() {}, dispose() {},
       };
     } });
   t.after(() => controller.dispose());
@@ -174,11 +175,31 @@ function fixture(t, saved = new Map(), initialState = {}, initiallyRendered = tr
   return f;
 }
 
-test('ordinary folders cannot enter Steam mode or start a project worker', async t => {
+test('unavailable workspaces cannot enter Steam mode or start a project worker', async t => {
   const f = fixture(t); f.publish(false);
   await f.run('EnterSteamMode');
   assert.equal(f.state.steam, false); assert.equal(f.state.busy, false);
   assert.deepEqual(f.calls, []);
+});
+
+test('folder Steam restores even from the library and never runs a project, including after reclassification', async t => {
+  const saved = new Map();
+  const folder = { kind: 'folder', ready: true };
+  const f = fixture(t, saved, folder, true, true);
+  f.publish(true); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.state.steam, false);
+  await f.run('ToggleMode'); await f.run('EnterSteamMode');
+  assert.equal(f.folderOpen, true); assert.equal(f.visible.get('auxiliary'), false);
+  assert.deepEqual(f.calls.filter(call => call === 'folder' || call === 'prepare'), ['folder']);
+  assert.equal(saved.get('studio.workbenchMode'), 'steam-folder');
+  const restart = fixture(t, new Map(saved), folder, true, true);
+  restart.publish(true); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(restart.folderOpen, true); assert.equal(restart.projectOpen, false);
+  restart.state.state.kind = 'project'; restart.publish(true); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(restart.state.steam, false); assert.equal(restart.projectOpen, false);
+  const changed = fixture(t, saved, { kind: 'project', projectUri: 'file:///converted' });
+  changed.publish(true); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(changed.state.steam, false); assert.equal(changed.projectOpen, false);
 });
 
 for (const inspectedBeforeRender of [false, true]) {

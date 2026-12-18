@@ -45,6 +45,7 @@ class EditorInput {
   matches(other) { return this === other; }
   dispose() { this.disposed = true; this.disposedEvent.fire(); }
 }
+class StudioFolderInput extends EditorInput {}
 class WebviewInput extends EditorInput {
   constructor(name, uri) { super(name); this.webview = { providedViewType: 'studio.project', state: JSON.stringify({ projectUri: uri }) }; }
 }
@@ -65,7 +66,7 @@ function fixture(t, saved = new Map()) {
   const toDisposable = dispose => ({ dispose });
   const load = (code, common) => {
     const module = { exports: {} };
-    runInNewContext(code, { module, exports: module.exports, require: () => new Proxy(common, { get: (target, key) => key in target ? target[key] : () => undefined }) });
+    runInNewContext(code, { module, exports: module.exports, queueMicrotask, require: () => new Proxy(common, { get: (target, key) => key in target ? target[key] : () => undefined }) });
     return module.exports;
   };
   const policy = load(policyCode, { toDisposable });
@@ -175,7 +176,7 @@ function fixture(t, saved = new Map()) {
   const state = { state: { projectUri: 'file:///project', labels: Object.fromEntries(tools.map(tool => [tool.id, tool.id])) }, onDidChangeState: stateChange.event };
   const workspaceState = { tabs: [], update: (items, selected, children, selectedChild, tool) => {
     Object.assign(workspaceState, { tabs: items, active: selected, instances: children, activeInstance: selectedChild, tool }); } };
-  const exports = load(workspaceCode, { Disposable, DisposableStore, MutableDisposable, RunOnceScheduler, toDisposable, EditorInput, WebviewInput, CustomEditorInput, StudioToolViewInput, TerminalEditorInput,
+  const exports = load(workspaceCode, { Disposable, DisposableStore, MutableDisposable, RunOnceScheduler, toDisposable, EditorInput, WebviewInput, CustomEditorInput, StudioToolViewInput, StudioFolderInput, TerminalEditorInput,
     $: element, append: (parent, node) => { node.parentElement = parent; parent.children?.push(node); return node; }, clearNode() {}, addDisposableListener: () => toDisposable(() => undefined),
     getWindow: () => ({ ResizeObserver: class { observe() {} disconnect() {} } }), SplitView, Orientation: { HORIZONTAL: 1 }, Event: { None: noEvent.event },
     StorageScope: { WORKSPACE: 1 }, StorageTarget: { MACHINE: 1 }, EditorsOrder: {}, GroupsOrder: {}, Parts: { AUXILIARYBAR_PART: 'auxiliary' },
@@ -197,6 +198,22 @@ function fixture(t, saved = new Map()) {
 const file = name => Object.assign(new EditorInput(name), { resource: `file:///project/${name}` });
 const panel = (tool, name = `${tool} 2`) => { const input = new WebviewInput(name); input.webview.providedViewType = `studio.tool.${tool}`; return input; };
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+
+test('folder browser owns the main group without duplicating the Explorer or losing dirty tabs', async t => {
+  const f = fixture(t), draft = file('draft.md'); draft.dirty = true;
+  f.state.state.kind = 'folder';
+  await f.left.openEditor(draft); await f.workspace.activate();
+  assert.equal(await f.workspace.openFolder(), true);
+  const folder = f.left.activeEditor;
+  assert.ok(folder instanceof StudioFolderInput);
+  assert.equal(f.policy.getEditorOpenTarget(new WebviewInput('Nested project'), f.left), f.parts.get('project').activeGroup);
+  const preview = new CustomEditorInput('Table', 'file:///project/table.xlsx');
+  await f.open(preview); assert.equal(f.right.activeEditor, preview); assert.equal(f.sidebarVisible, false);
+  f.requestSidebar(true); assert.equal(f.sidebarVisible, true);
+  await f.left.closeEditor(folder); await settle(); assert.ok(f.left.activeEditor instanceof StudioFolderInput);
+  await f.workspace.deactivate(f.left); await settle();
+  assert.deepEqual(f.left.editors, [draft, preview]); assert.equal(draft.isDirty(), true);
+});
 
 test('the runtime remains pinned while files, explicit targets and separate windows keep their ownership', async t => {
   const f = fixture(t), runtime = new WebviewInput('Runtime', 'file:///project');

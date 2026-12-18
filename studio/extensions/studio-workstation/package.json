@@ -119,7 +119,7 @@
         "command": "studio.toggleMode",
         "title": "%command.toggleMode%",
         "category": "Studio",
-        "enablement": "studio.projectAvailable || studio.steamMode"
+        "enablement": "studio.steamAvailable || studio.steamMode"
       },
       {
         "command": "studio.enterIdeMode",
@@ -131,7 +131,7 @@
         "command": "studio.enterSteamMode",
         "title": "%command.enterSteamMode%",
         "category": "Studio",
-        "enablement": "studio.projectAvailable"
+        "enablement": "studio.steamAvailable"
       },
       {
         "command": "studio.openSteamTools",
@@ -735,7 +735,7 @@
         },
         {
           "command": "studio.toggleMode",
-          "when": "studio.projectAvailable || studio.steamMode"
+          "when": "studio.steamAvailable || studio.steamMode"
         },
         {
           "command": "studio.enterIdeMode",
@@ -743,7 +743,7 @@
         },
         {
           "command": "studio.enterSteamMode",
-          "when": "studio.projectAvailable"
+          "when": "studio.steamAvailable"
         },
         {
           "command": "studio.openSteamTools",

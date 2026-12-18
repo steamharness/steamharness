@@ -12,6 +12,19 @@ const compiled = await build({ stdin: { contents: `
 const chinese = JSON.parse(await readFile(new URL('../extensions/studio-workstation/l10n/bundle.l10n.zh-cn.json', import.meta.url), 'utf8'));
 const require = createRequire(import.meta.url);
 
+test('the desktop and web installation inventory requires the folder-aware Steam commands', async () => {
+  const read = async file => JSON.parse(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'));
+  const inventory = await read('config/capabilities.json');
+  const { contributes } = await read('extensions/studio-workstation/package.json');
+  assert.ok(inventory.services.includes('studio.steamAvailable'));
+  for (const command of ['studio.enterSteamMode', 'studio.toggleMode']) {
+    assert.ok(inventory.commands.includes(command));
+    const enabled = command === 'studio.toggleMode' ? 'studio.steamAvailable || studio.steamMode' : 'studio.steamAvailable';
+    assert.equal(contributes.commands.find(item => item.command === command).enablement, enabled);
+    assert.equal(contributes.menus.commandPalette.find(item => item.command === command).when, enabled);
+  }
+});
+
 for (const language of ['en', 'zh-cn']) {
   test(`${language}: mode availability is deduplicated and every public command and tool uses the host language`, async t => {
     const callbacks = new Map(), calls = [], subscriptions = [];
@@ -43,6 +56,12 @@ for (const language of ['en', 'zh-cn']) {
     assert.equal(labels.moveEditorsError, language === 'en' ? 'Unable to move tool workspace editors back to the IDE.' : '无法将工具工作区的编辑器移回 IDE。');
     assert.equal(labels.editorEmpty, language === 'en' ? 'Open a file from Explorer or Quick Open to start editing.' : '从资源管理器或快速打开中选择文件，开始编辑。');
     assert.equal(labels.openFile, language === 'en' ? 'Open File' : '打开文件');
+    for (const id of ['folder', 'file', 'back', 'forward', 'up', 'refresh', 'filter', 'list', 'grid', 'showDotFiles', 'name', 'modified', 'type', 'size', 'sort', 'emptyFolder', 'noMatches', 'itemCount', 'oneItem', 'open', 'openExternal', 'copyPath', 'reveal', 'readError', 'outsideFolder']) {
+      assert.ok(labels[id]); assert.equal(/\p{Script=Han}/u.test(labels[id]), language !== 'en', id);
+    }
+    controller.update(true, undefined, true, false, undefined, undefined, 'folder');
+    assert.equal(calls.at(-1)[1].kind, 'folder');
+    assert.equal(calls.at(-1)[1].labels.loading, language === 'en' ? 'Loading folder...' : '正在加载文件夹…');
     assert.equal(labels.info, undefined);
     for (const id of ['editor', 'assistant', 'versions', 'trace', 'terminal', 'browser', 'project']) {
       assert.ok(labels[id]); assert.ok(labels[`${id}Hint`]);

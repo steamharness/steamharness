@@ -121,6 +121,27 @@ test('release chrome displays project identity and filters authoring tools', asy
 });
 
 
+test('a single ordinary folder can use Steam independently of project commands, without elevating workspace trust', () => {
+  const noop = () => {}, updates = [], flags = new Map();
+  const root = { uri: 'file:///documents' }, nested = { uri: 'file:///documents/demo' };
+  const workspace = { isTrusted: true, workspaceFolders: [root] };
+  const provider = { projects: [] };
+  const context = { lockedWindow: false, launcher: {}, disposed: false, entryTimer: undefined, clearTimeout: noop, provider,
+    currentProject: () => provider.projects[0], activeProject: () => provider.projects[0], findWorkspace: noop,
+    projectWindows: { update: noop }, trace: { update: noop }, toolInstances: { update: noop }, updateRuntimeDependencyStatus: undefined,
+    projectScanReady: true, mode: { update: (...args) => updates.push(args) }, account: { platform: false }, appearanceChanges: { fire: noop },
+    appearance: project => ({ name: project.uri }), vscode: { workspace, commands: { executeCommand: (_cmd, key, value) => flags.set(key, value) } } };
+  runInNewContext(ts.transpileModule(`globalThis.update = ${updateEntry.getText(parsed)}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  context.update(); assert.equal(flags.get('studio.steamAvailable'), true); assert.equal(flags.get('studio.projectAvailable'), false);
+  assert.equal(flags.get('studio.projectReleaseAvailable'), false); assert.equal(updates.at(-1)[6], 'folder');
+  provider.projects = [nested]; context.update();
+  assert.equal(updates.at(-1)[6], 'folder'); assert.equal(updates.at(-1)[1], undefined); assert.equal(flags.get('studio.projectAvailable'), true);
+  workspace.isTrusted = false; context.update(); assert.equal(flags.get('studio.steamAvailable'), false);
+  workspace.isTrusted = true; workspace.workspaceFolders.push(nested); context.update(); assert.equal(updates.at(-1)[6], 'project');
+  workspace.workspaceFolders = [root]; provider.projects = [root]; context.update(); assert.equal(updates.at(-1)[6], 'project');
+  workspace.workspaceFolders = []; provider.projects = []; context.update(); assert.equal(flags.get('studio.steamAvailable'), false);
+});
+
 for (const distribution of ['release', 'download']) test(`${distribution} window identity and tool policy follow its root when another project tab is active`, () => {
   const root = { uri: 'file:///release', entryId: 'agent', defaultEntry: 'agent', distribution: distribution === 'download' ? 'source' : 'release', aggregateName: 'Release App', projectType: 'bot', aggregateProjectCard: { icon: 'boxes' } };
   const target = { uri: 'file:///other-source', distribution: 'source', name: 'Other' };

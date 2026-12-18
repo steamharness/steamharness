@@ -5,7 +5,7 @@ description: "Switch layouts and manage tools, editor tabs, and shortcuts."
 
 # Use the workbench and Steam mode
 
-IDE mode provides the source editor. Once Studio recognizes a Workflow, Bot, or Kanban project, Steam mode places the run page beside its tools.
+Use IDE mode to edit source code. In Steam mode, Studio shows the run page for a Workflow, Bot, or Kanban project and a file browser for an ordinary folder.
 
 ## Tell same-name projects apart
 
@@ -30,12 +30,22 @@ Click the pin again or choose **Unpin** to remove just the shortcut. Studio reme
 ## Switch layouts
 
 1. Use the **IDE / Steam** button in the title bar.
-2. In Steam mode, keep the project on the left and open tools or files on the right.
+2. In Steam mode, keep the run page or file browser on the left and open tools or files on the right.
 3. Hide or restore tools with the upper-right button; drag the divider to resize them.
 
 Tools initially occupy one third of the window. Their width is saved per workspace and restored after reopening, mode changes, or reloads. Narrow windows temporarily constrain it. Returning to IDE restores the previous layout and visible areas.
 
 Steam mode hides the top navigation and bottom status bars. macOS window controls sit at the top of the project menu, moving beside the title when the menu collapses or the window narrows. Drag blank navigation-bar space to move the window.
+
+## Browse an ordinary folder
+
+1. Open a single folder you trust. Studio starts in IDE mode the first time. Select **Steam** in the title bar to see the files and folders in the current directory.
+2. Double-click a folder to enter it. Select a directory in the path to return to it, or use **Back** and **Forward**. Browsing a subfolder doesn't start a SteamHarness project inside it.
+3. Double-click a file to edit text or preview a document on the right. Hiding the tools keeps your current directory in view. Studio remembers your mode and location when you reopen the folder.
+
+Select a column heading to sort or switch to **Icon View**. The filter matches names in the current directory only. All entries are visible by default, including `.git` and `.env`. Use **Show Dotfiles** to hide or show names that start with a dot.
+
+Right-click an item to copy its path. For local files in the desktop app, you can also select **Reveal in File Manager** or **Open with Default Application**.
 
 ## Tools and editors
 

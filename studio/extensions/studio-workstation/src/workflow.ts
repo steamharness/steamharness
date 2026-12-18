@@ -179,14 +179,22 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     updateRuntimeDependencyStatus?.();
     void vscode.commands.executeCommand('setContext', 'studio.projectAvailable', !!target);
     const workspace = target ? findWorkspace(target) : undefined;
-    const windowRoot = vscode.workspace.workspaceFolders?.[0]?.uri.toString();
+    const roots = vscode.workspace.workspaceFolders;
+    const windowRoot = roots?.[0]?.uri.toString();
     const releaseProject = provider.projects.find(project => project.uri === windowRoot && (lockedWindow || project.distribution === 'release') && project.entryId === project.defaultEntry);
     void vscode.commands.executeCommand('setContext', 'studio.projectReleaseAvailable', projectScanReady && !lockedWindow && !releaseProject && !!target && target.distribution !== 'release' && !!launcher.prepareDistribution);
-    const headerProject = releaseProject ?? target;
+    // A project discovered under the opened folder is still runnable in the IDE,
+    // but must not take over that folder's Steam surface.
+    const folder = !lockedWindow && !vscode.workspace.workspaceFile && roots?.length === 1 && !provider.projects.some(project => project.uri === windowRoot);
+    const headerProject = folder ? undefined : releaseProject ?? target;
     const headerWorkspace = releaseProject ? findWorkspace(releaseProject) : workspace;
-    if (projectScanReady || installingRelease) { mode.update(!!headerProject && vscode.workspace.isTrusted, headerProject?.uri, !!headerWorkspace?.running && headerWorkspace.loaded, !!releaseProject,
-      headerProject ? appearance(headerProject) : undefined,
-      lockedWindow && !releaseProject ? releaseIssue : undefined); }
+    if (projectScanReady || installingRelease) {
+      const available = vscode.workspace.isTrusted && (folder || !!headerProject);
+      void vscode.commands.executeCommand('setContext', 'studio.steamAvailable', available);
+      mode.update(available, headerProject?.uri, folder || !!headerWorkspace?.running && headerWorkspace.loaded, !!releaseProject,
+        headerProject ? appearance(headerProject) : undefined,
+        lockedWindow && !releaseProject ? releaseIssue : undefined, folder ? 'folder' : 'project');
+    }
   };
 
   const scheduleEntry = (): void => {

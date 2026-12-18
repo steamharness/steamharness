@@ -29,19 +29,25 @@ export class StudioModeController {
     }
   }
 
-  update(available: boolean, projectUri?: string, ready = false, releaseOnly = false, project?: StudioProjectIdentity, releaseIssue?: ReleaseStartupIssue): void {
-    const identity = JSON.stringify([project, releaseIssue]);
+  update(available: boolean, projectUri?: string, ready = false, releaseOnly = false, project?: StudioProjectIdentity, releaseIssue?: ReleaseStartupIssue, kind: 'project' | 'folder' = 'project'): void {
+    const identity = JSON.stringify([project, releaseIssue, kind]);
     if (available === this.available && projectUri === this.projectUri && ready === this.ready && releaseOnly === this.releaseOnly && identity === this.projectIdentity) { return; }
     this.available = available;
     this.projectUri = projectUri;
     this.ready = ready;
     this.releaseOnly = releaseOnly;
     this.projectIdentity = identity;
-    void Promise.resolve(vscode.commands.executeCommand('studio.internalUpdateModeState', { available, projectUri, ready, releaseOnly, project, releaseIssue, platform: this.platform, labels: {
+    void Promise.resolve(vscode.commands.executeCommand('studio.internalUpdateModeState', { available, kind, projectUri, ready, releaseOnly, project, releaseIssue, platform: this.platform, labels: {
       mode: t('Workspace Mode'), ide: 'IDE', steam: 'Steam',
       switchToIde: t('Switch to IDE Mode'), switchToSteam: t('Switch to Steam Mode'),
-      loading: t('Loading project...'),
-      unavailable: t('Steam Mode is available for SteamHarness projects.'),
+      loading: kind === 'folder' ? t('Loading folder...') : t('Loading project...'),
+      unavailable: t('Open a trusted folder or SteamHarness project to use Steam Mode.'),
+      folder: t('Folder'), file: t('File'), back: t('Back'), forward: t('Forward'), up: t('Up One Level'), refresh: t('Refresh'),
+      filter: t('Filter this folder'), list: t('List View'), grid: t('Icon View'), showDotFiles: t('Show Dotfiles'),
+      name: t('Name'), modified: t('Date Modified'), type: t('Type'), size: t('Size'), sort: t('Sort By'),
+      emptyFolder: t('This folder is empty.'), noMatches: t('No matching items.'), itemCount: t('{0} items'), oneItem: t('1 item'),
+      open: t('Open'), openExternal: t('Open with Default Application'), copyPath: t('Copy Path'), reveal: t('Reveal in File Manager'),
+      readError: t('Cannot read this folder.'), outsideFolder: t('This link does not resolve inside the workspace folder.'),
       tools: t('Open Tools'), toolsHint: t('Everything you need for your project, in one place.'),
       hideTools: t('Hide Tools'), showTools: t('Show Tools'),
       workspace: t('Tool Workspace'), addTool: t('Open Tool'), closeTab: t('Close {0}'),

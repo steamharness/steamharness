@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "commands": [
+    "studio.enterSteamMode",
+    "studio.toggleMode",
     "studio.openRemoteProjects",
     "studio.addRemoteProject",
     "studio.linkRemoteCredentials",
@@ -41,6 +43,7 @@
     "publish_store_project": false
   },
   "services": [
+    "studio.steamAvailable",
     "models",
     "system-ai",
     "store",
