@@ -1534,7 +1534,7 @@ function initialize(): void {
       }
       let latestOutput: ConversationOutput | undefined;
       let epoch = 0;
-      const rows: ConversationTimelineRow[] = conversation ? timeline.project(`${next.project.uri}:${session.id}`, session, queueView.promotedInputs(next.project.uri, session.id))
+      const rows: ConversationTimelineRow[] = conversation ? timeline.project(`${next.project.uri}:${session.id}`, session, queueView.promotedInputs(next.project.uri, session.id), next.project)
         : session.messages.map((message, index) => ({ id: message.id || `${index}:${message.role}`, message, previous: false }));
       rows.forEach(({ id, message, replaces, previous, progress }, index) => {
         active.add(id);

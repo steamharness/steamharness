@@ -1,4 +1,4 @@
-import { conversationModelName, type ConversationMessage, type ConversationQueuedInput, type ConversationSession } from '../workflow-types';
+import { compactionAccepted, conversationMessageRequestId, conversationModelName, type ConversationMessage, type ConversationQueuedInput, type ConversationSession } from '../workflow-types';
 
 export interface ConversationSubmission {
   projectUri: string;
@@ -89,8 +89,8 @@ export class ConversationSubmissions {
     let queuedInputs = (session.queuedInputs ?? []).filter(input => !this.localInputs.has(input));
     for (const entry of entries) {
       const id = entry.receiptId ?? entry.input.id;
-      const confirmed = messages.some(message => message.id === id || message.sessionRequestId === id || message.input?.requestId === id)
-        || queuedInputs.some(input => input.id === id || input.requestId === id);
+      const confirmed = messages.some(message => message.id === id || conversationMessageRequestId(message) === id || message.input?.requestId === id)
+        || queuedInputs.some(input => input.id === id || input.requestId === id) || compactionAccepted(session, entry.input, id);
       if (reconcile && confirmed) {
         this.entries.delete(entry.input.id); this.previews.delete(entry.input.id); continue;
       }

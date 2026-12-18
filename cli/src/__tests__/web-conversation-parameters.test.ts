@@ -340,6 +340,18 @@ it('restores an optimistically withdrawn row when the host rejects message trans
   expect(document.querySelector('#input-queue .queued-input-error')?.textContent).toContain('Message delivery was not confirmed');
 });
 
+it('resolves the queued model label for Send now even if the current composer selects another model', async () => {
+  const f = await fixture({ dynamic: false, running: true });
+  f.project.fields[0].options = [{ value: 'alpha', label: 'Alpha' }, { value: 'system_queued', label: 'Queued model' }];
+  f.sessions[0].queuedInputs = [{ id: 'queued', text: 'Queued input', params: { model: 'system_queued' }, attachments: [], createdAt: 1 }];
+  f.receive();
+  document.querySelector<HTMLButtonElement>('#input-queue [aria-label="Send now"]')!.click();
+  await Promise.resolve();
+  const preview = document.querySelector('[data-message-id="promotion:queued:assistant"] .message-metadata');
+  expect(preview?.textContent).toContain('Queued model');
+  expect(preview?.textContent).not.toContain('system_queued');
+});
+
 it('shows the configured model name in the immediate reply and the persisted answer without reloading options', async () => {
   const f = await fixture();
   const id = '11111111-2222-4333-8444-555555555555';

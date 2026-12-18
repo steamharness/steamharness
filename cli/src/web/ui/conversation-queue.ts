@@ -1,7 +1,7 @@
 import { t } from '../localization';
 import { attachmentImageUrl } from './attachment-state';
 import { diagnosticText } from './model-notice';
-import { conversationMessageRequestId, sessionRunning, type ConversationQueuedInput, type ConversationSession } from '../workflow-types';
+import { compactionAccepted, conversationMessageRequestId, sessionRunning, type ConversationQueuedInput, type ConversationSession } from '../workflow-types';
 import { iconButton } from './ui';
 
 interface QueueState {
@@ -89,10 +89,21 @@ export class ConversationQueue {
     if (this.pickerImages.size) {
       const retained = new Set<string>();
       for (const session of state.sessions) {
-        for (const input of session.queuedInputs ?? []) retained.add(this.key(input.requestId ?? input.id, session.id));
+        for (const input of session.queuedInputs ?? []) {
+          // A local submission starts under its request ID. After admission the
+          // row ID survives both edits and cancellation of an unplaced turn.
+          const row = this.key(input.id, session.id);
+          const request = this.key(input.requestId ?? input.id, session.id);
+          const images = this.pickerImages.get(request);
+          if (row !== request && images) {
+            this.releaseRowImages(row);
+            this.pickerImages.set(row, images); this.pickerImages.delete(request);
+          }
+          retained.add(row);
+        }
       }
       for (const action of this.actions.values()) {
-        if (action.projectUri === state.projectUri) retained.add(this.key(action.input.requestId ?? action.input.id, action.sessionId));
+        if (action.projectUri === state.projectUri) retained.add(this.key(action.input.id, action.sessionId));
       }
       this.releaseImages(retained);
     }
@@ -103,12 +114,13 @@ export class ConversationQueue {
     if (images.size) this.pickerImages.set(this.key(requestId), images);
   }
 
+  private releaseRowImages(key: string): void {
+    for (const url of this.pickerImages.get(key)?.values() ?? []) URL.revokeObjectURL(url);
+    this.pickerImages.delete(key);
+  }
+
   private releaseImages(retained?: Set<string>): void {
-    for (const [key, images] of this.pickerImages) {
-      if (retained?.has(key)) continue;
-      for (const url of images.values()) URL.revokeObjectURL(url);
-      this.pickerImages.delete(key);
-    }
+    for (const key of this.pickerImages.keys()) if (!retained?.has(key)) this.releaseRowImages(key);
   }
 
   dispose(): void { this.releaseImages(); }
@@ -131,6 +143,7 @@ export class ConversationQueue {
       const session = sessions.find(session => session.id === action.sessionId);
       if (!session) continue;
       const id = action.input.requestId ?? action.id;
+      if (compactionAccepted(session, action.input, id)) { this.actions.delete(key); continue; }
       // The automatic queue can win the race with a click or a late transport error.
       if (session.messages.some(message => conversationMessageRequestId(message) === id)) {
         if (action.phase === 'failed' || action.phase === 'waiting') this.actions.delete(key);
@@ -231,7 +244,7 @@ export class ConversationQueue {
       const url = attachmentImageUrl(file);
       if (url) photos.push([file.name, url]);
     }
-    const local = this.pickerImages.get(this.key(input.requestId ?? input.id));
+    const local = this.pickerImages.get(this.key(input.id));
     for (const file of input.references ?? []) {
       const url = local?.get(file.path);
       if (url) photos.push([file.name, url]);

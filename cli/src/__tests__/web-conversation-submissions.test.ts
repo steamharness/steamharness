@@ -32,6 +32,19 @@ describe('Immediate conversation submission', () => {
     const pending = new ConversationSubmissions(); pending.add(submission()); pending.accept('request', 'delivery');
     expect(pending.project('project', session(), true).messages).toHaveLength(2);
   });
+  it('retires compact input only on a matching task receipt in the target conversation', () => {
+    const pending = new ConversationSubmissions(), entry = submission();
+    entry.input.text = '/compact'; entry.input.attachments = [];
+    pending.add(entry); pending.accept(entry.input.id);
+    const state = session();
+    const receipt = { requestId: entry.input.id, status: 'accepted' as const, conversationId: 1, taskId: 42 };
+    state.agent = { conversationId: 1, receipts: [receipt] } as NonNullable<ConversationSession['agent']>;
+    state.agentConversationId = 2;
+    expect(pending.project('project', state, true).messages).toHaveLength(2);
+    state.agent.receipts.push({ ...receipt, conversationId: 2 });
+    expect(pending.project('project', state, true).messages).toHaveLength(0);
+    expect(pending.busy('project', state.id)).toBe(false);
+  });
   it('keeps the model display name in pending replies after restore and retry while retaining the selected ID', () => {
     const pending = new ConversationSubmissions();
     pending.add({ ...submission(), modelName: 'Configured model' });

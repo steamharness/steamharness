@@ -1,5 +1,5 @@
 import type { AgentSessionTurn } from 'steamharness/agent';
-import { conversationMessageRequestId, conversationModelName, outputText, type ConversationMessage, type ConversationQueuedInput, type ConversationSession, type OutputItem } from '../workflow-types';
+import { conversationMessageRequestId, conversationModelName, outputText, projectParameters, type ConversationMessage, type ConversationQueuedInput, type ConversationSession, type OutputItem, type Project } from '../workflow-types';
 
 export interface ConversationTimelineRow {
   id: string;
@@ -23,7 +23,7 @@ export class ConversationTimeline {
   private scope = '';
   private readonly cuts = new Map<string, OutputCut>();
 
-  project(scope: string, session: ConversationSession, promoted: ConversationQueuedInput[] = []): ConversationTimelineRow[] {
+  project(scope: string, session: ConversationSession, promoted: ConversationQueuedInput[] = [], project?: Project): ConversationTimelineRow[] {
     if (this.scope !== scope) { this.scope = scope; this.cuts.clear(); }
     const promotionRequests = new Set(promoted.map(input => input.requestId ?? input.id));
     const confirmed = promotionRequests.size ? new Set(session.messages.map(conversationMessageRequestId)) : undefined;
@@ -121,7 +121,7 @@ export class ConversationTimeline {
       rows.push({ id: promotionId(requestId, 'user'), message: { role: 'user', content: input.text, createdAt: input.createdAt,
         attachments: input.attachments, references: input.references } },
       { id: promotionId(requestId, 'assistant'), message: { role: 'assistant', content: '', status: 'sending',
-        createdAt: input.createdAt, model: conversationModelName(input) } });
+        createdAt: input.createdAt, model: conversationModelName(input, project && projectParameters(project, input.entrypointId).fields) } });
     }
     return rows;
   }

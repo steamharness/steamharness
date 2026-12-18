@@ -120,6 +120,18 @@ it('keeps a promoted row hidden while stale queued snapshots arrive before consu
   expect(f.action).toHaveBeenCalledOnce();
 });
 
+it('finishes a promoted summary on its task receipt without waiting for a chat reply', () => {
+  const f = fixture(), session = f.state.session;
+  session.queuedInputs![0].text = '/summarize'; f.update();
+  f.row().send.click();
+  f.view.receive({ ...f.action.mock.calls[0][0], type: 'queue-updated' });
+  session.queuedInputs!.shift();
+  session.agent = { conversationId: 1, receipts: [{ requestId: 'one', conversationId: 1, status: 'accepted', taskId: 4 }] } as NonNullable<ConversationSession['agent']>;
+  f.view.reconcilePromotions('project', [session]);
+  expect(f.view.promotedInputs('project', session.id)).toEqual([]);
+  expect(f.view.promoting('project', session)).toBe(false);
+});
+
 it('places an older queued input after the current reply when Send now is clicked', () => {
   const f = fixture(), sentAt = Date.now();
   f.state.session.messages = [{ id: 'reply', role: 'assistant', content: 'Current work', status: 'running', createdAt: 40 }];

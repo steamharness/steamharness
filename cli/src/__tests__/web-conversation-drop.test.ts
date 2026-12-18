@@ -508,6 +508,10 @@ it('hands a local picker image to the pending row without persisting its URL or 
   current.queuedInputs = [{ id: 'server-id', requestId: send.requestId, text: '', attachments: [], references: refs, params: {}, createdAt: 1 }];
   f.receive('first', false, [current], { running: true });
   expect(thumbnail()?.src).toBe('blob:queued'); expect(revoke).not.toHaveBeenCalled();
+  // Unplaced durable input gets a fresh request identity when it is cancelled.
+  current.queuedInputs[0].requestId = 'retry-after-stop';
+  current.queuePaused = true; f.receive('first', false, [current]);
+  expect(thumbnail()?.src).toBe('blob:queued'); expect(revoke).not.toHaveBeenCalled();
   current.queuedInputs = []; f.receive('first', false, [current]);
   expect(thumbnail()).toBeNull(); expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:queued');
 });
