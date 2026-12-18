@@ -86,11 +86,11 @@ function fixture(t, saved = new Map()) {
         if (!options?.inactive && group.activeEditor !== editor) { group.activeEditor = editor; active.fire({ editor }); }
         model.fire();
       },
-      closeEditor: async editor => {
+      closeEditor: async (editor, { context = 'close' } = {}) => {
         if (group.veto || editor.terminalInstance?.veto) { return false; }
         if (group.beforeClose) { await group.beforeClose(editor); }
         group.editors = group.editors.filter(value => value !== editor);
-        group.activeEditor = group.editors.at(-1); active.fire({}); model.fire(); closed.fire({ editor });
+        group.activeEditor = group.editors.at(-1); active.fire({}); model.fire(); closed.fire({ editor, context });
         if (editor.terminalInstance) { terminals.instances = terminals.instances.filter(instance => instance !== editor.terminalInstance); }
         return true;
       },
@@ -124,7 +124,7 @@ function fixture(t, saved = new Map()) {
       parts.set(category, part); return part;
     } };
   let visibleView, sidebarVisible = false, sidebarRequest, sidebarDisposed = false, toolsVisible = true;
-  const views = { onDidChangeViewVisibility: viewChange.event, openView: async id => { visibleView = id; viewChange.fire({ id, visible: true }); },
+  const views = { onDidChangeViewVisibility: viewChange.event, openView: async id => { toolsVisible = true; visibleView = id; viewChange.fire({ id, visible: true }); },
     openViewContainer: async id => { visibleView = id; } };
   const parent = { classList: { toggle() {} }, querySelector: () => undefined };
   const elements = new Map();
@@ -146,6 +146,7 @@ function fixture(t, saved = new Map()) {
   }
   const layoutChange = new Emitter();
   const layout = { onDidChangePartVisibility: layoutChange.event, isVisible: () => toolsVisible,
+    setPartHidden: (hidden, part) => { assert.equal(part, 'auxiliary'); toolsVisible = !hidden; layoutChange.fire(); },
     createEmbeddedSideBar: (_container, request) => { sidebarRequest = request; return {
       setVisible: value => { sidebarVisible = value; }, layout() {}, dispose() { sidebarDisposed = true; sidebarVisible = false; },
     }; } };
@@ -179,7 +180,7 @@ function fixture(t, saved = new Map()) {
   const exports = load(workspaceCode, { Disposable, DisposableStore, MutableDisposable, RunOnceScheduler, toDisposable, EditorInput, WebviewInput, CustomEditorInput, StudioToolViewInput, StudioFolderInput, TerminalEditorInput,
     $: element, append: (parent, node) => { node.parentElement = parent; parent.children?.push(node); return node; }, clearNode() {}, addDisposableListener: () => toDisposable(() => undefined),
     getWindow: () => ({ ResizeObserver: class { observe() {} disconnect() {} } }), SplitView, Orientation: { HORIZONTAL: 1 }, Event: { None: noEvent.event },
-    StorageScope: { WORKSPACE: 1 }, StorageTarget: { MACHINE: 1 }, EditorsOrder: {}, GroupsOrder: {}, Parts: { AUXILIARYBAR_PART: 'auxiliary' },
+    StorageScope: { WORKSPACE: 1 }, StorageTarget: { MACHINE: 1 }, EditorsOrder: {}, EditorCloseContext: { UNKNOWN: 'close' }, GroupsOrder: {}, Parts: { AUXILIARYBAR_PART: 'auxiliary' },
     EditorResourceAccessor: { getOriginalUri: editor => editor.resource }, SideBySideEditor: { PRIMARY: 1 },
     studioModeState: state, isStudioSteamToolAvailable: id => !state.state.releaseOnly || !['editor', 'assistant'].includes(id), studioSteamToolDefinitions: tools, studioSteamWorkspaceState: workspaceState, registerEditorOpenTarget: policy.registerEditorOpenTarget,
   });
@@ -190,7 +191,7 @@ function fixture(t, saved = new Map()) {
     get activeGroup() { return activeGroup; }, get locked() { return locked; },
     get tabs() { return workspaceState.tabs; }, get active() { return workspaceState.active; },
     get instances() { return workspaceState.instances; }, get activeInstance() { return workspaceState.activeInstance; },
-    get partVisible() { return [...parts.values()].some(part => part.visible); }, get visibleView() { return visibleView; },
+    get partVisible() { return [...parts.values()].some(part => part.visible); }, get visibleView() { return visibleView; }, get toolsVisible() { return toolsVisible; },
     get sidebarVisible() { return sidebarVisible; }, get sidebarDisposed() { return sidebarDisposed; },
     requestSidebar: visible => sidebarRequest(visible), setToolsVisible: visible => { toolsVisible = visible; layoutChange.fire(); },
   };
@@ -311,9 +312,29 @@ test('Close Others and Close All operate on tool categories while preserving the
   await f.left.openEditor(runtime); await f.workspace.activate();
   await f.workspace.openTool('info'); await f.workspace.openTool('trace'); await f.open(file('index.ts'));
   await f.workspace.closeTabs('info', 'others');
-  assert.deepEqual(Array.from(f.tabs, tab => tab.id), ['info']); assert.equal(f.left.activeEditor, runtime);
+  assert.deepEqual(Array.from(f.tabs, tab => tab.id), ['info']); assert.equal(f.left.activeEditor, runtime); assert.equal(f.toolsVisible, true);
   await f.workspace.closeTabs('info', 'all');
-  assert.equal(f.tabs.length, 0); assert.equal(f.visibleView, 'studio.steamTools'); assert.equal(f.left.activeEditor, runtime);
+  assert.equal(f.tabs.length, 0); assert.equal(f.toolsVisible, false); assert.equal(f.left.activeEditor, runtime);
+});
+
+test('only an actual last close hides tools; an empty launcher, an empty editor and a veto remain visible', async t => {
+  const f = fixture(t); await f.workspace.activate(); await f.workspace.home();
+  assert.equal(f.toolsVisible, true);
+  await f.workspace.openTool('editor'); assert.equal(f.toolsVisible, true);
+  await f.workspace.close('editor'); assert.equal(f.toolsVisible, false); assert.equal(f.active, undefined);
+  await f.workspace.home(); assert.equal(f.toolsVisible, true);
+  const draft = file('draft.txt'); draft.dirty = true; await f.open(draft); f.right.veto = true;
+  await f.workspace.closeTabs('editor', 'all'); assert.equal(f.toolsVisible, true); assert.equal(f.right.contains(draft), true);
+  f.right.veto = false; await f.workspace.close('editor'); assert.equal(f.toolsVisible, false);
+  await f.workspace.home(); await settle(); assert.equal(f.toolsVisible, true); assert.equal(f.tabs.length, 0);
+});
+
+test('replacing a preview or moving an editor does not collapse the right hand side', async t => {
+  const f = fixture(t); await f.workspace.activate();
+  for (const context of ['replace', 'move']) {
+    const source = file('file.txt'); await f.open(source);
+    await f.right.closeEditor(source, { context }); await settle(); assert.equal(f.toolsVisible, true);
+  }
 });
 
 test('a selection made while close is awaiting a native confirmation owns the visible tool', async t => {
@@ -351,7 +372,7 @@ test('the selected retained view survives mode changes with additional instances
 test('closing the last native tool tab does not reopen the category on a later mode change', async t => {
   const f = fixture(t); await f.workspace.activate(); await f.workspace.openTool('trace');
   await f.parts.get('trace').activeGroup.closeEditor(f.parts.get('trace').activeGroup.activeEditor);
-  assert.equal(f.visibleView, 'studio.steamTools');
+  assert.equal(f.toolsVisible, false);
   await f.workspace.deactivate(f.left); await f.workspace.activate();
   assert.equal(f.tabs.some(tab => tab.id === 'trace'), false);
 });
@@ -385,13 +406,14 @@ test('native toolbar additions honor the group in their command context instead 
   assert.equal(f.activeGroup, infoGroup); assert.deepEqual(f.calls.at(-1), ['studio.createToolInstance', 'info']);
 });
 
-test('Explorer previews keep sidebar focus, native close leaves an empty Editor, and hide/show retains the input', async t => {
+test('Explorer previews keep sidebar focus and hide/show retains the input until the final file closes', async t => {
   const f = fixture(t); await f.workspace.activate(); await f.workspace.openTool('editor'); f.left.focus();
   const source = file('index.ts'); await f.open(source, { preserveFocus: true });
   assert.equal(f.active, 'editor'); assert.equal(f.activeGroup, f.left); assert.equal(f.partVisible, true);
   f.setToolsVisible(false); assert.equal(f.partVisible, false); assert.equal(f.sidebarVisible, false);
   f.setToolsVisible(true); assert.equal(f.right.activeEditor, source); assert.equal(f.sidebarVisible, true);
-  await f.workspace.close(f.activeInstance, true); assert.equal(f.active, 'editor'); assert.equal(f.instances.length, 0);
+  await f.workspace.close(f.activeInstance, true); assert.equal(f.active, undefined); assert.equal(f.instances.length, 0);
+  assert.equal(f.tabs.length, 0); assert.equal(f.toolsVisible, false); assert.equal(f.sidebarVisible, false);
   await f.workspace.newInstance('editor'); assert.deepEqual(f.calls.at(-1), ['workbench.action.files.newUntitledFile']);
 });
 
@@ -490,6 +512,7 @@ test('terminal native tabs close actual sessions with veto, while hiding the cat
   assert.equal(await f.workspace.close(first, true), false); assert.equal(f.instances.length, 2);
   f.terminals.instances[0].veto = false; await f.workspace.close(first, true); assert.equal(f.instances.length, 1);
   await f.workspace.close('terminal'); assert.equal(f.terminals.instances.length, 1); assert.equal(f.terminalGroups.instances.length, 1);
+  assert.equal(f.toolsVisible, false);
   assert.equal(f.tabs.some(tab => tab.id === 'terminal'), false);
   await f.workspace.openTool('terminal'); await settle(); assert.equal(f.instances.length, 1); assert.equal(f.terminals.instances.length, 1);
 });
