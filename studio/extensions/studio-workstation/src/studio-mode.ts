@@ -43,7 +43,7 @@ export class StudioModeController {
       loading: kind === 'folder' ? t('Loading folder...') : t('Loading project...'),
       unavailable: t('Open a trusted folder or SteamHarness project to use Steam Mode.'),
       folder: t('Folder'), file: t('File'), back: t('Back'), forward: t('Forward'), up: t('Up One Level'), refresh: t('Refresh'),
-      filter: t('Filter this folder'), list: t('List View'), grid: t('Icon View'), showDotFiles: t('Show Dotfiles'),
+      filter: t('Filter this folder'), list: t('List View'), grid: t('Icon View'), showDotFiles: t('Show Dotfiles'), folderOptions: t('Folder Options'),
       name: t('Name'), modified: t('Date Modified'), type: t('Type'), size: t('Size'), sort: t('Sort By'),
       emptyFolder: t('This folder is empty.'), noMatches: t('No matching items.'), itemCount: t('{0} items'), oneItem: t('1 item'),
       open: t('Open'), openExternal: t('Open with Default Application'), copyPath: t('Copy Path'), reveal: t('Reveal in File Manager'),

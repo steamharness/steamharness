@@ -65,6 +65,21 @@ async function until(read, accept, message, timeout = 60_000) {
   throw new Error(message);
 }
 
+async function dragToolsDivider(page, width) {
+  const bounds = await page.locator('.part.auxiliarybar').boundingBox();
+  const sashes = page.locator('.monaco-workbench > .monaco-grid-view .monaco-sash.vertical');
+  const index = await sashes.evaluateAll((elements, bounds) => elements.findIndex(element => {
+    const rect = element.getBoundingClientRect();
+    return !element.classList.contains('disabled') && rect.height > bounds.height / 2 && Math.abs(rect.x + rect.width / 2 - bounds.x) < 4;
+  }), bounds);
+  assert.ok(index >= 0, 'The outer tools divider must be draggable');
+  const sash = await sashes.nth(index).boundingBox();
+  await page.mouse.move(sash.x + sash.width / 2, sash.y + sash.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width - width, sash.y + sash.height / 2, { steps: 12 });
+  await page.mouse.up();
+}
+
 for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en', 'zh-cn']) {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-mode-ui-')));
   const folder = path.join(directory, 'workspace'), extension = path.join(directory, 'extensions/mode-test'), home = path.join(directory, 'home');
@@ -192,6 +207,54 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
       await until(async () => { for (const frame of page.frames()) { if (await frame.getByText('Folder preview', { exact: true }).first().isVisible().catch(() => false)) return true; } }, Boolean, 'Missing spreadsheet preview', 15000);
       await page.screenshot({ path: path.join(proof, `${language}-folder-preview.png`) });
       if (folderOnly) {
+        const long = '2026-12-18-final-report-preview-sample.pdf';
+        await writeFile(path.join(docs, long), ''); await item(long).waitFor();
+        await folderView.locator('.sf-list').click();
+        for (const width of [232, 220]) {
+          await dragToolsDivider(page, 1440 - width);
+          await until(async () => (await folderView.boundingBox()).width, actual => Math.abs(actual - width) < 2, `Expected folder width ${width}`, 3000);
+          await folderView.locator('.sf-folderOptions').waitFor();
+          assert.equal(await folderView.locator('button.sf-size').isVisible(), false);
+          assert.equal(await folderView.locator('header > :visible').count(), 0);
+          assert.ok((await input.boundingBox()).width >= 118);
+          assert.ok(await item(long).locator('.sf-extension').evaluate(ext => ext.clientWidth === ext.scrollWidth && ext.getBoundingClientRect().right <= ext.closest('.sf-item').getBoundingClientRect().right));
+          const layouts = await folderView.evaluate(view => {
+            const workbench = view.closest('.monaco-workbench'), dock = workbench.querySelector('.studio-steam-window-chrome');
+            const desktop = workbench.className, zoom = workbench.style.getPropertyValue('--zoom-factor');
+            const checks = [];
+            try {
+              for (const scale of [0, 1, .8, 1.5]) {
+                if (scale) {
+                  workbench.classList.remove('web', 'fullscreen'); workbench.classList.add('mac');
+                  workbench.style.setProperty('--zoom-factor', String(scale));
+                }
+                const controls = [...dock.querySelectorAll('.studio-project-menu, .studio-project-name, .studio-mode-ide, .studio-mode-toggle, .studio-project-search')]
+                  .map(node => node.getBoundingClientRect()).filter(box => box.width && box.height);
+                const available = view.getBoundingClientRect().right;
+                checks.push({ scale, fits: controls.every((box, index) => box.left >= (index ? controls[index - 1].right : scale ? 70 / scale : 0) - 1 && box.right <= available),
+                  switcher: [...dock.querySelectorAll('.studio-mode-switcher button')].every(button => button.getBoundingClientRect().width >= 24),
+                  overflow: view.scrollWidth > view.clientWidth || dock.scrollWidth > dock.clientWidth });
+              }
+            } finally { workbench.className = desktop; workbench.style.setProperty('--zoom-factor', zoom); }
+            return checks;
+          });
+          assert.ok(layouts.every(value => value.fits && value.switcher && !value.overflow), JSON.stringify(layouts));
+          if (width === 232) {
+            await page.mouse.move(610, 340);
+            await page.screenshot({ path: path.join(proof, `${language}-folder-compact.png`), clip: { x: 0, y: 0, width: 670, height: 420 } });
+          }
+        }
+        await folderView.locator('.sf-folderOptions').click();
+        const menu = page.locator('.monaco-menu:visible');
+        const iconView = menu.getByText(language === 'en' ? 'Icon View' : '图标视图', { exact: true });
+        await iconView.hover();
+        // Native menus ignore mouse-up for the first 100ms to avoid accidental activation.
+        await iconView.click({ delay: 150 });
+        await page.locator('.studio-folder.sf-icons').waitFor();
+        await dragToolsDivider(page, 480); await folderView.locator('.sf-list').waitFor();
+        assert.equal(await folderView.locator('button.sf-folderOptions').isVisible(), false);
+        assert.equal(await folderView.locator('header strong').isVisible(), true);
+        check(`${language}: a 220–232px pane keeps window controls separate, preserves extensions and restores expanded controls`);
         await call({ action: 'theme', theme: 'Default Dark Modern' });
         await page.locator('.monaco-workbench.vs-dark').first().waitFor();
         await page.setViewportSize({ width: 840, height: 620 });
@@ -1222,18 +1285,7 @@ export default executor;`);
     const toolsWidth = async () => (await partState()).auxiliarybar.width;
     const assertToolsWidth = expected => until(toolsWidth, width => Math.abs(width - expected) < 2, `Expected tools width ${expected}`);
     const resizeTools = async width => {
-      const bounds = await page.locator('.part.auxiliarybar').boundingBox();
-      const sashes = page.locator('.monaco-workbench > .monaco-grid-view .monaco-sash.vertical');
-      const index = await sashes.evaluateAll((elements, bounds) => elements.findIndex(element => {
-        const rect = element.getBoundingClientRect();
-        return !element.classList.contains('disabled') && rect.height > bounds.height / 2 && Math.abs(rect.x + rect.width / 2 - bounds.x) < 4;
-      }), bounds);
-      assert.ok(index >= 0, 'The outer tools divider must be draggable');
-      const sash = await sashes.nth(index).boundingBox();
-      await page.mouse.move(sash.x + sash.width / 2, sash.y + sash.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(bounds.x + bounds.width - width, sash.y + sash.height / 2, { steps: 12 });
-      await page.mouse.up();
+      await dragToolsDivider(page, width);
       return assertToolsWidth(width);
     };
     for (const width of [1440, 1200, 1800, 1440]) {

@@ -56,6 +56,7 @@ for (const language of ['en', 'zh-cn']) {
     assert.equal(labels.moveEditorsError, language === 'en' ? 'Unable to move tool workspace editors back to the IDE.' : '无法将工具工作区的编辑器移回 IDE。');
     assert.equal(labels.editorEmpty, language === 'en' ? 'Open a file from Explorer or Quick Open to start editing.' : '从资源管理器或快速打开中选择文件，开始编辑。');
     assert.equal(labels.openFile, language === 'en' ? 'Open File' : '打开文件');
+    assert.equal(labels.folderOptions, language === 'en' ? 'Folder Options' : '文件夹选项');
     for (const id of ['folder', 'file', 'back', 'forward', 'up', 'refresh', 'filter', 'list', 'grid', 'showDotFiles', 'name', 'modified', 'type', 'size', 'sort', 'emptyFolder', 'noMatches', 'itemCount', 'oneItem', 'open', 'openExternal', 'copyPath', 'reveal', 'readError', 'outsideFolder']) {
       assert.ok(labels[id]); assert.equal(/\p{Script=Han}/u.test(labels[id]), language !== 'en', id);
     }
