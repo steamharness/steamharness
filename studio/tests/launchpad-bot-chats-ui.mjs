@@ -10,6 +10,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import '${icons}';
   import { StudioLaunchpadView } from './src/vs/workbench/browser/studioLaunchpadView.ts';
   import { Emitter, Event } from './src/vs/base/common/event.ts';
+  import { CommandsRegistry } from './src/vs/platform/commands/common/commands.ts';
   const events=window.actions=[], first=crypto.randomUUID(), second=crypto.randomUUID(), third=crypto.randomUUID();
   const source={uri:'file:///source',name:'Research',path:'/source',projectType:'bot',projectId:crypto.randomUUID(),kind:'folder',distribution:'source',version:'1.0.0',lastOpened:10};
   source.entries=[{entryId:'main',name:'Research',type:'bot',primary:true},{entryId:'build',name:'Build',type:'workflow'}];
@@ -26,16 +27,28 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const commands={async executeCommand(id){if(id==='studio.internalListBotChats')return {groups:structuredClone(groups),blocked:[]};}};
   const contextMenu={showContextMenu(menu){window.chatMenu=menu.getActions().filter(item=>item.label);}};
   window.runChatAction=action=>window.chatMenu.find(item=>item.id==='studio.botChat.'+action).run();
+  const pages = window.pages = new Map();
+  window.failPage=uri=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},pages.get(uri).request,'failed');
+  window.refreshChats=()=>view.refreshLibraryActivity();
   const botChats={localUri:p=>p.uri, workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
     keys:{createScoped(){return {dispose(){}};}},webviews:{createWebviewElement(){
-      const emitter=new Emitter(); let id;
+      const emitter=new Emitter(); let id, uri;
       return {setContextKeyService(){}, onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
         mountTo(surface){ const input=JSON.parse(this.state);events.push(['mount',input.uri,!!input.create,input.conversationId]);id=input.conversationId||crypto.randomUUID();
-          queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id}})); },
+          uri=input.uri;surface.dataset.uri=uri;
+          const ready=()=>emitter.fire({message:{type:'workflow-bot-chat',id}});
+          pages.set(uri,{ready, request:input.request,surface});
+          if(uri!==window.delayPage)queueMicrotask(ready); },
         postMessage({botChat:b}){events.push([b.action,b.id,b.pinned]);if(b.action==='open')id=b.id;
+          if(b.action==='flush' && uri===window.unsaved){
+            window.finishSave=()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId}});return;
+          }
           if(b.action==='pin')groups.flatMap(g=>g.sessions).find(chat=>chat.id===b.id).pinnedAt=b.pinned?Date.now():0;
           if(b.action==='new')id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId}}));},
-        dispose(){emitter.dispose();events.push(['dispose']);}};}},views:{async resolve(){}}};
+        dispose(){emitter.dispose();pages.delete(uri);events.push(['dispose',uri]);}};}},views:{async resolve(viewType,page,token){
+          const entry=pages.get(JSON.parse(page.webview.state).uri);entry.token=token;entry.visible=true;
+          page.onDidChangeVisibility(visible=>entry.visible=visible);
+        }}};
   const view=new StudioLaunchpadView(document.documentElement.lang,{botChats, contextMenu, hoverService:{setupDelayedHover:()=>({dispose(){}})}}, {}, commands, {warn:msg=>events.push(['warn',msg])});
   window.pinFromBot=(id,pinned)=>{groups.flatMap(g=>g.sessions).find(chat=>chat.id===id).pinnedAt=pinned?Date.now():0;view.refreshLibraryActivity();};
   window.runningId=first;
@@ -47,6 +60,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.libraryDetail=()=>view.select('library',folder.uri);
   window.addCopy=()=>{const other={...source,uri:'file:///team/other',path:'/team/other',projectId:crypto.randomUUID()};
     groups.push({key:'other',uris:[other.uri],projectId:other.projectId,entryId:'main',sessions:[]});view.update({...state,recent:[...state.recent,other]});};
+  window.addBots=()=>{
+    const bots=Array.from({length:6},(_,i)=>({...source,name:'Bot '+i,uri:'file:///bot'+i,path:'/bot'+i,projectId:crypto.randomUUID()}));
+    for(const bot of bots)groups.push({key:bot.uri,uris:[bot.uri],projectId:bot.projectId,entryId:'main',sessions:[]});
+    view.update({...state,recent:[...state.recent,...bots]});
+  };
+  window.removeBot=uri=>{groups.splice(groups.findIndex(g=>g.key===uri),1);view.refreshLibraryActivity();};
   window.stopChat=()=>view.dispose();
 ` }, tsconfig: `${kernel}src/tsconfig.json`, bundle: true, write: false, platform: 'browser', format: 'iife', outdir: 'unused', loader: { '.ttf': 'dataurl', '.woff2': 'dataurl' } });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
@@ -159,21 +178,31 @@ try {
     assert.equal(await variant('release').locator('.lp-index-dot-running').count(), 1);
     assert.equal(await variant('source').locator('.lp-index-dot-running').count(), 0);
     assert.equal(await page.evaluate(() => actions.filter(a=>a[0]==='mount').length), 1, 'expanding a group does not start another Bot');
+    await page.evaluate(() => { window.original = pages.get('file:///release'); original.surface.dataset.draft='pending draft'; });
     await variant('source').click();
+    assert.deepEqual(await page.evaluate(() => [original.token.isCancellationRequested, original.visible, original.surface.isConnected, original.surface.inert]),
+      [false, false, true, true], 'switching away hides the live page without detaching its webview or cancelling the host');
+    await page.evaluate(() => { original.surface.dataset.chunk='next'; original.ready(); });
     assert.equal(await current().getAttribute('data-uri'), 'file:///source');
     assert.equal(await history.locator('.lp-chat-link').count(), 3);
     assert.deepEqual(await page.evaluate(() => actions.at(-1).slice(0,3)), ['mount','file:///source',false]);
     assert.equal(await history.locator('.lp-chat-link[aria-current=true]').getAttribute('title'), 'IM discussion');
     assert.equal(await page.locator('.lp-chat-placeholder').isVisible(), false);
+    await link.click();
+    await history.locator('[aria-current=true]').filter({hasText:'Compare the proposal'}).waitFor();
     await variant('source').click();
     assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 2, 'reselecting the Bot keeps the native page');
     await variant('release').click();
+    assert.deepEqual(await page.evaluate(() => [pages.get('file:///release')===original,original.visible,original.surface.dataset.draft,original.surface.dataset.chunk]),
+      [true,true,'pending draft','next']);
+    assert.equal(await page.locator('.lp-chat-surface:not([inert])').count(), 1);
     assert.equal(await current().getAttribute('data-uri'), 'file:///release');
     assert.equal(await rail.locator('.lp-chat-history').count(), 1);
     assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').textContent(), 'Review the proposal');
     assert.equal(await page.locator('.lp-chat-body textarea, .lp-chat-composer, .lp-chat-choose').count(), 0);
     assert.equal(await rail.locator('.lp-chat-new').count(), 0);
     await variant('source').click();
+    assert.equal(await link.getAttribute('aria-current'), 'true', 'returning to a Bot restores its last selected conversation');
     await page.evaluate(() => pinFromBot(runningId, true));
     await pins.getByText('Review the proposal', {exact:true}).click();
     assert.equal(await current().getAttribute('data-uri'), 'file:///release');
@@ -187,7 +216,8 @@ try {
     await page.locator('#lp-tab-chats').click();
     assert.deepEqual(await railLayout('chats'), compactLayout);
     await page.setViewportSize({width: 1280, height: 780});
-    assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 5);
+    assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 2, 'each copy mounts only once across Bot and tab switches');
+    assert.equal(await page.evaluate(() => actions.filter(a=>a[0]==='dispose').length), 0);
     await page.locator('.lp-chat-rail input').fill('IM discussion');
     assert.equal(await history.locator('.lp-chat-link').count(), 1);
     assert.equal(await page.locator('.lp-chat-history .lp-chat-link + button').count(), 0);
@@ -217,9 +247,31 @@ try {
     await variant('release').click();
     await rail.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Review the proposal'}).waitFor();
     assert.equal(await page.locator('.lp-chat-body').isVisible(), true);
+    await page.evaluate(() => { failPage('file:///source'); addBots(); window.delayPage='file:///bot0'; });
+    assert.equal(await page.locator('.lp-chat-placeholder').isVisible(), false, 'a background failure cannot replace the active page');
+    await variant('bot0').click();
+    await page.locator('.lp-chat-placeholder').waitFor();
+    await variant('release').click();
+    assert.equal(await page.locator('.lp-chat-placeholder').isVisible(), false);
+    await variant('bot0').click();
+    await page.evaluate(() => { pages.get('file:///bot0').ready(); window.unsaved='file:///bot0'; window.delayPage='file:///bot1'; });
+    assert.equal(await page.evaluate(() => actions.filter(a=>a[0]==='mount'&&a[1]==='file:///bot0').length), 1, 're-enter reuses an in-flight load');
+    for (let i=1;i<=5;i++) await variant('bot'+i).click();
+    await page.evaluate(() => refreshChats());
+    await page.waitForFunction(() => !pages.has('file:///bot1'));
+    assert.deepEqual(await page.evaluate(() => [...pages.keys()].sort()),
+      ['file:///bot0','file:///bot2','file:///bot3','file:///bot4','file:///bot5','file:///release','file:///review.code-workspace'],
+      'old idle and stalled loading pages retire; running, waiting, unflushed and foreground pages stay alive');
+    await page.evaluate(() => finishSave());
+    await page.waitForFunction(() => !pages.has('file:///bot0'));
+    await page.evaluate(() => removeBot('file:///bot2'));
+    await page.waitForFunction(() => !pages.has('file:///bot2'));
+    await variant('release').click();
+    assert.equal(await page.evaluate(() => pages.get('file:///release')===original), true);
     await link.click({button:'right'});
     await page.evaluate(() => changeOwner());
     await history.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Review the proposal'}).waitFor();
+    assert.deepEqual(await page.evaluate(() => [pages.size,original.token.isCancellationRequested,original.surface.isConnected]),[1,true,false]);
     const beforeStaleAction = await page.evaluate(() => actions.length);
     await page.evaluate(() => runChatAction('pin'));
     assert.equal(await page.evaluate(() => actions.length), beforeStaleAction, 'the previous account’s menu cannot affect the next account');
