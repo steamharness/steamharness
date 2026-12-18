@@ -61,6 +61,7 @@
     "folder-bots",
     "studio.launchpadBotChat",
     "studio.internalListBotChats",
+    "workflow-bot-chat",
     "im",
     "social"
   ]
