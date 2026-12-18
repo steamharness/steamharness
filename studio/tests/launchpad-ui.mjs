@@ -801,7 +801,7 @@ async function checkProjectStatusGuide(page, language) {
 
 async function checkIndexPinOverlay(page, row) {
   const pin = row.locator('..').locator('.lp-index-pin');
-  const away = page.locator('.lp-rail-heading h2');
+  const away = page.locator('#lp-page-library .lp-rail-heading h2');
   const name = row.locator('.lp-project-name');
   const layout = () => row.evaluate(button => {
     const content = button.querySelector(':scope > .lp-index-caption, :scope > .lp-project-name');

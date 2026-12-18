@@ -55,6 +55,20 @@ try {
     await page.addStyleTag({ content: `body{--vscode-foreground:#303030;--vscode-descriptionForeground:#6c7075;--vscode-editor-background:white;--vscode-sideBar-background:#f7f8fb;--vscode-textLink-foreground:#006bca;--vscode-charts-green:#1a914c;--vscode-editorWarning-foreground:#bc7317}` });
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
     assert.equal(await page.locator('[role=tab]').last().getAttribute('data-tab'), 'chats');
+    const checkNavigation = async () => {
+      const inset = await page.locator('.lp-navigation').evaluate(nav =>
+        nav.getBoundingClientRect().right - parseFloat(getComputedStyle(nav).paddingRight) - nav.querySelector('#lp-tab-chats').getBoundingClientRect().right);
+      assert.ok(Math.abs(inset) < 1, 'Bot chats is flush with the right edge of the navigation content');
+      assert.equal(await page.locator('.lp-navigation button:not([role=tab]), .lp-chat-divider, .lp-chats [role=separator]').count(), 0);
+    };
+    const railLayout = panel => page.locator(`#lp-page-${panel} > aside`).evaluate(rail => {
+      const style = getComputedStyle(rail);
+      const bounds = node => { const {x,y,width,height} = node.getBoundingClientRect(); return [x,y,width,height]; };
+      return { rail:bounds(rail), field:bounds(rail.querySelector('.lp-search-field')), border:style.borderInlineEnd, background:style.backgroundColor };
+    });
+    await page.locator('#lp-tab-library').click();
+    await checkNavigation();
+    const libraryLayout = await railLayout('library');
     await page.locator('#lp-tab-chats').click();
     if (lang === 'en') {
       await page.locator('.lp-chat-placeholder').getByText('No available Bots').waitFor();
@@ -69,6 +83,8 @@ try {
     assert.equal(await page.locator('.lp-chat-head, .lp-chat-body select').count(), 0);
     assert.equal(await page.locator('.lp-chat-body textarea, .lp-chat-composer, .lp-chat-choose, .lp-chat-new, .lp-chat-actions .codicon-add').count(), 0);
     await rail.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Review the proposal'}).waitFor();
+    await checkNavigation();
+    assert.deepEqual(await railLayout('chats'), libraryLayout);
     assert.equal(await current().getAttribute('data-uri'), 'file:///release', 'the most recently updated chat is opened in its running copy, ahead of an older pinned item');
     assert.deepEqual(await page.evaluate(() => actions[0].slice(0,3)), ['mount','file:///release',false]);
     assert.equal(await rail.locator('.lp-index-builtin .lp-section-toggle').getAttribute('aria-expanded'), 'false');
@@ -102,7 +118,11 @@ try {
     await page.locator('.lp-chat-workspace').click();
     assert.equal(await page.evaluate(() => actions.at(-1)[1]), 'file:///release');
     await page.locator('#lp-tab-library').click();
+    await page.setViewportSize({width: 900, height: 680});
+    const compactLayout = await railLayout('library');
     await page.locator('#lp-tab-chats').click();
+    assert.deepEqual(await railLayout('chats'), compactLayout);
+    await page.setViewportSize({width: 1280, height: 780});
     assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 5);
     await page.locator('.lp-chat-rail input').fill('IM discussion');
     assert.equal(await page.locator('.lp-chat-link').count(), 1);
@@ -127,10 +147,12 @@ try {
     await variant('review.code-workspace').click();
     await page.setViewportSize({width: 520, height: 680});
     await variant('review.code-workspace').click();
-    await rail.waitFor({state:'hidden'});
-    const toggle=page.locator('.lp-navigation [aria-controls="lp-chat-rail"]');
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-    await toggle.click(); await rail.waitFor();
+    await checkNavigation();
+    await rail.locator('.lp-chat-link[aria-current=true]').waitFor();
+    await page.locator('.lp-chat-body').waitFor();
+    await variant('release').click();
+    await rail.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Review the proposal'}).waitFor();
+    assert.equal(await page.locator('.lp-chat-body').isVisible(), true);
     await page.evaluate(() => resetOwner());
     await page.setViewportSize({width: 1280, height:780});
     await page.locator('.lp-chat-choices').waitFor();

@@ -6,13 +6,14 @@ import { checkLaunchpadBackButton } from './launchpad-back-button-ui.mjs';
 
 export const primaryFolderBotName = 'Folder Bot 1 · Standard agent development';
 
-async function checkRunActions(detail, t, hasAccountService, mode) {
+async function checkRunActions(detail, t, hasAccountService, mode, hasChat = true) {
   const header = detail.locator('.lp-detail-actions');
   const run = t(`Run project (${mode})`, `运行项目（${mode}）`);
   const bot = t('Open with Bot…', '用 Bot 打开…');
   await header.getByRole('button', { name: run, exact: true }).waitFor();
   if (hasAccountService) await header.getByRole('button', { name: bot, exact: true }).waitFor();
-  assert.deepEqual(await header.locator(':scope > button').allTextContents(), hasAccountService ? [run, bot, ''] : [run, '']);
+  assert.deepEqual(await header.locator(':scope > button').allTextContents(),
+    [run, ...(hasChat ? [t('Open chat', '打开对话')] : []), ...(hasAccountService ? [bot] : []), '']);
   assert.equal(await detail.locator('.lp-detail-secondary [data-detail-action="create-folder-bot"]').count(), 0);
   assert.equal(await detail.locator('.lp-folder-bot-hint').count(), 0);
   assert.equal(await detail.getByRole('region', { name: t('Bot instances', 'Bot 分身'), exact: true }).count(), 0);
@@ -144,7 +145,7 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   await libraryTab.click();
   for (const name of ['Project 6', 'folder.code-workspace', 'Project 8']) {
     await row(name).click();
-    await checkRunActions(detail, t, hasAccountService, name === 'Project 6' ? 'Steam' : 'IDE');
+    await checkRunActions(detail, t, hasAccountService, name === 'Project 6' ? 'Steam' : 'IDE', name !== 'folder.code-workspace');
     const glyph = withBot.locator('.codicon-steamharness-bot');
     assert.equal(await glyph.getAttribute('aria-hidden'), 'true');
     assert.match(decodeURIComponent(await glyph.evaluate(node => getComputedStyle(node, '::before').maskImage)), /M12 8V4H8/u);
@@ -240,7 +241,7 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
     t('Open Bot chat', '打开 Bot 对话'), t('Review IM permissions…', '确认 IM 权限…'), t('Unlink from IM…', '解除 IM 绑定…'),
   ]);
   assert.equal(await botGroup.count(), 0, 'an existing instance has an IM section but no create-Bot section');
-  assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Switch to window', '切换到项目窗口'), '']);
+  assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Switch to window', '切换到项目窗口'), t('Open chat', '打开对话'), '']);
   await checkDetailActionLayout(page, detail, width => screenshot(`folder-bot-details-${width}`));
   await review.click();
   await page.waitForFunction(() => window.actions.some(([id, uri, action]) => id === 'studio.runLibraryProjectAction' && uri.endsWith('/Folder%20Bot%201.code-workspace') && action === 'review-folder-permission'));
@@ -401,7 +402,8 @@ export async function checkLibraryExperience({ page, language, hasAccountService
     t('Studio notifications','Studio 通知'), settingsLabel, t('Studio account','Studio 账号'),
   ]);
   assert.equal(await settingsButton.getAttribute('title'),settingsLabel);
-  assert.equal(await home.getByRole('tab').count(), 4);
+  assert.deepEqual(await home.locator('.lp-navigation').getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.dataset.tab)),
+    ['store', 'library', 'community', 'profile', 'chats']);
   assert.equal(await library.locator('[aria-selected=true]').count(), 0);
   assert.ok(await create.isDisabled()); assert.ok(await importProject.isEnabled());
   assert.deepEqual((await cards.locator('.lp-project-name').allTextContents()).slice(0, 3), ['Sample.code-workspace','Project 8','folder.code-workspace']);
