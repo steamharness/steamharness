@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "9634baccb191936976029f7804a160568279f8d7",
+  "commit": "724d124662c8a3e8f5000cfd420bf32306e86717",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -266,6 +266,7 @@
     "0269-studio-steam-folder-browser.patch": "7d8a97a7e7dc57c60f59ba655f48fa78090097cdba6b7e55bbd7553cc0e0e736",
     "0270-studio-steam-compact-folder.patch": "7653dc5a5b423300dc31f58ed83540f02a855d835fbe3040494d428c19999400",
     "0271-studio-hide-empty-steam-tools.patch": "9794787f21fab9a97c75749f35059a4d7d18656890ce18643c832fb8f08f9fe5",
-    "0272-studio-launchpad-bot-chats.patch": "51c3da13621b6fb3015ea0e20253d46dc73a859638853992aa7a4d426ef0b7ce"
+    "0272-studio-launchpad-bot-chats.patch": "51c3da13621b6fb3015ea0e20253d46dc73a859638853992aa7a4d426ef0b7ce",
+    "0273-studio-steam-native-tab-surfaces.patch": "f5f3fd4c3781967f0e5202ae287b1fe953ebd358ece8a73c74fc13f172623995"
   }
 }

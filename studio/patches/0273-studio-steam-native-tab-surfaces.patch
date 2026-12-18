@@ -1,0 +1,84 @@
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index 3b272f40ec21f2c4a18a5625984d02ce475e6d69..110ef9fee61e0c5ba31a4ba4c3ddef8dc34f4972 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -18,8 +18,9 @@
+ .monaco-workbench .studio-title-tabs.studio-column-divider { box-sizing: border-box; border-left: 1px solid var(--vscode-panel-border); }
+ .monaco-workbench.studio-project-window .studio-title-tabs > .editor-actions { margin-right: 0; padding-right: 0; }
+ .monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .studio-title-tabs > .monaco-scrollable-element { align-self: center; height: calc(var(--editor-group-tab-height) + 8px) !important; }
+-.monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .studio-title-tabs { background-color: var(--vscode-titleBar-activeBackground) !important; }
+-.monaco-workbench.studio-project-window.modern-ui-connected-editor-tabs .part.editor > .content .editor-group-container > .title.tabs > .studio-title-tabs .tabs-container > .tab:not(.active):not(.selected):not(:hover):not(.hovered):not(:focus-within) > .tab-fill {
++/* IDE and Steam use the same native tab surfaces, but only IDE docks the strip in the title bar. */
++.monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > :is(.studio-title-tabs, .studio-steam-editors .tabs-and-actions-container) { background-color: var(--vscode-titleBar-activeBackground) !important; }
++.monaco-workbench.studio-project-window.modern-ui-connected-editor-tabs .part.editor > .content .editor-group-container > .title.tabs > :is(.studio-title-tabs, .studio-steam-editors .tabs-and-actions-container) .tabs-container > .tab:not(.active):not(.selected):not(:hover):not(.hovered):not(:focus-within) > .tab-fill {
+ 	inset-block: var(--vscode-strokeThickness);
+ }
+ .monaco-workbench .studio-project-account {
+@@ -449,6 +450,8 @@
+ .monaco-workbench .studio-steam-editor-workspace .studio-steam-code-pane,
+ .monaco-workbench .studio-steam-editor-workspace .studio-steam-code-sidebar { height: 100%; position: relative; }
+ .monaco-workbench .studio-steam-editor-workspace .part.editor.studio-steam-editors {
++	/* The surrounding auxiliary bar sets its own tab surface. Restore the editor theme here. */
++	--modern-ui-connected-tab-surface: var(--vscode-editor-background);
+ 	position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; border: 0; border-radius: 0; z-index: auto;
+ }
+ .monaco-workbench .studio-steam-editors > .content { border-radius: 0; }
+@@ -697,43 +700,14 @@
+ .monaco-workbench .studio-steam-editors > .content { height: 100%; }
+ .monaco-workbench .studio-steam-editors .editor-instance > .pane { height: 100%; }
+ 
+-/* Keep the embedded editor's own tab geometry, actions and drag targets. Only the
+-   instance row uses a flat surface and a short selection marker. */
++/* Align the instance actions with the tool row without overriding native tab selection. */
+ .monaco-workbench.studio-steam-mode .studio-steam-editors .editor-group-container > .title.tabs { container: steam-instances / inline-size; }
+ .monaco-workbench.studio-steam-mode.modern-ui-connected-editor-tabs .part.editor.studio-steam-editors > .content .editor-group-container > .title.tabs > .tabs-and-actions-container {
+-	--modern-ui-connected-tab-strip-background: var(--vscode-sideBar-background);
+-	--modern-ui-connected-tab-active-background: var(--vscode-sideBar-background);
+-	--modern-ui-connected-tab-active-hover-background: var(--vscode-sideBar-background);
+-	--modern-ui-editor-tab-inactive-background: transparent;
+-	--modern-ui-editor-tab-unfocused-inactive-background: transparent;
+-	--modern-ui-connected-tab-shoulder-radius: 0px;
+-	--modern-ui-connected-tab-cap-radius: 0px;
+-	padding-inline: var(--vscode-spacing-size120) calc(var(--vscode-spacing-size120) - var(--vscode-strokeThickness));
+-	background-color: var(--vscode-sideBar-background);
++	padding-inline-end: calc(var(--vscode-spacing-size120) - var(--vscode-strokeThickness));
+ }
+ .monaco-workbench.studio-steam-mode .studio-steam-editors .editor-toolbars .editor-actions .actions-container { column-gap: var(--vscode-spacing-size60); }
+ .monaco-workbench.studio-steam-mode .studio-steam-editors:is([data-tool=assistant], [data-tool=trace]) .tab:not(.sticky-compact) .tab-label::before { display: none; }
+-.monaco-workbench.studio-steam-mode .studio-steam-editors .tab .tab-label .label-name { font-size: var(--vscode-fontSize-label1) !important; }
+-.monaco-workbench.studio-steam-mode .studio-steam-editors .tab.active .tab-label .label-name { font-weight: var(--vscode-fontWeight-semiBold); }
+-.monaco-workbench.studio-steam-mode.modern-ui-connected-editor-tabs .studio-steam-editors .tab.active > .tab-connected-edge,
+-.monaco-workbench.studio-steam-mode.modern-ui-connected-editor-tabs .studio-steam-editors .tab.active > .tab-fill::before,
+-.monaco-workbench.studio-steam-mode.modern-ui-connected-editor-tabs .studio-steam-editors .tab.active > .tab-fill::after { display: none !important; }
+-.monaco-workbench.studio-steam-mode .part.editor.studio-steam-editors > .content .editor-group-container > .title.tabs .tabs-container > .tab.active > .tab-border-bottom-container {
+-	display: block;
+-	position: absolute;
+-	z-index: 10;
+-	width: auto;
+-	inset-inline: var(--vscode-spacing-size60);
+-	bottom: 0;
+-	height: var(--vscode-spacing-size20);
+-	border-radius: var(--vscode-cornerRadius-circle);
+-	background: var(--vscode-contrastActiveBorder, var(--vscode-foreground));
+-	pointer-events: none;
+-}
+ @container steam-instances (max-width: 404px) {
+-	.monaco-workbench.studio-steam-mode.modern-ui-connected-editor-tabs .part.editor.studio-steam-editors > .content .editor-group-container > .title.tabs > .tabs-and-actions-container {
+-		padding-inline-start: var(--vscode-spacing-size60);
+-	}
+ 	.monaco-workbench.studio-steam-mode .studio-steam-editors .editor-toolbars .editor-actions .actions-container { column-gap: var(--vscode-spacing-size20); }
+ 	.monaco-workbench.studio-steam-mode .studio-steam-editors:is([data-tool=assistant], [data-tool=trace]) .tab.sizing-fit:not(.sticky) {
+ 		--modern-ui-tab-action-padding: var(--vscode-spacing-size240) !important;
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts b/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
+index f402995a97db57f66e7bc3593c21d55c47ea9d09..e2e21f40de47e789558558e56a4845edd8790e20 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioSteamWorkspace.ts
+@@ -168,7 +168,7 @@ export class StudioSteamWorkspace extends Disposable {
+ 		const key = `workbench.parts.studioSteamEditors${id === 'editor' ? '' : `.${id}`}`;
+ 		const part = this.partLifetime.add(this.groups.createEmbeddedEditorPart(host, key, studioModeState.state.labels[id] ?? studioModeState.state.labels.workspace ?? 'Tool Workspace'));
+ 		this.parts.set(id, { part, host });
+-		this.partLifetime.add(part.enforcePartOptions({ showTabs: 'multiple', tabHeight: 'compact', enablePreview: true, closeEmptyGroups: true, editorActionsLocation: 'default' }));
++		this.partLifetime.add(part.enforcePartOptions({ showTabs: 'multiple', enablePreview: true, closeEmptyGroups: true, editorActionsLocation: 'default' }));
+ 		const registerGroup = (group: IEditorGroup) => {
+ 			group.scopedContextKeyService.createKey('studio.steamTool', studioSteamToolDefinitions.some(tool => tool.id === id) ? id : '');
+ 			let opening: { editor: EditorInput; revision: number } | undefined;
