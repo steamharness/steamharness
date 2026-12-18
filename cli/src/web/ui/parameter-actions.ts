@@ -390,8 +390,8 @@ export class ParameterActions {
         const copy = document.createElement('span'); copy.className = 'quick-option-copy';
         const label = document.createElement('span'); label.textContent = option.label || option.value; copy.append(label);
         if (option.description) { const description = document.createElement('small'); description.textContent = option.description; copy.append(description); }
-        if (groupedModels) button.append(modelIcon(option.description || option.label || option.value, source === 'system' ? 'sparkle' : 'plug'), copy, check);
-        else button.append(check, copy);
+        if (groupedModels) button.append(modelIcon(option.description || option.label || option.value, source === 'system' ? 'sparkle' : 'plug'));
+        button.append(copy, check);
         button.addEventListener('click', () => {
           const current = this.options.current().values[field.name];
           const next = multiple ? selected ? (Array.isArray(current) ? current : []).filter((value) => value !== option.value)
@@ -449,9 +449,14 @@ export class ParameterActions {
       this.popup.dataset.detailSide = placeLeft ? 'left' : 'right';
     }
     this.popup.dataset.compact = String(compact);
+    // Workflow controls can sit near the top; the Bot composer normally opens upwards.
+    const above = anchor.top - 20, below = window.innerHeight - anchor.bottom - 20;
+    const down = below > above;
     this.popup.style.left = `${left}px`;
-    this.popup.style.bottom = `${window.innerHeight - anchor.top + 8}px`;
+    this.popup.style.top = down ? `${anchor.bottom + 8}px` : '';
+    this.popup.style.bottom = down ? '' : `${window.innerHeight - anchor.top + 8}px`;
+    this.popup.style.alignItems = quick && down ? 'start' : '';
     this.popup.style.width = `${total}px`;
-    this.popup.style.maxHeight = `${Math.max(40, Math.min(modelMenu ? 520 : 380, anchor.top - 20))}px`;
+    this.popup.style.maxHeight = `${Math.max(40, Math.min(modelMenu ? 520 : 380, Math.max(above, below)))}px`;
   }
 }

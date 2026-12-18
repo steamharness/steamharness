@@ -175,7 +175,7 @@ export class HistoryMenu<Row extends HistoryPin & { title: string }> {
 
   private focus(target?: HTMLButtonElement): void {
     this.actions.forEach(button => { button.tabIndex = button === target ? 0 : -1; });
-    target?.focus({ preventScroll: true });
+    target?.focus();
   }
 
   private keydown(event: KeyboardEvent): void {

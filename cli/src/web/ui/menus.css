@@ -1,0 +1,70 @@
+/* Popovers live in different top layers, but share the same panel and row geometry. */
+.session-menu, .history-popover, .quick-panel, .parameter-popover[data-kind=auxiliary], .mention-menu, .slash-menu {
+  --menu-inset: 5px;
+  --menu-row: 34px;
+  background: var(--surface);
+  color: var(--vscode-editor-foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  box-shadow: var(--panel-shadow);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.session-menu, .mention-menu, .slash-menu, .quick-panel { padding: var(--menu-inset); overflow: auto; }
+.session-menu {
+  position: fixed; inset: auto; margin: 0;
+  width: min(204px, calc(100vw - 16px)); max-height: calc(100dvh - 16px);
+}
+.session-action, .quick-param-row, .quick-reset, .quick-detail-heading, .quick-option-row {
+  display: flex; width: 100%; min-width: 0; min-height: var(--menu-row);
+  align-items: center; gap: 10px; padding: 6px 9px; border: 0; border-radius: var(--control-radius);
+  background: transparent; color: inherit; text-align: start; font-size: 13px; line-height: 1.45;
+  overflow-wrap: anywhere; scroll-margin-block: var(--menu-inset);
+}
+.session-action .codicon, .quick-param-row .codicon, .quick-reset .codicon, .quick-detail-heading .codicon {
+  flex: none; color: var(--muted); font-size: 15px;
+}
+.session-action > span:last-child, .quick-param-row > span:first-child { min-width: 0; }
+:where(.session-action, .quick-param-row, .quick-reset, .quick-detail-heading, button.quick-option-row):is(:hover, :focus-visible):not(:disabled) {
+  background: var(--hover); color: var(--focus);
+}
+:is(.session-menu, .parameter-popover, .history-popover) button:focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+.session-menu .session-action[data-action=delete] { color: var(--vscode-errorForeground); }
+.session-menu .session-action[data-action=delete] .codicon { color: inherit; }
+.session-menu .session-action[data-action=delete]:is(:hover, :focus-visible):not(:disabled) { background: color-mix(in srgb, currentColor 10%, transparent); }
+.session-menu-separator { height: 1px; margin: 5px 7px; background: var(--border); }
+
+.parameter-popover { position: fixed; z-index: 100; color: var(--vscode-editor-foreground); font-size: 12px; }
+.parameter-popover-heading { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; font-weight: 600; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.parameter-popover-heading strong { font-weight: inherit; }
+.parameter-popover[data-kind=auxiliary] { display: flex; flex-direction: column; overflow: auto; }
+.parameter-popover-fields { display: grid; gap: 16px; min-height: 0; overflow: auto; padding: 14px; }
+.parameter-popover[data-kind=quick] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: end; }
+.parameter-popover[data-kind=quick]:has(.quick-detail):not([data-compact=true]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.parameter-popover[data-compact=true] .quick-menu:has(+ .quick-detail) { display: none; }
+.parameter-popover[data-detail-side=left]:not([data-compact=true]) .quick-detail { grid-column: 1; grid-row: 1; }
+.parameter-popover[data-detail-side=left]:not([data-compact=true]) .quick-menu { grid-column: 2; grid-row: 1; }
+.quick-panel { min-width: 0; max-height: inherit; }
+.quick-panel > .parameter-popover-heading, .quick-detail-heading { min-height: 32px; padding: 5px 9px; border: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.quick-param-value { margin-inline-start: auto; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 60%; }
+.quick-detail, .quick-direct { display: flex; flex-direction: column; }
+.quick-options-list { overflow: auto; min-height: min(44px, 15dvh); overscroll-behavior: contain; }
+.quick-model-group { padding: 8px 9px 4px; color: var(--muted); font-size: 11px; font-weight: 500; }
+.quick-model-group:not(:first-child) { margin-top: 5px; border-top: 1px solid var(--border); }
+.quick-option-row > .codicon { flex: none; color: var(--muted); }
+.quick-option-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.quick-option-copy small { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.quick-option-check { display: inline-flex; flex: 0 0 16px; }
+.quick-option-check .codicon { font-size: 16px; }
+.quick-panel :is(.quick-option-row[aria-selected=true], .quick-param-row[aria-expanded=true]) { color: var(--focus); background: var(--selection); }
+.quick-option-row[aria-selected=true] .quick-option-copy > span { font-weight: 600; }
+.quick-reset { position: relative; flex: none; justify-content: space-between; color: var(--muted); font-size: 12px; }
+.quick-panel > :not(.quick-reset) + .quick-reset { margin-top: 10px; }
+.quick-panel > :not(.quick-reset) + .quick-reset::before { content: ''; position: absolute; inset: -6px 7px auto; height: 1px; background: var(--border); }
+
+@media (pointer: coarse) {
+  .session-menu, .quick-panel, .mention-menu, .slash-menu { --menu-row: 44px; }
+}
+@media (forced-colors: active) {
+  .quick-panel :is([aria-selected=true], [aria-expanded=true]), .session.active, .slash-command[aria-selected=true] { outline: 1px solid ButtonText; outline-offset: -1px; }
+}

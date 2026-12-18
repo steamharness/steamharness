@@ -16,8 +16,8 @@ body:not(.studio-embedded-bot-panel) :is(.bot-artifact-library,.bot-memory-dialo
 .bot-editor-heading .icon-button { display: inline-flex; width: auto; gap: 6px; color: var(--vscode-descriptionForeground); }
 .bot-editor-heading h3 { margin: 0; font-size: 16px; }
 .bot-editor-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; padding-block: 12px; border-top: 1px solid var(--border); }
-.bot-editor-footer .primary, .bot-settings-controls .primary, .bot-memory-filters .primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border-color: var(--vscode-button-border,transparent); }
-.bot-editor-footer .primary:hover, .bot-settings-controls .primary:hover, .bot-memory-filters .primary:hover { background: var(--vscode-button-hoverBackground); }
+.bot-editor-footer .primary, .bot-settings-controls .primary, .bot-memory-filters .primary { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+.bot-editor-footer .primary:hover, .bot-settings-controls .primary:hover, .bot-memory-filters .primary:hover { background: var(--primary-hover); }
 .conversation-dialog[data-page=editor] > .dialog-body { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
 .conversation-dialog[data-page=editor] :is(.bot-settings-editor,.bot-memory-grid,.bot-memory-detail,form:not(.bot-memory-filters,.bot-memory-directory-form)) { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
 .bot-editor-heading, .bot-editor-footer { flex: none; }

@@ -4,6 +4,14 @@ import { ProjectWindowChrome } from '../web/ui/window-chrome';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it.each(['workflow-ui', 'workflow-workspace', 'kanban-workspace'])('bundles neutral menus and selection states in %s', async app => {
+  const css = await readFile(new URL(`../../dist/web/${app}.css`, import.meta.url), 'utf8');
+  expect(css).toMatch(/\.session-menu,[^{]*\.quick-panel[^{]*\{[^}]*box-shadow:\s*var\(--panel-shadow\)/);
+  expect(css).toMatch(/\.quick-option-row\[aria-selected=true\][^{]*\{[^}]*background:\s*var\(--selection\)/);
+  expect(css).toMatch(/\.session-action\[data-action=delete\]\s*\{[^}]*color:\s*var\(--vscode-errorForeground\)/);
+  expect(css).toMatch(/\.kanban-modes\)[^{]*\[aria-pressed=true\][^{]*\{[^}]*background:\s*var\(--segment-surface\)/);
+});
+
 it('ships the native header and composer component styles alongside the model icons', async () => {
   const css = await readFile(new URL('../../dist/web/workflow-ui.css', import.meta.url), 'utf8');
   expect(css).toMatch(/\.model-brand-deepseek\s*\{\s*mask-image:\s*url\(["']?data:image\/svg\+xml/);

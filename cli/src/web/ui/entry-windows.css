@@ -5,7 +5,7 @@
 .entry-windows-dialog > .dialog-body { padding: 12px; }
 .entry-windows-list { display: flex; flex-direction: column; gap: 8px; }
 .entry-window-row { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
-.entry-window-row.is-current { background: var(--vscode-list-inactiveSelectionBackground); }
+.entry-window-row.is-current { background: var(--selection); }
 .entry-window-icon { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 8px; }
 .entry-window-identity { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
 .entry-window-heading, .entry-window-details { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }

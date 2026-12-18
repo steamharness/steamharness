@@ -110,6 +110,12 @@ it.each([
   row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
   expect(isOpen()).toBe(true);
   expect(pin.textContent).toBe('取消置顶');
+  menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+  expect(document.activeElement).toBe(menu.querySelector('[data-action=delete]'));
+  menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+  expect(document.activeElement).toBe(menu.querySelector('[data-action=rename]'));
+  menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  expect(document.activeElement).toBe(pin);
   pin.click();
   expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ ...request, id: old.id, pinned: false }));
 

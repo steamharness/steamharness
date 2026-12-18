@@ -1,6 +1,6 @@
 .conversation-dialog.project-information-dialog {
   --settings-surface: var(--vscode-sideBar-background, var(--vscode-editor-background));
-  --settings-accent: var(--vscode-focusBorder, var(--focus));
+  --settings-accent: var(--focus);
   box-sizing: border-box;
   width: min(1040px, calc(100vw - 32px));
   height: min(720px, calc(100dvh - 32px));
@@ -27,7 +27,6 @@
   overflow: hidden;
 }
 .project-information-tabs {
-  --settings-accent: var(--focus);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -55,7 +54,7 @@
   font: inherit;
   cursor: pointer;
 }
-.project-information-tabs > button:hover { color: inherit; background: var(--vscode-list-hoverBackground, var(--selection)); }
+.project-information-tabs > button:hover { color: inherit; background: var(--hover); }
 .project-information-tabs > button[aria-selected=true] {
   color: var(--vscode-editor-foreground);
   background: var(--selection);

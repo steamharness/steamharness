@@ -49,7 +49,7 @@ function fill(label: string, value: string) {
 }
 it.each(['light', 'dark'])('highlights the current AI source in the %s theme, including on hover', theme => {
   const colors: Record<string, string> = {
-    '--vscode-button-background': '#0078d4', '--vscode-button-foreground': '#ffffff', '--vscode-button-hoverBackground': '#006ab1',
+    '--segment-surface': theme === 'dark' ? '#3e3e3e' : '#ffffff', '--focus': theme === 'dark' ? '#cccccc' : '#333333',
     '--vscode-button-secondaryBackground': theme === 'dark' ? '#333333' : '#eeeeee',
     '--vscode-button-secondaryForeground': theme === 'dark' ? '#cccccc' : '#333333',
     '--vscode-editor-background': theme === 'dark' ? '#1f1f1f' : '#ffffff',
@@ -73,8 +73,9 @@ it.each(['light', 'dark'])('highlights the current AI source in the %s theme, in
     expect(other.getAttribute('aria-checked')).toBe('false');
     for (const hovered of [undefined, selected, other]) {
       buttons.forEach(button => button.toggleAttribute('data-hover', button === hovered));
-      expect(getComputedStyle(selected).backgroundColor).toBe(hovered === selected ? 'rgb(0, 106, 177)' : 'rgb(0, 120, 212)');
-      expect(getComputedStyle(selected).color).toBe('rgb(255, 255, 255)');
+      expect(getComputedStyle(selected).backgroundColor).toBe(theme === 'dark' ? 'rgb(62, 62, 62)' : 'rgb(255, 255, 255)');
+      expect(getComputedStyle(selected).color).toBe(theme === 'dark' ? 'rgb(204, 204, 204)' : 'rgb(51, 51, 51)');
+      expect(getComputedStyle(selected).backgroundColor).not.toBe(getComputedStyle(other).backgroundColor);
       expect(getComputedStyle(other).backgroundColor).toBe(hovered === other ? theme === 'dark' ? 'rgb(51, 51, 51)' : 'rgb(232, 232, 232)' : 'rgba(0, 0, 0, 0)');
     }
   }

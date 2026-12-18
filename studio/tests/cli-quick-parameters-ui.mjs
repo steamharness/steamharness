@@ -84,7 +84,7 @@ try {
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.locator('.param-action').count(), 3);
   assert.equal(await page.locator('[data-action-id=effort] .codicon-lightbulb').count(), 1);
-  assert.equal(await page.locator('[data-action-id=model] .codicon-sparkle').count(), 1);
+  assert.equal(await page.locator('[data-action-id=model] .model-brand-minimax').count(), 1);
   assert.equal(await page.locator('[data-action-id=permission] .codicon-shield').count(), 1);
   assert.equal(await page.locator('.param-action .codicon-chevron-up').count(), 0);
   assert.equal(await page.locator('[data-action-id=permission]').innerText(), 'Auto approve');
@@ -111,6 +111,14 @@ try {
   assert.equal(await page.locator('[role=option][aria-selected=true]').count(), 1);
   assert.equal(await page.locator('[role=option][aria-selected=true] .quick-option-copy > span').innerText(), 'Auto approve');
   assert.equal(await page.locator('[role=option][aria-selected=true]').evaluate(option => document.activeElement === option), true);
+  assert.equal(await page.locator('[role=option][aria-selected=true]').evaluate(option => {
+    const check = option.querySelector('.quick-option-check .codicon-check');
+    const text = option.querySelector('.quick-option-copy');
+    const inactive = option.parentElement.querySelector('[aria-selected=false]');
+    return check.getBoundingClientRect().left >= text.getBoundingClientRect().right
+      && getComputedStyle(check).color === getComputedStyle(option).color
+      && getComputedStyle(option).backgroundColor !== getComputedStyle(inactive).backgroundColor;
+  }), true);
   assert.ok((await page.locator('#parameter-popover').boundingBox()).width <= 292);
   await page.screenshot({ path: path.join(proofDir, 'permission-desktop.png') });
   await page.getByRole('option', { name: 'Read only', exact: false }).click();

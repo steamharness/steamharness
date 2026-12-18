@@ -285,6 +285,9 @@ describe('Quick parameter menus', () => {
     const options = f.popup.querySelectorAll('[role=option]');
     expect(options.map(option => option.querySelector('.quick-option-copy')?.children[0].textContent))
       .toEqual(['Read only', 'Workspace', 'Auto approve']);
+    expect(options.every(option => option.children[0].className === 'quick-option-copy'
+      && option.children.at(-1)?.className === 'quick-option-check')).toBe(true);
+    expect(options.map(option => option.querySelectorAll('.codicon-check').length)).toEqual([0, 0, 1]);
     expect(f.popup.querySelectorAll('.quick-param-row, .quick-detail-heading')).toHaveLength(0);
     expect(f.popup.children).toHaveLength(1);
     expect(f.popup.style.width).toBe('292px');
@@ -296,6 +299,18 @@ describe('Quick parameter menus', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
     expect(f.documentState.activeElement).toBe(trigger);
     expect(trigger.title).toBe('Permission: Workspace');
+  });
+
+  it('places quick choices below a high trigger and clears the old anchor when it moves', () => {
+    const f = fixture(), trigger = f.container.children[1];
+    const bounds = trigger.getBoundingClientRect();
+    let top = 40;
+    trigger.getBoundingClientRect = () => ({ ...bounds, top, bottom: top + bounds.height });
+    trigger.dispatchEvent(new Event('click'));
+    expect(f.popup.style).toMatchObject({ top: '80px', bottom: '', alignItems: 'start', maxHeight: '380px' });
+    top = 460; f.resize(480);
+    expect(f.popup.style).toMatchObject({ top: '', bottom: '248px', alignItems: '', maxHeight: '380px' });
+    expect(f.documentState.activeElement?.getAttribute('aria-selected')).toBe('true');
   });
 
   it('keeps single-field multiselect and reset available without a submenu', () => {
