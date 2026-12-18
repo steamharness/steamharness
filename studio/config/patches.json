@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "21c051eed80f53d005ce3746e0f29c67baa10fe6",
+  "commit": "8da811ea5391d853db853e1aeb061ab25613f1b2",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -271,6 +271,7 @@
     "0274-studio-steam-tab-layout-parity.patch": "63157576edc6cdb2136b5ea83390f4d8b46d862b7553d6da464d1c53b61a2079",
     "0275-studio-bot-chat-labels.patch": "215259981a55a1e7cb0682aa950077487271a41f45442ace0faf463129819c48",
     "0276-studio-library-bot-chat-navigation.patch": "0ea45fa683fa392a44b81839afeeb6cad807a6ec2d97ea74357a94d8402daf5f",
-    "0277-studio-native-bot-chat-start.patch": "b62b3e18d001a821023a1c1671f81d2ea81dad245761ba94727ad37f735edced"
+    "0277-studio-native-bot-chat-start.patch": "b62b3e18d001a821023a1c1671f81d2ea81dad245761ba94727ad37f735edced",
+    "0278-studio-fixed-bot-rail.patch": "4827791e414cd1c3bebb8e48f43a35d90b2fb280221775967bddc6e5229c841b"
   }
 }

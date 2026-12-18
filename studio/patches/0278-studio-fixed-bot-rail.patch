@@ -1,0 +1,225 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index e387afe8372..25c7ac6f941 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -70,8 +70,9 @@
+ .lp-utilities .lp-avatar { width: var(--lp-avatar-size); height: var(--lp-avatar-size); }
+ .lp-account .codicon-account { font-size: 22px; }
+ .lp-navigation,.lp-statusbar,.lp-panels,.lp-dialog,.lp-project-drop { pointer-events: auto; }
+-.lp-navigation { justify-content: space-between; padding-inline: var(--lp-pad); border-bottom: 1px solid var(--lp-line); background: var(--lp-chrome); }
+-.lp-tabs { display: flex; align-items: stretch; height: 100%; gap: clamp(6px,2vw,26px); }
++.lp-navigation { padding-inline: var(--lp-pad); border-bottom: 1px solid var(--lp-line); background: var(--lp-chrome); }
++.lp-tabs { display: flex; flex: 1; align-items: stretch; height: 100%; gap: clamp(6px,2vw,26px); overflow-x: auto; scrollbar-width: none; }
++.lp-tabs [data-tab=chats] { margin-inline-start: auto; }
+ .studio-launchpad .lp-tabs button { border-radius: 0; padding: 0 2px; border-bottom: 3px solid transparent; font-size: 18px; font-weight: 550; color: var(--lp-muted); white-space: nowrap; }
+ .studio-launchpad .lp-tabs [aria-selected=true] { color: var(--lp-accent); border-color: currentColor; }
+ .lp-panels { position: relative; min-height: 0; min-width: 0; background: var(--lp-bg); overflow: hidden; }
+@@ -81,15 +82,15 @@
+ .lp-store-frame-status { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: center; align-items: center; justify-content: center; gap: 8px; padding: var(--lp-pad); color: var(--lp-muted); }
+ .lp-scroll { overflow: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+ .lp-scroll:hover,.lp-scroll:focus-within { scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
+-.lp-library { display: grid; grid-template-columns: clamp(168px,21%,270px) minmax(0,1fr); }
++.lp-library,.lp-chats { display: grid; grid-template-columns: clamp(168px,21%,270px) minmax(0,1fr); }
+ .lp-rail { display: flex; flex-direction: column; gap: 14px; min-height: 0; min-width: 0; padding: 20px 12px; background: var(--lp-side); border-inline-end: 1px solid var(--lp-line); }
+ .lp-rail .lp-search-field { padding-inline-end: 2px; gap: 3px; }
+ .lp-rail .lp-search-field > .codicon { color: var(--lp-icon); }
+ .studio-launchpad .lp-quick-filter { flex: none; width: 26px; height: 26px; padding: 0; }
+-.lp-quick-filter.lp-filter-active { background: var(--vscode-inputOption-activeBackground,var(--lp-hover)); }
+-.studio-launchpad .lp-quick-filter.lp-filter-active > .codicon { color: var(--lp-accent); }
+-.lp-rail-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+-.studio-launchpad .lp-rail-help { flex: none; inline-size: 24px; block-size: 24px; padding: 0; }
++.lp-quick-filter:is(.lp-filter-active,[aria-pressed=true]) { background: var(--vscode-inputOption-activeBackground,var(--lp-hover)); }
++.studio-launchpad .lp-quick-filter:is(.lp-filter-active,[aria-pressed=true]) > .codicon { color: var(--lp-accent); }
++.lp-rail-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 24px; }
++.studio-launchpad :is(.lp-rail-help,.lp-chat-workspace) { flex: none; inline-size: 24px; block-size: 24px; padding: 0; }
+ .lp-index-status { display: flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }
+ .lp-index-status:empty { display: none; }
+ .lp-index-dot { position: relative; flex: none; inline-size: 7px; block-size: 7px; border-radius: 50%; background: currentColor; }
+@@ -387,10 +388,15 @@
+ 	.lp-profile-nav [aria-selected=true]::before { inset: auto 12px 0; width: auto; height: 2px; }
+ 	.lp-profile-label { display: none; } .lp-profile-short { display: inline; }
+ 	.lp-profile-content { padding-top: 16px; }
+-	.lp-library { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); } .lp-rail { padding: 8px var(--lp-pad); border: 0; } .lp-rail-heading,.lp-rail > .lp-index { display: none; } .lp-navigation { padding-inline: 10px; }
++	.lp-library { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
++	.lp-library .lp-rail { padding: 8px var(--lp-pad); border: 0; }
++	.lp-library .lp-rail-heading,.lp-library .lp-rail > .lp-index { display: none; }
++	.lp-navigation { padding-inline: 10px; }
+ 	.lp-tabs { gap: 10px; } .studio-launchpad .lp-tabs button { font-size: 15px; } .lp-feature-info h2 { font-size: 18px; }
+ }
+ @media (max-width: 480px) {
++	.lp-tabs { gap: 4px; }
++	.studio-launchpad .lp-tabs button { padding-inline: 0; }
+ 	.lp-listing-head { grid-template-columns: auto minmax(0,1fr); gap: 12px; padding-block: 16px; }
+ 	.lp-listing-head .lp-primary { grid-column: 1/-1; justify-self: start; } .lp-listing-mark { width: 48px; }
+ 	.lp-navigation { gap: 4px; } .studio-launchpad .lp-outline { padding: 3px 5px; } .lp-store-feature { grid-template-columns: 1fr; }
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index 670ade970a8..d0ee48fb836 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -2,14 +2,7 @@
+  *  Copyright (c) Microsoft Corporation. All rights reserved.
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+-.studio-launchpad .lp-tabs { overflow-x: auto; scrollbar-width: none; }
+-.lp-chats { display: grid; grid-template-columns: min(var(--chat-width), 42%) 1px minmax(0, 1fr); min-height: 0; user-select: text; }
+-.lp-chat-rail { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; padding: 16px 12px 0; background: var(--lp-side); }
+-.lp-chat-rail .lp-search-field { padding-inline-end: 4px; }
+-.lp-chat-rail [aria-pressed=true] { color: var(--lp-accent); }
+-.lp-chat-actions { display: flex; gap: 4px; align-items: center; min-height: 28px; }
+-.lp-chat-actions h2 { flex: 1; }
+-.lp-chat-tree { flex: 1; min-height: 0; margin: 0 -8px; padding: 0 4px 20px; }
++.lp-chat-rail .lp-query { text-overflow: ellipsis; }
+ .lp-chat-tree p { color: var(--lp-muted); text-align: center; }
+ .lp-chat-history { display: grid; gap: 2px; min-width: 0; margin: 3px 0 6px 18px; padding-inline-start: 4px; border-inline-start: 1px solid var(--lp-line); }
+ .lp-index-children .lp-chat-history { margin-inline-start: 14px; }
+@@ -30,9 +23,6 @@
+ .studio-launchpad .lp-chat-row button :is(.lp-chat-running,.lp-chat-background) { color: var(--vscode-charts-green); }
+ .studio-launchpad .lp-chat-row button .lp-chat-waiting { color: var(--vscode-editorWarning-foreground); }
+ .studio-launchpad .lp-chat-row button .lp-chat-failed { color: var(--vscode-errorForeground); }
+-.lp-chat-divider { position: relative; background: var(--lp-line); cursor: col-resize; touch-action: none; z-index: 1; }
+-.lp-chat-divider::after { content: ''; position: absolute; inset: 0 -3px; }
+-.lp-chat-divider:is(:hover,:focus-visible,:active)::after { background: var(--vscode-sash-hoverBorder,var(--lp-accent)); }
+ .lp-chat-body { display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); min-height: 0; min-width: 0; }
+ .lp-chat-surface,.lp-chat-placeholder { grid-area: 1 / 1; position: relative; min-width: 0; min-height: 0; }
+ .lp-chat-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; gap: 16px; background: var(--lp-bg); text-align: center; }
+@@ -40,12 +30,8 @@
+ .lp-chat-choices { width: min(420px, 100%); min-height: 0; max-height: min(60%, 420px); text-align: start; }
+ .studio-launchpad .lp-chat-choices .lp-index-row { flex: none; height: 38px; }
+ .lp-chat-choices .lp-purpose { max-width: 60%; }
+-.lp-chat-collapsed { grid-template-columns: minmax(0,1fr); }
+-.lp-chat-collapsed :is(.lp-chat-rail,.lp-chat-divider) { display: none; }
+ @media (max-width: 700px) {
+-	.lp-chats:not(.lp-chat-collapsed) { grid-template-columns: minmax(0,1fr); }
+-	.lp-chats:not(.lp-chat-collapsed) :is(.lp-chat-body,.lp-chat-divider) { display: none; }
+-	.lp-chat-row > .lp-tool { opacity: 1; }
++	.studio-launchpad .lp-chat-row > .lp-tool { opacity: 1; }
+ }
+ @media (prefers-reduced-motion: no-preference) {
+ 	.monaco-workbench:not(.monaco-reduce-motion) .lp-chat-running.codicon { animation: codicon-spin 1.5s linear infinite; }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 1002a0e9be3..c51f1397040 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -47,7 +47,6 @@ export function botEntries(project: LaunchpadProject) {
+ 
+ export class LaunchpadBotChats extends Disposable {
+ 	readonly element = element('div', 'lp-chats');
+-	private readonly rail = element('aside', 'lp-chat-rail');
+ 	private readonly search = element('input', 'lp-query');
+ 	private readonly tree = element('div', 'lp-chat-tree lp-index lp-scroll');
+ 	private readonly surface = element('div', 'lp-chat-surface');
+@@ -60,7 +59,6 @@ export class LaunchpadBotChats extends Disposable {
+ 	private linked = new Set<string>();
+ 	private readonly projects = new Map<string, LaunchpadProject>();
+ 	private readonly filterButton: HTMLButtonElement;
+-	readonly toggleList: HTMLButtonElement;
+ 	private readonly workspace: HTMLButtonElement;
+ 	private groups: Group[] = [];
+ 	private blocked: Catalogue['blocked'] = [];
+@@ -80,7 +78,8 @@ export class LaunchpadBotChats extends Disposable {
+ 	constructor(private readonly t: LaunchpadLabel, private readonly commands: ICommandService, private readonly picker: LaunchpadPicker,
+ 		private readonly actions: BotChatActions, private readonly notifications: INotificationService, private readonly library: () => void) {
+ 		super();
+-		const tools = element('div', 'lp-chat-actions');
++		const rail = element('aside', 'lp-rail lp-chat-rail');
++		const tools = element('div', 'lp-rail-heading lp-chat-actions');
+ 		this.workspace = this.tool(t('Open workspace', '打开工作区'), 'open-in-window', () => {
+ 			const target = this.selected;
+ 			const project = target && this.projects.get(target.uri);
+@@ -91,7 +90,7 @@ export class LaunchpadBotChats extends Disposable {
+ 		this.workspace.hidden = true;
+ 		tools.append(element('h2', '', t('Bots', 'Bot')), this.workspace);
+ 		const search = element('div', 'lp-search-field');
+-		this.search.type = 'search'; this.search.placeholder = t('Search Bots or conversations', '搜索 Bot 或对话');
++		this.search.type = 'search'; this.search.placeholder = t('Search Bots or chats', '搜索 Bot 或对话');
+ 		this.search.setAttribute('aria-label', this.search.placeholder);
+ 		this.search.addEventListener('input', () => { this.filteredExpansion.clear(); this.render(); });
+ 		this.filterButton = this.tool(t('Filter conversations', '筛选对话'), 'filter', () => {
+@@ -100,38 +99,18 @@ export class LaunchpadBotChats extends Disposable {
+ 				this.filter = value; this.filteredExpansion.clear(); this.filterButton.setAttribute('aria-pressed', String(value !== 'all')); this.render();
+ 			} })), this.filterButton);
+ 		});
+-		search.append(this.search, this.filterButton);
+-		this.rail.append(tools, search, this.tree);
+-		const divider = element('div', 'lp-chat-divider');
+-		divider.tabIndex = 0; divider.role = 'separator'; divider.setAttribute('aria-orientation', 'vertical');
+-		divider.setAttribute('aria-label', t('Conversation list width', '对话列表宽度'));
+-		const resize = (width: number) => {
+-			const value = Math.min(460, Math.max(210, Math.round(width)));
+-			this.element.style.setProperty('--chat-width', `${value}px`); divider.setAttribute('aria-valuenow', String(value));
+-		};
+-		divider.setAttribute('aria-valuemin', '210'); divider.setAttribute('aria-valuemax', '460'); resize(270);
+-		divider.addEventListener('pointerdown', e => { divider.setPointerCapture(e.pointerId); });
+-		divider.addEventListener('pointermove', e => { if (divider.hasPointerCapture(e.pointerId)) { resize(e.clientX - this.element.getBoundingClientRect().left); } });
+-		divider.addEventListener('keydown', e => {
+-			if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); resize(this.rail.offsetWidth + (e.key === 'ArrowLeft' ? -12 : 12)); }
+-		});
+-		this.toggleList = this.tool(t('Toggle conversations', '切换对话列表'), 'layout-sidebar-left', () => this.setCollapsed(!this.rail.hidden));
+-		this.setCollapsed(false);
+-		this.rail.id = 'lp-chat-rail'; this.toggleList.setAttribute('aria-controls', this.rail.id);
++		this.filterButton.classList.add('lp-quick-filter');
++		search.append(icon('search'), this.search, this.filterButton);
++		rail.append(tools, search, this.tree);
+ 		const body = element('div', 'lp-chat-body');
+ 		body.append(this.surface, this.placeholder);
+-		this.element.append(this.rail, divider, body);
++		this.element.append(rail, body);
+ 		this.empty();
+ 	}
+ 
+ 	private tool(label: string, glyph: string, run: () => void) {
+ 		const b = button('', glyph, run, 'lp-tool'); b.title = label; b.setAttribute('aria-label', label); return b;
+ 	}
+-	private setCollapsed(collapsed: boolean): void {
+-		this.rail.hidden = collapsed;
+-		this.element.classList.toggle('lp-chat-collapsed', collapsed);
+-		this.toggleList.setAttribute('aria-expanded', String(!collapsed));
+-	}
+ 
+ 	update(state: LaunchpadState, visible: boolean): void {
+ 		const owner = state.account?.workspaceOwner ?? null;
+@@ -139,7 +118,7 @@ export class LaunchpadBotChats extends Disposable {
+ 			this.owner = owner; this.version++; this.navigation++; this.frame.clear(); this.selected = this.pending = undefined;
+ 			this.groups = []; this.blocked = []; this.loaded = false; this.projects.clear(); this.linked.clear(); this.limits.clear();
+ 			this.expansion.clear(); this.filteredExpansion.clear(); this.search.value = ''; this.filter = 'all'; this.filterButton.removeAttribute('aria-pressed');
+-			this.lastResult = this.fingerprint = ''; this.setCollapsed(false); this.render(); this.empty();
++			this.lastResult = this.fingerprint = ''; this.render(); this.empty();
+ 		}
+ 		const before = this.visible;
+ 		this.visible = visible && !state.libraryLoading && !state.libraryPreview;
+@@ -441,7 +420,6 @@ export class LaunchpadBotChats extends Disposable {
+ 		if (group.unavailable) { void this.refresh(); return; }
+ 		if (this.frame.value && this.selected?.key === group.key && this.selected.uri === uri) {
+ 			this.navigation++; this.revealSelection();
+-			if (this.element.clientWidth <= 700) { this.setCollapsed(true); }
+ 			return;
+ 		}
+ 		void this.open(group, uri, latestChat([group], uri)?.chat);
+@@ -453,7 +431,6 @@ export class LaunchpadBotChats extends Disposable {
+ 		const t = this.t;
+ 		const previous = this.frame.value;
+ 		if (chat) { this.limits.set(group.key, Math.max(this.limits.get(group.key) ?? 10, group.sessions.indexOf(chat) + 1)); }
+-		if (this.element.clientWidth <= 700) { this.setCollapsed(true); }
+ 		if (previous?.connected && this.selected?.key === group.key && this.selected.uri === uri) {
+ 			if (chat && (action || chat.id !== this.selected.id)) { previous.post(action ?? 'open', chat.id); }
+ 			this.render(); return;
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 1804201006a..07dfd54e433 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -142,7 +142,6 @@ export class StudioLaunchpadView extends Disposable {
+ 			e.preventDefault(); const next = buttons[e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (i + (e.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length]; next.focus(); this.select(next.dataset.tab as Tab);
+ 		});
+ 		navigation.append(this.tabs);
+-		if (this.chats) { navigation.append(this.chats.toggleList); }
+ 		this.library = this._register(new LaunchpadLibrary(t, {
+ 			...actions,
+ 			openChat: this.chats ? (project, origin) => {
+@@ -201,7 +200,6 @@ export class StudioLaunchpadView extends Disposable {
+ 	select(id: Tab, projectUri?: string): void {
+ 		if (id !== 'library') { this.library.closeBotModal(); }
+ 		this.active = id;
+-		if (this.chats) { this.chats.toggleList.hidden = id !== 'chats'; }
+ 		for (const b of this.tabs.querySelectorAll('button')) { const selected = b.dataset.tab === id; b.setAttribute('aria-selected', String(selected)); b.tabIndex = selected ? 0 : -1; }
+ 		for (const page of Array.from(this.panels.children) as HTMLElement[]) { page.hidden = page.id !== `lp-page-${id}`; }
+ 		if (this.state) { this.update(this.state); }
