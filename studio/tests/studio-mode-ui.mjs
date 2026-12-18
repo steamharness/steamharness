@@ -467,6 +467,28 @@ export default executor;`);
     }, Boolean, 'Project result frame did not open');
     const toggleTools = page.locator('.studio-steam-toggle-tools');
     if (steamTabsOnly) {
+      const tabStyle = async row => row.evaluate(strip => {
+        const tab = strip.querySelector('.tabs-container > .tab.active');
+        const inactive = strip.querySelector('.tabs-container > .tab:not(.active)');
+        const edge = getComputedStyle(tab.querySelector('.tab-connected-edge'));
+        const label = getComputedStyle(tab.querySelector('.label-name'));
+        const marker = tab.querySelector('.tab-border-bottom-container');
+        const fill = getComputedStyle(tab.querySelector('.tab-fill'));
+        return { height: tab.offsetHeight, radius: edge.borderTopRightRadius, edge: edge.display,
+          background: fill.backgroundColor, strip: getComputedStyle(strip).backgroundColor,
+          fontSize: label.fontSize, weight: label.fontWeight, marker: marker.offsetHeight,
+          inactive: inactive && { background: getComputedStyle(inactive.querySelector('.tab-fill')).backgroundColor,
+            gutter: inactive.offsetHeight - inactive.querySelector('.tab-fill').offsetHeight } };
+      });
+      for (const file of ['index.ts', 'configuration.json']) {
+        await call({ action: 'file', path: path.join(project, file), preview: false, column: 1 });
+      }
+      const ideStrip = page.locator('.studio-title-tabs:visible').first();
+      await ideStrip.locator('.tab.active .label-name').waitFor();
+      await page.mouse.move(300, 400);
+      const reference = await tabStyle(ideStrip);
+      assert.ok(parseFloat(reference.radius) > 0 && reference.inactive);
+      await ideStrip.screenshot({ path: path.join(proof, `${language}-ide-tabs.png`) });
       await command('workbench.action.closeAllEditors');
       await steam.click();
       await page.locator('.studio-mode-switcher.steam[aria-busy=false]').waitFor();
@@ -494,18 +516,21 @@ export default executor;`);
         await page.evaluate(() => document.fonts.ready);
         const selected = tools.locator('.studio-steam-tab.active');
         const row = tools.locator('.studio-steam-editors:visible .tabs-and-actions-container');
-        const marker = row.locator('.tab.active > .tab-border-bottom-container');
         const addInstance = row.locator('.editor-actions .codicon-add');
         for (const button of [selected.locator('[role=tab]'), openTool, toggleTools, addInstance, row.locator('.codicon-split-horizontal')]) {
           await button.click({ trial: true, timeout: 5000 });
         }
         assert.ok(await selected.evaluate(node => parseFloat(getComputedStyle(node).borderRadius) > 0));
-        const [top, child, line, first, second] = await Promise.all([selected, row, marker, openTool, addInstance].map(node => node.boundingBox()));
-        assert.ok(top.y + top.height < child.y && line.height === 2 && Math.abs(line.y + line.height - child.y - child.height) < 1);
+        const [top, child, first, second] = await Promise.all([selected, row, openTool, addInstance].map(node => node.boundingBox()));
+        assert.ok(top.y + top.height < child.y);
         assert.ok(Math.abs(first.x + first.width / 2 - second.x - second.width / 2) < 2, JSON.stringify({ name, first, second }));
         await page.mouse.move(300, 400);
         const box = await tools.boundingBox();
         await page.screenshot({ path: path.join(proof, `${language}-${name}.png`), clip: { ...box, height: 148 } });
+        const actual = await tabStyle(row);
+        if (name === 'tools') assert.deepEqual(actual, reference);
+        for (const key of ['height', 'radius', 'edge', 'fontSize', 'weight', 'marker']) assert.equal(actual[key], reference[key], `${name}: ${key}`);
+        if (actual.inactive) assert.equal(actual.inactive.gutter, reference.inactive.gutter);
       };
       await checkRows('tools');
       await assistant.locator('[role=tab]').press('ArrowRight');
