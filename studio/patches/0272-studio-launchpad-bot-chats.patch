@@ -1,0 +1,956 @@
+diff --git a/src/vs/code/browser/workbench/studioWebProjectEntry.ts b/src/vs/code/browser/workbench/studioWebProjectEntry.ts
+index 879b9f7904c..d8b9e32d2fe 100644
+--- a/src/vs/code/browser/workbench/studioWebProjectEntry.ts
++++ b/src/vs/code/browser/workbench/studioWebProjectEntry.ts
+@@ -8,8 +8,8 @@ import type { IStudioProjectEntry } from '../../../platform/window/common/studio
+ const storageKey = 'studio.web.projectEntry';
+ 
+ // This tab owns the run view. Reloads can reattach, but sharing the folder URL must not open it.
+-export function writeStudioWebProjectEntry(storage: Storage, href: string, entryId: string | undefined): void {
+-	storage.setItem(storageKey, JSON.stringify({ href, entryId }));
++export function writeStudioWebProjectEntry(storage: Storage, href: string, entryId: string | undefined, conversationId?: string): void {
++	storage.setItem(storageKey, JSON.stringify({ href, entryId, conversationId }));
+ }
+ 
+ export function readStudioWebProjectEntry(target: Pick<Window, 'sessionStorage'>, href: string, folderUri: string): IStudioProjectEntry | undefined {
+@@ -17,9 +17,11 @@ export function readStudioWebProjectEntry(target: Pick<Window, 'sessionStorage'>
+ 		const storage = target.sessionStorage;
+ 		const raw = storage.getItem(storageKey);
+ 		if (raw === null) { return undefined; }
+-		const entry = JSON.parse(raw) as { href?: string; entryId?: string } | null;
+-		if (entry?.href === href && (entry.entryId === undefined || typeof entry.entryId === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(entry.entryId))) {
+-			return { uri: folderUri, entryId: entry.entryId };
++		const entry = JSON.parse(raw) as { href?: string; entryId?: string; conversationId?: string } | null;
++		if (entry?.href === href && (entry.entryId === undefined || typeof entry.entryId === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(entry.entryId))
++			&& (entry.conversationId === undefined || typeof entry.conversationId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(entry.conversationId))) {
++			if (entry.conversationId) { writeStudioWebProjectEntry(storage, href, entry.entryId); }
++			return { uri: folderUri, entryId: entry.entryId, ...(entry.conversationId && { conversationId: entry.conversationId }) };
+ 		}
+ 		storage.removeItem(storageKey);
+ 	} catch { /* The workspace still opens if browser storage is unavailable. */ }
+diff --git a/src/vs/code/browser/workbench/workbench.ts b/src/vs/code/browser/workbench/workbench.ts
+index e3193df3b42..13618729335 100644
+--- a/src/vs/code/browser/workbench/workbench.ts
++++ b/src/vs/code/browser/workbench/workbench.ts
+@@ -499,7 +499,7 @@ class WorkspaceProvider implements IWorkspaceProvider {
+ 	}
+ 
+ 	async open(workspace: IWorkspace, options?: IWorkspaceOpenOptions): Promise<boolean> {
+-		const projectEntry = this.config.studioWeb && workspace && isFolderToOpen(workspace) ? options?.studioProjectEntry : undefined;
++		const projectEntry = this.config.studioWeb && workspace && (isFolderToOpen(workspace) || isWorkspaceToOpen(workspace) && options?.studioProjectEntry?.conversationId) ? options?.studioProjectEntry : undefined;
+ 		const reuse = options?.reuse && !this.studioLaunchpad && !projectEntry;
+ 		if (reuse && !options?.payload && this.isSame(this.workspace, workspace)) {
+ 			return true; // return early if workspace and environment is not changing and we are reusing window
+@@ -515,7 +515,7 @@ class WorkspaceProvider implements IWorkspaceProvider {
+ 				if (!tab) { return false; }
+ 				try {
+ 					const href = new URL(targetHref).href;
+-					writeStudioWebProjectEntry(tab.sessionStorage, href, projectEntry.entryId);
++					writeStudioWebProjectEntry(tab.sessionStorage, href, projectEntry.entryId, projectEntry.conversationId);
+ 					tab.location.replace(href);
+ 					return true;
+ 				} catch {
+@@ -644,7 +644,7 @@ function readCookie(name: string): string | undefined {
+ 	// Create workbench
+ 	const workspaceProvider = WorkspaceProvider.create(config);
+ 	const workspace = workspaceProvider.workspace;
+-	const folder = config.studioWeb && workspace && isFolderToOpen(workspace) ? workspace.folderUri : undefined;
++	const folder = config.studioWeb && workspace ? isFolderToOpen(workspace) ? workspace.folderUri : isWorkspaceToOpen(workspace) ? workspace.workspaceUri : undefined : undefined;
+ 	const studioProjectEntry = folder?.scheme === Schemas.vscodeRemote && folder.authority === config.remoteAuthority
+ 		? readStudioWebProjectEntry(mainWindow, mainWindow.location.href, folder.with({ scheme: Schemas.file, authority: '' }).toString()) : undefined;
+ 	create(mainWindow.document.body, {
+diff --git a/src/vs/platform/native/common/native.ts b/src/vs/platform/native/common/native.ts
+index bb7d0244126..56748647b41 100644
+--- a/src/vs/platform/native/common/native.ts
++++ b/src/vs/platform/native/common/native.ts
+@@ -349,7 +349,7 @@ export interface ICommonNativeHostService {
+ 	openStudioLaunchpadInbox(): Promise<boolean>;
+ 	openStudioLaunchpadStore(): Promise<boolean>;
+ 	setStudioWorkspaceOwner(owner: string | null | undefined): Promise<void>;
+-	focusStudioProjectWindow(uri: URI, owner: string | undefined, preferredWindowId?: number): Promise<boolean>;
++	focusStudioProjectWindow(uri: URI, owner: string | undefined, preferredWindowId?: number, chat?: { entryId?: string; conversationId: string }): Promise<boolean>;
+ 	notifyStudioSocialChanged(): Promise<void>;
+ 
+ 	openAgentsWindow(options?: IOpenAgentsWindowOptions): Promise<void>;
+diff --git a/src/vs/platform/native/electron-main/nativeHostMainService.ts b/src/vs/platform/native/electron-main/nativeHostMainService.ts
+index dd2ae834611..6e29b690179 100644
+--- a/src/vs/platform/native/electron-main/nativeHostMainService.ts
++++ b/src/vs/platform/native/electron-main/nativeHostMainService.ts
+@@ -369,10 +369,15 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
+ 		this.windowsMainService.getWindows().find(candidate => candidate.isStudioLaunchpad && candidate.isReady)?.send('vscode:studioProjectWindowsChanged');
+ 	}
+ 
+-	async focusStudioProjectWindow(windowId: number | undefined, uri: URI, owner: string | undefined, preferredWindowId?: number): Promise<boolean> {
++	async focusStudioProjectWindow(windowId: number | undefined, uri: URI, owner: string | undefined, preferredWindowId?: number, chat?: { entryId?: string; conversationId: string }): Promise<boolean> {
+ 		if (windowId === undefined || !this.windowsMainService.getWindowById(windowId)?.isStudioLaunchpad) { return false; }
+ 		const window = findStudioProjectWindow(this.windowsMainService.getWindows(), this.studioWorkspaceOwners, uri, owner, preferredWindowId);
+ 		if (!window) { return false; }
++		if (chat) {
++			const entry = studioEntryForOpenables([uri.path.endsWith('.code-workspace') ? { workspaceUri: uri } : { folderUri: uri }], { studioProjectEntry: chat });
++			if (!entry?.conversationId) { return false; }
++			window.sendWhenReady('vscode:runAction', CancellationToken.None, { id: 'studio.internalRevealBotChat', from: 'mouse', args: [entry] });
++		}
+ 		window.focus({ mode: FocusMode.Force });
+ 		return true;
+ 	}
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+new file mode 100644
+index 00000000000..b2988052512
+--- /dev/null
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -0,0 +1,61 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++.studio-launchpad .lp-tabs { overflow-x: auto; scrollbar-width: none; }
++.lp-chats { display: grid; grid-template-columns: min(var(--chat-width), 42%) 1px minmax(0, 1fr); min-height: 0; user-select: text; }
++.lp-chat-rail { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; padding: 16px 12px 0; background: var(--lp-side); }
++.lp-chat-rail .lp-search-field { padding-inline-end: 4px; }
++.lp-chat-rail [aria-pressed=true] { color: var(--lp-accent); }
++.studio-launchpad .lp-chat-new { justify-content: start; font-weight: 600; min-height: 32px; }
++.lp-chat-tree { flex: 1; min-height: 0; margin: 0 -8px; padding: 0 4px 20px; }
++.lp-chat-tree h3 { margin: 8px 8px 6px; color: var(--lp-muted); font-size: 12px; font-weight: 600; }
++.lp-chat-tree p { color: var(--lp-muted); text-align: center; }
++.lp-chat-group { margin-block: 4px; }
++.lp-chat-live { padding-bottom: 8px; border-bottom: 1px solid var(--lp-line); }
++.lp-chat-row { display: flex; align-items: center; gap: 2px; border-radius: 5px; min-height: 32px; padding-inline-end: 2px; }
++.lp-chat-row:hover { background: var(--lp-hover); }
++.lp-chat-row:has([aria-current=true]) { background: var(--vscode-list-inactiveSelectionBackground,var(--lp-hover)); color: var(--vscode-list-inactiveSelectionForeground,var(--lp-strong)); }
++.studio-launchpad .lp-chat-row > button:not(.lp-tool) { justify-content: start; min-width: 0; flex: 1; gap: 7px; padding: 6px 6px; background: transparent; height: auto; text-align: start; }
++.studio-launchpad .lp-chat-row > .lp-tool { opacity: 0; width: 24px; height: 24px; flex: none; }
++.lp-chat-row:is(:hover,:focus-within) > .lp-tool { opacity: 1; }
++.lp-chat-row small,.lp-chat-row time { color: var(--lp-muted); font-size: 11px; }
++.lp-chat-row .lp-chat-text { display: grid; gap: 2px; min-width: 0; flex: 1; }
++.lp-chat-row .lp-chat-text > *,.lp-chat-title { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
++.lp-chat-text strong { font-weight: 550; }
++.lp-chat-row img,.lp-chat-context img { width: 19px; height: 19px; border-radius: 4px; flex: none; }
++.lp-chat-group .lp-chat-link { margin-inline-start: 26px; }
++.studio-launchpad .lp-chat-more { margin-inline-start: 24px; font-size: 12px; color: var(--lp-muted); }
++.lp-chat-blocked { color: var(--lp-muted); white-space: normal; overflow-wrap: anywhere; }
++.studio-launchpad .lp-chat-row button :is(.lp-chat-running,.lp-chat-background) { color: var(--vscode-charts-green); }
++.studio-launchpad .lp-chat-row button .lp-chat-waiting { color: var(--vscode-editorWarning-foreground); }
++.studio-launchpad .lp-chat-row button .lp-chat-failed { color: var(--vscode-errorForeground); }
++.lp-chat-divider { position: relative; background: var(--lp-line); cursor: col-resize; touch-action: none; z-index: 1; }
++.lp-chat-divider::after { content: ''; position: absolute; inset: 0 -3px; }
++.lp-chat-divider:is(:hover,:focus-visible,:active)::after { background: var(--vscode-sash-hoverBorder,var(--lp-accent)); }
++.lp-chat-body { display: grid; grid-template-rows: 46px minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; }
++.lp-chat-head,.lp-chat-context { display: flex; align-items: center; gap: 8px; min-width: 0; }
++.lp-chat-head { padding-inline: 12px; border-bottom: 1px solid var(--lp-line); }
++.lp-chat-context { flex: 1; }
++.lp-chat-context select { min-width: 48px; max-width: 42%; background: var(--vscode-dropdown-background); border: 1px solid var(--lp-edge); border-radius: 4px; color: var(--vscode-dropdown-foreground); padding: 4px; font: inherit; }
++.studio-launchpad .lp-chat-workspace { margin-inline-start: auto; color: var(--lp-accent); flex: none; }
++.lp-chat-surface,.lp-chat-placeholder { grid-area: 2 / 1; position: relative; min-width: 0; min-height: 0; }
++.lp-chat-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; gap: 16px; background: var(--lp-bg); text-align: center; }
++.studio-launchpad .lp-chat-placeholder h2 { font-size: 22px; font-weight: 550; margin: 0; }
++.lp-chat-composer { display: grid; gap: 8px; width: min(640px, 100%); padding: 12px; border: 1px solid var(--lp-edge); border-radius: 8px; background: var(--vscode-input-background,var(--lp-side)); }
++.lp-chat-composer:focus-within { border-color: var(--vscode-focusBorder); }
++.lp-chat-composer textarea { resize: vertical; min-height: 60px; max-height: 35vh; background: none; color: var(--vscode-input-foreground,var(--lp-text)); border: 0; font: inherit; outline: none; scrollbar-width: thin; scrollbar-color: transparent transparent; }
++.lp-chat-composer textarea:hover { scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
++.lp-chat-composer button { justify-self: start; }
++.studio-launchpad .lp-chat-choose { min-height: 36px; padding-inline: 16px; border: 1px solid var(--lp-edge); }
++.lp-chat-collapsed { grid-template-columns: minmax(0,1fr); }
++.lp-chat-collapsed :is(.lp-chat-rail,.lp-chat-divider) { display: none; }
++@media (max-width: 700px) {
++	.lp-chats:not(.lp-chat-collapsed) { grid-template-columns: minmax(0,1fr); }
++	.lp-chats:not(.lp-chat-collapsed) :is(.lp-chat-body,.lp-chat-divider) { display: none; }
++	.lp-chat-row > .lp-tool { opacity: 1; }
++	.lp-chat-context select { max-width: 25%; }
++}
++@media (prefers-reduced-motion: no-preference) {
++	.monaco-workbench:not(.monaco-reduce-motion) .lp-chat-running.codicon { animation: codicon-spin 1.5s linear infinite; }
++}
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+new file mode 100644
+index 00000000000..13ed72228ca
+--- /dev/null
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+@@ -0,0 +1,89 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { mainWindow } from '../../base/browser/window.js';
++import { RunOnceScheduler } from '../../base/common/async.js';
++import { CancellationTokenSource } from '../../base/common/cancellation.js';
++import { Event } from '../../base/common/event.js';
++import { Disposable, toDisposable } from '../../base/common/lifecycle.js';
++import { generateUuid, isUUID } from '../../base/common/uuid.js';
++import { CommandsRegistry } from '../../platform/commands/common/commands.js';
++import type { IContextKeyService } from '../../platform/contextkey/common/contextkey.js';
++import type { IWebviewElement, IWebviewService } from '../contrib/webview/browser/webview.js';
++import type { IWebviewViewService } from '../contrib/webviewView/browser/webviewViewService.js';
++import type { LaunchpadProject } from './studioLaunchpadCards.js';
++
++export interface BotChatActions {
++	webviews: IWebviewService;
++	views: IWebviewViewService;
++	keys: IContextKeyService;
++	localUri(project: LaunchpadProject): string | undefined;
++	workspace(project: LaunchpadProject, entryId?: string, conversationId?: string): void;
++}
++
++export interface BotChatTarget { owner: string | null; uri: string; projectId: string; entryId: string; conversationId?: string; create?: boolean }
++
++/** One independent CLI page per visible Bot. A view ID must never double as another window's writer. */
++export class BotChatFrame extends Disposable {
++	private readonly webview: IWebviewElement;
++	private flushRequest?: { id: string; done(value: boolean): void };
++	private ready = false;
++	get connected(): boolean { return this.ready; }
++
++	constructor(actions: BotChatActions, surface: HTMLElement, title: string, target: BotChatTarget, selected: (id: string) => void, error: (reason: string) => void) {
++		super();
++		const viewType = 'studio.launchpadBotChat';
++		const request = generateUuid();
++		const source = new CancellationTokenSource();
++		this._register(toDisposable(() => source.dispose(true)));
++		const webview = this.webview = this._register(actions.webviews.createWebviewElement({ providedViewType: viewType, title, options: {}, contentOptions: {}, extension: undefined }));
++		webview.setContextKeyService(this._register(actions.keys.createScoped(surface)));
++		webview.state = JSON.stringify({ ...target, request });
++		const fail = (reason: string) => { if (!this._store.isDisposed) { error(reason); } };
++		const deadline = this._register(new RunOnceScheduler(() => fail('timeout'), 60000));
++		this._register(CommandsRegistry.registerCommand('studio.internalBotChatFailed', (_accessor, id: string, reason: string) => {
++			if (id === request) { fail(reason); }
++		}));
++		this._register(webview.onFatalError(() => fail('failed')));
++		this._register(webview.onMessage(({ message }) => {
++			if (message?.type !== 'workflow-bot-chat' || typeof message.id !== 'string' || !isUUID(message.id)) { return; }
++			if (!this.ready && target.conversationId && message.id !== target.conversationId) { return; }
++			deadline.cancel();
++			this.ready = true;
++			if (this.flushRequest && this.flushRequest.id === message.flushed) { this.flushRequest.done(true); }
++			selected(message.id);
++		}));
++		webview.mountTo(surface, mainWindow);
++		deadline.schedule();
++		void actions.views.resolve(viewType, { title, webview, onDidChangeVisibility: Event.None, onDispose: webview.onDidDispose,
++			dispose: () => fail('closed'), show: preserveFocus => { if (!preserveFocus && !this._store.isDisposed) { webview.focus(); } },
++		}, source.token).catch(() => fail('failed'));
++	}
++
++	post(action: string, id?: string, requestId?: string, text?: string): void {
++		void this.webview.postMessage({ type: 'workflow-host', botChat: { action, id, requestId, text } });
++	}
++
++	flush(): Promise<boolean> {
++		if (!this.ready) { return Promise.resolve(true); }
++		this.flushRequest?.done(false);
++		return new Promise(resolve => {
++			const id = generateUuid();
++			const timer = mainWindow.setTimeout(() => done(false), 5000);
++			const done = (value: boolean) => {
++				mainWindow.clearTimeout(timer);
++				this.flushRequest = undefined;
++				resolve(value);
++			};
++			this.flushRequest = { id, done };
++			this.post('flush', undefined, id);
++		});
++	}
++
++	override dispose(): void {
++		this.flushRequest?.done(false);
++		super.dispose();
++	}
++}
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+new file mode 100644
+index 00000000000..bc8c60844ee
+--- /dev/null
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -0,0 +1,379 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import './media/studioLaunchpadBotChats.css';
++import { RunOnceScheduler } from '../../base/common/async.js';
++import { Disposable, MutableDisposable } from '../../base/common/lifecycle.js';
++import type { ICommandService } from '../../platform/commands/common/commands.js';
++import type { INotificationService } from '../../platform/notification/common/notification.js';
++import { studioBotIcon } from '../common/studioProjectIcons.js';
++import { BotChatActions, BotChatFrame } from './studioLaunchpadBotChatFrame.js';
++import { edition, LaunchpadProject, projectMark } from './studioLaunchpadCards.js';
++import { button, element, icon, LaunchpadLabel, LaunchpadPicker } from './studioLaunchpadPicker.js';
++import type { LaunchpadState } from './studioLaunchpadView.js';
++
++interface Chat {
++	id: string; title: string; im: boolean; updatedAt: number; pinnedAt: number;
++	status?: 'running' | 'waiting' | 'background' | 'failed'; executingUri?: string;
++}
++interface Group { key: string; uris: string[]; projectId: string; entryId: string; sessions: Chat[]; unavailable?: boolean }
++interface Catalogue { groups: Group[]; blocked: { uri: string; entryId?: string }[] }
++interface Selection { key: string; uri: string; id?: string }
++const active = (chat: Chat) => !!chat.status && chat.status !== 'failed';
++
++export function botEntries(project: LaunchpadProject) {
++	if (project.remote || project.previewOnly || project.missing) { return []; }
++	const entries = project.entries?.filter(entry => entry.type === 'bot' && entry.available !== false);
++	return entries?.length ? entries : project.projectType === 'bot' && !project.entries?.length ? [{ entryId: undefined, name: project.name }] : [];
++}
++
++export class LaunchpadBotChats extends Disposable {
++	readonly element = element('div', 'lp-chats');
++	private readonly rail = element('aside', 'lp-chat-rail');
++	private readonly search = element('input', 'lp-query');
++	private readonly draft = element('textarea');
++	private readonly tree = element('div', 'lp-chat-tree lp-scroll');
++	private readonly head = element('div', 'lp-chat-head');
++	private readonly context = element('div', 'lp-chat-context');
++	private readonly surface = element('div', 'lp-chat-surface');
++	private readonly placeholder = element('div', 'lp-chat-placeholder');
++	private readonly frame = this._register(new MutableDisposable<BotChatFrame>());
++	private readonly reload = this._register(new RunOnceScheduler(() => void this.refresh(), 150));
++	private readonly expanded = new Set<string>();
++	private readonly limits = new Map<string, number>();
++	private readonly preferred = new Map<string, string>();
++	private readonly projects = new Map<string, LaunchpadProject>();
++	private readonly filterButton: HTMLButtonElement;
++	private groups: Group[] = [];
++	private blocked: Catalogue['blocked'] = [];
++	private owner: string | null = null;
++	private visible = false;
++	private filter: 'all' | 'running' | 'waiting' = 'all';
++	private fingerprint = '';
++	private version = 0;
++	private navigation = 0;
++	private reading = false;
++	private dirty = false;
++	private loaded = false;
++	private selected?: Selection;
++	private pending?: { uri: string; entryId?: string };
++	private lastResult = '';
++
++	constructor(private readonly t: LaunchpadLabel, private readonly commands: ICommandService, private readonly picker: LaunchpadPicker,
++		private readonly actions: BotChatActions, private readonly notifications: INotificationService, private readonly library: () => void) {
++		super();
++		const add = button(t('New conversation', '新建对话'), 'add', () => this.choose(add), 'lp-chat-new');
++		this.draft.maxLength = 100000; this.draft.placeholder = t('Write a message', '输入消息'); this.draft.ariaLabel = this.draft.placeholder;
++		const search = element('div', 'lp-search-field');
++		this.search.type = 'search'; this.search.placeholder = t('Search Bots or conversations', '搜索 Bot 或对话');
++		this.search.setAttribute('aria-label', this.search.placeholder);
++		this.search.addEventListener('input', () => this.render());
++		this.filterButton = this.tool(t('Filter conversations', '筛选对话'), 'filter', () => {
++			const options = [['all', t('All', '全部')], ['running', t('Running', '正在运行')], ['waiting', t('Waiting for input', '待处理')]] as const;
++			this.picker.choices(this.filterButton.title, options.map(([value, label]) => ({ label, glyph: value === this.filter ? 'check' : '', run: () => {
++				this.filter = value; this.filterButton.setAttribute('aria-pressed', String(value !== 'all')); this.render();
++			} })), this.filterButton);
++		});
++		search.append(this.search, this.filterButton);
++		this.rail.append(add, search, this.tree);
++		const divider = element('div', 'lp-chat-divider');
++		divider.tabIndex = 0; divider.role = 'separator'; divider.setAttribute('aria-orientation', 'vertical');
++		divider.setAttribute('aria-label', t('Conversation list width', '对话列表宽度'));
++		const resize = (width: number) => {
++			const value = Math.min(460, Math.max(210, Math.round(width)));
++			this.element.style.setProperty('--chat-width', `${value}px`); divider.setAttribute('aria-valuenow', String(value));
++		};
++		divider.setAttribute('aria-valuemin', '210'); divider.setAttribute('aria-valuemax', '460'); resize(270);
++		divider.addEventListener('pointerdown', e => { divider.setPointerCapture(e.pointerId); });
++		divider.addEventListener('pointermove', e => { if (divider.hasPointerCapture(e.pointerId)) { resize(e.clientX - this.element.getBoundingClientRect().left); } });
++		divider.addEventListener('keydown', e => {
++			if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); resize(this.rail.offsetWidth + (e.key === 'ArrowLeft' ? -12 : 12)); }
++		});
++		const toggle = this.tool(t('Toggle conversations', '切换对话列表'), 'layout-sidebar-left', () => {
++			const collapsed = this.element.classList.toggle('lp-chat-collapsed'); toggle.setAttribute('aria-expanded', String(!collapsed));
++		});
++		toggle.setAttribute('aria-expanded', 'true');
++		this.head.append(toggle, this.context);
++		const body = element('div', 'lp-chat-body');
++		body.append(this.head, this.surface, this.placeholder);
++		this.element.append(this.rail, divider, body);
++		this.empty();
++	}
++
++	private tool(label: string, glyph: string, run: () => void) {
++		const b = button('', glyph, run, 'lp-tool'); b.title = label; b.setAttribute('aria-label', label); return b;
++	}
++
++	update(state: LaunchpadState, visible: boolean): void {
++		const owner = state.account?.workspaceOwner ?? null;
++		if (owner !== this.owner || state.libraryPreview || state.libraryLoading) {
++			this.owner = owner; this.version++; this.navigation++; this.frame.clear(); this.selected = this.pending = undefined;
++			this.groups = []; this.blocked = []; this.loaded = false; this.projects.clear(); this.preferred.clear(); this.limits.clear();
++			this.expanded.clear(); this.search.value = this.draft.value = ''; this.filter = 'all'; this.filterButton.removeAttribute('aria-pressed');
++			this.lastResult = this.fingerprint = ''; this.render(); this.empty();
++		}
++		const before = this.visible;
++		this.visible = visible && !state.libraryLoading && !state.libraryPreview;
++		if (!this.visible) { this.reload.cancel(); return; }
++		this.projects.clear();
++		for (const project of [...state.recent, ...state.builtinProjects ?? [], ...state.windows]) {
++			const uri = this.actions.localUri(project);
++			if (uri && botEntries(project).length && !this.projects.has(uri)) { this.projects.set(uri, project); }
++		}
++		const key = JSON.stringify([...this.projects]);
++		if (this.fingerprint !== key || !before) {
++			this.version++; this.fingerprint = key; this.lastResult = ''; this.reload.schedule(0);
++		}
++	}
++
++	reveal(project: LaunchpadProject, entryId?: string): void {
++		const uri = this.actions.localUri(project);
++		if (uri) {
++			this.pending = { uri, entryId }; this.search.value = ''; this.filter = 'all'; this.filterButton.removeAttribute('aria-pressed');
++			this.reload.schedule(0);
++		}
++	}
++
++	async refresh(): Promise<void> {
++		if (!this.visible || this._store.isDisposed) { return; }
++		if (this.reading) { this.dirty = true; return; }
++		const version = this.version;
++		this.reading = true;
++		try {
++			const targets = [...this.projects].flatMap(([uri, p]) => botEntries(p).map(entry => ({ uri, projectId: p.projectId, entryId: entry.entryId })));
++			const result = targets.length ? await this.commands.executeCommand<Catalogue>('studio.internalListBotChats', this.owner, targets).catch(() => undefined) : { groups: [], blocked: [] };
++			if (this._store.isDisposed || version !== this.version || !this.visible) { return; }
++			if (!result) {
++				if (!this.loaded) { this.tree.replaceChildren(button(this.t('Retry loading conversations', '重新加载对话'), 'refresh', () => void this.refresh())); }
++				return;
++			}
++			const signature = JSON.stringify(result);
++			if (!this.pending && signature === this.lastResult) { return; }
++			this.lastResult = signature;
++			this.blocked = result.blocked;
++			this.groups = result.groups.map(group => ({ ...group, sessions: group.sessions ?? this.groups.find(g => g.key === group.key)?.sessions ?? [] }))
++				.sort((a, b) => (b.sessions[0]?.updatedAt ?? 0) - (a.sessions[0]?.updatedAt ?? 0) || this.name(a).localeCompare(this.name(b)));
++			if (!this.loaded && this.groups[0]) { this.expanded.add(this.groups[0].key); }
++			this.loaded = true;
++			if (this.selected && !this.groups.some(g => g.key === this.selected?.key && g.uris.includes(this.selected.uri))) {
++				this.navigation++; this.frame.clear(); this.selected = undefined;
++			}
++			this.render();
++			if (!this.selected) { if (!this.placeholder.contains(this.draft) || !this.groups.length || this.draft.disabled) { this.empty(); } } else { this.header(); }
++			const target = this.pending;
++			if (target) {
++				this.pending = undefined;
++				const group = this.groups.find(g => g.uris.includes(target.uri) && (!target.entryId || g.entryId === target.entryId));
++				if (group && !group.unavailable) {
++					this.preferred.set(group.key, target.uri);
++					const latest = group.sessions.reduce<Chat | undefined>((last, chat) => !last || chat.updatedAt > last.updatedAt ? chat : last, undefined);
++					void this.open(group, latest);
++				} else { this.notifications.warn(this.t('Check the Bot, its dependencies and folder trust.', '请检查 Bot、运行依赖和目录信任状态。')); }
++			}
++		} finally {
++			this.reading = false;
++			if (this.dirty && !this._store.isDisposed) { this.dirty = false; this.reload.schedule(); }
++		}
++	}
++
++	private source(group: Group, chat?: Chat): string {
++		const preferred = this.preferred.get(group.key);
++		return chat?.executingUri ?? (preferred && group.uris.includes(preferred) ? preferred : group.uris.reduce((a, b) =>
++			(this.projects.get(b)?.lastOpened ?? 0) > (this.projects.get(a)?.lastOpened ?? 0) ? b : a));
++	}
++
++	private name(group: Group): string {
++		const p = this.projects.get(this.source(group));
++		const entry = p?.entries?.find(e => e.entryId === group.entryId);
++		return p && entry && (p.entries?.length ?? 0) > 1 ? `${p.name} · ${entry.name}` : p?.name ?? group.entryId;
++	}
++
++	private choose(origin: HTMLElement): void {
++		const groups = this.groups.filter(g => !g.unavailable);
++		if (!groups.length) { this.library(); return; }
++		if (groups.length === 1) { void this.open(groups[0]); return; }
++		this.picker.choices(this.t('Choose a Bot', '选择 Bot'), groups.map(group => ({ label: this.name(group), glyph: studioBotIcon, run: () => void this.open(group) })), origin);
++	}
++
++	private empty(): void {
++		const t = this.t;
++		this.context.replaceChildren(); this.placeholder.hidden = false;
++		const empty = this.loaded && !this.groups.length;
++		const start = button(empty ? t('Open library', '打开仓库') : t('Choose a Bot', '选择 Bot'), empty ? 'folder' : studioBotIcon, () => this.choose(start), 'lp-chat-choose');
++		start.disabled = !this.loaded;
++		const composer = element('div', 'lp-chat-composer');
++		this.draft.disabled = !this.loaded;
++		if (!empty) { composer.append(this.draft); }
++		composer.append(start);
++		this.placeholder.replaceChildren(element('h2', '', empty ? t('No available Bots', '暂无可用的 Bot') : t('New conversation', '新建对话')), empty ? start : composer);
++	}
++	private mark(group: Group): HTMLElement {
++		const p = this.projects.get(this.source(group));
++		const avatarUrl = p?.entries?.find(e => e.entryId === group.entryId)?.avatarUrl ?? p?.avatarUrl;
++		return p ? projectMark({ ...p, projectType: 'bot', avatarUrl }) : icon(studioBotIcon);
++	}
++
++	private render(): void {
++		const t = this.t;
++		const query = this.search.value.trim().toLocaleLowerCase();
++		const filtered = !!query || this.filter !== 'all';
++		const previous = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.chatFocus : undefined;
++		const nodes = document.createDocumentFragment();
++		const live = element('div', 'lp-chat-live');
++		let count = 0;
++		for (const group of this.groups) {
++			const p = this.projects.get(this.source(group));
++			if (!p) { continue; }
++			const name = this.name(group);
++			const match = name.toLocaleLowerCase().includes(query) || p.managed && p.path?.toLocaleLowerCase().includes(query);
++			const rows = group.sessions.filter(chat => (match || chat.title.toLocaleLowerCase().includes(query)) &&
++				(this.filter === 'all' || (this.filter === 'waiting' ? chat.status === 'waiting' : active(chat) && chat.status !== 'waiting')));
++			if (!rows.length && (!match || this.filter !== 'all')) { continue; }
++			const expanded = filtered || this.expanded.has(group.key);
++			const block = element('div', 'lp-chat-group');
++			const row = element('div', 'lp-chat-row');
++			const toggle = button('', expanded ? 'chevron-down' : 'chevron-right', () => {
++				if (!filtered) { if (expanded) { this.expanded.delete(group.key); } else { this.expanded.add(group.key); } this.render(); }
++			}, 'lp-chat-toggle');
++			toggle.dataset.chatFocus = group.key; toggle.title = p.path ?? name;
++			toggle.setAttribute('aria-expanded', String(expanded));
++			const label = element('span', 'lp-chat-text'); label.append(element('strong', '', name));
++			if (p.managed && p.path) { label.append(element('small', '', p.path)); }
++			toggle.append(this.mark(group), label);
++			const running = rows.filter(active);
++			if (running.length) {
++				toggle.append(element('small', running.some(c => c.status === 'waiting') ? 'lp-chat-waiting' : 'lp-chat-running', String(running.length)));
++				for (const chat of running) { count++; live.append(this.row(group, chat, true)); }
++			}
++			const add = this.tool(t('New conversation', '新建对话') + ' · ' + name, 'add', () => void this.open(group));
++			add.disabled = !!group.unavailable;
++			row.append(toggle, add); block.append(row);
++			if (group.unavailable) { block.append(button(t('Retry', '重试'), 'refresh', () => void this.refresh())); }
++			if (expanded) {
++				const limit = this.limits.get(group.key) ?? 10;
++				for (const chat of rows.slice(0, limit)) { block.append(this.row(group, chat)); }
++				if (rows.length > limit) {
++					block.append(button(t('Show more', '显示更多'), 'chevron-down', () => { this.limits.set(group.key, limit + 20); this.render(); }, 'lp-chat-more'));
++				}
++			}
++			nodes.append(block);
++		}
++		for (const item of this.blocked) {
++			const p = this.projects.get(item.uri);
++			if (p && this.filter === 'all' && p.name.toLocaleLowerCase().includes(query)) {
++				const check = button(p.name, 'lock', () => this.actions.workspace(p, item.entryId), 'lp-chat-blocked');
++				check.title = t('Open workspace to check folder trust and Bot availability', '打开工作区检查目录信任和 Bot 可用性'); nodes.append(check);
++			}
++		}
++		if (count) { nodes.prepend(element('h3', '', `${t('Running', '正在运行')} · ${count}`), live, element('h3', '', t('Bots', 'Bot'))); }
++		if (!nodes.childElementCount) { nodes.append(element('p', '', !this.loaded ? t('Loading…', '正在加载…') : filtered ? t('No results', '没有匹配的结果') : t('No Bots in your library', '仓库中暂无 Bot'))); }
++		this.tree.replaceChildren(nodes);
++		if (previous) { this.tree.querySelector<HTMLElement>(`[data-chat-focus="${CSS.escape(previous)}"]`)?.focus({ preventScroll: true }); }
++	}
++
++	private row(group: Group, chat: Chat, live = false): HTMLElement {
++		const t = this.t;
++		const row = element('div', 'lp-chat-row');
++		const selected = this.selected?.key === group.key && this.selected.id === chat.id;
++		const title = chat.title || t('New conversation', '新建对话');
++		const open = button('', '', () => void this.open(group, chat), 'lp-chat-link');
++		open.dataset.chatFocus = `${live}:${group.key}:${chat.id}`;
++		open.setAttribute('aria-current', String(selected)); open.title = title;
++		const text = element('span', 'lp-chat-text');
++		if (live) { open.append(this.mark(group)); text.append(element('strong', '', this.name(group))); }
++		else if (chat.pinnedAt) { open.append(icon('pinned')); }
++		text.append(element(live ? 'small' : 'span', '', title)); open.append(text);
++		if (chat.im) { open.append(element('small', '', t('IM · Read-only', 'IM · 只读'))); }
++		if (chat.status) {
++			const [glyph, label] = { running: ['loading', t('Running', '正在运行')], waiting: ['question', t('Waiting for input', '待处理')],
++				background: ['server-process', t('Background task', '后台任务')], failed: ['error', t('Failed', '失败')] }[chat.status];
++			const status = icon(glyph); status.classList.add(`lp-chat-${chat.status}`); status.title = label; open.ariaLabel = `${title} · ${label}`; open.append(status);
++		} else if (chat.updatedAt) {
++			const minutes = Math.max(0, Math.floor((Date.now() - chat.updatedAt) / 60000));
++			const time = minutes < 1 ? t('Now', '刚刚') : minutes < 60 ? minutes + t('m', '分') : minutes < 1440 ? Math.floor(minutes / 60) + t('h', '小时') : Math.floor(minutes / 1440) + t('d', '天');
++			open.append(element('time', '', time));
++		}
++		row.append(open);
++		if (!chat.im && !live) {
++			const more = this.tool(t('Conversation actions', '对话操作'), 'ellipsis', () => {
++				const options = [['pin', chat.pinnedAt ? t('Unpin', '取消固定') : t('Pin', '固定'), 'pin'], ['rename', t('Rename', '重命名'), 'edit'], ['delete', t('Delete…', '删除…'), 'trash']];
++				this.picker.choices(title, options.map(([action, label, glyph]) => ({ label, glyph, run: () => void this.open(group, chat, action) })), more);
++			});
++			row.append(more);
++		}
++		return row;
++	}
++
++	private header(): void {
++		const target = this.selected;
++		const group = this.groups.find(g => g.key === target?.key);
++		const project = target && this.projects.get(target.uri);
++		if (!target || !group || !project) { return; }
++		const t = this.t;
++		const name = element('strong', 'lp-chat-title', this.name(group)); name.title = project.path ?? name.textContent ?? '';
++		this.context.replaceChildren(this.mark(group), name);
++		if (group.uris.length > 1) {
++			const select = element('select'); select.ariaLabel = t('Project copy', '项目副本');
++			for (const uri of group.uris) {
++				const copy = this.projects.get(uri);
++				if (!copy) { continue; }
++				const option = element('option', '', `${edition(copy, t)} ${copy.version ?? ''} · ${copy.path ?? copy.name}`);
++				option.value = uri; option.selected = uri === target.uri; select.append(option);
++			}
++			const chat = group.sessions.find(s => s.id === target.id);
++			select.disabled = !chat || active(chat);
++			select.addEventListener('change', () => { this.preferred.set(group.key, select.value); void this.open(group, chat); });
++			this.context.append(select);
++		}
++		const workspace = button(t('Open workspace', '打开工作区'), 'open-in-window', () => {
++			if (target === this.selected) { this.actions.workspace(project, group.entryId, target.id); }
++		}, 'lp-chat-workspace');
++		this.context.append(workspace);
++	}
++
++	private async open(group: Group, chat?: Chat, action?: string): Promise<void> {
++		if (!this.visible || group.unavailable || !this.groups.some(g => g.key === group.key)) { return; }
++		const uri = this.source(group, chat);
++		const t = this.t;
++		const revision = ++this.navigation;
++		const previous = this.frame.value;
++		if (previous) {
++			const saved = await previous.flush();
++			if (revision !== this.navigation || this._store.isDisposed) { return; }
++			if (!saved) { this.notifications.warn(t('The draft is not saved yet. Try again.', '草稿尚未保存，请稍后重试。')); this.header(); return; }
++		}
++		if (!this.projects.has(uri)) { return; }
++		this.expanded.add(group.key);
++		if (chat) { this.limits.set(group.key, Math.max(this.limits.get(group.key) ?? 10, group.sessions.indexOf(chat) + 1)); }
++		if (this.element.clientWidth < 700) { this.element.classList.add('lp-chat-collapsed'); }
++		if (previous?.connected && this.selected?.key === group.key && this.selected.uri === uri) {
++			if (action || !chat || chat.id !== this.selected.id) { previous.post(action ?? (chat ? 'open' : 'new'), chat?.id); }
++			this.render(); return;
++		}
++		this.frame.clear();
++		const draft = !chat ? this.draft.value : '';
++		const target: Selection = this.selected = { key: group.key, uri, id: chat?.id };
++		this.header(); this.render();
++		this.placeholder.hidden = false;
++		this.placeholder.replaceChildren(element('span', '', t('Opening conversation…', '正在打开对话…')));
++		this.frame.value = new BotChatFrame(this.actions, this.surface, this.name(group), {
++			owner: this.owner, uri, projectId: group.projectId, entryId: group.entryId, conversationId: chat?.id, create: !chat,
++		}, id => {
++			if (this.selected !== target) { return; }
++			const changed = target.id !== id || !this.placeholder.hidden;
++			if (!target.id && draft) { this.frame.value?.post('draft', id, undefined, draft); this.draft.value = ''; }
++			target.id = id; this.placeholder.hidden = true;
++			if (action && chat?.id === id) { this.frame.value?.post(action, id); action = undefined; }
++			if (changed) { this.render(); this.header(); }
++			this.reload.schedule();
++		}, reason => {
++			if (this.selected !== target) { return; }
++			this.frame.clear(); this.placeholder.hidden = false;
++			const message = reason === 'upgrade' ? t('Update this project’s CLI to chat in the launchpad.', '请更新项目的 CLI 以在启动台中对话。')
++				: t('Cannot open this conversation. Check the Bot, folder trust and runtime.', '无法打开对话，请检查 Bot、目录信任和运行依赖。');
++			this.placeholder.replaceChildren(element('p', '', message), button(t('Retry', '重试'), 'refresh', () => void this.open(group, chat)));
++		});
++	}
++}
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index 90274b5e5f5..f7ac397b44b 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -48,6 +48,7 @@ export interface LibraryActions {
+ 	project(p: LaunchpadProject, entryId?: string): void;
+ 	openPreview?(p: LaunchpadProject, scopeKey?: string): Promise<void>;
+ 	runProject?(p: LaunchpadProject, entryId?: string): void;
++	openChat?(p: LaunchpadProject, origin: HTMLElement): void;
+ 	canMountBotManagement?(kind: Exclude<ProjectBotAction, 'credentials'>, project: LaunchpadProject): boolean;
+ 	mountBotManagement?(kind: Exclude<ProjectBotAction, 'credentials'>, project: LaunchpadProject, entryId: string | undefined, modal: LibraryBotModal): void;
+ 	openBotCredentials?(p: LaunchpadProject, entryId: string | undefined, modal: LibraryBotModal): void;
+@@ -873,7 +874,10 @@ export class LaunchpadLibrary extends Disposable {
+ 				}
+ 			}
+ 			const usage = this.projectUsage(selected);
+-			const detail = projectDetails(selected, t, { actions: [primary, more], secondaryActions, usage: usage?.element,
++			const chat = button(t('Open chat', '打开对话'), 'comment-discussion', () => this.actions.openChat?.(selected, chat), 'studio-project-action lp-outline');
++			chat.dataset.key = 'chat:' + selected.uri;
++			const canChat = this.actions.openChat && !selected.remote && !selected.missing && (entryBots.some(e => e.available !== false) || selected.projectType === 'bot' && !selected.entries?.length);
++			const detail = projectDetails(selected, t, { actions: canChat ? [primary, chat, more] : [primary, more], secondaryActions, usage: usage?.element,
+ 				runtimeDependencies: this.projectRuntimeDependencies(selected), versionAction: this.projectStoreUpdate(selected),
+ 				openEntry: canRun ? runProject : undefined });
+ 			// Before inspection, a runnable project can look like a plain folder. Even empty folders get artwork after inspection.
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index f21810151e0..07dfd54e433 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -14,6 +14,8 @@ import type { IQuickInputService } from '../../platform/quickinput/common/quickI
+ import { STEAMHARNESS_ICON_DATA_URI } from '../common/studioBranding.js';
+ import { glyph, LaunchpadProject, openProjectLabel, picture } from './studioLaunchpadCards.js';
+ import { LaunchpadLibrary, LibraryActions, LibraryProjectCategory } from './studioLaunchpadLibrary.js';
++import { botEntries, LaunchpadBotChats } from './studioLaunchpadBotChats.js';
++import type { BotChatActions } from './studioLaunchpadBotChatFrame.js';
+ import { button, element, icon, LaunchpadLabel, LaunchpadOption, LaunchpadPicker, LaunchpadSearch } from './studioLaunchpadPicker.js';
+ import { avatar, InboxAction, LaunchpadAccount, LaunchpadInbox, LaunchpadProfile, ProfileActions, StudioNotice } from './studioLaunchpadProfile.js';
+ import { LaunchpadStore, StoreActions } from './studioLaunchpadStore.js';
+@@ -40,6 +42,7 @@ export interface LaunchpadState {
+ 	toolbar?: LaunchpadToolbar;
+ }
+ interface LaunchpadActions extends LibraryActions, StoreActions {
++	botChats?: BotChatActions;
+ 	rememberRemoteProjects?(owner: string, projects: LaunchpadProject[]): void;
+ 	importLink(): void;
+ 	open(): void; workspace(): void; settings(): void;
+@@ -47,7 +50,7 @@ interface LaunchpadActions extends LibraryActions, StoreActions {
+ 	profile?: ProfileActions & { readNotice(id: string): void };
+ 	resource(id: 'docs' | 'github' | 'server'): void;
+ }
+-type Tab = 'store' | 'library' | 'community' | 'profile';
++type Tab = 'store' | 'library' | 'community' | 'profile' | 'chats';
+ 
+ export class StudioLaunchpadView extends Disposable {
+ 	readonly element = element('div', 'studio-launchpad');
+@@ -67,6 +70,7 @@ export class StudioLaunchpadView extends Disposable {
+ 	private readonly store: LaunchpadStore;
+ 	private readonly storePage = element('div', 'lp-store-page');
+ 	private readonly library: LaunchpadLibrary;
++	private readonly chats?: LaunchpadBotChats;
+ 	private readonly profile?: LaunchpadProfile;
+ 	private readonly t: LaunchpadLabel;
+ 	private active: Tab = 'library';
+@@ -125,7 +129,9 @@ export class StudioLaunchpadView extends Disposable {
+ 		this._register(addDisposableListener(chrome.ownerDocument.fonts, 'loadingdone', () => fitResourceLabels.schedule()));
+ 		const navigation = element('div', 'lp-navigation'); this.tabs.setAttribute('role', 'tablist'); this.tabs.setAttribute('aria-label', t('Launchpad navigation', '启动台导航'));
+ 		let storeTab: HTMLButtonElement | undefined;
+-		for (const [id, name] of [['store', t('Store', '商店')], ['library', t('Library', '仓库')], ['community', t('Community', '社区')], ['profile', t('My Studio', '我的')]] as const) {
++		if (actions.botChats) { this.chats = this._register(new LaunchpadBotChats(t, commands, this.picker, actions.botChats, notifications, () => this.select('library'))); }
++		for (const [id, name] of [['store', t('Store', '商店')], ['library', t('Library', '仓库')], ['community', t('Community', '社区')], ['profile', t('My Studio', '我的')], ['chats', t('Bot chats', 'Bot 对话')]] as const) {
++			if (id === 'chats' && !this.chats) { continue; }
+ 			if (id === 'profile' && !actions.profile) { continue; }
+ 			const b = button(name, '', () => this.select(id)); b.id = `lp-tab-${id}`; b.dataset.tab = id; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', `lp-page-${id}`); this.tabs.append(b);
+ 			if (id === 'store') { storeTab = b; }
+@@ -138,6 +144,13 @@ export class StudioLaunchpadView extends Disposable {
+ 		navigation.append(this.tabs);
+ 		this.library = this._register(new LaunchpadLibrary(t, {
+ 			...actions,
++			openChat: this.chats ? (project, origin) => {
++				const entries = botEntries(project);
++				const show = (entryId?: string) => { this.select('chats'); this.chats?.reveal(project, entryId); };
++				if (entries.length > 1) {
++					this.picker.choices(t('Choose a Bot', '选择 Bot'), entries.map(entry => ({ label: entry.name, glyph: 'comment-discussion', run: () => show(entry.entryId) })), origin);
++				} else if (entries.length) { show(entries[0].entryId); }
++			} : undefined,
+ 			openStore: () => { this.select('store'); storeTab?.focus({ preventScroll: true }); },
+ 			readStoreUpdate: project => this.state?.platform ? commands.executeCommand<string>('studio.internalGetStoreProjectUpdate', { uri: project.uri }) : Promise.resolve(undefined),
+ 			installStoreUpdate: (project, install) => commands.executeCommand('studio.upgradeStoreInstallation', { uri: project.uri, waitForInstall: true, install }),
+@@ -166,7 +179,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		}
+ 		if (actions.profile) { this.profile = this._register(new LaunchpadProfile(t, actions.profile, actions.profile.readNotice, this.picker)); }
+ 		const community = element('div', 'lp-community'); community.append(icon('organization'), element('h1', '', t('Community', '社区')), element('p', '', t('Coming soon', '暂未开放')));
+-		for (const [id, page] of [['store', this.storePage], ['library', this.library.element], ['community', community], ['profile', this.profile?.element]] as const) {
++		for (const [id, page] of [['store', this.storePage], ['library', this.library.element], ['community', community], ['profile', this.profile?.element], ['chats', this.chats?.element]] as const) {
+ 			if (!page) { continue; }
+ 			page.id = `lp-page-${id}`; page.setAttribute('role', 'tabpanel'); page.setAttribute('aria-labelledby', `lp-tab-${id}`); this.panels.append(page);
+ 		}
+@@ -218,6 +231,7 @@ export class StudioLaunchpadView extends Disposable {
+ 	}
+ 	private updateLibraryVisibility(): void {
+ 		this.library.setVisible(this.active === 'library' && !this.element.hidden && !this.element.ownerDocument.hidden);
++		if (this.state) { this.chats?.update(this.state, this.active === 'chats' && !this.element.hidden && !this.element.ownerDocument.hidden); }
+ 	}
+ 	private updateStoreVisibility(): void {
+ 		const online = !!this.state?.platform;
+@@ -239,6 +253,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		this.library.transfers.update(p);
+ 	}
+ 	refreshLibraryActivity(): void {
++		if (this.active === 'chats') { void this.chats?.refresh(); }
+ 		if (this.active === 'library' && !this.element.hidden && !document.hidden) { void this.library.refreshActivity(); }
+ 	}
+ 	refreshSocial(): void { this.profile?.refresh(); }
+@@ -317,6 +332,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		if (this.noticeContent.textContent !== preview) { this.noticeContent.textContent = this.latestNotice.title = preview; }
+ 		this.bell.classList.toggle('lp-has-unread', toolbar.unread);
+ 		this.updateLibrary();
++		this.updateLibraryVisibility();
+ 		this.updateStoreVisibility();
+ 		this.profile?.update(this.active === 'profile', state.platform, state.account, state.inbox, state.notices, state.notificationUnread, state.dismissedSocialNoticeIds);
+ 		this.picker.update();
+diff --git a/src/vs/workbench/browser/studioWebLaunchpad.ts b/src/vs/workbench/browser/studioWebLaunchpad.ts
+index 5292f28dc53..09bb0fff6fd 100644
+--- a/src/vs/workbench/browser/studioWebLaunchpad.ts
++++ b/src/vs/workbench/browser/studioWebLaunchpad.ts
+@@ -14,6 +14,8 @@ import { Disposable, MutableDisposable, toDisposable } from '../../base/common/l
+ import { Schemas } from '../../base/common/network.js';
+ import { basenameOrAuthority } from '../../base/common/resources.js';
+ import { URI } from '../../base/common/uri.js';
++import { isUUID } from '../../base/common/uuid.js';
++import { IWorkspaceContextService } from '../../platform/workspace/common/workspace.js';
+ import { getNLSLanguage } from '../../nls.js';
+ import { IClipboardService } from '../../platform/clipboard/common/clipboardService.js';
+ import { CommandsRegistry, ICommandService } from '../../platform/commands/common/commands.js';
+@@ -56,8 +58,27 @@ type LibraryExtras = { projects: LaunchpadProject[]; hiddenUris: string[] };
+ 
+ export class StudioWebLaunchpadNavigation extends Disposable {
+ 
+-	constructor(@IStatusbarService statusbar: IStatusbarService, @INotificationService notifications: INotificationService) {
++	constructor(@IStatusbarService statusbar: IStatusbarService, @INotificationService notifications: INotificationService,
++		@IWorkspaceContextService workspace: IWorkspaceContextService, @IStudioStartService start: IStudioStartService, @ICommandService commands: ICommandService) {
+ 		super();
++		// Only the same-origin launchpad that opened this tab may reuse it. Check
++		// both the live account and the current root, including after a reload.
++		try {
++			const opener: Window | null = mainWindow.opener;
++			if (opener?.document.querySelector('.studio-web-launchpad-window')) {
++				this._register(addDisposableListener(opener, 'studio-reveal-bot-chat', (event: Event) => {
++					const target = (event as CustomEvent).detail;
++					const current = workspace.getWorkspace();
++					const uri = current.configuration ?? (current.folders.length === 1 ? current.folders[0].uri : undefined);
++					if (event.defaultPrevented || !uri || uri.scheme !== Schemas.vscodeRemote || uri.toString() !== target?.uri
++						|| !start.state || !isStudioProjectScopeReady(start.state, target.owner, true) || typeof target.conversationId !== 'string' || !isUUID(target.conversationId)) { return; }
++					event.preventDefault();
++					mainWindow.focus();
++					void commands.executeCommand('studio.internalRevealBotChat', { uri: uri.with({ scheme: Schemas.file, authority: '' }).toString(),
++						entryId: target.entryId, conversationId: target.conversationId }).catch(error => notifications.error(error));
++				}));
++			}
++		} catch { /* A cross-origin opener cannot be a Studio launchpad. */ }
+ 		const title = studioLabel('Studio Launchpad', 'Studio 启动台');
+ 		this._register(CommandsRegistry.registerCommand('studio.showLaunchpad', () => {
+ 			try {
+@@ -140,6 +161,8 @@ export class StudioWebLaunchpad extends Disposable {
+ 			open: () => run(this.pickAndOpen('folder')),
+ 			workspace: () => run(this.pickAndOpen('workspace')),
+ 			create: () => run(commands.executeCommand('studio.createProject')),
++			botChats: { webviews, views: webviewViews, keys: contextKeys, localUri: p => this.localUri(URI.parse(p.uri))?.toString(),
++				workspace: (project, entryId, conversationId) => run(this.openChatWorkspace(project, entryId, conversationId)) },
+ 			controlTransfer: (id, scope, action, source) => run(commands.executeCommand(source === 'server' ? 'studio.internalControlSourceDownload' : 'studio.internalControlProjectTransfer', id, scope, action)),
+ 			importLink: () => run(commands.executeCommand('studio.importProjectFromLink')),
+ 			importProjects: () => run(this.importFolders()),
+@@ -590,7 +613,17 @@ export class StudioWebLaunchpad extends Disposable {
+ 		return uri && this.localUri(uri) && !uri.query && !uri.fragment ? uri : undefined;
+ 	}
+ 
+-	private async openProject(project: LaunchpadProject, entry?: { entryId?: string }): Promise<void> {
++	private async openChatWorkspace(project: LaunchpadProject, entryId?: string, conversationId?: string): Promise<void> {
++		const scope = this.projectScope();
++		if (!scope.current()) { return; }
++		if (conversationId && !mainWindow.dispatchEvent(new CustomEvent('studio-reveal-bot-chat', { cancelable: true,
++			detail: { owner: scope.owner, uri: project.uri, entryId, conversationId } }))) { return; }
++		if (project.managed && conversationId) {
++			await this.runFolderBotAction(project, 'open-folder-bot', conversationId);
++		} else { await this.openProject(project, { entryId, conversationId }); }
++	}
++
++	private async openProject(project: LaunchpadProject, entry?: { entryId?: string; conversationId?: string }): Promise<void> {
+ 		if (project.managed) { await this.runFolderBotAction(project, 'open-folder-bot'); return; }
+ 		const scope = this.projectScope();
+ 		const uri = URI.parse(project.uri);
+@@ -645,7 +678,7 @@ export class StudioWebLaunchpad extends Disposable {
+ 		if (!owner && current()) { await this.workspaces.removeRecentlyOpened([URI.parse(project.uri)]); }
+ 	}
+ 
+-	private async runFolderBotAction(project: LaunchpadProject, action: string): Promise<void> {
++	private async runFolderBotAction(project: LaunchpadProject, action: string, conversationId?: string): Promise<void> {
+ 		const scope = this.projectScope();
+ 		const current = () => scope.current() && !!this.start.state?.platform;
+ 		const uri = this.localUri(URI.parse(project.uri));
+@@ -655,7 +688,8 @@ export class StudioWebLaunchpad extends Disposable {
+ 			if (!result?.workspace || !current()) { return; }
+ 			const workspace = this.hostUri(URI.parse(result.workspace));
+ 			if (workspace && !workspace.query && !workspace.fragment && workspace.path.endsWith('.code-workspace')) {
+-				await this.host.openWorkspaceInNewTab({ workspaceUri: workspace }, current);
++				if (conversationId) { await this.host.openWindow([{ workspaceUri: workspace }], { forceNewWindow: true, studioProjectEntry: { conversationId } }); }
++				else { await this.host.openWorkspaceInNewTab({ workspaceUri: workspace }, current); }
+ 			}
+ 		} catch (error) { if (current()) { this.notifications.error(error); } }
+ 	}
+diff --git a/src/vs/workbench/browser/web.api.ts b/src/vs/workbench/browser/web.api.ts
+index f4dcc928718..6202f99557c 100644
+--- a/src/vs/workbench/browser/web.api.ts
++++ b/src/vs/workbench/browser/web.api.ts
+@@ -420,7 +420,7 @@ export type IWorkspace = IWorkspaceToOpen | IFolderToOpen | undefined;
+ export interface IWorkspaceOpenOptions {
+ 	readonly reuse?: boolean;
+ 	readonly payload?: object;
+-	readonly studioProjectEntry?: Pick<IStudioProjectEntry, 'entryId'>;
++	readonly studioProjectEntry?: Pick<IStudioProjectEntry, 'entryId' | 'conversationId'>;
+ }
+ 
+ export interface IWorkspaceProvider {
+diff --git a/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts b/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
+index a61edadb3b1..26c3e403c31 100644
+--- a/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
++++ b/src/vs/workbench/contrib/studioMode/browser/studioMode.contribution.ts
+@@ -166,6 +166,12 @@ export class StudioModeContribution extends Disposable {
+ 		this._register(CommandsRegistry.registerCommand('studio.internalEnterIdeMode', () => this.request(false)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalEnterSteamMode', () => this.request(true)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalLaunchProjectEntry', (_accessor, entry: IStudioProjectEntry) => launchEntry(entry)));
++		this._register(CommandsRegistry.registerCommand('studio.internalRevealBotChat', (_accessor, entry: IStudioProjectEntry) => {
++			if (!entry?.conversationId) { return; }
++			if (studioModeState.state.releaseOnly) { return launchEntry(entry); }
++			if (this.steam && studioModeState.state.kind === 'project' && !entry.uri.endsWith('.code-workspace')) { return this.request(true, entry); }
++			return this.commands.executeCommand('studio.internalRunProjectEntry', entry);
++		}));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalOpenSteamTools', () => this.sequencer.queue(() => this.openTools())));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalOpenSteamTool', (_accessor, id: string) => this.openTool(id)));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalToggleSteamFiles', () => this.workspace.toggleFiles()));
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index da2224166d4..c1a0b960707 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -177,6 +177,8 @@ export class StudioLaunchpad extends Disposable {
+ 			open: () => run(dialogs.pickFolderAndOpen({ forceNewWindow: true })),
+ 			workspace: () => run(dialogs.pickWorkspaceAndOpen({ forceNewWindow: true })),
+ 			create: () => run(commands.executeCommand('studio.createProject')),
++			botChats: { webviews, views: webviewViews, keys: contextKeys, localUri: p => p.uri.startsWith('file:') ? p.uri : undefined,
++				workspace: (project, entryId, conversationId) => run(this.openChatWorkspace(project, entryId, conversationId)) },
+ 			controlTransfer: (id, scope, action, source) => run(commands.executeCommand(source === 'server' ? 'studio.internalControlSourceDownload' : 'studio.internalControlProjectTransfer', id, scope, action)),
+ 			importLink: () => run(commands.executeCommand('studio.importProjectFromLink')),
+ 			importProjects: () => run(this.pickProjectsToImport()),
+@@ -660,6 +662,14 @@ export class StudioLaunchpad extends Disposable {
+ 		return true;
+ 	}
+ 
++	private async openChatWorkspace(project: LaunchpadProject, entryId?: string, conversationId?: string): Promise<void> {
++		if (!this.projectScopeReady()) { return; }
++		const owner = this.account?.workspaceOwner;
++		const current = () => !this._store.isDisposed && this.projectScopeReady() && owner === this.account?.workspaceOwner;
++		if (await this.native.focusStudioProjectWindow(URI.parse(project.uri), owner, project.windowId, conversationId ? { entryId, conversationId } : undefined) || !current()) { return; }
++		await this.openProject(project, entryId, conversationId, current);
++	}
++
+ 	private async switchToProjectWindow(project: LaunchpadProject): Promise<void> {
+ 		if (!this.projectScopeReady()) { return; }
+ 		if (!await this.native.focusStudioProjectWindow(URI.parse(project.uri), this.account?.workspaceOwner, project.windowId) && !this._store.isDisposed) {
+@@ -671,12 +681,12 @@ export class StudioLaunchpad extends Disposable {
+ 		if (!current() || !this.projectScopeReady()) { return; }
+ 		const owner = this.account?.workspaceOwner;
+ 		if (project.builtin) {
+-			await this.openBuiltinProject(project, entryId, current);
++			await this.openBuiltinProject(project, entryId, current, conversationId);
+ 			return;
+ 		}
+ 		if (project.managed) {
+ 			const result = await this.commands.executeCommand<{ workspace?: string } | undefined>('studio.runFolderBotAction', project.uri, 'open-folder-bot', owner);
+-			if (current() && result?.workspace && owner === this.account?.workspaceOwner && this.projectScopeReady()) { await this.openManagedWorkspace(result.workspace, undefined, current); }
++			if (current() && result?.workspace && owner === this.account?.workspaceOwner && this.projectScopeReady()) { await this.openManagedWorkspace(result.workspace, conversationId, current); }
+ 			return;
+ 		}
+ 		const uri = URI.parse(project.uri);
+@@ -705,7 +715,7 @@ export class StudioLaunchpad extends Disposable {
+ 		});
+ 	}
+ 
+-	private async openBuiltinProject(project: LaunchpadProject, entryId?: string, current = () => true): Promise<void> {
++	private async openBuiltinProject(project: LaunchpadProject, entryId?: string, current = () => true, conversationId?: string): Promise<void> {
+ 		if (this.openingBuiltins.has(project.uri)) { return; }
+ 		this.openingBuiltins.add(project.uri);
+ 		const owner = this.account?.workspaceOwner;
+@@ -718,7 +728,7 @@ export class StudioLaunchpad extends Disposable {
+ 			if (!release) { throw new Error(this.language.startsWith('zh') ? '内置项目的发行文件不可用，请重新构建或修复 Studio。' : 'The built-in project release is unavailable. Rebuild or repair Studio.'); }
+ 			if (entryId === undefined && await this.native.focusStudioProjectWindow(uri, owner)) { return; }
+ 			if (!current() || this._store.isDisposed || owner !== this.account?.workspaceOwner || !this.projectScopeReady()) { return; }
+-			await this.native.openWindow([{ folderUri: uri }], { forceNewWindow: true, noRecentEntry: true, studioProjectEntry: { entryId } });
++			await this.native.openWindow([{ folderUri: uri }], { forceNewWindow: true, noRecentEntry: true, studioProjectEntry: { entryId, conversationId } });
+ 		} finally { this.openingBuiltins.delete(project.uri); }
+ 	}
+ 
+diff --git a/src/vs/workbench/services/host/browser/browserHostService.ts b/src/vs/workbench/services/host/browser/browserHostService.ts
+index 71162f4993e..c1ce09e4585 100644
+--- a/src/vs/workbench/services/host/browser/browserHostService.ts
++++ b/src/vs/workbench/services/host/browser/browserHostService.ts
+@@ -287,7 +287,8 @@ export class BrowserHostService extends Disposable implements IHostService {
+ 
+ 			// Workspace
+ 			else if (isWorkspaceToOpen(openable)) {
+-				this.doOpen({ workspaceUri: openable.workspaceUri }, { reuse: this.shouldReuse(options, false /* no file */), payload });
++				const studioProjectEntry = this.environmentService.options?.studioWeb && toOpen.length === 1 ? options?.studioProjectEntry : undefined;
++				this.doOpen({ workspaceUri: openable.workspaceUri }, { reuse: this.shouldReuse(options, false /* no file */), payload, studioProjectEntry });
+ 			}
+ 
+ 			// File (handled later in bulk)
