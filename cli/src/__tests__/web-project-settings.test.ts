@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { initI18n } from '@steamharness/i18n';
 import { AGENT_MODELS_CONFIGURATION_FIELD, createConfigurationState } from '@steamharness/project-configuration';
@@ -324,6 +326,13 @@ it('cancels a configuration creation prompt with the main panel without sending 
   prompt.querySelector<HTMLInputElement>('input')!.value = 'Do not create';
   dialogs.close(); await settle(); expect(prompt.open).toBe(false); expect(prompt.isConnected).toBe(false);
   expect(host.postMessage).toHaveBeenCalledTimes(1);
+});
+
+it('uses the conversation selection surface without accent-colored icons or edge stripes in either orientation', () => {
+  const css = readFileSync(join(import.meta.dirname, '../web/ui/project-settings.css'), 'utf8');
+  const selected = css.match(/\.project-information-tabs > button\[aria-selected=true\][^{]*\{[^}]*\}/g)?.join('\n');
+  expect(selected).toContain('background: var(--selection)');
+  expect(selected).not.toMatch(/--settings-accent|--vscode-focusBorder|box-shadow/);
 });
 
 it('matches keyboard navigation to the responsive tab orientation and releases its resize listener on close', () => {
