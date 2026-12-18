@@ -45,7 +45,9 @@ it.each(['zh-CN', 'en'] as const)('distinguishes skipping, revising and approvin
   const enter = (options: KeyboardEventInit) => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ...options }));
   enter({}); expect(submit).not.toHaveBeenCalled();
   input.value = 'Add tests'; input.dispatchEvent(new Event('input'));
-  expect(skip.hidden).toBe(true); enter({ isComposing: true }); enter({ shiftKey: true }); expect(submit).not.toHaveBeenCalled();
+  expect(skip.hidden).toBe(true);
+  expect(prompt.root.querySelector<HTMLButtonElement>('.plan-send')!.ariaLabel).toBe(language === 'zh-CN' ? '发送修改意见' : 'Send feedback');
+  enter({ isComposing: true }); enter({ shiftKey: true }); expect(submit).not.toHaveBeenCalled();
   enter({}); enter({}); expect(submit).toHaveBeenCalledExactlyOnceWith({ decision: 'decline', instructions: 'Add tests' });
   expect(prompt.root.querySelector('button:enabled')).toBeNull();
   prompt.setBusy(false, 'Retry'); expect(prompt.root.querySelector('textarea')!.value).toBe('Add tests');

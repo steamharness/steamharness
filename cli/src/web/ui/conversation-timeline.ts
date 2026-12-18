@@ -1,11 +1,13 @@
 import type { AgentSessionTurn } from 'steamharness/agent';
-import { conversationMessageRequestId, conversationModelName, outputText, projectParameters, type ConversationMessage, type ConversationQueuedInput, type ConversationSession, type OutputItem, type Project } from '../workflow-types';
+import { t } from '../localization';
+import { conversationMessageRequestId, conversationModelName, outputText, projectParameters, type ConversationMessage, type ConversationQueuedInput, type ConversationSession, type OutputItem, type Project, type ResolvedInput } from '../workflow-types';
 
 export interface ConversationTimelineRow {
   id: string;
   message: ConversationMessage;
   replaces?: string;
   previous?: boolean;
+  planHistory?: boolean;
   progress?: ConversationMessage;
 }
 interface Boundary {
@@ -66,12 +68,13 @@ export class ConversationTimeline {
       list.push(boundary); byAnswer.set(answer, list);
     }
     const rows: ConversationTimelineRow[] = [];
-    for (const [index, message] of session.messages.entries()) {
-      if (message.role === 'user' && message.status === 'steer') continue;
-      const id = message.id ?? `${index}:${message.role}`;
+    for (const [index, original] of session.messages.entries()) {
+      if (original.role === 'user' && original.status === 'steer') continue;
+      const id = original.id ?? `${index}:${original.role}`;
+      const message = original.role === 'assistant' ? projectPlanReplies(rows, id, original, turns) : original;
       const requestId = promotionRequests.size ? conversationMessageRequestId(message) : undefined;
       const replaces = requestId && promotionRequests.has(requestId) && promotionId(requestId, message.role);
-      const list = byAnswer.get(message);
+      const list = byAnswer.get(original);
       if (!list?.length) { rows.push({ id, message, ...(replaces && { replaces }) }); continue; }
       list.sort((a, b) => a.turn?.entryId !== undefined && b.turn?.entryId !== undefined
         ? a.turn.entryId - b.turn.entryId : (a.message.createdAt ?? 0) - (b.message.createdAt ?? 0));
@@ -125,6 +128,72 @@ export class ConversationTimeline {
     }
     return rows;
   }
+}
+
+function planReply(input: ResolvedInput): string | undefined {
+  if (input.request?.metadata?.type !== 'agent-plan-approval') return;
+  const instructions = typeof input.values.instructions === 'string' && input.values.instructions.trim() ? input.values.instructions : '';
+  if (input.values.decision === 'decline') return instructions || t('Please revise the plan.');
+  if (input.values.decision === 'approve') return [t('Please implement the plan.'), instructions].filter(Boolean).join('\n\n');
+}
+
+function turnMetrics(turn: AgentSessionTurn | undefined, fallback: number | undefined, usage: ConversationMessage['tokenUsage']) {
+  return {
+    createdAt: turn?.startedAt ?? fallback,
+    durationMs: turn?.startedAt !== undefined && turn.endedAt !== undefined ? Math.max(0, turn.endedAt - turn.startedAt) : undefined,
+    tokenUsage: usage && turn?.usage ? { ...usage, run: { ...turn.usage } } : undefined,
+  };
+}
+
+// The worker resumes the same run. Only its last visible reply owns the real
+// message ID, prompt and run actions; earlier plans stay in the conversation.
+function projectPlanReplies(rows: ConversationTimelineRow[], id: string, message: ConversationMessage, turns: AgentSessionTurn[]): ConversationMessage {
+  if (message.submittingInput?.request?.metadata?.type !== 'agent-plan-approval'
+    && !message.resolvedInputs?.some(input => input.request?.metadata?.type === 'agent-plan-approval')) return message;
+  const inputs = [...new Map([...(message.resolvedInputs ?? []), ...(message.submittingInput ? [message.submittingInput] : [])]
+    .map(input => [input.requestId, input])).values()];
+  // A replayed receipt may arrive after a newer decision. Use the captured
+  // output boundary rather than arrival order or the model's internal prompts.
+  const items = message.items ?? [];
+  const positions = new Map(items.map((item, index) => [item.id ?? String(index), index]));
+  const ordered = inputs.map(input => {
+    let end = 0;
+    for (const key of input.precedingOutputItemIds ?? []) {
+      const index = positions.get(key);
+      if (index !== undefined && !items[index].display) end = Math.max(end, index + 1);
+    }
+    return { input, end };
+  }).sort((a, b) => a.end - b.end || Date.parse(a.input.submittedAt) - Date.parse(b.input.submittedAt));
+  let start = 0, createdAt = message.createdAt;
+  let receipts: ResolvedInput[] = [];
+  const anchor = message.agentAnchorRequestId ?? message.runId ?? id;
+  const related = turns.filter(turn => turn.requestId === anchor || turn.requestId.startsWith(`${anchor}:`));
+  let turn = related.at(0);
+  for (const { input, end } of ordered) {
+    const text = planReply(input);
+    if (!text) { receipts.push(input); continue; }
+    // Older records may not carry output IDs. Match only an actual plan card.
+    const boundary = end || items.findIndex((item, index) => index >= start && item.metadata?.plan === true) + 1;
+    if (boundary <= start) { receipts.push(input); continue; }
+    const segment = items.slice(start, boundary).filter(item => !item.display);
+    const key = `${id}:plan:${input.requestId}`;
+    rows.push({ id: key, planHistory: true, message: {
+      id: key, role: 'assistant', status: 'success', items: segment, content: outputText(segment),
+      contextEpoch: message.contextEpoch, model: message.model, resolvedInputs: receipts,
+      ...turnMetrics(turn, createdAt, message.tokenUsage),
+    } });
+    const submittedAt = Date.parse(input.submittedAt);
+    createdAt = Number.isFinite(submittedAt) ? submittedAt : undefined;
+    rows.push({ id: `${key}:input`, message: { id: `${key}:input`, role: 'user', content: text, createdAt, contextEpoch: message.contextEpoch } });
+    start = boundary; receipts = [];
+    turn = related.find(turn => turn.requestId.endsWith(`:plan:${input.requestId}`));
+  }
+  if (!start) return message;
+  const remaining = items.filter((item, index) => index >= start || item.display);
+  const submitting = message.submittingInput;
+  return { ...message, items: remaining, content: outputText(remaining), ...turnMetrics(turn, createdAt, message.tokenUsage),
+    resolvedInputs: receipts.filter(input => input !== submitting), submittingInput: submitting && receipts.includes(submitting) ? submitting : undefined,
+  };
 }
 
 function promotionId(requestId: string, role: ConversationMessage['role']): string {

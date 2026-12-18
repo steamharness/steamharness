@@ -1330,7 +1330,8 @@ function initialize(): void {
       view.output!.setConnected(connectionAvailable);
       view.output!.update(message, state!.project.id, state!.project.entryId, state!.activeId, files, 'local', filesSignature, collapseEnabled, mentionSignature, progress);
     }
-    const error = message.status === 'running' || message.status === 'sending' ? undefined : message.error;
+    const stopped = message.status === 'aborted' && message.error === t('Stopped');
+    const error = stopped || message.status === 'running' || message.status === 'sending' ? undefined : message.error;
     renderRequestError(view.error, error);
     const configureModel = !!view.configureModel && !!error && configurationPanel.needsAgentModels() && currentParameters().fields.some(field => field.name === 'model');
     view.feedback.hidden = !error;
@@ -1544,7 +1545,7 @@ function initialize(): void {
       let epoch = 0;
       const rows: ConversationTimelineRow[] = conversation ? timeline.project(`${next.project.uri}:${session.id}`, session, queueView.promotedInputs(next.project.uri, session.id), next.project)
         : session.messages.map((message, index) => ({ id: message.id || `${index}:${message.role}`, message, previous: false }));
-      rows.forEach(({ id, message, replaces, previous, progress }, index) => {
+      rows.forEach(({ id, message, replaces, previous, progress, planHistory }, index) => {
         active.add(id);
         let view = messages.get(id);
         if (!view && replaces) {
@@ -1558,6 +1559,7 @@ function initialize(): void {
         if (current !== view.root) transcriptContent.insertBefore(view.root, current);
         const cardRequests = new Set([message.sessionRequestId, message.input?.requestId, message.agentAnchorRequestId, message.id, id].filter((value): value is string => !!value));
         updateMessage(view, message, files, filesSignature, previous ? [] : [...cardRequests].flatMap(requestId => cardsByRequest.get(requestId) ?? []), progress);
+        if (planHistory) view.root.querySelector<HTMLElement>('.message-actions')!.hidden = true;
         if (previous && !view.previous) {
           const details = document.createElement('details'); details.className = 'conversation-segment';
           const summary = document.createElement('summary'); summary.textContent = t('Previous response');

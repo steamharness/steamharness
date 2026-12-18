@@ -83,7 +83,8 @@ export class InputPrompt {
     const revise = () => {
       if (instructions.value.trim()) this.submit({ decision: 'decline', instructions: instructions.value });
     };
-    const modify = this.button(t('Revise plan'), revise, 'prompt-primary');
+    const modify = iconButton('arrow-up', t('Send feedback'), revise);
+    modify.classList.add('plan-send'); modify.disabled = this.busy;
     const skip = this.button(t('Not now'), this.options.stop);
     skip.title = t('End this run without executing the plan');
     const update = () => {

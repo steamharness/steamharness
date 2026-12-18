@@ -8,6 +8,8 @@ import { resolveHarnessRoot, resolveHarnessVersion } from './harness-source';
 import { startEntryWebServer } from './web-test-storage';
 import { testDataDirectory } from './test-data-directory';
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
+import { ConversationTimeline } from '../web/ui/conversation-timeline';
+import { ConversationState } from '../web/conversation-state';
 
 it('pauses for questions and plan revisions under Auto approve, then builds in the same durable conversation', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'bot-plan-approval-'));
@@ -48,6 +50,8 @@ it('pauses for questions and plan revisions under Auto approve, then builds in t
     const current = () => app!.controller.current;
     const answer = () => current().messages.at(-1)!;
     const plans = () => answer().items?.filter(item => item.metadata?.plan).map(item => item.content);
+    const transcript = () => new ConversationTimeline().project(id, new ConversationState().sessions([current()])[0]).map(({ message }) =>
+      [message.role, message.items?.find(item => item.metadata?.plan)?.content ?? message.content]);
     const waiting = async (type: string) => {
       await expect.poll(() => !current().activeRunId && answer()?.pendingInput?.metadata?.type, { timeout: 12_000 }).toBe(type);
       expect(answer().status).toBe('waiting_for_input');
@@ -67,6 +71,8 @@ it('pauses for questions and plan revisions under Auto approve, then builds in t
     expect(answer().pendingInput!.requestId).not.toBe(first);
     expect(calls[2].messages).toContain('Include tests');
     expect(plans()).toEqual(['First plan', 'Revised plan']);
+    const revision = [['user', 'Plan changes'], ['assistant', 'First plan'], ['user', 'Include tests'], ['assistant', 'Revised plan']];
+    expect(transcript()).toEqual(revision);
     for (const call of calls) {
       expect(call.tools).toContain('ask_user');
       expect(call.tools.filter(name => ['write', 'edit', 'bash'].includes(name))).toEqual([]);
@@ -78,8 +84,11 @@ it('pauses for questions and plan revisions under Auto approve, then builds in t
     expect(calls[3].messages).toContain('Execute the approved plan');
     expect(calls[3].messages).toContain('Revised plan');
     expect(current().messages).toHaveLength(2);
+    const built = [...revision, ['user', 'Please implement the plan.'], ['assistant', 'Built']];
+    expect(transcript()).toEqual(built);
     await app.close(); app = await startEntryWebServer(options);
     expect(current().id).toBe(id);
+    expect(transcript()).toEqual(built);
     expect(plans()).toEqual(['First plan', 'Revised plan']);
     await post({ type: 'send', text: 'Continue', params: { plan: 'false' }, attachments: [] });
     await expect.poll(() => answer().content, { timeout: 12_000 }).toBe('Follow-up');

@@ -68,11 +68,37 @@ it('keeps the pending prompt in the composer position across refreshes and remov
   publish();
   expect(dock.querySelector('textarea')).toBe(feedback);
   expect(feedback.value).toBe('调整范围');
-  dock.querySelector<HTMLButtonElement>('.prompt-primary')!.click();
+  dock.querySelector<HTMLButtonElement>('.plan-send')!.click();
   expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'resume', messageId: 'proposal',
     requestId: 'review-1', values: { decision: 'decline', instructions: '调整范围' } }));
   document.querySelector<HTMLButtonElement>('[data-session-id="other"]')!.click();
   expect(dock.hidden).toBe(true); expect(dock.childElementCount).toBe(0); expect(composer.hidden).toBe(false);
+});
+
+it('shows feedback and approval as ordinary messages between plan cards and execution output', async () => {
+  const f = await fixture('?projectLocale=zh-CN'); const chat = session('review');
+  const receipt = (requestId: string, decision: string, instructions: string, precedingOutputItemIds: string[]) => ({
+    requestId, nodeName: 'plan-approval', values: { decision, instructions }, precedingOutputItemIds, submittedAt: new Date().toISOString(),
+    request: { requestId, nodeName: 'plan-approval', title: 'Review', metadata: { type: 'agent-plan-approval' }, params: [] },
+  });
+  chat.messages.push({ id: 'original', role: 'user', content: '阅读计划' }, { id: 'task', role: 'assistant', status: 'success', content: '开始执行',
+    items: [{ id: 'a', content: '初版', metadata: { plan: true } }, { id: 'b', content: '修订版', metadata: { plan: true } },
+      { id: 'result', content: '开始执行', contentType: 'markdown' }],
+    resolvedInputs: [receipt('first', 'decline', '改为七天', ['a']), receipt('second', 'approve', '', ['a', 'b'])] });
+  f.receive([chat], chat.id); f.receive([chat], chat.id);
+  expect([...document.querySelectorAll('.message.user .message-content')].map(node => node.textContent)).toEqual(['阅读计划', '改为七天', '请按计划执行。']);
+  expect([...document.querySelectorAll('.message.assistant .message-content')].map(node => node.textContent?.trim())).toEqual(['初版', '修订版', '开始执行']);
+  expect(document.querySelectorAll('.resolved-inputs, .input-prompt')).toHaveLength(0);
+  expect(document.querySelectorAll('.message.assistant .message-actions:not([hidden])')).toHaveLength(1);
+  expect(host.postMessage.mock.calls.some(([action]) => ['resume', 'send'].includes(action.type))).toBe(false);
+  const reply = chat.messages.at(-1)!;
+  reply.items!.pop(); reply.content = ''; reply.status = 'aborted'; reply.error = '已停止';
+  f.receive([chat], chat.id);
+  const last = document.querySelector<HTMLElement>('.message.assistant:last-child')!;
+  expect(last.querySelector('.message-metadata')?.textContent).toContain('已停止');
+  expect(last.querySelector('.message-feedback[hidden]')).not.toBeNull();
+  reply.error = '连接中断'; f.receive([chat], chat.id);
+  expect(last.querySelector('.message-feedback:not([hidden])')?.textContent).toContain('连接中断');
 });
 
 it('keeps an opt-in composer visible alongside its inline input request', async () => {

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { AgentSessionSnapshot, AgentSessionTurn } from 'steamharness/agent';
 import { ConversationTimeline } from '../web/ui/conversation-timeline';
-import type { ConversationMessage, ConversationSession, OutputItem } from '../web/workflow-types';
+import type { ConversationMessage, ConversationSession, OutputItem, ResolvedInput } from '../web/workflow-types';
 
 const text = (position: number, content: string): OutputItem => ({ id: `agent-session-task-${position}-0`, content, contentType: 'markdown' });
 function fixture() {
@@ -18,6 +18,57 @@ function fixture() {
   const session: ConversationSession = { id: 'chat', title: 'Chat', agent, messages: [{ id: 'input', role: 'user', content: 'Task', createdAt: 10 }, correction, answer] };
   return { session, answer, correction, turns };
 }
+
+function decision(requestId: string, approved: boolean, instructions: string, precedingOutputItemIds: string[]): ResolvedInput {
+  return { requestId, nodeName: 'plan-approval', submittedAt: new Date(100).toISOString(), precedingOutputItemIds,
+    values: { decision: approved ? 'approve' : 'decline', instructions },
+    request: { requestId, nodeName: 'plan-approval', title: 'Review', metadata: { type: 'agent-plan-approval' }, params: [] } };
+}
+
+it('keeps each proposal and its user message separate when execution stops or receipts replay out of order', () => {
+  const { session, answer, turns } = fixture();
+  session.messages.splice(1, 1);
+  const usage = (totalTokens: number) => ({ inputTokens: 0, outputTokens: totalTokens, totalTokens, reasoningTokens: 0,
+    cachedInputTokens: 0, cacheCreationTokens: 0, calls: 1, updatedAt: new Date().toISOString() });
+  const initial = { ...turns[0], status: 'done' as const, startedAt: 10, endedAt: 30, usage: usage(20) };
+  turns.splice(0, 2, initial, { ...initial, requestId: 'task:plan:first', startedAt: 130, endedAt: 150, usage: usage(40) },
+    { ...initial, requestId: 'task:plan:second', startedAt: 200, endedAt: 3200, status: 'unanswered', reason: 'aborted', usage: usage(10) });
+  const first = decision('first', false, 'Make it shorter.\nKeep the tests.', ['initial']);
+  const second = decision('second', true, 'Only edit src.', ['initial', 'revision']);
+  answer.runId = 'task'; answer.status = 'aborted'; answer.error = 'Stopped'; answer.durationMs = 3190;
+  answer.tokenUsage = { enabled: true, display: true, run: usage(70) };
+  answer.items = ['initial', 'revision'].map(id => ({ id, content: id, metadata: { plan: true } }));
+  answer.resolvedInputs = [second, first, structuredClone(second)];
+  const saved = structuredClone(session);
+  const rows = new ConversationTimeline().project('chat', session);
+  expect(rows.map(row => row.message.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
+  expect(rows.filter(row => row.message.role === 'user').map(row => row.message.content))
+    .toEqual(['Task', 'Make it shorter.\nKeep the tests.', 'Please implement the plan.\n\nOnly edit src.']);
+  expect(rows.filter(row => row.planHistory).map(row => row.message.items?.map(item => item.content))).toEqual([['initial'], ['revision']]);
+  expect(rows.filter(row => row.message.role === 'assistant').map(({message}) => [message.status, message.durationMs, message.tokenUsage?.run.totalTokens]))
+    .toEqual([['success', 20, 20], ['success', 20, 40], ['aborted', 3000, 10]]);
+  expect(rows.at(-1)?.message).toMatchObject({ id: 'answer', error: 'Stopped', items: [], resolvedInputs: [] });
+  expect(new Set(rows.map(row => row.id)).size).toBe(rows.length);
+  expect(session).toEqual(saved);
+});
+
+it('restores an unanswered plan on submission failure and keeps ordinary question receipts with their own reply', () => {
+  const { session, answer } = fixture(); session.messages.splice(1, 1); delete session.agent;
+  const question: ResolvedInput = { requestId: 'q', nodeName: 'ask-user', values: { question_1: 'One' }, submittedAt: new Date(1).toISOString() };
+  const sent = decision('first', false, 'Try again', ['plan']);
+  answer.items = [{id: 'plan', content: 'Original', metadata: { plan: true }}]; answer.resolvedInputs = [question];
+  answer.pendingInput = sent.request; answer.submittingInput = sent;
+  const timeline = new ConversationTimeline();
+  const sending = timeline.project('chat', session);
+  expect(sending[1].message.resolvedInputs).toEqual([question]);
+  expect(sending[2].message.content).toBe('Try again');
+  delete answer.submittingInput; answer.error = 'Not delivered'; answer.status = 'waiting_for_input';
+  const failed = timeline.project('chat', session);
+  expect(failed).toHaveLength(2); expect(failed[1].message).toBe(answer);
+  delete answer.pendingInput; delete answer.error; answer.status = 'running';
+  answer.resolvedInputs.push(sent);
+  expect(timeline.project('chat', session).map(row => row.id)).toEqual(sending.map(row => row.id));
+});
 
 it('splits a consumed correction at its ledger position during streaming and history replay', () => {
   const { session, answer } = fixture();

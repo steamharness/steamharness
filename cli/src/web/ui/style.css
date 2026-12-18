@@ -527,6 +527,8 @@ main.file-drop-active .composer { outline: 2px solid var(--vscode-focusBorder); 
 .plan-approve > :last-child { margin-left: auto; color: var(--muted); display: flex; }
 .plan-revision { display: grid; grid-template-columns: 19px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 36px; padding: 2px 7px 2px 9px; border-radius: 9px; }
 .plan-revision > .codicon { color: var(--muted); text-align: center; }
+.plan-revision .plan-send { width: 32px; height: 32px; border-radius: 50%; color: var(--on-primary); background: var(--primary); }
+.plan-revision .plan-send:hover:not(:disabled) { background: var(--primary-hover); }
 .plan-revision textarea { field-sizing: content; min-width: 0; width: 100%; min-height: 30px; max-height: min(160px, 22vh); resize: none; padding: 4px 0; border: 0; background: transparent; color: inherit; line-height: 1.6; }
 .plan-revision textarea::placeholder { color: var(--muted); }
 .plan-revision:focus-within { background: var(--subtle); }
