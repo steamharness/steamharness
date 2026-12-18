@@ -54,6 +54,24 @@ async function fixture(access?: { readOnly: boolean; reason?: 'opened' | 'runnin
   return { project, sessions, state, emit, request, dialog, navigations, sent };
 }
 
+it('keeps launchpad navigation external, follows another writer and flushes through the original conversation page', async () => {
+  const parent = { postMessage: vi.fn() };
+  vi.stubGlobal('parent', parent);
+  history.replaceState(null, '', '?projectView=launchpad&studioBotChats=1');
+  try {
+    const { sent, navigations } = await fixture({ readOnly: true, reason: 'running', canTakeOver: true });
+    expect(document.querySelector<HTMLButtonElement>('#menu-toggle')!.hidden).toBe(true);
+    expect(document.querySelector('#app')!.classList.contains('menu-open')).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('.conversation-takeover')!.hidden).toBe(false);
+    const command = (botChat: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data: { type: 'workflow-host', botChat } }));
+    command({ action: 'flush', requestId: 'flush' });
+    expect(parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ id: 'source', flushed: 'flush' }), '*');
+    command({ action: 'open', id: 'fork' });
+    expect(navigations().at(-1)?.id).toBe('fork');
+    expect(sent().some(message => message.type === 'conversation-takeover')).toBe(false);
+  } finally { history.replaceState(null, '', '/'); }
+});
+
 it('forks from the read-only notice while the other window runs and opens the independent branch', async () => {
   const f = await fixture({ readOnly: true, reason: 'running' });
   const button = document.querySelector<HTMLButtonElement>('.conversation-access .conversation-fork')!;

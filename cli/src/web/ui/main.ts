@@ -75,6 +75,7 @@ function initialize(): void {
   const embeddedConversation = document.querySelector<HTMLMetaElement>('meta[name=steamharness-conversation-view]')?.content;
   const viewQuery = new URLSearchParams(embeddedConversation ? `projectView=embedded&conversationId=${encodeURIComponent(embeddedConversation)}` : location.search);
   const conversationView = viewQuery.has('projectView');
+  const launchpad = conversationView && window.parent !== window && !embeddedConversation && viewQuery.get('studioBotChats') === '1';
   let initialConversation = conversationView ? viewQuery.get('conversationId') : undefined;
   const linkedConversation = viewQuery.get('studioConversation');
   let waitingForLinkedConversation = linkedConversation && linkedConversation === initialConversation && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(linkedConversation) ? linkedConversation : undefined;
@@ -236,12 +237,12 @@ function initialize(): void {
   const moreHistory = document.querySelector<HTMLButtonElement>('#load-more-history')!;
   const allHistorySearch = document.querySelector<HTMLInputElement>('#search-all-history')!;
   const historyPopover = document.querySelector<HTMLDivElement>('#history-popover')!;
+  const historyAction = (action: string, id: string, session: ConversationSession) => {
+    if (action === 'pin') post({ type: 'session-action', id, action, pinned: !historyItemPinned(session) });
+    else post({ type: 'session-action', id, action, currentTitle: session.title });
+  };
   const sessionMenu = new HistoryMenu(document.querySelector<HTMLElement>('#session-menu')!,
-    id => state?.sessions.find(session => session.id === id),
-    (action, id, session) => {
-      if (action === 'pin') post({ type: 'session-action', id, action, pinned: !historyItemPinned(session) });
-      else post({ type: 'session-action', id, action, currentTitle: session.title });
-    }, (action, session) => session.origin !== 'host' || action === 'export');
+    id => state?.sessions.find(session => session.id === id), historyAction, (action, session) => session.origin !== 'host' || action === 'export');
   const fields = new Map<string, FieldView>();
   const messages = new Map<string, MessageView>();
   let subagentOutput: ConversationOutput | undefined;
@@ -445,10 +446,11 @@ function initialize(): void {
 
   function showMenu(open: boolean): void {
     sessionMenu.close();
+    if (launchpad) open = false;
     panelOpen = open;
     app.classList.toggle('menu-open', open);
     const toggle = document.querySelector<HTMLButtonElement>('#menu-toggle')!;
-    toggle.hidden = open;
+    toggle.hidden = open || launchpad;
     toggle.setAttribute('aria-expanded', String(open));
     document.querySelector('#menu-label')!.textContent = narrow.matches ? t("Chat") : t("Conversations");
     closeHistory();
@@ -939,6 +941,20 @@ function initialize(): void {
     navigationRequest = { requestId: ++navigationSequence, activeId: state.activeId, updates, refreshParameters: !navigationReady() };
     vscode.postMessage({ type: 'navigate', projectUri: state.project.uri, id: navigationRequest.activeId, requestId: navigationRequest.requestId, deferConflictingDrafts: true, updates: navigationRequest.updates });
     updateControls(); updateConnectionFeedback();
+  }
+
+  let flushId: string | undefined;
+  let notified = '';
+  function reportChat(): void {
+    if (!launchpad || !state || !navigationReady() || navigationRequest || state.conversationAccess?.reason === 'pending') return;
+    const session = currentSession();
+    if (!session) return;
+    const flushed = flushId && !draftUpdates.size && !uploading && !submitting && !pendingSend() ? flushId : undefined;
+    const signature = JSON.stringify([session.id, session.title, session.pinnedAt, session.origin, state.sessions.length, state.running]);
+    if (notified === signature && !flushed) return;
+    if (flushed) flushId = undefined;
+    notified = signature;
+    window.parent.postMessage({ type: 'workflow-bot-chat', version: 1, id: session.id, flushed }, '*');
   }
 
   function dispatchSubmissions(): void {
@@ -1595,7 +1611,7 @@ function initialize(): void {
     if (switching) { transcriptScrollTop = transcript.scrollTop; }
     syncTranscriptLayout();
     if (conversationView && switching) { persist(); }
-    if (fromServer) { syncNavigation(); dispatchSubmissions(); }
+    if (fromServer) { syncNavigation(); dispatchSubmissions(); reportChat(); }
   }
 
   function focusParameter(name: string): void {
@@ -1841,6 +1857,35 @@ function initialize(): void {
       dialogs.skillsResult(event.data.requestId, event.data.value, event.data.type === 'error' ? event.data.message : undefined); return;
     }
     const message = event.data;
+    if (conversationView && !embeddedConversation && event.source === window.parent && message?.type === 'workflow-host'
+      && typeof message.revealConversation === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(message.revealConversation)) {
+      const id = message.revealConversation;
+      if (state?.sessions.some(item => item.id === id)) { navigate(id); }
+      else {
+        // The request can arrive before the first snapshot or the next history poll.
+        if (state) saveDraft(false);
+        waitingForLinkedConversation = id;
+      }
+      return;
+    }
+    if (launchpad && event.source === window.parent && message?.type === 'workflow-host' && message.botChat) {
+      const request = message.botChat;
+      if (request.action === 'flush' && typeof request.requestId === 'string') {
+        flushId = request.requestId;
+        if (draftTimer !== undefined) saveDraft();
+        reportChat();
+      } else if (request.action === 'draft' && request.id === state?.activeId && state && !readOnly() && !currentSession()?.messages.length
+        && !conversationMentions.text() && typeof request.text === 'string' && request.text.length <= 100000) {
+        conversationMentions.setText(request.text); sizeComposer(); saveDraft(); updateControls(); textarea.focus();
+      } else if (request.action === 'new') navigate();
+      else if (typeof request.id === 'string') {
+        const session = state?.sessions.find(item => item.id === request.id);
+        if (!session) return;
+        if (request.action === 'open') navigate(session.id);
+        else if (!session.origin && ['rename', 'pin', 'delete'].includes(request.action)) historyAction(request.action, session.id, session);
+      }
+      return;
+    }
     if (message?.type === 'attachment-details') {
       if (event.source === null && state && message.projectUri === state.project.uri && message.sessionId === state.activeId
         && typeof message.attachment?.name === 'string' && typeof message.attachment.details === 'string') showAttachmentDetails(message.attachment);
@@ -1937,7 +1982,7 @@ function initialize(): void {
       }
       navigationRequest = undefined; serverSessionId = message.activeId;
       navigationNeeded = state?.activeId !== message.activeId || !!state && localSessions.has(state.activeId);
-      persist(); syncNavigation(); dispatchSubmissions(); updateControls(); updateConnectionFeedback();
+      persist(); syncNavigation(); dispatchSubmissions(); updateControls(); updateConnectionFeedback(); reportChat();
       if ((refreshParameters || paramsNeedInit) && navigationReady()) { paramsNeedInit = true; requestParams(pendingParameterTrigger ?? { kind: 'init' }); }
       return;
     }

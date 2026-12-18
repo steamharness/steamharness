@@ -31,6 +31,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
         dispose(){emitter.dispose();events.push(['dispose']);}};}},views:{async resolve(){}}};
   const view=new StudioLaunchpadView(document.documentElement.lang,{botChats, hoverService:{setupDelayedHover:()=>({dispose(){}})}}, {}, commands, {warn:msg=>events.push(['warn',msg])});
   document.body.append(view.element);view.update(state);window.resetOwner=()=>view.update({...state,account:{workspaceOwner:'changed'}});
+  window.libraryDetail=()=>view.select('library',folder.uri);
   window.stopChat=()=>view.dispose();
 ` }, tsconfig: `${kernel}src/tsconfig.json`, bundle: true, write: false, platform: 'browser', format: 'iife', outdir: 'unused', loader: { '.ttf': 'dataurl', '.woff2': 'dataurl' } });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
@@ -65,6 +66,12 @@ try {
     assert.equal(await page.locator('.lp-chat-link').count(), 1);
     assert.equal(await page.locator('.lp-chat-group .lp-chat-link + button').count(), 0);
     await page.locator('.lp-chat-rail input').fill('');
+    await page.evaluate(() => libraryDetail());
+    await page.locator('[data-key="chat:file:///review.code-workspace"]').click();
+    await page.locator('#lp-tab-chats[aria-selected=true]').waitFor();
+    await page.locator('.lp-chat-live [aria-current=true]').filter({hasText:'Reviewer'}).waitFor();
+    await page.addStyleTag({ content: `body{--vscode-foreground:#e2e2e2;--vscode-descriptionForeground:#b0b0b0;--vscode-sideBar-background:#222;--vscode-editor-background:#191919}` });
+    assert.equal(await page.locator('.lp-chat-live [aria-current=true]').count(), 1);
     await page.setViewportSize({width: 520, height: 680});
     await page.locator('.lp-chat-live .lp-chat-link').filter({hasText:'Reviewer'}).click();
     await page.locator('.lp-chat-workspace').waitFor();
