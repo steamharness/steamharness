@@ -1,0 +1,53 @@
+diff --git a/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts b/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts
+index 0ba3f59862ad7796431a16260c24856b1ca56a4f..3ff5056084bdf3fdf1a7e3735503c8fb130102cc 100644
+--- a/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts
++++ b/src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts
+@@ -2098,7 +2098,16 @@ export class MultiEditorTabsControl extends EditorTabsControl {
+ 	// Dock the native strips of a horizontal row. Use the actual sash positions so
+ 	// resizing or swapping columns never moves a tab into the neighbouring group.
+ 	private layoutStudioStrip(): void {
+-		if (this.groupsView !== this.editorPartsView.mainPart || !this.tabsAndActionsContainer) { return; }
++		if (!this.tabsAndActionsContainer) { return; }
++		const { wrapTabs, pinnedTabsOnSeparateRow } = this.groupsView.partOptions;
++		const singleRow = !wrapTabs && !pinnedTabsOnSeparateRow;
++		if (this.groupsView !== this.editorPartsView.mainPart) {
++			// Steam shares the single-row paint, never the IDE's fixed title-bar position.
++			if (this.parent.closest('.studio-steam-editors')) {
++				this.tabsAndActionsContainer.classList.toggle('studio-instance-title-tabs', singleRow);
++			}
++			return;
++		}
+ 		if (!this.studioStrip) {
+ 			this.studioStrip = this.parent.closest('.monaco-workbench')?.querySelector<HTMLElement>('.studio-editor-strip-slot') ?? undefined;
+ 			if (!this.studioStrip) { return; }
+@@ -2106,14 +2115,13 @@ export class MultiEditorTabsControl extends EditorTabsControl {
+ 			this._register(toDisposable(() => observer.disconnect()));
+ 			observer.observe(this.studioStrip);
+ 		}
+-		const { wrapTabs, pinnedTabsOnSeparateRow } = this.groupsView.partOptions;
+ 		const bounds = this.studioStrip.getBoundingClientRect();
+ 		// The free title bar extends across the auxiliary bar and any side panel.
+ 		// Intersect it with each actual group, including the last (or only) one.
+ 		const columns = this.groupsView.groups.map(group => ({ group, rect: group.element.getBoundingClientRect() }))
+ 			.filter(column => column.rect.width && column.rect.height).sort((a, b) => a.rect.left - b.rect.left);
+ 		const index = columns.findIndex(column => column.group === this.groupView);
+-		const docked = !wrapTabs && !pinnedTabsOnSeparateRow && bounds.height >= this.tabHeight && index >= 0 &&
++		const docked = singleRow && bounds.height >= this.tabHeight && index >= 0 &&
+ 			columns.every(({ rect }) => Math.abs(rect.top - columns[0].rect.top) < 1 && Math.min(rect.right, bounds.right) - Math.max(rect.left, bounds.left) >= 164);
+ 		this.tabsAndActionsContainer.classList.toggle('studio-title-tabs', docked);
+ 		this.tabsAndActionsContainer.classList.toggle('studio-column-divider', docked && index > 0);
+diff --git a/src/vs/workbench/browser/parts/media/studioMode.css b/src/vs/workbench/browser/parts/media/studioMode.css
+index 110ef9fee61e0c5ba31a4ba4c3ddef8dc34f4972..cacef6f8d0aba1ec8afeb707ad867742b371a835 100644
+--- a/src/vs/workbench/browser/parts/media/studioMode.css
++++ b/src/vs/workbench/browser/parts/media/studioMode.css
+@@ -19,8 +19,8 @@
+ .monaco-workbench.studio-project-window .studio-title-tabs > .editor-actions { margin-right: 0; padding-right: 0; }
+ .monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > .studio-title-tabs > .monaco-scrollable-element { align-self: center; height: calc(var(--editor-group-tab-height) + 8px) !important; }
+ /* IDE and Steam use the same native tab surfaces, but only IDE docks the strip in the title bar. */
+-.monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > :is(.studio-title-tabs, .studio-steam-editors .tabs-and-actions-container) { background-color: var(--vscode-titleBar-activeBackground) !important; }
+-.monaco-workbench.studio-project-window.modern-ui-connected-editor-tabs .part.editor > .content .editor-group-container > .title.tabs > :is(.studio-title-tabs, .studio-steam-editors .tabs-and-actions-container) .tabs-container > .tab:not(.active):not(.selected):not(:hover):not(.hovered):not(:focus-within) > .tab-fill {
++.monaco-workbench.studio-project-window .part.editor > .content .editor-group-container > .title > :is(.studio-title-tabs, .studio-instance-title-tabs) { background-color: var(--vscode-titleBar-activeBackground) !important; }
++.monaco-workbench.studio-project-window.modern-ui-connected-editor-tabs .part.editor > .content .editor-group-container > .title.tabs > :is(.studio-title-tabs, .studio-instance-title-tabs) .tabs-container > .tab:not(.active):not(.selected):not(:hover):not(.hovered):not(:focus-within) > .tab-fill {
+ 	inset-block: var(--vscode-strokeThickness);
+ }
+ .monaco-workbench .studio-project-account {
