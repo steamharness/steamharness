@@ -61,7 +61,7 @@ export function imagePreview(src: string, title: string) {
     else if (event.key === '0') { event.preventDefault(); event.stopPropagation(); fit = true; render(); }
   }, { signal: events.signal });
   viewport.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || viewport.dataset.pannable !== 'true') { return; }
+    if (event.target !== image || event.button !== 0 || viewport.dataset.pannable !== 'true') { return; }
     event.preventDefault(); viewport.focus({ preventScroll: true });
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop };
     viewport.classList.add('panning'); viewport.setPointerCapture(event.pointerId);
@@ -75,7 +75,10 @@ export function imagePreview(src: string, title: string) {
     drag = undefined; viewport.classList.remove('panning');
   };
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) { viewport.addEventListener(type, endDrag, { signal: events.signal }); }
-  image.addEventListener('load', render, { signal: events.signal });
+  image.addEventListener('load', () => {
+    viewport.style.aspectRatio = `${image.naturalWidth} / ${image.naturalHeight}`;
+    render();
+  }, { signal: events.signal });
   image.addEventListener('error', () => {
     image.hidden = true;
     const error = document.createElement('p'); error.className = 'error'; error.textContent = t('Unable to load image.'); stage.append(error);

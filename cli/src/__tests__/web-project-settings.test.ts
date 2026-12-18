@@ -85,6 +85,7 @@ it('centers the image controls between title and close and keeps the entire body
   Object.defineProperties(viewport, { clientWidth: { get: () => width }, clientHeight: { value: 400 } });
   Object.defineProperties(image, { naturalWidth: { value: 200 }, naturalHeight: { value: 100 } });
   image.dispatchEvent(new Event('load'));
+  expect(viewport.style.aspectRatio).toBe('200 / 100');
   expect([image.style.width, image.style.height, toolbar.querySelector('output')?.value]).toEqual(['600px', '300px', '300%']);
   click('Actual size', toolbar); expect(image.style.width).toBe('200px');
   width = 150; resize(); expect(image.style.width).toBe('200px'); expect(viewport.dataset.pannable).toBe('true');
@@ -96,6 +97,33 @@ it('centers the image controls between title and close and keeps the entire body
   expect(dialog.querySelector('[role=toolbar], .image-preview-viewport, h2[title]')).toBeNull();
   expect(disconnect).toHaveBeenCalledTimes(2);
   click('Close', dialog); expect(document.activeElement).toBe(trigger);
+});
+
+it('dismisses the image on the outer shade and letterboxing, but not on controls or a drag from the image', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const trigger = document.getElementById('project-info')!; trigger.focus();
+  const dialog = document.querySelector<HTMLDialogElement>('#project-information-dialog')!;
+  const press = (target: Element) => target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+  const release = (target: Element) => {
+    target.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  };
+  for (const selector of ['.image-preview-stage', '.image-preview-viewport', '.dialog-body', '.image-dialog']) {
+    dialogs.image('blob:preview', 'Screenshot');
+    const image = dialog.querySelector('img')!, shade = document.querySelector(selector)!;
+    const toolbar = dialog.querySelector('[role=toolbar]')!;
+    press(image); release(image); press(toolbar); release(toolbar);
+    expect(dialog.open).toBe(true);
+    press(image); release(shade);
+    press(shade); release(image);
+    expect(dialog.open).toBe(true);
+    press(shade); release(shade);
+    expect(dialog.open, selector).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  }
+  dialogs.plan('Continue');
+  const body = dialog.querySelector('.dialog-body')!;
+  press(body); release(body); expect(dialog.open).toBe(true);
 });
 
 it.each(['en', 'zh-CN'] as const)('shows file information instead of the image dialog in %s', language => {

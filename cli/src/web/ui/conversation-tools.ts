@@ -60,7 +60,26 @@ export class ConversationTools {
     this.title.id = 'conversation-dialog-title'; this.dialog.setAttribute('aria-labelledby', this.title.id);
     const header = document.createElement('header'); header.append(this.title, iconButton('close', t("Close"), () => this.close()));
     this.body.className = 'dialog-body'; this.dialog.append(header, this.body); document.body.append(this.dialog);
-    this.dialog.addEventListener('click', (event) => { if (event.target === this.dialog) { const rect = this.dialog.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) { this.close(); } } });
+    const imageShade = (event: MouseEvent) => {
+      // Touch browsers can retarget a tap in the gap to the nearby image.
+      const target = 'pointerType' in event && event.pointerType === 'touch'
+        ? document.elementFromPoint(event.clientX, event.clientY) : event.target;
+      return target === this.dialog || target === this.body
+        || target instanceof Element && target.matches('.image-preview-viewport, .image-preview-stage');
+    };
+    // A pan starting on the image can end on the viewport that captured the pointer.
+    let shadeClick = false;
+    this.dialog.addEventListener('pointerdown', event => { shadeClick = !!this.disposeImage && imageShade(event); });
+    this.dialog.addEventListener('pointerup', event => { shadeClick &&= imageShade(event); });
+    this.dialog.addEventListener('click', event => {
+      if (this.disposeImage) {
+        if (event.detail ? shadeClick : imageShade(event)) this.close();
+        return;
+      }
+      if (event.target !== this.dialog) return;
+      const rect = this.dialog.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) this.close();
+    });
     this.dialog.addEventListener('cancel', event => { event.preventDefault(); this.close(); });
     this.dialog.addEventListener('close', () => { if (!this.dialog.open) this.cleanup(); });
   }
