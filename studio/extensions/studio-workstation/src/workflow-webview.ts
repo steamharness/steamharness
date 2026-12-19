@@ -127,11 +127,12 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       const address=new URL(${literal(address.href)});address.searchParams.set('projectView',viewId);
       ${features?.botChats ? "address.searchParams.set('studioBotChats','1');" : ''}
       ${tracksConversation ? `
-      const previous=select?{id:selection.id,linked:true}:state.conversationView?.conversation;
+      const previous=select?{id:selection.id,linked:true,entry:selection.entry}:state.conversationView?.conversation;
       state.conversationView={id:viewId,conversation:validId(previous?.id)?previous:${conversationView === 'new' ? '{id:viewId,create:true}' : 'undefined'}};
       const target=state.conversationView.conversation;
       if(target){
         address.searchParams.set('conversationId',target.id);
+        if(target.entry===true)address.searchParams.set('entryConversation',target.id);
         if(target.linked===true)address.searchParams.set('studioConversation',target.id);
         else if(target.create===true)address.searchParams.set('createConversation','1');
       }

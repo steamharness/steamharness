@@ -269,6 +269,7 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
     chromeFor: () => ({ active: false }),
     projectOpeningHtml, revealProject, trackProjectOpening: load('trackProjectOpening', { opening }), findWorkspace: load('findWorkspace', { workspaces }),
     createProjectPanel: load('createProjectPanel', { vscode, projectDisplayName: project => project.name }),
+    projectConversationId: id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id),
     projectFrameHtml: (...args) => { frames.push(args); return args[0]; }, output: { appendLine: line => logs.push(line) },
     createWorkspace: (...args) => createWorkspace(...args),
     resolveProjectTab: async (_uri, entryId) => projects.find(project => project.entryId === entryId),
@@ -413,6 +414,24 @@ for (const language of ['en', 'zh-cn']) {
     assert.equal(f.launches.length, 0);
   });
 }
+
+test('a Bot card restores only the registered conversation and never creates a replacement', async () => {
+  const f = workspaceFixture({assistant:true}), project = f.projects[0];
+  const sidebar = f.makePanel('studio.developerAssistant'); delete sidebar.reveal;
+  await f.createWorkspace(project,undefined,sidebar);
+  const conversationId = '4b42523f-f46f-45a5-a424-ec524b153b4c';
+  const open = {type:'workflow-open-entry',version:1,projectId:project.id,entryId:'agent',conversationId};
+  sidebar.receive({...open,projectId:'other'});
+  sidebar.receive({...open,entryId:'workflow'});
+  sidebar.receive({...open,conversationId:'../bad'});
+  sidebar.receive(open);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.frames.length,2);
+  assert.equal(f.frames[1][7],'restore');
+  assert.equal(f.frames[1][11].id,conversationId);
+  assert.equal(f.frames[1][11].entry,true);
+  for (const panel of f.panels) panel.dispose();
+});
 
 test('a Bot run card opens only a registered Workflow with the original run selected', async () => {
   const f = workspaceFixture({assistant:true}), project = f.projects[0];

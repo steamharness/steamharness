@@ -410,9 +410,10 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         if (!closed) externalProjects.set(projectWindowKey(target), target);
         return target;
       };
-      const openHostedEntry = (entryId: string, runId?: string) => resolveHostedEntry(entryId).then(target => {
+      const openHostedEntry = (entryId: string, runId?: string, chatId?: string) => resolveHostedEntry(entryId).then(target => {
         if (runId !== undefined && (target.projectType !== 'workflow' || typeof runId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(runId))) throw new Error(t('Unable to open the resource.'));
-        if (!closed) return createWorkspace(target, undefined, undefined, undefined, undefined, true, target.projectType === 'bot' ? 'new' : undefined, undefined, undefined, undefined,runId);
+        if (chatId !== undefined && (target.projectType !== 'bot' || !projectConversationId(chatId))) throw new Error(t('Unable to open the resource.'));
+        if (!closed) return createWorkspace(target, undefined, undefined, undefined, undefined, true, chatId ? 'restore' : target.projectType === 'bot' ? 'new' : undefined, chatId, undefined, undefined,runId);
       });
       let remounting: Promise<void> | undefined;
       const remount = (): Promise<void> => {
@@ -550,7 +551,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           return;
         }
         if (message?.type === 'workflow-open-entry' && message.version === 1 && message.projectId === project.id && typeof message.entryId === 'string') {
-          void openHostedEntry(message.entryId,message.runId).catch(error => {
+          void openHostedEntry(message.entryId,message.runId,message.conversationId).catch(error => {
             if (error instanceof Error && error.name === 'AbortError') return;
             output.appendLine(`Project window: ${String(error)}`);
             if (!closed) void vscode.window.showErrorMessage(t('Unable to open the project window: {0}', error instanceof Error ? error.message : String(error)));
@@ -590,7 +591,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         if (account.platform && message?.type === 'workflow-account' && message.version === 1) { account.open(); }
         else if (!clipboardBinding.receive(message) && !resourceBinding.receive(message) && !pickerBinding.receive(message) && !pathOpenBinding.receive(message) && !browserOpenBinding.receive(message) && !downloadBinding.receive(message) && !fileIconsBinding.receive(message)) { traceBinding.receive(message); }
       }));
-      let selection = conversationId ? { id: conversationId, revision: globalThis.crypto.randomUUID() } : undefined;
+      let selection = conversationId ? { id: conversationId, revision: globalThis.crypto.randomUUID(), ...(toolTab && conversationView === 'restore' && {entry:true}) } : undefined;
       let frameLoaded = false, botPanelPending: BotManagementPanel | undefined;
       const openBotPanel = (target: BotManagementPanel) => {
         if (closed || project.projectType !== 'bot' || launcher.previewWeb || vscode.env.remoteName) return;
