@@ -24,7 +24,7 @@ function readHistory(file: string, scope: Scope, sources: BotChatSource[], previ
 const valid = (target: TargetInput) => typeof target?.uri === 'string' && (target.entryId === undefined || typeof target.entryId === 'string')
   && (target.projectId === undefined || typeof target.projectId === 'string');
 
-export function createBotChatRuntime(worker: string, captureScope: () => Promise<Scope>, options: TargetOptions): NonNullable<Launcher['botChats']> {
+export function createBotChatRuntime(worker: string, captureScope: () => Promise<Scope>, options: TargetOptions, kind: 'bot' | 'workflow' = 'bot'): NonNullable<Launcher['botChats']> {
   const current = (scope: Scope, owner: unknown) => !scope.lifetime.signal.aborted && vscode.workspace.isTrusted && (scope.workspace?.owner ?? null) === owner;
   const history = new WeakMap<Scope, Map<string, Summary[number]>>();
   return {
@@ -37,9 +37,9 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
         if (!current(scope, owner)) return;
         await Promise.all(targets.slice(offset, offset + 12).map(async target => {
           if (!valid(target)) return;
-          const binding = await readBinding(target, options).catch(() => undefined);
+          const binding = await readBinding(target, options, kind).catch(() => undefined);
           if (!binding || binding === 'untrusted') { blocked.push(target); return; }
-          sources.push({ uri: target.uri, directory: binding.canonical, ...binding.bot, instanceId: binding.instanceId });
+          sources.push({ kind, uri: target.uri, directory: binding.canonical, ...binding.bot, instanceId: binding.instanceId });
         }));
       }
       sources.sort((a, b) => a.uri.localeCompare(b.uri) || a.entryId.localeCompare(b.entryId));
@@ -56,12 +56,12 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
     async resolve(input, inspect, signal) {
       const scope = await captureScope();
       if (!valid(input) || !current(scope, input.owner)) return;
-      const binding = await readBinding(input, options);
+      const binding = await readBinding(input, options, kind);
       if (!binding || binding === 'untrusted') return;
       const { canonical, bot, instanceId } = binding;
       const check = async () => {
         if (signal.aborted || !current(scope, input.owner)) return false;
-        const next = await readBinding(input, options);
+        const next = await readBinding(input, options, kind);
         return !!next && next !== 'untrusted' && next.canonical === canonical && next.directory === binding.directory
           && next.bot.entryId === bot.entryId && next.bot.projectId === bot.projectId && next.instanceId === instanceId
           && next.release === binding.release && current(scope, input.owner) && !signal.aborted;
@@ -69,7 +69,7 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
       if (signal.aborted || !current(scope, input.owner)) return;
       const project = instanceId ? await vscode.commands.executeCommand<Project>('studio.internalInspectFolderBotChat', input.uri, input.owner)
         : (await inspect([canonical], { signal })).projects.find(p => p.id === bot.projectId && p.entryId === bot.entryId);
-      if (!project || project.projectType !== 'bot' || project.id !== bot.projectId || project.entryId !== bot.entryId
+      if (!project || project.projectType !== kind || project.id !== bot.projectId || project.entryId !== bot.entryId
         || project.folderBot?.id !== instanceId || project.folderPath !== canonical || !await check()) return;
       return { project: { ...project, uri: input.uri }, check };
     },

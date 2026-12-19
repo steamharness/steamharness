@@ -3,13 +3,14 @@ import type { AddressInfo } from 'node:net';
 
 // Keep the pinned project runtime and its checks. Adapt only the legacy entry page.
 const appearanceAsset = '/studio-project-appearance.js';
-export async function startLegacyLocalFrame(origin: URL, hideAccount = true, appearanceScript?: Buffer, chat?: { script: Buffer; style: Buffer }): Promise<{ port: number; dispose(): void }> {
+export async function startLegacyLocalFrame(origin: URL, hideAccount = true, appearanceScript?: Buffer, chat?: { script: Buffer; style: Buffer; workflow?: boolean }): Promise<{ port: number; dispose(): void }> {
   if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' || !origin.port) throw new Error('Invalid local CLI address.');
   // The caller remaps its frame URL to this listener after startup.
   const { hostname, port } = origin;
+  const entryAsset = `${origin.pathname}assets/${chat?.workflow ? 'workflow-workspace' : 'workflow-ui'}`;
   const server = createServer((incoming, outgoing) => {
     const pathname = incoming.url?.split('?', 1)[0] ?? '';
-    if (chat && incoming.method === 'GET' && (pathname === `${origin.pathname}assets/workflow-ui.js` || pathname === `${origin.pathname}assets/workflow-ui.css`)) {
+    if (chat && incoming.method === 'GET' && (pathname === `${entryAsset}.js` || pathname === `${entryAsset}.css`)) {
       const script = pathname.endsWith('.js');
       outgoing.writeHead(200, { 'content-type': script ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8',
         'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });

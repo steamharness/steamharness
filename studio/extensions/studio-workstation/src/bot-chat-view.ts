@@ -11,10 +11,11 @@ type Mount = (project: Project, view: vscode.WebviewView, signal: AbortSignal, c
 
 export class ChatUpgradeRequired extends Error {}
 
-export function registerBotChatView(launcher: Launcher, mount: Mount): vscode.Disposable {
-  const runtime = launcher.botChats!;
-  return vscode.Disposable.from(vscode.commands.registerCommand('studio.internalListBotChats', runtime.list),
-    vscode.window.registerWebviewViewProvider('studio.launchpadBotChat', {
+export function registerBotChatView(launcher: Launcher, mount: Mount, kind: 'bot' | 'workflow' = 'bot'): vscode.Disposable {
+  const workflow = kind === 'workflow';
+  const runtime = workflow ? launcher.workflowWorkbench! : launcher.botChats!;
+  return vscode.Disposable.from(vscode.commands.registerCommand(workflow ? 'studio.internalListWorkflowRuns' : 'studio.internalListBotChats', runtime.list),
+    vscode.window.registerWebviewViewProvider(workflow ? 'studio.launchpadWorkflow' : 'studio.launchpadBotChat', {
       async resolveWebviewView(view, context, token) {
         const input = context.state as Parameters<typeof runtime.resolve>[0] & { request: string; conversationId?: string; create?: boolean };
         if (!projectConversationId(input?.request)) return;
@@ -30,7 +31,7 @@ export function registerBotChatView(launcher: Launcher, mount: Mount): vscode.Di
         const fail = (reason: string) => {
           if (lifetime.signal.aborted) return;
           stop();
-          void Promise.resolve(vscode.commands.executeCommand('studio.internalBotChatFailed', input.request, reason)).catch(() => undefined);
+          void Promise.resolve(vscode.commands.executeCommand(workflow ? 'studio.internalWorkflowFailed' : 'studio.internalBotChatFailed', input.request, reason)).catch(() => undefined);
         };
         const subscription = view.onDidDispose(stop);
         const cancelled = token.onCancellationRequested(stop);
@@ -38,14 +39,14 @@ export function registerBotChatView(launcher: Launcher, mount: Mount): vscode.Di
           if (token.isCancellationRequested) { stop(); return; }
           if (input.conversationId !== undefined && !projectConversationId(input.conversationId)) { fail('missing'); return; }
           const target = await runtime.resolve(input, launcher.inspect, lifetime.signal);
-          if (!target || lifetime.signal.aborted) { fail('missing'); return; }
+          if (!target || target.project.projectType !== kind || lifetime.signal.aborted) { fail('missing'); return; }
           const preview: BotChatPreview = async resource => {
             if (lifetime.signal.aborted || !view.visible) throw new Error(t('Unable to open the resource.'));
-            const column = await vscode.commands.executeCommand<number>('studio.internalBotChatPreview', input.request, resource);
+            const column = await vscode.commands.executeCommand<number>(workflow ? 'studio.internalWorkflowPreview' : 'studio.internalBotChatPreview', input.request, resource);
             if (!column || lifetime.signal.aborted || !view.visible) throw new Error(t('Unable to open the resource.'));
             return column;
           };
-          running = await mount(target.project, view, lifetime.signal, input.conversationId, input.create === true && !input.conversationId, preview);
+          running = await mount(target.project, view, lifetime.signal, workflow ? undefined : input.conversationId, !workflow && input.create === true && !input.conversationId, preview);
           if (lifetime.signal.aborted) { await running.dispose(); return; }
           void running.closed.then(() => fail('closed'));
           const recheck = async () => {

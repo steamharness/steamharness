@@ -345,11 +345,13 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     try {
       const localAddress = new URL(session.ready.url);
       const botChats = sidebar?.viewType === 'studio.launchpadBotChat';
-      if (botChats && session.ready.studioBotChatsVersion !== 1) {
+      const workflowWorkbench = sidebar?.viewType === 'studio.launchpadWorkflow';
+      const workbenchVersion = workflowWorkbench ? session.ready.studioWorkflowWorkbenchVersion : session.ready.studioBotChatsVersion;
+      if ((botChats || workflowWorkbench) && workbenchVersion !== 1) {
         const ready = session.ready;
-        if (!launcher.startLegacyLocalFrame || ready.studioBotChatsVersion !== undefined || ready.studioDetachProtocolVersion !== 1
+        if (!launcher.startLegacyLocalFrame || workbenchVersion !== undefined || ready.studioDetachProtocolVersion !== 1
           || ready.projectAppearanceProtocolVersion !== 3 || !['0.2.20', '0.2.21'].includes(ready.installedCliVersion ?? '')) throw new ChatUpgradeRequired();
-        const adapter = await launcher.startLegacyLocalFrame(new URL(localAddress), { hideAccount: false, projectAppearance: false, botChat: true });
+        const adapter = await launcher.startLegacyLocalFrame(new URL(localAddress), { hideAccount: false, projectAppearance: false, botChat: botChats, workflowWorkbench });
         if (closed) { adapter.dispose(); throw new Error('Workflow workspace has closed.'); }
         listeners.push(adapter);
         chatPort = adapter.port; localAddress.port = String(chatPort);
@@ -621,7 +623,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const renderFrame = () => {
         previousAppearance = readAppearance();
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { botChats, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { botChats, workflowWorkbench, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;
@@ -796,6 +798,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   };
   void sidebar.start(assistant, () => provider.projects, mountBot);
   if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot));
+  if (launcher.workflowWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'workflow'));
   const mode = new StudioModeController(context, output, account.platform);
   const trace = new TraceView(context, openProject, output);
   const prepareProjectReplacement = async (uri: string, signal: AbortSignal, scope: ProjectReplacementScope): Promise<vscode.Disposable> => {

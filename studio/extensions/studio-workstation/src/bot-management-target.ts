@@ -35,7 +35,7 @@ async function releaseStamp(directory: string): Promise<string | undefined> {
   }
 }
 
-export async function readBinding(input: TargetInput, options: TargetOptions) {
+export async function readBinding(input: TargetInput, options: TargetOptions, kind: 'bot' | 'workflow' = 'bot') {
   const { uri, projectId, entryId } = input;
   // An unregistered source has an empty declared ID. The filesystem reader supplies its local identity.
   if (uri.length > 16_384 || entryId !== undefined && !isProjectEntryId(entryId)
@@ -44,6 +44,7 @@ export async function readBinding(input: TargetInput, options: TargetOptions) {
   if (resource.protocol !== 'file:' || resource.host || resource.search || resource.hash) return;
   const filename = fileURLToPath(resource);
   const workspaceFile = filename.toLowerCase().endsWith('.code-workspace');
+  if (workspaceFile && kind !== 'bot') return;
   const managed = workspaceFile ? await options.resolveManaged?.(uri) : undefined;
   if ((workspaceFile && !managed) || (managed && entryId !== undefined && entryId !== managed.entryId)) return;
   const directory = managed && await realpath(managed.directory);
@@ -55,7 +56,7 @@ export async function readBinding(input: TargetInput, options: TargetOptions) {
   if (!builtin && !await options.trusted(canonical)) return 'untrusted' as const;
   const manifest = await readProjectDeclarationFromDirectory(canonical);
   const entry = manifest.entries.find(item => item.entryId === (managed?.entryId ?? entryId ?? manifest.defaultEntry));
-  if (!entry || entry.type !== 'bot' || entry.webApp || (projectId && manifest.projectId !== projectId.toLowerCase())
+  if (!entry || entry.type !== kind || entry.webApp || (projectId && manifest.projectId !== projectId.toLowerCase())
     || (managed && (managed.projectId !== manifest.projectId || manifest.defaultEntry !== entry.entryId || entry.folderContext !== true))) return;
 
   return { canonical, directory, instanceId: managed?.instanceId, name: managed?.name ?? entry.name,

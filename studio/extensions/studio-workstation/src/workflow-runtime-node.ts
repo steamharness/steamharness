@@ -390,6 +390,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   return {
     available: true,
     botChats: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget) : undefined,
+    workflowWorkbench: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'workflow') : undefined,
     runtimeDependencies: !localProjectHost ? undefined : {
       bundleDirectory: runtimePackageDirectory && path.isAbsolute(runtimePackageDirectory) ? runtimePackageDirectory : undefined,
       inspect: (candidate, signal) => inspectRuntimeDependencies(candidate, runtimePackageDirectory, AbortSignal.any([signal, controller.signal]), runtimeNpmLatest),
@@ -406,7 +407,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     startLegacyLocalFrame: async (origin, options) => {
       const asset = (name: string) => readFile(path.join(context.extensionUri.fsPath, 'dist', name));
       return startLegacyLocalFrame(origin, options.hideAccount, options.projectAppearance ? await asset('project-appearance-ui.js') : undefined,
-        options.botChat ? { script: await asset('bot-chat-ui.js'), style: await asset('bot-chat-ui.css') } : undefined);
+        options.workflowWorkbench ? { workflow: true, script: await asset('workflow-workbench-ui.js'), style: await asset('workflow-workbench-ui.css') }
+          : options.botChat ? { script: await asset('bot-chat-ui.js'), style: await asset('bot-chat-ui.css') } : undefined);
     },
     downloadDirectory: path.join(userHomeDirectory(), 'Downloads'),
     nodeRuntime: async () => {

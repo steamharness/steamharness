@@ -11,6 +11,39 @@ register();
 const { localEntryDirectory } = await import('@steamharness/project-manifest/node');
 const { readBotChats } = await import('../extensions/studio-workstation/src/bot-chat-history.ts');
 
+test('Workflow Workbench reads only run metadata, routes live runs by directory and keeps Bot history separate', async t => {
+  const storage = await mkdtemp(path.join(tmpdir(), 'studio-workflow-list-'));
+  t.after(() => rm(storage, { recursive: true, force: true }));
+  const projectId = randomUUID(), run = randomUUID(), pinned = randomUUID(), waiting = randomUUID(), failed = randomUUID(), chat = randomUUID();
+  const source = { projectId, entryId: 'build', kind: 'workflow', directory: '/src', uri: 'file:///src' };
+  const release = { ...source, directory: '/release', uri: 'file:///release' };
+  const root = localEntryDirectory(storage, projectId, 'build');
+  await mkdir(path.join(root, 'runtime'), { recursive: true });
+  const db = new DatabaseSync(path.join(root, 'runtime', 'history.sqlite'));
+  db.exec('CREATE TABLE history(kind TEXT,key TEXT,deleted INTEGER,record TEXT)');
+  const insert = (key, state, kind = 'run', deleted = 0) => db.prepare('INSERT INTO history VALUES(?,?,?,?)').run(kind, key, deleted,
+    JSON.stringify({ state: { title: 'Build', params: { token: 'private' }, logs: 'private output', ...state } }));
+  insert(pinned, { createdAt: 1, pinnedAt: 50, status: 'success' });
+  insert(run, { createdAt: 40, status: 'running' });
+  insert(waiting, { createdAt: 30, pendingInput: { secret: 'private' }, status: 'waiting_for_input' });
+  insert(failed, { createdAt: 20, status: 'failed' });
+  insert(chat, { createdAt: 80 }, 'conversation');
+  insert(randomUUID(), { createdAt: 90 }, 'run', 1);
+  db.close();
+  const now = Date.now();
+  await mkdir(path.join(root, 'activity'));
+  await writeFile(path.join(root, 'activity', `${randomUUID()}.json`), JSON.stringify({ version: 1, projectId, entryId: 'build', pid: process.pid,
+    projectDirectory: release.directory, updatedAt: now, runs: [{ id: run, status: 'running', changedAt: now }] }));
+  const [workflow, bot] = await readBotChats({ storage, sources: [source, release, { ...source, kind: 'bot' }] });
+  assert.deepEqual(workflow.sessions.map(row => row.id), [pinned, run, waiting, failed]);
+  assert.deepEqual(workflow.sessions.map(row => row.status), [undefined, 'running', 'waiting', 'failed']);
+  assert.equal(workflow.sessions[1].executingUri, release.uri);
+  assert.deepEqual(bot.sessions.map(row => row.id), [chat]);
+  assert.doesNotMatch(JSON.stringify(workflow), /private/);
+  const [visible] = await readBotChats({ storage, sources: [source], previous: new Map([[workflow.key, workflow.revision]]) });
+  assert.deepEqual(visible.sessions.map(row => row.id), [pinned, waiting, failed]);
+});
+
 test('Bot tree separates instances and entries, deduplicates shared copies and ignores stale leases without reading message bodies', async t => {
   const storage = await mkdtemp(path.join(tmpdir(), 'studio-chat-list-'));
   t.after(() => rm(storage, { recursive: true, force: true }));

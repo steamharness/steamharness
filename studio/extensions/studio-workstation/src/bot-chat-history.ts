@@ -7,6 +7,7 @@ import { projectConversationId } from './workflow-webview';
 
 export interface BotChatSource {
   uri: string; directory: string; projectId: string; entryId: string; instanceId?: string;
+  kind?: 'bot' | 'workflow';
 }
 interface ChatSummary {
   id: string; title: string; updatedAt: number; pinnedAt: number; im: boolean;
@@ -17,13 +18,14 @@ interface ChatSummary {
 export async function readBotChats({ storage, sources, previous }: { storage: string; sources: BotChatSource[]; previous?: Map<string, string> }) {
   const groups = new Map<string, BotChatSource[]>();
   for (const source of sources) {
-    const key = JSON.stringify([source.projectId, source.entryId, source.instanceId]);
+    const key = JSON.stringify([source.kind ?? 'bot', source.projectId, source.entryId, source.instanceId]);
     const group = groups.get(key) ?? [];
     group.push(source);
     groups.set(key, group);
   }
   return Promise.all([...groups].map(async ([key, copies]) => {
     const { projectId, entryId, instanceId } = copies[0];
+    const workflow = copies[0].kind === 'workflow';
     const uris = copies.map(copy => copy.uri);
     const root = localEntryDirectory(storage, projectId, entryId, instanceId ? { instanceId } : undefined);
     try {
@@ -33,10 +35,11 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
         const uri = instanceId || !lease.directory && copies.length === 1 ? uris[0]
           : copies.find(copy => directoryKey(copy.directory) === lease.directory)?.uri;
         for (const run of lease.runs) {
-          if (!run.sessionId) continue;
+          const id = workflow ? run.id : run.sessionId;
+          if (!id) continue;
           const previous = latest.get(run.id);
           if (previous && (previous.at > run.changedAt || previous.at === run.changedAt && !previous.running)) continue;
-          latest.set(run.id, { id: run.sessionId, at: run.changedAt, running: run.running, waiting: run.waiting, uri });
+          latest.set(run.id, { id, at: run.changedAt, running: run.running, waiting: run.waiting, uri });
         }
       }
       const live = new Map<string, { uri?: string; waiting: boolean }>();
@@ -55,7 +58,11 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
       // Project history can contain large traces, credentials and draft attachments.
       // Only scalar presentation fields leave this read-only worker.
       const sessions = await readDatabase<ChatSummary[]>(storage, file, [], db => {
-        const rows = db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
+        const rows = workflow ? db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
+          json_extract(record,'$.state.pinnedAt') AS pinned, json_extract(record,'$.state.createdAt') AS created,
+          json_extract(record,'$.state.status') AS status, json_type(record,'$.state.pendingInput') AS pending
+          FROM history WHERE kind='run' AND deleted=0 AND json_valid(record)`).all()
+          : db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
           json_extract(record,'$.state.origin') AS origin, json_extract(record,'$.state.pinnedAt') AS pinned,
           json_extract(record,'$.state.updatedAt') AS updated, json_extract(record,'$.state.createdAt') AS created,
           json_extract(record,'$.messages[#-1].value.status') AS status,
@@ -68,10 +75,11 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           // A shared history can be executing in a copy that wasn't added to Bot chats.
           // Never reopen a live turn in a different runtime just because it is the only visible copy.
           if (active && !active.uri) return [];
+          const failed = row.status === 'failed' || workflow && (row.status === 'timed_out' || row.status === 'interrupted');
           return [{ id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
             pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,
             status: active?.waiting || row.pending === 'object' ? 'waiting' : active ? Number(row.background) > 0 ? 'background' : 'running'
-              : row.status === 'failed' ? 'failed' : undefined }];
+              : failed ? 'failed' : undefined }];
         }).sort((a, b) => b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt);
       });
       return { key, uris, projectId, entryId, sessions, revision };

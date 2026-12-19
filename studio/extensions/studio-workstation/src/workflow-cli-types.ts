@@ -13,6 +13,7 @@ export interface WebReady {
   type: 'ready'; protocolVersion: number; hostProtocolVersion: number; url: string;
   assistantProtocolVersion?: number;
   studioBotChatsVersion?: number;
+  studioWorkflowWorkbenchVersion?: number;
   installedCliVersion?: string;
   studioDetachProtocolVersion?: number;
   localStorageVersion?: number;
@@ -70,6 +71,7 @@ export interface WebSession {
 }
 export interface Launcher {
   available: boolean;
+  workflowWorkbench?: Launcher['botChats'];
   botChats?: {
     list(owner: unknown, targets: import('./bot-management-target').TargetInput[]): Promise<unknown>;
     resolve(input: import('./bot-management-target').TargetInput & { owner: string | null }, inspect: Launcher['inspect'], signal: AbortSignal): Promise<{ project: Project; check(): Promise<boolean> } | undefined>;
@@ -120,7 +122,7 @@ export interface Launcher {
   updateAnalysisProjects?(projects: Project[]): void;
   holdProjectReplacement?(directory: string, signal: AbortSignal, scope: import('./workflow-process-ipc').ProjectReplacementScope): Promise<{ dispose(): void }>;
   start(project: Project, surface: 'editor' | 'assistant', signal?: AbortSignal, options?: { resourceProjects?: string[]; embedded?: boolean; background?: boolean; backgroundBotCredentials?: BackgroundBotCredentialAccess }): Promise<WebSession>;
-  startLegacyLocalFrame?(origin: URL, options: { hideAccount: boolean; projectAppearance: boolean; botChat?: boolean }): Promise<{ port: number; dispose(): void }>;
+  startLegacyLocalFrame?(origin: URL, options: { hideAccount: boolean; projectAppearance: boolean; botChat?: boolean; workflowWorkbench?: boolean }): Promise<{ port: number; dispose(): void }>;
   cliEntry(projectDir: string): Promise<string>;
   dispose(): void;
 }

@@ -10,6 +10,29 @@ const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/
 const module = { exports: {} };
 runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, URL, globalThis: { crypto: webcrypto } });
 
+test('only a Workflow Workbench frame may publish its own run, idle form and flush receipts', () => {
+  const id = webcrypto.randomUUID(), flushed = webcrypto.randomUUID(), origin = 'http://127.0.0.1:3000';
+  for (const workflowWorkbench of [true, false]) {
+    const html = module.exports.projectFrameHtml(`${origin}/entries/build/`, 'Workflow', 'file:///project', 'light', 'nonce', 'en',
+      undefined, undefined, false, false, true, undefined, { workflowWorkbench });
+    const posted = [];
+    const dom = new JSDOM(html, { runScripts: 'dangerously', url: 'https://studio.test/', beforeParse(window) {
+      window.acquireVsCodeApi = () => ({ postMessage: message => posted.push(message), setState() {} });
+    } });
+    try {
+      const frame = dom.window.document.querySelector('iframe'), url = new URL(frame.src);
+      assert.equal(url.searchParams.has('studioWorkflowWorkbench'), workflowWorkbench);
+      assert.equal(url.searchParams.has('studioBotChats'), false);
+      const send = (target, from = origin, source = frame.contentWindow) => dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source, origin: from,
+        data: { type: 'workflow-workbench', version: 1, id: target, busy: !!target, flushed, logs: 'private' } }));
+      send(id, 'https://other.test'); send(id, origin, dom.window); send('invalid'); send(undefined); send(id);
+      assert.deepEqual(posted.filter(m => m.type === 'workflow-workbench').map(m => ({ ...m })), workflowWorkbench ? [
+        { type: 'workflow-workbench', id: undefined, busy: false, flushed }, { type: 'workflow-workbench', id, busy: true, flushed },
+      ] : []);
+    } finally { dom.window.close(); }
+  }
+});
+
 test('launchpad only accepts conversation and draft receipts from the selected CLI frame', () => {
   const id = webcrypto.randomUUID(), flushed = webcrypto.randomUUID();
   for (const botChats of [true, false]) {

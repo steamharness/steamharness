@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "launchpadWorkflows": { "manualMembership": true, "commandCenterPicker": true, "includeBuiltinsByDefault": true, "visibleRuns": 5 },
   "launchpadBotChats": { "manualMembership": true, "inlinePicker": true, "commandCenterPicker": true, "includeBuiltinsByDefault": true, "visibleConversations": 5 },
   "projectWindowActions": [
     "studio.library.open",
@@ -72,6 +73,10 @@
     "studio.launchpadBotChat",
     "studio.internalListBotChats",
     "studio.internalBotChatPreview",
+    "studio.launchpadWorkflow",
+    "studio.internalListWorkflowRuns",
+    "studio.internalWorkflowPreview",
+    "workflow-workbench",
     "workflow-bot-chat",
     "im",
     "social"
