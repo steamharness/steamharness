@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "b9f39227decbfd87cf92d11801248fd573e4c66e",
+  "commit": "09f5d42c22a826b3d16890b3568608e06211521a",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -283,6 +283,7 @@
     "0286-studio-bot-command-center.patch": "1f3ec1fe21f1cff7b613205f6447018ff6e3845f196406a82b7e29440a5b7488",
     "0287-studio-bot-workbench-label.patch": "feb52acc1ca20347383f79fa345390f7a9a75beb1b18c295a69b92f55eb20957",
     "0288-studio-workflow-workbench.patch": "9f885acfb32a0bea0609041800da2fe401e472ae3351787d99a135fc8ee3e990",
-    "0289-studio-workflow-run-status.patch": "ff660c1d78a6b09a6f7418d61074517f03efb561a4430dc72c49b469ecc0600b"
+    "0289-studio-workflow-run-status.patch": "ff660c1d78a6b09a6f7418d61074517f03efb561a4430dc72c49b469ecc0600b",
+    "0290-studio-kanban-workbench.patch": "e971a253292c27bd255b1ca8f0b78c7ea803510962d7080bd7d6a786e35c7e09"
   }
 }
