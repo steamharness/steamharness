@@ -37,7 +37,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const commands={async executeCommand(id,owner,targets){
     if(id==='studio.internalListKanbanBoards'){
       boardRequests.push(targets);
-      return {groups:targets.map(({uri,projectId,entryId='main'})=>({key:uri+'#'+entryId,uris:[uri],projectId,entryId,sessions:[]})),blocked:[]};
+      if(window.failBoardList) throw Error('Board catalogue unavailable');
+      const blocked=targets.filter(item=>window.blockedBoards?.includes(item.entryId));
+      return {groups:targets.filter(item=>!blocked.includes(item)).map(({uri,projectId,entryId='main'})=>({key:uri+'#'+entryId,uris:[uri],projectId,entryId,sessions:[]})),blocked};
     }
     if(id==='studio.internalListBotChats'||id==='studio.internalListWorkflowRuns'){
     const workflow=id==='studio.internalListWorkflowRuns';
@@ -125,9 +127,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.resetOwner=()=>{for(const g of groups)g.sessions=[];view.update(state);};
   window.libraryDetail=(uri=folder.uri)=>view.select('library',uri);
   window.kanbanFixture=()=>{
-    const builtin={...assistant,uri:'file:///builtin-board',projectType:'kanban',name:'Builtin board'};
+    const builtin={...assistant,uri:'file:///builtin-board',projectType:'kanban',name:'Builtin board',entries:[{type:'kanban',entryId:'main',name:'Dashboard'}]};
     const mixed={...source,entries:[...source.entries,...['overview','tasks'].map(entryId=>({type:'kanban',entryId,name:entryId})),{type:'kanban',entryId:'offline',name:'Disabled',available:false}]};
-    const board={...builtin,builtin:false,uri:'file:///board',name:'Standalone',projectId:crypto.randomUUID()};
+    const board={...builtin,builtin:false,uri:'file:///board',name:'Standalone',entries:undefined,projectId:crypto.randomUUID()};
     view.update({...state,recent:[mixed,board,folder,...['missing','remote','previewOnly','managed'].map(flag=>({...board,uri:board.uri+flag,[flag]:true}))],builtinProjects:[assistant,builtin]});
     view.select('kanban');
   };
@@ -569,17 +571,41 @@ try {
     await boards.locator('[data-board="file:///builtin-board#main"]').waitFor();
     await boards.locator('.lp-chat-placeholder').waitFor({state:'hidden'});
     assert.equal(await boardRail.locator('.lp-index-row').count(),1);
+    assert.equal(await boardRail.locator('.lp-project-name').textContent(),'Builtin board');
+    await boardRail.locator('input').fill('Dashboard');
+    assert.equal(await boardRail.locator('.lp-index-row').count(),1,'the original entry name stays searchable');
+    await boardRail.locator('input').fill('');
     assert.equal(await boards.locator('.lp-chat-history,.lp-quick-filter,.lp-chat-more,.lp-chat-link').count(),0);
     await boardRail.locator('.lp-chat-add').click();
     assert.deepEqual(await page.evaluate(()=>botPick.items.map(item=>item.label)),['Research · overview','Research · tasks','Standalone']);
-    await page.evaluate(()=>botPick.choose(botPick.items[1]));
+    await page.evaluate(()=>{window.failBoardList=true;botPick.choose(botPick.items[1]);});
+    const retryBoards=boardRail.getByRole('button',{name:lang==='zh-cn'?'重新加载看板':'Retry loading boards'});
+    await retryBoards.waitFor();
+    assert.equal(await activeBoard.getAttribute('data-board'),'file:///builtin-board#main');
+    await page.evaluate(()=>{window.failBoardList=false;});
+    await retryBoards.click();
     await boards.locator('[data-board="file:///source#tasks"]').waitFor();
+    await retryBoards.waitFor({state:'hidden'});
     await boardRail.locator('.lp-chat-workspace').click();
     assert.deepEqual(await page.evaluate(()=>actions.at(-1)),['workspace','file:///source','tasks',undefined]);
     await page.evaluate(()=>libraryDetail('file:///source'));
     await page.locator('[data-key="kanban:file:///source"]').click();
     assert.deepEqual(await page.evaluate(()=>botPick.items.map(item=>item.id)),['overview','tasks']);
     await page.evaluate(()=>botPick.choose(botPick.items[0]));
+    await boards.locator('[data-board="file:///source#overview"]').waitFor();
+    await page.evaluate(()=>{window.blockedBoards=['overview','tasks'];});
+    await page.locator('#lp-tab-workflows').click();
+    await page.locator('#lp-tab-kanban').click();
+    const locked=boardRail.locator('.lp-chat-blocked');
+    await locked.first().waitFor();
+    assert.deepEqual(await locked.allTextContents(),['Research · overview','Research · tasks']);
+    await boardRail.locator('input').fill('tasks');
+    assert.deepEqual(await locked.allTextContents(),['Research · tasks']);
+    await boardRail.locator('input').fill('');
+    await page.evaluate(()=>{window.blockedBoards=[];});
+    await page.locator('#lp-tab-workflows').click();
+    await page.locator('#lp-tab-kanban').click();
+    await boardRail.locator('[data-entry=overview]').click();
     await boards.locator('[data-board="file:///source#overview"]').waitFor();
     await boardRail.locator('input').fill('tasks');
     assert.equal(await boardRail.locator('.lp-index-row').count(),1);
@@ -588,17 +614,25 @@ try {
     await page.locator('#lp-tab-workflows').click();
     await page.locator('#lp-tab-kanban').click();
     assert.equal(await activeBoard.getAttribute('data-board'),'file:///source#tasks');
-    assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='boardMount').length),3,'returning to either entry reuses the existing page');
+    assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='boardMount').length),5,'only the two boards that lost access were remounted');
     await boardRail.locator('[data-entry=tasks]').click({button:'right'});
     await page.evaluate(()=>chatMenu.find(item=>item.id==='studio.kanban.removeKanban').run());
     await boardRail.locator('[data-entry=tasks]').waitFor({state:'detached'});
     await boards.locator('[data-board="file:///source#overview"]').waitFor();
     assert.equal(await page.evaluate(()=>boardPages.has('file:///source#tasks')),false);
-    for (const width of [820,360]) {
+    for (const width of [820,520,519,481,480,360,320]) {
       await page.setViewportSize({width,height:720});
       await checkNavigation();
       assert.equal(await page.locator('.lp-tabs').evaluate(tabs=>tabs.scrollWidth-tabs.clientWidth),0);
       assert.equal(await page.locator('#lp-tab-kanban').getAttribute('aria-label'),lang==='zh-cn'?'Kanban 工作台':'Kanban Workbench');
+      const railBox=await boardRail.boundingBox(),surfaceBox=await activeBoard.boundingBox();
+      assert.equal(await boardRail.evaluate(rail=>rail.scrollWidth-rail.clientWidth),0);
+      if(width<520){
+        assert.ok(surfaceBox.width>=width-1 && surfaceBox.y>=railBox.y+railBox.height-1,'compact project controls leave the full width to the board');
+        assert.ok(surfaceBox.height>350);
+      }else{
+        assert.ok(surfaceBox.x>=railBox.x+railBox.width-1,'wide windows keep a fixed left rail');
+      }
     }
     await page.evaluate(()=>changeOwner());
     assert.equal(await page.evaluate(()=>boardPages.size),0);
