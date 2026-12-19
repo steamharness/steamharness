@@ -213,6 +213,7 @@ export interface Run {
   /** Local host cancellation; never serialized to project workers. */
   abortSignal?: AbortSignal;
   entryCall?: import('steamharness').EntryCallSource;
+  botChain?: string[];
   userSettings?: import('steamharness').UserSettings;
   /** Reattach the durable owner without resubmitting a historical input. */
   resumeAgent?: boolean;
@@ -265,6 +266,7 @@ export interface Runtime {
 }
 
 export interface ConversationMessage {
+  botOrigin?: BotOrigin;
   userSettings?: import('steamharness').UserSettings;
   folderBotProfile?: Run['folderBotProfile'];
   allowBotArtifactPublish?: true;
@@ -309,12 +311,13 @@ export interface ConversationMessage {
   timers?: TimerRecord[];
 }
 
-export interface ConversationQueuedInput { entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; createdAt: number }
+interface BotOrigin { caller: import('steamharness').EntryCallSource; chain: string[] }
+export interface ConversationQueuedInput { botOrigin?: BotOrigin; entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; createdAt: number }
 
 export interface ConversationSession {
   origin?: 'host';
   engine?: NonNullable<Project['conversation']>['engine'];
-  agentParameters?: { userSettings?: import('steamharness').UserSettings; folderBotProfile?: Run['folderBotProfile']; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; configurationRevision?: number; configurationSelection?: Run['configurationSelection']; args: string[]; entrypointId?: string; policies: unknown };
+  agentParameters?: { botOrigin?: BotOrigin; userSettings?: import('steamharness').UserSettings; folderBotProfile?: Run['folderBotProfile']; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; configurationRevision?: number; configurationSelection?: Run['configurationSelection']; args: string[]; entrypointId?: string; policies: unknown };
   agent?: AgentSessionSnapshot;
   agentOwnerId?: string;
   agentConversationId?: number;

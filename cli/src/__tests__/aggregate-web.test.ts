@@ -160,12 +160,39 @@ it.each(['disabled', 'manual', 'automatic'] as const)('settles interrupted IM hi
   }
 });
 
+it.each(['ask','send'])('only ties foreground Bot requests to the caller lifetime (%s)', async type => {
+  const f = await fixture({inputQueue:true});
+  const stop = new AbortController(), requestId = randomUUID(), sessionId = randomUUID();
+  const query = {projectId:f.app.project.id,entryId:'agent',sourceEntryId:'assistant',sourceRunId:'turn',sourceConversationId:'source',actor:{isSystemAdmin:false},action:'bot' as const};
+  const input = {type,sessionId,requestId,params:{},text:'hello',mode:'followUp'};
+  await f.app.invokeEntry({...query,input,abortSignal:stop.signal});
+  await vi.waitFor(()=>expect(f.active.has('agent')).toBe(true));
+  await expect(f.app.invokeEntry({...query,input:{...input,sessionId:randomUUID()}})).rejects.toThrow(/another conversation/);
+  expect(f.runtime.run).toHaveBeenCalledOnce();
+  const queuedId = randomUUID();
+  await f.app.invokeEntry({...query,input:{...input,type:'send',requestId:queuedId,text:'queued'}});
+  await f.app.invokeEntry({...query,input:{type:'stop',sessionId,requestId:queuedId}});
+  expect(f.runtime.cancel).not.toHaveBeenCalled();
+  expect(await f.app.invokeEntry({...query,input:{type:'snapshot',sessionId}})).toMatchObject({state:{queue:[],running:true}});
+  stop.abort();
+  if (type === 'ask') await vi.waitFor(()=>expect(f.runtime.cancel).toHaveBeenCalledWith(requestId));
+  else {
+    expect(f.runtime.cancel).not.toHaveBeenCalled();
+    f.active.get('agent')!.finish({status:'success',output:{items:[]}});
+  }
+});
+
 it('keeps a standard hosted Bot conversation read-only for Web clients across restarts', async () => {
   const f = await fixture({ platform: false });
   const conversationId = randomUUID(), requestId = randomUUID(), clientId = randomUUID();
   const hostTurn = (input: object) => f.app.hostTurn('agent', { conversationId, requestId, ...input });
   const select = (id: string) => f.call('agent', { type: 'navigate', clientId, id, requestId: 1, updates: [] });
   await hostTurn({ action: 'ensure', title: 'IM history' });
+  const query = {projectId:f.app.project.id,entryId:'agent',sourceEntryId:'assistant',sourceRunId:'turn',sourceConversationId:'source',actor:{isSystemAdmin:false}};
+  const listed = await f.app.invokeEntry({...query,action:'bot',input:{type:'list'}});
+  expect(JSON.stringify(listed)).not.toContain(conversationId);
+  for (const type of ['snapshot','open','stop']) await expect(f.app.invokeEntry({...query,action:'bot',input:{type,sessionId:conversationId}})).rejects.toThrow(/IM/);
+  await expect(f.app.invokeEntry({...query,sourceEntryId:'workflow',action:'snapshot',input:{conversationId}})).rejects.toThrow(/IM/);
   const first = await f.state('agent');
   expect(first.activeId).not.toBe(conversationId);
   await select(conversationId);

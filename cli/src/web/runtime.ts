@@ -11,7 +11,7 @@ import { redactProjectData, type Runtime, type Report, type Project } from './wo
 
 import type { AgentSessionCommand, AgentSessionReceipt } from 'steamharness/agent';
 import { createSecretStreamRedactor } from './runtime-log';
-import { KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS, validateBoardOperation, validateRunOperation } from '@steamharness/kanban-project';
+import { KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS, validateBoardOperation, validateBotOperation, validateRunOperation } from '@steamharness/kanban-project';
 import type { AggregateEntryCall } from './entry-conversations';
 import { CLI_VERSION } from '../version';
 import type { FolderBotHost } from './host-config';
@@ -109,7 +109,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     const entryCalls = new Map<string,AbortController>();
     const observed = new Set<string>();
     const unwatch = request.allowEntryCalls === true ? options.observeRuns?.(entryId => {
-      if (observed.has(entryId) && child.connected) child.send({type:'entry-run-changed',entryId}, () => {});
+      if (observed.has(entryId) && child.connected) child.send({type:'entry-changed',entryId}, () => {});
     }) : undefined;
     child.on('message', (message: any) => {
       if (message?.type === 'entry-runtime-cancel') { entryCalls.get(message.id)?.abort(); return; }
@@ -118,18 +118,23 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
         const current = request.project as Project | undefined;
         const perform = async () => {
           if (!options.entryRuntime || !current || !call || typeof call.entryId !== 'string' || request.method !== 'run'
-            || !['list', 'submit', 'snapshot', 'resolveInput', 'cancel', 'resumeQueue','kanban','runs'].includes(call.action)
+            || !(current.projectType === 'workflow' && !request.readOnly && ['list', 'submit', 'snapshot', 'cancel', 'resumeQueue'].includes(call.action)
+              || ['bot','kanban','runs'].includes(call.action))
             || !call.input || typeof call.input !== 'object' || Array.isArray(call.input)) throw new Error('Entry control is unavailable.');
           let abortSignal = runCancellation.get(String(request.runId))?.signal;
           abortSignal?.throwIfAborted();
           if (disposed || !child.connected) throw new Error("The entry caller disconnected.");
-          const scoped = call.action === 'kanban' || call.action === 'runs';
+          const scoped = call.action === 'kanban' || call.action === 'runs' || call.action === 'bot';
           if (scoped) {
             if (!abortSignal || request.allowEntryCalls !== true || request.readOnly || current.projectType !== 'bot'
               || current.entryId !== options.entryId || active.get(String(request.runId)) !== child || entryCalls.size >= 32 || entryCalls.has(message.id)) {
               throw Object.assign(new Error('Entry operation unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
             }
             if (call.action === 'kanban') validateBoardOperation(call.entryId,call.input);
+            else if (call.action === 'bot') {
+              validateBotOperation(call.input);
+              if (current.entries.some(entry => entry.type === 'bot' && entry.entryId === call.entryId)) observed.add(call.entryId);
+            }
             else {
               validateRunOperation(call.entryId,call.input);
               if (call.input.action === 'snapshot' && current.entries.some(entry => entry.type === 'workflow' && entry.entryId === call.entryId)) observed.add(call.entryId);
@@ -141,6 +146,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
           // The parent derives provenance from the admitted worker, never its payload.
           try { return await options.entryRuntime({ entryId: call.entryId, action: call.action, input: call.input,
             sourceEntryId: current.entryId, projectId: current.id, actor, abortSignal,
+            botChain: request.botChain as string[] | undefined,
             sourceRunId: typeof request.runId === 'string' ? request.runId : undefined,
             sourceConversationId: typeof request.conversationId === 'string' ? request.conversationId : undefined }); }
           finally { if (scoped) entryCalls.delete(message.id); }

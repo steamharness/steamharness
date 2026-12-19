@@ -10,6 +10,77 @@ export interface BotState extends BotSummary {
   queue: { id: string; requestId: string; text: string; position: number }[]; queuePaused: boolean;
   editingQueueId?: string;
 }
+export interface BotTurn {
+  entryId: string; conversationId: string; requestId: string; messageId?: string;
+  status: 'queued' | 'running' | 'waiting_for_input' | 'paused' | 'success' | 'failed' | 'aborted' | 'timed_out' | 'missing';
+  text: string; error?: string; pendingInput?: { title: string; requestId: string };
+}
+
+/** Match the admitted input, never the latest reply in a shared conversation. */
+export function botTurn(state: BotState, requestId: string): BotTurn {
+  const ref = { entryId: state.entryId, conversationId: state.conversationId, requestId };
+  const answer = state.messages.find(message => message.role === 'assistant' && message.requestId === requestId);
+  if (!answer) {
+    const steered = state.messages.some(message => message.role === 'user' && message.requestId === requestId && message.status === 'steer');
+    if (steered) return { ...ref, status:'success', text:'' };
+    const queued = state.queue.some(input => input.requestId === requestId);
+    const pendingInput = queued && state.messages.find(message => message.pendingInput)?.pendingInput;
+    if (pendingInput) return { ...ref, status: 'waiting_for_input', text: '', pendingInput };
+    return { ...ref, text: '', status: queued ? state.queuePaused || state.editingQueueId ? 'paused' : 'queued' : 'missing' };
+  }
+  const status = answer.pendingInput ? 'waiting_for_input' : answer.status === 'cancelled' ? 'aborted' : answer.status;
+  return { ...ref, messageId: answer.id, text: answer.content, error: answer.error, pendingInput: answer.pendingInput,
+    status: status && ['waiting_for_input','paused','success','failed','aborted','timed_out'].includes(status) ? status as BotTurn['status'] : 'running' };
+}
+
+/** Worker protocol only. No native UI messages, policy changes, files or confirmation replies. */
+export function validateBotOperation(input: Record<string, unknown>): void {
+  const invalid = () => { throw new Error('Invalid Bot operation.'); };
+  const uuid = (id: unknown) => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
+  const identifier = (id: unknown) => typeof id === 'string' && /^[a-zA-Z0-9_:.~-]{1,256}$/.test(id);
+  const text = (s: unknown, max: number) => typeof s === 'string' && s.length <= max;
+  const only = (...keys: string[]) => { if (Object.keys(input).some(key => !['type', ...keys].includes(key))) invalid(); };
+  if (input.type === 'list') return only();
+  if (!uuid(input.sessionId)) invalid();
+  const fields = (...keys: string[]) => only('sessionId', ...keys);
+  switch (input.type) {
+    case 'open': case 'snapshot': case 'queue-cancel-edit': case 'queue-run': return fields();
+    case 'stop':
+      if (input.requestId !== undefined && !uuid(input.requestId)) invalid();
+      return fields('requestId');
+    case 'draft':
+      if (!text(input.text, 100_000)) invalid();
+      return fields('text');
+    case 'resolve': case 'send': case 'ask': {
+      const params = input.params;
+      if (!params || typeof params !== 'object' || Array.isArray(params) || Object.keys(params).length > 128
+        || Object.entries(params).some(([name,value]) => !/^[\w.-]{1,128}$/.test(name)
+          || ['permissionPolicy','__proto__','constructor','prototype'].includes(name)
+          || !(text(value, 100_000) || Array.isArray(value) && value.length <= 256 && value.every(item => text(item, 10_000))))) invalid();
+      if (input.type === 'resolve') return fields('params');
+      if (!uuid(input.requestId) || !text(input.text, 200_000) || !String(input.text).trim()
+        || !['followUp','steer','reject'].includes(String(input.mode)) || typeof input.mode !== 'string'
+        || input.editingQueueId !== undefined && !identifier(input.editingQueueId)) invalid();
+      return fields('text','params','mode','requestId','editingQueueId');
+    }
+    case 'session-action':
+      if (input.id !== input.sessionId) invalid();
+      if (input.action === 'rename' && text(input.title,200) && String(input.title).trim()) return fields('action','id','title');
+      if (input.action === 'pin' && typeof input.pinned === 'boolean') return fields('action','id','pinned');
+      if (input.action === 'delete') return fields('action','id');
+      return invalid();
+    case 'retry': case 'trace': case 'logs':
+      if (!identifier(input.messageId)) invalid();
+      return fields('messageId');
+    case 'queue-edit': case 'queue-promote': case 'queue-remove':
+      if (!identifier(input.id)) invalid();
+      return fields('id');
+    case 'queue-reorder':
+      if (!Array.isArray(input.ids) || input.ids.length > 1000 || !input.ids.every(identifier)) invalid();
+      return fields('ids');
+    default: return invalid();
+  }
+}
 export interface BotView {
   setMode(mode: BotLayout): Promise<void>;
   update(ui: KanbanConversationUi): Promise<void>;

@@ -78,6 +78,7 @@ function initialize(): void {
   const launchpad = conversationView && window.parent !== window && !embeddedConversation && viewQuery.get('studioBotChats') === '1';
   let initialConversation = conversationView ? viewQuery.get('conversationId') : undefined;
   const linkedConversation = viewQuery.get('studioConversation');
+  const entryConversation = viewQuery.get('entryConversation');
   let waitingForLinkedConversation = linkedConversation && linkedConversation === initialConversation && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(linkedConversation) ? linkedConversation : undefined;
   const createInitialConversation = viewQuery.get('createConversation') === '1';
   app.dataset.initialized = 'true';
@@ -774,7 +775,7 @@ function initialize(): void {
     const invocation = document.querySelector<HTMLElement>('#bot-invocation')!;
     invocation.hidden = !hostHistory();
     invocation.querySelector('span')!.textContent = waitingForLinkedConversation && waitingForLinkedConversation === state.activeId
-      ? t('Waiting for Bot conversation') : t('Bot invocation · Read-only');
+      ? entryConversation === state.activeId ? t('Conversation no longer exists.') : t('Waiting for Bot conversation') : t('Bot invocation · Read-only');
     accessNotice.hidden = !readOnly() || !oldEngine() && (hostHistory() || state.conversationAccess?.reason === 'pending');
     takeOver.hidden = accessNotice.hidden || !!embeddedConversation || oldEngine() || !state.conversationAccess?.canTakeOver;
     const accessReason = state.conversationAccess?.reason;
@@ -1020,6 +1021,10 @@ function initialize(): void {
     for (const id of readOnlyDrafts) { if (!sessions.some(entry => entry.id === id)) readOnlyDrafts.delete(id); }
     if (waitingForLinkedConversation && next.project.projectType === 'bot') {
       preferredSessionId = waitingForLinkedConversation;
+      if (entryConversation === preferredSessionId) {
+        const hosted = sessions.findIndex(entry => entry.id === entryConversation && entry.origin === 'host');
+        if (hosted >= 0) sessions.splice(hosted,1);
+      }
       const existing = sessions.find(entry => entry.id === preferredSessionId);
       if (existing) waitingForLinkedConversation = undefined;
       else sessions.push({ ...blankSession(preferredSessionId), origin: 'host', title: t('Bot conversation') });
@@ -1254,8 +1259,8 @@ function initialize(): void {
         image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => {
           if (card.entryLink && card.target.source === 'local' && (action === 'open' || action === 'project')
             && !embeddedConversation && !hostHistory() && !document.body.dataset.remoteViewer
-            && entryWindows?.openResource(card.target.projectId,card.target.entryId,card.target.runId)) return;
-          if (card.kind === 'run') { showError(t('The resource project is unavailable.')); return; }
+            && entryWindows?.openResource(card.target.projectId,card.target.entryId,card.target.runId,card.target.conversationId)) return;
+          if (card.kind === 'run' || card.kind === 'bot') { showError(t('The resource project is unavailable.')); return; }
           post({ type: 'resource', messageId: view.message.id, cardId: card.id, action, requestId });
         },
       });

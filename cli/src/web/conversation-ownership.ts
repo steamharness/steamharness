@@ -33,6 +33,10 @@ export class ConversationOwnership {
     return this.scopes.get(id) ?? scope;
   }
   rememberScope(id: string, scope: string): void { this.scopes.set(id, scope); }
+  hasWriter(id: string): boolean {
+    const scope = this.scope(id), owner = this.owners.get(scope);
+    return this.conflicts.has(scope) || !!owner?.clients.has(id) || !!owner?.edits.has(id);
+  }
   shareWriter(clientId: string, groupId: string): void { this.writerGroups.set(clientId, groupId); }
   private writer(clientId: string): string { return this.writerGroups.get(clientId) ?? clientId; }
   owns(id: string): boolean {

@@ -281,10 +281,10 @@ export class ConversationController {
     }
     catch { return true; }
   }
-  private inputConfigurationChanged(owner: ConversationSession, input: Pick<ConversationQueuedInput, 'allowBotArtifactPublish' | 'allowBotCredentialInput' | 'configurationSelection'>,
+  private inputConfigurationChanged(owner: ConversationSession, input: Pick<ConversationQueuedInput, 'allowBotArtifactPublish' | 'allowBotCredentialInput' | 'configurationSelection' | 'botOrigin'>,
     profile = this.options.folderBotProfile?.()): boolean {
     const previous = owner.agentParameters;
-    return !!previous && (previous.allowBotArtifactPublish !== input.allowBotArtifactPublish
+    return !!previous && (!isDeepStrictEqual(previous.botOrigin, input.botOrigin) || previous.allowBotArtifactPublish !== input.allowBotArtifactPublish
       || previous.allowBotCredentialInput !== input.allowBotCredentialInput || this.settingsChanged(owner, profile)
       || previous.configurationRevision !== this.options.configurationRevision?.()
       || !!input.configurationSelection && !isDeepStrictEqual(previous.configurationSelection, input.configurationSelection));
@@ -422,7 +422,7 @@ export class ConversationController {
     const queued: ConversationQueuedInput = { ...input, id, requestId: id, createdAt: Date.now(), params: { ...input.params }, attachments: [...input.attachments] };
     if (entry.messages.some(message => message.id === id || message.sessionRequestId === id || message.input?.requestId === id)
       || entry.queuedInputs?.some(item => item.id === id || item.requestId === id) || this.admitted(entry, id)) return;
-    const editingId = editingQueueId ?? entry.draft?.editingQueueId;
+    const editingId = editingQueueId ?? (input.botOrigin ? undefined : entry.draft?.editingQueueId);
     if (editingId && !entry.queuedInputs?.some(item => item.id === editingId)) throw new Error(t('Queued message no longer exists.'));
     if (this.project.conversation?.durable?.enabled && (entry.agent || entry.activeRunId || entry.agentOwnerId)) {
       const owner = this.owner(entry);
@@ -471,6 +471,7 @@ export class ConversationController {
         owner.agentParameters = { userSettings: this.currentUserSettings(), folderBotProfile, configurationRevision: this.options.configurationRevision?.(), args, entrypointId: input.entrypointId, policies: JSON.parse(JSON.stringify(owner.toolPermissionPolicies ?? {})) };
       }
       if (owner.agentParameters) {
+        owner.agentParameters.botOrigin = input.botOrigin;
         owner.agentParameters.configurationSelection = input.configurationSelection;
         owner.agentParameters.folderBotProfile = folderBotProfile;
         owner.agentParameters.allowBotArtifactPublish = input.allowBotArtifactPublish;
@@ -513,6 +514,9 @@ export class ConversationController {
   private start(entry: ConversationSession, input: ConversationQueuedInput, answer?: ConversationMessage): void {
     if (entry.activeRunId) return;
     this.assertCurrentEngine(entry);
+    // Run IDs also key the worker and cancellation maps across conversations.
+    const existing = this.tasks.get(answer?.runId ?? input.id);
+    if (existing && existing.sessionId !== entry.id) throw new Error('The request ID is already running in another conversation.');
     if (this.options.canRun && !this.options.canRun(entry)) throw new Error(t('This conversation is open or running in another window. You can read it here or start a new conversation.'));
     const resumeConfiguration = !!answer && !input.configurationSelection;
     const resumeAgent = !!answer && this.project.conversation?.durable?.enabled === true && !!entry.agent?.turns.length
@@ -534,12 +538,16 @@ export class ConversationController {
       entry.messages.push({ id: globalThis.crypto.randomUUID(), role: 'user', content: input.text || '', attachments: input.attachments, references: input.references, args, input, entrypointId: input.entrypointId, createdAt: Date.now() });
       answer = { userSettings: this.currentUserSettings(), folderBotProfile, allowBotArtifactPublish: input.allowBotArtifactPublish, allowBotCredentialInput: input.allowBotCredentialInput, id: input.id, role: 'assistant', content: '', items: [], status: 'running', createdAt: Date.now(), model: conversationModelName(input, parameters.fields), args, entrypointId: input.entrypointId, events: [] };
       if (input.requestId && input.requestId !== input.id) answer.sessionRequestId = input.requestId;
+      answer.botOrigin = input.botOrigin;
+      if (entry.agentParameters) entry.agentParameters.botOrigin = input.botOrigin;
       answer.runId = answer.id;
       answer.configurationSelection = input.configurationSelection;
       entry.messages.push(answer);
     }
     const configurationSelection = input.configurationSelection ?? (resumeAgent ? entry.agentParameters?.configurationSelection : answer.configurationSelection);
+    const origin = resumeAgent && entry.agentParameters ? entry.agentParameters.botOrigin : answer.botOrigin;
     const request: Run = {
+      entryCall: origin?.caller, botChain: origin?.chain,
       userSettings: this.project.conversation?.durable?.enabled ? entry.agentParameters?.userSettings ?? answer.userSettings : answer.userSettings,
       folderBotProfile: resumeAgent && entry.agentParameters ? entry.agentParameters.folderBotProfile : answer.folderBotProfile,
       allowBotArtifactPublish: resumeAgent && entry.agentParameters ? entry.agentParameters.allowBotArtifactPublish : answer.allowBotArtifactPublish,

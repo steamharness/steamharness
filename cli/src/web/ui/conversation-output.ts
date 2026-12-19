@@ -652,7 +652,7 @@ export class ConversationOutput {
     const root = document.createElement('section'); root.className = 'resource-card'; root.dataset.cardId = card.id;
     const row = document.createElement('div'); row.className = 'resource-card-row';
     const button = document.createElement('button'); button.className = 'resource-target'; button.title = t('Open resource');
-    button.innerHTML = `${iconHtml(card.kind === 'browser' ? 'globe' : card.kind === 'file' ? 'file' : card.kind === 'kanban' ? 'layout' : card.kind === 'run' ? 'history' : 'folder')}<span class="resource-title">${escapeHtml(card.title)}</span>`;
+    button.innerHTML = `${iconHtml(card.kind === 'browser' ? 'globe' : card.kind === 'file' ? 'file' : card.kind === 'kanban' ? 'layout' : card.kind === 'run' ? 'history' : card.kind === 'bot' ? 'steamharness-bot' : 'folder')}<span class="resource-title">${escapeHtml(card.title)}</span>`;
     const kanban = card.kind === 'kanban';
     if (kanban) {
       row.classList.add('kanban-card-row');
@@ -662,9 +662,9 @@ export class ConversationOutput {
       button.append(source);
     }
     button.addEventListener('click', () => this.options.resource(card, 'open'));
-    if (card.kind === 'run') {
+    if (card.kind === 'run' || card.kind === 'bot') {
       const open = iconButton('link-external',t('Open resource'),() => this.options.resource(card,'open'));
-      open.dataset.action = 'open-run'; row.append(button,open); root.append(row); return root;
+      open.dataset.action = `open-${card.kind}`; row.append(button,open); root.append(row); return root;
     }
     const preview = document.createElement('div'); preview.className = 'resource-inline'; preview.hidden = true;
     const loadInline = () => {

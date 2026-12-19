@@ -35,7 +35,7 @@ export interface EntryConversationReceipt {
   messageId: string;
   status: 'queued' | 'accepted';
 }
-export type EntryConversationAction = 'list' | 'submit' | 'snapshot' | 'resolveInput' | 'cancel' | 'resumeQueue';
+export type EntryConversationAction = 'list' | 'submit' | 'snapshot' | 'cancel' | 'resumeQueue';
 export interface EntryConversationHost {
   invoke(entryId: string, action: EntryConversationAction, input: Record<string, unknown>, identity: EntryCallIdentity): Promise<unknown>;
 }
@@ -43,7 +43,6 @@ export interface EntryConversationContext {
   list(): Promise<{ conversationId: string; title: string }[]>;
   submit(input: EntryConversationSubmit): Promise<EntryConversationReceipt>;
   snapshot(conversationId: string): Promise<EntryConversationSnapshot>;
-  resolveInput(input: { conversationId: string; messageId: string; requestId: string; values: Record<string, unknown> }): Promise<void>;
   cancel(input: { conversationId: string; requestId: string }): Promise<void>;
   resumeQueue(input: { conversationId: string; requestId: string }): Promise<void>;
 }

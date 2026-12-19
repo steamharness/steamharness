@@ -1,10 +1,12 @@
 import type { WorkflowRunHandle } from '@steamharness/kanban-project';
 import type { EntryCallIdentity } from './index';
 import type { EntryKanbanClient } from './kanban';
+import type { EntryChat, BotTurn, BotReceipt } from './bots';
 
 export interface EntryPresentation { cardId?: string; title?: string; preview?: boolean }
-type Presentable = EntryKanbanClient | WorkflowRunHandle;
-type Reference = {kind:'kanban';entryId:string} | {kind:'run';entryId:string;runId:string;title:string};
+type Presentable = EntryKanbanClient | WorkflowRunHandle | EntryChat | BotTurn | BotReceipt;
+type Reference = {kind:'kanban';entryId:string} | {kind:'run';entryId:string;runId:string;title:string}
+  | {kind:'bot';entryId:string;conversationId:string;title:string};
 export interface EntryUI {
   present(resource: Presentable, options?: EntryPresentation): Promise<void>;
 }
@@ -20,7 +22,7 @@ export function createEntryUI(identity: EntryCallIdentity, present?: (target: Re
       if (!present) throw Object.assign(new Error('Open this Bot in local CLI Web or Studio.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
       identity.abortSignal?.throwIfAborted();
       if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !['title','cardId','preview'].includes(key))
-        || (ref.target.kind === 'run' && options.preview !== undefined)) throw new Error('Invalid entry presentation options.');
+        || (ref.target.kind !== 'kanban' && options.preview !== undefined)) throw new Error('Invalid entry presentation options.');
       await present(ref.target,structuredClone(options));
     },
   });

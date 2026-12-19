@@ -12,7 +12,7 @@ import { sharedWebLogin } from './account-auth';
 import type { AggregateEntryCall } from './entry-conversations';
 import { studioPreviewMount } from './studio-preview-mount';
 import { BoardViews } from './board-views';
-import { validateRunOperation } from '@steamharness/kanban-project';
+import { validateBotOperation, validateRunOperation } from '@steamharness/kanban-project';
 
 type EntryHost = Awaited<ReturnType<typeof startEntryWebServer>>;
 const escape = (value: string) => value.replace(/[&<>"']/g, value => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[value]!));
@@ -51,8 +51,14 @@ export async function startAggregateWebServer(options: WebOptions) {
     if (call.projectId !== manifest.projectId) throw new Error("The aggregate project identity changed.");
     const source = selectProjectEntry(manifest, call.sourceEntryId);
     const target = selectProjectEntry(manifest, call.entryId);
-    if ((call.action === 'kanban' || call.action === 'runs') && (source.type !== 'bot' || call.readOnly || options.remoteViewer || !call.sourceRunId || !call.sourceConversationId)) {
+    if ((call.action === 'kanban' || call.action === 'runs' || call.action === 'bot') && (source.type !== 'bot' || call.readOnly || options.remoteViewer || !call.sourceRunId || !call.sourceConversationId)) {
       throw Object.assign(new Error('A local Bot conversation is required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+    }
+    if (call.action === 'bot') {
+      validateBotOperation(call.input);
+      const chain = [...(call.botChain ?? []),source.entryId];
+      if (chain.includes(target.entryId) || chain.length > 16) throw Object.assign(new Error('Circular Bot call or maximum call depth exceeded.'),{code:'ENTRY_CALL_CYCLE'});
+      call = {...call,botChain:chain};
     }
     if (call.action === 'runs') {
       validateRunOperation(call.entryId,call.input);
@@ -77,10 +83,10 @@ export async function startAggregateWebServer(options: WebOptions) {
     const pending = (async () => {
       try {
         const runtime = await startEntryWebServer({ ...options, runtimePersistence: options.runtimePersistenceForEntry?.(entryId) ?? options.runtimePersistence, host, projectDir: directory, entryId,
-          mount: { boards, observeRuns: notify => { runObservers.add(notify); return () => runObservers.delete(notify); }, workflowChanged: () => {
+          mount: { boards, observeRuns: notify => { runObservers.add(notify); return () => runObservers.delete(notify); }, entryChanged: () => {
             if (closing || replacing) return;
             for (const notify of runObservers) notify(entryId);
-            for (const entry of entries.values()) entry.kanbanController?.workflowChanged(entryId);
+            if (entries.get(entryId)?.project.projectType === 'workflow') for (const entry of entries.values()) entry.kanbanController?.workflowChanged(entryId);
           }, openRunView: async (source, target) => {
             if (closing || replacing || source.projectId !== manifest.projectId || source.entryId !== entryId ||
               selectProjectEntry(manifest, entryId).type !== 'kanban' || selectProjectEntry(manifest, target.entryId).type !== 'workflow') {

@@ -22,16 +22,17 @@ export function createExecutorResources(declaration: EntryDeclaration, options: 
   };
   const boards = registration.type === 'bot' && !options.readOnly ? options.entryKanbanHost : undefined;
   const runs = registration.type === 'bot' && !options.readOnly ? options.entryRunHost : undefined;
-  const ui = createEntryUI(identity, (boards || runs) && options.onRuntimeEvent && (async (ref, presentation) => {
+  const bots = registration.type === 'bot' && !options.readOnly ? options.entryBotHost : undefined;
+  const ui = createEntryUI(identity, (boards || runs || bots) && options.onRuntimeEvent && (async (ref, presentation) => {
     const {entryId} = ref, target = selectProjectEntry(manifest,entryId);
-    if (ref.kind === 'run' ? !runs || target.type !== 'workflow' : !boards || target.type !== 'kanban') throw new Error('Entry unavailable.');
+    if (ref.kind === 'run' ? !runs || target.type !== 'workflow' : ref.kind === 'bot' ? !bots || target.type !== 'bot' : !boards || target.type !== 'kanban') throw new Error('Entry unavailable.');
     await options.authorizeEntry?.(entryId, 'present', identity.actor);
-    const run = ref.kind === 'run';
-    const descriptor = await runPresentationCardAction(context(), {action:'upsert',kind:run ? 'project' : 'kanban',
-      cardId:presentation.cardId ?? (run ? `run:${ref.runId}` : `kanban:${entryId}`),
-      title:presentation.title ?? (run ? ref.title : target.name).slice(0,200),
+    const descriptor = await runPresentationCardAction(context(), {action:'upsert',kind:ref.kind === 'kanban' ? 'kanban' : 'project',
+      cardId:presentation.cardId ?? (ref.kind === 'run' ? `run:${ref.runId}` : ref.kind === 'bot' ? `bot:${ref.conversationId}` : `kanban:${entryId}`),
+      title:presentation.title ?? (ref.kind === 'kanban' ? target.name : ref.title || target.name).slice(0,200),
       preview:presentation.preview ?? false, pinned:false, target:{source:'current',entryId}});
-    const card = run ? {...descriptor as object,kind:'run',runId:ref.runId} : descriptor;
+    const card = ref.kind === 'run' ? {...descriptor as object,kind:'run',runId:ref.runId}
+      : ref.kind === 'bot' ? {...descriptor as object,kind:'bot',conversationId:ref.conversationId} : descriptor;
     identity.abortSignal?.throwIfAborted();
     await options.onRuntimeEvent!({type:'entry_presented', projectName:manifest.name, runId:options.runId!,
       requestId:currentBotRequestId(identity.projectId,identity.sourceEntryId) ?? options.runId!,card});
@@ -93,6 +94,14 @@ export function createExecutorResources(declaration: EntryDeclaration, options: 
         await options.authorizeEntry?.(entryId,String(input.entrypointId ?? input.action),caller.actor);
         caller.abortSignal?.throwIfAborted();
         return runs.invoke(entryId,input,caller);
+      },
+    }, bots && {
+      observe: (entryId,refresh) => bots.observe(entryId,refresh),
+      present: resource => ui.present(resource),
+      async invoke(entryId,input,caller) {
+        await options.authorizeEntry?.(entryId,String(input.action ?? input.type),caller.actor);
+        caller.abortSignal?.throwIfAborted();
+        return bots.invoke(entryId,input,caller);
       },
     }),
   };
