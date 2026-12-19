@@ -3,7 +3,7 @@ import { Worker } from 'node:worker_threads';
 import { readBinding, type TargetInput, type TargetOptions } from './bot-management-target';
 import type { BotChatSource, readBotChats } from './bot-chat-history';
 import type { Launcher } from './workflow-cli-types';
-import type { Project } from './workflow-types';
+import type { Project, ProjectKind } from './workflow-types';
 
 interface Scope { data: string; lifetime: AbortController; workspace?: { owner: string } }
 type Summary = Awaited<ReturnType<typeof readBotChats>>;
@@ -24,7 +24,7 @@ function readHistory(file: string, scope: Scope, sources: BotChatSource[], previ
 const valid = (target: TargetInput) => typeof target?.uri === 'string' && (target.entryId === undefined || typeof target.entryId === 'string')
   && (target.projectId === undefined || typeof target.projectId === 'string');
 
-export function createBotChatRuntime(worker: string, captureScope: () => Promise<Scope>, options: TargetOptions, kind: 'bot' | 'workflow' = 'bot'): NonNullable<Launcher['botChats']> {
+export function createBotChatRuntime(worker: string, captureScope: () => Promise<Scope>, options: TargetOptions, kind: ProjectKind = 'bot'): NonNullable<Launcher['botChats']> {
   const current = (scope: Scope, owner: unknown) => !scope.lifetime.signal.aborted && vscode.workspace.isTrusted && (scope.workspace?.owner ?? null) === owner;
   const history = new WeakMap<Scope, Map<string, Summary[number]>>();
   return {
@@ -39,15 +39,22 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
           if (!valid(target)) return;
           const binding = await readBinding(target, options, kind).catch(() => undefined);
           if (!binding || binding === 'untrusted') { blocked.push(target); return; }
-          sources.push({ kind, uri: target.uri, directory: binding.canonical, ...binding.bot, instanceId: binding.instanceId });
+          sources.push({ uri: target.uri, directory: binding.canonical, ...binding.bot, instanceId: binding.instanceId });
         }));
       }
       sources.sort((a, b) => a.uri.localeCompare(b.uri) || a.entryId.localeCompare(b.entryId));
       blocked.sort((a, b) => a.uri.localeCompare(b.uri) || (a.entryId ?? '').localeCompare(b.entryId ?? ''));
+      if (!current(scope, owner)) return;
+      if (kind === 'kanban') {
+        // A board is the entry itself. It has no conversation or run history to load.
+        const groups = sources.map(({ uri, projectId, entryId }) => ({ key: JSON.stringify([kind, projectId, entryId, uri]),
+          uris: [uri], projectId, entryId, sessions: [] }));
+        return { groups, blocked };
+      }
       const cached = history.get(scope);
       const previous = new Map<string, string>();
       cached?.forEach(group => { if (group.revision && group.sessions) previous.set(group.key, group.revision); });
-      const result = sources.length ? await readHistory(worker, scope, sources, previous) : [];
+      const result = sources.length ? await readHistory(worker, scope, sources.map(source => ({ ...source, kind })), previous) : [];
       if (!current(scope, owner)) return;
       const groups = result.map(group => group.sessions || group.unavailable ? group : { ...group, sessions: cached?.get(group.key)?.sessions });
       history.set(scope, new Map(groups.map(group => [group.key, group])));

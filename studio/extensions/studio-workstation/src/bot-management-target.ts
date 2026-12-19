@@ -7,6 +7,7 @@ import { isProjectEntryId, PROJECT_RELEASE_FILE, PROJECT_UUID_PATTERN } from '@s
 import { localEntryDirectory, localProjectDirectory, readProjectDeclarationFromDirectory } from '@steamharness/project-manifest/node';
 import type { BotStorageScope } from '../../../../cli/src/web/bot-management-storage';
 import type { ManagedUsageTarget } from './project-usage-types';
+import type { ProjectKind } from './workflow-types';
 
 export interface BotStorageTarget {
   storage: BotStorageScope;
@@ -35,7 +36,7 @@ async function releaseStamp(directory: string): Promise<string | undefined> {
   }
 }
 
-export async function readBinding(input: TargetInput, options: TargetOptions, kind: 'bot' | 'workflow' = 'bot') {
+export async function readBinding(input: TargetInput, options: TargetOptions, kind: ProjectKind = 'bot') {
   const { uri, projectId, entryId } = input;
   // An unregistered source has an empty declared ID. The filesystem reader supplies its local identity.
   if (uri.length > 16_384 || entryId !== undefined && !isProjectEntryId(entryId)
@@ -43,7 +44,8 @@ export async function readBinding(input: TargetInput, options: TargetOptions, ki
   const resource = new URL(uri);
   if (resource.protocol !== 'file:' || resource.host || resource.search || resource.hash) return;
   const filename = fileURLToPath(resource);
-  const workspaceFile = filename.toLowerCase().endsWith('.code-workspace');
+  // A board folder can itself be named *.code-workspace. Managed Bots use the workspace registry.
+  const workspaceFile = filename.toLowerCase().endsWith('.code-workspace') && (kind !== 'kanban' || !(await lstat(filename)).isDirectory());
   if (workspaceFile && kind !== 'bot') return;
   const managed = workspaceFile ? await options.resolveManaged?.(uri) : undefined;
   if ((workspaceFile && !managed) || (managed && entryId !== undefined && entryId !== managed.entryId)) return;
@@ -56,7 +58,7 @@ export async function readBinding(input: TargetInput, options: TargetOptions, ki
   if (!builtin && !await options.trusted(canonical)) return 'untrusted' as const;
   const manifest = await readProjectDeclarationFromDirectory(canonical);
   const entry = manifest.entries.find(item => item.entryId === (managed?.entryId ?? entryId ?? manifest.defaultEntry));
-  if (!entry || entry.type !== kind || entry.webApp || (projectId && manifest.projectId !== projectId.toLowerCase())
+  if (!entry || entry.type !== kind || (entry.webApp && kind !== 'kanban') || (projectId && manifest.projectId !== projectId.toLowerCase())
     || (managed && (managed.projectId !== manifest.projectId || manifest.defaultEntry !== entry.entryId || entry.folderContext !== true))) return;
 
   return { canonical, directory, instanceId: managed?.instanceId, name: managed?.name ?? entry.name,

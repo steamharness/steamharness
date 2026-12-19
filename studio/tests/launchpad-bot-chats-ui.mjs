@@ -33,7 +33,13 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const storage=new InMemoryStorageService();
   const requests=window.requests=[];
   const workflows=window.workflows=[],workflowRequests=window.workflowRequests=[],workflowPages=window.workflowPages=new Map();
-  const commands={async executeCommand(id,owner,targets){if(id==='studio.internalListBotChats'||id==='studio.internalListWorkflowRuns'){
+  const boardPages=window.boardPages=new Map(),boardRequests=window.boardRequests=[];
+  const commands={async executeCommand(id,owner,targets){
+    if(id==='studio.internalListKanbanBoards'){
+      boardRequests.push(targets);
+      return {groups:targets.map(({uri,projectId,entryId='main'})=>({key:uri+'#'+entryId,uris:[uri],projectId,entryId,sessions:[]})),blocked:[]};
+    }
+    if(id==='studio.internalListBotChats'||id==='studio.internalListWorkflowRuns'){
     const workflow=id==='studio.internalListWorkflowRuns';
     (workflow?workflowRequests:requests).push(targets);
     const joined=structuredClone(workflow?workflows:groups).filter(group=>{
@@ -68,6 +74,14 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const botChats={storage,localUri:p=>p.uri, workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
     keys:{createScoped(){return {dispose(){}};}},webviews:{createWebviewElement({providedViewType}){
       const emitter=new Emitter(); let id, uri;
+      if(providedViewType==='studio.launchpadKanban'){
+        return {setContextKeyService(){},onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
+          mountTo(surface){const input=JSON.parse(this.state);uri=input.uri+'#'+input.entryId;events.push(['boardMount',uri,input.conversationId]);
+            boardPages.set(uri,{request:input.request,surface});surface.dataset.board=uri;
+            queueMicrotask(()=>emitter.fire({message:{type:'workflow-frame-ready'}}));},
+          postMessage(){throw Error('Unexpected history request to a board');},
+          dispose(){emitter.dispose();boardPages.delete(uri);}};
+      }
       if(providedViewType==='studio.launchpadWorkflow'){
         const report=flushed=>emitter.fire({message:{type:'workflow-workbench',id,flushed,busy:uri===window.busyWorkflow}});
         return {setContextKeyService(){},onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
@@ -91,7 +105,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           if(b.action==='pin')groups.flatMap(g=>g.sessions).find(chat=>chat.id===b.id).pinnedAt=b.pinned?Date.now():0;
           if(b.action==='new')id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId}}));},
         dispose(){emitter.dispose();pages.delete(uri);events.push(['dispose',uri]);}};}},views:{async resolve(viewType,page,token){
-          const entry=(viewType==='studio.launchpadWorkflow'?workflowPages:pages).get(JSON.parse(page.webview.state).uri);entry.token=token;entry.visible=true;
+          const input=JSON.parse(page.webview.state);
+          const entry=viewType==='studio.launchpadKanban'?boardPages.get(input.uri+'#'+input.entryId):(viewType==='studio.launchpadWorkflow'?workflowPages:pages).get(input.uri);entry.token=token;entry.visible=true;
           page.onDidChangeVisibility(visible=>entry.visible=visible);
         }}};
   const quickInput={createQuickPick(){
@@ -109,6 +124,13 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.changeOwner=()=>view.update({...state,account:{workspaceOwner:'next'}});
   window.resetOwner=()=>{for(const g of groups)g.sessions=[];view.update(state);};
   window.libraryDetail=(uri=folder.uri)=>view.select('library',uri);
+  window.kanbanFixture=()=>{
+    const builtin={...assistant,uri:'file:///builtin-board',projectType:'kanban',name:'Builtin board'};
+    const mixed={...source,entries:[...source.entries,...['overview','tasks'].map(entryId=>({type:'kanban',entryId,name:entryId})),{type:'kanban',entryId:'offline',name:'Disabled',available:false}]};
+    const board={...builtin,builtin:false,uri:'file:///board',name:'Standalone',projectId:crypto.randomUUID()};
+    view.update({...state,recent:[mixed,board,folder,...['missing','remote','previewOnly','managed'].map(flag=>({...board,uri:board.uri+flag,[flag]:true}))],builtinProjects:[assistant,builtin]});
+    view.select('kanban');
+  };
   window.workflowFixture=()=>{
     const flow={...source,uri:'file:///flow',projectId:crypto.randomUUID(),name:'Publish reports',projectType:'workflow',entries:undefined};
     const builtin={...flow,uri:'file:///builtin-flow',projectId:crypto.randomUUID(),name:'Builtin workflow',builtin:true};
@@ -155,14 +177,15 @@ try {
     await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
     await page.addStyleTag({ content: `body{--vscode-foreground:#303030;--vscode-descriptionForeground:#6c7075;--vscode-editor-background:white;--vscode-sideBar-background:#f7f8fb;--vscode-textLink-foreground:#006bca;--vscode-charts-green:#1a914c;--vscode-editorWarning-foreground:#bc7317}` });
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
-    assert.equal(await page.locator('[role=tab]').last().getAttribute('data-tab'), 'workflows');
+    assert.equal(await page.locator('[role=tab]').last().getAttribute('data-tab'), 'kanban');
+    assert.equal(await page.locator('#lp-tab-workflows + #lp-tab-kanban').textContent(),lang==='zh-cn'?'Kanban 工作台':'Kanban Workbench');
     assert.equal(await page.locator('#lp-tab-chats + #lp-tab-workflows').textContent(),lang==='zh-cn'?'Workflow 工作台':'Workflow Workbench');
     const botPanel=page.locator('#lp-page-chats');
     const checkNavigation = async () => {
       const inset = await page.locator('.lp-navigation').evaluate(nav =>
-        nav.getBoundingClientRect().right - parseFloat(getComputedStyle(nav).paddingRight) - nav.querySelector('#lp-tab-workflows').getBoundingClientRect().right);
+        nav.getBoundingClientRect().right - parseFloat(getComputedStyle(nav).paddingRight) - nav.querySelector('#lp-tab-kanban').getBoundingClientRect().right);
       assert.equal(await page.locator('#lp-tab-chats').textContent(), lang === 'zh-cn' ? 'Bot 工作台' : 'Bot Workbench');
-      assert.ok(Math.abs(inset) < 1, 'Workflow Workbench is flush with the right edge of the navigation content');
+      assert.ok(Math.abs(inset) < 1, 'Kanban Workbench is flush with the right edge of the navigation content');
       assert.equal(await page.locator('.lp-navigation button:not([role=tab]), .lp-chat-divider, .lp-chats [role=separator]').count(), 0);
     };
     const railLayout = panel => page.locator(`#lp-page-${panel} > aside`).evaluate(rail => {
@@ -539,6 +562,46 @@ try {
     assert.equal(await page.evaluate(()=>workflowPages.has('file:///flow') && actions.at(-1)[0]==='warn'),true,'a run started during flush prevents removal before the catalogue refresh');
     await page.evaluate(()=>changeOwner());
     assert.equal(await page.evaluate(()=>workflowPages.size),0);
+    assert.ok(inventory.launchpadKanban.manualMembership && inventory.launchpadKanban.commandCenterPicker && inventory.launchpadKanban.includeBuiltinsByDefault);
+    await page.evaluate(()=>kanbanFixture());
+    const boards=page.locator('#lp-page-kanban'), boardRail=boards.locator('.lp-chat-rail');
+    const activeBoard=boards.locator('.lp-chat-surface:not([inert])');
+    await boards.locator('[data-board="file:///builtin-board#main"]').waitFor();
+    await boards.locator('.lp-chat-placeholder').waitFor({state:'hidden'});
+    assert.equal(await boardRail.locator('.lp-index-row').count(),1);
+    assert.equal(await boards.locator('.lp-chat-history,.lp-quick-filter,.lp-chat-more,.lp-chat-link').count(),0);
+    await boardRail.locator('.lp-chat-add').click();
+    assert.deepEqual(await page.evaluate(()=>botPick.items.map(item=>item.label)),['Research · overview','Research · tasks','Standalone']);
+    await page.evaluate(()=>botPick.choose(botPick.items[1]));
+    await boards.locator('[data-board="file:///source#tasks"]').waitFor();
+    await boardRail.locator('.lp-chat-workspace').click();
+    assert.deepEqual(await page.evaluate(()=>actions.at(-1)),['workspace','file:///source','tasks',undefined]);
+    await page.evaluate(()=>libraryDetail('file:///source'));
+    await page.locator('[data-key="kanban:file:///source"]').click();
+    assert.deepEqual(await page.evaluate(()=>botPick.items.map(item=>item.id)),['overview','tasks']);
+    await page.evaluate(()=>botPick.choose(botPick.items[0]));
+    await boards.locator('[data-board="file:///source#overview"]').waitFor();
+    await boardRail.locator('input').fill('tasks');
+    assert.equal(await boardRail.locator('.lp-index-row').count(),1);
+    await boardRail.locator('.lp-index-row').click();
+    await boardRail.locator('input').fill('');
+    await page.locator('#lp-tab-workflows').click();
+    await page.locator('#lp-tab-kanban').click();
+    assert.equal(await activeBoard.getAttribute('data-board'),'file:///source#tasks');
+    assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='boardMount').length),3,'returning to either entry reuses the existing page');
+    await boardRail.locator('[data-entry=tasks]').click({button:'right'});
+    await page.evaluate(()=>chatMenu.find(item=>item.id==='studio.kanban.removeKanban').run());
+    await boardRail.locator('[data-entry=tasks]').waitFor({state:'detached'});
+    await boards.locator('[data-board="file:///source#overview"]').waitFor();
+    assert.equal(await page.evaluate(()=>boardPages.has('file:///source#tasks')),false);
+    for (const width of [820,360]) {
+      await page.setViewportSize({width,height:720});
+      await checkNavigation();
+      assert.equal(await page.locator('.lp-tabs').evaluate(tabs=>tabs.scrollWidth-tabs.clientWidth),0);
+      assert.equal(await page.locator('#lp-tab-kanban').getAttribute('aria-label'),lang==='zh-cn'?'Kanban 工作台':'Kanban Workbench');
+    }
+    await page.evaluate(()=>changeOwner());
+    assert.equal(await page.evaluate(()=>boardPages.size),0);
     assert.deepEqual(errors, []);
     await page.evaluate(() => stopChat()); await page.close();
   }

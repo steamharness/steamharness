@@ -391,6 +391,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     available: true,
     botChats: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget) : undefined,
     workflowWorkbench: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'workflow') : undefined,
+    kanbanWorkbench: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'kanban') : undefined,
     runtimeDependencies: !localProjectHost ? undefined : {
       bundleDirectory: runtimePackageDirectory && path.isAbsolute(runtimePackageDirectory) ? runtimePackageDirectory : undefined,
       inspect: (candidate, signal) => inspectRuntimeDependencies(candidate, runtimePackageDirectory, AbortSignal.any([signal, controller.signal]), runtimeNpmLatest),

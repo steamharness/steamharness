@@ -72,6 +72,7 @@ export interface WebSession {
 export interface Launcher {
   available: boolean;
   workflowWorkbench?: Launcher['botChats'];
+  kanbanWorkbench?: Launcher['botChats'];
   botChats?: {
     list(owner: unknown, targets: import('./bot-management-target').TargetInput[]): Promise<unknown>;
     resolve(input: import('./bot-management-target').TargetInput & { owner: string | null }, inspect: Launcher['inspect'], signal: AbortSignal): Promise<{ project: Project; check(): Promise<boolean> } | undefined>;

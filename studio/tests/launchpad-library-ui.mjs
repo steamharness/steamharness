@@ -6,14 +6,15 @@ import { checkLaunchpadBackButton } from './launchpad-back-button-ui.mjs';
 
 export const primaryFolderBotName = 'Folder Bot 1 · Standard agent development';
 
-async function checkProjectActions(detail, t, hasAccountService, mode, hasChat = true, hasWorkflow = false) {
+async function checkProjectActions(detail, t, hasAccountService, mode, hasChat = true, hasWorkflow = false, hasKanban = false) {
   const header = detail.locator('.lp-detail-actions');
   const primary = mode === 'open' ? t('Switch to window', '切换到项目窗口') : t(`Run project (${mode})`, `运行项目（${mode}）`);
   const bot = t('Open with Bot…', '用 Bot 打开…');
   await header.getByRole('button', { name: primary, exact: true }).waitFor();
   if (hasAccountService) await header.getByRole('button', { name: bot, exact: true }).waitFor();
   assert.deepEqual(await header.locator(':scope > button').allTextContents(),
-    [primary, ...(hasChat ? [t('Add to Bot Workbench', '加入 Bot 工作台')] : []), ...(hasWorkflow ? [t('Add to Workflow Workbench', '加入 Workflow 工作台')] : []), ...(hasAccountService ? [bot] : []), '']);
+    [primary, ...(hasChat ? [t('Add to Bot Workbench', '加入 Bot 工作台')] : []), ...(hasWorkflow ? [t('Add to Workflow Workbench', '加入 Workflow 工作台')] : []),
+      ...(hasKanban ? [t('Add to Kanban Workbench', '加入 Kanban 工作台')] : []), ...(hasAccountService ? [bot] : []), '']);
   assert.equal(await detail.locator('.lp-detail-secondary [data-detail-action="create-folder-bot"]').count(), 0);
   assert.equal(await detail.locator('.lp-folder-bot-hint').count(), 0);
   assert.equal(await detail.getByRole('region', { name: t('Bot instances', 'Bot 分身'), exact: true }).count(), 0);
@@ -145,7 +146,7 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   await libraryTab.click();
   for (const name of ['Project 6', 'folder.code-workspace', 'Project 8']) {
     await row(name).click();
-    await checkProjectActions(detail, t, hasAccountService, name === 'folder.code-workspace' ? 'IDE' : 'open', name !== 'folder.code-workspace', name === 'Project 8');
+    await checkProjectActions(detail, t, hasAccountService, name === 'folder.code-workspace' ? 'IDE' : 'open', name !== 'folder.code-workspace', name === 'Project 8', name === 'folder.code-workspace');
     const glyph = withBot.locator('.codicon-steamharness-bot');
     assert.equal(await glyph.getAttribute('aria-hidden'), 'true');
     assert.match(decodeURIComponent(await glyph.evaluate(node => getComputedStyle(node, '::before').maskImage)), /M12 8V4H8/u);
@@ -367,6 +368,15 @@ export async function checkLaunchpadSearch({ page, language, hasAccountService, 
   assert.equal(await home.locator('dialog[open]').count(),0);
   await screenshot('command-center-add-workflow');
   await page.keyboard.press('Escape');
+  await home.locator('#lp-tab-kanban').click();
+  await home.locator('#lp-page-kanban .lp-chat-add').click();
+  await query.waitFor();
+  assert.equal(await query.getAttribute('aria-label'), t('Add Kanban: search by name or path', '添加 Kanban：按名称或路径搜索'));
+  await query.fill('/projects/Project 4');
+  await quick.getByRole('option',{name:/Release board/}).waitFor();
+  assert.equal(await quick.getByRole('option').count(),1);
+  assert.equal(await home.locator('dialog[open]').count(),0);
+  await page.keyboard.press('Escape');
   await home.locator('#lp-tab-library').click();
 }
 
@@ -434,7 +444,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   ]);
   assert.equal(await settingsButton.getAttribute('title'),settingsLabel);
   assert.deepEqual(await home.locator('.lp-navigation').getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.dataset.tab)),
-    ['store', 'library', 'community', 'profile', 'chats', 'workflows']);
+    ['store', 'library', 'community', 'profile', 'chats', 'workflows', 'kanban']);
   assert.equal(await library.locator('[aria-selected=true]').count(), 0);
   assert.ok(await create.isDisabled()); assert.ok(await importProject.isEnabled());
   assert.deepEqual((await cards.locator('.lp-project-name').allTextContents()).slice(0, 3), ['Sample.code-workspace','Project 8','folder.code-workspace']);
@@ -499,7 +509,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   await row('folder.code-workspace').click(); await detail.getByRole('button',{name:t('Run project (IDE)','运行项目（IDE）'),exact:true}).click();
   await expectEntry('/projects/folder.code-workspace',{});
   await row('Project 4').click(); await detail.getByText(t('Release package','发行包')).waitFor();
-  await checkProjectActions(detail, t, hasAccountService, 'Steam');
+  await checkProjectActions(detail, t, hasAccountService, 'Steam', true, false, true);
   await detail.getByRole('button',{name:t('Run project (Steam)','运行项目（Steam）'),exact:true}).click();
   await expectEntry('/projects/Project 4',{});
   await detail.getByRole('button',{name:`${t('Open entry','打开入口')}: Release board`,exact:true}).click(); await expectEntry('/projects/Project 4',{entryId:'board'});

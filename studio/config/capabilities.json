@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "launchpadKanban": { "manualMembership": true, "commandCenterPicker": true, "includeBuiltinsByDefault": true },
   "launchpadWorkflows": { "manualMembership": true, "commandCenterPicker": true, "includeBuiltinsByDefault": true, "visibleRuns": 5 },
   "launchpadBotChats": { "manualMembership": true, "inlinePicker": true, "commandCenterPicker": true, "includeBuiltinsByDefault": true, "visibleConversations": 5 },
   "projectWindowActions": [
@@ -76,6 +77,9 @@
     "studio.launchpadWorkflow",
     "studio.internalListWorkflowRuns",
     "studio.internalWorkflowPreview",
+    "studio.launchpadKanban",
+    "studio.internalListKanbanBoards",
+    "studio.internalKanbanPreview",
     "workflow-workbench",
     "workflow-bot-chat",
     "im",

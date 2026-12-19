@@ -799,6 +799,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   void sidebar.start(assistant, () => provider.projects, mountBot);
   if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot));
   if (launcher.workflowWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'workflow'));
+  if (launcher.kanbanWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'kanban'));
   const mode = new StudioModeController(context, output, account.platform);
   const trace = new TraceView(context, openProject, output);
   const prepareProjectReplacement = async (uri: string, signal: AbortSignal, scope: ProjectReplacementScope): Promise<vscode.Disposable> => {
