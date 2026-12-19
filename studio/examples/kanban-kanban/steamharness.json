@@ -1,0 +1,13 @@
+{
+  "id": "cad6081a-b32e-40ef-88bf-3baabd764966",
+  "name": "Kanban · Kanban",
+  "version": "0.1.0",
+  "defaultEntry": "main",
+  "entries": [
+    { "entryId": "main", "type": "kanban", "name": "Sprint", "root": "." },
+    { "entryId": "tasks", "type": "kanban", "name": "Tasks", "root": ".",
+      "businessMethods": { "tasks.list": { "entryId": "api", "entrypointId": "list" } }
+    },
+    { "entryId": "api", "type": "workflow", "name": "Task data", "root": ".", "entry": "index.ts" }
+  ]
+}

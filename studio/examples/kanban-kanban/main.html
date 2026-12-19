@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sprint</title><link rel="stylesheet" href="board.css"><script type="module" src="board.js"></script></head>
+<body class="host">
+  <header>
+    <h1><i data-lucide="panels-top-left"></i><span data-text="sprint"></span></h1>
+    <nav>
+      <button data-mode="one" aria-pressed="true"><i data-lucide="panel-top"></i><span data-text="one"></span></button>
+      <button data-mode="two" aria-pressed="false"><i data-lucide="columns-2"></i><span data-text="two"></span></button>
+      <button data-mode="api" aria-pressed="false"><i data-lucide="code-xml"></i>API</button>
+    </nav>
+    <button id="reload" data-label="reload"><i data-lucide="refresh-cw"></i></button>
+  </header>
+  <div id="tools">
+    <select id="target" data-label="target"></select><select id="task" data-label="task"></select>
+    <button id="focus" class="primary"><i data-lucide="scan"></i><span data-text="focus"></span></button>
+    <button id="read" data-label="read"><i data-lucide="mouse-pointer-click"></i></button>
+    <output id="result" role="status"></output>
+  </div>
+  <main id="views"><section id="first"></section><section id="second" hidden></section></main>
+  <pre id="data" hidden></pre><div id="error" role="alert" hidden></div>
+</body></html>
