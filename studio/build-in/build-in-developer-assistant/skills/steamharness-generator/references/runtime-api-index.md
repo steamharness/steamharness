@@ -12,6 +12,7 @@
 
 - `caller`
 - `conversations`
+- `kanban(entryId)`
 - `list()`
 - `get(entryId)`
 
@@ -20,6 +21,20 @@
 - `registration`
 - `listEntrypoints()`
 - `runEntrypoint(entrypointId, args, options)`
+
+### 看板业务和页面方法（`KanbanOperations`）
+
+- `call(method, params, options)`
+- `instances()`
+- `invoke(target, method, args)`
+
+### Bot 看板工具绑定（`EntryKanbanClient`）
+
+- `tools(bindings)`
+
+### Bot 回复卡片 context.ui（`EntryUI`）
+
+- `present(board, options)`
 
 会话运行存储按账号、projectId + entryId + conversationId 隔离。跨入口调用保留用户身份、取消信号与工具权限，加载目标配置快照。
 

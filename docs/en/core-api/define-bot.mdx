@@ -77,6 +77,40 @@ In other permission modes, tools follow Core's Plan/Build approval rules. To con
 
 While an Agent Bot waits for tool approval in Studio or CLI Web, you can read the text it wrote before requesting the tool. Choose **Stop** to cancel the pending approval. The tool does not run, and earlier messages stay in the conversation.
 
+## Call a Kanban from a Bot
+
+In Studio or local CLI Web, both Agent and LLM Bots can use a [Kanban](/en/concepts/kanban) in the same project. Map `tasks.list` to a Workflow operation in the target entry's `businessMethods`. Then query tasks and show a card from a Bot hook such as `prepareInput`:
+
+```ts
+const board = context.entries.kanban("tasks");
+const result = await board.call("tasks.list", { team: "QA" });
+await context.ui.present(board, { title: "Weekly sprint" });
+```
+
+`call()` works even when the page is closed. The current reply keeps a collapsed card. Click the title to open the board or the preview button to see a read-only view. Set `preview: true` to expand it immediately. Reusing a `cardId` updates the existing card in that reply. The default is `kanban:` followed by the entry ID.
+
+To focus a task, list open pages with `await board.instances()`. Let the user choose one, then pass that item as `selected` to `await board.invoke(selected, "focusTask", { id: "QA-06" })`. The list is empty when no pages are open. Previews are not controllable instances. Ask the user to select again after a reload, closure or configuration change.
+
+### Expose selected methods to the model
+
+Declare tool names and approval policies in the top-level `tools` array. Return bindings from `llm.createTools` or `agent.createTools`. This example exposes just one query. The SDK derives its parameters from the target Workflow operation:
+
+```ts
+export const executor = steamharness.defineBot({
+  engine: "llm",
+  tools: [{ name: "list_tasks", enabled: true, autoApprove: true }],
+  llm: {
+    createTools(context) {
+      return context.entries.kanban("tasks").tools({ list_tasks: "tasks.list" });
+    },
+  },
+});
+```
+
+For a page tool, bind the instance as well as the method: `board.tools({ focus_task: { method: "focusTask", instance: selected } })`. The model supplies method arguments and cannot switch pages. Bot permissions still apply. See `studio/examples/bot-kanban` for a working example.
+
+These calls require an interactive local conversation. A missing local execution host or an IM-managed conversation returns `ENTRY_RUNTIME_UNAVAILABLE`. An expired instance returns `KANBAN_METHOD_INSTANCE_UNAVAILABLE`. Check the outcome before retrying a timed-out write.
+
 ## Project memory
 
 Agent Bots enable project memory by default. Conversations in the same project and Bot entry share memories. Other projects and entries have separate storage. Each entry has a `category` and `key`, so project facts, decisions and procedures can be kept apart.

@@ -79,6 +79,10 @@ await view.dispose();
 
 `studio/examples/kanban-kanban` 演示了双实例对照和纯 API 查询。Vue 和 React 组件可传入 `mount(container, { signal })`，卸载时取消信号，即使挂载尚未完成也能清理。嵌入仅支持同一项目的普通看板，不支持账号 Web 应用、循环嵌入、Server 静态预览或资源卡片。
 
+在真实看板里，`getPresentation().instanceId` 可用来区分同一入口的多个页面。监听 `steamharness:kanban-presentation-change` 获取宿主分配的编号。只读预览没有这个编号。
+
+从 Bot 访问同一看板，用 `context.entries.kanban("tasks")` 调用业务方法或操作已选页面，用 `context.ui.present(board)` 在回复里显示卡片。参见 [从 Bot 调用看板](/core-api/define-bot#从-bot-调用看板)。
+
 ## 安全与宿主
 
 Studio 中的快捷键以页面处理为先：在 `keydown` 处理函数中调用 `event.preventDefault()` 可保留项目快捷键；未处理的按键交给 Studio 的快捷键系统。该规则同时适用于独立 Kanban 标签和资源卡片预览。普通浏览器中的 Kanban 保留浏览器的按键行为。

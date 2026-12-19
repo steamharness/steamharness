@@ -77,6 +77,40 @@ export default executor;
 
 在 Studio 或 CLI Web 中，Bot 等待工具审批时，你可以先读它在调用工具前写出的文字。此时选择**停止**会取消这次审批。工具不会执行，之前的消息仍留在同一对话里。
 
+## 从 Bot 调用看板
+
+在 Studio 或本地 CLI Web 中，Agent Bot 和 LLM Bot 都能调用同一项目里的[看板](/concepts/kanban)。先在目标入口的 `businessMethods` 中把 `tasks.list` 映射到一个 Workflow 操作。然后在 Bot 的 `prepareInput` 等钩子里查询任务、展示卡片：
+
+```ts
+const board = context.entries.kanban("tasks");
+const result = await board.call("tasks.list", { team: "QA" });
+await context.ui.present(board, { title: "本周迭代" });
+```
+
+`call()` 不需要打开页面。卡片随当前回复保存，默认不展开；点击标题打开真实看板，点击预览按钮查看只读内容。传 `preview: true` 可直接展开预览。同一回复中，使用相同的 `cardId` 会更新原卡片，默认 ID 为 `kanban:入口ID`。
+
+要定位任务，先用 `await board.instances()` 列出已打开的页面。让用户选定一个实例后，调用 `await board.invoke(selected, "focusTask", { id: "QA-06" })`，其中 `selected` 是选中的列表项。没有页面时返回空列表。预览不算可操作实例，刷新、关闭或切换配置后需要重新选择。
+
+### 把指定方法提供给模型
+
+在顶层 `tools` 声明工具名和审批策略，在 `llm.createTools` 或 `agent.createTools` 里返回绑定。下面只开放查询工具，参数来自目标 Workflow 的操作声明：
+
+```ts
+export const executor = steamharness.defineBot({
+  engine: "llm",
+  tools: [{ name: "list_tasks", enabled: true, autoApprove: true }],
+  llm: {
+    createTools(context) {
+      return context.entries.kanban("tasks").tools({ list_tasks: "tasks.list" });
+    },
+  },
+});
+```
+
+页面工具要同时绑定方法和实例，例如 `board.tools({ focus_task: { method: "focusTask", instance: selected } })`。模型只填写方法参数，不能改选页面。工具仍遵守 Bot 的权限设置。完整示例见 `studio/examples/bot-kanban`。
+
+这组接口面向本机交互式对话。没有本地执行宿主或在 IM 托管会话中调用时会返回 `ENTRY_RUNTIME_UNAVAILABLE`。实例失效会返回 `KANBAN_METHOD_INSTANCE_UNAVAILABLE`。写操作超时后先核对结果，不自动重试。
+
 ## 项目记忆
 
 Agent Bot 默认开启项目记忆，同一项目、同一 Bot 入口的会话共享记忆。不同项目和不同入口分别保存；每条记忆再用 `category` 和 `key` 定位，适合把项目事实、决策和操作流程分开存储。

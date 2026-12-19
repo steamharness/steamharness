@@ -100,6 +100,7 @@ describe("steamharness-generator contract", () => {
     for (const file of [path.join(root,'assistant-prompt.ts'),path.join(skillRoot,'SKILL.md'),path.join(skillRoot,'references','steamharness-api.md')]) {
       const text = await readFile(file,'utf8');
       for (const api of ['entries.kanban(', 'businessMethods', 'instances()', 'invoke(selected,', 'view.invoke(']) expect(text).toContain(api);
+      for (const api of ['context.entries.kanban(', 'context.ui.present(board', 'board.tools(']) expect(text).toContain(api);
     }
   });
   it("distinguishes binary file migration from project publication and global runtime discovery", async () => {

@@ -79,6 +79,10 @@ To control an open tab or a different embedded instance, list pages with `await 
 
 See `studio/examples/kanban-kanban` for a side-by-side comparison and API-only queries. Vue and React components can pass `mount(container, { signal })` and abort on unmount, even before mounting finishes. Embedding supports ordinary boards in the same project. It excludes account web apps, circular embeds, static Server previews and resource cards.
 
+Use `getPresentation().instanceId` to distinguish live pages of the same board. Listen for `steamharness:kanban-presentation-change` to receive the ID assigned by the host. Read-only previews do not have this ID.
+
+From a Bot, use `context.entries.kanban("tasks")` to call a business method or control a selected page. Use `context.ui.present(board)` to show a card in the reply. See [Call a Kanban from a Bot](/en/core-api/define-bot#call-a-kanban-from-a-bot).
+
 ## Hosts and security
 
 In Studio, page shortcuts take priority: call `event.preventDefault()` in a `keydown` handler to claim a shortcut. Unhandled keys reach Studio's keybinding service. This applies to both Kanban tabs and resource card previews. Kanban pages in a standalone browser retain normal browser keyboard behavior.

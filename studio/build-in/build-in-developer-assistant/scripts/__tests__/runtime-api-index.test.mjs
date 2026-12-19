@@ -13,8 +13,11 @@ import {
 
 /** A Core source tree holding just the files the readers look at. */
 async function createCoreSource(files) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "runtime-api-index-"));
+  const dir = path.join(await mkdtemp(path.join(os.tmpdir(), "runtime-api-index-")), 'src');
   await mkdir(path.join(dir, "entries"), { recursive: true });
+  await mkdir(path.join(dir,'../vendor/shared/kanban-project'),{recursive:true});
+  await writeFile(path.join(dir,'../vendor/shared/kanban-project/boards.ts'),'export interface KanbanOperations { call():void }');
+  await writeFile(path.join(dir,'entries/kanban.ts'),'export interface EntryKanbanClient { tools():void }; export interface EntryUI { present():void }');
   for (const [relative, contents] of Object.entries(files)) {
     await writeFile(path.join(dir, relative), contents, "utf8");
   }
@@ -36,7 +39,10 @@ describe("the runtime API index", () => {
   it("lists entry capabilities", async () => {
     const { resourceContexts } = await readRuntimeApiIndex();
     expect(resourceContexts.find(context => context.name === "EntryContext").members.map(member => member.signature)).toContain("runEntrypoint(entrypointId, args, options)");
-    expect(resourceContexts.map(context => context.name)).toEqual(["EntriesContext", "EntryContext"]);
+    expect(resourceContexts.map(context => context.name)).toEqual(["EntriesContext", "EntryContext", "KanbanOperations", "EntryKanbanClient", "EntryUI"]);
+    expect(resourceContexts.flatMap(context => context.members.map(member => member.signature))).toEqual(expect.arrayContaining([
+      'kanban(entryId)', 'call(method, params, options)', 'instances()', 'invoke(target, method, args)', 'tools(bindings)', 'present(board, options)',
+    ]));
   });
 
   it("carries the boundary in words, next to the list", async () => {

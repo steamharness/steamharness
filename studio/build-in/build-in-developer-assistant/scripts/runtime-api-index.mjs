@@ -47,6 +47,9 @@ const END_MARKER = "<!-- runtime-api-index:end -->";
 const RESOURCE_INTERFACES = [
   { file: "entries/index.ts", name: "EntriesContext", title: "聚合入口目录" },
   { file: "entries/index.ts", name: "EntryContext", title: "Workflow 入口" },
+  { file: "../vendor/shared/kanban-project/boards.ts", name: "KanbanOperations", title: "看板业务和页面方法" },
+  { file: "entries/kanban.ts", name: "EntryKanbanClient", title: "Bot 看板工具绑定" },
+  { file: "entries/kanban.ts", name: "EntryUI", title: "Bot 回复卡片 context.ui" },
 ];
 
 export async function readRuntimeApiIndex() {
@@ -169,6 +172,7 @@ export async function renderRuntimeCapabilities() {
     "export const RUNTIME_CAPABILITIES = `Runtime surface (generated from Core):",
     ...resourceContexts.map(context => `- ${context.name}: ${context.members.map(member => member.signature).join(", ")}.`),
     "- context.entries.get(entryId) calls Workflow operations inside this aggregate with the original actor and tool restrictions.",
+    "- context.entries.kanban(entryId) returns KanbanOperations plus EntryKanbanClient tools. Use context.ui.present(board) for reply cards.",
     "`;", "",
   ].join("\n");
 }
