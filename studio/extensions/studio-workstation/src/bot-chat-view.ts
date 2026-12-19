@@ -1,10 +1,13 @@
 import * as vscode from 'vscode';
+import { t } from './localization';
 import type { AssistantConversation } from './assistant-view';
 import type { Launcher } from './workflow-cli-types';
 import type { Project } from './workflow-types';
 import { projectConversationId } from './workflow-webview';
 
-type Mount = (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create?: boolean) => Promise<AssistantConversation>;
+export type BotChatPreview = (target: { kind: 'file'; uri: vscode.Uri; line?: number; column?: number; view?: string }
+  | { kind: 'browser'; url: string } | { kind: 'panel' }) => Promise<vscode.ViewColumn>;
+type Mount = (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create?: boolean, preview?: BotChatPreview) => Promise<AssistantConversation>;
 
 export class ChatUpgradeRequired extends Error {}
 
@@ -36,7 +39,13 @@ export function registerBotChatView(launcher: Launcher, mount: Mount): vscode.Di
           if (input.conversationId !== undefined && !projectConversationId(input.conversationId)) { fail('missing'); return; }
           const target = await runtime.resolve(input, launcher.inspect, lifetime.signal);
           if (!target || lifetime.signal.aborted) { fail('missing'); return; }
-          running = await mount(target.project, view, lifetime.signal, input.conversationId, input.create === true && !input.conversationId);
+          const preview: BotChatPreview = async resource => {
+            if (lifetime.signal.aborted || !view.visible) throw new Error(t('Unable to open the resource.'));
+            const column = await vscode.commands.executeCommand<number>('studio.internalBotChatPreview', input.request, resource);
+            if (!column || lifetime.signal.aborted || !view.visible) throw new Error(t('Unable to open the resource.'));
+            return column;
+          };
+          running = await mount(target.project, view, lifetime.signal, input.conversationId, input.create === true && !input.conversationId, preview);
           if (lifetime.signal.aborted) { await running.dispose(); return; }
           void running.closed.then(() => fail('closed'));
           const recheck = async () => {

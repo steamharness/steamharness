@@ -7,10 +7,14 @@ const kernel = fileURLToPath(new URL('../upstream/vscode/', import.meta.url));
 const icons = fileURLToPath(new URL('../node_modules/@vscode/codicons/dist/codicon.css', import.meta.url));
 const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import './src/vs/workbench/browser/media/studioLaunchpad.css';
+  import './src/vs/workbench/browser/media/floatingPanels.css';
   import '${icons}';
   import { StudioLaunchpadView } from './src/vs/workbench/browser/studioLaunchpadView.ts';
   import { Emitter, Event } from './src/vs/base/common/event.ts';
-  import { CommandsRegistry } from './src/vs/platform/commands/common/commands.ts';
+  import { URI } from './src/vs/base/common/uri.ts';
+  import { CommandsRegistry, ICommandService } from './src/vs/platform/commands/common/commands.ts';
+  import { IEditorGroupsService } from './src/vs/workbench/services/editor/common/editorGroupsService.ts';
+  import { IEditorService } from './src/vs/workbench/services/editor/common/editorService.ts';
   const events=window.actions=[], first=crypto.randomUUID(), second=crypto.randomUUID(), third=crypto.randomUUID();
   const source={uri:'file:///source',name:'Research',path:'/source',projectType:'bot',projectId:crypto.randomUUID(),kind:'folder',distribution:'source',version:'1.0.0',lastOpened:10};
   source.entries=[{entryId:'main',name:'Research',type:'bot',primary:true},{entryId:'build',name:'Build',type:'workflow'}];
@@ -28,6 +32,23 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const contextMenu={showContextMenu(menu){window.chatMenu=menu.getActions().filter(item=>item.label);}};
   window.runChatAction=action=>window.chatMenu.find(item=>item.id==='studio.botChat.'+action).run();
   const pages = window.pages = new Map();
+  const parts=window.previewParts=[], disposable={dispose(){}};
+  const groupsService={getGroups:()=>[{},...parts.map(part=>part.activeGroup)],createEmbeddedEditorPart(host,key,label,options){
+    const changed=new Emitter();
+    const group={editors:[],get isEmpty(){return !this.editors.length;},onDidActiveEditorChange:changed.event,onDidCloseEditor:changed.event,
+      open(input){this.editors.push({...input,isDirty:()=>false});changed.fire();},close(){this.editors=[];changed.fire();}};
+    const part={host,options,activeGroup:group,whenReady:Promise.resolve(),enforceSingleGroup:()=>disposable,enforcePartOptions:()=>disposable,
+      layout(w,h){this.size=[w,h];},setVisible(visible){this.visible=visible;},dispose(){changed.dispose();parts.splice(parts.indexOf(part),1);}};
+    parts.push(part);return part;
+  }};
+  const services=new Map([[IEditorGroupsService,groupsService],[IEditorService,{async openEditor(input,group){group.open(input);return {group};}}],
+    [ICommandService,{async executeCommand(id,url,options){window.simpleBrowser=[id,url,options];groupsService.getGroups()[options.viewColumn-1].open({url});}}]]);
+  window.previewChat=(request,kind='file')=>CommandsRegistry.getCommand('studio.internalBotChatPreview').handler({get:id=>services.get(id)},request,
+    kind==='file'?{kind,uri:URI.file('/bot/demo.ts'),line:12,column:3}:{kind,url:'https://example.com/'});
+  window.integratedPreview=async request=>{
+    const registration=CommandsRegistry.registerCommand('workbench.action.browser.open',()=>{});
+    try{return await previewChat(request,'browser');}finally{registration.dispose();}
+  };
   window.failPage=uri=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},pages.get(uri).request,'failed');
   window.refreshChats=()=>view.refreshLibraryActivity();
   const botChats={localUri:p=>p.uri, workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
@@ -75,7 +96,7 @@ try {
     page.setDefaultTimeout(4000);
     const errors = [];
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
-    await page.route('http://localhost/**', route => route.fulfill({ contentType: 'text/html', body: `<!DOCTYPE html><html lang="${lang}"><body class="monaco-workbench studio-launchpad-window"></body></html>` }));
+    await page.route('http://localhost/**', route => route.fulfill({ contentType: 'text/html', body: `<!DOCTYPE html><html lang="${lang}"><body class="monaco-workbench studio-launchpad-window ${lang === 'en' ? 'floating-panels' : ''}"></body></html>` }));
     await page.goto('http://localhost/');
     await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
     await page.addStyleTag({ content: `body{--vscode-foreground:#303030;--vscode-descriptionForeground:#6c7075;--vscode-editor-background:white;--vscode-sideBar-background:#f7f8fb;--vscode-textLink-foreground:#006bca;--vscode-charts-green:#1a914c;--vscode-editorWarning-foreground:#bc7317}` });
@@ -179,7 +200,35 @@ try {
     assert.equal(await variant('source').locator('.lp-index-dot-running').count(), 0);
     assert.equal(await page.evaluate(() => actions.filter(a=>a[0]==='mount').length), 1, 'expanding a group does not start another Bot');
     await page.evaluate(() => { window.original = pages.get('file:///release'); original.surface.dataset.draft='pending draft'; });
+    assert.equal(await page.evaluate(() => previewChat('not-a-page')), undefined);
+    assert.equal(await page.locator('.lp-chat-editors').count(), 0, 'no editor surface until a foreground preview request');
+    assert.equal(await page.evaluate(() => previewChat(original.request)), 2);
+    const tools = page.locator('.lp-chat-editors:visible');
+    await tools.waitFor();
+    assert.equal(await tools.getAttribute('aria-label'), lang === 'zh-cn' ? '对话预览' : 'Chat preview');
+    assert.deepEqual(await page.evaluate(() => [previewParts[0].options.persist,previewParts[0].activeGroup.editors[0].options.selection]),
+      [false,{startLineNumber:12,startColumn:3}]);
+    const initial = await tools.boundingBox();
+    const body = page.locator('.lp-chat-body');
+    const chatRect = await body.boundingBox();
+    assert.ok(initial.width > 300 && initial.x >= chatRect.x + chatRect.width);
+    await page.mouse.move(initial.x-2,initial.y+40); await page.mouse.down();
+    await page.mouse.move(initial.x-82,initial.y+40,{steps:5}); await page.mouse.up();
+    assert.ok((await tools.boundingBox()).width > initial.width+70);
+    assert.deepEqual(await railLayout('chats'),libraryLayout);
+    await page.locator('.lp-chat-tools:visible > .monaco-sash').dblclick();
+    assert.equal((await tools.boundingBox()).width,initial.width);
+    await page.evaluate(() => integratedPreview(original.request));
+    assert.equal(await page.evaluate(() => previewParts[0].activeGroup.editors[1].options.viewState.url),'https://example.com/');
     await variant('source').click();
+    assert.equal(await tools.count(),0);
+    assert.equal(await page.evaluate(() => previewChat(original.request)),undefined,'parked pages cannot target the current Bot');
+    assert.equal(await page.evaluate(() => previewChat(pages.get('file:///source').request,'browser')),3);
+    await tools.waitFor();
+    assert.deepEqual(await page.evaluate(() => simpleBrowser),['simpleBrowser.show','https://example.com/',{forceNew:true,viewColumn:3}]);
+    await page.evaluate(() => previewParts[1].activeGroup.close());
+    await tools.waitFor({state:'hidden'});
+    assert.equal((await body.boundingBox()).width,1280-chatRect.x);
     assert.deepEqual(await page.evaluate(() => [original.token.isCancellationRequested, original.visible, original.surface.isConnected, original.surface.inert]),
       [false, false, true, true], 'switching away hides the live page without detaching its webview or cancelling the host');
     await page.evaluate(() => { original.surface.dataset.chunk='next'; original.ready(); });
@@ -193,6 +242,8 @@ try {
     await variant('source').click();
     assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 2, 'reselecting the Bot keeps the native page');
     await variant('release').click();
+    await tools.waitFor();
+    assert.equal(await page.evaluate(() => previewParts[0].activeGroup.editors.length),2);
     assert.deepEqual(await page.evaluate(() => [pages.get('file:///release')===original,original.visible,original.surface.dataset.draft,original.surface.dataset.chunk]),
       [true,true,'pending draft','next']);
     assert.equal(await page.locator('.lp-chat-surface:not([inert])').count(), 1);
@@ -211,10 +262,13 @@ try {
     await page.locator('.lp-chat-workspace').click();
     assert.equal(await page.evaluate(() => actions.at(-1)[1]), 'file:///release');
     await page.locator('#lp-tab-library').click();
+    assert.equal(await tools.count(),0);
     await page.setViewportSize({width: 900, height: 680});
     const compactLayout = await railLayout('library');
     await page.locator('#lp-tab-chats').click();
     assert.deepEqual(await railLayout('chats'), compactLayout);
+    const compactChat = await body.boundingBox();
+    assert.ok((await tools.boundingBox()).y >= compactChat.y + compactChat.height - 1);
     await page.setViewportSize({width: 1280, height: 780});
     assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 2, 'each copy mounts only once across Bot and tab switches');
     assert.equal(await page.evaluate(() => actions.filter(a=>a[0]==='dispose').length), 0);
@@ -270,6 +324,8 @@ try {
     assert.equal(await page.evaluate(() => pages.get('file:///release')===original), true);
     await link.click({button:'right'});
     await page.evaluate(() => changeOwner());
+    assert.equal(await page.locator('.lp-chat-editors').count(),0);
+    assert.equal(await page.evaluate(() => previewChat(original.request)),undefined);
     await history.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Review the proposal'}).waitFor();
     assert.deepEqual(await page.evaluate(() => [pages.size,original.token.isCancellationRequested,original.surface.isConnected]),[1,true,false]);
     const beforeStaleAction = await page.evaluate(() => actions.length);

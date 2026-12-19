@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { t } from './localization';
+import type { BotChatPreview } from './bot-chat-view';
 import { DOCUMENT_PREVIEW_LIMIT, LATEX_PREVIEW_LIMIT, LATEX_PREVIEW_VIEW, documentPreviewView } from './document-preview-types';
 
 function resolvePathUri(path: unknown, baseUri?: vscode.Uri): vscode.Uri {
@@ -13,7 +14,7 @@ function resolvePathUri(path: unknown, baseUri?: vscode.Uri): vscode.Uri {
   return vscode.Uri.joinPath(baseUri, path.replaceAll('\\', '/'));
 }
 
-export function bindProjectPathOpen(webview: vscode.Webview, baseUri?: vscode.Uri, nativeFileManager = true) {
+export function bindProjectPathOpen(webview: vscode.Webview, baseUri?: vscode.Uri, nativeFileManager = true, preview?: BotChatPreview) {
   let disposed = false;
   const pending = new Set<string>();
   let checking = false;
@@ -60,12 +61,15 @@ export function bindProjectPathOpen(webview: vscode.Webview, baseUri?: vscode.Ur
             else if (!await vscode.env.openExternal(uri)) throw new Error(t('Unable to open the folder in the file manager.'));
           } else if (stat.type & vscode.FileType.File) {
             const view = documentPreviewView(uri.path, vscode.extensions);
-            if (typeof line === 'number') {
+            const canPreviewAttachment = view && stat.size <= (view === LATEX_PREVIEW_VIEW ? LATEX_PREVIEW_LIMIT : DOCUMENT_PREVIEW_LIMIT);
+            if (preview && (attachment !== true || typeof line === 'number' || canPreviewAttachment)) {
+              await preview({ kind: 'file', uri, view: line ? undefined : view, line, column });
+            } else if (typeof line === 'number') {
               const position = new vscode.Position(line - 1, (typeof column === 'number' ? column : 1) - 1);
               await vscode.window.showTextDocument(uri, { selection: new vscode.Range(position, position) });
             } else if (attachment === true) {
               let previewed = false;
-              if (view && stat.size <= (view === LATEX_PREVIEW_VIEW ? LATEX_PREVIEW_LIMIT : DOCUMENT_PREVIEW_LIMIT)) {
+              if (canPreviewAttachment) {
                 try { await vscode.commands.executeCommand('vscode.openWith', uri, view); previewed = true; }
                 catch { /* If the editor cannot open the attachment, reveal the original instead. */ }
               }

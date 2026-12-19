@@ -12,7 +12,7 @@ const chinese = JSON.parse(await readFile('extensions/studio-workstation/l10n/bu
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const request = (name = 'preview-sample.docx', requestId = 'open-1') => ({ type: 'workflow-path-open', version: 1, requestId, path: resolve('fixtures', name) });
 
-function fixture({ stat = async () => ({ type: 1, size: 128 }), openExternal = async () => true, executeCommand = async () => {}, language = 'en', basePath, nativeFileManager = true, latex = false } = {}) {
+function fixture({ stat = async () => ({ type: 1, size: 128 }), openExternal = async () => true, executeCommand = async () => {}, language = 'en', basePath, nativeFileManager = true, latex = false, preview } = {}) {
   const module = { exports: {} }, replies = [], commands = [], external = [], stats = [], editors = [];
   const uriFor = path => ({ scheme: 'file', fsPath: path, path: path.replaceAll('\\', '/') });
   runInNewContext(compiled.outputFiles[0].text, {
@@ -29,9 +29,26 @@ function fixture({ stat = async () => ({ type: 1, size: 128 }), openExternal = a
       commands: { executeCommand: async (...args) => { commands.push(args); return executeCommand(...args); } },
     } : name === '@vscode/l10n' ? { t: (text, ...args) => (language === 'en' ? text : chinese[text] ?? text).replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) } : require(name),
   });
-  const binding = module.exports.bindProjectPathOpen({ postMessage: async message => { replies.push(JSON.parse(JSON.stringify(message))); } }, basePath ? uriFor(basePath) : undefined, nativeFileManager);
+  const binding = module.exports.bindProjectPathOpen({ postMessage: async message => { replies.push(JSON.parse(JSON.stringify(message))); } }, basePath ? uriFor(basePath) : undefined, nativeFileManager, preview);
   return { binding, replies, commands, external, stats, editors };
 }
+
+test('Bot previews use the resolved working directory, coordinates and attachment limits without falling through to the hidden workbench', async () => {
+  const opened = [];
+  const f = fixture({ basePath: '/bot', nativeFileManager: false, preview: async target => opened.push(target),
+    stat: async uri => ({ type: 1, size: uri.path.includes('huge') ? 60 * 1024 * 1024 : 1024 }) });
+  for (const input of [{ path: 'src/app.ts', line: 42, column: 8 }, { path: './report.pdf', attachment: true }, { path: 'notes.md' },
+    { path: 'huge.pdf', attachment: true }, { path: 'command:bad' }, { path: 'file.ts', line: 0 }]) {
+    f.binding.receive({ ...request(), ...input }); await tick();
+  }
+  assert.deepEqual(opened.map(p => [p.kind, p.uri.path, p.view, p.line, p.column]), [
+    ['file', '/bot/src/app.ts', undefined, 42, 8], ['file', '/bot/report.pdf', 'studio.documentPreview', undefined, undefined],
+    ['file', '/bot/notes.md', undefined, undefined, undefined],
+  ]);
+  assert.equal(f.replies[3].pathOpened.previewUnavailable, true);
+  assert.ok(f.replies.slice(4).every(reply => reply.pathOpened.error));
+  assert.deepEqual([f.commands, f.editors, f.external], [[], [], []]);
+});
 
 test('resolves output links against the bound project or Assistant workdir and selects the requested line', async () => {
   for (const basePath of ['/workspace/aggregate', '/workspace/assistant-target']) {

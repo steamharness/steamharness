@@ -12,7 +12,7 @@ const chinese = JSON.parse(await readFile('extensions/studio-workstation/l10n/bu
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const request = (url = 'https://raw.communitydragon.org/', requestId = 'open-1') => ({ type: 'workflow-browser-open', version: 1, requestId, url });
 
-function fixture({ preference, language = 'en', commands = ['workbench.action.browser.open', 'simpleBrowser.show'], externalResult = true, commandError } = {}) {
+function fixture({ preference, language = 'en', commands = ['workbench.action.browser.open', 'simpleBrowser.show'], externalResult = true, commandError, preview } = {}) {
   const module = { exports: {} }, calls = [], external = [], replies = [], inspected = [];
   const values = { global: preference, workspace: 'external' };
   const vscode = {
@@ -31,9 +31,21 @@ function fixture({ preference, language = 'en', commands = ['workbench.action.br
         .replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])),
     } : require(name),
   });
-  const binding = module.exports.bindProjectBrowserOpen({ postMessage: async message => { replies.push(message); } });
+  const binding = module.exports.bindProjectBrowserOpen({ postMessage: async message => { replies.push(message); } }, preview);
   return { ...module.exports, binding, values, calls, external, replies, inspected };
 }
+
+test('Bot link previews run after URL and user preference checks and do not fall back to a different editor', async () => {
+  const opened = [];
+  const f = fixture({ preview: async target => { opened.push([target.kind, target.url]); if (opened.length > 1) throw new Error('stale'); } });
+  f.binding.receive(request('https://example.com')); await tick();
+  f.binding.receive(request('javascript:alert(1)')); await tick();
+  f.binding.receive(request('http://localhost:3000/')); await tick();
+  f.values.global = 'external'; f.binding.receive(request('https://example.com/out')); await tick();
+  assert.deepEqual(opened, [['browser', 'https://example.com/'], ['browser', 'http://localhost:3000/']]);
+  assert.deepEqual(f.external, ['https://example.com/out']); assert.equal(f.calls.length, 0);
+  assert.match(f.replies[1].browserOpened.error, /Only HTTP/); assert.match(f.replies[2].browserOpened.error, /stale/);
+});
 
 test('website links default to the integrated browser and ignore a workspace override', async () => {
   const f = fixture(); f.binding.receive(request()); await tick();

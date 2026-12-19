@@ -1,10 +1,11 @@
 import * as vscode from 'vscode';
 import { t } from './localization';
+import type { BotChatPreview } from './bot-chat-view';
 
 export const BROWSER_LINK_TARGET_SETTING = 'studio.browser.linkTarget';
 
 /** Use the user's browser preference for website links, independent of project settings. */
-export async function openBrowserLink(value: string): Promise<void> {
+export async function openBrowserLink(value: string, preview?: BotChatPreview): Promise<void> {
   let address: URL;
   try { address = new URL(value); }
   catch { throw new Error(t('Only HTTP and HTTPS links can be opened in the browser.')); }
@@ -16,11 +17,12 @@ export async function openBrowserLink(value: string): Promise<void> {
     if (!await vscode.env.openExternal(vscode.Uri.parse(address.href))) throw new Error(t('Unable to open the website in the system browser.'));
     return;
   }
+  if (preview) { await preview({ kind: 'browser', url: address.href }); return; }
   const commands = await vscode.commands.getCommands(true);
   await vscode.commands.executeCommand(commands.includes('workbench.action.browser.open') ? 'workbench.action.browser.open' : 'simpleBrowser.show', address.href);
 }
 
-export function bindProjectBrowserOpen(webview: vscode.Webview): vscode.Disposable & { receive(message: Record<string, unknown> | undefined): boolean } {
+export function bindProjectBrowserOpen(webview: vscode.Webview, preview?: BotChatPreview): vscode.Disposable & { receive(message: Record<string, unknown> | undefined): boolean } {
   let disposed = false;
   const pending = new Set<string>();
   return {
@@ -34,7 +36,7 @@ export function bindProjectBrowserOpen(webview: vscode.Webview): vscode.Disposab
         let error: string | undefined;
         try {
           if (typeof url !== 'string') throw new Error(t('Only HTTP and HTTPS links can be opened in the browser.'));
-          await openBrowserLink(url);
+          await openBrowserLink(url, preview);
         } catch (cause) { error = t('Unable to open the website: {0}', cause instanceof Error ? cause.message : String(cause)); }
         finally {
           pending.delete(requestId);

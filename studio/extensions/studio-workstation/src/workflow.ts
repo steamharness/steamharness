@@ -33,7 +33,8 @@ import { SideResourcePreview } from './workflow-resource-preview';
 import type { ProjectSidebar } from './project-sidebar';
 import { findProjectCandidates, ignoredProjectDirectories } from './project-candidates';
 import { registerRuntimeDependencyIndicators } from './project-runtime-dependency-lenses';
-import { ChatUpgradeRequired, registerBotChatView } from './bot-chat-view';
+import { ChatUpgradeRequired, registerBotChatView, type BotChatPreview } from './bot-chat-view';
+import { documentPreviewView } from './document-preview-types';
 import type { ProjectDependencyProgress } from './project-dependency-progress';
 import type { ProjectProcessSources, ProjectReplacementScope } from './workflow-process-ipc';
 
@@ -240,7 +241,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const listener = panel.onDidDispose(clear);
     return ready.finally(() => { listener.dispose(); clear(); });
   };
-  const createWorkspace = async (project: Project, restored?: vscode.WebviewPanel, sidebar?: vscode.WebviewView, viewColumn = vscode.ViewColumn.Active, signal?: AbortSignal, toolTab = false, conversationView?: 'new' | 'restore', conversationId?: string, previous?: Promise<void>): Promise<AssistantConversation> => {
+  const createWorkspace = async (project: Project, restored?: vscode.WebviewPanel, sidebar?: vscode.WebviewView, viewColumn = vscode.ViewColumn.Active, signal?: AbortSignal, toolTab = false, conversationView?: 'new' | 'restore', conversationId?: string, previous?: Promise<void>, chatPreview?: BotChatPreview): Promise<AssistantConversation> => {
     signal?.throwIfAborted();
     if (!projectAvailable(project)) { restored?.dispose(); throw new Error('Workflow workspace is unavailable.'); }
     const panel = sidebar ?? restored ?? createProjectPanel(project, viewColumn, toolTab);
@@ -380,13 +381,13 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         .catch(() => { if (!signal.aborted) void vscode.window.showWarningMessage(t('Could not open credential management. Check workspace trust and browser storage, then try again.')); }) : undefined);
       const pickerBinding = bindProjectPathPicker(panel.webview, workingDirectory);
       const localFilePaths = !vscode.env.remoteName && !launcher.previewWeb;
-      const pathOpenBinding = bindProjectPathOpen(panel.webview, workingDirectory, localFilePaths && vscode.env.uiKind === vscode.UIKind.Desktop);
-      const browserOpenBinding = bindProjectBrowserOpen(panel.webview);
+      const pathOpenBinding = bindProjectPathOpen(panel.webview, workingDirectory, localFilePaths && vscode.env.uiKind === vscode.UIKind.Desktop, chatPreview);
+      const browserOpenBinding = bindProjectBrowserOpen(panel.webview, chatPreview);
       const downloadBinding = bindProjectDownload(launcher.downloadDirectory ? vscode.Uri.file(launcher.downloadDirectory) : undefined);
       const fileIconsBinding = fileIcons.bind(panel.webview);
       const resourceBinding = bindProjectResourceCards(panel.webview, () => session.ready.url, async result => {
         if (closed || launcher.previewWeb && !preview) { throw new Error(t('Unable to open the resource.')); }
-        await openCard(result, project, session, address, 'viewColumn' in panel ? panel.viewColumn : undefined, preview?.mount);
+        await openCard(result, project, session, address, 'viewColumn' in panel ? panel.viewColumn : undefined, preview?.mount, chatPreview);
       });
       const currentDeclaration = () => usesProjectIdentity(project)
         ? provider.projects.find(item => item.uri === project.uri && item.id === project.id) ?? project : project;
@@ -745,14 +746,17 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     try { await createWorkspace(project, undefined, undefined, undefined, undefined, true, project.projectType === 'bot' ? 'new' : undefined); }
     catch (error) { if (!(error instanceof Error) || error.name !== 'AbortError') throw error; }
   };
-  const openCard = async (result: ResourceCardResult, owner: Project, session: WebSession, origin: URL, sourceColumn?: vscode.ViewColumn, mount?: string): Promise<void> => {
+  const openCard = async (result: ResourceCardResult, owner: Project, session: WebSession, origin: URL, sourceColumn?: vscode.ViewColumn, mount?: string, chatPreview?: BotChatPreview): Promise<void> => {
     const { card, project } = result;
     if (result.action === 'open' || result.action === 'project') {
       if (card.kind === 'file' && project?.folderPath) {
-        const root = vscode.Uri.file(project.assistant?.workdir ?? project.folderPath);
-        await vscode.window.showTextDocument(vscode.Uri.joinPath(root, card.target.filePath)); return;
+        const root = vscode.Uri.file(project.folderBot?.directory ?? project.assistant?.workdir ?? project.folderPath);
+        const uri = vscode.Uri.joinPath(root, card.target.filePath);
+        if (chatPreview) await chatPreview({ kind: 'file', uri, view: documentPreviewView(uri.path, vscode.extensions) });
+        else await vscode.window.showTextDocument(uri);
+        return;
       }
-      if (card.kind === 'browser') { await openBrowserLink(card.target.url); return; }
+      if (card.kind === 'browser') { await openBrowserLink(card.target.url, chatPreview); return; }
       if ((card.kind === 'project' && card.preview !== true || result.action === 'project') && project?.folderPath) {
         const workspaceProject = findProject(project.uri, project.entryId);
         if (workspaceProject) { await openProject(workspaceProject); }
@@ -760,8 +764,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         return;
       }
     }
-    const preview = result.action === 'window' ? sideResourcePreview.open(card.title, sourceColumn)
-      : vscode.window.createWebviewPanel('studio.resourcePreview', card.title, vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
+    const preview = result.action === 'window' && !chatPreview ? sideResourcePreview.open(card.title, sourceColumn)
+      : vscode.window.createWebviewPanel('studio.resourcePreview', card.title, chatPreview ? await chatPreview({ kind: 'panel' }) : vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
     for (const listener of resourceBindings.get(preview) ?? []) listener.dispose();
     const url = new URL(mount ? mount + result.url : result.url, origin); url.hash = new URL(session.ready.url).hash;
     preview.webview.options = { enableScripts: true, localResourceRoots: [], ...(mount ? {} : { portMapping: [{ webviewPort: Number(origin.port), extensionHostPort: Number(new URL(session.ready.url).port) }] }) };
@@ -779,10 +783,10 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   };
   const assistant = new AssistantViewProvider(context, launcher, output,
     (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, 'restore'), true, context.subscriptions, false);
-  const mountBot = async (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create = false) => {
+  const mountBot = async (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create = false, chatPreview?: BotChatPreview) => {
     sidebarProjects.add(project);
     try {
-      const running = await createWorkspace(project, undefined, view, undefined, signal, false, create ? 'new' : project.projectType === 'bot' ? 'restore' : undefined, conversationId);
+      const running = await createWorkspace(project, undefined, view, undefined, signal, false, create ? 'new' : project.projectType === 'bot' ? 'restore' : undefined, conversationId, undefined, chatPreview);
       void running.closed.then(() => sidebarProjects.delete(project));
       return running;
     } catch (error) {
