@@ -122,22 +122,27 @@ test("a Bot's engine check does not apply to the Workflow it calls", async t => 
   assert.deepEqual(calls, ["two:read:alice"]);
 });
 
-test('Conversation entry control preserves trusted provenance, permissions and cancellation', async () => {
+test('Workflow Bot entry control preserves trusted provenance, permissions and cancellation', async () => {
   const manifest = { projectId:'aggregate',name:'test',defaultEntry:'chat',entries:[{entryId:'chat',type:'bot' as const,name:'chat',root:'.',entry:'chat.ts'}] };
   const abort = new AbortController(), calls: unknown[]=[];
   const identity={actor:{userId:'alice',isSystemAdmin:false},projectId:'aggregate',sourceEntryId:'api',sourceConversationId:'caller',sourceRunId:'turn',abortSignal:abort.signal};
-  const entries=createEntriesContext(manifest,identity,{conversations:{invoke:async(entry,action,input,actor)=>{calls.push({entry,action,input,actor});return {conversationId:'target',requestId:'r',messageId:'r',status:'accepted'};}},caller:{entryId:'board'}});
+  const bots = {observe:()=>()=>{},invoke:async (entry:string,input:Record<string,unknown>,actor:import('../entries').EntryCallIdentity)=>{
+    calls.push({entry,input,actor});return [];
+  }};
+  const entries=createEntriesContext(manifest,identity,{bots,caller:{entryId:'board'}});
   assert.equal(entries.caller?.entryId,'board');assert.ok(Object.isFrozen(entries.caller));
-  await entries.conversations.get('chat').submit({conversationId:'target',requestId:'r',text:'hello'});
-  assert.deepEqual((calls[0] as any).actor,identity);
+  await entries.bot('chat').list();
+  assert.deepEqual(calls[0],{entry:'chat',input:{type:'list'},actor:identity});
+  assert.ok(!('conversations' in entries));
   assert.throws(()=>entries.workflow('chat'),/Workflow/);
   abort.abort(new Error('caller stopped'));
-  await assert.rejects(entries.conversations.get('chat').snapshot('target'),/caller stopped/);
+  await assert.rejects(entries.bot('chat').ask('hello'),/caller stopped/);
   assert.equal(calls.length,1);
   const unavailable=createEntriesContext(manifest,{...identity,abortSignal:undefined});
-  await assert.rejects(unavailable.conversations.get('chat').list(),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
-  const disabled=createEntriesContext(manifest,{...identity,abortSignal:undefined,toolPermissions:{getTool:()=>({enabled:false})} as any},{conversations:{invoke:async()=>{throw new Error('must not execute');}}});
-  await assert.rejects(disabled.conversations.get('chat').list(),/disabled/);
+  await assert.rejects(unavailable.bot('chat').list(),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+  const disabled=createEntriesContext(manifest,{...identity,abortSignal:undefined,toolPermissions:{getTool:()=>({enabled:false})} as any},{bots});
+  await assert.rejects(disabled.bot('chat').list(),/disabled/);
+  assert.equal(calls.length,1);
 });
 
 test("Bot message provenance does not replace a nested Workflow run identity", async () => {

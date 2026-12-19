@@ -54,11 +54,10 @@ import { projectServerBrowserLink } from './project-server-link';
 import { botMemoryDirectoryError, botMemoryDirectoryScope, createWebBotMemoryDirectories, runtimeDataDirectory } from './project-data-directory';
 import { readFolderBotProfile } from './folder-bot-profile';
 import { workflowScheduleHandler } from './workflow-schedule';
-import { EntryConversations, conversationProjection, type AggregateEntryCall } from './entry-conversations';
+import { EntryConversations, botSummary, conversationProjection, type AggregateEntryCall } from './entry-conversations';
 import { hostConversation } from './host-conversation';
 import { respondToBotArtifacts } from './bot-artifacts';
 import { credentialUnavailable, credentialUseSupported, type BotCredentialHost } from './bot-credential-host';
-import type { EntryConversationSnapshot } from 'steamharness';
 
 import { conversationViewHtml, conversationViewClientId, scopeConversationViewMessage, passiveConversationViewMessage, type OpenConversationView } from './conversation-view';
 
@@ -180,7 +179,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const executor = options.runtime ?? createWebRuntime(projectDir, storageDir, runtimeConnection, { entryId: options.entryId, accountKey: options.accountKey, workdir: options.workdir, hostKind, folderBot, actor: () => ({ userId: account.user?.userId, isSystemAdmin: false }), userSettings: () => userSettings, observeEntries:options.mount?.observeEntries, entryRuntime: call => {
     if (!options.mount?.invokeEntry) throw new Error('Entry control requires an aggregate host.');
     if (call.sourceEntryId !== project.entryId || options.remoteViewer || folderBot?.background || isHostConversation(call.sourceConversationId ?? '')) {
-      throw Object.assign(new Error('Local Bot conversation required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+      throw Object.assign(new Error('A local Bot or Workflow execution is required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
     }
     return options.mount.invokeEntry(call);
   } });
@@ -195,7 +194,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (!options.mount?.invokeEntry || source.id !== project.id || source.folderPath !== project.folderPath) throw Object.assign(new Error('A local aggregate execution host is required.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
         return options.mount.invokeEntry({ entryId: String(call.input.entryId),
           projectId: source.id, actor: { userId: account.user?.userId, isSystemAdmin: false }, abortSignal,
-          action: call.operation === 'entries.workflow' ? 'workflow-control' : 'list', input: call.input, sourceEntryId: source.entryId });
+          action: call.operation === 'entries.workflow' ? 'workflow-control' : 'kanban-bot-list', input: call.input, sourceEntryId: source.entryId });
       }
       throw Object.assign(new Error('The requested Kanban file is unavailable.'), { code: 'KANBAN_FILE_UNAVAILABLE' });
     },
@@ -474,34 +473,18 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     },
   });
   const controller = conversationController!;
-  const projectConversation = (session: ConversationSession) => redactProjectData(conversationProjection(project.entryId, session, serverInstanceId, conversationRevision), [...sensitiveTokens]) as EntryConversationSnapshot;
-  const botSummary = (session: ConversationSession) => ({ conversationId: session.id, title: session.title,
-    pinned: !!session.pinnedAt, running: sessionRunning(session), updatedAt: session.updatedAt });
   const botParams = (params: ParamValues) => {
     const fields = projectParameters(project).fields;
     return Object.fromEntries(Object.entries(params).filter(([key]) => fields.some(field => field.name === key
+      && field.fixedValue === undefined && field.userSetting?.mode !== 'fixed'
       && field.name !== 'permissionPolicy' && field.userSetting?.key !== 'agent.permissionPolicy'
       && field.control !== 'password' && !['file','image','audio','video'].includes(field.type))));
   };
   const botProjection = (selected: ConversationSession, revision: number, readOnly: boolean, params = selected.parameterValues?.[''] ?? {}) => {
-    const projection = projectConversation(selected);
-    const queue = projection.queue.map((input, index) => ({ ...input, requestId: input.id, id: selected.queuedInputs![index].id }));
-    // A durable Agent can acknowledge the input before its next frame arrives.
-    for (const input of Object.values(selected.agentInputs ?? {})) {
-      const requestId = input.requestId ?? input.id;
-      if (input.botOrigin && !queue.some(item => item.requestId === requestId) && !projection.messages.some(message => message.requestId === requestId)) {
-        queue.push({id:input.id,requestId,text:input.text,position:queue.length+1});
-      }
-    }
-    return publicState({ ...projection, ...botSummary(selected),
-      messages: projection.messages.map(({ pendingInput, ...message }) => ({ ...message,
-        pendingInput: pendingInput && { requestId: pendingInput.requestId, title: pendingInput.title } })),
-      // Editing retains the queue item ID but admits a new request ID.
-      queue,
-      editingQueueId: selected.draft?.editingQueueId,
-      revision, draft: selected.draft?.text ?? '', params, readOnly });
+    return publicState(redactProjectData(conversationProjection(project.entryId,selected,revision,readOnly,params,
+      requestId => controller.admitted(selected,requestId)), [...sensitiveTokens]));
   };
-  const entryConversations = controller ? new EntryConversations(controller, projectConversation, async (session, text, submitted) => {
+  const entryConversations = controller ? new EntryConversations(controller, async (session, text, submitted) => {
     const auth = authRevision, configuration = parameterRevision;
     const params = { ...session.parameterValues?.[''], ...submitted };
     const parameters = projectParameters(project);
@@ -1699,7 +1682,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
               if (!current && input.editingQueueId) throw new Error(t('Queued message no longer exists.'));
               if (current && input.mode === 'reject' && sessionRunning(current)) throw new Error(t('The current session is running.'));
               const caller = {entryId:call.sourceEntryId,conversationId:call.sourceConversationId,runId:call.sourceRunId};
-              await entryConversations.invoke('submit',{...input,conversationId:id},call.abortSignal,undefined,undefined,{caller,chain:call.entryChain});
+              await entryConversations.submit({...input,conversationId:id},{signal:call.abortSignal,origin:{caller,chain:call.entryChain}});
               // A foreground ask belongs to this caller until it finishes or hands
               // control to the user. A background send has no such lifetime link.
               if (input.type === 'ask' && call.abortSignal) {
@@ -1728,7 +1711,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
               const current = session();
               const queued = current.queuedInputs?.find(item => (item.requestId ?? item.id) === input.requestId);
               if (queued) await controller.removeQueued(queued.id,current);
-              else if (current.messages.some(message => message.role === 'assistant' && (message.sessionRequestId ?? message.id) === input.requestId && !messageSettled(message))) await controller.stop(current);
+              else if (controller.admitted(current,String(input.requestId)) || current.messages.some(message => message.role === 'assistant'
+                && (message.sessionRequestId ?? message.id) === input.requestId && !messageSettled(message))) await controller.stop(current);
             } else await controller.stop(session());
           } finally { release?.(); }
         } else {
@@ -1747,27 +1731,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         check();
         return {state:input.action === 'delete' ? undefined : projectState(),replies};
       }
-      if (call.action === 'list' || call.action === 'snapshot') {
+      if (call.action === 'kanban-bot-list') {
         await refreshHistory();
-        if (call.action === 'list') return publicState(controller.sessions.filter(session => !session.origin).map(botSummary));
-        assertLocalConversation(String(call.input.conversationId));
-        return entryConversations.invoke(call.action, call.input, call.abortSignal);
+        return publicState(controller.sessions.filter(session => !session.origin).map(botSummary));
       }
-      const id = call.input.conversationId;
-      if (typeof id !== 'string' || !id.trim() || id.length > 200) throw new Error('Invalid conversation id.');
-      await refreshHistory();
-      assertLocalConversation(id);
-      await ownership?.assertWritable(id);
-      const release = await ownership?.hold(id);
-      try {
-        // Refresh an acquired owner before creating or preparing a session, as
-        // native controls do. Later polling must preserve this in-flight object.
-        await refreshHistory();
-        assertLocalConversation(id);
-        if (folderBot?.background) throw new Error('Conversation is not editable by this entry.');
-        return await entryConversations.invoke(call.action, call.input, call.abortSignal);
-      }
-      finally { release?.(); }
+      throw new Error('Unsupported entry operation.');
     },
     openConversationView: (async (source, target, emit) => {
       if (!controller || !entryConversations || source.projectId !== project.id || source.userId !== account.user?.userId) throw new Error('Conversation runtime is unavailable.');

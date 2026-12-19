@@ -118,39 +118,34 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
         const current = request.project as Project | undefined;
         const perform = async () => {
           if (!options.entryRuntime || !current || !call || typeof call.entryId !== 'string' || request.method !== 'run'
-            || !(current.projectType === 'workflow' && !request.readOnly && ['list', 'submit', 'snapshot', 'cancel', 'resumeQueue'].includes(call.action)
-              || ['bot','kanban','runs'].includes(call.action))
+            || !['bot','kanban','runs'].includes(call.action)
             || !call.input || typeof call.input !== 'object' || Array.isArray(call.input)) throw new Error('Entry control is unavailable.');
-          let abortSignal = runCancellation.get(String(request.runId))?.signal;
-          abortSignal?.throwIfAborted();
+          const parent = runCancellation.get(String(request.runId))?.signal;
+          parent?.throwIfAborted();
           if (disposed || !child.connected) throw new Error("The entry caller disconnected.");
-          const scoped = call.action === 'kanban' || call.action === 'runs' || call.action === 'bot';
-          if (scoped) {
-            const allowed = current.projectType === 'bot' || (current.projectType === 'workflow' && call.action === 'runs');
-            if (!abortSignal || request.allowEntryCalls !== true || request.readOnly || !allowed
-              || current.entryId !== options.entryId || active.get(String(request.runId)) !== child || entryCalls.size >= 32 || entryCalls.has(message.id)) {
-              throw Object.assign(new Error('Entry operation unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
-            }
-            if (call.action === 'kanban') validateBoardOperation(call.entryId,call.input);
-            else if (call.action === 'bot') {
-              validateBotOperation(call.input);
-              if (current.entries.some(entry => entry.type === 'bot' && entry.entryId === call.entryId)) observed.add(call.entryId);
-            }
-            else {
-              validateRunOperation(call.entryId,call.input);
-              if (call.input.action === 'snapshot' && current.entries.some(entry => entry.type === 'workflow' && entry.entryId === call.entryId)) observed.add(call.entryId);
-            }
-            const cancellation = new AbortController();
-            entryCalls.set(message.id,cancellation);
-            abortSignal = AbortSignal.any([abortSignal,cancellation.signal]);
+          const allowed = current.projectType === 'bot' || (current.projectType === 'workflow' && call.action !== 'kanban');
+          if (!parent || request.allowEntryCalls !== true || request.readOnly || !allowed
+            || current.entryId !== options.entryId || active.get(String(request.runId)) !== child || entryCalls.size >= 32 || entryCalls.has(message.id)) {
+            throw Object.assign(new Error('Entry operation unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
           }
+          if (call.action === 'kanban') validateBoardOperation(call.entryId,call.input);
+          else if (call.action === 'bot') {
+            validateBotOperation(call.input);
+            if (current.entries.some(entry => entry.type === 'bot' && entry.entryId === call.entryId)) observed.add(call.entryId);
+          } else {
+            validateRunOperation(call.entryId,call.input);
+            if (call.input.action === 'snapshot' && current.entries.some(entry => entry.type === 'workflow' && entry.entryId === call.entryId)) observed.add(call.entryId);
+          }
+          const cancellation = new AbortController();
+          entryCalls.set(message.id,cancellation);
+          const abortSignal = AbortSignal.any([parent,cancellation.signal]);
           // The parent derives provenance from the admitted worker, never its payload.
           try { return await options.entryRuntime({ entryId: call.entryId, action: call.action, input: call.input,
             sourceEntryId: current.entryId, projectId: current.id, actor, abortSignal,
             entryChain: request.entryChain as string[] | undefined,
             sourceRunId: typeof request.runId === 'string' ? request.runId : undefined,
             sourceConversationId: typeof request.conversationId === 'string' ? request.conversationId : undefined }); }
-          finally { if (scoped) entryCalls.delete(message.id); }
+          finally { entryCalls.delete(message.id); }
         };
         void perform().then(value => { if (child.connected) child.send({ type: 'entry-runtime-result', id: message.id, value }); },
           error => { if (child.connected) child.send({ type: 'entry-runtime-result', id: message.id, error: String(error.message), code:error.code }); });

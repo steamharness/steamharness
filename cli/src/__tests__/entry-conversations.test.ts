@@ -13,7 +13,7 @@ function fixture(saved: { sessions?: ConversationSession[] } = {}) {
     cancel: vi.fn(id => running.get(id!)?.({status:'aborted'})), cancelConversation: vi.fn(async () => {}) } as unknown as Runtime;
   const save = vi.fn(async () => {});
   const controller = new ConversationController(project, runtime, saved, { save, changed() {}, log() {} });
-  const api = new EntryConversations(controller, session => conversationProjection('bot',session,'owner',1));
+  const api = new EntryConversations(controller);
   return { controller, api, runtime, running, save, project };
 }
 it('handles an image-only host turn without selecting it, replaying its upload, or exposing trace data', async () => {
@@ -58,26 +58,36 @@ it('marks the matching legacy host conversation without classifying ordinary con
   f.controller.dispose();
 });
 
+it('does not let the IM host claim a conversation created by a project entry', async () => {
+  const f=fixture(), conversationId=randomUUID(), requestId=randomUUID();
+  const input={conversationId,requestId,text:'Review'};
+  await f.api.submit(input,{origin:{caller:{entryId:'editorial',runId:'run'},chain:['editorial']}});
+  await vi.waitFor(()=>expect(f.running.has(requestId)).toBe(true));
+  await expect(hostConversation(f.controller,f.api,f.runtime,f.project,{...input,action:'submit'})).rejects.toThrow('not owned');
+  expect(f.controller.sessions.find(session=>session.id===conversationId)?.origin).toBeUndefined();
+  f.running.get(requestId)!({status:'success'});await f.controller.idle();f.controller.dispose();
+});
+
 it('admits durable requests without waiting for the model, preserves native selection/draft and deduplicates across restart', async () => {
   const f = fixture(), selected = f.controller.activeId;
   f.controller.current.draft = {text:'native draft',attachments:[]};
   const input = {conversationId:'private',requestId:'first',text:'hello',params:{}};
-  await Promise.all([f.api.invoke('submit',input),f.api.invoke('submit',{...input})]);
+  await Promise.all([f.api.submit(input),f.api.submit({...input})]);
   await vi.waitFor(() => expect(f.runtime.run).toHaveBeenCalledTimes(1));
   expect(f.controller.activeId).toBe(selected);
   expect(f.controller.current.draft?.text).toBe('native draft');
-  await f.api.invoke('submit',{...input,requestId:'second',text:'next'});
-  expect((await f.api.invoke('snapshot',{conversationId:'private'}) as any).queue).toMatchObject([{id:'second',position:1}]);
-  await expect(f.api.invoke('submit',{...input,text:'changed'})).rejects.toThrow(/requestId/);
+  await f.api.submit({...input,requestId:'second',text:'next'});
+  expect(conversationProjection('bot',f.controller.sessions.find(item=>item.id==='private')!,1,false,{}).queue).toMatchObject([{id:'second',position:1}]);
+  await expect(f.api.submit({...input,text:'changed'})).rejects.toThrow(/requestId/);
   f.running.get('first')!({status:'success',output:{items:[]}});
   await vi.waitFor(() => expect(f.running.has('second')).toBe(true));
   f.running.get('second')!({status:'success',output:{items:[]}}); await f.controller.idle();
   const saved = JSON.parse(JSON.stringify(f.controller.sessions)); f.controller.dispose();
   const restored = fixture({sessions:saved});
-  await restored.api.invoke('submit',input);
+  await restored.api.submit(input);
   expect(restored.runtime.run).not.toHaveBeenCalled();
-  await expect(restored.api.invoke('submit',{...input,params:{changed:'yes'}})).rejects.toThrow(/requestId/);
-  const snapshot = await restored.api.invoke('snapshot',{conversationId:'private'});
+  await expect(restored.api.submit({...input,params:{changed:'yes'}})).rejects.toThrow(/requestId/);
+  const snapshot = conversationProjection('bot',restored.controller.sessions.find(item=>item.id==='private')!,1,false,{});
   expect(JSON.stringify(snapshot)).not.toMatch(/userSettings|toolPermissionPolicies|configurationSelection/);
   restored.controller.dispose();
 });
@@ -85,14 +95,14 @@ it('parks interrupted turns and FIFO queues until explicit recovery, and retains
   const saved = [{id:'private',title:'old',createdAt:1,messages:[{id:'first',runId:'first',role:'assistant',content:'partial',status:'running',args:['--message','old']}],queuedInputs:[{id:'second',requestId:'second',text:'next',params:{},attachments:[],createdAt:2}]}] as ConversationSession[];
   const f = fixture({sessions:saved}); f.controller.recover();
   expect(f.runtime.run).not.toHaveBeenCalled();
-  expect(conversationProjection('bot',f.controller.current,'owner',1)).toMatchObject({running:false,queuePaused:true,messages:[{status:'paused'}]});
-  await f.api.invoke('submit',{conversationId:'private',requestId:'third',text:'last'});
+  expect(conversationProjection('bot',f.controller.current,1,false,{})).toMatchObject({running:false,queuePaused:true,messages:[{status:'paused'}]});
+  await f.api.submit({conversationId:'private',requestId:'third',text:'last'});
   expect(f.runtime.run).not.toHaveBeenCalled();
-  await f.api.invoke('resumeQueue',{conversationId:'private',requestId:'resume'});
+  await f.controller.runQueued(f.controller.current);
   await vi.waitFor(() => expect(f.running.has('first')).toBe(true));
-  await f.api.invoke('cancel',{conversationId:'private',requestId:'stop'});
+  await f.controller.stop(f.controller.current);
   expect(f.controller.current.queuedInputs?.map(input => input.id)).toEqual(['second','third']);
-  await f.api.invoke('resumeQueue',{conversationId:'private',requestId:'resume-next'});
+  await f.controller.runQueued(f.controller.current);
   await vi.waitFor(() => expect(f.running.has('second')).toBe(true));
   f.running.get('second')!({status:'success',output:{items:[]}});
   await vi.waitFor(() => expect(f.running.has('third')).toBe(true));
@@ -101,14 +111,14 @@ it('parks interrupted turns and FIFO queues until explicit recovery, and retains
 });
 it('rejects a cancelled caller before creating a conversation', async () => {
   const f=fixture(),abort=new AbortController();abort.abort(new Error('caller stopped'));
-  await expect(f.api.invoke('submit',{conversationId:'new',requestId:'r',text:'hello'},abort.signal)).rejects.toThrow('caller stopped');
+  await expect(f.api.submit({conversationId:'new',requestId:'r',text:'hello'},{signal:abort.signal})).rejects.toThrow('caller stopped');
   expect(f.controller.sessions.some(session=>session.id==='new')).toBe(false);f.controller.dispose();
 });
 
 it('withdraws just the named queued background request without stopping another active turn', async () => {
   const f = fixture(), conversationId = randomUUID(), first = randomUUID(), queued = randomUUID();
-  await f.api.invoke('submit', { conversationId, requestId: first, text: 'running' });
-  await f.api.invoke('submit', { conversationId, requestId: queued, text: 'queued' });
+  await f.api.submit({ conversationId, requestId: first, text: 'running' });
+  await f.api.submit({ conversationId, requestId: queued, text: 'queued' });
   const call = (action: string) => hostConversation(f.controller, f.api, f.runtime, f.project, { conversationId, requestId: queued, action });
   expect(await call('turn')).toMatchObject({ status: 'queued' });
   expect(await call('stop')).toMatchObject({ status: 'stopped' });

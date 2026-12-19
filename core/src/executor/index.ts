@@ -140,7 +140,6 @@ export interface RunWorkspaceProjectOptions {
   runtimeHost?: import("../runtime-info").ProjectRuntimeHost;
   /** Trusted host restriction; nested entry calls inherit it. */
   readOnly?: boolean;
-  entryConversationHost?: import('../entries/index').EntryConversationHost;
   entryBotHost?: import('../entries/index').EntryBotHost;
   entryKanbanHost?: import('../entries/index').EntryKanbanHost;
   entryRunHost?: import('../entries/index').EntryRunHost;
@@ -189,7 +188,6 @@ export interface RunLocalProjectOptions {
   readOnly?: boolean;
   /** Reject a source change that would run a different engine in the host's existing session. */
   expectedBotEngine?: "agent" | "llm";
-  entryConversationHost?: import('../entries/index').EntryConversationHost;
   entryBotHost?: import('../entries/index').EntryBotHost;
   entryKanbanHost?: import('../entries/index').EntryKanbanHost;
   entryRunHost?: import('../entries/index').EntryRunHost;

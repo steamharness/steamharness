@@ -2250,6 +2250,24 @@ it('does not restart the worker if Stop overtakes a pending Send now interruptio
   expect(f.runtime.run).toHaveBeenCalledOnce();
 });
 
+it('persists a project follow-up before preparation and records a late rejection on that exact request', async () => {
+  const f=fixture();await f.start();
+  const owner=f.controller.current;
+  const botOrigin={caller:{entryId:'editorial',runId:'run'},chain:['editorial']};
+  owner.agentParameters!.botOrigin=botOrigin;
+  let fail!: (error: Error) => void;
+  vi.mocked(f.runtime.agentControl!).mockImplementationOnce(()=>new Promise((_resolve,reject)=>{fail=reject;}));
+  await f.controller.send({text:'Review',params:{model:'one'},attachments:[],botOrigin},owner,true,'review');
+  expect(owner.agentCommands?.[0]?.command.requestId).toBe('review');
+  expect(f.controller.admitted(owner,'review')).toBe(true);
+  fail(new Error('Preparation failed'));
+  await vi.waitFor(()=>expect(owner.messages.at(-1)).toMatchObject({role:'assistant',sessionRequestId:'review',status:'failed',error:'Preparation failed'}));
+  expect(owner.messages[1].status).toBe('success');
+  expect(f.controller.admitted(owner,'review')).toBe(false);
+  expect(owner.agentCommands).toEqual([]);
+  await f.finish();
+});
+
 it('holds concurrent follow-ups while an actual submit command is still awaiting admission', async () => {
   const f = fixture(); await f.start(); const owner = f.controller.current;
   owner.queuePaused = true;

@@ -48,6 +48,17 @@ export function createBotEntry(manifest: ProjectManifest, entryId: string, ident
   const target = selectProjectEntry(manifest,entryId);
   if (target.type !== 'bot') throw new Error(`Entry "${entryId}" is not a Bot.`);
   const sessionId = (id: string) => nativeId(id, `${manifest.projectId}:${entryId}`);
+  // A Workflow can replay from the beginning after native input. Reuse each
+  // admission in that run, but never share the sequence with a new run or Bot turn.
+  const replayable = manifest.entries.some(entry => entry.entryId === identity.sourceEntryId && entry.type === 'workflow');
+  const sequences = new Map<string,number>();
+  const nextId = (operation: string, conversationId?: string) => {
+    if (!replayable || !identity.sourceRunId) return randomUUID();
+    const scope = JSON.stringify([identity.projectId,identity.sourceEntryId,identity.sourceRunId,entryId,operation,conversationId]);
+    const index = (sequences.get(scope) ?? 0) + 1;
+    sequences.set(scope,index);
+    return nativeId(`step-${index}`,scope);
+  };
   const combined = (signal?: AbortSignal) => signal && identity.abortSignal ? AbortSignal.any([signal,identity.abortSignal]) : signal ?? identity.abortSignal;
   type Reply = {state:BotState; replies:Record<string,unknown>[]};
   const invoke = async <T = Reply>(input: Record<string,unknown>, signal?: AbortSignal) => {
@@ -55,7 +66,7 @@ export function createBotEntry(manifest: ProjectManifest, entryId: string, ident
     validateBotOperation(input);
     const abortSignal = combined(signal);
     abortSignal?.throwIfAborted();
-    if (!host) throw Object.assign(new Error('Open this Bot in local CLI Web or Studio.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+    if (!host) throw Object.assign(new Error('Open this project in local CLI Web or Studio.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
     const name = `entry:${entryId}:${input.action ?? input.type}`;
     const permission = identity.toolPermissions?.getTool(name);
     if (permission?.enabled === false) throw new Error('The caller disabled this Bot operation.');
@@ -137,13 +148,13 @@ export function createBotEntry(manifest: ProjectManifest, entryId: string, ident
           },
           close() { closed = true; observer?.close(); },
           async command({trigger:_,...message}) {
-            if (message.type === 'view-select') return update({type:message.create ? 'open' : 'snapshot',sessionId:sessionId(String(message.id))});
+            if (message.type === 'view-select') return update({type:message.create ? 'open' : 'snapshot',sessionId:message.create ? nextId('create') : sessionId(String(message.id))});
             return update(message);
           },
           async mount() { throw new Error('Only Kanban can mount a Bot.'); },
         };
       },
-    }).get(entryId).open({conversationId:sessionId(options.conversationId ?? randomUUID()),signal});
+    }).get(entryId).open({conversationId:sessionId(options.conversationId ?? nextId('open')),signal});
     const {mount:_,...controls} = client;
     const chat: EntryChat = Object.freeze({...controls,
       get conversationId() { return client.conversationId; },
@@ -152,15 +163,15 @@ export function createBotEntry(manifest: ProjectManifest, entryId: string, ident
       async delete() { await client.delete(); client.dispose(); },
       async send(text,options = {}) {
         const id = client.conversationId;
-        const admitted = await client.send(text,{...options,requestId:nativeId(options.requestId ?? randomUUID(),id)});
+        const admitted = await client.send(text,{...options,requestId:nativeId(options.requestId ?? nextId('send',id),id)});
         return receipt(id,admitted.requestId,admitted.status,client.snapshot().title);
       },
     } satisfies EntryChat);
     return sign(chat,client.snapshot().title);
   }
   async function submit(text:string, options:Ask, wait:boolean) {
-    const id = sessionId(options.conversationId ?? randomUUID());
-    const requestId = nativeId(options.requestId ?? randomUUID(),id);
+    const id = sessionId(options.conversationId ?? nextId('conversation'));
+    const requestId = nativeId(options.requestId ?? nextId(wait ? 'ask' : 'send',id),id);
     const {state} = await invoke({type:wait?'ask':'send',sessionId:id,requestId,text,mode:'followUp',params:options.params ?? {}},options.signal);
     const task = receipt(id,requestId,state.queue.some(item => item.requestId === requestId)?'queued':'accepted',state.title);
     if (!wait) return task;

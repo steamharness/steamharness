@@ -192,7 +192,9 @@ it('keeps a standard hosted Bot conversation read-only for Web clients across re
   const listed = await f.app.invokeEntry({...query,action:'bot',input:{type:'list'}});
   expect(JSON.stringify(listed)).not.toContain(conversationId);
   for (const type of ['snapshot','open','stop']) await expect(f.app.invokeEntry({...query,action:'bot',input:{type,sessionId:conversationId}})).rejects.toThrow(/IM/);
-  await expect(f.app.invokeEntry({...query,sourceEntryId:'workflow',action:'snapshot',input:{conversationId}})).rejects.toThrow(/IM/);
+  const fromRun={...query,sourceEntryId:'workflow',action:'bot' as const};
+  expect(JSON.stringify(await f.app.invokeEntry({...fromRun,input:{type:'list'}}))).not.toContain(conversationId);
+  for (const type of ['snapshot','open','stop']) await expect(f.app.invokeEntry({...fromRun,input:{type,sessionId:conversationId}})).rejects.toThrow(/IM/);
   const first = await f.state('agent');
   expect(first.activeId).not.toBe(conversationId);
   await select(conversationId);
@@ -575,10 +577,11 @@ it('keeps a newly admitted Conversation stable while native history refreshes du
   let finish!: (value: Resolved) => void;
   const preparing = new Promise<Resolved>(resolve => { finish = resolve; });
   vi.mocked(f.runtime.resolveParams).mockReturnValueOnce(preparing);
-  const submission = f.app.invokeEntry({ projectId: f.app.project.id, entryId: 'agent', sourceEntryId: 'board', actor: { isSystemAdmin: false },
-    action: 'submit', input: { conversationId: 'new-bot-session', requestId: 'new-bot-request', text: 'hello' } });
+  const sessionId=randomUUID(),requestId=randomUUID();
+  const submission = f.app.invokeEntry({ projectId: f.app.project.id, entryId: 'agent', sourceEntryId: 'workflow', actor: { isSystemAdmin: false },
+    sourceRunId:'parent',sourceConversationId:'scope',action:'bot',input:{type:'send',sessionId,requestId,text:'hello',params:{},mode:'followUp'} });
   // Attach the rejection handler before forcing the historical refresh.
-  const receipt = expect(submission).resolves.toMatchObject({ requestId: 'new-bot-request', status: 'accepted' });
+  const receipt = expect(submission).resolves.toMatchObject({state:{conversationId:sessionId},replies:[{type:'sent',requestId}]});
   await vi.waitFor(() => expect(f.runtime.resolveParams).toHaveBeenCalled());
   await f.state('agent');
   finish({ params: {} });

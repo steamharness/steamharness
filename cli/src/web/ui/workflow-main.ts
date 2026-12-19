@@ -105,8 +105,8 @@ const output = new ConversationOutput(element('run-output'), {
   browser: url => post({ type: 'open-url', url }),
   image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => {
     if (card.entryLink) {
-      if (!embedded && !document.body.dataset.remoteViewer && action === 'open' && card.kind === 'run' && card.target.source === 'local'
-        && entryWindows?.openResource(card.target.projectId,card.target.entryId,card.target.runId)) return;
+      if (!embedded && !document.body.dataset.remoteViewer && action === 'open' && (card.kind === 'run' || card.kind === 'bot') && card.target.source === 'local'
+        && entryWindows?.openResource(card.target.projectId,card.target.entryId,card.target.runId,card.target.conversationId)) return;
       renderRequestError(element('error'),t('The resource project is unavailable.')); return;
     }
     post({ type: 'resource', cardId: card.id, runId: state?.run?.id, action, requestId });

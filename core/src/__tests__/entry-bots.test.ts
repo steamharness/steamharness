@@ -9,9 +9,9 @@ const manifest:ProjectManifest = {projectId:crypto.randomUUID(),name:'Team',defa
   {entryId:'reviewer',type:'bot',name:'Reviewer',root:'.',entry:'reviewer.ts'},
   {entryId:'report',type:'workflow',name:'Report',root:'.',entry:'report.ts'},
 ]};
-function fixture(disabled?:string) {
+function fixture(disabled?:string, runId?:string) {
   const lifetime=new AbortController();
-  const identity:EntryCallIdentity = {actor:{isSystemAdmin:false},sourceEntryId:'bot',sourceConversationId:'conversation',
+  const identity:EntryCallIdentity = {actor:{isSystemAdmin:false},sourceEntryId:runId ? 'report' : 'bot',sourceRunId:runId,sourceConversationId:'conversation',
     projectId:manifest.projectId,abortSignal:lifetime.signal,toolPermissions:createProjectToolPermissionContext({projectName:'Team',runId:'r',
       definitions:['review','entry:reviewer:send'].map(name=>({name,autoApprove:true,enabled:name!==disabled}))})};
   const cards:string[]=[],observers=new Set<()=>void>(),states=new Map<string,BotState>();
@@ -34,7 +34,7 @@ function fixture(disabled?:string) {
 test('Bot clients use host resources and cannot access raw approvals or present foreign cards',async()=>{
   const {bot,create,entries,ui,cards,observers}=fixture();
   assert.throws(()=>entries.bot('report'),/not a Bot/);
-  assert.throws(()=>entries.conversations.get('reviewer'),/entries.bot/);
+  assert.ok(!('conversations' in entries));
   await assert.rejects(create().bot('reviewer').open(),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
   const result=await bot.ask('check');await ui.present(result);
   assert.notEqual((await bot.ask('check')).conversationId,result.conversationId);
@@ -51,6 +51,27 @@ test('Bot clients use host resources and cannot access raw approvals or present 
   const restored=await bot.reconnect(JSON.parse(JSON.stringify(receipt)));
   assert.equal((await restored.wait()).text,'review');assert.equal(observers.size,0);
   await assert.rejects(bot.open({conversationId:'../outside'}),/identity/);
+});
+
+test('a Workflow replay keeps the same Bot receipts across client lookups, but a new run starts independently',async()=>{
+  const execute=async (id:string)=>{
+    const {bot,entries,ui,cards}=fixture(undefined,id);
+    const first=await bot.ask('review');
+    const second=await entries.bot('reviewer').ask('another');
+    const chat=await bot.open();
+    const receipt=await chat.send('background');
+    await ui.present(receipt);
+    assert.deepEqual(cards,[chat.conversationId]);
+    await chat.create();
+    const other=await chat.send('second conversation');
+    chat.dispose();
+    const turns=[first,second,receipt,other];
+    assert.equal(new Set(turns.map(item=>item.conversationId)).size,4);
+    return turns.map(({conversationId,requestId})=>({conversationId,requestId}));
+  };
+  const initial=await execute('one');
+  assert.deepEqual(await execute('one'),initial);
+  assert.notDeepEqual(await execute('two'),initial);
 });
 
 test('only explicitly enabled message tools can run and the model cannot redirect them',async()=>{

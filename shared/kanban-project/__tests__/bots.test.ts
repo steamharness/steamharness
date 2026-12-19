@@ -28,5 +28,8 @@ it('matches an exact reply and returns control for a queue blocked by user input
   expect(botTurn(state,'two').status).toBe('waiting_for_input');
   state.messages.pop();expect(botTurn(state,'next').status).toBe('queued');
   state.queuePaused=true;expect(botTurn(state,'next').status).toBe('paused');
+  state.admittedRequestIds=['accepted'];
+  expect(botTurn(state,'accepted').status).toBe('running');
+  expect(botTurn(state,'next').status).toBe('paused');
   expect(botTurn(state,'unknown').status).toBe('missing');
 });

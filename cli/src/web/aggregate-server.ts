@@ -51,10 +51,11 @@ export async function startAggregateWebServer(options: WebOptions) {
     if (call.projectId !== manifest.projectId) throw new Error("The aggregate project identity changed.");
     const source = selectProjectEntry(manifest, call.sourceEntryId);
     const target = selectProjectEntry(manifest, call.entryId);
-    const fromRun = source.type === 'workflow' && call.action === 'runs';
+    const fromRun = source.type === 'workflow' && (call.action === 'runs' || call.action === 'bot');
     if ((call.action === 'kanban' || call.action === 'runs' || call.action === 'bot') && (source.type !== 'bot' && !fromRun || call.readOnly || options.remoteViewer || !call.sourceRunId || !call.sourceConversationId)) {
       throw Object.assign(new Error('A local Bot or Workflow execution is required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
     }
+    if (call.action === 'kanban-bot-list' && source.type !== 'kanban') throw new Error('A Kanban source is required.');
     if (call.action === 'bot') validateBotOperation(call.input);
     if (call.action === 'runs') {
       validateRunOperation(call.entryId,call.input);

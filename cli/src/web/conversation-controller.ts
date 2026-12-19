@@ -483,7 +483,24 @@ export class ConversationController {
         // The running Agent transport takes image bytes only; other files remain readable by path.
         const { media, paths } = conversationAttachmentInputs(input.attachments, this.project.conversation?.attachments, true);
         (entry.agentInputs ??= {})[queued.id] = queued;
-        try { await this.agentCommand(entry.id, { type: 'submit', requestId: queued.id, prompt: conversationPrompt(input.text, input.references, paths), mode }, media.images, input.configurationSelection); }
+        const command = { type: 'submit' as const, requestId: queued.id, prompt: conversationPrompt(input.text, input.references, paths), mode };
+        try {
+          if (queued.botOrigin && mode === 'followUp' && !fromQueue) {
+            // A project waits for the durable host command, not for user-defined
+            // prepareInput in a resident Agent. Native sends still wait for Core.
+            await new Promise<void>((resolve, reject) => {
+              let stored = false;
+              const committed = () => { stored = true; this.changed(); resolve(); };
+              void this.agentCommand(entry.id, command, media.images, input.configurationSelection, undefined, committed)
+                .then(() => resolve(), error => {
+                  if (!stored) { reject(error); return; }
+                  if (this.disposed || !this.sessions.includes(entry) || retryableAgentCommandError(error)) return;
+                  this.failEntryInput(entry,queued,error);
+                  this.changed(); return this.persist();
+                }).catch(error => this.options.log(`Bot entry persistence: ${String(error)}`));
+            });
+          } else await this.agentCommand(entry.id, command, media.images, input.configurationSelection);
+        }
         catch (error) {
           if (!entry.agentCommands?.some(item => item.command.requestId === queued.id)) { delete entry.agentInputs[queued.id]; await this.persist(); }
           throw error;
@@ -1122,7 +1139,8 @@ export class ConversationController {
       this.agentSave = undefined; void this.persist().catch(error => this.options.log(String(error)));
     }, 1000);
   }
-  async agentCommand(sessionId: string, command: AgentSessionCommand, attachments?: Attachment[], configurationSelection?: Run['configurationSelection'], expectedRunId?: string): Promise<AgentSessionReceipt> {
+  async agentCommand(sessionId: string, command: AgentSessionCommand, attachments?: Attachment[], configurationSelection?: Run['configurationSelection'], expectedRunId?: string,
+    committed?: () => void): Promise<AgentSessionReceipt> {
     if (!this.project.conversation?.durable?.enabled || !this.runtime.agentControl) throw new Error('Durable session control is unavailable.');
     const entry = this.sessions.find(session => session.id === sessionId);
     if (!entry || this.disposed) throw new Error(t("Conversation no longer exists."));
@@ -1145,6 +1163,7 @@ export class ConversationController {
     if (!stored) (entry.agentCommands ??= []).push({ command: prepared, scopeId: entry.id, attachments });
     await this.persist();
     checkStop?.();
+    committed?.();
     const key = JSON.stringify([owner.id, prepared.targetId ?? null, command.requestId]);
     const existingWaiter = this.agentWaiters.get(key);
     if (existingWaiter) return existingWaiter.promise;
@@ -1277,6 +1296,20 @@ export class ConversationController {
       }
     }
     this.failAgentTurns(owner, t('Stopped'), false, 'aborted');
+    for (const session of this.sessions) if ((session.agentOwnerId ?? session.id) === owner.id) {
+      for (const input of Object.values(session.agentInputs ?? {})) {
+        if (input.botOrigin && !session.queuedInputs?.some(item => item.id === input.id)) this.failEntryInput(session,input);
+      }
+    }
+  }
+  private failEntryInput(entry: ConversationSession, input: ConversationQueuedInput, error?: unknown): void {
+    if (!entry.agent || entry.agentInputs?.[input.id] !== input || entry.messages.some(item => conversationMessageRequestId(item) === input.id)) return;
+    const aborted = !error || (error as {code?:string}).code === 'AGENT_COMMAND_CANCELLED';
+    const reply = this.appendAgentInput(entry,input.id,input);
+    reply.status = aborted ? 'aborted' : 'failed';
+    reply.error = aborted ? t('Stopped') : error instanceof Error ? error.message : String(error);
+    delete entry.agentInputs[input.id];
+    entry.updatedAt = Date.now(); entry.queuePaused = true;
   }
   private finishDuration(answer: ConversationMessage): void {
     if (answer.durationMs === undefined && answer.createdAt !== undefined) answer.durationMs = Math.max(0, Date.now() - answer.createdAt);
@@ -1352,8 +1385,9 @@ export class ConversationController {
     }
     return false;
   }
-  private admitted(entry: ConversationSession, id?: string): boolean {
+  admitted(entry: ConversationSession, id?: string): boolean {
     if (!entry.agentInputs) return false;
+    if (id !== undefined && entry.agentInputs[id]?.botOrigin && entry.agentCommands?.some(item => item.command.type === 'submit' && item.command.requestId === id)) return true;
     const runId = this.owner(entry).activeRunId;
     const inputs = runId && this.tasks.get(runId)?.admittedInputs;
     return !!inputs && (id === undefined ? Object.values(entry.agentInputs).some(input => inputs.has(input)) : inputs.has(entry.agentInputs[id]));
@@ -1500,19 +1534,22 @@ export class ConversationController {
     }
     if (controlError) throw controlError;
   }
+  private appendAgentInput(entry: ConversationSession, requestId: string, input: ConversationQueuedInput): ConversationMessage {
+    const conversationId = entry.agentConversationId ?? entry.agent!.conversationId;
+    const id = `session:${conversationId}:${requestId}`;
+    const reply: ConversationMessage = {id,role:'assistant',content:'',items:[],createdAt:Date.now(),sessionRequestId:requestId,
+      sessionConversationId:conversationId,model:conversationModelName(input,projectParameters(this.project,input.entrypointId).fields)};
+    entry.messages.push({id:`${id}:input`,role:'user',content:input.text,createdAt:input.createdAt,
+      input,attachments:input.attachments,references:input.references},reply);
+    return reply;
+  }
   private bindUserInput(entry: ConversationSession, owner: ConversationMessage, request: InputRequest, visible = true): ConversationMessage {
     const logicalId = request.metadata?.botRequestId;
     let target = typeof logicalId === 'string' && this.project.conversation?.durable?.enabled
       ? entry.messages.find(message => message.role === 'assistant' && (message.sessionRequestId === logicalId || message.id === logicalId)) : undefined;
     const input = typeof logicalId === 'string' ? entry.agentInputs?.[logicalId] : undefined;
     if (!target && input && entry.agent) {
-      const conversationId = entry.agentConversationId ?? entry.agent.conversationId;
-      const id = `session:${conversationId}:${logicalId}`;
-      entry.messages.push({ id: `${id}:input`, role: 'user', content: input.text, createdAt: input.createdAt,
-        input, attachments: input.attachments, references: input.references });
-      target = { id, role: 'assistant', content: '', items: [], createdAt: Date.now(), sessionRequestId: logicalId as string,
-        sessionConversationId: conversationId, model: conversationModelName(input, projectParameters(this.project, input.entrypointId).fields) };
-      entry.messages.push(target);
+      target = this.appendAgentInput(entry,logicalId as string,input);
     }
     target ??= owner;
     if (target !== owner) {

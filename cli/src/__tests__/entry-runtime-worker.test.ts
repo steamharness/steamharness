@@ -17,12 +17,15 @@ it('routes real worker entry IPC with host-derived provenance and cancellation',
   const id=randomUUID();const calls:AggregateEntryCall[]=[];
   let signal:AbortSignal|undefined,waiting:Promise<unknown>|undefined;
   const runtime=createWebRuntime(directory,path.join(testDataDirectory(directory)),()=>connection,{
+    entryId:'api',
     actor:()=>({userId:'trusted-user',isSystemAdmin:false}),
     entryRuntime:async call=>{
       calls.push(call);signal=call.abortSignal;
-      if(call.input.requestId==='slow')await delay(16_000,undefined,{signal:call.abortSignal});
-      if(call.input.requestId==='wait')return new Promise((resolve,reject)=>call.abortSignal!.addEventListener('abort',()=>reject(new Error('cancelled')),{once:true}));
-      return {conversationId:call.input.conversationId,requestId:call.input.requestId,messageId:call.input.requestId,status:'queued'};
+      const {type,sessionId,requestId,text}=call.input;
+      if(text==='slow')await delay(16_000,undefined,{signal:call.abortSignal});
+      if(text==='wait')return new Promise((resolve,reject)=>call.abortSignal!.addEventListener('abort',()=>reject(new Error('cancelled')),{once:true}));
+      return {state:{entryId:'bot',conversationId:sessionId,title:'Target',params:{},messages:[],queue:[]},
+        replies:type==='send'?[{type:'sent',requestId}]:[]};
     },
   });
   try{
@@ -34,25 +37,32 @@ it('routes real worker entry IPC with host-derived provenance and cancellation',
     ]}));
     await writeFile(path.join(directory,'api.ts'),`
       const ipcProject=steamharness.defineProject({name:'ipc',async run(input,context){
-        const receipt=await context.entries.conversations.get('bot').submit({conversationId:'target',requestId:input.requestId,text:'hello'});
-        return {errCode:0,errMessage:'',receipt,caller:context.entries.caller};
+        const chat=await context.entries.bot('bot').open({conversationId:'target'});
+        try {
+          const receipt=await chat.send(input.requestId,{requestId:input.requestId});
+          return {errCode:0,errMessage:'',requestId:receipt.requestId,caller:context.entries.caller};
+        } finally {chat.dispose();}
       }});
       export const executor=steamharness.defineExecutor({projectType:'workflow',defaultEntrypoint:'main',entrypoints:[steamharness.defineEntrypoint({id:'main',title:'Main',workflow:ipcProject,params:[{name:'request',flag:'--request',type:'string'}],createInput({args}){return {errCode:0,errMessage:'',requestId:args[1]};}})]});
     `);
     await writeFile(path.join(directory,'bot.ts'),`export const executor=steamharness.defineBot({ engine: "agent" });`);
     const inspected=await runtime.inspect([directory]);expect(inspected.errors).toEqual([]);
     const project={...inspected.projects.find(project=>project.entryId==='api')!,uri:''};
-    const entryCall={entryId:'bot',conversationId:'source',runId:'bot-run'};
-    const report=await runtime.run({project,conversationId:'api-conversation',runId:'api-run',args:['--request','send'],entryCall},()=>{});
+    const entryCall={entryId:'parent',conversationId:'source',runId:'parent-run'};
+    const request={project,conversationId:'api-conversation',runId:'api-run',args:['--request','send'],entryCall,entryChain:['parent']};
+    const blocked=await runtime.run(request,()=>{});
+    expect(blocked.status).toBe('failed');expect(calls).toHaveLength(0);
+    const admitted={...request,allowEntryCalls:true as const};
+    const report=await runtime.run(admitted,()=>{});
     expect(report.status).toBe('success');
-    expect(calls[0]).toMatchObject({projectId:id,sourceEntryId:'api',sourceConversationId:'api-conversation',sourceRunId:'api-run',actor:{userId:'trusted-user'},action:'submit',entryId:'bot'});
-    expect(JSON.stringify(report)).toContain('bot-run');
-    const slow=await runtime.run({project,conversationId:'slow-conversation',runId:'slow-run',args:['--request','slow'],entryCall},()=>{});
+    expect(calls[1]).toMatchObject({projectId:id,sourceEntryId:'api',sourceConversationId:'api-conversation',sourceRunId:'api-run',actor:{userId:'trusted-user'},entryChain:['parent'],action:'bot',entryId:'bot',input:{type:'send',text:'send'}});
+    expect(JSON.stringify(report)).toContain('parent-run');
+    const slow=await runtime.run({...admitted,conversationId:'slow-conversation',runId:'slow-run',args:['--request','slow']},()=>{});
     expect(slow.status).toBe('success');
-    expect(calls.filter(call=>call.input.requestId==='slow')).toHaveLength(1);
-    waiting=runtime.run({project,conversationId:'cancel-conversation',runId:'cancel-run',args:['--request','wait'],entryCall},()=>{});
+    expect(calls.filter(call=>call.input.text==='slow')).toHaveLength(1);
+    waiting=runtime.run({...admitted,conversationId:'cancel-conversation',runId:'cancel-run',args:['--request','wait']},()=>{});
     // The new worker can take more than a second to start during the full suite.
-    await expect.poll(()=>calls.length,{timeout:10_000}).toBe(3);
+    await expect.poll(()=>calls.at(-1)?.input.text,{timeout:10_000}).toBe('wait');
     runtime.cancel('cancel-run');await waiting;waiting=undefined;
     expect(signal?.aborted).toBe(true);
   }finally{

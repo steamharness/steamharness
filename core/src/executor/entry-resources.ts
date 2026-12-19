@@ -22,7 +22,7 @@ export function createExecutorResources(declaration: EntryDeclaration, options: 
   const runs = !options.readOnly && registration.type !== 'kanban' ? options.entryRunHost : undefined;
   const workflows = runs ?? (registration.type === 'workflow' && !options.readOnly && (!options.runtimeHost || options.runtimeHost.kind === 'cli')
     ? localRunHost(projectDir,options) : undefined);
-  const bots = registration.type === 'bot' && !options.readOnly ? options.entryBotHost : undefined;
+  const bots = !options.readOnly && registration.type !== 'kanban' ? options.entryBotHost : undefined;
   const ui = createEntryUI(identity, (boards || runs || bots) && options.onRuntimeEvent && (async (ref, presentation) => {
     const {entryId} = ref, target = selectProjectEntry(manifest,entryId);
     if (ref.kind === 'run' ? !runs || target.type !== 'workflow' : ref.kind === 'bot' ? !bots || target.type !== 'bot' : !boards || target.type !== 'kanban') throw new Error('Entry unavailable.');
@@ -54,14 +54,6 @@ export function createExecutorResources(declaration: EntryDeclaration, options: 
     ui,
     entries: createEntriesContext(manifest, identity, {
       caller: options.entryCall,
-      conversations: options.entryConversationHost && {
-        async invoke(entryId, action, input, caller) {
-          if (options.readOnly && action !== 'list' && action !== 'snapshot') throw new Error('Resource readers cannot mutate conversations.');
-          await options.authorizeEntry?.(entryId, action, caller.actor);
-          caller.abortSignal?.throwIfAborted();
-          return options.entryConversationHost!.invoke(entryId, action, input, caller);
-        },
-      },
       boards: boards && {
         async invoke(entryId, input, caller) {
           await options.authorizeEntry?.(entryId, String(input.method ?? input.action), caller.actor);

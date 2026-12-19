@@ -42,19 +42,18 @@ const invokeEntry = (entryId, action, input, identity) => new Promise((resolve, 
     error ? reject(error) : resolve(value);
   };
   const stop = error => {
-    if (process.connected && ['bot','kanban','runs'].includes(action)) process.send({type:'entry-runtime-cancel',id}, () => {});
+    if (process.connected) process.send({type:'entry-runtime-cancel',id}, () => {});
     finish(error);
   };
   const aborted = () => stop(signal.reason ?? new Error('Entry call stopped.'));
   // Admission includes target initialization and persisting its receipt, but never
   // waits for the model. Match the Workflow bridge budget for these mutations.
-  const timeout = ['submit', 'resumeQueue', 'bot', 'cancel', 'kanban','runs'].includes(action) ? 120_000 : 15_000;
+  const timeout = 120_000;
   const timer = setTimeout(() => stop(Object.assign(new Error('Entry request timed out. Check its result before retrying.'), {code:'ENTRY_RUNTIME_TIMEOUT'})), timeout);
   pendingEntryCalls.set(id, { finish });
   signal.addEventListener('abort', aborted, { once: true });
   process.send({ type: 'entry-runtime', id, call: { entryId, action, input } }, error => { if (error) finish(error); });
 });
-const entryConversationHost = { invoke:invokeEntry };
 const entryKanbanHost = { invoke:(entryId,input,identity) => invokeEntry(entryId,'kanban',input,identity) };
 const entryListeners = new Map();
 const entryRunHost = {
@@ -389,8 +388,7 @@ try {
         runtimeHost: request.runtimeHost,
         uploadDirectory: path.join(dataDir, 'files', 'uploads'),
         folderContext: request.folderBot && { directory: request.folderBot.directory, projectId: request.folderBot.projectId, permissionCeiling: request.folderBot.permissionCeiling, profile: request.folderBotProfile },
-        entryConversationHost: request.project.projectType === 'workflow' ? entryConversationHost : undefined,
-        entryBotHost: request.allowEntryCalls === true && request.project.projectType === 'bot' ? entryBotHost : undefined,
+        entryBotHost: request.allowEntryCalls === true ? entryBotHost : undefined,
         entryKanbanHost: request.allowEntryCalls === true && request.project.projectType === 'bot' ? entryKanbanHost : undefined,
         entryRunHost: request.allowEntryCalls === true ? entryRunHost : undefined,
         entryCall: request.entryCall,

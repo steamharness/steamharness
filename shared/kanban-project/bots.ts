@@ -8,6 +8,8 @@ export interface BotState extends BotSummary {
   messages: { id: string; role: 'user' | 'assistant'; content: string; status?: string; requestId?: string;
     runId?: string; error?: string; items?: unknown[]; pendingInput?: { title: string; requestId: string } }[];
   queue: { id: string; requestId: string; text: string; position: number }[]; queuePaused: boolean;
+  /** A durable Agent acknowledged these requests before publishing the next frame. */
+  admittedRequestIds?: string[];
   editingQueueId?: string;
 }
 export interface BotTurn {
@@ -21,6 +23,7 @@ export function botTurn(state: BotState, requestId: string): BotTurn {
   const ref = { entryId: state.entryId, conversationId: state.conversationId, requestId };
   const answer = state.messages.find(message => message.role === 'assistant' && message.requestId === requestId);
   if (!answer) {
+    if (state.admittedRequestIds?.includes(requestId)) return { ...ref, status:'running', text:'' };
     const steered = state.messages.some(message => message.role === 'user' && message.requestId === requestId && message.status === 'steer');
     if (steered) return { ...ref, status:'success', text:'' };
     const queued = state.queue.some(input => input.requestId === requestId);
