@@ -2,6 +2,7 @@ import type { WorkflowOutputJournal } from './workflow-history';
 import { userSettingsJsonReplacer } from './user-settings';
 import { t } from './localization';
 import { HistoryUpdates } from './history-pins';
+import { entryCardItem } from './resource-cards';
 import {
   applyOutputChunk, resolvedProjectValues, validateProjectValues, projectFormValue, projectParameters, projectParamArgs,
   type ConversationSession, type Project, type Runtime, type ResolvedInput, type TimerRecord,
@@ -103,6 +104,12 @@ export class Controller {
   async updateDraft(entrypointId: string | undefined, draft: Partial<Omit<Draft, 'scopeId'>>): Promise<void> {
     Object.assign(this.draft(entrypointId), draft); this.changed(); await this.persist();
   }
+  entryPolicies(entrypointId?: string) {
+    const saved = this.workspace.drafts[entrypointId ?? '']?.policies;
+    return Object.fromEntries((projectParameters(this.project,entrypointId).tools ?? []).map(tool => [tool.name, {
+      enabled: saved?.[tool.name]?.enabled ?? tool.enabled, autoApprove: false,
+    }]));
+  }
   private assertAvailable(): void {
     if (this.disposed) { throw new Error('Workflow workspace has closed.'); }
     if (this.running || this.task) { throw new Error('A workflow is already running or waiting for input.'); }
@@ -123,7 +130,8 @@ export class Controller {
     this.assertAvailable();
     const draft = input.schedule || input.entryRequest ? undefined : this.draft(input.entrypointId);
     const id = input.schedule?.fireId ?? globalThis.crypto.randomUUID(), now = Date.now();
-    const policies = draft?.policies ?? Object.fromEntries((parameters.tools ?? []).map(tool => [tool.name, { enabled: tool.enabled, autoApprove: false }]));
+    const policies = input.entryRequest ? this.entryPolicies(input.entrypointId) : draft?.policies
+      ?? Object.fromEntries((parameters.tools ?? []).map(tool => [tool.name, { enabled: tool.enabled, autoApprove: false }]));
     const record: RunRecord = {
       id, scopeId: id, entrypointId: input.entrypointId, entryRequest: input.entryRequest,
       title: input.title ?? this.project.entrypoints.find(entry => entry.id === input.entrypointId)?.title ?? this.project.name,
@@ -179,12 +187,26 @@ export class Controller {
       const result = await this.runtime.run({
         project: this.project, conversationId: record.scopeId, args: record.args, entrypointId: record.entrypointId,
         runId: record.id, toolPermissionPolicies: record.policies,
+        entryChain: record.entryRequest?.entryChain,
         entryCall: record.entryRequest ? { entryId: record.entryRequest.sourceEntryId,
           conversationId:record.entryRequest.conversationId,runId:record.entryRequest.runId } : undefined,
         resolvedInputs: [...record.resolvedInputs, ...(record.submittingInput ? [record.submittingInput] : [])],
         resumeAfterRequestId: record.submittingInput?.requestId,
       }, event => {
         if (task.cancelled || this.disposed || this.task !== task) { return; }
+        if (event.type === 'entry_presented') {
+          if (event.runId !== record.id || event.requestId !== record.id) return;
+          const card = entryCardItem(this.project,event.card);
+          if (!card) return;
+          // The journal can replace streamed output on completion or resume.
+          // Store only the bounded set of links on the originating run.
+          const cards = record.entryCards ??= [];
+          const index = cards.findIndex(item => item.id === card.id);
+          if (index >= 0) cards[index] = card;
+          else if (cards.length < 100) cards.push(card);
+          record.updatedAt = Date.now(); this.changed(); this.scheduleSave();
+          return;
+        }
         record.events.push(event);
         if (this.options.journal) {
           record.events = record.events.slice(-100);

@@ -6,6 +6,21 @@ import { Controller } from '../web/workflow-controller';
 import { EntryWorkflows } from '../web/entry-workflows';
 import type { Project, Runtime } from '../web/workflow-types';
 
+it('respects disabled target tools without forwarding a draft or approving on behalf of the user',async()=>{
+  const project={entryId:'analysis',fields:[],entrypoints:[{id:'report',fields:[],tools:[{name:'write',enabled:true,autoApprove:true}]}]} as unknown as Project;
+  const execute=vi.fn(async()=>({status:'success',result:{ok:true,data:{errCode:0,output:{}}}}));
+  const runtime={run:execute} as unknown as Runtime;
+  const controller=new Controller(project,runtime,{}, {save:async()=>{},changed(){},log(){}});
+  await controller.updateDraft('report',{policies:{write:{enabled:false,autoApprove:true}},values:{private:'draft'}});
+  const client=new EntryWorkflows(controller,project,runtime);
+  for(const action of ['call','start']) {
+    await client.invoke({entryId:'analysis',action,entrypointId:'report',params:{},requestId:'one'},'pipeline');
+    await controller.idle();
+    expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({args:[],toolPermissionPolicies:{write:{enabled:false,autoApprove:false}}}),expect.any(Function));
+  }
+  expect(controller.draft('report')).toMatchObject({values:{private:'draft'},policies:{write:{enabled:false,autoApprove:true}}});
+});
+
 it('namespaces durable request receipts by the Bot conversation and retains the source through restore', async () => {
   const project = {entryId:'analysis',name:'Reports',fields:[],entrypoints:[{id:'generate',fields:[]}]} as unknown as Project;
   const execute = vi.fn(async () => ({status:'success',nodes:[]}));

@@ -64,7 +64,7 @@ const configurationPanel = mountProjectConfigurations(host, {
   open: () => { if (state) { fields.close(); dialogs.projectInfo(state.project, 'configurations'); } },
   isOpen: () => dialogs.activeSection === 'configurations',
 });
-mountAggregateToolbar();
+const entryWindows = mountAggregateToolbar();
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const traceButton = iconButton('history', t("Trace"), () => post({ type: 'trace', runId: state?.run?.id }));
 traceButton.id = 'open-trace'; document.querySelector('.run-heading-actions')!.prepend(traceButton);
@@ -103,7 +103,14 @@ const output = new ConversationOutput(element('run-output'), {
   copy: text => host.postMessage({ type: 'copy', text }), plan: text => dialogs.plan(text), downloadPlan: host.downloadPlan, file: id => host.postMessage({ type: 'open-file', id }),
   path: target => post({ type: 'open-path', ...target }),
   browser: url => post({ type: 'open-url', url }),
-  image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => post({ type: 'resource', cardId: card.id, runId: state?.run?.id, action, requestId }),
+  image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => {
+    if (card.entryLink) {
+      if (!embedded && !document.body.dataset.remoteViewer && action === 'open' && card.kind === 'run' && card.target.source === 'local'
+        && entryWindows?.openResource(card.target.projectId,card.target.entryId,card.target.runId)) return;
+      renderRequestError(element('error'),t('The resource project is unavailable.')); return;
+    }
+    post({ type: 'resource', cardId: card.id, runId: state?.run?.id, action, requestId });
+  },
 });
 let outputPage: WorkflowOutputPage | undefined;
 const outputFollow = new OutputFollow(element('workspace-scroll'), element('run-detail'), element<HTMLButtonElement>('follow-output'));
@@ -297,7 +304,7 @@ function renderRun(): void {
   outputFollow.setScope(run.id, outputPager.followingLatest && tab === 'result');
   const page = outputPage?.runId === run.id ? outputPage : undefined;
   const files = page?.files ?? run.files;
-  const items = page?.items ?? [];
+  const items = [...(page?.items ?? []).filter(item => item.metadata?.kind !== 'entry-card'), ...(run.entryCards ?? [])];
   element('run-output').hidden = !page && (run.outputSummary?.total ?? 0) > 0;
   output.update({ id: run.id, role: 'assistant', content: (run.outputSummary?.total ?? 0) || run.report?.result?.data === undefined ? '' : JSON.stringify(run.report.result.data, null, 2),
     items, status: run.status, pendingInput: run.pendingInput, resolvedInputs: run.resolvedInputs, submittingInput: run.submittingInput,

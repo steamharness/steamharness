@@ -201,6 +201,11 @@ export function createRunClients(request: (operation: string, input: Record<stri
 /** Worker calls have no browser, native input channel or permission to submit a confirmation. */
 export function validateRunOperation(entryId: string, input: Record<string, unknown>) {
   if (input.entryId !== entryId || input.action === 'mount' || input.action === 'unmount') throw new Error('Invalid run operation.');
+  if (input.action === 'operations') {
+    if (Object.keys(input).some(key => !['entryId','action'].includes(key))) throw new Error('Invalid operation lookup.');
+    validateWorkflowCall({entryId,action:'list'});
+    return;
+  }
   if (input.action === 'describe') {
     if (Object.keys(input).some(key => !['entryId','action','entrypointId'].includes(key))) throw new Error('Invalid operation lookup.');
     validateWorkflowCall({...input,action:'call',requestId:'describe',params:{}});

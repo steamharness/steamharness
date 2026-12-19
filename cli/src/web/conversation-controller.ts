@@ -547,7 +547,7 @@ export class ConversationController {
     const configurationSelection = input.configurationSelection ?? (resumeAgent ? entry.agentParameters?.configurationSelection : answer.configurationSelection);
     const origin = resumeAgent && entry.agentParameters ? entry.agentParameters.botOrigin : answer.botOrigin;
     const request: Run = {
-      entryCall: origin?.caller, botChain: origin?.chain,
+      entryCall: origin?.caller, entryChain: origin?.chain,
       userSettings: this.project.conversation?.durable?.enabled ? entry.agentParameters?.userSettings ?? answer.userSettings : answer.userSettings,
       folderBotProfile: resumeAgent && entry.agentParameters ? entry.agentParameters.folderBotProfile : answer.folderBotProfile,
       allowBotArtifactPublish: resumeAgent && entry.agentParameters ? entry.agentParameters.allowBotArtifactPublish : answer.allowBotArtifactPublish,

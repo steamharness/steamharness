@@ -70,7 +70,7 @@ export interface WebOptions { entryId?: string; accountKey?: string; workdir?: s
   openRunView?: OpenRunView;
   boards?: import('./board-views').BoardViews;
   entryChanged?(): void;
-  observeRuns?(notify:(entryId:string) => void): () => void;
+  observeEntries?(notify:(entryId:string) => void): () => void;
 }; projectDir: string; port?: number; dataDir?: string; theme?: 'auto' | 'light' | 'dark'; runtime?: Runtime; runtimePersistence?: RuntimePersistence; runtimePersistenceForEntry?(entryId: string): RuntimePersistence; host?: WebHostConfiguration; initialPlatform?: PlatformConnections;
   remoteViewer?: { userId: string; serverUrl: string; credentialOperations?: readonly BotCredentialUseOperation[] };
   botCredentialHost?: BotCredentialHost;
@@ -177,7 +177,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const hostKind = options.host && process.env[WEB_HOST_ENV] === 'studio' ? 'studio' : 'cli-web';
   // The stdio capability is issued only by the local desktop Bot host.
   const localBotManagement = hostKind === 'studio' && options.host?.localBotArtifacts === true && !folderBot?.background;
-  const executor = options.runtime ?? createWebRuntime(projectDir, storageDir, runtimeConnection, { entryId: options.entryId, accountKey: options.accountKey, workdir: options.workdir, hostKind, folderBot, actor: () => ({ userId: account.user?.userId, isSystemAdmin: false }), userSettings: () => userSettings, observeRuns:options.mount?.observeRuns, entryRuntime: call => {
+  const executor = options.runtime ?? createWebRuntime(projectDir, storageDir, runtimeConnection, { entryId: options.entryId, accountKey: options.accountKey, workdir: options.workdir, hostKind, folderBot, actor: () => ({ userId: account.user?.userId, isSystemAdmin: false }), userSettings: () => userSettings, observeEntries:options.mount?.observeEntries, entryRuntime: call => {
     if (!options.mount?.invokeEntry) throw new Error('Entry control requires an aggregate host.');
     if (call.sourceEntryId !== project.entryId || options.remoteViewer || folderBot?.background || isHostConversation(call.sourceConversationId ?? '')) {
       throw Object.assign(new Error('Local Bot conversation required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
@@ -206,7 +206,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const allowBotCredentialInput = credentialsAllowed && request.allowBotCredentialInput && !request.readOnly && !request.entryCall ? true as const : undefined;
       const allowUse = hosted ? backgroundCredentialMode === 'capture-and-use' : credentialUse;
       const input = { ...request, allowBotArtifactPublish: artifactStore && request.allowBotArtifactPublish && !hosted ? true as const : undefined,
-        allowEntryCalls: options.mount?.invokeEntry && !options.remoteViewer && !folderBot?.background && !hosted && !request.readOnly && (!request.entryCall || request.botChain?.length) && request.project.projectType === 'bot' ? true as const : undefined,
+        allowEntryCalls: options.mount?.invokeEntry && !options.remoteViewer && !folderBot?.background && !hosted && !request.readOnly
+          && (!request.entryCall || request.entryChain?.length) && ['bot','workflow'].includes(request.project.projectType) ? true as const : undefined,
         allowBotSettings: settingsAvailable && !hosted && !request.entryCall && (request.allowBotArtifactPublish || allowBotCredentialInput) ? true as const : undefined,
         allowBotCredentialInput, allowBotCredentialStructured: allowBotCredentialInput && options.host?.localBotCredentialStructured,
         allowBotCredentialUse: allowBotCredentialInput && allowUse ? true as const : undefined,
@@ -1628,8 +1629,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       }
       if (call.action === 'workflow-control') {
         if (!entryWorkflows) throw new Error('The target is not a Workflow.');
+        if (call.input.action === 'operations') return publicState(project.entrypoints.map(({id,title,description}) => ({id,title,description})));
+        if (call.input.action === 'call') await workflowAccess?.refresh();
         const action = () => entryWorkflows.invoke(call.input, call.sourceEntryId, call.readOnly, call.abortSignal,
-          {conversationId:call.sourceConversationId,runId:call.sourceRunId});
+          {conversationId:call.sourceConversationId,runId:call.sourceRunId},call.entryChain);
         const write = !call.readOnly && (call.input.action === 'start' || call.input.action === 'stop');
         const result = await (workflowAccess && call.input.action !== 'call' ? workflowAccess.run(write ? 'write' : 'read', action) : action());
         return result === undefined ? null : publicState(result);
@@ -1642,7 +1645,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (!Array.isArray(args) || !args.every(arg => typeof arg === 'string')) throw new Error('Invalid Workflow arguments.');
         const runId = globalThis.crypto.randomUUID();
         const report = await runtime.run({ project, readOnly: call.readOnly, abortSignal: call.abortSignal, runId, conversationId: runId, args, entrypointId: operation,
-          entryCall: { entryId: call.sourceEntryId, conversationId: call.sourceConversationId, runId: call.sourceRunId } }, () => {});
+          transientCall:true, toolPermissionPolicies:projectController?.entryPolicies(operation),
+          entryCall: { entryId: call.sourceEntryId, conversationId: call.sourceConversationId, runId: call.sourceRunId },entryChain:call.entryChain }, () => {});
         if (report.status !== 'success') throw new Error(report.error?.message ?? report.result?.error?.message ?? 'Workflow operation failed.',
           { cause: report.error ?? report.result?.error });
         const data = report.result?.data as { output?: unknown } | undefined;
@@ -1650,7 +1654,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       }
       if (!entryConversations) throw new Error('The target is not a Conversation.');
       if (call.action === 'bot') {
-        if (!options.mount || call.entryId !== project.entryId || !call.botChain?.length || call.readOnly || options.remoteViewer || folderBot?.background) {
+        if (!options.mount || call.entryId !== project.entryId || !call.entryChain?.length || call.readOnly || options.remoteViewer || folderBot?.background) {
           throw new Error('Local Bot unavailable.');
         }
         const input = call.input, epoch = authRevision, config = parameterRevision;
@@ -1695,7 +1699,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
               if (!current && input.editingQueueId) throw new Error(t('Queued message no longer exists.'));
               if (current && input.mode === 'reject' && sessionRunning(current)) throw new Error(t('The current session is running.'));
               const caller = {entryId:call.sourceEntryId,conversationId:call.sourceConversationId,runId:call.sourceRunId};
-              await entryConversations.invoke('submit',{...input,conversationId:id},call.abortSignal,undefined,undefined,{caller,chain:call.botChain});
+              await entryConversations.invoke('submit',{...input,conversationId:id},call.abortSignal,undefined,undefined,{caller,chain:call.entryChain});
               // A foreground ask belongs to this caller until it finishes or hands
               // control to the user. A background send has no such lifetime link.
               if (input.type === 'ask' && call.abortSignal) {

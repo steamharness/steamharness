@@ -10,20 +10,19 @@ const manifest:ProjectManifest = {projectId:crypto.randomUUID(),name:'Sprint',de
   {entryId:'tasks',name:'Board',type:'kanban',root:'.',entry:'index.html',businessMethods:{'tasks.list':{entryId:'api',entrypointId:'read'}}},
   {entryId:'api',name:'API',type:'workflow',root:'.',entry:'api.ts'},
 ]};
-const runner = {async list(){return [];},async run(){throw new Error('No direct execution');}};
 function fixture(disabled?:string) {
   const controller = new AbortController();
   const identity:EntryCallIdentity = {projectId:manifest.projectId,sourceEntryId:'bot',actor:{isSystemAdmin:false},sourceRunId:'original',abortSignal:controller.signal,
     toolPermissions:createProjectToolPermissionContext({projectName:'bot',runId:'original',definitions:['list_tasks','focus','entry:tasks:tasks.list','entry:api:read'].map(name => ({name,enabled:name !== disabled,autoApprove:true}))})};
   const calls: Array<{input:Record<string,unknown>;source:EntryCallIdentity}> = [];
   const page = {instanceId:'page',configurationId:'config'};
-  const entries = createEntriesContext(manifest,identity,runner,undefined,undefined,{async invoke(_entry,input,source) {
+  const entries = createEntriesContext(manifest,identity,{boards:{async invoke(_entry,input,source) {
     calls.push({input,source});
     const spec = {description:'Selected method',inputSchema:{type:'object',properties:{id:{type:'string'}}}};
     if (input.action === 'instances') return [{...page,methods:[{name:'focusTask',...spec}]}];
     if (input.action === 'describe') return spec;
     return {success:true};
-  }});
+  }}});
   return {entries,board:entries.kanban('tasks'),identity,calls,controller,page};
 }
 test('Bot calls and page tools retain source, selected instance and cancellation',async () => {
@@ -53,7 +52,7 @@ test('disabled direct and mapped operations cannot be invoked by alias or tools'
     assert.equal(calls.length,0);
   }
   const {identity} = fixture();
-  await assert.rejects(createEntriesContext(manifest,identity,runner).kanban('tasks').instances(),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+  await assert.rejects(createEntriesContext(manifest,identity).kanban('tasks').instances(),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
 });
 test('only an issued client can present a card on its own current turn',async () => {
   const {identity,board} = fixture();

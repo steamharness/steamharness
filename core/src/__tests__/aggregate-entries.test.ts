@@ -16,12 +16,12 @@ test("a child operation signal stops only its entry call while the parent signal
   const parent = new AbortController(), child = new AbortController(); const signals: AbortSignal[] = [];
   const entries = createEntriesContext({ projectId: randomUUID(), name: "test", defaultEntry: "one", entries: [{ entryId: "one", name: "one", type: "workflow", root: ".", entry: "one.ts" }] },
     { actor: { userId: "alice", isSystemAdmin: false }, projectId: "project", sourceEntryId: "one", abortSignal: parent.signal },
-    { list: async () => [], run: async (_entry, _operation, _args, identity) => { assert.equal(identity.actor.userId, "alice"); signals.push(identity.abortSignal!); return {}; } });
-  await entries.get("one").runEntrypoint("read", [], { abortSignal: child.signal });
+    { runs: { observe: () => () => {}, invoke: async (_entry, _input, identity) => { assert.equal(identity.actor.userId, "alice"); signals.push(identity.abortSignal!); return {}; } } });
+  await entries.workflow("one").call("read", {}, { signal: child.signal });
   child.abort(new Error("Work stopped")); assert.equal(signals[0].aborted, true); assert.equal(parent.signal.aborted, false);
-  await entries.get("one").runEntrypoint("read"); assert.equal(signals[1].aborted, false);
+  await entries.workflow("one").call("read"); assert.equal(signals[1].aborted, false);
   parent.abort(new Error("Host stopped")); assert.equal(signals[1].aborted, true);
-  await assert.rejects(entries.get("one").runEntrypoint("read", [], { abortSignal: new AbortController().signal }), /Host stopped/);
+  await assert.rejects(entries.workflow("one").call("read", {}, { signal: new AbortController().signal }), /Host stopped/);
 });
 
 async function fixture() {
@@ -34,7 +34,11 @@ async function fixture() {
     if (entry.type === "kanban") { await writeFile(path.join(directory, entry.entry), "<!doctype html><title>Board</title>"); continue; }
     if (entry.type === "bot") { await writeFile(path.join(directory, entry.entry), 'export const executor = steamharness.defineBot({ engine: "agent" });'); continue; }
     const workflow = `const flow = steamharness.defineProject({ name: "${entry.entryId}", async run(input, context) {
-      if (input.nested) return context.entries.get("two").runEntrypoint("read");
+      if (input.nested) {
+        const other = context.entries.workflow("two");
+        if ((await other.operations())[0].id !== 'read' || 'get' in context.entries) throw new Error('Invalid catalog');
+        return other.call("read");
+      }
       return { errCode: 0, errMessage: "", entryId: context.metadata.entryId, label: context.config.label, actor: context.actor };
     }});`;
     const executor = entry.type === "bot" ? 'projectType: "bot", workflow: flow, createInput() { return {}; }' : 'projectType: "workflow", defaultEntrypoint: "read", entrypoints: [steamharness.defineEntrypoint({ id: "read", title: "Read", workflow: flow, createInput(context) { return { nested: context.args.includes("nested") }; } })]';
@@ -71,7 +75,7 @@ test("entry configuration identities differ and nested calls load target configu
     const calls: string[] = [];
     const report = await runLocalProjectWithReport({ projectDir: directory, entryId: "one", args: ["nested"], actor: { userId: "alice", isSystemAdmin: false }, authorizeEntry(entryId, operation, actor) { calls.push(`${entryId}:${operation}:${actor.userId}`); } });
     assert.equal(report.result.ok, true, JSON.stringify(report.result));
-    assert.deepEqual(calls, ["two:read:alice"]);
+    assert.deepEqual(calls, ["two:operations:alice", "two:read:alice"]);
     if (report.result.ok) assert.deepEqual({ ...(report.result.data as any).output, items: undefined }, { errCode: 0, errMessage: "", entryId: "two", label: "two", actor: { userId: "alice", isSystemAdmin: false }, items: undefined });
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
@@ -122,17 +126,17 @@ test('Conversation entry control preserves trusted provenance, permissions and c
   const manifest = { projectId:'aggregate',name:'test',defaultEntry:'chat',entries:[{entryId:'chat',type:'bot' as const,name:'chat',root:'.',entry:'chat.ts'}] };
   const abort = new AbortController(), calls: unknown[]=[];
   const identity={actor:{userId:'alice',isSystemAdmin:false},projectId:'aggregate',sourceEntryId:'api',sourceConversationId:'caller',sourceRunId:'turn',abortSignal:abort.signal};
-  const entries=createEntriesContext(manifest,identity,{list:async()=>[],run:async()=>{}},{invoke:async(entry,action,input,actor)=>{calls.push({entry,action,input,actor});return {conversationId:'target',requestId:'r',messageId:'r',status:'accepted'};}},{entryId:'board'});
+  const entries=createEntriesContext(manifest,identity,{conversations:{invoke:async(entry,action,input,actor)=>{calls.push({entry,action,input,actor});return {conversationId:'target',requestId:'r',messageId:'r',status:'accepted'};}},caller:{entryId:'board'}});
   assert.equal(entries.caller?.entryId,'board');assert.ok(Object.isFrozen(entries.caller));
   await entries.conversations.get('chat').submit({conversationId:'target',requestId:'r',text:'hello'});
   assert.deepEqual((calls[0] as any).actor,identity);
-  assert.throws(()=>entries.get('chat'),/Workflow/);
+  assert.throws(()=>entries.workflow('chat'),/Workflow/);
   abort.abort(new Error('caller stopped'));
   await assert.rejects(entries.conversations.get('chat').snapshot('target'),/caller stopped/);
   assert.equal(calls.length,1);
-  const unavailable=createEntriesContext(manifest,{...identity,abortSignal:undefined},{list:async()=>[],run:async()=>{}});
+  const unavailable=createEntriesContext(manifest,{...identity,abortSignal:undefined});
   await assert.rejects(unavailable.conversations.get('chat').list(),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
-  const disabled=createEntriesContext(manifest,{...identity,abortSignal:undefined,toolPermissions:{getTool:()=>({enabled:false})} as any},{list:async()=>[],run:async()=>{}},{invoke:async()=>{throw new Error('must not execute');}});
+  const disabled=createEntriesContext(manifest,{...identity,abortSignal:undefined,toolPermissions:{getTool:()=>({enabled:false})} as any},{conversations:{invoke:async()=>{throw new Error('must not execute');}}});
   await assert.rejects(disabled.conversations.get('chat').list(),/disabled/);
 });
 
@@ -141,8 +145,8 @@ test("Bot message provenance does not replace a nested Workflow run identity", a
   for (const sourceEntryId of ["bot", "api"]) {
     let caller: string | undefined;
     const entries = createEntriesContext(manifest, { actor: { userId: "alice", isSystemAdmin: false }, projectId: "project", sourceEntryId, sourceRunId: "workflow-run" },
-      { async list() { return []; }, async run(_entry, _operation, _args, identity) { caller = identity.sourceRunId; return {}; } });
-    await withBotRequest("bot-message", () => entries.get("api").runEntrypoint("main"), { projectId: "project", entryId: "bot" });
+      {runs:{ observe: () => () => {}, async invoke(_entry, _input, identity) { caller = identity.sourceRunId; return {}; } }});
+    await withBotRequest("bot-message", () => entries.workflow("api").call("main"), { projectId: "project", entryId: "bot" });
     assert.equal(caller, sourceEntryId === "bot" ? "bot-message" : "workflow-run");
   }
 });

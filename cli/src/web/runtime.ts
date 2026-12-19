@@ -38,7 +38,7 @@ export function cliRoot(): string {
 }
 
 export function createWebRuntime(projectDir: string, storageDir: string, connection: () => Partial<WebConnection> | undefined,
-  options: { entryId?: string; accountKey?: string; workdir?: string; hostKind?: 'cli-web' | 'studio'; allowSystemAi?: boolean; actor?: () => import('@steamharness/project-access').AccessActor; userSettings?: () => UserSettings | undefined; entryRuntime?(call: AggregateEntryCall): Promise<unknown>; observeRuns?(notify: (entryId:string) => void): () => void; folderBot?: FolderBotHost } = {}): Runtime {
+  options: { entryId?: string; accountKey?: string; workdir?: string; hostKind?: 'cli-web' | 'studio'; allowSystemAi?: boolean; actor?: () => import('@steamharness/project-access').AccessActor; userSettings?: () => UserSettings | undefined; entryRuntime?(call: AggregateEntryCall): Promise<unknown>; observeEntries?(notify: (entryId:string) => void): () => void; folderBot?: FolderBotHost } = {}): Runtime {
   const runtimeHost = { kind: options.hostKind ?? 'cli-web', cliVersion: CLI_VERSION };
   const root = cliRoot();
   const builtWorker = path.join(root, 'dist/web/worker.mjs');
@@ -108,7 +108,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     }));
     const entryCalls = new Map<string,AbortController>();
     const observed = new Set<string>();
-    const unwatch = request.allowEntryCalls === true ? options.observeRuns?.(entryId => {
+    const unwatch = request.allowEntryCalls === true ? options.observeEntries?.(entryId => {
       if (observed.has(entryId) && child.connected) child.send({type:'entry-changed',entryId}, () => {});
     }) : undefined;
     child.on('message', (message: any) => {
@@ -126,7 +126,8 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
           if (disposed || !child.connected) throw new Error("The entry caller disconnected.");
           const scoped = call.action === 'kanban' || call.action === 'runs' || call.action === 'bot';
           if (scoped) {
-            if (!abortSignal || request.allowEntryCalls !== true || request.readOnly || current.projectType !== 'bot'
+            const allowed = current.projectType === 'bot' || (current.projectType === 'workflow' && call.action === 'runs');
+            if (!abortSignal || request.allowEntryCalls !== true || request.readOnly || !allowed
               || current.entryId !== options.entryId || active.get(String(request.runId)) !== child || entryCalls.size >= 32 || entryCalls.has(message.id)) {
               throw Object.assign(new Error('Entry operation unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
             }
@@ -146,7 +147,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
           // The parent derives provenance from the admitted worker, never its payload.
           try { return await options.entryRuntime({ entryId: call.entryId, action: call.action, input: call.input,
             sourceEntryId: current.entryId, projectId: current.id, actor, abortSignal,
-            botChain: request.botChain as string[] | undefined,
+            entryChain: request.entryChain as string[] | undefined,
             sourceRunId: typeof request.runId === 'string' ? request.runId : undefined,
             sourceConversationId: typeof request.conversationId === 'string' ? request.conversationId : undefined }); }
           finally { if (scoped) entryCalls.delete(message.id); }

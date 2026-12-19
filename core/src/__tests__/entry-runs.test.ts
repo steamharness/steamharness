@@ -21,13 +21,13 @@ function fixture(disabled?:string) {
       if(input.action==='describe') return {description:'Reports',inputSchema:{type:'object',properties:{topic:{type:'string'}}}};
       return {id:'issued',status:'running',title:input.title ?? 'Report'};
     }};
-  const create = (runs?:EntryRunHost) => createEntriesContext(manifest,identity,{list:async()=>[],run:async()=>{}},undefined,undefined,undefined,runs);
+  const create = (runs?:EntryRunHost) => createEntriesContext(manifest,identity,{runs});
   const entries = create(host);
   return {entries,api:entries.workflow('analysis'),create,lifetime,inputs,cards,observers,ui};
 }
 test('only a local execution host can issue a presentable run and Bot callers cannot send CLI arguments',async()=>{
   const {entries,api,create,inputs,ui,cards} = fixture();
-  assert.throws(()=>entries.get('analysis'),/entries.workflow/);
+  assert.ok(!('get' in entries));
   assert.throws(()=>entries.workflow('bot'),/not a Workflow/);
   assert.equal('mount' in api,false);
   await assert.rejects(create().workflow('analysis').list(),{code:'ENTRY_RUNTIME_UNAVAILABLE'});

@@ -2,6 +2,7 @@ import { createRunClients, validateWorkflowCall, type WorkflowClient } from './w
 import { createBoardClients, validateBoardCall, type KanbanClient } from './boards';
 export * from './boards';
 export * from './workflow';
+export * from './workflow-input';
 import type { ParamDefinition } from "./run-workspace/types";
 import { createKanbanMethodsBridgeScript, type KanbanBrowserMethodsApi } from "./methods";
 import { installProjectKeyboardBridge } from "./keyboard";

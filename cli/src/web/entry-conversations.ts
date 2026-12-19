@@ -7,7 +7,7 @@ export interface AggregateEntryCall {
   readOnly?: boolean;
   entryId: string;
   action: EntryConversationAction | 'workflow' | 'workflow-control' | 'workflow-description' | 'kanban' | 'runs' | 'bot';
-  botChain?: string[];
+  entryChain?: string[];
   input: Record<string, unknown>;
   sourceEntryId: string;
   sourceConversationId?: string;

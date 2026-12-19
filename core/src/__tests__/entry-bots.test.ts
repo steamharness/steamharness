@@ -26,7 +26,7 @@ function fixture(disabled?:string) {
       if(input.type==='send'||input.type==='ask')state.messages.push({role:'assistant',id:requestId,requestId,content:'review',status:input.text==='slow'?'running':'success'});
       return {state:structuredClone(state),replies:[{type:'sent',requestId}]};
     }};
-  const create=(bots?:EntryBotHost)=>createEntriesContext(manifest,identity,{list:async()=>[],run:async()=>{}},undefined,undefined,undefined,undefined,bots);
+  const create=(bots?:EntryBotHost)=>createEntriesContext(manifest,identity,{bots});
   const entries=create(host);
   return {entries,bot:entries.bot('reviewer'),create,lifetime,cards,observers,states,ui};
 }

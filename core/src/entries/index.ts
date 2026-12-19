@@ -1,4 +1,3 @@
-import { currentBotRequestId } from "../agent/bot-lifecycle";
 import { selectProjectEntry, type ProjectEntry, type ProjectManifest } from "@steamharness/project-manifest";
 import type { AccessActor } from "@steamharness/project-access";
 import type { ToolPermissionContext } from "../tool-permissions/index";
@@ -25,14 +24,12 @@ export interface EntryCallIdentity {
   abortSignal?: AbortSignal;
   toolPermissions?: ToolPermissionContext;
 }
-export interface EntryRunner {
-  list(entryId: string, identity: EntryCallIdentity): Promise<EntryOperation[]>;
-  run(entryId: string, entrypointId: string, args: readonly string[], identity: EntryCallIdentity): Promise<unknown>;
-}
-export interface EntryContext {
-  readonly registration: Readonly<ProjectEntry>;
-  listEntrypoints(): Promise<EntryOperation[]>;
-  runEntrypoint(entrypointId: string, args?: readonly string[], options?: { abortSignal?: AbortSignal }): Promise<unknown>;
+export interface EntryHosts {
+  caller?: EntryCallSource;
+  conversations?: EntryConversationHost;
+  boards?: EntryKanbanHost;
+  runs?: EntryRunHost;
+  bots?: EntryBotHost;
 }
 export interface EntriesContext {
   /** Trusted immediate caller of this operation, never supplied in business arguments. */
@@ -42,9 +39,9 @@ export interface EntriesContext {
   kanban(entryId: string): EntryKanbanClient;
   workflow(entryId: string): EntryRunClient;
   list(): ReadonlyArray<ProjectEntry>;
-  get(entryId: string): EntryContext;
 }
-export function createEntriesContext(manifest: ProjectManifest, identity: EntryCallIdentity, runner: EntryRunner, conversations?: EntryConversationHost, caller?: EntryCallSource, boards?: EntryKanbanHost, runs?: EntryRunHost, bots?: EntryBotHost): EntriesContext {
+export function createEntriesContext(manifest: ProjectManifest, identity: EntryCallIdentity, hosts: EntryHosts = {}): EntriesContext {
+  const { caller, conversations, boards, runs, bots } = hosts;
   const fromBot = manifest.entries.some(entry => entry.entryId === identity.sourceEntryId && entry.type === 'bot');
   return {
     caller: caller && Object.freeze({ ...caller }),
@@ -72,24 +69,5 @@ export function createEntriesContext(manifest: ProjectManifest, identity: EntryC
       };
     } },
     list: () => structuredClone(manifest.entries),
-    get(entryId) {
-      if (fromBot) {
-        throw new Error('Use context.entries.workflow(entryId) for Workflow calls from a Bot.');
-      }
-      const registration = selectProjectEntry(manifest, entryId);
-      if (registration.type !== "workflow") throw new Error(`Entry "${entryId}" does not expose Workflow operations.`);
-      const assertActive = () => { if (identity.abortSignal?.aborted) throw identity.abortSignal.reason ?? new Error("Entry call cancelled."); };
-      return {
-        registration: Object.freeze(structuredClone(registration)),
-        async listEntrypoints() { assertActive(); return runner.list(entryId, identity); },
-        async runEntrypoint(entrypointId, args = [], options = {}) {
-          assertActive();
-          const abortSignal = options.abortSignal && identity.abortSignal ? AbortSignal.any([identity.abortSignal, options.abortSignal])
-            : options.abortSignal ?? identity.abortSignal;
-          abortSignal?.throwIfAborted();
-          return runner.run(entryId, entrypointId, args, { ...identity, sourceRunId: currentBotRequestId(identity.projectId, identity.sourceEntryId) ?? identity.sourceRunId, abortSignal });
-        },
-      };
-    },
   };
 }

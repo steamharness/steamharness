@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
-import { validateWorkflowCall } from '@steamharness/kanban-project';
+import { prepareRunInput, validateWorkflowCall } from '@steamharness/kanban-project';
+import { t } from './localization';
 import type { Controller } from './workflow-controller';
 import type { RunRecord } from './workflow-workspace';
-import { projectParamArgs, projectFormValue, validateProjectValues, type Runtime, type Project, type ParamValues, type ParamState } from './workflow-types';
+import type { Runtime, Project, ParamState } from './workflow-types';
 import { readEntrypointOutput } from 'steamharness';
 import { projectParamsToMcpJsonSchema, type McpParamDefinition } from '@steamharness/workflow-mcp';
 
@@ -12,33 +13,8 @@ export async function workflowInput(project: Project, runtime: Runtime, operatio
   const target = project.entrypoints.find(item => item.id === operation);
   if (!target) throw new Error('Unknown Workflow operation.');
   const fields = target.fields ?? [];
-  if (Object.keys(input).some(name => !fields.some(field => field.name === name))) throw new Error('Unknown Workflow parameter.');
-  const params: ParamValues = Object.fromEntries(fields.map(field => {
-    const value = Object.hasOwn(input, field.name) ? input[field.name] : undefined;
-    if (value !== undefined && (field.userSetting?.key === 'agent.permissionPolicy' || field.userSetting?.mode === 'fixed')) {
-      throw new Error('The host manages this parameter.');
-    }
-    if (value != null && field.format !== 'json' && field.type !== 'file' && field.control !== 'audio') {
-      const many = field.multiple || field.control === 'checkboxes';
-      if (Array.isArray(value) ? !many || value.some(item => !['string','boolean','number'].includes(typeof item)) : typeof value === 'object') throw new Error('Invalid Workflow parameter.');
-    }
-    return [field.name, projectFormValue(field, value ?? field.defaultValue ?? (field.type === 'boolean' ? 'false' : ''))];
-  }));
-  let states: Record<string, ParamState> = {};
-  if (target.paramResolver?.enabled) {
-    signal?.throwIfAborted();
-    const result = await runtime.resolveParams(project, { args: projectParamArgs(fields, params), draftText: '', inputMode: 'form', trigger: { kind: 'init' } }, operation);
-    states = result.params ?? {};
-    for (const field of fields) {
-      const patch = states[field.name];
-      if (patch?.value === null) delete params[field.name];
-      else if (patch?.value !== undefined) params[field.name] = patch.value;
-      else if (patch?.disabled) delete params[field.name];
-    }
-  }
-  signal?.throwIfAborted();
-  validateProjectValues(fields, params, states);
-  return { params, states, args: projectParamArgs(fields, params, states) };
+  return prepareRunInput<ParamState>(fields, input, target.paramResolver?.enabled ? async args =>
+    (await runtime.resolveParams(project, {args, draftText:'', inputMode:'form', trigger:{kind:'init'}}, operation)).params : undefined, signal, t);
 }
 
 /** Reuses the entry's native controller, journal and execution lease. */
@@ -54,13 +30,14 @@ export class EntryWorkflows {
     const entry = this.project.entrypoints.find(item => item.id === operation);
     if (!entry) throw new Error('Unknown Workflow operation.');
     // Only describe public inputs. Runtime defaults and user credentials never belong in the model's schema.
-    const fields = entry.fields.filter(field => field.userSetting?.mode !== 'fixed' && field.userSetting?.key !== 'agent.permissionPolicy');
+    const fields = entry.fields.filter(field => field.fixedValue === undefined && field.userSetting?.mode !== 'fixed' && field.userSetting?.key !== 'agent.permissionPolicy');
     const schema = projectParamsToMcpJsonSchema(fields.map(({name,type,control,label,description,required,options,multiple,range}) =>
       ({name,type,control,label,description,required,options,multiple,range} as McpParamDefinition)), 'server');
     for (const field of fields) if (field.format === 'json') schema.properties[field.name] = {description:field.description ?? field.label ?? field.name};
     return {description:entry.description || entry.title || entry.id,inputSchema:schema};
   }
-  async invoke(input: Record<string, unknown>, sourceEntryId: string, readOnly = false, signal?: AbortSignal, source?: {conversationId?:string;runId?:string}): Promise<unknown> {
+  async invoke(input: Record<string, unknown>, sourceEntryId: string, readOnly = false, signal?: AbortSignal,
+    source?: {conversationId?:string;runId?:string}, entryChain?: string[]): Promise<unknown> {
     signal?.throwIfAborted();
     validateWorkflowCall(input);
     if (input.entryId !== this.project.entryId) throw new Error('Workflow entry identity changed.');
@@ -89,13 +66,15 @@ export class EntryWorkflows {
         if (input.action === 'call') {
           const runId = crypto.randomUUID();
           const report = await this.runtime.run({ project: this.project, runId, conversationId: runId, entrypointId, args: prepared.args,
-            entryCall: { entryId: sourceEntryId, ...source }, abortSignal: signal }, () => {});
+            transientCall: true, toolPermissionPolicies:this.controller.entryPolicies(entrypointId),
+            entryCall: { entryId: sourceEntryId, ...source }, entryChain, abortSignal: signal }, () => {});
+          if (report.status === 'waiting_for_input') throw new Error('This operation requires user input. Use workflow.start() instead.');
           if (report.status !== 'success') throw new Error(report.error?.message ?? report.result?.error?.message ?? 'Workflow operation failed.',
             { cause: report.error ?? report.result?.error });
           return readEntrypointOutput(report.result?.data ?? report.output);
         }
         return this.summary(await this.controller.start({ entrypointId, params: prepared.params, states: prepared.states,
-          title: input.title as string | undefined, inputMode: 'form', entryRequest: { sourceEntryId, ...source, requestId, signature } },signal));
+          title: input.title as string | undefined, inputMode: 'form', entryRequest: { sourceEntryId, ...source, requestId, signature, entryChain } },signal));
       })();
       this.pending.set(key, { signature, result });
       try { return await result; } finally { this.pending.delete(key); }

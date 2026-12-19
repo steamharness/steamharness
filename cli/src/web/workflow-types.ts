@@ -1,4 +1,6 @@
 import { t } from './localization';
+import { projectParamValue, projectParamEffectiveValue, validateProjectValues as validateForm } from '@steamharness/kanban-project';
+export { projectFormValue, projectParamArgs, projectParamEffectiveValue, projectParamValue } from '@steamharness/kanban-project';
 import type { KanbanArtifactConfig, KanbanBridgeCall } from '@steamharness/kanban-project';
 import type { ProjectInfoContract } from '@steamharness/project-info';
 import type { LLMBotModelRequestSnapshot } from 'steamharness';
@@ -18,6 +20,7 @@ export interface Field {
   command?: string;
   required?: boolean;
   defaultValue?: string;
+  fixedValue?: string;
   userSetting?: import("steamharness").UserSettingParamBinding;
   /** Current host value for display only; inherited values are never serialized as overrides. */
   userSettingValue?: string;
@@ -213,7 +216,8 @@ export interface Run {
   /** Local host cancellation; never serialized to project workers. */
   abortSignal?: AbortSignal;
   entryCall?: import('steamharness').EntryCallSource;
-  botChain?: string[];
+  entryChain?: string[];
+  transientCall?: true;
   userSettings?: import('steamharness').UserSettings;
   /** Reattach the durable owner without resubmitting a historical input. */
   resumeAgent?: boolean;
@@ -428,44 +432,6 @@ export function projectWithUserSettings(project: Project, settings: import('stea
   return { ...project, fields: fields(project), entrypoints: project.entrypoints.map(entry => ({ ...entry, fields: fields(entry) })) };
 }
 
-export function projectParamEffectiveValue(field: Field, value?: ParamValue): ParamValue {
-  const raw = projectParamValue(field, value);
-  return field.userSetting && (field.userSetting.mode === 'fixed' || raw === '') ? field.userSettingValue ?? (field.userSetting.key === 'agent.model' ? '' : 'auto') : raw;
-}
-
-export function projectParamValue(field: Field, value: ParamValue = field.defaultValue ?? ''): ParamValue {
-  if (field.userSetting && (field.userSetting.mode === 'fixed' || field.userSetting.key === 'agent.permissionPolicy' && value === 'inherit')) { return ''; }
-  if (field.type === 'file' || field.control === 'audio' || !(field.multiple || field.control === 'checkboxes') || Array.isArray(value)) { return value; }
-  if (!value.trim()) { return []; }
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (Array.isArray(parsed)) { return parsed.filter((entry) => ['string', 'number', 'boolean'].includes(typeof entry)).map(String); }
-  } catch { /* A single selection can also be an ordinary string. */ }
-  return [value];
-}
-
-export function projectFormValue(field: Field, value: unknown): ParamValue {
-  if (value === undefined || value === null) { return projectParamValue(field); }
-  if (typeof value === 'string') { return projectParamValue(field, value); }
-  if (field.type === 'file' || field.control === 'audio' || field.format === 'json') { return JSON.stringify(value); }
-  return projectParamValue(field, Array.isArray(value) ? value.map(String) : String(value));
-}
-
-export function projectParamArgs(fields: Field[], values: ParamValues, states: Record<string, ParamState> = {}): string[] {
-  const args: string[] = [];
-  for (const field of fields) {
-    if (states[field.name]?.visible === false) { continue; }
-    if (field.userSetting?.mode === 'fixed') { continue; }
-    const value = projectParamValue(field, values[field.name]);
-    const entries = Array.isArray(value) ? value.length ? [JSON.stringify(value)] : [] : [value];
-    for (const entry of entries) {
-      if (entry === '') { continue; }
-      if (field.flag) { args.push(field.flag, entry); }
-      else if (field.type === 'positional') { args.push(entry); }
-    }
-  }
-  return args;
-}
 
 export function applyOutputChunk(items: OutputItem[], value: unknown): void {
   if (!value || typeof value !== 'object') { return; }
@@ -498,27 +464,7 @@ export function outputText(items: OutputItem[]): string {
 }
 
 export function validateProjectValues(fields: Field[], values: ParamValues, states: Record<string, ParamState> = {}): void {
-  for (const field of fields) {
-    if (states[field.name]?.visible === false || states[field.name]?.disabled) { continue; }
-    const value = projectParamEffectiveValue(field, values[field.name]);
-    const label = field.label || field.name;
-    if (field.required && (typeof value === 'string' && !value.trim() || Array.isArray(value) && !value.length)) { throw new Error(t("Please enter {0}.", label)); }
-    if (value === '' || Array.isArray(value) && !value.length) { continue; }
-    if (field.type === 'number' && (typeof value !== 'string' || !Number.isFinite(Number(value)))) { throw new Error(t("{0} must be a valid number.", label)); }
-    if (field.control === 'range' && field.range && (!String(value).trim() || Number(value) < field.range.min || Number(value) > field.range.max)) { throw new Error(t('{0} must be between {1} and {2}.', label, field.range.min, field.range.max)); }
-    if (field.type === 'boolean' && value !== 'true' && value !== 'false') { throw new Error(t("{0} must be a valid boolean.", label)); }
-    if (field.format === 'json' || field.type === 'file' || field.control === 'audio') {
-      let parsed: unknown;
-      try { parsed = JSON.parse(typeof value === 'string' ? value : JSON.stringify(value)); }
-      catch { throw new Error(t("{0} must be valid JSON.", label)); }
-      if (field.required && (field.type === 'file' || field.control === 'audio') && (parsed === null || Array.isArray(parsed) && !parsed.length)) { throw new Error(t("Please enter {0}.", label)); }
-    }
-    const choices = states[field.name]?.resolvedOptions ?? field.options;
-    if (choices) {
-      const allowed = new Set(choices.filter((option) => states[field.name]?.options?.[option.value]?.visible !== false && !states[field.name]?.options?.[option.value]?.disabled).map((option) => option.value));
-      if ((Array.isArray(value) ? value : [value]).some((entry) => !allowed.has(entry))) { throw new Error(t("The options for {0} have changed. Please select again.", label)); }
-    }
-  }
+  validateForm(fields,values,states,t);
 }
 
 export function validateConversationCommandStates(fields: Field[], states: Record<string, ParamState>, definitions: ConversationCommandDefinition[] = []): void {

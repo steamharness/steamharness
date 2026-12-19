@@ -611,7 +611,7 @@ async function createMcpProject(aggregate = false): Promise<string> {
     "      return steamharness.runNode(outputNode, { message: input.message, count: input.count, firstAnswer: first.values.name, approved: second.values.approved }, context);",
     "    }",
     "    if (input.useEntry) {",
-    '      const nestedValue = await context.entries.get("target").runEntrypoint("read");',
+    '      const nestedValue = await context.entries.workflow("target").call("read");',
     "      return steamharness.runNode(outputNode, { ...input, nestedValue }, context);",
     "    }",
     "    return steamharness.runNode(outputNode, input, context);",

@@ -390,8 +390,8 @@ try {
         uploadDirectory: path.join(dataDir, 'files', 'uploads'),
         folderContext: request.folderBot && { directory: request.folderBot.directory, projectId: request.folderBot.projectId, permissionCeiling: request.folderBot.permissionCeiling, profile: request.folderBotProfile },
         entryConversationHost: request.project.projectType === 'workflow' ? entryConversationHost : undefined,
-        entryBotHost: request.allowEntryCalls === true ? entryBotHost : undefined,
-        entryKanbanHost: request.allowEntryCalls === true ? entryKanbanHost : undefined,
+        entryBotHost: request.allowEntryCalls === true && request.project.projectType === 'bot' ? entryBotHost : undefined,
+        entryKanbanHost: request.allowEntryCalls === true && request.project.projectType === 'bot' ? entryKanbanHost : undefined,
         entryRunHost: request.allowEntryCalls === true ? entryRunHost : undefined,
         entryCall: request.entryCall,
         readOnly: request.readOnly === true,
@@ -415,7 +415,7 @@ try {
             return input && { ...input, submittedAt: new Date(input.submittedAt), request: input.request && { ...input.request, createdAt: new Date(input.request.createdAt) } };
           },
           requestInput: () => undefined,
-          waitForInput,
+          ...(request.transientCall !== true && {waitForInput}),
           ...(request.allowBotCredentialInput === true && request.runtimeHost?.kind === 'studio' && !request.readOnly && core.BOT_CREDENTIAL_INPUT_VERSION === 1
             ? { ...(Array.isArray(core.BOT_CREDENTIAL_KINDS) && { credentialKinds: core.BOT_CREDENTIAL_KINDS.filter(kind =>
               ['api-key', 'password', 'ssh-private-key'].includes(kind) || kind === 'structured' && request.allowBotCredentialStructured === true) }),

@@ -94,7 +94,7 @@ it.each(['llm','agent'])('uses the native %s conversation with turn-scoped recei
     await expect.poll(async()=> (await snapshot(sessionId)).running).toBe(false);
     for(const type of ['tool-policy','resolveInput','resume','agent-command','approve']) await expect(app.invokeEntry({...query,input:{type,sessionId}})).rejects.toThrow();
     await expect(app.invokeEntry({...query,readOnly:true,input:{type:'list'}})).rejects.toThrow();
-    await expect(app.invokeEntry({...query,botChain:Array(16).fill('peer'),input:{type:'list'}})).rejects.toMatchObject({code:'ENTRY_CALL_CYCLE'});
+    await expect(app.invokeEntry({...query,entryChain:Array(16).fill('peer'),input:{type:'list'}})).rejects.toMatchObject({code:'ENTRY_CALL_CYCLE'});
     await app.close();app=undefined;
     app=await startWebServer(options);
     expect(cards().map(item=>item.target.conversationId)).toEqual(refs);

@@ -3,7 +3,7 @@ import { selectProjectEntry, type ProjectManifest } from '@steamharness/project-
 import { createRunClients, isKanbanJsonValue, validateRunOperation, type RunOperations, type WorkflowRunHandle } from '@steamharness/kanban-project';
 import type { AgentTool } from '../agent/types';
 import { currentBotRequestId } from '../agent/bot-lifecycle';
-import type { EntryCallIdentity } from './index';
+import type { EntryCallIdentity, EntryOperation } from './index';
 import { registerReference } from './presentation';
 
 export interface EntryRunHost {
@@ -13,6 +13,8 @@ export interface EntryRunHost {
 }
 type Binding = {call: string} | {start: string; present?: boolean; titleFrom?: string};
 export interface EntryRunClient extends RunOperations {
+  operations(): Promise<EntryOperation[]>;
+  call(operation: string, params?: import('@steamharness/kanban-project').WorkflowParams, options?: { requestId?: string; signal?: AbortSignal }): Promise<unknown>;
   tools(bindings: Record<string,Binding>): Promise<AgentTool[]>;
 }
 
@@ -26,7 +28,7 @@ export function createRunEntry(manifest: ProjectManifest, entryId: string, ident
     validateRunOperation(entryId,input);
     const abortSignal = signal && identity.abortSignal ? AbortSignal.any([signal,identity.abortSignal]) : signal ?? identity.abortSignal;
     abortSignal?.throwIfAborted();
-    if (!host) throw Object.assign(new Error('Open this Bot in local CLI Web or Studio.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+    if (!host) throw Object.assign(new Error('Open this project in local CLI Web or Studio.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
     const name = `entry:${entryId}:${input.entrypointId ?? input.action}`;
     const policy = identity.toolPermissions?.getTool(name);
     if (policy?.enabled === false) throw new Error('The caller disabled this entry operation.');
@@ -44,8 +46,10 @@ export function createRunEntry(manifest: ProjectManifest, entryId: string, ident
     }, (run,state) => registerReference(run,identity,{kind:'run',entryId,runId:run.id,title:state.title}));
     return runtime.workflow(entryId);
   };
-  const {list,call,start,open} = client();
-  return Object.freeze({list,call,start,open,
+  const {list,start,open} = client();
+  return Object.freeze({list,start,open,
+    operations: () => invoke({entryId,action:'operations'}) as Promise<EntryOperation[]>,
+    call: (operation,params,options) => client(options?.signal).call(operation,params,options),
     async tools(bindings) {
       const tools:AgentTool[] = [];
       for (const [name,binding] of Object.entries(bindings)) {
