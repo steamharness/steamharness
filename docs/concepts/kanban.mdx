@@ -58,7 +58,7 @@ CLI Web 使用 `/entries/map/`；Studio 可以将入口打开为独立标签；�
 
 ## 调用聚合内 Workflow 与订阅会话
 
-在本地 CLI Web 或 Studio 中，页面通过 `window.steamHarnessKanban.entries.get("api").runEntrypoint("state", ["--payload", "{}"])` 调用已登记 Workflow 的操作。页面不能指定用户或项目身份；数据写入与消息路由可以统一放在该 Workflow 中。
+在 Studio 或本地 CLI Web 中，使用 `window.steamHarnessKanban.entries.workflow("api").call("state", { payload: {} })` 调用同一项目中的 Workflow。`api` 是入口 ID，`state` 是操作 ID。参数使用目标操作声明的字段名，不用拼接命令行。宿主提供用户和项目身份。
 
 `await window.steamHarnessKanban.entries.list()` 直接读取本地聚合入口目录，返回 `entryId`、`name`、`type` 和 `status`。可以先显示本地 Bot，再后台读取已保存的 Bot 档案。入口存在不代表档案或执行权限已经就绪；加载失败时保留本地列表及重试指引。
 
@@ -191,26 +191,35 @@ Server 静态预览对这些执行操作返回 `409` 和安全代码 `ENTRY_RUNT
 
 ## 在看板中持续运行 Workflow
 
-本地 CLI Web 和 Studio 提供 `window.steamHarnessKanban.workflows.get(entryId)`。它控制同一聚合中已登记的 Workflow，使用原生运行历史和附件，不读取宿主的 SQLite 文件。
+查询或更新业务数据时，用 `call()` 直接获取结果。它不会在运行列表里新增记录。需要进度、历史、停止或人工确认时，用 `start()`。两种方式都按目标操作的参数声明验证和转换字符串、数字、布尔值、多选项及 JSON。
 
 ```js
-const capture = window.steamHarnessKanban.workflows.get("capture");
-const run = await capture.start({
-  entrypointId: "listen", params: { windowId: "42" },
-  requestId: crypto.randomUUID(), title: "窗口监听",
-});
-const page = await capture.page(run.id); // 省略 page 时取最新页
-await capture.stop(run.id);
+const workflow = window.steamHarnessKanban.entries.workflow("analysis");
+const params = { topic: "每周简报", steps: 4 };
+const estimate = await workflow.call("preview", params);
+const run = await workflow.start("generate", params, { title: params.topic });
+const unsubscribe = run.subscribe(state => console.log(state.status));
+const view = await workflow.mount(container, { mode: "run", runId: run.id });
+const state = await run.wait();
+const page = state.output;
 ```
+
+示例来自源码的 `studio/examples/kanban-workflow`。给容器设置明确高度。`workflow.mount(container)` 显示原生工作区；`mode: "run"` 只显示指定运行。纯 API 模式省略 `mount()`。同一个 DOM 接口也适用于 Vue 和 React。
+
+`wait()` 在任务结束时返回运行摘要和最新输出页 `output`。遇到 `waiting_for_input` 时只返回摘要，请用户在原生界面确认，再次调用 `wait()` 或继续监听。`wait({ signal })` 只取消等待。页面卸载时调用 `unsubscribe()`、`view.dispose()` 和 `run.dispose()`，这些操作都不会停止任务。
 
 | 方法 | 用途 |
 | --- | --- |
-| `list({ offset?, limit? })` | 返回 `runs、total、activeRunId、nextOffset`，每次最多 100 个运行摘要。 |
-| `start({ entrypointId, params, requestId, title? })` | 持久化后立即返回运行摘要，不等待长期任务结束。参数值为字符串或字符串数组。 |
-| `page(runId, { page? })` | 每页 100 个 `OutputItem`，返回当前页、附件摘要、总数、revision 和运行状态。 |
-| `stop(runId)` | 只停止指定的活动运行，保留已保存的输出。 |
-| `readImage(runId, fileId)` | 读取该运行生成的图片，返回 `mimeType` 和 `ArrayBuffer`，上限 10 MiB。 |
-| `timeline(runId, { from?, to?, at?, limit?, position?, direction? })` | 按时间读取完整本地运行中的活动记录，返回时间范围、抽样截图引用、活动数量和选中时刻。 |
+| `workflow.list({ offset?, limit? })` | 返回 `runs`、`total`、`activeRunId` 和 `nextOffset`，每次最多 100 个运行摘要。 |
+| `workflow.start(id, params, { requestId?, title? })` | 持久化后返回句柄。重复提交相同请求 ID 和参数会返回原运行，不会重复启动。 |
+| `workflow.open(runId)` | 重新连接已有运行。刷新页面后使用已保存的 ID，不要重新启动。 |
+| `run.snapshot()`、`run.subscribe(listener, onError)` | 异步读取最新摘要或订阅状态变化。重连后重新读取，不重放写入。 |
+| `run.page({ page? })` | 每页 100 个 `OutputItem`，省略页码取最新页，同时返回附件摘要、总数、版本和状态。 |
+| `run.stop()` | 只停止该句柄指向的活动运行，保留已保存的输出。 |
+| `run.readImage(fileId)` | 读取该运行生成的图片，返回 `mimeType` 和 `ArrayBuffer`，上限 10 MiB。 |
+| `run.timeline({ from?, to?, at?, limit?, position?, direction? })` | 按时间读取本地运行的活动记录，返回时间范围、抽样截图引用、活动数量和选中时刻。 |
+
+对话中的同项目资源卡片只能读取历史或调用标为 `readOnly` 的操作，不能启动、停止或挂载工作区。Server 静态预览不执行 Workflow。
 
 制作画面回看界面时，`from`、`to`、`at` 使用 Unix 毫秒时间戳。不传范围可发现整次运行，不传 `at` 和 `position` 则选中最新事件。`limit` 控制抽样缩略图数量，范围为 1–48，默认 16。
 
