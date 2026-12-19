@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
+import inventory from '../config/capabilities.json' with { type: 'json' };
 
 const kernel = fileURLToPath(new URL('../upstream/vscode/', import.meta.url));
 const icons = fileURLToPath(new URL('../node_modules/@vscode/codicons/dist/codicon.css', import.meta.url));
@@ -12,6 +13,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { StudioLaunchpadView } from './src/vs/workbench/browser/studioLaunchpadView.ts';
   import { Emitter, Event } from './src/vs/base/common/event.ts';
   import { URI } from './src/vs/base/common/uri.ts';
+  import { InMemoryStorageService } from './src/vs/platform/storage/common/storage.ts';
   import { CommandsRegistry, ICommandService } from './src/vs/platform/commands/common/commands.ts';
   import { IEditorGroupsService } from './src/vs/workbench/services/editor/common/editorGroupsService.ts';
   import { IEditorService } from './src/vs/workbench/services/editor/common/editorService.ts';
@@ -28,7 +30,17 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     {id:crypto.randomUUID(),title:'Compare the proposal with the previous version',updatedAt:Date.now()-19*3600000}]},
     {key:'instance',uris:[folder.uri],projectId:source.projectId,entryId:'main',sessions:[{id:third,title:'Update documents',status:'waiting',updatedAt:1}]},
     {key:'assistant',uris:[assistant.uri],projectId:assistant.projectId,entryId:'main',sessions:[]}];
-  const commands={async executeCommand(id){if(id==='studio.internalListBotChats')return {groups:structuredClone(groups),blocked:[]};}};
+  const storage=new InMemoryStorageService();
+  const requests=window.requests=[];
+  const commands={async executeCommand(id,owner,targets){if(id==='studio.internalListBotChats'){
+    requests.push(targets);
+    const joined=structuredClone(groups).filter(group=>{
+      group.uris=group.uris.filter(uri=>targets.some(target=>uri===target.uri&&(!target.entryId||target.entryId===group.entryId)));
+      group.sessions=group.sessions.filter(chat=>!chat.executingUri||group.uris.includes(chat.executingUri));
+      return group.uris.length;
+    });
+    return {groups:joined,blocked:[]};
+  }}};
   const contextMenu={showContextMenu(menu){window.chatMenu=menu.getActions().filter(item=>item.label);}};
   window.runChatAction=action=>window.chatMenu.find(item=>item.id==='studio.botChat.'+action).run();
   const pages = window.pages = new Map();
@@ -51,7 +63,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   };
   window.failPage=uri=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},pages.get(uri).request,'failed');
   window.refreshChats=()=>view.refreshLibraryActivity();
-  const botChats={localUri:p=>p.uri, workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
+  const botChats={storage,localUri:p=>p.uri, workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
     keys:{createScoped(){return {dispose(){}};}},webviews:{createWebviewElement(){
       const emitter=new Emitter(); let id, uri;
       return {setContextKeyService(){}, onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
@@ -77,17 +89,29 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   view.update(document.documentElement.lang==='en'?{...state,recent:[],builtinProjects:[]}:state);
   window.loadLibrary=()=>view.update(state);
   window.changeOwner=()=>view.update({...state,account:{workspaceOwner:'next'}});
-  window.resetOwner=()=>{for(const g of groups)g.sessions=[];view.update({...state,account:{workspaceOwner:'changed'}});};
-  window.libraryDetail=()=>view.select('library',folder.uri);
+  window.resetOwner=()=>{for(const g of groups)g.sessions=[];view.update(state);};
+  window.libraryDetail=(uri=folder.uri)=>view.select('library',uri);
+  window.multiProject=()=>{
+    const multi={...source,uri:'file:///multi',name:'Team',projectId:crypto.randomUUID(),entries:['alpha','beta'].map(entryId=>({type:'bot',entryId,name:'Agent'}))};
+    for(const {entryId} of multi.entries)groups.push({key:entryId,uris:[multi.uri],projectId:multi.projectId,entryId,sessions:[]});
+    view.update({...state,recent:[multi]});libraryDetail(multi.uri);
+  };
+  window.joinCopies=uris=>{for(const uri of uris){libraryDetail(uri);document.querySelector('[data-key="chat:'+uri+'"]').click();}};
+  window.extraChats=enabled=>{
+    groups[0].sessions=groups[0].sessions.slice(0,3);
+    if(enabled)for(let i=0;i<8;i++)groups[0].sessions.push({id:crypto.randomUUID(),title:'Older '+i,updatedAt:10-i});
+    view.refreshLibraryActivity();
+  };
   window.addCopy=()=>{const other={...source,uri:'file:///team/other',path:'/team/other',projectId:crypto.randomUUID()};
     groups.push({key:'other',uris:[other.uri],projectId:other.projectId,entryId:'main',sessions:[]});view.update({...state,recent:[...state.recent,other]});};
   window.addBots=()=>{
     const bots=Array.from({length:6},(_,i)=>({...source,name:'Bot '+i,uri:'file:///bot'+i,path:'/bot'+i,projectId:crypto.randomUUID()}));
     for(const bot of bots)groups.push({key:bot.uri,uris:[bot.uri],projectId:bot.projectId,entryId:'main',sessions:[]});
     view.update({...state,recent:[...state.recent,...bots]});
+    joinCopies([...bots.map(bot=>bot.uri),release.uri]);
   };
   window.removeBot=uri=>{groups.splice(groups.findIndex(g=>g.key===uri),1);view.refreshLibraryActivity();};
-  window.stopChat=()=>view.dispose();
+  window.stopChat=()=>{view.dispose();storage.dispose();};
 ` }, tsconfig: `${kernel}src/tsconfig.json`, bundle: true, write: false, platform: 'browser', format: 'iife', outdir: 'unused', loader: { '.ttf': 'dataurl', '.woff2': 'dataurl' } });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
 try {
@@ -117,8 +141,9 @@ try {
     await checkNavigation();
     const libraryLayout = await railLayout('library');
     await page.locator('#lp-tab-chats').click();
+    const empty = page.locator('.lp-chat-placeholder').getByText(lang === 'en' ? 'No Bots added yet' : '尚未加入 Bot');
+    await empty.waitFor();
     if (lang === 'en') {
-      await page.locator('.lp-chat-placeholder').getByText('No available Bots').waitFor();
       assert.equal(await page.evaluate(() => actions.length), 0);
       await page.evaluate(() => loadLibrary());
     }
@@ -129,6 +154,35 @@ try {
     const variant = uri => list.locator('.lp-index-row[data-uri="file:///' + uri + '"]');
     const current = () => rail.locator('.lp-index-line:has(> .lp-chat-history) > .lp-index-row');
     const query = rail.locator('input');
+    assert.equal(inventory.launchpadBotChats.manualMembership,true);
+    await page.evaluate(() => refreshChats());
+    assert.equal(await rail.locator('.lp-index-row,.lp-chat-link').count(),0);
+    assert.deepEqual(await page.evaluate(() => [actions.length,requests.length]),[0,0], 'nothing auto-joins or reads any history');
+    await page.locator('.lp-chat-placeholder button').click();
+    await page.locator('#lp-tab-library[aria-selected=true]').waitFor();
+    await page.evaluate(() => libraryDetail('file:///release'));
+    const join = page.locator('[data-key="chat:file:///release"]');
+    assert.equal(await join.textContent(),lang==='zh-cn'?'加入 Bot 对话':'Add to Bot chats');
+    await join.click();
+    await variant('release').waitFor();
+    assert.deepEqual(await page.evaluate(() => requests.at(-1).map(({uri,entryId})=>[uri,entryId])),[['file:///release','main']]);
+    assert.equal(await rail.locator('.lp-index-pinned,.lp-index-builtin,.lp-variants-toggle').count(),0,'other editions, built-ins and library pins stay out');
+    await page.evaluate(() => extraChats(true));
+    const expand = history.locator('.lp-chat-more');
+    await expand.waitFor();
+    assert.equal(await history.locator('.lp-chat-row').count(),inventory.launchpadBotChats.visibleConversations);
+    assert.equal(await expand.textContent(),lang==='zh-cn'?'查看更多':'Show more');
+    await expand.click();
+    assert.equal(await history.locator('.lp-chat-row').count(),11);
+    assert.equal(await expand.getAttribute('aria-expanded'),'true');
+    await expand.click();
+    assert.equal(await history.locator('.lp-chat-row').count(),5);
+    await query.fill('Older 7');
+    assert.equal(await history.locator('.lp-chat-row').count(),1,'search covers all conversations');
+    await query.fill('');
+    await page.evaluate(() => extraChats(false));
+    await expand.waitFor({state:'detached'});
+    await page.evaluate(() => joinCopies(['file:///source','file:///assistant','file:///review.code-workspace','file:///release']));
     await list.locator('.lp-variants-toggle').waitFor();
     assert.equal(await page.locator('.lp-chat-head, .lp-chat-body select').count(), 0);
     assert.equal(await page.locator('.lp-chat-body textarea, .lp-chat-composer, .lp-chat-choose, .lp-chat-new, .lp-chat-actions .codicon-add').count(), 0);
@@ -280,12 +334,16 @@ try {
     assert.equal(await history.locator('.lp-chat-link').count(), 1);
     assert.equal(await current().getAttribute('data-uri'), 'file:///review.code-workspace');
     await page.evaluate(() => libraryDetail());
+    assert.equal(await page.locator('[data-key="chat:file:///review.code-workspace"]').textContent(),lang==='zh-cn'?'打开对话':'Open chat');
     await page.locator('[data-key="chat:file:///review.code-workspace"]').click();
     await page.locator('#lp-tab-chats[aria-selected=true]').waitFor();
     await rail.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Update documents'}).waitFor();
     await page.addStyleTag({ content: `body{--vscode-foreground:#e2e2e2;--vscode-descriptionForeground:#b0b0b0;--vscode-sideBar-background:#222;--vscode-editor-background:#191919}` });
     assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(), 1);
     await page.evaluate(() => addCopy());
+    await page.evaluate(() => refreshChats());
+    assert.equal(await variant('team/other').count(),0);
+    await page.evaluate(() => joinCopies(['file:///team/other']));
     await variant('team/other').waitFor();
     assert.equal(await variant('team/other').locator('.lp-variant-location').textContent(), 'other');
     await variant('team/other').click();
@@ -293,6 +351,10 @@ try {
     assert.deepEqual(await page.evaluate(() => actions.at(-1).slice(0,3)), ['mount','file:///team/other',false], 'a fresh Bot supplies its own initial conversation');
     assert.equal(await page.locator('.lp-chat-placeholder').isVisible(), false);
     await variant('review.code-workspace').click();
+    await variant('team/other').click({button:'right'});
+    assert.deepEqual(await menuLabels(), [lang==='zh-cn'?'从 Bot 对话移除':'Remove from Bot chats']);
+    await page.evaluate(() => runChatAction('removeBot'));
+    await variant('team/other').waitFor({state:'detached'});
     await page.setViewportSize({width: 520, height: 680});
     await variant('review.code-workspace').click();
     await checkNavigation();
@@ -326,12 +388,15 @@ try {
     await page.evaluate(() => changeOwner());
     assert.equal(await page.locator('.lp-chat-editors').count(),0);
     assert.equal(await page.evaluate(() => previewChat(original.request)),undefined);
+    await empty.waitFor();
+    assert.deepEqual(await page.evaluate(() => [pages.size,original.token.isCancellationRequested]),[0,true]);
+    await page.evaluate(() => loadLibrary());
     await history.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Review the proposal'}).waitFor();
     assert.deepEqual(await page.evaluate(() => [pages.size,original.token.isCancellationRequested,original.surface.isConnected]),[1,true,false]);
     const beforeStaleAction = await page.evaluate(() => actions.length);
     await page.evaluate(() => runChatAction('pin'));
     assert.equal(await page.evaluate(() => actions.length), beforeStaleAction, 'the previous account’s menu cannot affect the next account');
-    await page.evaluate(() => resetOwner());
+    await page.evaluate(() => { changeOwner(); resetOwner(); });
     await page.setViewportSize({width: 1280, height:780});
     await page.locator('.lp-chat-choices').waitFor();
     assert.equal(await page.evaluate(() => actions.at(-1)[0]), 'dispose');
@@ -342,6 +407,18 @@ try {
     await page.locator('.lp-chat-choices .lp-index-row').filter({hasText:'Reviewer'}).click();
     assert.deepEqual(await page.evaluate(() => actions.at(-1).slice(0,3)), ['mount','file:///review.code-workspace',false]);
     assert.equal(await page.evaluate(() => actions.some(a=>a[0]==='new'||a[0]==='draft'||a[0]==='mount'&&a[2])),false);
+    await page.evaluate(() => multiProject());
+    await page.locator('[data-key="chat:file:///multi"]').click();
+    const chooseBeta=page.locator('.lp-dialog .lp-choice').filter({hasText:'(beta)'});
+    assert.match(await chooseBeta.textContent(),/加入 Bot 对话|Add to Bot chats/);
+    await chooseBeta.click();
+    await variant('multi').waitFor();
+    assert.equal(await variant('multi').getAttribute('data-entry'),'beta');
+    assert.deepEqual(await page.evaluate(() => requests.at(-1).filter(t=>t.uri==='file:///multi').map(t=>t.entryId)),['beta']);
+    await page.evaluate(() => libraryDetail('file:///multi'));
+    await page.locator('[data-key="chat:file:///multi"]').click();
+    assert.match(await chooseBeta.textContent(),/打开对话|Open chat/);
+    assert.match(await page.locator('.lp-dialog .lp-choice').filter({hasText:'(alpha)'}).textContent(),/加入 Bot 对话|Add to Bot chats/);
     assert.deepEqual(errors, []);
     await page.evaluate(() => stopChat()); await page.close();
   }

@@ -40,6 +40,8 @@ test('Bot tree separates instances and entries, deduplicates shared copies and i
   assert.equal(result[0].sessions[0].im, true);
   assert.equal(result[0].sessions[1].executingUri, sources[1].uri);
   assert.equal(result[0].sessions[1].status, 'running');
+  const [sourceOnly] = await readBotChats({ storage, sources: [source] });
+  assert.deepEqual(sourceOnly.sessions.map(s => s.id), [im, waiting], 'a running turn in an unjoined copy cannot be opened on the joined copy');
   assert.equal(result[0].sessions[2].status, 'waiting');
   assert.doesNotMatch(JSON.stringify(result), /private content|do not expose/);
   assert.deepEqual(result.slice(1).map(g => g.sessions), [[], []]);

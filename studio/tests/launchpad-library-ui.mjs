@@ -13,7 +13,7 @@ async function checkProjectActions(detail, t, hasAccountService, mode, hasChat =
   await header.getByRole('button', { name: primary, exact: true }).waitFor();
   if (hasAccountService) await header.getByRole('button', { name: bot, exact: true }).waitFor();
   assert.deepEqual(await header.locator(':scope > button').allTextContents(),
-    [primary, ...(hasChat ? [t('Open chat', '打开对话')] : []), ...(hasAccountService ? [bot] : []), '']);
+    [primary, ...(hasChat ? [t('Add to Bot chats', '加入 Bot 对话')] : []), ...(hasAccountService ? [bot] : []), '']);
   assert.equal(await detail.locator('.lp-detail-secondary [data-detail-action="create-folder-bot"]').count(), 0);
   assert.equal(await detail.locator('.lp-folder-bot-hint').count(), 0);
   assert.equal(await detail.getByRole('region', { name: t('Bot instances', 'Bot 分身'), exact: true }).count(), 0);
@@ -241,7 +241,7 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
     t('Open Bot chat', '打开 Bot 对话'), t('Review IM permissions…', '确认 IM 权限…'), t('Unlink from IM…', '解除 IM 绑定…'),
   ]);
   assert.equal(await botGroup.count(), 0, 'an existing instance has an IM section but no create-Bot section');
-  assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Switch to window', '切换到项目窗口'), t('Open chat', '打开对话'), '']);
+  assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Switch to window', '切换到项目窗口'), t('Add to Bot chats', '加入 Bot 对话'), '']);
   await checkDetailActionLayout(page, detail, width => screenshot(`folder-bot-details-${width}`));
   await review.click();
   await page.waitForFunction(() => window.actions.some(([id, uri, action]) => id === 'studio.runLibraryProjectAction' && uri.endsWith('/Folder%20Bot%201.code-workspace') && action === 'review-folder-permission'));

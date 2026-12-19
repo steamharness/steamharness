@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "launchpadBotChats": { "manualMembership": true, "visibleConversations": 5 },
   "projectWindowActions": [
     "studio.library.open",
     "studio.library.openInNewWindow"

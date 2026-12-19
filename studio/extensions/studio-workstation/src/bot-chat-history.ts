@@ -65,6 +65,9 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
         return rows.flatMap<ChatSummary>(row => {
           if (!projectConversationId(row.key) || typeof row.title !== 'string') return [];
           const active = live.get(row.key);
+          // A shared history can be executing in a copy that wasn't added to Bot chats.
+          // Never reopen a live turn in a different runtime just because it is the only visible copy.
+          if (active && !active.uri) return [];
           return [{ id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
             pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,
             status: active?.waiting || row.pending === 'object' ? 'waiting' : active ? Number(row.background) > 0 ? 'background' : 'running'
