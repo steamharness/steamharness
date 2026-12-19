@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { analyze, csv, formatTimestamp } from '../src/model.js';
+import { analyze, csv, formatTimestamp, projectTypes } from '../src/model.js';
 import { translations } from '../src/locales.js';
 
 const now = new Date('2026-10-14T12:00:00Z').getTime();
@@ -35,4 +35,7 @@ test('record timestamps include year and seconds in both languages without inval
 });
 test('both languages expose identical keys and unsupported locales fall back to English', () => {
   assert.deepEqual(Object.keys(translations('zh-CN')).sort(), Object.keys(translations('en')).sort()); assert.equal(translations('fr').title, 'Studio Analysis');
+  for (const locale of ['zh-CN', 'en']) {
+    for (const type of projectTypes) assert.ok(translations(locale)[type], `Missing ${locale} project type: ${type}`);
+  }
 });
