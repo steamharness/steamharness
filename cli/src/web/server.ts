@@ -8,6 +8,7 @@ import { StudioHistoryAccess } from './studio-workflow-access';
 import { studioPreviewMount } from './studio-preview-mount';
 import { serveWebAsset } from './web-assets';
 import { EntryWorkflows } from './entry-workflows';
+import { createRunView, type OpenRunView } from './workflow-view';
 import { hydrateUserSettings, userSettingsJsonReplacer } from './user-settings';
 import {configurationCapability} from '@steamharness/project-configuration';
 import { getUserSettings, parseUserSettings, type UserSettings } from 'steamharness';
@@ -66,6 +67,8 @@ export interface WebOptions { entryId?: string; accountKey?: string; workdir?: s
   reloadProject?(): Promise<string | undefined>;
   openConversationView?: OpenConversationView;
   invokeEntry?(call: AggregateEntryCall): Promise<unknown>;
+  openRunView?: OpenRunView;
+  workflowChanged?(): void;
 }; projectDir: string; port?: number; dataDir?: string; theme?: 'auto' | 'light' | 'dark'; runtime?: Runtime; runtimePersistence?: RuntimePersistence; runtimePersistenceForEntry?(entryId: string): RuntimePersistence; host?: WebHostConfiguration; initialPlatform?: PlatformConnections;
   remoteViewer?: { userId: string; serverUrl: string; credentialOperations?: readonly BotCredentialUseOperation[] };
   botCredentialHost?: BotCredentialHost;
@@ -106,6 +109,7 @@ export async function startEntryWebServer(options: WebOptions, sharedCredentials
     get projectController() { return current.projectController; }, get kanbanController() { return current.kanbanController; },
     openConversationView: (...args: Parameters<OpenConversationView>) => current.openConversationView(...args),
     invokeEntry: (call: AggregateEntryCall) => current.invokeEntry(call),
+    openRunView: ((source, target) => current.openRunView(source, target)) satisfies OpenRunView,
     hostTurn: async (input: Record<string, unknown>) => { await restarting; return current.hostTurn(input); },
     setHostUserSettings: async (value: UserSettings) => {
       const settings = parseUserSettings(value);
@@ -182,11 +186,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     },
     kanbanBridge: async (source, call, abortSignal) => {
       if (call.operation === 'entries.list') return (options.mount?.catalog() as { entries?: unknown[] } | undefined)?.entries ?? [];
-      if (call.operation === 'entries.runEntrypoint' || call.operation === 'entries.workflow' || call.operation === 'conversations.list') {
+      if (call.operation === 'entries.workflow' || call.operation === 'conversations.list') {
         if (!options.mount?.invokeEntry || source.id !== project.id || source.folderPath !== project.folderPath) throw Object.assign(new Error('A local aggregate execution host is required.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
         return options.mount.invokeEntry({ entryId: String(call.input.entryId),
           projectId: source.id, actor: { userId: account.user?.userId, isSystemAdmin: false }, abortSignal,
-          action: call.operation === 'entries.workflow' ? 'workflow-control' : call.operation === 'entries.runEntrypoint' ? 'workflow' : 'list', input: call.input, sourceEntryId: source.entryId });
+          action: call.operation === 'entries.workflow' ? 'workflow-control' : 'list', input: call.input, sourceEntryId: source.entryId });
       }
       throw Object.assign(new Error('The requested Kanban file is unavailable.'), { code: 'KANBAN_FILE_UNAVAILABLE' });
     },
@@ -398,6 +402,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     broadcastTimer = setTimeout(() => {
       broadcastTimer = undefined;
       conversationRevision++;
+      if (isProject) options.mount?.workflowChanged?.();
       for (const listener of entryObservers) listener();
       if (ownership && conversationController) ownership.update(conversationController.executingIds,
         new Set(conversationController.sessions.filter(sessionRunning).map(session => session.id)),
@@ -526,6 +531,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const schedule = scheduleKey && projectController && workflowHistory ? workflowScheduleHandler(project, projectController, workflowHistory,
     () => storageReady && !closing && !configurations.state.profilePolicy) : undefined;
   kanbanController = isKanban ? new KanbanController(project, runtime, storageDir, {
+    openRunView: options.mount?.openRunView && ((target, signal) => options.mount!.openRunView!({
+      projectId: project.id, entryId: project.entryId, userId: account.user?.userId, signal }, target)),
     webAppBinding: () => webApps[project.entryId],
     webAppLogin: options.onWebAppLogin ? configuration => options.onWebAppLogin!(project.entryId, configuration) : undefined,
     changed: broadcast, emit: message => { for (const client of clients) { client.write(`data: ${JSON.stringify(message)}\n\n`); } },
@@ -1220,10 +1227,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         json(response, 400, { message: 'Invalid sign-in return.' }); return;
       }
       if (resourceAsset && ['GET', 'HEAD'].includes(request.method ?? '')) {
-        const ticket = /^\/kanban\/([^/]+)\/\.bot\/([a-f0-9-]{36})$/.exec(url.pathname);
+        const ticket = /^\/kanban\/([^/]+)\/\.(bot|workflow)\/([a-f0-9-]{36})$/.exec(url.pathname);
         if (ticket) {
           const html = request.method === 'GET' && request.headers['sec-fetch-dest'] === 'iframe' && ticket[1] === kanbanController?.preview.nonce
-            ? await kanbanController.botDocument(ticket[2]!) : undefined;
+            ? await (ticket[2] === 'workflow' ? kanbanController.workflowDocument(ticket[3]!) : kanbanController.botDocument(ticket[3]!)) : undefined;
           if (!html) { response.writeHead(404); response.end(); return; }
           const nonce = randomBytes(24).toString('base64url');
           response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
@@ -1486,7 +1493,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   historyPoll?.unref();
   let refreshingProjectHistory = false;
   const workflowPoll = workflowAccess && setInterval(() => {
-    if (refreshingProjectHistory || closing || !clients.size && !workflowHistory?.ownsHistory) return;
+    if (refreshingProjectHistory || closing || !clients.size && !workflowHistory?.ownsHistory && !options.mount) return;
     refreshingProjectHistory = true;
     void workflowAccess.refresh().catch(error => process.stderr.write(`Workflow history: ${String(error)}\n`))
       .finally(() => { refreshingProjectHistory = false; });
@@ -1555,6 +1562,16 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (request?.executionId === executionId) return redactProjectData(request.previous?.length
         ? { requests: [...request.previous, request.snapshot] } : request.snapshot, [...sensitiveTokens], false);
     },
+    openRunView: (async (source, target) => {
+      const epoch = authRevision, config = parameterRevision;
+      const current = () => !closing && !source.signal.aborted && storageReady && epoch === authRevision && config === parameterRevision
+        && source.userId === account.user?.userId && source.projectId === project.id && target.entryId === project.entryId;
+      if (!projectController || !current()) throw new Error('Workflow runtime unavailable.');
+      await workflowAccess?.refresh();
+      return createRunView({ project, controller: projectController, runtime, current, target,
+        assets: path.join(cliRoot(), 'dist/web'), language: locale(), access: workflowAccess,
+        revision: () => authRevision, changed: broadcast, publicState, serverInstanceId });
+    }) satisfies OpenRunView,
     invokeEntry: async (call: AggregateEntryCall): Promise<unknown> => {
       call.abortSignal?.throwIfAborted();
       if (call.projectId !== project.id || call.actor.userId !== account.user?.userId) throw new Error('The entry caller identity changed.');
@@ -1562,9 +1579,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       call.abortSignal?.throwIfAborted();
       if (call.action === 'workflow-control') {
         if (!entryWorkflows) throw new Error('The target is not a Workflow.');
-        const action = () => entryWorkflows.invoke(call.input, call.sourceEntryId, call.readOnly);
+        const action = () => entryWorkflows.invoke(call.input, call.sourceEntryId, call.readOnly, call.abortSignal);
         const write = !call.readOnly && (call.input.action === 'start' || call.input.action === 'stop');
-        return publicValue(await (workflowAccess ? workflowAccess.run(write ? 'write' : 'read', action) : action()));
+        const result = await (workflowAccess && call.input.action !== 'call' ? workflowAccess.run(write ? 'write' : 'read', action) : action());
+        return result === undefined ? null : publicState(result);
       }
       if (call.action === 'workflow') {
         if (project.projectType !== 'workflow') throw new Error('The target is not a Workflow.');

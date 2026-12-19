@@ -59,9 +59,11 @@ describe('resource previews', () => {
     vi.mocked(runtime.inspect).mockImplementation(async (_paths, entryId) => ({ projects: entryId === 'workflow' ? [workflow] : [board], errors: [] }));
     runtime.run = vi.fn(async () => ({ status: 'success', result: { data: { errCode: 0, output: { errCode: 0, format: 'markdown', content: '# Workflow result' } } } }));
     const preview = await previews.open(card('kanban', { source: 'local', projectId: owner.id, entryId: 'main' }));
-    const call = { requestId: 'read', operation: 'entries.runEntrypoint', input: { entryId: 'workflow', entrypointId: 'read', args: [], requestId: 'read' } };
+    const call = { requestId: 'read', operation: 'entries.workflow', input: { entryId: 'workflow', action: 'call', entrypointId: 'read', params: {}, requestId: 'read' } };
     expect(await previews.bridge(preview.id, call)).toMatchObject({ content: '# Workflow result' });
     await expect(previews.bridge(preview.id, { ...call, input: { ...call.input, entrypointId: 'write' } })).rejects.toThrow('read-only');
+    await expect(previews.bridge(preview.id, { ...call, input: { ...call.input, action: 'start' } })).rejects.toThrow('read-only');
+    await expect(previews.bridge(preview.id, { ...call, input: { action:'mount',entryId:'workflow',viewId:crypto.randomUUID(),mode:'workspace' } })).rejects.toThrow('read-only');
     const signal = vi.mocked(runtime.run).mock.calls.at(-1)![0].abortSignal!;
     previews.close(); expect(signal.aborted).toBe(true);
   });

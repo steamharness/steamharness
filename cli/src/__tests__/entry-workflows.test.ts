@@ -1,10 +1,35 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Controller } from '../web/workflow-controller';
 import { EntryWorkflows } from '../web/entry-workflows';
 import type { Project, Runtime } from '../web/workflow-types';
+
+it('uses the declared parameter schema for calls and tasks without clobbering native drafts or selection', async () => {
+  const project = { entryId:'analysis', fields:[], entrypoints:[{ id:'report', title:'Report', paramResolver:{ enabled:true }, fields:[
+    { name:'count', type:'number', flag:'--count', required:true }, { name:'enabled', type:'boolean', flag:'--enabled' },
+    { name:'filter', type:'string', format:'json', flag:'--filter' }, { name:'label', type:'string', flag:'--label', defaultValue:'A' },
+    { name:'policy', type:'string', userSetting:{ key:'agent.permissionPolicy' } },
+  ] }] } as unknown as Project;
+  const run = vi.fn(async () => ({ status:'success', result:{ ok:true, data:{ errCode:0, output: { value:'result' } } } }));
+  const runtime = { run, resolveParams: async () => ({ params:{ label:{value:'B'} } }) } as unknown as Runtime;
+  const controller = new Controller(project,runtime,{}, {save:async()=>{},changed(){},log(){}});
+  const client = new EntryWorkflows(controller,project,runtime);
+  const call = { entryId:'analysis', action:'call', entrypointId:'report', requestId:'req', params:{ count:2, enabled:false, filter:{ tag:'A' } } };
+  await expect(client.invoke(call,'board')).resolves.toEqual({value:'result'});
+  expect(run).toHaveBeenCalledWith(expect.objectContaining({ args:['--count','2','--enabled','false','--filter','{"tag":"A"}','--label','B'], entryCall: { entryId:'board' } }), expect.any(Function));
+  expect(controller.runs).toHaveLength(0);
+  for (const params of [{ count:'x' }, { count:1, policy:'auto' }, { extra:'unknown' }, { count:1, enabled:'oops' }]) {
+    await expect(client.invoke({...call, params},'board')).rejects.toThrow();
+  }
+  const draft = controller.draft('report'); draft.values = { count:'42' };
+  const started = await client.invoke({...call,action:'start'},'board') as { id:string };
+  await controller.idle();
+  expect(draft.values).toEqual({count:'42'}); expect(controller.workspace.selectedId).toBeUndefined();
+  expect(await client.invoke({entryId:'analysis',action:'snapshot',runId:started.id},'board')).toMatchObject({status:'success'});
+  expect(run).toHaveBeenCalledTimes(2);
+});
 
 it('starts once, keeps all output pages after stop and restores the start receipt', async () => {
   let calls=0, finish: (()=>void)|undefined, saved: any;

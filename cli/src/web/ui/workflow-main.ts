@@ -40,6 +40,7 @@ interface State { parameterRevision?: number;
   authenticationRevision: number;
 }
 const app = document.querySelector<HTMLElement>('#app')!;
+const embedded = document.documentElement.dataset.workflowLayout;
 const host = acquireProjectHost();
 app.classList.add('workflow-app');
 app.innerHTML = `
@@ -76,7 +77,7 @@ const runMenu = new HistoryMenu(element('run-menu'), id => state?.runs.find(run 
       case 'export': post({ type: 'workflow-export', id }); break;
       case 'delete': void deleteRun(id); break;
     }
-  }, undefined, (action, run) => action === 'delete' && run.id === state?.occupiedId ? t('Stop the workflow before deleting its record.') : undefined);
+  }, embedded ? action => action !== 'export' : undefined, (action, run) => action === 'delete' && run.id === state?.occupiedId ? t('Stop the workflow before deleting its record.') : undefined);
 let connected = false, resolving = false, submitting = false, draftsLoaded = false, requestId = 0, revision = -1;
 let errorScope = 0;
 const stateRevisions = new StateRevisions();
@@ -153,7 +154,7 @@ function scheduleResolve(trigger: Record<string, unknown>): void {
   editTimer = setTimeout(() => resolve(trigger), 200);
 }
 function resolve(trigger: Record<string, unknown> = { kind: 'init' }): void {
-  if (!state || !connected) { return; }
+  if (!state || !connected || embedded === 'run') { return; }
   resolving = true; controls();
   post({ type: 'resolve', requestId: ++requestId, params: draft().values, rawArgs: draft().rawArgs, inputMode: draft().inputMode, trigger });
 }

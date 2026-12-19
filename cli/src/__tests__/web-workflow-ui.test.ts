@@ -78,7 +78,8 @@ async function fixture() {
   const elements = new Map<string, Element>();
   const element = (id: string) => { if (!elements.has(id)) { elements.set(id, new Element()); } return elements.get(id)!; };
   let receive!: (event: { data: unknown; source: null }) => void;
-  vi.stubGlobal('document', { querySelectorAll: () => [], querySelector: element, getElementById: element, createElement: () => new Element(), addEventListener() {} });
+  vi.stubGlobal('location', { href: 'http://localhost/entries/example/' });
+  vi.stubGlobal('document', { documentElement: { lang: 'en', dataset: {} }, querySelectorAll: () => [], querySelector: element, getElementById: element, createElement: () => new Element(), addEventListener() {} });
   vi.stubGlobal('window', { addEventListener() {}, parent: { postMessage: vi.fn() } });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }));
   vi.stubGlobal('addEventListener', (_type: string, callback: typeof receive) => { receive = callback; });

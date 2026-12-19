@@ -593,11 +593,11 @@ it('routes nonce-bound Kanban operations to the aggregate Workflow and streams t
   const nonce=board.kanban.preview.nonce, conversationId=native.activeId;
   const original=vi.mocked(f.runtime.run).getMockImplementation()!;
   vi.mocked(f.runtime.run).mockImplementation(async (request,emit) => request.project.entryId==='workflow'
-    ? {status:'success',result:{ok:true,data:{output:{errCode:0,errMessage:'',data:'receipt'}}}} as Report
+    ? {status:'success',result:{ok:true,data:{errCode:0,output:{errCode:0,errMessage:'',data:'receipt'}}}} as Report
     : original(request,emit));
   // Read the same controller selected by the native Conversation page.
   const bridge=(operation:string,input:Record<string,unknown>)=>f.call('board',{type:'kanban-bridge',nonce,requestId:randomUUID(),call:{requestId:randomUUID(),operation,input}});
-  const reply=await bridge('entries.runEntrypoint',{entryId:'workflow',entrypointId:'operation',args:[],requestId:'api-call'});
+  const reply=await bridge('entries.workflow',{entryId:'workflow',action:'call',entrypointId:'operation',params:{},requestId:'api-call'});
   expect(reply).toMatchObject({type:'kanban-bridge-result',ok:true,value:{data:'receipt'}});
   expect(vi.mocked(f.runtime.run).mock.calls.at(-1)![0]).toMatchObject({entryCall:{entryId:'board'},project:{entryId:'workflow'}});
   await f.call('agent',{type:'send',text:'native text',params:{},attachments:[],requestId:randomUUID()});
@@ -609,6 +609,46 @@ it('routes nonce-bound Kanban operations to the aggregate Workflow and streams t
   f.active.get('agent')!.finish({status:'success',output:{items:[]}});
 });
 
+
+it('binds the native Workflow document to a page, one run and a one-use ticket', async () => {
+  const f = await fixture(), board = await f.state('board');
+  const nonce = board.kanban.preview.nonce, clientId = randomUUID(), viewId = randomUUID();
+  const bridge = (input: object, page = clientId) => f.call('board', { type: 'kanban-bridge', clientId: page, nonce,
+    call: { requestId: randomUUID(), operation: 'entries.workflow', input: { entryId: 'workflow', ...input } } });
+  const start = { action: 'start', entrypointId: 'operation', params: {}, requestId: randomUUID() };
+  const run = (await bridge(start)).value;
+  expect((await bridge(start)).value.id).toBe(run.id);
+  expect((await bridge({ action: 'list' })).value.total).toBe(1);
+  expect((await bridge({ action: 'mount', mode: 'run', runId: 'missing', viewId })).ok).toBe(false);
+  const mounted = await bridge({ action: 'mount', mode: 'run', runId: run.id, viewId });
+  const url = new URL(mounted.value.url, f.app.origin);
+  const navigation = () => fetch(url, { headers: { 'sec-fetch-dest': 'iframe' } });
+  expect((await fetch(url)).status).toBe(404);
+  const response = await navigation();
+  expect(response.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
+  const html = await response.text();
+  expect(html).toContain('data-workflow-layout="run"');
+  expect(html).not.toContain(new URLSearchParams(new URL(f.app.url).hash.slice(1)).get('session'));
+  expect((await navigation()).status).toBe(404);
+  const proof = /"proof":"([a-f0-9-]+)"/.exec(html)![1];
+  expect(JSON.stringify(mounted)).not.toContain(proof);
+  const native = (message: object, options: object = {}) => f.post('board', { type: 'kanban-workflow-native', requestId: randomUUID(), clientId, viewId, proof, message, ...options });
+  const ready = { type: 'ready' };
+  expect((await native(ready, { proof: randomUUID() })).status).toBe(400);
+  expect((await native(ready, { clientId: randomUUID() })).status).toBe(400);
+  const state = (await (await native(ready)).json()).messages[0].messages[0];
+  expect(state).toMatchObject({ run: { id: run.id }, runs: [], drafts: {} });
+  expect(state.configurations).toBeUndefined(); expect(state.account).toBeUndefined();
+  for (const message of [{type:'workflow-run'}, {type:'workflow-select'}, {type:'workflow-output-page',runId:'other'},
+    {type:'workflow-resume',id:'other'}, {type:'tool-policy'}, {type:'project-configuration'}]) {
+    expect((await native(message)).status).toBe(400);
+  }
+  expect((await bridge({ action:'unmount', viewId }, randomUUID())).ok).toBe(false);
+  expect((await bridge({ action:'unmount', viewId })).ok).toBe(true);
+  expect((await native(ready)).status).toBe(400);
+  expect((await bridge({ action:'snapshot', runId:run.id })).value.status).toBe('running');
+  await bridge({ action:'stop', runId:run.id });
+});
 
 it('serves a child Kanban HTML, JavaScript and CSS from aggregate dist over HTTP', async () => {
   const f = await fixture(), state = await f.state('board');

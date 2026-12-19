@@ -143,7 +143,7 @@ export function KanbanPreviewFrame(props: KanbanPreviewFrameProps) {
       const requestTimeout = window.setTimeout(() => finish({
         ok: false,
         error: { code: "KANBAN_BRIDGE_TIMEOUT", message: i18n.t("kanbanBridgeTimedOut") },
-      }), ["entries.runEntrypoint", "conversations.viewMessage"].includes(call.operation) ? KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS : KANBAN_BRIDGE_REQUEST_TIMEOUT_MS);
+      }), ["entries.workflow", "conversations.viewMessage"].includes(call.operation) ? KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS : KANBAN_BRIDGE_REQUEST_TIMEOUT_MS);
       timeouts.add(requestTimeout);
       void Promise.resolve().then(() => handler(call))
         .then((value) => finish({ ok: true, value }))

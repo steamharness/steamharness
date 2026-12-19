@@ -13,9 +13,15 @@ import type { WebConnection } from './runtime';
 import type { Project, Runtime } from './workflow-types';
 import { readConfigurationFile } from './configuration-files';
 import { requestStudioAnalysis } from './local-analysis';
+import type { WorkflowView, WorkflowTarget } from './workflow-view';
 
 type Message = Record<string, any>;
-interface Hooks { changed(): void; emit(message: Record<string, unknown>): void; connection(): WebConnection | undefined; log(message: string): void; webAppBinding?(): WebAppBinding | undefined; webAppLogin?(configuration: KanbanInjectedConfiguration): void }
+interface Hooks { changed(): void; emit(message: Record<string, unknown>): void; connection(): WebConnection | undefined; log(message: string): void; webAppBinding?(): WebAppBinding | undefined; webAppLogin?(configuration: KanbanInjectedConfiguration): void;
+  openRunView?(target: WorkflowTarget, signal: AbortSignal): Promise<WorkflowView>;
+}
+interface WorkflowOwner {
+  clientId: string; entryId: string; lifetime: AbortController; ticket?: string; expires: number; proof: string; view?: WorkflowView;
+}
 export class KanbanController {
   workspace!: ProjectConfigurationState;
   params: KanbanParamDefinition[] = [];
@@ -33,6 +39,36 @@ export class KanbanController {
   private readonly viewOwners = new Map<string, { clientId: string; documentId: string; lifetime: AbortController;
     mountId?: number; document?: { ticket?: string; expires: number; proof: string } }>();
   private readonly conversationViews = new Map<string, import("./conversation-view").ConversationView>();
+  private readonly workflowViews = new Map<string, WorkflowOwner>();
+  workflowChanged(entryId: string) {
+    if (!this.disposed && this.preview) this.hooks.emit({ type: 'kanban-workflow-changed', entryId, nonce: this.preview.nonce });
+  }
+  private releaseRunView(id: string) {
+    this.workflowViews.get(id)?.lifetime.abort(); this.workflowViews.delete(id);
+  }
+  private async mountRunView(target: WorkflowTarget, clientId: string) {
+    if (!this.hooks.openRunView) throw Object.assign(new Error('Workflow host unavailable.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
+    for (const [id, owner] of this.workflowViews) if (owner.ticket && owner.expires < Date.now()) this.releaseRunView(id);
+    if (this.workflowViews.size >= 8 || this.workflowViews.has(target.viewId)) throw Object.assign(new Error('Too many Workflow views.'), { code: 'KANBAN_BRIDGE_BUSY' });
+    const owner: WorkflowOwner = { clientId, entryId: target.entryId, lifetime: new AbortController(), proof: randomUUID(), expires: 0 };
+    this.workflowViews.set(target.viewId, owner);
+    try {
+      owner.view = await this.hooks.openRunView(target, owner.lifetime.signal);
+      owner.lifetime.signal.throwIfAborted();
+      owner.ticket = randomUUID(); owner.expires = Date.now() + 30_000;
+      return { url: `/entries/${this.project.entryId}/kanban/${this.preview.nonce}/.workflow/${owner.ticket}` };
+    } catch (error) {
+      if (this.workflowViews.get(target.viewId) === owner) this.releaseRunView(target.viewId);
+      throw error;
+    }
+  }
+  async workflowDocument(ticket: string) {
+    const owner = [...this.workflowViews.values()].find(item => item.ticket === ticket);
+    if (!owner?.view || owner.expires < Date.now()) return;
+    delete owner.ticket;
+    const html = await owner.view.render(owner.proof);
+    if (!owner.lifetime.signal.aborted) return html;
+  }
   private closeView(id: string): void {
     const owner = this.viewOwners.get(id), view = this.conversationViews.get(id);
     this.viewOwners.delete(id); this.conversationViews.delete(id);
@@ -48,8 +84,12 @@ export class KanbanController {
       if (owner.document === document && !owner.lifetime.signal.aborted) return html;
     }
   }
-  private closeViews() { for (const id of this.viewOwners.keys()) this.closeView(id); }
+  private closeViews() {
+    for (const id of this.viewOwners.keys()) this.closeView(id);
+    for (const id of this.workflowViews.keys()) this.releaseRunView(id);
+  }
   disconnectClient(clientId: string) {
+    for (const [id, owner] of this.workflowViews) if (owner.clientId === clientId) this.releaseRunView(id);
     for (const [id, owner] of this.viewOwners) if (owner.clientId === clientId) this.closeView(id);
   }
   readonly methods: KanbanMethodHub;
@@ -111,6 +151,15 @@ export class KanbanController {
   }
   private newPreview() { this.generation++; this.closeViews(); this.methods.clear(); this.diagnostics.clear(); this.preview = new KanbanPreview(this.project.folderPath, this.project.kanban!, () => this.configuration()); }
   async handle(message: Message): Promise<Message[]> {
+    if (message.type === 'kanban-workflow-native') {
+      const owner = this.workflowViews.get(message.viewId);
+      if (!owner?.view || owner.ticket || owner.clientId !== message.clientId || owner.proof !== message.proof) {
+        throw Object.assign(new Error('Invalid native Workflow view.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
+      }
+      const messages = await owner.view.request(message.message);
+      owner.lifetime.signal.throwIfAborted();
+      return [{ type: 'kanban-workflow-result', requestId: message.requestId, messages }];
+    }
     if (message.type === 'kanban-native') {
       const owner = this.viewOwners.get(message.viewId), view = this.conversationViews.get(message.viewId);
       if (!view || !owner?.document || owner.clientId !== message.clientId || owner.document.proof !== message.proof
@@ -157,6 +206,14 @@ export class KanbanController {
   }
   async bridge(call: Parameters<NonNullable<Runtime['kanbanBridge']>>[1], clientId = 'local', diagnosticId?: string): Promise<unknown> {
     if (this.disposed) throw new Error('Kanban has closed.');
+    if (call.operation === 'entries.workflow') {
+      if (call.input.action === 'mount') return this.mountRunView(call.input as unknown as WorkflowTarget, clientId);
+      if (call.input.action === 'unmount') {
+        const id = String(call.input.viewId), owner = this.workflowViews.get(id);
+        if (owner && (owner.clientId !== clientId || owner.entryId !== call.input.entryId)) throw new Error('Invalid Workflow view.');
+        this.releaseRunView(id); return { closed: true };
+      }
+    }
     if (call.operation === 'conversations.closeView' && !this.viewOwners.has(String(call.input.viewId))) return { closed: true };
     if (call.operation === 'conversations.viewMessage' && !this.viewOwners.has(String(call.input.viewId))) {
       const message = call.input.message as Message;

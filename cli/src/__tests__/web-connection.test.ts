@@ -55,7 +55,7 @@ it('keeps local file capabilities out of nested Bot and Kanban messages', async 
   fixture.listeners.get('online')!();
   await vi.waitFor(() => expect(fixture.source()).toBeDefined());
   fixture.open();
-  for (const type of ['kanban-bridge-result', 'kanban-conversation-view', 'kanban-native-result']) {
+  for (const type of ['kanban-bridge-result', 'kanban-conversation-view', 'kanban-native-result', 'kanban-workflow-result']) {
     const message = { type, messages: [{ previewUrl: '/entries/assistant/api/file/wf_test' }] };
     fixture.source()!.onmessage!({ data: JSON.stringify(message) });
     expect(fixture.messages.at(-1)).toMatchObject({ type, messages: [{ previewUrl: undefined }] });
@@ -235,7 +235,7 @@ it('preserves a slow Workflow receipt past the ordinary transport deadline witho
     finish = resolve; options.signal.addEventListener('abort', () => reject(new Error('Timed out')), { once: true });
   }));
   try {
-    const writing = fixture.connection.request({ type: 'kanban-bridge', call: { operation: 'entries.runEntrypoint', input: { entryId: 'api', entrypointId: 'message-send', args: [] } } });
+    const writing = fixture.connection.request({ type: 'kanban-bridge', call: { operation: 'entries.workflow', input: { entryId: 'api', action: 'call', entrypointId: 'message-send', params: {} } } });
     ordinary.abort(); expect(timeout).toHaveBeenCalledWith(135_000);
     finish(Response.json({ messages: [{ type: 'kanban-bridge-result', ok: true, value: { receipt: 'persisted' } }] }));
     await expect(writing).resolves.toEqual([{ type: 'kanban-bridge-result', ok: true, value: { receipt: 'persisted' } }]);

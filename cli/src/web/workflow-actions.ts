@@ -49,13 +49,14 @@ export function createProjectActions(controller: Controller, runtime: Runtime, p
     outputSummary: record.outputSummary ?? { total: record.items.length, revision: record.updatedAt }, items: [], events: [],
     files: record.files.slice(-100), report: record.report && { ...record.report, output: undefined, result: undefined, files: [] },
   });
-  const state = () => {
+  const state = (selection?: { id?: string }) => {
+    const selectedId = selection ? selection.id : controller.workspace.selectedId;
     const normalizedQuery = query.toLocaleLowerCase();
     const filtered = controller.runs.filter(record => !normalizedQuery || `${record.title} ${record.entrypointId ?? ''} ${record.args.join(' ')}`.toLocaleLowerCase().includes(normalizedQuery));
     const runs = filtered.sort(compareHistoryPins).slice(0, limit).map(({ id, title, pinnedAt, entrypointId, status, createdAt, updatedAt, durationMs, schedule }) => ({
       id, title, pinnedAt, entrypointId, status, createdAt, updatedAt, durationMs, schedule,
     }));
-    return { runs, selectedId: controller.workspace.selectedId, run: publicRun(controller.current), occupiedId: controller.workspace.occupiedId,
+    return { runs, selectedId, run: publicRun(controller.runs.find(item => item.id === selectedId)), occupiedId: controller.workspace.occupiedId,
       occupiedRun: publicRun(controller.occupied), running: controller.running, runningCount: controller.runs.filter(run => run.status === 'running').length, drafts: controller.workspace.drafts,
       history: { pageSize: 30, total: filtered.length, hasMore: filtered.length > limit, query }, migratedConversations: controller.workspace.migratedConversations };
   };

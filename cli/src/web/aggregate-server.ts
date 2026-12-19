@@ -65,7 +65,17 @@ export async function startAggregateWebServer(options: WebOptions) {
     const pending = (async () => {
       try {
         const runtime = await startEntryWebServer({ ...options, runtimePersistence: options.runtimePersistenceForEntry?.(entryId) ?? options.runtimePersistence, host, projectDir: directory, entryId,
-          mount: { openConversationView: (source, target, emit) => {
+          mount: { workflowChanged: () => {
+            if (!closing && !replacing) for (const entry of entries.values()) entry.kanbanController?.workflowChanged(entryId);
+          }, openRunView: async (source, target) => {
+            if (closing || replacing || source.projectId !== manifest.projectId || source.entryId !== entryId ||
+              selectProjectEntry(manifest, entryId).type !== 'kanban' || selectProjectEntry(manifest, target.entryId).type !== 'workflow') {
+              throw new Error('Invalid Workflow view target.');
+            }
+            const runtime = entries.get(target.entryId);
+            if (!runtime) throw Object.assign(new Error('Workflow unavailable.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
+            return runtime.openRunView(source, target);
+          }, openConversationView: (source, target, emit) => {
             if (closing || replacing || source.projectId !== manifest.projectId) throw new Error('The aggregate host changed.');
             if (selectProjectEntry(manifest, source.entryId).type !== 'kanban') throw new Error('The source is not a Kanban.');
             if (selectProjectEntry(manifest, target.entryId).type !== 'bot') throw new Error('The target is not a Bot.');

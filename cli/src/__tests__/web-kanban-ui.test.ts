@@ -154,7 +154,7 @@ it('routes native edit commands and host clipboard requests for a hosted Web app
   await vi.waitFor(() => expect(replies).toHaveBeenCalledWith({ type: 'steamharness:web-app-clipboard-result', version: 1, nonce: 'first', requestId: 'copy-native', ok: true }, '*'));
 });
 
-it.each(['entries.runEntrypoint', 'conversations.viewMessage'])('keeps the Workflow receipt window through the Kanban page adapter (%s)', async operation => {
+it.each(['entries.workflow', 'conversations.viewMessage'])('keeps the Workflow receipt window through the Kanban page adapter (%s)', async operation => {
   const { sources, sendState, fetcher } = await fixture('en');
   sources[0]!.onopen!(); sendState(1);
   const frame = document.querySelector<HTMLIFrameElement>('#kanban-preview')!;
@@ -166,7 +166,7 @@ it.each(['entries.runEntrypoint', 'conversations.viewMessage'])('keeps the Workf
   }));
   window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow!, data: {
     type: 'steamharness:kanban-bridge-request', nonce: 'first', requestId: 'slow-receipt', operation,
-    input: operation === 'entries.runEntrypoint' ? { entryId: 'api', entrypointId: 'send', args: [], requestId: 'submit' } : { viewId: 'view', message: { type: 'send' } },
+    input: operation === 'entries.workflow' ? { entryId: 'api', action:'call', entrypointId: 'send', params: {}, requestId: 'submit' } : { viewId: 'view', message: { type: 'send' } },
   } }));
   await vi.advanceTimersByTimeAsync(30_000);
   expect(finish).toBeTypeOf('function');

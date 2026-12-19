@@ -1,4 +1,4 @@
-import { validateWorkflowCall } from './workflow';
+import { createRunClients, validateWorkflowCall, type WorkflowClient } from './workflow';
 export * from './workflow';
 import type { ParamDefinition } from "./run-workspace/types";
 import { createKanbanMethodsBridgeScript, type KanbanBrowserMethodsApi } from "./methods";
@@ -75,7 +75,7 @@ export interface KanbanConversationViewTarget {
 }
 
 export interface KanbanBrowserApi {
-  entries: { list(): Promise<{ entryId: string; name: string; type: string; status: string }[]>; get(entryId: string): { runEntrypoint(entrypointId: string, args?: readonly string[], options?: { requestId?: string }): Promise<unknown> } };
+  entries: { list(): Promise<{ entryId: string; name: string; type: string; status: string }[]>; workflow(entryId: string): WorkflowClient };
   bots: KanbanBots;
   getConfiguration(): KanbanInjectedConfiguration;
   getPresentation(): KanbanPresentation;
@@ -101,7 +101,6 @@ export type KanbanBridgeOperation =
   | "conversations.openView"
   | "conversations.viewMessage"
   | "conversations.closeView"
-  | "entries.runEntrypoint"
   | "runtime.getLocale"
   | "studio.getLocalAnalysis"
   | "files.readFile";
@@ -141,11 +140,10 @@ const KANBAN_BRIDGE_CALL_FIELDS = new Set(["requestId", "operation", "input"]);
 const KANBAN_BRIDGE_INPUT_FIELDS: Record<KanbanBridgeOperation, readonly string[]> = {
   "entries.list": [],
   "conversations.list": ["entryId"],
-  "entries.workflow": ["entryId", "action", "entrypointId", "params", "requestId", "title", "runId", "page", "fileId", "offset", "limit", "from", "to", "at", "position", "direction"],
+  "entries.workflow": ["entryId", "action", "entrypointId", "params", "requestId", "title", "runId", "page", "fileId", "offset", "limit", "from", "to", "at", "position", "direction", "mode", "viewId"],
   "conversations.openView": ["entryId", "conversationId", "viewId", "documentId", "draft", "locale", "submit", "ui"],
   "conversations.viewMessage": ["viewId", "message"],
   "conversations.closeView": ["viewId"],
-  "entries.runEntrypoint": ["entryId", "entrypointId", "args", "requestId"],
   "runtime.getLocale": [],
   "studio.getLocalAnalysis": [],
   "files.readFile": ["fileId"],
@@ -424,24 +422,18 @@ const request=(operation,input)=>{
   if(pending.size>=${KANBAN_BRIDGE_MAX_PENDING_REQUESTS})return Promise.reject(createError("Too many Kanban bridge requests are pending.","KANBAN_BRIDGE_BUSY"));
   const requestId=Date.now().toString(36)+"-"+(++sequence).toString(36);
   return new Promise((resolve,reject)=>{
-    const timeout=window.setTimeout(()=>{pending.delete(requestId);reject(describeError("Kanban bridge request timed out.","KANBAN_BRIDGE_TIMEOUT",operation));},operation.startsWith("files.")?${KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS}:(operation==="entries.runEntrypoint"||operation==="conversations.viewMessage")?${KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS}:${KANBAN_BRIDGE_REQUEST_TIMEOUT_MS});
+    const timeout=window.setTimeout(()=>{pending.delete(requestId);reject(describeError("Kanban bridge request timed out.","KANBAN_BRIDGE_TIMEOUT",operation));},operation.startsWith("files.")?${KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS}:(operation==="entries.workflow"||operation==="conversations.viewMessage")?${KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS}:${KANBAN_BRIDGE_REQUEST_TIMEOUT_MS});
     pending.set(requestId,{resolve,reject,timeout,operation});
     try{window.parent.postMessage({type:${requestMessage},nonce:${safeNonce},requestId,operation,input},"*");}
     catch{window.clearTimeout(timeout);pending.delete(requestId);reject(invalidRequest());}
   });
 };
 ${createKanbanMethodsBridgeScript(nonce)}
-const entries=Object.freeze({list:()=>request("entries.list",{}),get:(entryId)=>Object.freeze({runEntrypoint:(entrypointId,args=[],options={})=>request("entries.runEntrypoint",{entryId,entrypointId,args,requestId:options.requestId||Date.now().toString(36)+"-operation-"+(++sequence)})})});
-const workflows=Object.freeze({get:(entryId)=>Object.freeze({
- list:(options={})=>request("entries.workflow",{...options,entryId,action:"list"}),
- start:(input)=>request("entries.workflow",{...input,entryId,action:"start"}),
- page:(runId,options={})=>request("entries.workflow",{...options,entryId,runId,action:"page"}),
- timeline:(runId,options={})=>request("entries.workflow",{...options,entryId,runId,action:"timeline"}),
- stop:(runId)=>request("entries.workflow",{entryId,runId,action:"stop"}),
- readImage:async(runId,fileId)=>{const file=await request("entries.workflow",{entryId,runId,fileId,action:"file"});const bytes=Uint8Array.from(atob(file.base64),value=>value.charCodeAt(0));return {mimeType:file.mimeType,buffer:bytes.buffer};}
-})});
 // tsx decorates named callbacks in development. The serialized client has no module scope.
 const __name=fn=>fn;
+const workflows=(${createRunClients.toString()})(request,invalidRequest);
+const entries=Object.freeze({list:()=>request('entries.list',{}),workflow:workflows.workflow});
+window.addEventListener('pagehide',workflows.clear);
 const bots=(${createBotClients.toString()})({request,connect:(target,receiveState,reportError,invalidate)=>{
   target=JSON.parse(JSON.stringify(target));
   let viewId='bot-'+crypto.randomUUID();
@@ -565,14 +557,16 @@ const bots=(${createBotClients.toString()})({request,connect:(target,receiveStat
 }});
 window.addEventListener("pagehide",clearConversations);
 window.addEventListener("pagehide",()=>{copyBridge.dispose();for(const item of copyRequests.values()){window.clearTimeout(item.timer);item.resolve(false);}copyRequests.clear();});
-Object.defineProperty(window,"steamHarnessKanban",{configurable:false,enumerable:true,value:Object.freeze({entries,workflows,bots,getConfiguration:clone,getPresentation:()=>({...presentation}),getRuntimeLocale:()=>request("runtime.getLocale",{}),studio:Object.freeze({getLocalAnalysis:()=>request("studio.getLocalAnalysis",{})}),methods})});
+Object.defineProperty(window,"steamHarnessKanban",{configurable:false,enumerable:true,value:Object.freeze({entries,bots,getConfiguration:clone,getPresentation:()=>({...presentation}),getRuntimeLocale:()=>request("runtime.getLocale",{}),studio:Object.freeze({getLocalAnalysis:()=>request("studio.getLocalAnalysis",{})}),methods})});
 window.addEventListener("message",function(event){
   if(event.source!==window.parent||!event.data||event.data.nonce!==${safeNonce})return;
   if(event.data.type==="steamharness:kanban-edit-host"&&event.data.version===1){editHost=event.data.enabled===true;for(const view of conversationViews.values())view.deliver({type:"conversation-edit-host",enabled:editHost});return;}
   if(event.data.type==="steamharness:kanban-edit-command"&&["copy","cut","paste","selectAll","undo","redo"].includes(event.data.command)){copyBridge.command(event.data.command,event.data.restoreFocus===true,event.data.clipboardData);return;}
   if(event.data.type==="steamharness:kanban-copy-result"&&event.data.version===1){const item=copyRequests.get(event.data.requestId);if(item){copyRequests.delete(event.data.requestId);window.clearTimeout(item.timer);item.resolve(event.data.ok===true);}return;}
   if(handleKanbanMethodMessage(event.data))return;
+  if(event.data.type==='steamharness:workflow-changed'){workflows.changed(event.data.entryId);return;}
   if(event.data.type==="steamharness:kanban-conversation-view-connection"){
+    if(event.data.status==='connected')workflows.reconnect();
     window.dispatchEvent(new CustomEvent("steamharness:kanban-connection-change",{detail:{status:event.data.status}}));
     for(const view of conversationViews.values()){view.deliver({type:"connection",status:event.data.status==="connected"?"reconnecting":event.data.status});if(event.data.status==="connected")view.reconnect().then(messages=>{for(const message of messages||[])view.deliver(message);}).catch(error=>view.deliver({type:"error",message:error.message}));}
     return;
@@ -590,7 +584,7 @@ window.addEventListener("message",function(event){
   if(event.data.type==="steamharness:kanban-configuration"){
     // Hosts resend configuration after ready; identical snapshots must not acknowledge each other forever.
     if(JSON.stringify(event.data.configuration)===JSON.stringify(current))return;
-    if(event.data.configuration?.id!==current.id){resetKanbanMethods();clearConversations();}
+    if(event.data.configuration?.id!==current.id){resetKanbanMethods();clearConversations();workflows.clear();}
     current=event.data.configuration;
     window.dispatchEvent(new CustomEvent(${eventName},{detail:clone()}));
     ready();
@@ -789,7 +783,9 @@ function validateKanbanBridgeInput(
     throw new Error(`Kanban bridge ${operation} input contains unsupported fields.`);
   }
   switch (operation) {
-    case "entries.workflow": validateWorkflowCall(input); return;
+    case "entries.workflow":
+      if (!isKanbanJsonValue(input)) throw new Error('Expected JSON Workflow input.');
+      validateWorkflowCall(input); return;
     case "entries.list": return;
     case "conversations.list":
       if (typeof input.entryId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId)) throw new Error('Invalid target entry.');
@@ -810,14 +806,6 @@ function validateKanbanBridgeInput(
       } else if (operation === "conversations.viewMessage" && (!isRecord(input.message) || !isKanbanJsonValue(input.message))) throw new Error("Invalid conversation message.");
       return;
     }
-    case "entries.runEntrypoint": {
-      if (JSON.stringify(input).length > 262_144) throw new Error('Entry request is too large.');
-      if (typeof input.entryId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId)) throw new Error('Invalid target entry.');
-      if (typeof input.entrypointId !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,99}$/.test(input.entrypointId)) throw new Error('Invalid Workflow operation.');
-      if (!Array.isArray(input.args) || input.args.length > 256 || !input.args.every(arg => typeof arg === 'string')) throw new Error('Invalid Workflow arguments.');
-      if (readNonEmptyString(input.requestId, 'requestId').length > 200) throw new Error('Invalid operation requestId.');
-      return;
-    }
     case "runtime.getLocale":
     case "studio.getLocalAnalysis":
       return;
@@ -830,7 +818,7 @@ function validateKanbanBridgeInput(
 }
 
 function isKanbanBridgeOperation(value: unknown): value is KanbanBridgeOperation {
-  return value === 'entries.workflow' || value === 'entries.list' || value === 'conversations.list' || value === 'conversations.openView' || value === 'conversations.viewMessage' || value === 'conversations.closeView' || value === 'entries.runEntrypoint' || value === "runtime.getLocale" ||
+  return value === 'entries.workflow' || value === 'entries.list' || value === 'conversations.list' || value === 'conversations.openView' || value === 'conversations.viewMessage' || value === 'conversations.closeView' || value === "runtime.getLocale" ||
     value === "studio.getLocalAnalysis" ||
     value === "files.readFile";
 }

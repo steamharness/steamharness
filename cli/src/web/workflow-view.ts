@@ -1,0 +1,83 @@
+import { nativeViewAssets } from './conversation-view';
+import { createProjectActions } from './workflow-actions';
+import type { Controller } from './workflow-controller';
+import type { StudioHistoryAccess } from './studio-workflow-access';
+import type { Project, Runtime } from './workflow-types';
+
+type Message = Record<string, any>;
+export interface WorkflowTarget { entryId: string; viewId: string; mode: 'workspace' | 'run'; runId?: string }
+export interface WorkflowView {
+  render(proof: string): Promise<string>;
+  request(message: Message): Promise<Message[]>;
+}
+export type OpenRunView = (source: { projectId: string; entryId: string; userId?: string; signal: AbortSignal }, target: WorkflowTarget) => Promise<WorkflowView>;
+
+const reads = new Set(['ready', 'workflow-output-page', 'workflow-history', 'workflow-select']);
+const writes = new Set(['workflow-run', 'workflow-stop', 'workflow-resume', 'workflow-rerun', 'workflow-draft',
+  'workflow-rename', 'workflow-delete', 'workflow-pin', 'resolve', 'upload']);
+
+/** The parent Kanban receives only a single-use navigation URL, never the native channel or its proof. */
+export function createRunView(options: {
+  project: Project; controller: Controller; runtime: Runtime; target: WorkflowTarget; assets: string; language: string;
+  access?: StudioHistoryAccess; current(): boolean; revision(): number; changed(): void;
+  publicState(value: unknown): any; serverInstanceId: string;
+}): WorkflowView {
+  const { project, controller, runtime, target, access } = options;
+  const actions = createProjectActions(controller, runtime, project, options.revision, options.changed, true);
+  const pinned = target.mode === 'run';
+  let selected = target.runId ?? controller.workspace.selectedId, revision = 0;
+  const check = () => {
+    if (!options.current()) throw Object.assign(new Error('Workflow view expired.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
+  };
+  check();
+  if (target.runId && !controller.runs.some(run => run.id === target.runId)) throw new Error('Run no longer exists.');
+  const snapshot = () => {
+    const state = actions.state({ id: selected });
+    if (pinned && !state.run) throw new Error('Run no longer exists.');
+    const own = state.occupiedId === selected;
+    return options.publicState({ ...state, type: 'state', project, serverInstanceId: options.serverInstanceId,
+      stateRevision: ++revision, authenticationRevision: options.revision(), runtimeStorage: { ready: true },
+      ...(pinned && { runs: [], drafts: {}, history: { total: 0, hasMore: false }, running: own, runningCount: Number(own),
+        occupiedId: own ? selected : undefined, occupiedRun: own ? state.run : undefined }) });
+  };
+  return {
+    async request(message) {
+      check();
+      if (!message || !reads.has(message.type) && !writes.has(message.type)) throw new Error('Unsupported Workflow view action.');
+      const execute = async () => {
+        check();
+        if (pinned && (!['ready','workflow-output-page','workflow-stop','workflow-resume','upload'].includes(message.type)
+          || message.type === 'workflow-resume' && message.id !== selected
+          || ['workflow-output-page','upload'].includes(message.type) && message.runId !== selected
+          || message.type === 'workflow-stop' && controller.occupied?.id !== selected)) throw new Error('Workflow view target changed.');
+        if (message.type === 'workflow-select') {
+          if (message.id && !controller.runs.some(run => run.id === message.id)) throw new Error('Run no longer exists.');
+          selected = message.id;
+          return [snapshot()];
+        }
+        const replies = await actions.handle(message);
+        check();
+        if (message.type === 'workflow-run' || message.type === 'workflow-rerun') selected = controller.workspace.selectedId;
+        if (message.type === 'workflow-output-page') return options.publicState(replies);
+        return [snapshot(), ...options.publicState(replies)];
+      };
+      return access ? access.run(reads.has(message.type) ? 'read' : 'write', execute) : execute();
+    },
+    async render(proof) {
+      const { js, css } = await nativeViewAssets(options.assets, 'workflow-workspace');
+      check();
+      const init = JSON.stringify({ type: 'steamharness:workflow-native', viewId: target.viewId, proof, entryId: target.entryId }).replace(/</g, '\\u003c');
+      return `<!doctype html><html lang="${options.language === 'zh-CN' ? 'zh-CN' : 'en'}" data-workflow-layout="${pinned ? 'run' : 'workspace'}"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head>
+<body data-surface="editor" data-account-host="true"><div id="app"></div><script nonce="__STEAMHARNESS_KANBAN_NONCE__">
+(()=>{const {port1,port2}=new MessageChannel();let saved;
+addEventListener('message',e=>{if(e.source!==null)e.stopImmediatePropagation()},true);
+port1.onmessage=({data})=>{if(data.type==='theme'){document.documentElement.dataset.theme=data.theme;return;}
+dispatchEvent(new MessageEvent('message',{data}));};
+Object.defineProperty(globalThis,'acquireVsCodeApi',{value:()=>({getState:()=>saved,setState:value=>{saved=value},postMessage:message=>port1.postMessage(message)})});
+parent.parent.postMessage(${init},location.origin,[port2]);
+addEventListener('pagehide',()=>{port1.postMessage({type:'dispose'});port1.close()},{once:true});})();
+</script><script nonce="__STEAMHARNESS_KANBAN_NONCE__">${js}</script></body></html>`;
+    },
+  };
+}

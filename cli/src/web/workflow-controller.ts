@@ -119,7 +119,7 @@ export class Controller {
       : (validateProjectValues(parameters.fields, input.params, input.states), projectParamArgs(parameters.fields, input.params, input.states));
     const files = await this.inputFiles([input.params, args]);
     this.assertAvailable();
-    const draft = input.schedule ? undefined : this.draft(input.entrypointId);
+    const draft = input.schedule || input.entryRequest ? undefined : this.draft(input.entrypointId);
     const id = input.schedule?.fireId ?? globalThis.crypto.randomUUID(), now = Date.now();
     const policies = draft?.policies ?? Object.fromEntries((parameters.tools ?? []).map(tool => [tool.name, { enabled: tool.enabled, autoApprove: false }]));
     const record: RunRecord = {

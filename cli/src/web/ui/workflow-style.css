@@ -1,3 +1,6 @@
+html[data-workflow-layout] :is(.aggregate-toolbar,#project-info,#project-reload,#export-run,#open-trace) { display:none!important; }
+html[data-workflow-layout=run] :is(#app>.toolbar,#project-menu,#entrypoints,#rerun,#delete-run) { display:none!important; }
+html[data-workflow-layout=run] #app { grid-template: 'main' minmax(0,1fr) / minmax(0,1fr)!important; --toolbar-height:0px; }
 .workflow-app .workspace-scroll { flex: 1; overflow: auto; min-height: 0; padding: 12px 28px 28px; }
 .workflow-app .workflow-entrypoints, .workflow-app .workflow-run { width: 100%; max-width: 960px; margin: 0 auto; }
 .workflow-app #run-history { flex: 1; min-height: 0; overflow: auto; padding: 0 8px; }

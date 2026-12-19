@@ -34,17 +34,21 @@ export function scopeConversationViewMessage(message: Record<string, any>, conve
 export const passiveConversationViewMessage = (type: string) => passive.has(type);
 
 const assetCache = new Map<string, Promise<{ js: string; css: string }>>();
-export async function conversationViewHtml(assets: string, viewId: string, conversationId: string, language: string, textOnly = false, proof = ''): Promise<string> {
-  let pending = assetCache.get(assets);
+export function nativeViewAssets(assets: string, bundle: 'workflow-ui' | 'workflow-workspace') {
+  const key = path.join(assets, bundle);
+  let pending = assetCache.get(key);
   if (!pending) {
     pending = (async () => {
-      const [js, style, theme, icons, font] = await Promise.all(['workflow-ui.js', 'workflow-ui.css', 'theme.css', 'codicons/codicon.css', 'codicons/codicon.ttf'].map(file => readFile(path.join(assets, file))));
+      const [js, style, theme, icons, font] = await Promise.all([`${bundle}.js`, `${bundle}.css`, 'theme.css', 'codicons/codicon.css', 'codicons/codicon.ttf'].map(file => readFile(path.join(assets, file))));
       return { js: js!.toString().replace(/<\/script/gi, '<\\/script'), css: `${icons!.toString().replace(/url\([^)]*codicon\.ttf[^)]*\)/g, `url(data:font/ttf;base64,${font!.toString('base64')})`)}\n${style}\n${theme}`.replace(/<\/style/gi, '<\\/style') };
     })();
-    assetCache.set(assets, pending);
-    pending.catch(() => assetCache.delete(assets));
+    assetCache.set(key, pending);
+    pending.catch(() => assetCache.delete(key));
   }
-  const { js, css } = await pending;
+  return pending;
+}
+export async function conversationViewHtml(assets: string, viewId: string, conversationId: string, language: string, textOnly = false, proof = ''): Promise<string> {
+  const { js, css } = await nativeViewAssets(assets, 'workflow-ui');
   const json = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c');
   const attribute = (value: string) => value.replace(/[&"<>]/g, char => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[char]!);
   return `<!doctype html><html lang="${attribute(language)}" data-theme="light" data-bot-layout="conversation"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="steamharness-conversation-view" content="${attribute(conversationId)}"><meta name="steamharness-conversation-text-only" content="${textOnly}"><style>${css}\n.aggregate-toolbar,#project-info,#project-reload{display:none!important}html[data-bot-layout=conversation] :is(#app>.toolbar,#project-menu){display:none!important}html[data-bot-layout=conversation] #app{grid-template-rows:minmax(0,1fr)!important;grid-template-areas:'main'!important;grid-template-columns:minmax(0,1fr)!important;--toolbar-height:0px}html,body,#app{height:100%;min-height:0}</style></head><body data-surface="editor" data-account-host="true"><div id="app"></div><script nonce="__STEAMHARNESS_KANBAN_NONCE__">
