@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kanban Bot</title>
+  <link rel="stylesheet" href="./board.css">
+  <script type="module" src="./board.js"></script>
+</head>
+<body>
+  <header>
+    <h1><i data-lucide="bot"></i>Kanban Bot</h1>
+    <nav>
+      <button data-mode="conversation" aria-pressed="true"><i data-lucide="message-square"></i><span data-text="conversation"></span></button>
+      <button data-mode="workspace" aria-pressed="false"><i data-lucide="panel-left"></i><span data-text="workspace"></span></button>
+      <button data-mode="api" aria-pressed="false"><i data-lucide="code-xml"></i>API</button>
+    </nav>
+    <button id="controls" data-label="controls" aria-controls="side" aria-expanded="true"><i data-lucide="panel-right"></i></button>
+  </header>
+  <main>
+    <section id="native"></section>
+    <section id="output" hidden><h2 data-text="snapshot"></h2><pre></pre></section>
+    <aside id="side">
+      <h2><i data-lucide="sliders-horizontal"></i><span data-text="controls"></span><output id="status" role="status"></output></h2>
+      <div class="line"><select id="sessions" data-label="sessions"></select><button id="create" data-label="create"><i data-lucide="plus"></i></button></div>
+      <dl><div><dt data-text="messages"></dt><dd id="count">0</dd></div><div><dt data-text="queued"></dt><dd id="queued">0</dd></div></dl>
+      <label for="text" data-text="input"></label>
+      <textarea id="text" rows="4" maxlength="100000"></textarea>
+      <div class="line actions">
+        <button id="draft" data-label="draft"><i data-lucide="notebook-pen"></i></button>
+        <button id="stop" data-label="stop"><i data-lucide="square"></i></button>
+        <button id="retry" data-label="retry"><i data-lucide="rotate-ccw"></i></button>
+        <button id="send" class="primary" data-label="send"><i data-lucide="send"></i><span data-text="send"></span></button>
+      </div>
+      <div id="error" role="alert" hidden></div>
+      <h2><i data-lucide="activity"></i><span data-text="events"></span><button id="clear" data-label="clear"><i data-lucide="list-x"></i></button></h2>
+      <ol id="events"></ol>
+    </aside>
+    <div id="notice" role="status"><span>…</span><button id="connect" hidden data-text="connect"></button></div>
+  </main>
+</body>
+</html>

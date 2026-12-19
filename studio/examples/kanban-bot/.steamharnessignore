@@ -1,0 +1,11 @@
+.git/
+node_modules/
+dist/steamharness/cache/
+dist/steamharness/reports/
+dist/steamharness/release/
+dist/steamharness/tmp/
+*.log
+*.tmp
+*.tsbuildinfo
+.env
+.env.*

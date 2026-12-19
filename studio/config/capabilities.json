@@ -47,6 +47,10 @@
     "update_store_project": false,
     "publish_store_project": false
   },
+  "kanbanBot": {
+    "layouts": ["conversation", "workspace"],
+    "headless": true
+  },
   "services": [
     "studio.steamAvailable",
     "studio.project.import",

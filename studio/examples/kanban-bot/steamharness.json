@@ -1,0 +1,29 @@
+{
+  "id": "38356a74-b641-41e0-97cc-840ec9917c00",
+  "name": "Kanban Bot",
+  "version": "0.1.0",
+  "description": "Native CLI Web chat inside a Kanban workspace.",
+  "defaultEntry": "main",
+  "entries": [
+    {
+      "entryId": "main",
+      "type": "kanban",
+      "name": "Kanban Bot",
+      "root": ".",
+      "entry": "dist/steamharness/build/main/index.html",
+      "configuration": "configuration.json"
+    },
+    {
+      "entryId": "assistant",
+      "type": "bot",
+      "name": "Assistant",
+      "root": ".",
+      "entry": "index.ts",
+      "configuration": "configuration.json"
+    }
+  ],
+  "projectCard": {
+    "icon": "bot",
+    "iconBackgroundColor": "#0f766e"
+  }
+}
