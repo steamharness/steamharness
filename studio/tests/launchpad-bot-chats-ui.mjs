@@ -82,7 +82,13 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           const entry=pages.get(JSON.parse(page.webview.state).uri);entry.token=token;entry.visible=true;
           page.onDidChangeVisibility(visible=>entry.visible=visible);
         }}};
-  const view=new StudioLaunchpadView(document.documentElement.lang,{botChats, contextMenu, hoverService:{setupDelayedHover:()=>({dispose(){}})}}, {}, commands, {warn:msg=>events.push(['warn',msg])});
+  const quickInput={createQuickPick(){
+    const accept=new Emitter(), hide=new Emitter();
+    return {items:[],selectedItems:[],onDidChangeValue:Event.None,onDidAccept:accept.event,onDidHide:hide.event,
+      show(){window.botPick=this;}, hide(){hide.fire();}, dispose(){window.botPick=undefined;accept.dispose();hide.dispose();},
+      choose(item){this.selectedItems=[item];accept.fire();}};
+  }};
+  const view=new StudioLaunchpadView(document.documentElement.lang,{botChats, contextMenu, hoverService:{setupDelayedHover:()=>({dispose(){}})}}, quickInput, commands, {warn:msg=>events.push(['warn',msg])});
   window.pinFromBot=(id,pinned)=>{groups.flatMap(g=>g.sessions).find(chat=>chat.id===id).pinnedAt=pinned?Date.now():0;view.refreshLibraryActivity();};
   window.runningId=first;
   document.body.append(view.element);
@@ -175,13 +181,17 @@ try {
     await variant('release').waitFor();
     assert.deepEqual(await page.evaluate(() => requests.at(-1).map(({uri,entryId})=>[uri,entryId])),[['file:///release','main']]);
     assert.equal(await rail.locator('.lp-index-pinned,.lp-index-builtin,.lp-variants-toggle').count(),0,'other editions, removed built-ins and library pins stay out');
-    const addBot = rail.locator('.lp-chat-add');
-    const dialog = page.locator('.lp-dialog[open] .lp-chat-choices');
+    assert.ok(inventory.launchpadBotChats.commandCenterPicker);
+    const addBot = rail.locator('.lp-chat-actions .lp-chat-add');
+    assert.equal(await addBot.textContent(),'');
+    assert.equal(await addBot.getAttribute('title'),lang==='zh-cn'?'添加 Bot':'Add Bot');
+    assert.equal(await addBot.locator('.codicon-add').count(),1);
     await addBot.click();
-    await dialog.locator('input').fill('Reviewer');
-    assert.equal(await dialog.locator('.lp-index-row:visible').count(),1);
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({state:'hidden'});
+    assert.equal(await page.locator('dialog[open]').count(),0);
+    assert.equal(await addBot.getAttribute('aria-expanded'),'true');
+    assert.deepEqual(await page.evaluate(()=>botPick.items.map(item=>item.label)),['Research','Reviewer','Assistant']);
+    await page.evaluate(()=>botPick.hide());
+    assert.equal(await addBot.getAttribute('aria-expanded'),'false');
     assert.equal(await page.evaluate(() => actions.length),1,'cancelling the picker does not reload the live chat');
     await page.evaluate(() => extraChats(true));
     const expand = history.locator('.lp-chat-more');
@@ -201,7 +211,7 @@ try {
     await page.evaluate(() => joinCopies(['file:///source','file:///assistant','file:///review.code-workspace','file:///release']));
     await list.locator('.lp-variants-toggle').waitFor();
     assert.equal(await page.locator('.lp-chat-head, .lp-chat-body select').count(), 0);
-    assert.equal(await page.locator('.lp-chat-body textarea, .lp-chat-composer, .lp-chat-choose, .lp-chat-new, .lp-chat-actions .codicon-add').count(), 0);
+    assert.equal(await page.locator('.lp-chat-body textarea, .lp-chat-composer, .lp-chat-choose, .lp-chat-new').count(), 0);
     await rail.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Review the proposal'}).waitFor();
     await checkNavigation();
     assert.deepEqual(await railLayout('chats'), libraryLayout);
@@ -360,8 +370,7 @@ try {
     await page.evaluate(() => refreshChats());
     assert.equal(await variant('team/other').count(),0);
     await addBot.click();
-    await dialog.locator('input').fill('/team/other');
-    await dialog.locator('.lp-index-row').click();
+    await page.evaluate(()=>botPick.choose(botPick.items.find(item=>item.description.includes('/team/other'))));
     await page.locator('#lp-tab-chats[aria-selected=true]').waitFor();
     await variant('team/other').waitFor();
     assert.equal(await variant('team/other').locator('.lp-variant-location').textContent(), 'other');
@@ -430,16 +439,18 @@ try {
     assert.equal(await page.evaluate(() => actions.some(a=>a[0]==='new'||a[0]==='draft'||a[0]==='mount'&&a[2])),false);
     await page.evaluate(() => multiProject());
     await page.locator('[data-key="chat:file:///multi"]').click();
-    const chooseBeta=page.locator('.lp-dialog .lp-choice').filter({hasText:'(beta)'});
-    assert.match(await chooseBeta.textContent(),/加入 Bot 对话|Add to Bot chats/);
-    await chooseBeta.click();
+    assert.equal(await page.locator('dialog[open]').count(),0);
+    assert.match(await page.evaluate(()=>botPick.items.find(item=>item.id==='beta').description),/加入 Bot 对话|Add to Bot chats/);
+    await page.evaluate(()=>botPick.choose(botPick.items.find(item=>item.id==='beta')));
     await variant('multi').waitFor();
     assert.equal(await variant('multi').getAttribute('data-entry'),'beta');
     assert.deepEqual(await page.evaluate(() => requests.at(-1).filter(t=>t.uri==='file:///multi').map(t=>t.entryId)),['beta']);
     await page.evaluate(() => libraryDetail('file:///multi'));
     await page.locator('[data-key="chat:file:///multi"]').click();
-    assert.match(await chooseBeta.textContent(),/打开对话|Open chat/);
-    assert.match(await page.locator('.lp-dialog .lp-choice').filter({hasText:'(alpha)'}).textContent(),/加入 Bot 对话|Add to Bot chats/);
+    assert.match(await page.evaluate(()=>botPick.items.find(item=>item.id==='beta').description),/打开对话|Open chat/);
+    assert.match(await page.evaluate(()=>botPick.items.find(item=>item.id==='alpha').description),/加入 Bot 对话|Add to Bot chats/);
+    await page.evaluate(()=>changeOwner());
+    assert.equal(await page.evaluate(()=>!!window.botPick),false,'changing account closes the Bot picker');
     assert.deepEqual(errors, []);
     await page.evaluate(() => stopChat()); await page.close();
   }

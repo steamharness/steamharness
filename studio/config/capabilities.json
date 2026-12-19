@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "launchpadBotChats": { "manualMembership": true, "inlinePicker": true, "includeBuiltinsByDefault": true, "visibleConversations": 5 },
+  "launchpadBotChats": { "manualMembership": true, "inlinePicker": true, "commandCenterPicker": true, "includeBuiltinsByDefault": true, "visibleConversations": 5 },
   "projectWindowActions": [
     "studio.library.open",
     "studio.library.openInNewWindow"

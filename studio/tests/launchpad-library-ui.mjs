@@ -337,6 +337,27 @@ export async function checkLaunchpadSearch({ page, language, hasAccountService, 
   assert.equal(await quick.getByRole('option').count(), 0);
   await page.keyboard.press('Escape');
   await page.setViewportSize(originalSize);
+  await home.locator('#lp-tab-chats').click();
+  const addBot = home.locator('.lp-chat-actions .lp-chat-add');
+  await addBot.click();
+  await query.waitFor();
+  assert.equal(await query.getAttribute('aria-label'), t('Add Bot: search by name or path', '添加 Bot：按名称或路径搜索'));
+  assert.equal(await home.locator('dialog[open]').count(), 0);
+  assert.equal(await center.getAttribute('aria-expanded'), 'true');
+  await query.fill('/projects/Project 8');
+  await quick.getByRole('option', {name:/Project 8/}).waitFor();
+  assert.equal(await quick.getByRole('option').count(), 1);
+  await screenshot('command-center-add-bot');
+  await page.keyboard.press('Escape');
+  await quick.waitFor({state:'hidden'});
+  assert.equal(await addBot.getAttribute('aria-expanded'), 'false');
+  await home.press('F1');
+  await quick.getByRole('option', {name:t('Add Bot','添加 Bot'),exact:true}).click();
+  await query.waitFor();
+  assert.equal(await query.getAttribute('aria-label'), t('Add Bot: search by name or path', '添加 Bot：按名称或路径搜索'));
+  await page.keyboard.press('Escape');
+  assert.equal(await openCount(),previousOpens);
+  await home.locator('#lp-tab-library').click();
 }
 
 export async function checkLaunchpadResources({ page, language, hasAccountService }) {

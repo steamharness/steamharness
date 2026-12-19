@@ -547,7 +547,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       const header = root.querySelector('.titlebar-container');
       projectCenter = instantiation.createInstance(CommandCenterControl, {
         workspaceName:'Project 8', value:'Project 8', onDidChange:Event.None,
-        getTitleDecorations:()=>({}), isCustomTitleFormat:()=>false,
+        getCommandCenterLabel:()=> 'Project 8', getTitleDecorations:()=>({}), isCustomTitleFormat:()=>false,
       }, undefined);
       header.insertBefore(projectCenter.element, header.querySelector('.titlebar-right'));
     };
