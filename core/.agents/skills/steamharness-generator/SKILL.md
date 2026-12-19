@@ -39,7 +39,7 @@ Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, c
 - 一个根 steamharness.json.id UUID 注册多个 steamharness.json.entries，并指定 defaultEntry。每项含 entryId、type、name、root、entry，可选 configuration/schedulePresets。可注册同类型多入口，根不声明单一类型。entryId 是窗口身份，entrypointId 是 Workflow 操作身份。
 - Workflow/Bot 从相对 entry.root 的注册模块加载 executor。Kanban 的 entry 相对聚合根，指向当前源码根的 build/<entryId>/index.html：根入口使用 dist/steamharness/build/<entryId>/，子入口使用 dist/steamharness/entries/<encodeURIComponent(完整 entry.root)>/build/<entryId>/。可重建产物使用聚合根 dist/steamharness/；构建器仅清理自身子目录。
 - entryId 不得使用 steamharness、cache、reports、release、tmp 或 Windows 设备名 con、prn、aux、nul、com1–com9、lpt1–lpt9；显式入口路径位于 dist 时必须进入当前源码根对应的 build/<entryId>/，不得占用 generated 或其他入口的输出。打包名称只用单个可移植目录名，源码位置用 --path 指定。下载校验入口与生成清单，拒绝运行数据及未登记产物。
-- 使用 context.entries.get(entryId) 列举和调用聚合内 Workflow 操作；保留原用户、取消与工具权限，并重新校验目标配置快照。
+- Bot 使用 `context.entries.workflow(entryId)` 获取同项目 Workflow。`call(operation, params)` 只返回结果，`start(operation, params)` 创建持久任务；参数为结构化对象。用 `await context.ui.present(run)` 显示运行卡片，用 `open(runId)` 重连。`waiting_for_input` 时交给用户在原生界面处理，不能代审。Workflow 调用方仍用 `context.entries.get(entryId)`。
 - 一个聚合是一个商品、版本和安装单元。发行所有注册入口、依赖清单及静态产物；安装后由宿主校验身份和授权。普通 npm 依赖按包管理。
 
 

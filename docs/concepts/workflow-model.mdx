@@ -393,4 +393,4 @@ export const executor = steamharness.defineExecutor<Input, OutputPayload>({
 
 路径必须在聚合目录内，不能包含 `..`、绝对路径或宿主数据目录。静态分析只扫描对应入口的根目录与注册文件，允许聚合包含不同 executor。每个 Workflow／Bot 模块的 executor 类型须匹配注册类型；Kanban 指向构建完成的 HTML。只有根声明拥有 SteamHarness 身份，子目录保留各自的普通 npm 包和依赖。
 
-聚合内调用使用 `context.entries.get(entryId)`。
+Bot 使用 `context.entries.workflow(entryId)` [调用同项目 Workflow](/core-api/define-bot#从-bot-调用-workflow)。Workflow 调用方使用 `context.entries.get(entryId)`。

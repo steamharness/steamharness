@@ -113,7 +113,7 @@ steamharness.runProject<Input, Output>(
 
 `conversationMode: "shared-readonly"` 会让子 workflow 读取父会话快照，但 `appendMessage`、`setValue` 和 `setTitle` 不会写回父会话。推荐由父 workflow 统一追加 user/assistant transcript 和设置标题，避免父子 workflow 重复写入消息。
 
-`conversationMode` 只控制会话状态，业务资源隔离由入口绑定决定。注册入口之间使用 `context.entries.get(entryId)` 调用，由宿主加载目标配置并重新鉴权。
+`conversationMode` 只控制会话状态，业务资源隔离由入口绑定决定。Workflow 调用方使用 `context.entries.get(entryId)`，Bot 调用方使用 `context.entries.workflow(entryId)`。宿主加载目标配置并重新鉴权。
 
 ## 执行记录与输出
 

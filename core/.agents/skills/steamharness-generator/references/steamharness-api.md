@@ -122,7 +122,11 @@ Studio 小助手新建项目时，先从 `workflow-studio_studio_state` 的 `pro
 
 每个入口可指定相对其 root 的 configuration JSON 和 schedulePresets。会话、草稿、工具权限、运行记录、定时计划、配置方案及快照按 projectId + entryId 隔离。配置修改在下一次执行生效。
 
-`context.entries.list()` 列出注册；`context.entries.get("jobs").listEntrypoints()` 列举 Workflow 操作；`runEntrypoint("refresh", ["--limit", "10"])` 调用操作。保留原用户、取消信号和工具权限，重新校验目标配置快照及授权。嵌套调用上限 16。
+`context.entries.list()` 列出注册。Workflow 调用方使用 `context.entries.get("jobs").listEntrypoints()` 列举 Workflow 操作，使用 `runEntrypoint("refresh", ["--limit", "10"])` 调用操作。嵌套调用上限 16。
+
+本地 Bot 调用同项目 Workflow 使用 `const jobs = context.entries.workflow("jobs")`，不要拼接 CLI 参数。`await jobs.call("estimate", { count: 3 })` 不写运行历史。用 `const run = await jobs.start("generate", { count: 3 }, { requestId, title })` 启动持久任务，保存 `run.id`。`await context.ui.present(run)` 在当前回复显示指向真实历史的卡片。用 `jobs.list()` 列出运行，`jobs.open(runId)` 重连。用 `run.snapshot()`、`run.subscribe(listener)`、`run.page()`、`run.timeline()` 读取状态和结果。`await run.wait({ signal })` 在完成或需要用户确认时返回；`waiting_for_input` 时让用户点击卡片进入原生界面，不能代审。取消等待或 `run.dispose()` 不停止任务；用户要求停止时才用 `run.stop()`。
+
+模型工具先在 Bot 顶层 `tools` 声明同名权限，再在 `createTools` 中返回 `jobs.tools({ estimate_report: { call: "estimate" }, generate_report: { start: "generate", present: true, titleFrom: "topic" } })`。`titleFrom` 只能指定目标已声明的字符串字段。启动回执不代表任务成功。写操作超时先查询历史，不自动重放。
 
 一个聚合是一个上传、版本和 Store 安装单元。打包包含所有注册代码、配置、依赖清单和 Kanban 静态产物。普通 npm dependencies 保持包管理行为。Server 只处理静态元数据和文件，不加载执行项目代码。
 
@@ -1435,7 +1439,7 @@ key 标识批次/状态流，requestId 标识事件，均最多 256 字符，必
 
 运行配置授权持续拒绝保留 `turns[].reason: "configuration_error"`；配置校验重试使用 `retry.kind: "configuration"`，连续拒绝耗尽后同一输入不再取得新预算。模型与宿主执行错误分别保留 `model_error`、`execution_error`，detail 保留原原因。
 
-Native tool 用 `steamharness.readAgentWorkContext(api, ctx)` 获取获授权的角色、workId、attempt、父会话与 metadata。进度保存在会话级 family 文档，结束后仍可读取：`tx.doc(steamharness.AgentWorkProgressDoc, parentConversationId, String(taskId), null)`，更新 `completed`、`total`、`phase` 及可选 JSON `data`。非空 `error` 表示业务核验失败；重试成功时清空它，不能把仅结束模型输出视为业务完成。跨入口调用使用 `context.entries.get(id).runEntrypoint(operation, args, { abortSignal: ctx.abortSignal })`，工作项取消与父宿主取消共同生效。
+Native tool 用 `steamharness.readAgentWorkContext(api, ctx)` 获取获授权的角色、workId、attempt、父会话与 metadata。进度保存在会话级 family 文档，结束后仍可读取：`tx.doc(steamharness.AgentWorkProgressDoc, parentConversationId, String(taskId), null)`，更新 `completed`、`total`、`phase` 及可选 JSON `data`。非空 `error` 表示业务核验失败；重试成功时清空它，不能把仅结束模型输出视为业务完成。Bot 中使用 `context.entries.workflow(id)` 获取目标，等待持久任务时传 `run.wait({ signal: ctx.abortSignal })`，取消等待不等于停止任务。
 
 重试不能证明外部副作用失败。付费请求或写入结果未知时，先读取服务状态或业务回执；保留稳定业务 ID、草稿和阶段检查点，索引冲突仅重试索引阶段，不重放已提交正文。
 

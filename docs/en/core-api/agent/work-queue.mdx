@@ -100,6 +100,8 @@ While the parent runs, only the latest unconsumed notification for each key is k
 
 Reopening the host preserves results and deduplication identities. Notification inputs use `hiddenInput`; they do not appear as user messages or release a paused user queue.
 
-Native tools call `readAgentWorkContext(api, ctx)` for the authorized role, workId, attempt, parent conversation and metadata. Persist progress with `tx.doc(AgentWorkProgressDoc, parentConversationId, String(taskId), null)`, updating `completed`, `total`, `phase` and optional JSON `data`. A nonempty `error` records failed business verification; clear it after successful retry. A finished model response alone does not prove business completion. The conversation family survives task settlement. Cross-entry operations accept `context.entries.get(id).runEntrypoint(operation, args, { abortSignal: ctx.abortSignal })`; both item and host cancellation apply.
+Native tools call `readAgentWorkContext(api, ctx)` for the authorized role, workId, attempt, parent conversation and metadata. Persist progress with `tx.doc(AgentWorkProgressDoc, parentConversationId, String(taskId), null)`, updating `completed`, `total`, `phase` and optional JSON `data`. A nonempty `error` records failed business verification; clear it after successful retry. A finished model response alone does not prove business completion. The conversation family survives task settlement.
+
+Bots access the target with `context.entries.workflow(id)`. Use `run.wait({ signal: ctx.abortSignal })` to wait for a durable task. Cancelling the wait leaves the task running.
 
 Retry does not prove an external side effect failed. Reconcile uncertain paid requests and writes using service state or business receipts first. Keep stable business IDs, drafts and stage checkpoints; retry an index conflict at the index stage without replaying committed bodies.

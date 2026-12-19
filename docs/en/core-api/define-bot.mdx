@@ -77,6 +77,50 @@ In other permission modes, tools follow Core's Plan/Build approval rules. To con
 
 While an Agent Bot waits for tool approval in Studio or CLI Web, you can read the text it wrote before requesting the tool. Choose **Stop** to cancel the pending approval. The tool does not run, and earlier messages stay in the conversation.
 
+## Call a Workflow from a Bot
+
+Open an aggregate project containing a Bot and a Workflow in Studio or local CLI Web. Both Agent and LLM Bots can use `context.entries.workflow(entryId)` in a hook. Pass fields by their declared names, without command-line flags.
+
+The `analysis` entry in `studio/examples/bot-workflow` can estimate or generate a report. Use `call()` for an estimate without adding a run to history:
+
+```ts
+const reports = context.entries.workflow("analysis");
+const estimate = await reports.call("estimate", { topic: "Weekly update", steps: 3 });
+```
+
+Use `start()` when you need saved output, progress updates or user input. In `prepareInput(input, context)`, start a task and add a link to that specific run to the current reply:
+
+```ts
+const run = await reports.start("generate", {
+  topic: "Release review", steps: 3, review: true,
+}, { requestId: input.requestId, title: "Release review" });
+await context.ui.present(run);
+const result = await run.wait();
+```
+
+When `start()` returns a handle, the task may still be running. In the same Bot conversation, starting again with the same `requestId` and arguments returns the existing run. Use a new ID for a different task. If a write times out, check `reports.list()` before retrying.
+
+`wait()` returns on `waiting_for_input`. Ask the user to click the card and confirm in the native run view. The Bot cannot submit the form or approve tools on their behalf. On completion, `result.output` contains the last output page. Use `run.page({ page: 1 })` for the first page.
+
+| Task | API |
+| --- | --- |
+| Reconnect | Keep `run.id` and call `await reports.open(runId)` later |
+| Read status and progress | `await run.snapshot()` or `const off = run.subscribe(listener)`; call `off()` to unsubscribe |
+| Read timeline and attachments | `await run.timeline()`, `await run.page()`, `await run.readImage(fileId)` |
+| Cancel a wait or release a handle | `run.wait({ signal })` and `run.dispose()` leave the task running |
+| Stop that run | `await run.stop()` |
+
+To let the model choose operations, declare tool names and approval policies in the Bot's top-level `tools` array. Return bindings from `llm.createTools` or `agent.createTools`:
+
+```ts
+return context.entries.workflow("analysis").tools({
+  estimate_report: { call: "estimate" },
+  generate_report: { start: "generate", present: true, titleFrom: "topic" },
+});
+```
+
+The SDK derives the parameter schema from the operation. `present: true` adds a card when the run starts. `titleFrom` names a string parameter to use as its title. The card does not open a window automatically. These operations require a local execution host and are unavailable in IM-managed conversations and read-only previews.
+
 ## Call a Kanban from a Bot
 
 In Studio or local CLI Web, both Agent and LLM Bots can use a [Kanban](/en/concepts/kanban) in the same project. Map `tasks.list` to a Workflow operation in the target entry's `businessMethods`. Then query tasks and show a card from a Bot hook such as `prepareInput`:

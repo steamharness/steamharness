@@ -16,6 +16,7 @@
 | 处理 Kanban 页面与命名参数 | `steamharness.json.entries`、`configuration.json` | `steamharness-api.md`「Kanban 静态入口」 | 构建产物入口、`structure` 及实际页面就绪状态 |
 | 调用或嵌入另一个看板 | `businessMethods`、`entries.kanban(entryId)` | `steamharness-api.md`「Kanban 静态入口」 | 无页面业务调用、明确实例、卸载与循环拦截 |
 | Bot 查询看板或展示卡片 | `context.entries.kanban(entryId)`、`context.ui.present(board)`、`board.tools()` | `steamharness-api.md`「Kanban 静态入口」 | 只读预览、明确选择页面、工具审批与回复归属 |
+| Bot 调用 Workflow | `context.entries.workflow(entryId)`、`context.ui.present(run)` | `steamharness-api.md`、`runtime-api-index.md` | 直接调用不写历史，持久任务按 ID 重连，用户在原生运行页确认 |
 | 排查 Kanban 运行时加载失败 | Studio Control `get_kanban_diagnostics` | `steamharness-api.md`「Kanban 静态入口」与「工作流能力工具」 | 实际入口、配置、桥接路由与只读页面方法；无实例时明确未验证 |
 | 上传项目文件 | CLI `workspace file-upload/file-download` | `steamharness-api.md` 的项目文件契约 | 按消费端同一路径读回原始字节 |
 

@@ -13,6 +13,7 @@
 - `caller`
 - `conversations`
 - `kanban(entryId)`
+- `workflow(entryId)`
 - `list()`
 - `get(entryId)`
 
@@ -32,9 +33,32 @@
 
 - `tools(bindings)`
 
+### Workflow 业务调用与运行管理（`RunOperations`）
+
+- `list(options)`
+- `call(operation, params, options)`
+- `start(operation, params, options)`
+- `open(runId)`
+
+### 持久运行句柄（`WorkflowRunHandle`）
+
+- `id`
+- `snapshot()`
+- `subscribe(listener, onError)`
+- `wait(options)`
+- `page(options)`
+- `timeline(query)`
+- `stop()`
+- `readImage(fileId)`
+- `dispose()`
+
+### Bot 运行工具绑定（`EntryRunClient`）
+
+- `tools(bindings)`
+
 ### Bot 回复卡片 context.ui（`EntryUI`）
 
-- `present(board, options)`
+- `present(resource, options)`
 
 会话运行存储按账号、projectId + entryId + conversationId 隔离。跨入口调用保留用户身份、取消信号与工具权限，加载目标配置快照。
 

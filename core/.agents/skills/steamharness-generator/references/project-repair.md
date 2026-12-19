@@ -12,4 +12,4 @@
 
 先申请数据库，完成 schema 校验和迁移，再为入口绑定资源。只保存非敏感引用，不把凭据写入源码。未绑定、撤权、重绑、schema 不匹配或版本冲突必须明确报错；不能自动创建、自动换库、重放写操作或回退到本地存储。Browser 使用生成的 browser 描述符，通过宿主代理访问关系表；连接在页面生命周期内固定绑定，修改与删除携带 rowVersion。
 
-跨入口使用 context.entries.get(entryId)，保留原 actor、取消信号及工具限制；目标配置和 Server 资源授权在执行时重新校验。平台会话、运行记录和用量存入 Server 共享关系表，按身份隔离；业务表由项目自己定义。测试使用专用 Server 测试身份、项目、入口、会话与独立资源，不清理其他业务数据。
+Bot 调用 Workflow 使用 `context.entries.workflow(entryId)`，Workflow 调用方使用 `context.entries.get(entryId)`。保留原 actor、取消信号及工具限制；目标配置和 Server 资源授权在执行时重新校验。平台会话、运行记录和用量存入 Server 共享关系表，按身份隔离；业务表由项目自己定义。测试使用专用 Server 测试身份、项目、入口、会话与独立资源，不清理其他业务数据。
