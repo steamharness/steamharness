@@ -211,6 +211,21 @@ describe("steamharness-generator contract", () => {
     expect(corpus, "解析精确版本时不得把 registry 的 latest 标签当作版本来源").toContain("不要用 `latest`");
   });
 
+  it("requires purpose-specific avatars after scaffolding and shows a legible example", async () => {
+    const skill = await readFile(path.join(skillRoot, "SKILL.md"), "utf8");
+    const api = await readFile(path.join(skillRoot, "references/steamharness-api.md"), "utf8");
+    expect(skill).toContain("默认设置项目和入口头像");
+    expect(skill).toContain("脚手架生成的头像只是占位");
+    expect(skill).not.toContain("项目卡片只在用户明确要求时写入");
+    expect(api).not.toContain("只有用户明确要求品牌化展示信息时才写入");
+    const example = api.match(/## 项目卡片[^]*?```json\s*([^]*?)```/u);
+    expect(example).not.toBeNull();
+    const { projectCard } = JSON.parse(example![1]);
+    expect(projectCard.iconColor).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(projectCard.iconBackgroundColor).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(projectCard.iconColor.toLowerCase()).not.toBe(projectCard.iconBackgroundColor.toLowerCase());
+  });
+
   it("keeps the generator scaffold able to produce publishable package metadata", async () => {
     const script = await readFile(path.join(skillRoot, "scripts", "create_workflow.py"), "utf8");
     for (const required of ["projectCard", "entries", "defaultEntry"]) {

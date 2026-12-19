@@ -13,6 +13,7 @@ description: 生成、修改或迁移 steamharness Workflow、Bot 或 Kanban 项
 4. 需要选择 API、定位公开类型或寻找项目示例时，先读短索引 `references/task-map.md`，再按其指向读取详细契约；要改参数入口或控件（`kind` / `fields` / `control`），先读 `references/param-panels.md`。
 5. 新建 Workflow/Bot 时使用 `scripts/create_workflow.py`，生成 `.steamharnessignore`、`configuration.json` 和 TypeScript executor。Kanban 项目按现有构建工具维护 HTML 与静态资源。
 6. 如果项目已存在且被 Studio 降级为普通文件夹，完整读取 `references/project-repair.md`，再按当前授权根目录修复并验证声明。
+7. 新建 Workflow、Bot 或 Kanban 项目时，默认设置项目和入口头像，不必等用户提出。脚手架生成的头像只是占位，按项目用途选择图标和配色。预览、导入或交付前回读清单，确认头像已写入且图标清晰可辨。
 8. 所有项目运行 `steamharness structure <project-dir>`；只有 Workflow/Bot 才运行 json/run 或 runtime smoke。运行历史默认保存在宿主应用数据目录；独立 SDK 默认使用 `~/.steamharness/runtime/<projectId>/<entryId>/`。可重建缓存使用聚合根 `dist/steamharness/cache/`，报告使用 `dist/steamharness/reports/`。不得读写其它项目的历史和业务数据。structure 成功不等于宿主识别或真实运行成功。
 9. 新增功能时不要把所有功能都加在 `index.ts` 中，合理创建文件和文件夹组织代码。
 
@@ -57,7 +58,8 @@ Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, c
 - Workflow entrypoint 是同一项目下可独立启动的扁平入口，不表达强制父子关系。需要组合业务流程时在 workflow 内显式调用 `steamharness.runProject(...)`；不要生成多级入口路径或让子入口先运行默认入口。
 - 多入口项目按业务域折叠时，在入口对象上声明静态 `group: { id, title, order? }`。`group` 必须是内联对象字面量且只含这三个属性；`id`、`title` 是非空静态字符串，`order` 一旦声明就必须是非负整数（写 `order: undefined` 也算失败）；同一个 `group.id` 在所有入口上的 `title` 和 `order` 必须逐字一致。分区只影响 Desktop Run 区和 CLI Web 的折叠展示，本地 CLI、MCP 和 OpenAI 接口 仍只按 `entrypoint.id` 执行；不要把业务层级编码进 `group.id`。单入口或不需要分组的项目不要声明 `group`。
 - 需要被宿主识别的失败、暂停和取消必须抛 `steamharness.HarnessError({ type, message, nodeName?, metadata? })`，类型取 `input_validation`、`execution_aborted`、`user_input_required`、`tool_permission_denied`、`node_execution`、`provider_call`、`project_execution`、`stream_interrupted`。普通 `Error` 只会被归类成 `project_execution`；`runNode` 抛出的 `user_input_required` 与 `execution_aborted` 必须原样向上传递，不要吞掉或包装。
-- 项目卡片只在用户明确要求时写入 `steamharness.json.projectCard`：`icon` 取注册图标名（`workflow`、`message-circle`、`bot`、`sparkles`、`code`、`git-branch`、`boxes`、`zap`、`database`、`file-text`、`cpu`、`brain`），`iconUrl` 只接受 `http(s)`，`iconColor` / `iconBackgroundColor` 必须是 `#RRGGBB`。不要写已移除的 `kind` 字段。
+- 在根 `steamharness.json` 和各入口声明中写入 `projectCard`。单入口与项目使用相同头像；多入口按职责区分。根目录入口写在 `entries[].projectCard`，子目录入口写在子目录的 `steamharness.json`，不要给父清单里的子目录引用添加字段。
+- 根据用途选择注册的 `icon`，例如文档整理用 `file-text`、数据查询用 `database`、代码审查用 `git-branch`。`iconColor` 和 `iconBackgroundColor` 用对比鲜明的 `#RRGGBB` 颜色，不同项目避免重复同一组合。遵循用户指定的样式，修改已有项目时保留自定义头像。完整字段见 `references/steamharness-api.md` 的「项目卡片」。
 - 音频输入用 `type: "file"` 加 `control: "audio"` 和可选 `audio: { maxDurationSeconds, maxBytes }`；音频参数必须单文件、不能声明 `options`、不能放进 Quick，限制值必须是正的有限数（`maxBytes` 必须是正整数）。Bot 视频附件只有在 `conversation.attachments.videos: true` 时才走 `--videos`，否则继续走 `--files`；视频输出使用 `contentType: "video"` 的 item，`content` 为 `{ src, mimeType: "video/mp4", name, durationMs?, format? }`，`src` 只接受 `data:video/...;base64,...` 或 `http(s)` URL。
 - 图片参数沿用 `type: "file"`、`accept` 与文件引用 JSON，用内联 `image: { crop: true, minWidth, minHeight, maxWidth, maxHeight }` 开启上传前裁剪。尺寸为可选正整数像素，最小值不超过对应最大值；裁剪不固定比例，确认后等比缩放并按需补白边，取消保留原值。省略或 false 关闭编辑器，终端直接传入的文件引用仍由工作流校验。
 - Bot 自动支持宿主 OpenAI Responses 输入与标准输出，不声明 outputItemId，也不重复写入宿主管理的 transcript。

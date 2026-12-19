@@ -67,6 +67,10 @@ describe("developer assistant workspace manifest", () => {
     expect(prompt).toContain("including absolute paths outside the workspace");
     expect(prompt).not.toContain("Never access files outside those roots");
     expect(prompt).toContain("Ordinary repositories and document folders");
+    expect(prompt).toContain("Give every new SteamHarness project a distinctive avatar by default");
+    expect(prompt).toContain("set projectCard in the root steamharness.json and in each entry declaration");
+    expect(prompt).toContain("Match the sole entry to the project");
+    expect(prompt).toContain("preserve existing custom avatars");
     expect(prompt).toContain("Folder C is not registered.");
     expect(prompt).toContain("Project D is not imported.");
     expect(prompt).toContain(JSON.stringify(documents));

@@ -124,24 +124,24 @@ Studio 在用户级 `studio.agent.permissionPolicy` 保存设置，默认 `auto`
 
 ## 项目卡片（steamharness.json.projectCard）
 
-可选的项目卡片展示元数据，Desktop 首页、发布对话框和分享卡片读取：
+清单允许省略头像，但生成新项目时默认设置项目和入口的 `projectCard`。按用途选择图标和配色，避免照搬脚手架或示例。下面是文档整理项目的头像片段：
 
 `steamharness.json`
 
 ```json
 {
   "projectCard": {
-    "icon": "bot",
-    "iconColor": "#0f766e",
-    "iconBackgroundColor": "#0f766e"
+    "icon": "file-text",
+    "iconColor": "#ffffff",
+    "iconBackgroundColor": "#1d4ed8"
   }
 }
 ```
 
 - `icon` 必须是注册的图标名：`workflow`、`message-circle`、`bot`、`sparkles`、`code`、`git-branch`、`boxes`、`zap`、`database`、`file-text`、`cpu`、`brain`。
-- `iconUrl` 作为自定义图标，只接受 `http://` 或 `https://`；`iconColor` 与 `iconBackgroundColor` 必须是 `#RRGGBB`。缺失时宿主按项目类型取默认值。
-- 旧键 `appCard` 仍会被兼容读取，但 `appCard.kind` / `projectCard.kind` 已移除并会校验失败——项目类型由 executor 的 `projectType` 或 注册入口的 `type: "kanban"` 决定，不要写 `kind`。
-- 只有用户明确要求品牌化展示信息时才写入；不写时宿主使用项目类型默认图标。
+- `iconColor` 和 `iconBackgroundColor` 使用 `#RRGGBB`，前景和背景的对比度建议至少为 4.5:1。仅在用户指定自定义图片时填 `iconUrl`，只接受 `http://` 或 `https://`。不要写 `kind`。
+- 入口不会继承项目头像。单入口项目把同一份头像同时写入根和唯一入口；多入口按职责选用不同图标或底色。`root: "."` 的入口在 `entries[]` 内声明头像；子目录入口写入自己的 `steamharness.json`，父清单只登记 `entryId` 和 `root`。
+- 交付前回读根清单和登记的入口声明，检查头像字段、图标名和颜色。用户另有要求时按其要求处理；不要顺手替换已有项目的自定义头像。
 
 ## Workflow 定时建议
 
