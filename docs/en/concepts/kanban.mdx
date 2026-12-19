@@ -64,9 +64,32 @@ In local CLI Web or Studio, call a registered Workflow with `window.steamHarness
 
 ### Mount a native Bot
 
-Mount a native private chat with `conversations.mount(container, { entryId, conversationId, draft?, locale? })`. Give the container a usable height and call the returned disposal function when unmounting or changing configurations. The view reuses CLI Web Bot rendering, Markdown, model parameters, streaming, drafts, FIFO queues, approvals, cancellation, Trace, and retry. It shares its Controller and persisted history with the native Bot tab. This embed accepts text and parameters; attachment upload, exports, and navigation to conversation branches are currently unavailable.
+Open the aggregate project in Studio or local CLI Web. Use `bots.list()` to find a Bot and `bot.list()` to read its local conversations for the current account. This history is shared with the native Bot tab and excludes IM-managed conversations. Assistant resource cards and Server static previews are read-only.
 
-One Kanban page can mount multiple views of the same Bot, such as a group composer and a focused Bot conversation. These views share the page’s session writer while keeping UI parameter resolution and drafts separate. Other pages retain independent write isolation. Closing a view releases its claim immediately; the last view releases an idle session, while running tasks retain their execution owner.
+```ts
+const { bots } = window.steamHarnessKanban;
+const bot = bots.get("assistant");
+const client = await bot.open({ conversationId: "task-42" });
+const unsubscribe = client.subscribe(state => showStatus(state.running));
+const view = await client.mount(container, { mode: "conversation" });
+await view.setMode("workspace");
+```
+
+Omit `conversationId` to start a new chat, or reuse a stable ID to return to the same conversation. The optional `draft` fills only an empty draft. Set `locale` to `zh-CN` or `en`. Give the container a definite height, such as `height: 480px`.
+
+| Mode | Call | Result |
+| --- | --- | --- |
+| Conversation | `client.mount(container)` | Native transcript and composer with Markdown, model parameters, streaming and approvals. |
+| Workspace | `client.mount(container, { mode: "workspace" })` | Adds the native conversation list and controls. `view.setMode()` switches layouts in place. |
+| API only | `bot.open()` without mounting | No chat page loads. Send with `client.send(text)` and track replies by the returned `requestId`. |
+
+Use `client.create()`, `select(id)`, `rename(title)`, `pin(true)` and `delete()` to manage conversations. Call `setDraft(text)` to write a draft, `setParams(values)` to update parameters, `stop()` to interrupt a run and `retry(messageId)` to retry a reply. Read diagnostics with `trace(messageId)` and `logs(messageId)`.
+
+Use `client.queue` to call `edit(id)`, `cancelEdit()`, `remove(id)`, `promote(id)`, `reorder(ids)` or `run()`. Submit an edit with `client.send(text, { editingQueueId: id })`.
+
+`view.dispose()` removes the UI but leaves the client connected. `unsubscribe()` removes a listener. `client.dispose()` releases the view, listeners and connection without stopping admitted tasks. Each client mounts one view at a time. Clients on the same page can share write access. Check `client.snapshot().readOnly` if another window owns the conversation.
+
+In Vue, access the container in `onMounted`. In React, use `useEffect`. Pass an `AbortController` signal to `open()` and call `abort()` in `onUnmounted` or the effect cleanup so an early unmount also releases the connection. See `studio/examples/kanban-bot/adapters/` in the source tree.
 
 ### Submit through a business Workflow
 
@@ -77,8 +100,11 @@ To submit through a business Workflow, provide `submit: { entryId: "api", entryp
 Projects can supply custom `@` references and display slots to an embedded view. For example, turn project members into mention choices and resolve recipients in a business Workflow:
 
 ```ts
-const view = await window.steamHarnessKanban.conversations.mount(container, {
-  entryId: "assistant", conversationId: "room-assistant",
+const client = await window.steamHarnessKanban.bots.get("assistant").open({
+  conversationId: "room-assistant",
+  submit: { entryId: "api", entrypointId: "message-send", payload: { roomId } },
+});
+const view = await client.mount(container, {
   ui: {
     presentation: "composer",
     placeholder: "Write a message, @ to choose participants",
@@ -86,14 +112,12 @@ const view = await window.steamHarnessKanban.conversations.mount(container, {
       { value: "researcher", label: "Researcher", description: "Verify information" },
     ] }],
   },
-  submit: { entryId: "api", entrypointId: "message-send", payload: { roomId } },
-}, {
   slots: { header: participantsElement, transcript: messagesElement, footer: statusElement },
   onSubmission: event => updateSubmission(event), // sending / accepted / failed
   onSubmitted: ({ requestId, receiptId }) => recordReceipt(requestId, receiptId),
 });
 await view.update({ presentation: "composer", mentions: updatedGroups });
-// Call view() when unmounting.
+// Call client.dispose() when leaving the page.
 ```
 
 Sent messages resolve references through the `kind`, `value`, and `label` in `ui.mentions`. For example, `@bot:executor` can display as `@Executor`; unknown references keep their original text. Updating a label refreshes history display while storage, submissions, and routing retain the stable reference. Code blocks, links, and raw tool data keep their original text.
@@ -124,10 +148,9 @@ Cards scroll with their messages. Text and status updates preserve message nodes
 For a clickable card, add `action: { label: "View conversation" }` and provide a callback when mounting:
 
 ```ts
-const view = await window.steamHarnessKanban.conversations.mount(container,
-  { entryId, conversationId },
-  { onMessageCardAction: ({ id, requestId }) => openBusinessRecord(id, requestId) },
-);
+const view = await client.mount(container, {
+  onMessageCardAction: ({ id, requestId }) => openBusinessRecord(id, requestId),
+});
 ```
 
 `openBusinessRecord` is the project's own routing function. The callback receives only the current card's `id` and linked `requestId`; the project uses its authorized records to select a conversation. Cards accept no URLs, HTML, or executable actions. Removed cards, changed configurations, and disposed views cannot trigger stale callbacks. `action.label` provides the button's accessible name and allows up to 200 characters.
@@ -140,13 +163,17 @@ Each view accepts up to 100 cards with unique IDs. IDs, request IDs, and titles 
 
 Choosing an item only inserts and highlights `@bot:researcher`; sending invokes the business Workflow. Each `kind` is a project-owned namespace and cannot replace `skill`, `file`, or `entry`. Up to 16 groups and 200 items per group are supported. Labels and descriptions render as plain text. `view.update(ui)` replaces all UI options while preserving the input, draft, and native conversation. Update it when membership changes. Built-in skill, file, and project-entry menus also work in embedded views; files retain their short names and full-path hover text.
 
-The default `presentation: "conversation"` retains the full native transcript. `"composer"` hides it and displays project messages in `slots.transcript`. The native input resizes to fit its content, with the `@` menu opening above it. All three optional slots are project-owned DOM nodes that remain in the Kanban document. The project renders and subscribes to its transcript and handles approvals, cancellation, and each member's queue. Slots do not pass HTML or executable callbacks into the native sandbox. `onSubmitted` reports durable admission, not model completion.
+The default `presentation: "conversation"` retains the full native transcript. `"composer"` hides it and displays project messages in `slots.transcript`. The native input resizes to fit its content, with the `@` menu opening above it.
+
+The three optional slots are DOM nodes in the Kanban document. They never pass HTML or executable callbacks into the native sandbox. The project subscribes to messages, stops runs and manages queues. Switch back to the native transcript for user approvals. `onSubmitted` reports durable admission, not model completion.
 
 A business Workflow may return a durable receipt for another target conversation, such as a participant mentioned in the current topic. The host releases the local submission after acknowledgment; the project transcript subscribes to replies from other targets. The business Workflow validates membership, permissions, idempotency, conversation isolation, and delivery states. Mention choices do not grant execution privileges.
 
 ### Isolate and release views
 
-The native view runs in a separate `allow-scripts` sandbox over the existing Bridge/SSE channel without receiving a host login token. The host binds the project, source entry, user, page, and one conversation, rejecting cross-session and account/project configuration actions. Identity, configuration, or preview changes dispose old views. Each Kanban host permits up to eight views. Pages may retain recently visited views to reduce switching work and should dispose views they no longer need.
+The native view runs in an isolated `allow-scripts` sandbox without a host login token. Kanban scripts cannot approve tools, change host permissions or submit sensitive input. Direct users to the native UI for confirmation. Embedded views do not support attachment uploads, exports or navigation to conversation branches.
+
+Each Kanban host allows up to eight open Bot clients, including API-only clients. Dispose and reopen clients when the identity, configuration or preview changes.
 
 ### Timeouts and errors
 
@@ -156,7 +183,7 @@ The Bridge maps only allowlisted error codes to fixed guidance. It never exposes
 
 ### Subscribe to snapshots
 
-`conversations.snapshot(entryId, conversationId)` reads the native projection. `conversations.subscribe({ entryId, conversationId }, listener, onError)` delivers streaming output, queues, approvals, and run state over the existing SSE / IPC channel and returns an unsubscribe function. Up to 16 subscriptions are allowed. Configuration, identity, and iframe generation changes retire subscriptions. Reconnect by reading and subscribing again. Match `requestId` to determine completion; do not assume the last message belongs to the current request.
+`client.snapshot()` returns a copy of the current state synchronously. `client.subscribe(listener, onError)` delivers an initial snapshot followed by streaming output, queue changes and pending requests. It returns an unsubscribe function. Reconnection refreshes state without replaying writes. Match replies by `requestId` rather than assuming the last message belongs to this request.
 
 Server static previews return `409` with safe code `ENTRY_RUNTIME_UNAVAILABLE` for execution operations. Show guidance to open the project in local CLI Web / Studio. Read-only resource previews in conversations retain their existing data access boundary.
 

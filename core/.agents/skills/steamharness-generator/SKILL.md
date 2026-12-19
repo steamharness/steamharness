@@ -236,7 +236,9 @@ python <skill-dir>/scripts/create_workflow.py <workflow-name> --dir <target-dir>
 
 ## 多 Bot 聚合工作台
 
-Kanban 调用业务 Workflow 使用 `entries.get(id).runEntrypoint`；Workflow 用 `context.entries.conversations.get(id)` 复用已登记 Bot 的原生控制器和持久队列。业务身份从可信 `context.entries.caller` 与会话关联推导，不接受 sender 参数。不要另造 Agent 调度器或复制 Core 执行历史。提交立即返回持久回执，页面订阅流式状态并按 owner/revision 丢弃旧快照。只有 CLI Web / Studio 提供执行，Server 静态预览显示本地连接指引。需要重开后显式恢复时声明 `recovery: { enabled: true, startup: "manual" }`。首屏通过 `entries.list()` 先发现本地入口，后台加载业务档案。私聊优先使用 `conversations.mount()` 复用原生 Bot；业务发送使用 submit Workflow 适配，关联真实持久回执，卸载时释放界面。详细接口与隔离要求见 API 参考。
+在本地 Studio 或 CLI Web 中，用 `window.steamHarnessKanban.bots.list()` 发现 Bot，`const client = await window.steamHarnessKanban.bots.get(entryId).open({ conversationId })` 连接会话。用 `client.mount(container, { mode: "conversation" })` 复用原生聊天，`workspace` 模式还显示会话列表。纯 API 模式只用客户端，不需要挂载。用 `client.subscribe()` 订阅状态，按 `requestId` 匹配回复。离开页面时调用 `client.dispose()`。审批和敏感输入交给原生界面，小助手资源卡片和 Server 静态预览保持只读。
+
+Kanban 调用业务 Workflow 使用 `entries.get(id).runEntrypoint`；业务发送可在 `open()` 时设置 `submit`。Workflow 用 `context.entries.conversations.get(id)` 复用已登记 Bot 的原生控制器和持久队列。业务身份从可信 `context.entries.caller` 与会话关联推导，不接受 sender 参数。提交立即返回持久回执，不另造 Agent 调度器或复制 Core 执行历史。需要重开后显式恢复时声明 `recovery: { enabled: true, startup: "manual" }`。详细接口与隔离要求见 API 参考。
 
 ## 项目发行
 

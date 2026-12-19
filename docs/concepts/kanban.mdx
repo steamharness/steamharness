@@ -64,9 +64,32 @@ CLI Web 使用 `/entries/map/`；Studio 可以将入口打开为独立标签；�
 
 ### 挂载原生 Bot
 
-需要原生私聊时，用 `conversations.mount(container, { entryId, conversationId, draft?, locale? })` 挂载 CLI Web Bot，并保存返回的释放函数，在卸载或切换配置时调用。容器应有确定的可用高度。它复用原生正文、Markdown、模型参数、流式输出、草稿、FIFO 队列、审批、停止、Trace 与重试；同一会话与原生 Bot 标签共享 Controller 和持久历史。此嵌入接口接受文本与参数，暂不提供附件上传、导出或跨会话分支导航。
+在 Studio 或本地 CLI Web 中打开聚合项目。用 `bots.list()` 找到项目中的 Bot，再用 `bot.list()` 读取当前账号在这个 Bot 下的本地会话。这里和原生 Bot 标签页共享历史，不包含 IM 托管会话。小助手的资源卡片和 Server 静态预览只读，不能发起聊天。
 
-同一 Kanban 页面可以为同一个 Bot 挂载多个视图，例如群输入区与目标 Bot 的完整对话。它们共享该页面的会话写入权，各自保留界面参数解析与草稿状态；其它页面仍遵循独立的写入隔离。关闭视图会立即释放其占用，最后一个视图关闭后释放空闲会话；正在运行的任务保留执行 owner。
+```ts
+const { bots } = window.steamHarnessKanban;
+const bot = bots.get("assistant");
+const client = await bot.open({ conversationId: "task-42" });
+const unsubscribe = client.subscribe(state => showStatus(state.running));
+const view = await client.mount(container, { mode: "conversation" });
+await view.setMode("workspace");
+```
+
+`open()` 不传 `conversationId` 时新建会话。传入固定 ID 可以再次打开同一会话。可选的 `draft` 只填充空草稿，`locale` 可选 `zh-CN` 或 `en`。给容器设置明确的高度，例如 `height: 480px`。
+
+| 使用方式 | 调用 | 结果 |
+| --- | --- | --- |
+| 单会话 | `client.mount(container)` | 原生消息区和输入区，保留 Markdown、模型参数、流式回复和工具审批。 |
+| 工作区 | `client.mount(container, { mode: "workspace" })` | 增加原生会话列表和管理操作。`view.setMode()` 切换布局时保留当前界面。 |
+| 纯 API | 只调用 `bot.open()` | 不加载聊天页面。用 `client.send(text)` 发送，按返回的 `requestId` 跟踪回复。 |
+
+用 `client.create()`、`select(id)`、`rename(title)`、`pin(true)` 和 `delete()` 管理会话。用 `setDraft(text)` 写入草稿，`setParams(values)` 更新参数，`stop()` 停止运行，`retry(messageId)` 重试回复。`trace(messageId)` 和 `logs(messageId)` 读取诊断信息。
+
+通过 `client.queue` 调用 `edit(id)`、`cancelEdit()`、`remove(id)`、`promote(id)`、`reorder(ids)` 或 `run()`。修改队列消息后，调用 `client.send(text, { editingQueueId: id })` 提交编辑。
+
+`view.dispose()` 仅移除界面，客户端仍能收发消息。`unsubscribe()` 取消订阅。`client.dispose()` 同时释放界面、订阅和连接，不会停止已提交的任务。一个客户端同时挂载一个界面；同一页面的多个客户端可以共享会话写入权。其它窗口占用会话时，检查 `client.snapshot().readOnly`。
+
+Vue 在 `onMounted` 中、React 在 `useEffect` 中取得容器节点。把 `AbortController` 的 `signal` 传给 `open()`，在 `onUnmounted` 或 effect 清理函数中调用 `abort()`，这样组件提前卸载也会释放连接。完整示例见源码的 `studio/examples/kanban-bot/adapters/`。
 
 ### 经业务 Workflow 提交
 
@@ -77,8 +100,11 @@ CLI Web 使用 `/entries/map/`；Studio 可以将入口打开为独立标签；�
 项目可以给嵌入界面提供自定义 `@` 内容和展示插槽。例如，由项目把 Bot 成员转换为提及选项，并在业务 Workflow 中解析目标：
 
 ```ts
-const view = await window.steamHarnessKanban.conversations.mount(container, {
-  entryId: "assistant", conversationId: "room-assistant",
+const client = await window.steamHarnessKanban.bots.get("assistant").open({
+  conversationId: "room-assistant",
+  submit: { entryId: "api", entrypointId: "message-send", payload: { roomId } },
+});
+const view = await client.mount(container, {
   ui: {
     presentation: "composer",
     placeholder: "发送消息，@ 选择参与者",
@@ -86,14 +112,12 @@ const view = await window.steamHarnessKanban.conversations.mount(container, {
       { value: "researcher", label: "研究员", description: "查证信息" },
     ] }],
   },
-  submit: { entryId: "api", entrypointId: "message-send", payload: { roomId } },
-}, {
   slots: { header: participantsElement, transcript: messagesElement, footer: statusElement },
   onSubmission: event => updateSubmission(event), // sending / accepted / failed
   onSubmitted: ({ requestId, receiptId }) => recordReceipt(requestId, receiptId),
 });
 await view.update({ presentation: "composer", mentions: updatedGroups });
-// 卸载时调用 view()。
+// 离开页面时调用 client.dispose()。
 ```
 
 选择选项只插入并高亮 `@bot:researcher`，发送时才调用业务 Workflow。`kind` 是项目自己的命名空间，不能覆盖 `skill`、`file` 或 `entry`；最多 16 组、每组 200 项。名称与说明作为纯文本展示。`view.update(ui)` 替换全部 UI 配置并保留输入、草稿与原生会话；成员变化后应及时更新。内置技能、文件与项目入口菜单在嵌入模式也可使用，文件仍仅显示文件名，悬停查看完整路径。
@@ -102,7 +126,9 @@ await view.update({ presentation: "composer", mentions: updatedGroups });
 
 项目可为历史成员保留名称，并设置 `suggest: false`，让该条目不出现在 `@` 菜单中。该字段仅控制菜单候选，不授予成员或执行权限；普通候选省略该字段或设为 `true`。
 
-默认 `presentation: "conversation"` 保留完整原生消息区。`"composer"` 隐藏原生消息区，由 `slots.transcript` 展示项目消息；原生输入区按内容自适应高度，`@` 菜单在其上方展开。三个可选插槽都由项目提供 DOM 节点，留在 Kanban 文档中，项目自行渲染、订阅与处理审批、停止和各成员的队列。插槽不会把 HTML 或执行函数传入原生 sandbox。`onSubmitted` 在取得持久回执后通知页面，不能作为模型完成通知。
+默认 `presentation: "conversation"` 保留完整原生消息区。`"composer"` 隐藏原生消息区，由 `slots.transcript` 展示项目消息；原生输入区按内容自适应高度，`@` 菜单在其上方展开。
+
+三个可选插槽均为 Kanban 文档中的 DOM 节点，不会把 HTML 或执行函数传入原生沙箱。项目自行订阅消息、停止任务和管理队列。遇到审批请求时，切回原生消息区供用户处理。`onSubmitted` 表示已取得持久回执，不代表模型已完成回复。
 
 在 Studio 中，嵌入会话的正文与代码复制按钮、选中后复制及右键复制，均通过宿主剪贴板完成。复制和编辑命令传给当前聚焦的项目或会话文档，选中内容在打开菜单后仍可使用。拖选按钮或链接中的文字不会触发导航，未提交的输入保留。
 
@@ -128,10 +154,9 @@ await view.update({
 需要点击操作时，给卡片添加 `action: { label: "查看协作对话" }`，并在挂载时提供回调：
 
 ```ts
-const view = await window.steamHarnessKanban.conversations.mount(container,
-  { entryId, conversationId },
-  { onMessageCardAction: ({ id, requestId }) => openBusinessRecord(id, requestId) },
-);
+const view = await client.mount(container, {
+  onMessageCardAction: ({ id, requestId }) => openBusinessRecord(id, requestId),
+});
 ```
 
 `openBusinessRecord` 是项目自己的页面切换函数。回调只接收当前视图中仍有效的卡片 `id` 和关联 `requestId`，项目按已有授权记录决定打开哪条会话。
@@ -148,7 +173,9 @@ const view = await window.steamHarnessKanban.conversations.mount(container,
 
 ### 隔离与释放视图
 
-原生界面在独立 `allow-scripts` sandbox 中运行，沿已有 Bridge/SSE 通信，不接收宿主登录 token。宿主绑定项目、来源入口、用户、页面和单一会话，拒绝跨会话或账号/项目配置操作；身份、配置或预览变化后释放旧界面。每个 Kanban 宿主最多保留八个界面，页面可保留最近访问的界面以减少切换开销，但应释放不再需要的界面。
+原生界面在独立的 `allow-scripts` 沙箱中运行，不接收宿主登录令牌。Kanban 脚本不能代替用户审批工具、修改宿主权限或提交敏感输入。需要确认时，请用户在原生界面中操作。嵌入界面不支持附件上传、导出或对话分支跳转。
+
+每个 Kanban 宿主最多同时打开八个 Bot 客户端，包括纯 API 客户端。身份、配置或预览变化后，释放旧客户端并重新打开。
 
 ### 超时与错误
 
@@ -158,7 +185,7 @@ Bridge 仅将白名单错误码映射为固定提示，不向页面暴露文件�
 
 ### 订阅快照
 
-`conversations.snapshot(entryId, conversationId)` 读取原生会话投影，`conversations.subscribe({ entryId, conversationId }, listener, onError)` 通过现有 SSE / IPC 通道接收流式输出、队列、审批和运行状态，返回注销函数。最多保留 16 个订阅。配置、身份或 iframe 代次变化时注销旧订阅，忽略旧快照；重新连接后重新读取并订阅。不要用轮询最后一条消息判断某个请求完成，必须匹配 `requestId`。
+`client.snapshot()` 同步返回当前状态的副本。`client.subscribe(listener, onError)` 立即传入当前快照，随后推送流式输出、队列和待确认状态，返回取消订阅的函数。重连时客户端重新读取状态，不重放写入。按 `requestId` 匹配回复，不要假设最后一条消息属于本次请求。
 
 Server 静态预览对这些执行操作返回 `409` 和安全代码 `ENTRY_RUNTIME_UNAVAILABLE`，页面应提示使用本地 CLI Web / Studio。对话中的只读资源预览保持原数据访问边界。
 
