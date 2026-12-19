@@ -1,0 +1,10 @@
+{
+  "id": "98218236-1ca8-4376-8cf8-5e68e58f5db8",
+  "name": "Bot · Workflow",
+  "version": "0.1.0",
+  "defaultEntry": "assistant",
+  "entries": [
+    { "entryId": "assistant", "name": "Report assistant", "type": "bot", "root": ".", "entry": "index.ts" },
+    { "entryId": "analysis", "name": "Reports", "type": "workflow", "root": ".", "entry": "reports.ts" }
+  ]
+}

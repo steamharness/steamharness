@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {register} from 'tsx/esm/api';
+import {chromium} from '../upstream/vscode/node_modules/playwright/index.mjs';
+
+register();
+const home = await mkdtemp(path.join(tmpdir(),'bot-runs-ui-'));
+process.env.HOME = process.env.USERPROFILE = home;
+process.env.STEAMHARNESS_CLI_AUTH_DIR = path.join(home,'auth');
+const {startWebServer} = await import('../../cli/src/__tests__/web-test-storage.ts');
+const {offlineModel} = await import('../../cli/src/__tests__/offline-model.ts');
+const projectDir = process.env.STEAMHARNESS_TEST_PROJECT || path.resolve(import.meta.dirname,'../examples/bot-workflow');
+const screenshot = process.env.STEAMHARNESS_BOARD_SCREENSHOT;
+const requests = [],results = [],errors = [];
+const model = await offlineModel(body => {
+  const index = body.messages.findLastIndex(item=>item.role==='user');
+  const prompt = JSON.stringify(body.messages[index]?.content);
+  const result = body.messages.slice(index+1).find(item=>item.role==='tool');
+  const review = prompt.includes('确认');
+  if (result) {
+    results.push(JSON.stringify(result.content));
+    return prompt.includes('估算') ? '预计耗时 1050 ms。' : review ? '报告任务已创建，请在运行记录中确认。' : '周报任务已创建。';
+  }
+  requests.push({tools:body.tools.map(tool=>tool.function),summary:JSON.stringify(body.messages[0].content)});
+  if (prompt.includes('最新')) return '已读取最新报告。';
+  if (prompt.includes('估算')) return {tool:'estimate_report',args:{topic:'产品周报',steps:3}};
+  return {tool:'generate_report',args:{topic:review?'发布回顾':'产品周报',steps:3,review}};
+});
+model.settings.agent.permissionPolicy = 'workspace';
+let app,browser,page;
+try {
+  app = await startWebServer({projectDir,entryId:'assistant',dataDir:home,host:{surface:'editor',userSettings:model.settings}});
+  browser = await chromium.launch({headless:true,executablePath:process.env.STEAMHARNESS_TEST_CHROMIUM});
+  const context = await browser.newContext({viewport:{width:1240,height:800}});
+  context.setDefaultTimeout(14000);
+  page = await context.newPage(); page.on('pageerror',error=>errors.push(error.message));
+  await page.goto(app.url);
+  const send = async text => {const input = page.locator('#message'); await input.fill(text); await input.press('Enter');};
+  const cards = page.locator('.resource-card[data-card-id^="run:"]');
+  const open = async index => {
+    const card = cards.nth(index);
+    const [tab] = await Promise.all([context.waitForEvent('page'),card.locator('.resource-target').click()]);
+    await tab.locator('#run-title').waitFor();
+    const url = new URL(tab.url());
+    assert.equal(url.pathname,'/entries/analysis/');
+    assert.equal('run:'+url.searchParams.get('projectRun'),await card.getAttribute('data-card-id'));
+    return tab;
+  };
+  await send('估算三段产品周报');
+  await page.getByText('预计耗时 1050 ms。',{exact:true}).first().waitFor();
+  assert.match(results[0],/1050 ms/);
+  assert.equal(await cards.count(),0);
+  const schema = requests[0].tools.find(tool=>tool.name==='generate_report').parameters;
+  assert.equal(schema.properties.steps.type,'number');assert.equal(schema.properties.review.type,'boolean');
+  assert.equal(schema.properties.runId,undefined);
+  await send('生成三段产品周报');
+  await page.locator('.prompt-primary:visible').waitFor();
+  assert.match(requests.at(-1).summary,/History count: 0/);
+  assert.equal(await cards.count(),0);
+  await page.locator('.prompt-primary:visible').click();
+  await cards.first().waitFor();
+  await page.getByText('周报任务已创建。',{exact:true}).first().waitFor();
+  assert.equal(context.pages().length,1);
+  const first = await open(0);
+  await first.locator('#run-output').filter({hasText:'产品周报 · 3/3'}).waitFor();
+  await first.close();
+  await send('生成需要确认的发布回顾');
+  await page.locator('.prompt-primary:visible').click();
+  await page.getByText('报告任务已创建，请在运行记录中确认。',{exact:true}).first().waitFor();
+  assert.match(requests.at(-1).summary,/History count: 1/);
+  await cards.nth(1).waitFor();
+  assert.equal(await cards.first().locator('.resource-title').textContent(),'产品周报');
+  assert.equal(await cards.last().locator('.resource-title').textContent(),'发布回顾');
+  assert.notEqual(await cards.first().getAttribute('data-card-id'),await cards.last().getAttribute('data-card-id'));
+  const review = await open(1);
+  await review.locator('#run-prompt').filter({hasText:'Review report'}).waitFor();
+  await review.locator('#run-prompt input').fill('Reviewed');
+  await review.locator('#run-prompt .prompt-primary').click();
+  await review.locator('#run-output').filter({hasText:'发布回顾 · 3/3'}).waitFor();
+  assert.equal(await review.locator('#run-list .run-row').count() || await review.locator('#run-list').evaluate(node=>node.childElementCount),2);
+  await review.close();
+  await send('读取最新报告');
+  await page.getByText('已读取最新报告。',{exact:true}).first().waitFor();
+  assert.match(requests.at(-1).summary,/History count: 2/);
+  assert.match(requests.at(-1).summary,/发布回顾 · 3\/3/);
+  await page.reload(); await cards.nth(2).waitFor();
+  assert.equal(await cards.nth(1).getAttribute('data-card-id'),await cards.last().getAttribute('data-card-id'));
+  const old = await open(0);
+  await old.locator('#run-output').filter({hasText:'产品周报 · 3/3'}).waitFor();
+  if (screenshot) {await page.screenshot({path:screenshot+'.png'});await old.screenshot({path:screenshot+'.run.png'});}
+  await page.setViewportSize({width:390,height:760});
+  await page.locator('html').evaluate(el=>el.dataset.theme='dark');
+  assert.ok(await cards.last().evaluate(el=>el.getBoundingClientRect().right <= innerWidth));
+  if (screenshot) await page.screenshot({path:screenshot+'.mobile.png'});
+  assert.deepEqual(errors,[]);
+  console.log('PASS estimate without history, scoped tool schema, start approval, native input, exact run card, latest result, reload, narrow and dark');
+} catch(error) {
+  console.error(errors,results);
+  for (const tab of page?.context().pages() ?? []) console.error((await tab.locator('body').innerText({timeout:1000}).catch(()=>'' )).slice(-1100));
+  throw error;
+} finally { await browser?.close();await app?.close();await model.close();await rm(home,{recursive:true,force:true}); }
