@@ -11,7 +11,7 @@ import { redactProjectData, type Runtime, type Report, type Project } from './wo
 
 import type { AgentSessionCommand, AgentSessionReceipt } from 'steamharness/agent';
 import { createSecretStreamRedactor } from './runtime-log';
-import { KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS, validateBoardOperation } from '@steamharness/kanban-project';
+import { KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS, validateBoardOperation, validateRunOperation } from '@steamharness/kanban-project';
 import type { AggregateEntryCall } from './entry-conversations';
 import { CLI_VERSION } from '../version';
 import type { FolderBotHost } from './host-config';
@@ -38,7 +38,7 @@ export function cliRoot(): string {
 }
 
 export function createWebRuntime(projectDir: string, storageDir: string, connection: () => Partial<WebConnection> | undefined,
-  options: { entryId?: string; accountKey?: string; workdir?: string; hostKind?: 'cli-web' | 'studio'; allowSystemAi?: boolean; actor?: () => import('@steamharness/project-access').AccessActor; userSettings?: () => UserSettings | undefined; entryRuntime?(call: AggregateEntryCall): Promise<unknown>; folderBot?: FolderBotHost } = {}): Runtime {
+  options: { entryId?: string; accountKey?: string; workdir?: string; hostKind?: 'cli-web' | 'studio'; allowSystemAi?: boolean; actor?: () => import('@steamharness/project-access').AccessActor; userSettings?: () => UserSettings | undefined; entryRuntime?(call: AggregateEntryCall): Promise<unknown>; observeRuns?(notify: (entryId:string) => void): () => void; folderBot?: FolderBotHost } = {}): Runtime {
   const runtimeHost = { kind: options.hostKind ?? 'cli-web', cliVersion: CLI_VERSION };
   const root = cliRoot();
   const builtWorker = path.join(root, 'dist/web/worker.mjs');
@@ -106,27 +106,36 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
       if(command.type==='cancel'||command.type==='fork'||!configuration?.profilePolicyVersion)send();
       else void configurations((request.project as Project)?.entryId).then(store=>store.snapshot({configuration,required:false})).then(send,reject);
     }));
-    const boardCalls = new Map<string,AbortController>();
+    const entryCalls = new Map<string,AbortController>();
+    const observed = new Set<string>();
+    const unwatch = request.allowEntryCalls === true ? options.observeRuns?.(entryId => {
+      if (observed.has(entryId) && child.connected) child.send({type:'entry-run-changed',entryId}, () => {});
+    }) : undefined;
     child.on('message', (message: any) => {
-      if (message?.type === 'entry-runtime-cancel') { boardCalls.get(message.id)?.abort(); return; }
+      if (message?.type === 'entry-runtime-cancel') { entryCalls.get(message.id)?.abort(); return; }
       if (message?.type === 'entry-runtime' && typeof message.id === 'string') {
         const call = message.call;
         const current = request.project as Project | undefined;
         const perform = async () => {
           if (!options.entryRuntime || !current || !call || typeof call.entryId !== 'string' || request.method !== 'run'
-            || !['list', 'submit', 'snapshot', 'resolveInput', 'cancel', 'resumeQueue','kanban'].includes(call.action)
+            || !['list', 'submit', 'snapshot', 'resolveInput', 'cancel', 'resumeQueue','kanban','runs'].includes(call.action)
             || !call.input || typeof call.input !== 'object' || Array.isArray(call.input)) throw new Error('Entry control is unavailable.');
           let abortSignal = runCancellation.get(String(request.runId))?.signal;
           abortSignal?.throwIfAborted();
           if (disposed || !child.connected) throw new Error("The entry caller disconnected.");
-          if (call.action === 'kanban') {
-            if (!abortSignal || request.allowBoardCalls !== true || request.readOnly || current.projectType !== 'bot'
-              || current.entryId !== options.entryId || active.get(String(request.runId)) !== child || boardCalls.size >= 32 || boardCalls.has(message.id)) {
-              throw Object.assign(new Error('Kanban operation unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+          const scoped = call.action === 'kanban' || call.action === 'runs';
+          if (scoped) {
+            if (!abortSignal || request.allowEntryCalls !== true || request.readOnly || current.projectType !== 'bot'
+              || current.entryId !== options.entryId || active.get(String(request.runId)) !== child || entryCalls.size >= 32 || entryCalls.has(message.id)) {
+              throw Object.assign(new Error('Entry operation unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
             }
-            validateBoardOperation(call.entryId,call.input);
+            if (call.action === 'kanban') validateBoardOperation(call.entryId,call.input);
+            else {
+              validateRunOperation(call.entryId,call.input);
+              if (call.input.action === 'snapshot' && current.entries.some(entry => entry.type === 'workflow' && entry.entryId === call.entryId)) observed.add(call.entryId);
+            }
             const cancellation = new AbortController();
-            boardCalls.set(message.id,cancellation);
+            entryCalls.set(message.id,cancellation);
             abortSignal = AbortSignal.any([abortSignal,cancellation.signal]);
           }
           // The parent derives provenance from the admitted worker, never its payload.
@@ -134,7 +143,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
             sourceEntryId: current.entryId, projectId: current.id, actor, abortSignal,
             sourceRunId: typeof request.runId === 'string' ? request.runId : undefined,
             sourceConversationId: typeof request.conversationId === 'string' ? request.conversationId : undefined }); }
-          finally { if (call.action === 'kanban') boardCalls.delete(message.id); }
+          finally { if (scoped) entryCalls.delete(message.id); }
         };
         void perform().then(value => { if (child.connected) child.send({ type: 'entry-runtime-result', id: message.id, value }); },
           error => { if (child.connected) child.send({ type: 'entry-runtime-result', id: message.id, error: String(error.message), code:error.code }); });
@@ -183,8 +192,9 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
       }
     });
     const cleanup = () => {
-      for (const call of boardCalls.values()) call.abort();
-      boardCalls.clear();
+      unwatch?.();
+      for (const call of entryCalls.values()) call.abort();
+      entryCalls.clear();
       clearTimeout(timeout); clearTimeout(forcedExit); children.delete(child);
       if (active.get(String(request.runId)) === child) { active.delete(String(request.runId)); controls.delete(String(request.runId)); }
       for (const waiter of pending.values()) waiter.reject(Object.assign(new Error('The agent owner disconnected.'), { code: 'STEAMHARNESS_WORKER_INTERRUPTED' }));

@@ -88,7 +88,7 @@ test("a Bot's engine check does not apply to the Workflow it calls", async t => 
       engine: "agent", memory: { enabled: false },
       agent: { models, resolvedModel: models.getModel("faux", "fixture"), permissionPolicy: "read-only" },
       async prepareInput(input, context) {
-        const result = await context.entries.get("two").runEntrypoint("read");
+        const result = await context.entries.workflow("two").call("read");
         if (result.label !== "two") throw new Error("Missing Workflow output");
         return { ...input, prompt: "Run the local Workflow" };
       },
@@ -97,6 +97,14 @@ test("a Bot's engine check does not apply to the Workflow it calls", async t => 
   const calls: string[] = [];
   const options = { projectDir: directory, entryId: "chat", env: {}, storage: testExecutionStorage(),
     actor: { userId: "alice", isSystemAdmin: false },
+    entryRunHost: {
+      observe: () => () => {},
+      async invoke(entryId:string,input:Record<string,unknown>,caller:import('../entries/index').EntryCallIdentity) {
+        const result = await runLocalProjectWithReport({projectDir:directory,entryId,entrypointId:String(input.entrypointId),actor:caller.actor,abortSignal:caller.abortSignal});
+        assert.equal(result.result.ok,true);
+        return (result.result.data as any).output;
+      },
+    },
     authorizeEntry(entryId: string, operation: string | undefined, actor: { userId?: string }) {
       calls.push(`${entryId}:${operation}:${actor.userId}`);
     } };

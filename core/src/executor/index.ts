@@ -142,6 +142,7 @@ export interface RunWorkspaceProjectOptions {
   readOnly?: boolean;
   entryConversationHost?: import('../entries/index').EntryConversationHost;
   entryKanbanHost?: import('../entries/index').EntryKanbanHost;
+  entryRunHost?: import('../entries/index').EntryRunHost;
   entryCall?: import('../entries/index').EntryCallSource;
   entryId?: string;
   actor?: AccessActor;
@@ -189,6 +190,7 @@ export interface RunLocalProjectOptions {
   expectedBotEngine?: "agent" | "llm";
   entryConversationHost?: import('../entries/index').EntryConversationHost;
   entryKanbanHost?: import('../entries/index').EntryKanbanHost;
+  entryRunHost?: import('../entries/index').EntryRunHost;
   entryCall?: import('../entries/index').EntryCallSource;
   entryId?: string;
   actor?: AccessActor;

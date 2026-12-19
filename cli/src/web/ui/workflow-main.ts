@@ -377,7 +377,8 @@ bindProjectReload(host, message => renderRequestError(element('error'), message)
     params: draft().values, rawArgs: draft().rawArgs, inputMode: draft().inputMode };
 });
 element('project-info').onclick = () => { if (state) { fields.close(); dialogs.projectInfo(state.project); } };
-let pendingScheduleRun: string | undefined;
+const initialRun = new URLSearchParams(location.search).get('projectRun');
+let pendingScheduleRun = initialRun && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(initialRun) ? initialRun : undefined;
 const openScheduledRun = () => {
   if (!state || !connected || !pendingScheduleRun) return;
   const id = pendingScheduleRun; pendingScheduleRun = undefined;

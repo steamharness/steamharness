@@ -414,6 +414,22 @@ for (const language of ['en', 'zh-cn']) {
   });
 }
 
+test('a Bot run card opens only a registered Workflow with the original run selected', async () => {
+  const f = workspaceFixture({assistant:true}), project = f.projects[0];
+  const sidebar = f.makePanel('studio.developerAssistant'); delete sidebar.reveal;
+  await f.createWorkspace(project,undefined,sidebar);
+  const runId = '97f394cc-6a14-4998-9648-48ea4acb2ada';
+  const open = {type:'workflow-open-entry',version:1,projectId:project.id,entryId:'workflow',runId};
+  sidebar.receive({...open,projectId:'other'});
+  sidebar.receive({...open,entryId:'board'});
+  sidebar.receive({...open,runId:'../bad'});
+  sidebar.receive(open);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.frames.length,2);
+  assert.equal(f.frames[1][12].showScheduledRun,runId);
+  for (const panel of f.panels) panel.dispose();
+});
+
 for (const entryId of ['agent', 'workflow']) {
   test(`Assistant sidebar opens the ${entryId} entry repeatedly using the assistant CLI contract`, async () => {
     const f = workspaceFixture({ assistant: true }), project = f.projects[0];

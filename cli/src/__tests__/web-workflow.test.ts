@@ -228,6 +228,18 @@ describe('Workflow workspace controller', () => {
     expect(c.runs[0].status).toBe('success');
   });
 
+  it('restores a waiting entry task without resolving its input or replaying a write', async () => {
+    const {controller:c,runtime:r,save} = controller();
+    vi.mocked(r.run).mockResolvedValueOnce({status:'waiting_for_input',pendingUserInput:request});
+    const record = await c.start({entrypointId:'main',params:{subject:'Review'},entryRequest:{sourceEntryId:'chat',conversationId:'conversation',runId:'turn',requestId:'r',signature:'signature'}});
+    await c.idle(); c.dispose(); await c.persist();
+    const next = controller(save.mock.calls.at(-1)![0]);
+    expect(next.controller.occupied).toMatchObject({id:record.id,status:'waiting_for_input',pendingInput:request});
+    expect(next.runtime.run).not.toHaveBeenCalled();
+    await next.controller.resume(record.id,request.requestId,{approved:'true'}); await next.controller.idle();
+    expect(next.runtime.run).toHaveBeenCalledWith(expect.objectContaining({entryCall:{entryId:'chat',conversationId:'conversation',runId:'turn'}}),expect.any(Function));
+  });
+
   it('marks unfinished records interrupted after restart, retaining durable input and independent drafts', async () => {
     const { controller: c, runtime: r, save } = controller();
     await c.updateDraft('other', { values: { subject: 'Other draft' }, rawArgs: '["--subject","Raw"]', inputMode: 'raw' });

@@ -33,7 +33,7 @@ export class Controller {
     for (const record of this.workspace.runs) {
       delete record.submittingInput;
       if (!observing && (record.status === 'running' || record.status === 'waiting_for_input')) {
-        record.status = record.schedule && record.pendingInput ? 'waiting_for_input' : 'interrupted';
+        record.status = (record.schedule || record.entryRequest) && record.pendingInput ? 'waiting_for_input' : 'interrupted';
         if (record.status === 'interrupted') record.error = t("Run interrupted");
         this.clearTimers(record);
       }
@@ -107,7 +107,8 @@ export class Controller {
     if (this.disposed) { throw new Error('Workflow workspace has closed.'); }
     if (this.running || this.task) { throw new Error('A workflow is already running or waiting for input.'); }
   }
-  async start(input: StartInput): Promise<RunRecord> {
+  async start(input: StartInput, signal?: AbortSignal): Promise<RunRecord> {
+    signal?.throwIfAborted();
     const previous = input.schedule && this.runs.find(run => run.id === input.schedule!.fireId);
     if (previous) {
       if (previous.schedule?.scheduleId !== input.schedule?.scheduleId) throw new Error('Scheduled run identity changed.');
@@ -118,6 +119,7 @@ export class Controller {
     const args = input.inputMode === 'raw' ? parseProjectArgs(input.rawArgs ?? '[]')
       : (validateProjectValues(parameters.fields, input.params, input.states), projectParamArgs(parameters.fields, input.params, input.states));
     const files = await this.inputFiles([input.params, args]);
+    signal?.throwIfAborted();
     this.assertAvailable();
     const draft = input.schedule || input.entryRequest ? undefined : this.draft(input.entrypointId);
     const id = input.schedule?.fireId ?? globalThis.crypto.randomUUID(), now = Date.now();
@@ -177,7 +179,8 @@ export class Controller {
       const result = await this.runtime.run({
         project: this.project, conversationId: record.scopeId, args: record.args, entrypointId: record.entrypointId,
         runId: record.id, toolPermissionPolicies: record.policies,
-        entryCall: record.entryRequest ? { entryId: record.entryRequest.sourceEntryId } : undefined,
+        entryCall: record.entryRequest ? { entryId: record.entryRequest.sourceEntryId,
+          conversationId:record.entryRequest.conversationId,runId:record.entryRequest.runId } : undefined,
         resolvedInputs: [...record.resolvedInputs, ...(record.submittingInput ? [record.submittingInput] : [])],
         resumeAfterRequestId: record.submittingInput?.requestId,
       }, event => {
@@ -366,7 +369,13 @@ export class Controller {
   dispose(): void {
     this.disposed = true; clearTimeout(this.eventSave);
     if (this.task) { this.task.cancelled = true; this.runtime.cancel(this.task.record.id); }
-    else if (this.occupied) { this.occupied.status = 'interrupted'; this.occupied.error = 'Host closed.'; this.clearTimers(this.occupied); delete this.workspace.occupiedId; }
+    else if (this.occupied) {
+      const record = this.occupied;
+      if (!record.entryRequest || !record.pendingInput) {
+        record.status = 'interrupted'; record.error = 'Host closed.'; delete this.workspace.occupiedId;
+      }
+      this.clearTimers(record);
+    }
   }
 }
 

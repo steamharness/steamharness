@@ -12,7 +12,7 @@ type Report = Awaited<ReturnType<typeof runLocalProjectWithReport>>;
 /** A library cannot change its caller's cwd. Native hosts with callbacks own their execution process. */
 export function isolatedLocalRun(options: RunLocalProjectOptions, projectDir: string, projectId: string): Promise<Report> | undefined {
   if (options.runtimeHost || options.storage || options.fileStore || options.userInput || options.providers || options.nodeHooks ||
-    options.authorizeEntry || options.entryConversationHost || options.entryKanbanHost || options.inheritedToolPermissions || options.onRuntimeEvent || options.onDefinedNodes) return;
+    options.authorizeEntry || options.entryConversationHost || options.entryKanbanHost || options.entryRunHost || options.inheritedToolPermissions || options.onRuntimeEvent || options.onDefinedNodes) return;
   if (process.env.STEAMHARNESS_LOCAL_SDK_WORKER === '1' && process.send && options.workdir === process.cwd()) return;
   return spawnLocalRun(options, projectDir, projectId);
 }

@@ -40,16 +40,20 @@ export interface WorkflowRunHandle {
   readImage(fileId: string): Promise<{mimeType: string; buffer: ArrayBuffer}>;
   dispose(): void;
 }
-export interface WorkflowClient {
+export interface RunOperations {
   list(options?: {offset?: number; limit?: number}): Promise<{runs: KanbanWorkflowRun[]; total: number; activeRunId?: string; nextOffset?: number}>;
   call(operation: string, params?: WorkflowParams, options?: { requestId?: string }): Promise<unknown>;
   start(operation: string, params?: WorkflowParams, options?: { requestId?: string; title?: string }): Promise<WorkflowRunHandle>;
   open(runId: string): Promise<WorkflowRunHandle>;
+}
+export interface WorkflowClient extends RunOperations {
   mount(container: HTMLElement, options?: WorkflowMountOptions): Promise<WorkflowView>;
 }
 
 /** Serialized into the sandbox. Only reads are refreshed on reconnect. */
-export function createRunClients(request: (operation: string, input: Record<string, unknown>) => Promise<any>, invalid: () => Error) {
+export function createRunClients(request: (operation: string, input: Record<string, unknown>) => Promise<any>, invalid: () => Error,
+  observe?: (entryId: string, refresh: () => void) => () => void,
+  issued?: (handle: WorkflowRunHandle, state: KanbanWorkflowRun) => void) {
   const subscriptions = new Map<string, Set<() => void>>();
   const active = new Set<() => void>();
   const views = new Set<() => Promise<void>>();
@@ -69,9 +73,11 @@ export function createRunClients(request: (operation: string, input: Record<stri
     const invoke = (action: string, data: Record<string, unknown> = {}) => request('entries.workflow', { ...data, entryId, action });
     const handle = async (opening: Promise<KanbanWorkflowRun>): Promise<WorkflowRunHandle> => {
       const epoch = generation;
-      const { id } = await opening;
+      const initial = await opening;
+      const { id } = initial;
       if (epoch !== generation || !id) throw invalid();
       let disposed = false, reading = false, dirty = false, last = '';
+      let unwatch: (() => void) | undefined;
       const listeners = new Set<{ next: (state: KanbanWorkflowRun) => void; error?: (error: Error) => void }>();
       const check = () => { if (disposed || epoch !== generation) throw new Error('Workflow handle expired.'); };
       const read = async (action: string, options?: object) => {
@@ -104,6 +110,7 @@ export function createRunClients(request: (operation: string, input: Record<stri
         }
       };
       const detach = () => {
+        unwatch?.(); unwatch = undefined;
         const set = subscriptions.get(entryId);
         set?.delete(refresh);
         if (!set?.size) subscriptions.delete(entryId);
@@ -121,10 +128,11 @@ export function createRunClients(request: (operation: string, input: Record<stri
         listeners.add(listener); last = '';
         if (!subscriptions.has(entryId)) subscriptions.set(entryId, new Set());
         subscriptions.get(entryId)!.add(refresh); active.add(dispose);
+        if (!unwatch && observe) unwatch = observe(entryId,refresh);
         void refresh();
         return () => { listeners.delete(listener); if (!listeners.size) detach(); };
       };
-      return Object.freeze({
+      const run = Object.freeze({
         id, snapshot: () => read('snapshot'), subscribe, dispose,
         wait: ({ signal } = {}) => new Promise<WorkflowCompletion>((resolve, reject) => {
           signal?.throwIfAborted();
@@ -145,6 +153,8 @@ export function createRunClients(request: (operation: string, input: Record<stri
           return { mimeType: file.mimeType, buffer: Uint8Array.from(atob(file.base64), c => c.charCodeAt(0)).buffer };
         },
       } satisfies WorkflowRunHandle);
+      issued?.(run,initial);
+      return run;
     };
     return Object.freeze({
       list: options => invoke('list', { ...options }),
@@ -186,6 +196,17 @@ export function createRunClients(request: (operation: string, input: Record<stri
     } satisfies WorkflowClient);
   }
   return { workflow, changed, reconnect, clear };
+}
+
+/** Worker calls have no browser, native input channel or permission to submit a confirmation. */
+export function validateRunOperation(entryId: string, input: Record<string, unknown>) {
+  if (input.entryId !== entryId || input.action === 'mount' || input.action === 'unmount') throw new Error('Invalid run operation.');
+  if (input.action === 'describe') {
+    if (Object.keys(input).some(key => !['entryId','action','entrypointId'].includes(key))) throw new Error('Invalid operation lookup.');
+    validateWorkflowCall({...input,action:'call',requestId:'describe',params:{}});
+    return;
+  }
+  validateWorkflowCall(input);
 }
 export function validateWorkflowCall(input: Record<string, unknown>): void {
   if (typeof input.entryId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId)) throw new Error('Invalid Workflow entry.');

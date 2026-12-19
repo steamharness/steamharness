@@ -35,14 +35,15 @@ export function mountEntryWindows(toolbar: Element) {
   dialog.addEventListener('close', () => { trigger.setAttribute('aria-expanded', 'false'); trigger.focus({ preventScroll: true }); });
   dialog.addEventListener('click', event => { if (event.target === dialog) { const rect = dialog.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeDialog(); } });
 
-  const openNew = (entry: EntryWindow) => {
-    if (hosted && project) window.parent.postMessage({ type: 'workflow-open-entry', version: 1, projectId: project.id, entryId: entry.entryId }, '*');
+  const openNew = (entry: EntryWindow, runId?: string) => {
+    if (hosted && project) window.parent.postMessage({ type: 'workflow-open-entry', version: 1, projectId: project.id, entryId: entry.entryId, ...(runId && {runId}) }, '*');
     else {
       const url = new URL(entry.href, location.href);
       if (url.origin !== location.origin || url.pathname !== `/entries/${entry.entryId}/`) throw new Error('Invalid entry window URL.');
       const locale = new URLSearchParams(location.search).get('projectLocale');
       if (locale) url.searchParams.set('projectLocale', locale);
       url.searchParams.set('projectView', crypto.randomUUID());
+      if (runId) url.searchParams.set('projectRun',runId);
       window.open(url.href, '_blank', 'noopener');
     }
   };
@@ -107,11 +108,12 @@ export function mountEntryWindows(toolbar: Element) {
     disposed = true; lifecycle.abort(); dialog.remove(); trigger.remove();
   };
   addEventListener('pagehide', event => { if (!event.persisted) dispose(); }, { signal: lifecycle.signal });
-  return { trigger, dispose, openBoard(projectId: string, entryId: string) {
+  return { trigger, dispose, openResource(projectId: string, entryId: string, runId?: string) {
     if (disposed || !aggregate || aggregate.projectId !== projectId || project?.id !== projectId) return false;
-    const entry = aggregate.entries.find(item => item.type === 'kanban' && item.entryId === entryId);
+    if (runId !== undefined && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(runId)) return false;
+    const entry = aggregate.entries.find(item => item.type === (runId ? 'workflow' : 'kanban') && item.entryId === entryId);
     if (!entry) return false;
-    openNew(entry);
+    openNew(entry,runId);
     return true;
   } };
 }

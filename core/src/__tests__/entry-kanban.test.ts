@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createEntriesContext, type EntryCallIdentity, type ProjectManifest } from '../entries/index';
-import { createEntryUI } from '../entries/kanban';
+import { createEntryUI } from '../entries/presentation';
 import { createProjectToolPermissionContext } from '../tool-permissions/index';
 import { withBotRequest } from '../agent/bot-lifecycle';
 
@@ -58,7 +58,7 @@ test('disabled direct and mapped operations cannot be invoked by alias or tools'
 test('only an issued client can present a card on its own current turn',async () => {
   const {identity,board} = fixture();
   const cards:string[] = [];
-  const ui = createEntryUI(identity,async id => { cards.push(id); });
+  const ui = createEntryUI(identity,async ref => { cards.push(ref.entryId); });
   await ui.present(board,{preview:false});
   await assert.rejects(ui.present(fixture().board),/this execution/);
   await assert.rejects(ui.present({...board}),/this execution/);

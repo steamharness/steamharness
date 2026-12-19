@@ -11,7 +11,7 @@ export interface ResourceCardReference {
 
 export interface ResourceCard {
   id: string;
-  kind: 'project' | 'browser' | 'file' | 'kanban';
+  kind: 'project' | 'browser' | 'file' | 'kanban' | 'run';
   title: string;
   target: Record<string, string>;
   itemId?: string;
@@ -24,14 +24,16 @@ const record = (value: unknown): Record<string, unknown> | undefined => value &&
 const string = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value.trim() : undefined;
 
 // Persist an entry reference, never a browser address, preview ticket or page instance.
-export function boardCardItem(project: Project, value: unknown): OutputItem | undefined {
+const runId = (value:unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+export function entryCardItem(project: Project, value: unknown): OutputItem | undefined {
   const card = record(value), target = record(card?.target);
-  if (card?.action !== 'upsert' || card.kind !== 'kanban' || target?.source !== 'current' || target.projectId !== project.id
-    || !project.entries.some(entry => entry.type === 'kanban' && entry.entryId === target.entryId)
+  const run = card?.kind === 'run';
+  if (card?.action !== 'upsert' || (run ? !runId(card.runId) : card.kind !== 'kanban') || target?.source !== 'current' || target.projectId !== project.id
+    || !project.entries.some(entry => entry.type === (run ? 'workflow' : 'kanban') && entry.entryId === target.entryId)
     || typeof card.cardId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(card.cardId)
     || typeof card.title !== 'string' || !card.title.trim() || card.title.length > 200) return;
   return {id:`entry-card:${card.cardId}`,contentType:'application/json',metadata:{kind:'entry-card'},
-    content:{cardId:card.cardId,title:card.title,entryId:target.entryId,preview:card.preview === true}};
+    content:{cardId:card.cardId,title:card.title,entryId:target.entryId,...(run ? {runId:card.runId} : {preview:card.preview === true})}};
 }
 
 // A saved get_entries result identifies a candidate, never a filesystem permission.
@@ -63,8 +65,9 @@ export function conversationResourceCards(items: OutputItem[], projectId: string
     if (item.metadata?.kind === 'entry-card') {
       const ref = record(item.content);
       if (typeof ref?.cardId === 'string' && typeof ref.title === 'string' && typeof ref.entryId === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(ref.entryId)) {
-        cards.set(ref.cardId,{id:ref.cardId,kind:'kanban',title:ref.title.slice(0,200),itemId:item.id,entryLink:true,
-          target:{source:storageSource,projectId,entryId:ref.entryId},preview:ref.preview === true});
+        if (ref.runId !== undefined && !runId(ref.runId)) continue;
+        cards.set(ref.cardId,{id:ref.cardId,kind:ref.runId ? 'run' : 'kanban',title:ref.title.slice(0,200),itemId:item.id,entryLink:true,
+          target:{source:storageSource,projectId,entryId:ref.entryId,...(ref.runId && {runId:ref.runId})},preview:!ref.runId && ref.preview === true});
       }
       continue;
     }

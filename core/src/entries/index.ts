@@ -4,7 +4,10 @@ import type { AccessActor } from "@steamharness/project-access";
 import type { ToolPermissionContext } from "../tool-permissions/index";
 import type { EntryConversationContext, EntryConversationHost, EntryConversationAction } from './conversations';
 import { createEntryKanban, type EntryKanbanClient, type EntryKanbanHost } from './kanban';
-export type { EntryKanbanClient, EntryKanbanHost, EntryPresentation, EntryUI } from './kanban';
+import { createRunEntry, type EntryRunClient, type EntryRunHost } from './runs';
+export type { EntryKanbanClient, EntryKanbanHost } from './kanban';
+export type { EntryPresentation, EntryUI } from './presentation';
+export type { EntryRunClient, EntryRunHost } from './runs';
 export * from './conversations';
 export * from "@steamharness/project-manifest";
 export { readProjectDeclarationFromDirectory, readProjectDeclarationFromDirectorySync, readProjectDocument, readProjectDocumentSync, resolveProjectEntry, resolveProjectEntrySync, readProjectManifestFromDirectory, readProjectManifestFromDirectorySync, type ResolvedProjectEntry } from "@steamharness/project-manifest/node";
@@ -34,13 +37,15 @@ export interface EntriesContext {
   readonly caller?: Readonly<EntryCallSource>;
   readonly conversations: { get(entryId: string): EntryConversationContext };
   kanban(entryId: string): EntryKanbanClient;
+  workflow(entryId: string): EntryRunClient;
   list(): ReadonlyArray<ProjectEntry>;
   get(entryId: string): EntryContext;
 }
-export function createEntriesContext(manifest: ProjectManifest, identity: EntryCallIdentity, runner: EntryRunner, conversations?: EntryConversationHost, caller?: EntryCallSource, boards?: EntryKanbanHost): EntriesContext {
+export function createEntriesContext(manifest: ProjectManifest, identity: EntryCallIdentity, runner: EntryRunner, conversations?: EntryConversationHost, caller?: EntryCallSource, boards?: EntryKanbanHost, runs?: EntryRunHost): EntriesContext {
   return {
     caller: caller && Object.freeze({ ...caller }),
     kanban: entryId => createEntryKanban(manifest, entryId, identity, boards),
+    workflow: entryId => createRunEntry(manifest, entryId, identity, runs),
     conversations: { get(entryId) {
       const registration = selectProjectEntry(manifest, entryId);
       if (registration.type !== 'bot') throw new Error(`Entry "${entryId}" is not a Bot.`);
@@ -63,6 +68,9 @@ export function createEntriesContext(manifest: ProjectManifest, identity: EntryC
     } },
     list: () => structuredClone(manifest.entries),
     get(entryId) {
+      if (manifest.entries.some(entry => entry.entryId === identity.sourceEntryId && entry.type === 'bot')) {
+        throw new Error('Use context.entries.workflow(entryId) for Workflow calls from a Bot.');
+      }
       const registration = selectProjectEntry(manifest, entryId);
       if (registration.type !== "workflow") throw new Error(`Entry "${entryId}" does not expose Workflow operations.`);
       const assertActive = () => { if (identity.abortSignal?.aborted) throw identity.abortSignal.reason ?? new Error("Entry call cancelled."); };

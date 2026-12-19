@@ -6,6 +6,25 @@ import { Controller } from '../web/workflow-controller';
 import { EntryWorkflows } from '../web/entry-workflows';
 import type { Project, Runtime } from '../web/workflow-types';
 
+it('namespaces durable request receipts by the Bot conversation and retains the source through restore', async () => {
+  const project = {entryId:'analysis',name:'Reports',fields:[],entrypoints:[{id:'generate',fields:[]}]} as unknown as Project;
+  const execute = vi.fn(async () => ({status:'success',nodes:[]}));
+  const runtime = {run:execute} as unknown as Runtime;
+  const controller = new Controller(project,runtime,{}, {save:async()=>{},changed(){},log(){}});
+  const client = new EntryWorkflows(controller,project,runtime);
+  const request = {entryId:'analysis',action:'start',entrypointId:'generate',params:{},requestId:'same'};
+  const create = (conversationId:string) => client.invoke(request,'bot',false,undefined,{conversationId,runId:'turn'}) as Promise<{id:string}>;
+  const one = await create('one'); await controller.idle();
+  const two = await create('two'); await controller.idle();
+  expect(one.id).not.toBe(two.id);
+  expect(execute).toHaveBeenCalledWith(expect.objectContaining({entryCall:{entryId:'bot',conversationId:'two',runId:'turn'}}),expect.any(Function));
+  const restored = new Controller(project,runtime,structuredClone(controller.workspace),{save:async()=>{},changed(){},log(){}});
+  const again = new EntryWorkflows(restored,project,runtime);
+  await expect(again.invoke(request,'bot',false,undefined,{conversationId:'one',runId:'later'})).resolves.toMatchObject({id:one.id});
+  expect(execute).toHaveBeenCalledTimes(2);
+  await expect(again.invoke({...request,title:'changed'},'bot',false,undefined,{conversationId:'one'})).rejects.toThrow('different parameters');
+});
+
 it('uses the declared parameter schema for calls and tasks without clobbering native drafts or selection', async () => {
   const project = { entryId:'analysis', fields:[], entrypoints:[{ id:'report', title:'Report', paramResolver:{ enabled:true }, fields:[
     { name:'count', type:'number', flag:'--count', required:true }, { name:'enabled', type:'boolean', flag:'--enabled' },

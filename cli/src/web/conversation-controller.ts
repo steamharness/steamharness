@@ -9,7 +9,7 @@ import { confirmAgentCommand, retryableAgentCommandError } from './agent-command
 import { credentialUnavailable, credentialUseSupported, parseBotCredentialUse, parseBotCredentialUseResult, parseCredentialCapture, type BotCredentialApproval, type BotCredentialHost } from './bot-credential-host';
 import { credentialCaptureCard } from './bot-credential-capture-card';
 import { HistoryUpdates } from './history-pins';
-import { boardCardItem } from './resource-cards';
+import { entryCardItem } from './resource-cards';
 import {
   applyOutputChunk, outputText, validateProjectValues, projectParameters, projectParamArgs, projectParamValue, resolvedProjectValues, projectFormValue, sessionRunning, messageSettled, conversationModelName, conversationMessageRequestId, archivedConversation, compactionInput,
   type ConversationSession, type ConversationMessage, type ConversationQueuedInput, type ConversationDraftUpdate, type Attachment,
@@ -603,7 +603,7 @@ export class ConversationController {
         if (task.cancelled || this.disposed || this.tasks.get(answer.runId!) !== task) { return; }
         if (event.type === 'entry_presented') {
           if (entry.origin || event.runId !== request.runId || event.projectId !== this.project.id || event.entryId !== this.project.entryId) return;
-          const item = boardCardItem(this.project,event.card);
+          const item = entryCardItem(this.project,event.card);
           if (!item?.id || typeof event.requestId !== 'string' || event.requestId.length > 256) return;
           const cards = pendingCards.get(event.requestId) ?? new Map<string,OutputItem>();
           if ((!pendingCards.has(event.requestId) && pendingCards.size >= 32) || (!cards.has(item.id) && cards.size >= 32)) return;

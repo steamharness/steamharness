@@ -231,7 +231,7 @@ export interface Run {
   toolPermissionPolicies?: ToolPolicies;
   /** Internal host admission; never read from browser or model arguments. */
   allowBotSettings?: true;
-  allowBoardCalls?: true;
+  allowEntryCalls?: true;
   allowBotArtifactPublish?: true;
   allowBotCredentialInput?: true;
   allowBotCredentialStructured?: true;

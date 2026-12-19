@@ -4,6 +4,7 @@ import { validateBoardOperation, type KanbanOperations, type KanbanInstance, typ
 import type { AgentTool } from '../agent/types';
 import { currentBotRequestId } from '../agent/bot-lifecycle';
 import type { EntryCallIdentity } from './index';
+import { registerReference } from './presentation';
 
 export interface EntryKanbanHost {
   invoke(entryId: string, input: Record<string, unknown>, identity: EntryCallIdentity): Promise<unknown>;
@@ -14,29 +15,8 @@ export interface EntryKanbanClient extends KanbanOperations {
   /** Explicit tool name to business method, or to a method on an already selected page. */
   tools(bindings: Record<string, ToolBinding>): Promise<AgentTool[]>;
 }
-export interface EntryPresentation { cardId?: string; title?: string; preview?: boolean }
-export interface EntryUI {
-  present(board: EntryKanbanClient, options?: EntryPresentation): Promise<void>;
-}
-
-const references = new WeakMap<EntryKanbanClient, {identity: EntryCallIdentity; entryId: string}>();
 const unavailable = () => Object.assign(new Error('Open this Bot in local CLI Web or Studio.'), {code:'ENTRY_RUNTIME_UNAVAILABLE'});
 const unknownMethod = () => Object.assign(new Error('The Kanban does not declare this method.'), {code:'KANBAN_METHOD_UNAVAILABLE'});
-
-export function createEntryUI(identity: EntryCallIdentity, present?: (entryId: string, options: EntryPresentation) => Promise<void>): EntryUI {
-  return Object.freeze({
-    async present(board: EntryKanbanClient, options: EntryPresentation = {}) {
-      const ref = references.get(board);
-      if (!ref || ref.identity !== identity) throw new Error('Use a Kanban from this execution context.');
-      if (!present) throw unavailable();
-      identity.abortSignal?.throwIfAborted();
-      if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !['title','cardId','preview'].includes(key))) {
-        throw new Error('Invalid Kanban presentation options.');
-      }
-      await present(ref.entryId, structuredClone(options));
-    },
-  });
-}
 
 export function createEntryKanban(manifest: ProjectManifest, entryId: string, identity: EntryCallIdentity, host?: EntryKanbanHost): EntryKanbanClient {
   const target = selectProjectEntry(manifest, entryId);
@@ -86,6 +66,6 @@ export function createEntryKanban(manifest: ProjectManifest, entryId: string, id
       return tools;
     },
   };
-  references.set(client,{identity,entryId});
+  registerReference(client,identity,{kind:'kanban',entryId});
   return Object.freeze(client);
 }

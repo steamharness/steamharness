@@ -42,13 +42,13 @@ const invokeEntry = (entryId, action, input, identity) => new Promise((resolve, 
     error ? reject(error) : resolve(value);
   };
   const stop = error => {
-    if (process.connected && action === 'kanban') process.send({type:'entry-runtime-cancel',id}, () => {});
+    if (process.connected && (action === 'kanban' || action === 'runs')) process.send({type:'entry-runtime-cancel',id}, () => {});
     finish(error);
   };
   const aborted = () => stop(signal.reason ?? new Error('Entry call stopped.'));
   // Admission includes target initialization and persisting its receipt, but never
   // waits for the model. Match the Workflow bridge budget for these mutations.
-  const timeout = ['submit', 'resumeQueue', 'resolveInput', 'cancel', 'kanban'].includes(action) ? 120_000 : 15_000;
+  const timeout = ['submit', 'resumeQueue', 'resolveInput', 'cancel', 'kanban','runs'].includes(action) ? 120_000 : 15_000;
   const timer = setTimeout(() => stop(Object.assign(new Error('Entry request timed out. Check its result before retrying.'), {code:'ENTRY_RUNTIME_TIMEOUT'})), timeout);
   pendingEntryCalls.set(id, { finish });
   signal.addEventListener('abort', aborted, { once: true });
@@ -56,6 +56,15 @@ const invokeEntry = (entryId, action, input, identity) => new Promise((resolve, 
 });
 const entryConversationHost = { invoke:invokeEntry };
 const entryKanbanHost = { invoke:(entryId,input,identity) => invokeEntry(entryId,'kanban',input,identity) };
+const runListeners = new Map();
+const entryRunHost = {
+  invoke:(entryId,input,identity) => invokeEntry(entryId,'runs',input,identity),
+  observe(entryId,refresh) {
+    const listeners = runListeners.get(entryId) ?? new Set();
+    runListeners.set(entryId,listeners); listeners.add(refresh);
+    return () => { listeners.delete(refresh); if (!listeners.size) runListeners.delete(entryId); };
+  },
+};
 const dispatchAgentControl = message => {
   const pending = handleAgentControl(message);
   activeAgentControls.add(pending);
@@ -90,6 +99,10 @@ process.on('disconnect', disconnectOwner);
 // Controls can arrive while stdin, Core or configuration is still loading.
 // Keep them from the first IPC listener until the session handler is installed.
 process.on('message', message => {
+  if (message?.type === 'entry-run-changed') {
+    for (const refresh of runListeners.get(message.entryId) ?? []) refresh();
+    return;
+  }
   if (message?.type === 'live-input') {
     pendingLiveInputs.get(message.input?.requestId)?.(message.input);
     return;
@@ -376,7 +389,8 @@ try {
         uploadDirectory: path.join(dataDir, 'files', 'uploads'),
         folderContext: request.folderBot && { directory: request.folderBot.directory, projectId: request.folderBot.projectId, permissionCeiling: request.folderBot.permissionCeiling, profile: request.folderBotProfile },
         entryConversationHost,
-        entryKanbanHost: request.allowBoardCalls === true ? entryKanbanHost : undefined,
+        entryKanbanHost: request.allowEntryCalls === true ? entryKanbanHost : undefined,
+        entryRunHost: request.allowEntryCalls === true ? entryRunHost : undefined,
         entryCall: request.entryCall,
         readOnly: request.readOnly === true,
         expectedBotEngine: request.project.conversation?.engine,

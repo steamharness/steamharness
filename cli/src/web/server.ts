@@ -70,6 +70,7 @@ export interface WebOptions { entryId?: string; accountKey?: string; workdir?: s
   openRunView?: OpenRunView;
   boards?: import('./board-views').BoardViews;
   workflowChanged?(): void;
+  observeRuns?(notify:(entryId:string) => void): () => void;
 }; projectDir: string; port?: number; dataDir?: string; theme?: 'auto' | 'light' | 'dark'; runtime?: Runtime; runtimePersistence?: RuntimePersistence; runtimePersistenceForEntry?(entryId: string): RuntimePersistence; host?: WebHostConfiguration; initialPlatform?: PlatformConnections;
   remoteViewer?: { userId: string; serverUrl: string; credentialOperations?: readonly BotCredentialUseOperation[] };
   botCredentialHost?: BotCredentialHost;
@@ -176,9 +177,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const hostKind = options.host && process.env[WEB_HOST_ENV] === 'studio' ? 'studio' : 'cli-web';
   // The stdio capability is issued only by the local desktop Bot host.
   const localBotManagement = hostKind === 'studio' && options.host?.localBotArtifacts === true && !folderBot?.background;
-  const executor = options.runtime ?? createWebRuntime(projectDir, storageDir, runtimeConnection, { entryId: options.entryId, accountKey: options.accountKey, workdir: options.workdir, hostKind, folderBot, actor: () => ({ userId: account.user?.userId, isSystemAdmin: false }), userSettings: () => userSettings, entryRuntime: call => {
+  const executor = options.runtime ?? createWebRuntime(projectDir, storageDir, runtimeConnection, { entryId: options.entryId, accountKey: options.accountKey, workdir: options.workdir, hostKind, folderBot, actor: () => ({ userId: account.user?.userId, isSystemAdmin: false }), userSettings: () => userSettings, observeRuns:options.mount?.observeRuns, entryRuntime: call => {
     if (!options.mount?.invokeEntry) throw new Error('Entry control requires an aggregate host.');
-    if (call.action === 'kanban' && (call.sourceEntryId !== project.entryId || options.remoteViewer || folderBot?.background || isHostConversation(call.sourceConversationId ?? ''))) {
+    if ((call.action === 'kanban' || call.action === 'runs') && (call.sourceEntryId !== project.entryId || options.remoteViewer || folderBot?.background || isHostConversation(call.sourceConversationId ?? ''))) {
       throw Object.assign(new Error('Local Bot conversation required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
     }
     return options.mount.invokeEntry(call);
@@ -205,7 +206,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const allowBotCredentialInput = credentialsAllowed && request.allowBotCredentialInput && !request.readOnly && !request.entryCall ? true as const : undefined;
       const allowUse = hosted ? backgroundCredentialMode === 'capture-and-use' : credentialUse;
       const input = { ...request, allowBotArtifactPublish: artifactStore && request.allowBotArtifactPublish && !hosted ? true as const : undefined,
-        allowBoardCalls: options.mount?.boards && !options.remoteViewer && !folderBot?.background && !hosted && !request.readOnly && !request.entryCall && request.project.projectType === 'bot' ? true as const : undefined,
+        allowEntryCalls: options.mount?.invokeEntry && !options.remoteViewer && !folderBot?.background && !hosted && !request.readOnly && !request.entryCall && request.project.projectType === 'bot' ? true as const : undefined,
         allowBotSettings: settingsAvailable && !hosted && !request.entryCall && (request.allowBotArtifactPublish || allowBotCredentialInput) ? true as const : undefined,
         allowBotCredentialInput, allowBotCredentialStructured: allowBotCredentialInput && options.host?.localBotCredentialStructured,
         allowBotCredentialUse: allowBotCredentialInput && allowUse ? true as const : undefined,
@@ -1588,6 +1589,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (call.projectId !== project.id || call.actor.userId !== account.user?.userId) throw new Error('The entry caller identity changed.');
       if (!storageReady) throw new Error(storageError ?? 'Runtime storage is unavailable.');
       call.abortSignal?.throwIfAborted();
+      if (call.action === 'runs') throw new Error('Run requests must be admitted by the aggregate host.');
       if (call.action === 'kanban') {
         if (!kanbanController || !options.mount?.invokeEntry || options.remoteViewer || call.readOnly || call.entryId !== project.entryId) {
           throw Object.assign(new Error('Local Kanban unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});

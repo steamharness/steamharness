@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createEntriesContext, selectProjectEntry, type EntryCallIdentity, type ResolvedProjectEntry } from "../entries/index";
-import { createEntryUI } from '../entries/kanban';
+import { createEntryUI } from '../entries/presentation';
 import { currentBotRequestId } from '../agent/bot-lifecycle';
 import { runPresentationCardAction } from '../agent/capabilities/presentation-card';
 import type { ProjectRuntimeInfo } from "../runtime-info";
@@ -21,6 +21,21 @@ export function createExecutorResources(declaration: EntryDeclaration, options: 
     get toolPermissions() { return context().toolPermissions; },
   };
   const boards = registration.type === 'bot' && !options.readOnly ? options.entryKanbanHost : undefined;
+  const runs = registration.type === 'bot' && !options.readOnly ? options.entryRunHost : undefined;
+  const ui = createEntryUI(identity, (boards || runs) && options.onRuntimeEvent && (async (ref, presentation) => {
+    const {entryId} = ref, target = selectProjectEntry(manifest,entryId);
+    if (ref.kind === 'run' ? !runs || target.type !== 'workflow' : !boards || target.type !== 'kanban') throw new Error('Entry unavailable.');
+    await options.authorizeEntry?.(entryId, 'present', identity.actor);
+    const run = ref.kind === 'run';
+    const descriptor = await runPresentationCardAction(context(), {action:'upsert',kind:run ? 'project' : 'kanban',
+      cardId:presentation.cardId ?? (run ? `run:${ref.runId}` : `kanban:${entryId}`),
+      title:presentation.title ?? (run ? ref.title : target.name).slice(0,200),
+      preview:presentation.preview ?? false, pinned:false, target:{source:'current',entryId}});
+    const card = run ? {...descriptor as object,kind:'run',runId:ref.runId} : descriptor;
+    identity.abortSignal?.throwIfAborted();
+    await options.onRuntimeEvent!({type:'entry_presented', projectName:manifest.name, runId:options.runId!,
+      requestId:currentBotRequestId(identity.projectId,identity.sourceEntryId) ?? options.runId!,card});
+  }));
   return {
     projectId: declaration.projectId,
     entryId: declaration.entryId,
@@ -35,16 +50,7 @@ export function createExecutorResources(declaration: EntryDeclaration, options: 
       },
     } satisfies ProjectRuntimeInfo,
     actor: options.actor,
-    ui: createEntryUI(identity, boards && options.onRuntimeEvent && (async (entryId, presentation) => {
-      const target = selectProjectEntry(manifest, entryId);
-      await options.authorizeEntry?.(entryId, 'present', identity.actor);
-      const card = await runPresentationCardAction(context(), {action:'upsert',kind:'kanban',
-        cardId:presentation.cardId ?? `kanban:${entryId}`,title:presentation.title ?? target.name.slice(0,200),
-        preview:presentation.preview ?? false, pinned:false, target:{source:'current',entryId}});
-      identity.abortSignal?.throwIfAborted();
-      await options.onRuntimeEvent!({type:'entry_presented', projectName:manifest.name, runId:options.runId!,
-        requestId:currentBotRequestId(identity.projectId,identity.sourceEntryId) ?? options.runId!,card});
-    })),
+    ui,
     entries: createEntriesContext(manifest, identity, {
       async list(entryId, identity) {
         await options.authorizeEntry?.(entryId, undefined, identity.actor);
@@ -80,6 +86,14 @@ export function createExecutorResources(declaration: EntryDeclaration, options: 
       }
       caller.abortSignal?.throwIfAborted();
       return boards.invoke(entryId,input,caller);
-    }}),
+    }}, runs && {
+      observe: (entryId,refresh) => runs.observe(entryId,refresh),
+      present: run => ui.present(run),
+      async invoke(entryId,input,caller) {
+        await options.authorizeEntry?.(entryId,String(input.entrypointId ?? input.action),caller.actor);
+        caller.abortSignal?.throwIfAborted();
+        return runs.invoke(entryId,input,caller);
+      },
+    }),
   };
 }

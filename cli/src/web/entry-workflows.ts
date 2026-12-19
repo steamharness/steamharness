@@ -80,7 +80,8 @@ export class EntryWorkflows {
         if (pending.signature !== signature) throw new Error('Request id already has different parameters.');
         return pending.result;
       }
-      const existing = input.action === 'start' && this.controller.runs.find(run => run.entryRequest?.sourceEntryId === sourceEntryId && run.entryRequest.requestId === requestId);
+      const existing = input.action === 'start' && this.controller.runs.find(run => run.entryRequest?.sourceEntryId === sourceEntryId
+        && run.entryRequest.conversationId === source?.conversationId && run.entryRequest.requestId === requestId);
       if (existing) { if (existing.entryRequest!.signature !== signature) throw new Error('Request id already has different parameters.'); return this.summary(existing); }
       const result = (async () => {
         const prepared = await workflowInput(this.project, this.runtime, entrypointId, params, signal);
@@ -94,7 +95,7 @@ export class EntryWorkflows {
           return readEntrypointOutput(report.result?.data ?? report.output);
         }
         return this.summary(await this.controller.start({ entrypointId, params: prepared.params, states: prepared.states,
-          title: input.title as string | undefined, inputMode: 'form', entryRequest: { sourceEntryId, requestId, signature } }));
+          title: input.title as string | undefined, inputMode: 'form', entryRequest: { sourceEntryId, ...source, requestId, signature } },signal));
       })();
       this.pending.set(key, { signature, result });
       try { return await result; } finally { this.pending.delete(key); }

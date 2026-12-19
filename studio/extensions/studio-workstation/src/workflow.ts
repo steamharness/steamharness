@@ -241,7 +241,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const listener = panel.onDidDispose(clear);
     return ready.finally(() => { listener.dispose(); clear(); });
   };
-  const createWorkspace = async (project: Project, restored?: vscode.WebviewPanel, sidebar?: vscode.WebviewView, viewColumn = vscode.ViewColumn.Active, signal?: AbortSignal, toolTab = false, conversationView?: 'new' | 'restore', conversationId?: string, previous?: Promise<void>, chatPreview?: BotChatPreview): Promise<AssistantConversation> => {
+  const createWorkspace = async (project: Project, restored?: vscode.WebviewPanel, sidebar?: vscode.WebviewView, viewColumn = vscode.ViewColumn.Active, signal?: AbortSignal, toolTab = false, conversationView?: 'new' | 'restore', conversationId?: string, previous?: Promise<void>, chatPreview?: BotChatPreview, initialRunId?: string): Promise<AssistantConversation> => {
     signal?.throwIfAborted();
     if (!projectAvailable(project)) { restored?.dispose(); throw new Error('Workflow workspace is unavailable.'); }
     const panel = sidebar ?? restored ?? createProjectPanel(project, viewColumn, toolTab);
@@ -410,8 +410,9 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         if (!closed) externalProjects.set(projectWindowKey(target), target);
         return target;
       };
-      const openHostedEntry = (entryId: string) => resolveHostedEntry(entryId).then(target => {
-        if (!closed) return createWorkspace(target, undefined, undefined, undefined, undefined, true, target.projectType === 'bot' ? 'new' : undefined);
+      const openHostedEntry = (entryId: string, runId?: string) => resolveHostedEntry(entryId).then(target => {
+        if (runId !== undefined && (target.projectType !== 'workflow' || typeof runId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(runId))) throw new Error(t('Unable to open the resource.'));
+        if (!closed) return createWorkspace(target, undefined, undefined, undefined, undefined, true, target.projectType === 'bot' ? 'new' : undefined, undefined, undefined, undefined,runId);
       });
       let remounting: Promise<void> | undefined;
       const remount = (): Promise<void> => {
@@ -549,7 +550,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           return;
         }
         if (message?.type === 'workflow-open-entry' && message.version === 1 && message.projectId === project.id && typeof message.entryId === 'string') {
-          void openHostedEntry(message.entryId).catch(error => {
+          void openHostedEntry(message.entryId,message.runId).catch(error => {
             if (error instanceof Error && error.name === 'AbortError') return;
             output.appendLine(`Project window: ${String(error)}`);
             if (!closed) void vscode.window.showErrorMessage(t('Unable to open the project window: {0}', error instanceof Error ? error.message : String(error)));
@@ -621,7 +622,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const renderFrame = () => {
         previousAppearance = readAppearance();
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { botChats, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { botChats, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel, ...(initialRunId && {showScheduledRun:initialRunId}) });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;

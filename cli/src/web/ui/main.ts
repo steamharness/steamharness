@@ -1254,7 +1254,8 @@ function initialize(): void {
         image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => {
           if (card.entryLink && card.target.source === 'local' && (action === 'open' || action === 'project')
             && !embeddedConversation && !hostHistory() && !document.body.dataset.remoteViewer
-            && entryWindows?.openBoard(card.target.projectId,card.target.entryId)) return;
+            && entryWindows?.openResource(card.target.projectId,card.target.entryId,card.target.runId)) return;
+          if (card.kind === 'run') { showError(t('The resource project is unavailable.')); return; }
           post({ type: 'resource', messageId: view.message.id, cardId: card.id, action, requestId });
         },
       });

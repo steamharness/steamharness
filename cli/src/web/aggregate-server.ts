@@ -12,6 +12,7 @@ import { sharedWebLogin } from './account-auth';
 import type { AggregateEntryCall } from './entry-conversations';
 import { studioPreviewMount } from './studio-preview-mount';
 import { BoardViews } from './board-views';
+import { validateRunOperation } from '@steamharness/kanban-project';
 
 type EntryHost = Awaited<ReturnType<typeof startEntryWebServer>>;
 const escape = (value: string) => value.replace(/[&<>"']/g, value => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[value]!));
@@ -37,6 +38,7 @@ export async function startAggregateWebServer(options: WebOptions) {
   const credentials = { capability: randomBytes(32).toString('hex'), cookie: `project_web_${randomBytes(8).toString('hex')}` };
   const entries = new Map<string, EntryHost>(), failures = new Map<string, string>();
   const boards = new BoardViews(id => closing || replacing ? undefined : entries.get(id)?.kanbanController);
+  const runObservers = new Set<(entryId:string) => void>();
   const starting = new Map<string, Promise<void>>();
   let activeCalls = 0;
   const trackCall = async (call: () => Promise<unknown>) => {
@@ -49,8 +51,12 @@ export async function startAggregateWebServer(options: WebOptions) {
     if (call.projectId !== manifest.projectId) throw new Error("The aggregate project identity changed.");
     const source = selectProjectEntry(manifest, call.sourceEntryId);
     const target = selectProjectEntry(manifest, call.entryId);
-    if (call.action === 'kanban' && (source.type !== 'bot' || call.readOnly || options.remoteViewer || !call.sourceRunId || !call.sourceConversationId)) {
+    if ((call.action === 'kanban' || call.action === 'runs') && (source.type !== 'bot' || call.readOnly || options.remoteViewer || !call.sourceRunId || !call.sourceConversationId)) {
       throw Object.assign(new Error('A local Bot conversation is required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+    }
+    if (call.action === 'runs') {
+      validateRunOperation(call.entryId,call.input);
+      call = {...call,action:call.input.action === 'describe' ? 'workflow-description' : 'workflow-control'};
     }
     const expected = call.action === 'kanban' ? 'kanban' : call.action.startsWith('workflow') ? 'workflow' : 'bot';
     if (target.type !== expected) throw new Error('The entry does not support this operation.');
@@ -71,8 +77,10 @@ export async function startAggregateWebServer(options: WebOptions) {
     const pending = (async () => {
       try {
         const runtime = await startEntryWebServer({ ...options, runtimePersistence: options.runtimePersistenceForEntry?.(entryId) ?? options.runtimePersistence, host, projectDir: directory, entryId,
-          mount: { boards, workflowChanged: () => {
-            if (!closing && !replacing) for (const entry of entries.values()) entry.kanbanController?.workflowChanged(entryId);
+          mount: { boards, observeRuns: notify => { runObservers.add(notify); return () => runObservers.delete(notify); }, workflowChanged: () => {
+            if (closing || replacing) return;
+            for (const notify of runObservers) notify(entryId);
+            for (const entry of entries.values()) entry.kanbanController?.workflowChanged(entryId);
           }, openRunView: async (source, target) => {
             if (closing || replacing || source.projectId !== manifest.projectId || source.entryId !== entryId ||
               selectProjectEntry(manifest, entryId).type !== 'kanban' || selectProjectEntry(manifest, target.entryId).type !== 'workflow') {

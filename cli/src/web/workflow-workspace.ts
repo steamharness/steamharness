@@ -13,7 +13,7 @@ export interface Draft {
 }
 export interface RunRecord {
   schedule?: import('steamharness').ScheduleSourceMetadata;
-  entryRequest?: { sourceEntryId: string; requestId: string; signature: string };
+  entryRequest?: { sourceEntryId: string; conversationId?: string; runId?: string; requestId: string; signature: string };
   id: string;
   scopeId: string;
   entrypointId?: string;
@@ -52,7 +52,7 @@ export interface WorkspaceContract {
 export interface StartInput {
   schedule?: import('steamharness').ScheduleSourceMetadata;
   title?: string;
-  entryRequest?: { sourceEntryId: string; requestId: string; signature: string };
+  entryRequest?: RunRecord['entryRequest'];
   entrypointId?: string;
   params: ParamValues;
   states?: Record<string, ParamState>;

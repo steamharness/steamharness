@@ -1,5 +1,16 @@
 import {it,expect,vi} from 'vitest';
-import {createRunClients,parseKanbanBridgeCall} from '../index';
+import {createRunClients,parseKanbanBridgeCall,validateRunOperation} from '../index';
+
+it('keeps browser, user-input and foreign identity fields off the worker interface', () => {
+  const valid = {entryId:'analysis',action:'describe',entrypointId:'estimate'};
+  expect(() => validateRunOperation('analysis',valid)).not.toThrow();
+  expect(() => parseKanbanBridgeCall({requestId:'r',operation:'entries.workflow',input:valid})).toThrow();
+  for (const input of [{...valid,entryId:'another'},{...valid,actor:{}},{...valid,args:[]},{...valid,entrypointId:'../path'},
+    {entryId:'analysis',action:'start',entrypointId:'estimate',requestId:'r',params:{},sourceEntryId:'bot'},
+    ...['mount','unmount','resume','approve','resolveInput'].map(action => ({action,entryId:'analysis',viewId:crypto.randomUUID()}))]) {
+    expect(() => validateRunOperation('analysis',input)).toThrow();
+  }
+});
 it('validates local Workflow controls without accepting identity or paths',()=>{
  const parse=(input:unknown)=>parseKanbanBridgeCall({requestId:'bridge',operation:'entries.workflow',input});
  expect(parse({entryId:'capture',action:'start',entrypointId:'listen',requestId:'stable',params:{windowId:'42',recordActions:'true'}}).operation).toBe('entries.workflow');
