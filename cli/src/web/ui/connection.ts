@@ -345,7 +345,7 @@ export class BrowserConnection {
         : ['bot-credential-input', 'bot-credentials-manage'].includes(message.type) ? 310_000
         : ['project-server-check', 'project-reload'].includes(message.type) ? 180_000
         : ['kanban-bridge', 'resource-bridge'].includes(message.type) && message.call?.operation?.startsWith('files.') ? 125_000
-        : ['kanban-native','kanban-workflow-native'].includes(message.type) || message.type === 'kanban-bridge' && ['entries.workflow', 'conversations.viewMessage'].includes(message.call?.operation) ? AGENT_COMMAND_REQUEST_TIMEOUT_MS
+        : ['kanban-native','kanban-workflow-native','kanban-board'].includes(message.type) || message.type === 'kanban-bridge' && ['entries.workflow','entries.kanban','conversations.viewMessage'].includes(message.call?.operation) ? AGENT_COMMAND_REQUEST_TIMEOUT_MS
         : control || ['send', 'agent-command', 'queue-promote', 'queue-remove'].includes(message.type) ? AGENT_COMMAND_REQUEST_TIMEOUT_MS : 60_000;
       for (let attempt = 0; ; attempt++) {
         let response: Response, reply: Message;
@@ -392,7 +392,7 @@ export class BrowserConnection {
     if (Array.isArray(value)) { return value.map(entry => this.publicFiles(entry, board)); }
     if (!value || typeof value !== 'object') { return value; }
     // Nested project data is not a trusted client. Never decorate it with this tab's capability.
-    board ||= ['kanban-bridge-result','kanban-conversation-view','kanban-native-result','kanban-workflow-result'].includes(value.type);
+    board ||= ['kanban-bridge-result','kanban-conversation-view','kanban-native-result','kanban-workflow-result','kanban-board-event','kanban-board-result'].includes(value.type);
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
       if (key === 'previewUrl' && typeof entry === 'string' && entry.includes('/api/file/')) return [key, board ? undefined : this.fileUrl(entry)];
       if (key === 'url' && studioMount() && typeof entry === 'string') {

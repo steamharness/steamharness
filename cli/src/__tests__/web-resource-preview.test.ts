@@ -64,6 +64,9 @@ describe('resource previews', () => {
     await expect(previews.bridge(preview.id, { ...call, input: { ...call.input, entrypointId: 'write' } })).rejects.toThrow('read-only');
     await expect(previews.bridge(preview.id, { ...call, input: { ...call.input, action: 'start' } })).rejects.toThrow('read-only');
     await expect(previews.bridge(preview.id, { ...call, input: { action:'mount',entryId:'workflow',viewId:crypto.randomUUID(),mode:'workspace' } })).rejects.toThrow('read-only');
+    for (const input of [{action:'mount',viewId:crypto.randomUUID()}, {action:'instances'}, {action:'call',method:'list',params:{},requestId:'read'}]) {
+      await expect(previews.bridge(preview.id,{...call,operation:'entries.kanban',input:{entryId:'board',...input}})).rejects.toThrow('read-only');
+    }
     const signal = vi.mocked(runtime.run).mock.calls.at(-1)![0].abortSignal!;
     previews.close(); expect(signal.aborted).toBe(true);
   });

@@ -10,6 +10,16 @@ function fixture() {
   return { hub, configuration, emit, call, disconnect };
 }
 describe('Kanban page method routing', () => {
+  it('retires the previous document on refresh without disturbing other clients', async () => {
+    const {hub,call} = fixture();
+    const pending = expect(hub.invoke(call)).rejects.toThrow('closed');
+    hub.connect('another');
+    for (const clientId of ['another','client']) hub.publish({clientId, instanceId:clientId, ready:true,
+      configurationId:call.configurationId,presentation:{mode:'fullscreen'},methods:[]});
+    await pending;
+    expect(hub.list().map(item => item.instanceId)).toEqual(['another','client']);
+    await expect(hub.invoke(call)).rejects.toMatchObject({code:'KANBAN_METHOD_INSTANCE_UNAVAILABLE'});
+  });
   it('limits diagnostics to explicitly readOnly methods before sending to the page', async () => {
     const { hub, emit, call } = fixture();
     hub.publish({ clientId: 'client', instanceId: 'instance', ready: true, configurationId: 'configuration', presentation: { mode: 'fullscreen' }, methods: [
@@ -26,6 +36,7 @@ describe('Kanban page method routing', () => {
   it('discovers the exact preview and routes replies only from its instance', async () => {
     const { hub, emit, call } = fixture(); expect(hub.list()[0]).toMatchObject({ configurationName: 'Config', instanceId: 'instance', ready: true });
     const running = hub.invoke(call); const request = emit.mock.calls[0][0];
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({type:'kanban-method-invoke'}),'client');
     expect(() => hub.reply({ requestId: request.requestId, instanceId: 'other', ok: true, value: [] })).toThrow('changed');
     expect(() => hub.reply({ requestId: request.requestId, instanceId: 'instance', clientId: 'other', ok: true, value: [] })).toThrow('changed');
     hub.reply({ requestId: request.requestId, instanceId: 'instance', clientId: 'client', ok: true, value: [1, 2] }); expect(await running).toEqual([1, 2]);
@@ -48,7 +59,7 @@ describe('Kanban page method routing', () => {
     await expect(hub.invoke({ ...call, configurationId: 'old' })).rejects.toThrow('changed');
     await expect(hub.invoke({ ...call, method: 'invented' })).rejects.toThrow('register');
     const running = hub.invoke(call); const rejected = expect(running).rejects.toThrow('changed');
-    configuration.id = 'new'; hub.clear(); await rejected; expect(hub.list()).toEqual([]); expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'kanban-method-cancel' }));
+    configuration.id = 'new'; hub.clear(); await rejected; expect(hub.list()).toEqual([]); expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'kanban-method-cancel' }), 'client');
   });
   it('bounds concurrency and timeouts without retrying mutations', async () => {
     vi.useFakeTimers();

@@ -11,6 +11,7 @@ import { t } from './localization';
 import { sharedWebLogin } from './account-auth';
 import type { AggregateEntryCall } from './entry-conversations';
 import { studioPreviewMount } from './studio-preview-mount';
+import { BoardViews } from './board-views';
 
 type EntryHost = Awaited<ReturnType<typeof startEntryWebServer>>;
 const escape = (value: string) => value.replace(/[&<>"']/g, value => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[value]!));
@@ -35,6 +36,7 @@ export async function startAggregateWebServer(options: WebOptions) {
   const selectedId = selectProjectEntry(manifest, options.entryId).entryId;
   const credentials = { capability: randomBytes(32).toString('hex'), cookie: `project_web_${randomBytes(8).toString('hex')}` };
   const entries = new Map<string, EntryHost>(), failures = new Map<string, string>();
+  const boards = new BoardViews(id => closing || replacing ? undefined : entries.get(id)?.kanbanController);
   const starting = new Map<string, Promise<void>>();
   let activeCalls = 0;
   const trackCall = async (call: () => Promise<unknown>) => {
@@ -65,7 +67,7 @@ export async function startAggregateWebServer(options: WebOptions) {
     const pending = (async () => {
       try {
         const runtime = await startEntryWebServer({ ...options, runtimePersistence: options.runtimePersistenceForEntry?.(entryId) ?? options.runtimePersistence, host, projectDir: directory, entryId,
-          mount: { workflowChanged: () => {
+          mount: { boards, workflowChanged: () => {
             if (!closing && !replacing) for (const entry of entries.values()) entry.kanbanController?.workflowChanged(entryId);
           }, openRunView: async (source, target) => {
             if (closing || replacing || source.projectId !== manifest.projectId || source.entryId !== entryId ||

@@ -7,7 +7,7 @@ import type { Project, Runtime } from './workflow-types';
 type Message = Record<string, any>;
 export interface WorkflowTarget { entryId: string; viewId: string; mode: 'workspace' | 'run'; runId?: string }
 export interface WorkflowView {
-  render(proof: string): Promise<string>;
+  render(proof: string, depth?: number): Promise<string>;
   request(message: Message): Promise<Message[]>;
 }
 export type OpenRunView = (source: { projectId: string; entryId: string; userId?: string; signal: AbortSignal }, target: WorkflowTarget) => Promise<WorkflowView>;
@@ -63,7 +63,7 @@ export function createRunView(options: {
       };
       return access ? access.run(reads.has(message.type) ? 'read' : 'write', execute) : execute();
     },
-    async render(proof) {
+    async render(proof, depth = 0) {
       const { js, css } = await nativeViewAssets(options.assets, 'workflow-workspace');
       check();
       const init = JSON.stringify({ type: 'steamharness:workflow-native', viewId: target.viewId, proof, entryId: target.entryId }).replace(/</g, '\\u003c');
@@ -75,7 +75,8 @@ addEventListener('message',e=>{if(e.source!==null)e.stopImmediatePropagation()},
 port1.onmessage=({data})=>{if(data.type==='theme'){document.documentElement.dataset.theme=data.theme;return;}
 dispatchEvent(new MessageEvent('message',{data}));};
 Object.defineProperty(globalThis,'acquireVsCodeApi',{value:()=>({getState:()=>saved,setState:value=>{saved=value},postMessage:message=>port1.postMessage(message)})});
-parent.parent.postMessage(${init},location.origin,[port2]);
+let hostWindow=parent.parent;for(let i=0;i<${depth};i++)hostWindow=hostWindow.parent;
+hostWindow.postMessage(${init},location.origin,[port2]);
 addEventListener('pagehide',()=>{port1.postMessage({type:'dispose'});port1.close()},{once:true});})();
 </script><script nonce="__STEAMHARNESS_KANBAN_NONCE__">${js}</script></body></html>`;
     },

@@ -240,7 +240,7 @@ const methodDocumentId=Date.now().toString(36)+"-"+Math.random().toString(36).sl
 const activeMethodCalls=new Map();
 const seenMethodCalls=new Set();
 let methodRevision=0;
-const methodPost=(message)=>window.parent.postMessage({...message,nonce:${safeNonce}},"*");
+const methodPost=(message)=>hostPost({...message,nonce:${safeNonce}});
 const methodDepth=(value,depth=0)=>depth<=32&&(value===null||typeof value!=="object"||Object.values(value).every((item)=>methodDepth(item,depth+1)));
 const methodJson=(value)=>{try{if(!isJsonValue(value)||!methodDepth(value)||JSON.stringify(value).length>${KANBAN_METHOD_MAX_JSON_CHARS})throw invalidRequest();return JSON.parse(JSON.stringify(value));}catch{throw createError("Kanban method data must be bounded JSON.","KANBAN_METHOD_INVALID_JSON");}};
 const publishKanbanMethods=()=>methodPost({type:${JSON.stringify(KANBAN_METHOD_CATALOG_MESSAGE)},documentId:methodDocumentId,configurationId:current.id,revision:++methodRevision,methods:[...registeredMethods.values()].map((entry)=>entry.definition)});

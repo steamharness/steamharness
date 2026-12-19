@@ -315,15 +315,27 @@ export const executor=steamharness.defineBot({ engine: "agent", name:'release-ag
   });
 });
 
+it('rejects dangling Kanban business methods before producing an unusable release', async () => {
+  const {directory,declaration} = await fixture();
+  const board = {entryId:'tasks', root:'.', type:'kanban', name:'Tasks', businessMethods:{read:{entryId:'main',entrypointId:'missing'}}};
+  const doc = {...declaration, defaultEntry:'tasks', entries:[...declaration.entries,board]};
+  await writeFile(path.join(directory,'steamharness.json'),JSON.stringify({...doc,release:{entries:['tasks']}}));
+  await expect(buildProjectRelease(directory)).rejects.toThrow('requires a registered Workflow');
+  await writeFile(path.join(directory,'steamharness.json'),JSON.stringify({...doc,release:{build:[process.execPath,'--version']}}));
+  await expect(buildProjectRelease(directory)).rejects.toThrow('tasks.businessMethods.read');
+});
+
 it("releases multiple roots and shared roots and serves detached Kanban HTML, CSS and dynamic JS", async () => {
   const { directory, declaration } = await fixture();
   await mkdir(path.join(directory, "apps/board"), { recursive: true });
-  await writeFile(path.join(directory, "apps/board/steamharness.json"), JSON.stringify({ name: "Board", type: "kanban" }));
+  const businessMethods = { 'answer.read':{entryId:'main',entrypointId:'main'} };
+  await writeFile(path.join(directory, "apps/board/steamharness.json"), JSON.stringify({ name: "Board", type: "kanban", businessMethods }));
   const buildScript = `import{mkdir,writeFile}from'node:fs/promises';const root='dist/steamharness/entries/apps%2Fboard/build/board';await mkdir(root,{recursive:true});for(const [name,content]of Object.entries({'index.html':'<html><head><link rel="stylesheet" href="style.css"></head><body><script type="module" src="main.js"></script></body></html>','style.css':'body { color: red; }','main.js':'import("./dynamic.js").then(value=>document.body.textContent=value.answer)','dynamic.js':'export const answer="loaded"'}))await writeFile(root+'/'+name,content);`;
   await writeFile(path.join(directory, "build.mjs"), buildScript);
   await writeFile(path.join(directory, "steamharness.json"), JSON.stringify({ ...declaration, entries: [...declaration.entries, { ...declaration.entries[0], entryId: "alias" }, { entryId: "board", root: "apps/board" }], release: { build: [process.execPath, "build.mjs"] } }));
   const release = await buildProjectRelease(directory);
   expect(release.entries).toEqual(["main", "alias", "board"]);
+  expect(JSON.parse(await readFile(path.join(release.directory,'entries/board/steamharness.json'),'utf8')).businessMethods).toEqual(businessMethods);
   const detached = await mkdtemp(path.join(os.tmpdir(), "detached-release-")); folders.push(detached);
   await cp(release.directory, detached, { recursive: true });
   await mkdir(path.join(detached, "node_modules/@steamharness"), { recursive: true });

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { installProjectCopyBridge, type KanbanConversationViewTarget } from '@steamharness/kanban-project';
 
 export interface ConversationView {
-  render(proof: string): Promise<string>;
+  render(proof: string, depth?: number): Promise<string>;
   request(message: Record<string, any>, native?: boolean): Promise<Record<string, any>[]>;
   close(): void;
 }
@@ -47,19 +47,20 @@ export function nativeViewAssets(assets: string, bundle: 'workflow-ui' | 'workfl
   }
   return pending;
 }
-export async function conversationViewHtml(assets: string, viewId: string, conversationId: string, language: string, textOnly = false, proof = ''): Promise<string> {
+export async function conversationViewHtml(assets: string, viewId: string, conversationId: string, language: string, textOnly = false, proof = '', depth = 0): Promise<string> {
   const { js, css } = await nativeViewAssets(assets, 'workflow-ui');
   const json = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c');
   const attribute = (value: string) => value.replace(/[&"<>]/g, char => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[char]!);
   return `<!doctype html><html lang="${attribute(language)}" data-theme="light" data-bot-layout="conversation"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="steamharness-conversation-view" content="${attribute(conversationId)}"><meta name="steamharness-conversation-text-only" content="${textOnly}"><style>${css}\n.aggregate-toolbar,#project-info,#project-reload{display:none!important}html[data-bot-layout=conversation] :is(#app>.toolbar,#project-menu){display:none!important}html[data-bot-layout=conversation] #app{grid-template-rows:minmax(0,1fr)!important;grid-template-areas:'main'!important;grid-template-columns:minmax(0,1fr)!important;--toolbar-height:0px}html,body,#app{height:100%;min-height:0}</style></head><body data-surface="editor" data-account-host="true"><div id="app"></div><script nonce="__STEAMHARNESS_KANBAN_NONCE__">
-(()=>{const viewId=${json(viewId)};let saved,editHost=false,sequence=0;const copyDocument=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);const copies=new Map();const postMessage=message=>{
+(()=>{let hostWindow=parent.parent;for(let i=0;i<${depth};i++)hostWindow=hostWindow.parent;
+const viewId=${json(viewId)};let saved,editHost=false,sequence=0;const copyDocument=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);const copies=new Map();const postMessage=message=>{
 if(message.type==='resume'||message.type==='tool-policy'){
-  parent.parent.postMessage({type:'steamharness:bot-native',proof:${json(proof)},viewId,message},location.origin);return;
+  hostWindow.postMessage({type:'steamharness:bot-native',proof:${json(proof)},viewId,message},location.origin);return;
 }
 if(message.type==='copy')return new Promise(resolve=>{const requestId='copy-'+copyDocument+'-'+(++sequence);const timer=setTimeout(()=>{copies.delete(requestId);resolve(false);},10000);copies.set(requestId,{resolve,timer});parent.postMessage({type:'steamharness:conversation-request',viewId,message:{type:'copy',requestId,text:String(message.text??'')}},'*');});
 parent.postMessage({type:'steamharness:conversation-request',viewId,message},'*');};
 const copyBridge=(${installProjectCopyBridge.toString()})(window,{enabled:()=>editHost,writeText:text=>postMessage({type:'copy',text}),contextMenu:value=>postMessage({type:'view-contextmenu',...value})});
-addEventListener('message',event=>{if(event.source===parent.parent&&event.data?.type==='steamharness:native-result'&&event.data.viewId===viewId)dispatchEvent(new MessageEvent('message',{data:event.data.message}));});
+addEventListener('message',event=>{if(event.source===hostWindow&&event.data?.type==='steamharness:native-result'&&event.data.viewId===viewId)dispatchEvent(new MessageEvent('message',{data:event.data.message}));});
 Object.defineProperty(globalThis,'acquireVsCodeApi',{value:()=>({postMessage,getState:()=>saved,setState:value=>{saved=value;}})});
 addEventListener('message',event=>{if(event.source!==parent||event.data?.viewId!==viewId||event.data.type!=='steamharness:conversation-message')return;const message=event.data.message;
 if(message?.type==='conversation-edit-host'){editHost=message.enabled===true;return;}

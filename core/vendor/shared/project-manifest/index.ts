@@ -17,6 +17,9 @@ export interface ProjectWebApp {
   permissions?: ("microphone")[];
 }
 
+/** A Kanban may expose named operations without loading its page. */
+export type KanbanBusinessMethods = Record<string, { entryId: string; entrypointId: string }>;
+
 export interface ProjectEntry {
   entryId: string;
   type: ProjectKind;
@@ -34,6 +37,7 @@ export interface ProjectEntry {
   folderContext?: boolean;
   schedulePresets?: unknown[];
   webApp?: ProjectWebApp;
+  businessMethods?: KanbanBusinessMethods;
 }
 export interface ProjectManifest {
   projectId: string;
@@ -59,6 +63,7 @@ export function normalizeProjectManifest(value: unknown): ProjectManifest {
   if (typeof input.name !== "string" || !input.name.trim()) throw new Error("Project registration name is required.");
   if (!Array.isArray(input.entries) || !input.entries.length || input.entries.length > 64) throw new Error("Project registration requires 1–64 entries.");
   const entries = input.entries.map((entry, index) => normalizeProjectEntry(entry, `entries[${index}]`));
+  validateBusinessTargets(entries);
   if (new Set(entries.map(entry => entry.entryId)).size !== entries.length) throw new Error("Project registration contains duplicate entryId values.");
   if (typeof input.defaultEntry !== "string" || !entries.some(entry => entry.entryId === input.defaultEntry)) throw new Error("Project registration defaultEntry must identify a registered entry.");
   return { projectId: input.projectId.toLowerCase(), name: input.name, entries, defaultEntry: input.defaultEntry,
@@ -127,11 +132,12 @@ export function readProjectDeclaration(value: unknown, children: Record<string, 
     let entry = registration;
     if (registration.root !== ".") {
       const child = record(children[registration.root as string], `${registration.root}/${PROJECT_MANIFEST_FILE}`);
-      if (Object.keys(child).some(key => !["type", "name", "entry", "configuration", "projectCard", "projectInfo", "folderContext", "schedulePresets", "webApp"].includes(key))) throw new Error(`${registration.root}/${PROJECT_MANIFEST_FILE} contains unsupported fields; child entries cannot declare project identity or more entries.`);
+      if (Object.keys(child).some(key => !["type", "name", "entry", "configuration", "projectCard", "projectInfo", "folderContext", "schedulePresets", "webApp", "businessMethods"].includes(key))) throw new Error(`${registration.root}/${PROJECT_MANIFEST_FILE} contains unsupported fields; child entries cannot declare project identity or more entries.`);
       entry = { ...child, entryId: registration.entryId, root: registration.root };
     }
     return normalizeProjectEntry(entry, `entries[${index}]`);
   });
+  validateBusinessTargets(entries);
   const defaultType = selectProjectEntry({entries, defaultEntry: input.defaultEntry as string}).type;
   return { projectId: typeof input.id === "string" ? input.id.toLowerCase() : "", name: input.name as string, version: input.version as string, entries, defaultEntry: input.defaultEntry as string,
     ...(input.release === undefined ? {} : { release: parseProjectReleaseConfiguration(input.release, entries.map(entry => entry.entryId)) }),
@@ -147,7 +153,7 @@ export function readProjectManifest(value: unknown, children: Record<string, unk
 
 export function normalizeProjectEntry(value: unknown, field = "entry"): ProjectEntry {
   const item = record(value, field);
-  if (Object.keys(item).some((key) => !["entryId", "type", "name", "projectCard", "projectInfo", "root", "entry", "configuration", "folderContext", "schedulePresets", "webApp"].includes(key))) throw new Error(`${field} contains unsupported fields.`);
+  if (Object.keys(item).some((key) => !["entryId", "type", "name", "projectCard", "projectInfo", "root", "entry", "configuration", "folderContext", "schedulePresets", "webApp", "businessMethods"].includes(key))) throw new Error(`${field} contains unsupported fields.`);
   if (!isProjectEntryId(item.entryId)) throw new Error(`${field}.entryId must be an identifier and cannot use a reserved artifact or filesystem name.`);
   if (!isProjectKind(item.type)) throw new Error(`${field}.type must be workflow, bot, or kanban.`);
   if (typeof item.name !== "string" || !item.name.trim() || item.name.length > 256) throw new Error(`${field}.name is required.`);
@@ -166,7 +172,29 @@ export function normalizeProjectEntry(value: unknown, field = "entry"): ProjectE
   if (item.schedulePresets !== undefined && !Array.isArray(item.schedulePresets)) throw new Error(`${field}.schedulePresets must be an array.`);
   const webApp = item.webApp === undefined ? undefined : normalizeProjectWebApp(item.webApp);
   if (webApp && item.type !== "kanban") throw new Error("webApp requires a Kanban entry.");
-  return { ...(webApp ? { webApp } : {}), entryId: item.entryId, type: item.type, name: item.name.trim(), root, entry, ...(projectCard === undefined ? {} : { projectCard }), ...(item.projectInfo === undefined ? {} : { projectInfo: normalizeProjectInfo(item.projectInfo) }), ...(configuration === undefined ? {} : { configuration }), ...(item.folderContext === undefined ? {} : { folderContext: item.folderContext }), ...(item.schedulePresets === undefined ? {} : { schedulePresets: item.schedulePresets as unknown[] }) };
+  const businessMethods = item.businessMethods === undefined ? undefined : parseBusinessMethods(item.businessMethods);
+  if (businessMethods && item.type !== 'kanban') throw new Error('businessMethods requires a Kanban entry.');
+  return { ...(businessMethods && { businessMethods }), ...(webApp ? { webApp } : {}), entryId: item.entryId, type: item.type, name: item.name.trim(), root, entry, ...(projectCard === undefined ? {} : { projectCard }), ...(item.projectInfo === undefined ? {} : { projectInfo: normalizeProjectInfo(item.projectInfo) }), ...(configuration === undefined ? {} : { configuration }), ...(item.folderContext === undefined ? {} : { folderContext: item.folderContext }), ...(item.schedulePresets === undefined ? {} : { schedulePresets: item.schedulePresets as unknown[] }) };
+}
+
+function parseBusinessMethods(value: unknown): KanbanBusinessMethods {
+  const methods = Object.entries(record(value, 'businessMethods'));
+  if (methods.length > 64) throw new Error('A Kanban can declare up to 64 businessMethods.');
+  return Object.fromEntries(methods.map(([name, raw]) => {
+    const target = record(raw, `businessMethods.${name}`);
+    if (!/^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$/.test(name) || !isProjectEntryId(target.entryId)
+      || typeof target.entrypointId !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,99}$/.test(target.entrypointId)
+      || Object.keys(target).some(key => !['entryId', 'entrypointId'].includes(key))) throw new Error(`Invalid businessMethods.${name} mapping.`);
+    return [name, { entryId: target.entryId, entrypointId: target.entrypointId }];
+  }));
+}
+
+export function validateBusinessTargets(entries: readonly ProjectEntry[]): void {
+  for (const board of entries) for (const [method, target] of Object.entries(board.businessMethods ?? {})) {
+    if (!entries.some(entry => entry.entryId === target.entryId && entry.type === 'workflow')) {
+      throw new Error(`${board.entryId}.businessMethods.${method} requires a registered Workflow: ${target.entryId}.`);
+    }
+  }
 }
 
 export function selectProjectEntry<T extends { entryId: string }>(manifest: { entries: T[]; defaultEntry: string }, entryId = manifest.defaultEntry): T {

@@ -16,6 +16,7 @@ import {
 } from '@steamharness/kanban-project';
 import { projectParamValue, type Project, type ParamValues } from '../workflow-types';
 import { StateRevisions } from './state-revisions';
+import { createBoardPorts } from './board-ports';
 
 type Message = Record<string, any>;
 let frameContextMenu = false;
@@ -71,7 +72,7 @@ function request(message: Message): Promise<Message> {
   const requestId = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     const timeout = message.type === 'project-server-check' ? 180_000
-      : ['kanban-native', 'kanban-workflow-native'].includes(message.type) || ['entries.workflow', 'conversations.viewMessage'].includes(message.call?.operation) ? KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS
+      : ['kanban-native', 'kanban-workflow-native', 'kanban-board'].includes(message.type) || ['entries.workflow', 'entries.kanban', 'conversations.viewMessage'].includes(message.call?.operation) ? KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS
       : message.call?.operation?.startsWith('files.') ? 120_000 : 20_000;
     const timer = setTimeout(() => { pending.delete(requestId); reject(Object.assign(new Error(t("The request timed out. Check the current status.")), { code: 'KANBAN_BRIDGE_TIMEOUT' })); }, timeout);
     pending.set(requestId, { resolve, reject, timer }); host.postMessage({ projectUri: project?.uri, ...message, requestId });
@@ -112,12 +113,19 @@ function publishMethods(): void {
     if (connected && state && methodSession) host.postMessage({ type: 'kanban-method-state', nonce: state.preview.nonce, instanceId: methodSession.instanceId, ...methodSession.getState() });
   }, 50);
 }
+let methodDocument: string | undefined;
+function resetMethods(nonce: string) {
+  methodDocument = undefined;
+  methodSession?.close();
+  methodSession = createKanbanMethodSession({ nonce, getConfiguration: () => state?.configuration, getPresentation: () => ({ mode }), postMessage: message => frame.contentWindow?.postMessage(message, '*') });
+}
 function mountPreview(): void {
   frameContextMenu = false;
   if (!state) { return; }
   clearRunPorts();
-  clearTimeout(readyTimer); methodSession?.close(); pendingBridge = 0; previewKey = state.preview.url; configurationKey = '';
-  methodSession = createKanbanMethodSession({ nonce: state.preview.nonce, getConfiguration: () => state?.configuration, getPresentation: () => ({ mode }), postMessage: message => frame.contentWindow?.postMessage(message, '*') });
+  boardPorts.clear();
+  clearTimeout(readyTimer); pendingBridge = 0; previewKey = state.preview.url; configurationKey = '';
+  resetMethods(state.preview.nonce);
   element('preview-status').hidden = false; element('preview-status').dataset.error = 'false'; element('preview-status').querySelector('span:nth-child(2)')!.textContent = t("Loading Kanban"); element('retry-preview').hidden = true;
   readyTimer = setTimeout(() => { element('preview-status').dataset.error = 'true'; element('preview-status').querySelector('span:nth-child(2)')!.textContent = t("Failed to load Kanban"); element('retry-preview').hidden = false; }, 10_000);
   frame.setAttribute('sandbox', `allow-scripts allow-forms allow-downloads${state.preview.webApp ? ' allow-same-origin' : ''}`);
@@ -178,6 +186,7 @@ element('invoke-method').onclick = async () => { if (!connected || methodWorking
 };
 element('project-info').onclick = () => { if (project) { dialogs.projectInfo(project); } };
 const workflowPorts = new Map<string, { port: MessagePort; entryId: string; refresh(): void }>();
+const boardPorts = createBoardPorts(request,copyText,message => frame.contentWindow?.postMessage({...message,nonce:state?.preview.nonce},'*'));
 function clearRunPorts() {
   for (const { port } of workflowPorts.values()) port.close();
   workflowPorts.clear();
@@ -187,7 +196,7 @@ const themeRunViews = () => {
   for (const { port } of workflowPorts.values()) port.postMessage({ type: 'theme', theme: document.documentElement.dataset.theme });
 };
 new MutationObserver(themeRunViews).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message) {
+function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message, sendNative: typeof request) {
   if (typeof proof !== 'string' || typeof viewId !== 'string' || typeof entryId !== 'string' || workflowPorts.size >= 8) { port.close(); return; }
   const session = methodSession;
   let active = false, refreshing = false, dirty = false;
@@ -202,7 +211,7 @@ function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message) 
     if (message.type === 'copy') { await copyText(String(message.text)); return; }
     if (['aggregate-ready', 'project-configurations-ready', 'trace-active', 'file-icons', 'drop-target'].includes(message.type)) return;
     try {
-      const result = await request({ type: 'kanban-workflow-native', proof, viewId, message });
+      const result = await sendNative({ type: 'kanban-workflow-native', proof, viewId, message });
       if (session !== methodSession) return close();
       if (!active) {
         active = true;
@@ -227,8 +236,11 @@ function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message) 
 }
 window.addEventListener('message', event => {
   const message: Message = event.data;
+  if (message?.type === 'steamharness:board-connect' && event.ports[0] && event.source && event.source !== frame.contentWindow && event.source !== window.parent) {
+    void boardPorts.connect(event.source as Window,event.ports[0],message); return;
+  }
   if (message?.type === 'steamharness:workflow-native' && event.ports[0] && event.source && event.source !== frame.contentWindow && event.source !== window.parent) {
-    connectRunView(event.ports[0], message); return;
+    connectRunView(event.ports[0], message, boardPorts.forNative(event.source as Window)); return;
   }
   if (message?.type === 'steamharness:bot-native' && event.source && event.source !== frame.contentWindow && event.source !== window.parent
     && typeof message.proof === 'string' && typeof message.viewId === 'string' && ['resume', 'tool-policy'].includes(message.message?.type)) {
@@ -236,7 +248,7 @@ window.addEventListener('message', event => {
     const reply = (value: Message) => {
       if (generation === methodSession) source.postMessage({ type: 'steamharness:native-result', viewId: message.viewId, message: value }, '*');
     };
-    void request({ type: 'kanban-native', viewId: message.viewId, proof: message.proof, message: message.message })
+    void boardPorts.forNative(source)({ type: 'kanban-native', viewId: message.viewId, proof: message.proof, message: message.message })
       .then(result => { for (const item of result.messages) reply(item); })
       .catch(error => reply({ type: 'error', message: error.message, requestType: message.message.type, requestId: message.message.requestId, sessionId: message.message.sessionId }));
     return;
@@ -284,6 +296,10 @@ window.addEventListener('message', event => {
       if (document.activeElement === frame) host.keyboard?.forward(message.event);
       return;
     }
+    if (message.type === KANBAN_PREVIEW_READY_MESSAGE && typeof message.documentId === 'string') {
+      if (methodDocument && methodDocument !== message.documentId) resetMethods(state.preview.nonce);
+      methodDocument = message.documentId;
+    }
     methodSession?.receive(message); controls();
     if (message.type === KANBAN_PREVIEW_READY_MESSAGE || message.type === 'steamharness:kanban-method-catalog') { publishMethods(); }
     if (message.type === KANBAN_PREVIEW_READY_MESSAGE) { clearTimeout(readyTimer); element('preview-status').hidden = true; inject(); return; }
@@ -299,13 +315,35 @@ window.addEventListener('message', event => {
   }
   if (event.source !== null && event.source !== window.parent) { return; }
   if (!message || typeof message.type !== 'string') { return; }
+  if (boardPorts.receive(message)) return;
   if (message.type === 'kanban-workflow-changed' && state?.preview.nonce === message.nonce) {
+    boardPorts.broadcast({type:'steamharness:workflow-changed',entryId:message.entryId});
     frame.contentWindow?.postMessage({ type: 'steamharness:workflow-changed', entryId: message.entryId, nonce: message.nonce }, '*');
     for (const view of workflowPorts.values()) if (view.entryId === message.entryId) view.refresh();
     return;
   }
-  if (message.type === 'connection' && message.status === 'connected') clearRunPorts();
-  if (message.type === 'connection') for (const view of workflowPorts.values()) view.port.postMessage({ type: 'connection', status: message.status });
+  if (message.type === 'connection') {
+    connected = message.status === 'connected';
+    controls();
+    if (connected) {
+      clearRunPorts();
+      boardPorts.reconnect();
+      publishMethods();
+    } else {
+      dialogs.close();
+      for (const waiting of pending.values()) {
+        clearTimeout(waiting.timer);
+        waiting.reject(Object.assign(new Error(t("Connection interrupted.")), { code: 'KANBAN_BRIDGE_UNAVAILABLE' }));
+      }
+      pending.clear();
+      for (const call of methodCalls.values()) call.abort();
+    }
+    const event = {type:'steamharness:kanban-conversation-view-connection',status:message.status};
+    boardPorts.broadcast(event);
+    frame.contentWindow?.postMessage({...event,nonce:state?.preview.nonce},'*');
+    for (const view of workflowPorts.values()) view.port.postMessage({ type: 'connection', status: message.status });
+    return;
+  }
   if (message.type === 'kanban-method-invoke' && message.instanceId === methodSession?.instanceId) {
     const abort = new AbortController(); methodCalls.set(message.requestId, abort);
     void methodSession!.invoke({ instanceId: message.instanceId, configurationId: message.configurationId, method: message.method, args: message.args }, abort.signal)
@@ -319,7 +357,6 @@ window.addEventListener('message', event => {
     return;
   }
   if (message.requestId && pending.has(message.requestId)) { const waiting = pending.get(message.requestId)!; clearTimeout(waiting.timer); pending.delete(message.requestId); message.type === 'error' ? waiting.reject(Object.assign(new Error(message.message), { code: message.connectionError ? 'KANBAN_BRIDGE_UNAVAILABLE' : message.code })) : waiting.resolve(message); }
-  if (message.type === 'connection') { frame.contentWindow?.postMessage({type:'steamharness:kanban-conversation-view-connection',nonce:state?.preview.nonce,status:message.status},'*'); connected = message.status === 'connected'; controls(); if (connected) { publishMethods();  } else { dialogs.close(); for (const waiting of pending.values()) { clearTimeout(waiting.timer); waiting.reject(Object.assign(new Error(t("Connection interrupted.")), { code: 'KANBAN_BRIDGE_UNAVAILABLE' })); } pending.clear(); for (const call of methodCalls.values()) { call.abort(); } } }
   if (message.type === 'state') {
     if (!stateRevisions.accept(message)) return;
     if (message.serverInstanceId !== serverInstanceId) { state = undefined; previewKey = ''; authRevision = -1; }

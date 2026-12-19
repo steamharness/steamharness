@@ -68,6 +68,7 @@ export interface WebOptions { entryId?: string; accountKey?: string; workdir?: s
   openConversationView?: OpenConversationView;
   invokeEntry?(call: AggregateEntryCall): Promise<unknown>;
   openRunView?: OpenRunView;
+  boards?: import('./board-views').BoardViews;
   workflowChanged?(): void;
 }; projectDir: string; port?: number; dataDir?: string; theme?: 'auto' | 'light' | 'dark'; runtime?: Runtime; runtimePersistence?: RuntimePersistence; runtimePersistenceForEntry?(entryId: string): RuntimePersistence; host?: WebHostConfiguration; initialPlatform?: PlatformConnections;
   remoteViewer?: { userId: string; serverUrl: string; credentialOperations?: readonly BotCredentialUseOperation[] };
@@ -531,11 +532,15 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const schedule = scheduleKey && projectController && workflowHistory ? workflowScheduleHandler(project, projectController, workflowHistory,
     () => storageReady && !closing && !configurations.state.profilePolicy) : undefined;
   kanbanController = isKanban ? new KanbanController(project, runtime, storageDir, {
+    boards: options.remoteViewer ? undefined : options.mount?.boards,
+    userId: () => account.user?.userId,
     openRunView: options.mount?.openRunView && ((target, signal) => options.mount!.openRunView!({
       projectId: project.id, entryId: project.entryId, userId: account.user?.userId, signal }, target)),
     webAppBinding: () => webApps[project.entryId],
     webAppLogin: options.onWebAppLogin ? configuration => options.onWebAppLogin!(project.entryId, configuration) : undefined,
-    changed: broadcast, emit: message => { for (const client of clients) { client.write(`data: ${JSON.stringify(message)}\n\n`); } },
+    changed: broadcast, emit: (message, owner) => {
+      for (const client of clients) if (!owner || clientIds.get(client) === owner) client.write(`data: ${JSON.stringify(message)}\n\n`);
+    },
     connection: () => connection, log: message => process.stderr.write(`${redactProjectData(message, [...sensitiveTokens], false)}\n`),
   }) : undefined;
   if (kanbanController) kanbanController.configurationChanged(configurations.state);
@@ -1237,7 +1242,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
             'Content-Security-Policy': `sandbox allow-scripts; default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'` });
           response.end(html.replaceAll('__STEAMHARNESS_KANBAN_NONCE__', nonce)); return;
         }
-        const asset = await kanbanController?.preview.asset(url) ?? await resources.asset(url);
+        const asset = await kanbanController?.preview.asset(url)
+          ?? (kanbanController && await options.mount?.boards?.asset(kanbanController, url, request.method === 'GET' && request.headers['sec-fetch-dest'] === 'iframe'))
+          ?? await resources.asset(url);
         if (!asset) { json(response, 404, { message: 'Kanban asset not found.' }); return; }
         response.writeHead(200, asset.headers); response.end(request.method === 'HEAD' ? undefined : asset.content); return;
       }
@@ -1426,7 +1433,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const credentialAccess = previewCredentialKey ? sameHost && !!mount && typeof proof === 'string' && /^[a-f\d]{64}$/.test(proof)
             && timingSafeEqual(Buffer.from(proof), previewCredentialKey) : local;
           const operation = () => handleMessage(message, local && (!!artifactStore || message.type === 'bot-settings' && localBot), (credentialAccess || !!remoteCredentialHost) && !!credentialHost, page).then(value => { messages = value; });
-          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-takeover', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-method-state', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
+          const concurrent = ['stop', 'workflow-stop', 'bot-credential-input', 'bot-credentials-manage', 'navigate', 'conversation-takeover', 'resolve', 'ready', 'project-server-check', 'verify', 'logout', 'usage', 'resource', 'resource-data', 'resource-refresh', 'resource-select', 'resource-bridge', 'resource-method-state', 'resource-method-reply', 'resource-method-close', 'resource-kanban-diagnostics', 'kanban-bridge', 'kanban-board', 'kanban-method-state', 'kanban-method-reply', 'kanban-methods', 'kanban-diagnostics'].includes(message.type)
             || message.type === 'agent-command' && message.command?.type === 'cancel';
           const task = concurrent ? operation() : mutations.catch(() => undefined).then(operation);
           if (!concurrent) { mutations = task; }
@@ -1698,9 +1705,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         }
         check();
         return { close,
-          render: async proof => {
+          render: async (proof, depth) => {
             check();
-            return conversationViewHtml(path.join(cliRoot(), 'dist/web'), target.viewId, id, target.locale ?? locale(), !!target.submit, proof);
+            return conversationViewHtml(path.join(cliRoot(), 'dist/web'), target.viewId, id, target.locale ?? locale(), !!target.submit, proof, depth);
           },
           request: async (input: Message, native = false): Promise<Message[]> => {
             check();

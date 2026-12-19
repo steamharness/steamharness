@@ -16,7 +16,7 @@ import { build, transform } from "esbuild";
 import { BOT_MEMORY_CONFIGURATION_KEY, inspectLocalProjectStructure, inspectProjectAgentModelUsage, readProjectConfigurationDefinition } from "steamharness";
 import { inspectProjectScripts } from "steamharness/executor/rules";
 import { readProjectDeclarationFromDirectory, readProjectDocument } from "@steamharness/project-manifest/node";
-import { projectManifestForDistribution, projectEntryFilePath, PROJECT_RELEASE_BASE_DIRECTORY, PROJECT_RELEASE_DIRECTORY, PROJECT_RELEASE_FILE, releasePath, isForbiddenReleasePath, type ProjectDistributionMode, type ProjectEntryDeclaration, type ProjectReleaseManifest } from "@steamharness/project-manifest";
+import { projectManifestForDistribution, projectEntryFilePath, validateBusinessTargets, PROJECT_RELEASE_BASE_DIRECTORY, PROJECT_RELEASE_DIRECTORY, PROJECT_RELEASE_FILE, releasePath, isForbiddenReleasePath, type ProjectDistributionMode, type ProjectEntryDeclaration, type ProjectReleaseManifest } from "@steamharness/project-manifest";
 import { readProjectReleaseSync, releaseHash, releaseRegularFile, sealProjectRelease } from "@steamharness/project-manifest/release-node";
 import { parseConfigurationDefinition, type ProjectConfigurationDefinition } from "@steamharness/project-configuration";
 import { readProjectCardMetadata } from "@steamharness/project-card-metadata";
@@ -174,6 +174,7 @@ export async function buildProjectRelease(directory: string, options: ReleaseOpt
   try {
     const declaration = await readProjectDeclarationFromDirectory(root), config = declaration.release ?? {};
     const selected = declaration.entries.filter(entry => (config.entries ?? declaration.entries.map(item => item.entryId)).includes(entry.entryId));
+    validateBusinessTargets(selected);
     const defaultEntry = config.defaultEntry ?? declaration.defaultEntry;
     if (!selected.some(entry => entry.entryId === defaultEntry)) throw new Error("The release must include its defaultEntry.");
     const pkg = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
@@ -208,6 +209,11 @@ export async function buildProjectRelease(directory: string, options: ReleaseOpt
       const targetEntry = entry.type === "kanban" ? `${targetRoot}/index.html` : "index.mjs";
       await mkdir(path.join(stage, targetRoot), { recursive: true });
       const report = inspectLocalProjectStructure({ projectDir: root, entryId: entry.entryId, ...(override.entry ? { sourceEntry: override.entry } : {}) });
+      for (const board of selected) for (const [name, target] of Object.entries(board.businessMethods ?? {})) {
+        if (target.entryId === entry.entryId && !report.entrypoints?.some(operation => operation.id === target.entrypointId)) {
+          throw new Error(`Unknown operation for ${board.entryId}.businessMethods.${name}: ${target.entrypointId}`);
+        }
+      }
       let configuration: ProjectConfigurationDefinition | undefined;
       const configurationFile = override.configuration ?? entry.configuration;
       if (configurationFile) configuration = selectProfiles(parseConfigurationDefinition(JSON.parse(await readFile(releaseRegularFile(sourceRoot, configurationFile), "utf8"))), override.profiles);

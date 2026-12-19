@@ -1,9 +1,33 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { KANBAN_PREVIEW_READY_MESSAGE } from '@steamharness/kanban-project';
+import { createBoardPorts } from '../web/ui/board-ports';
 import type { ProjectServerIssue, ProjectServerState } from '../web/project-server-state';
 
 const cleanup: (() => void)[] = [];
+it('reconciles only a failed close on reconnect and never sends project messages as native input', async () => {
+  const sent: string[] = [];
+  let offline = false;
+  const ports = createBoardPorts(async ({message}) => {
+    sent.push(message.type);
+    if (offline) throw Object.assign(new Error('offline'), {code:'KANBAN_BRIDGE_UNAVAILABLE'});
+    return {value:{nonce:'nonce',ok:true}};
+  },async () => false,vi.fn());
+  const port = {postMessage:vi.fn(),close:vi.fn()} as unknown as MessagePort;
+  await ports.connect(window,port,{viewId:'view',proof:'proof'});
+  const deliver = (data:object) => port.onmessage!(new MessageEvent('message',{data:{nonce:'nonce',...data}}));
+  deliver({type:'kanban-native',message:{type:'resume'}});
+  deliver({type:'steamharness:kanban-bridge-request',requestId:'write',operation:'entries.kanban',
+    input:{entryId:'tasks',action:'call',method:'create',params:{},requestId:'write'}});
+  offline = true;
+  deliver({type:'steamharness:board-close'});
+  await new Promise(resolve => setTimeout(resolve,0));
+  offline = false; ports.reconnect();
+  await new Promise(resolve => setTimeout(resolve,0));
+  ports.reconnect();
+  expect(sent).toEqual(['connect','kanban-bridge','steamharness:board-close','steamharness:board-close']);
+  expect(port.close).toHaveBeenCalledOnce();
+});
 afterEach(() => {
   window.dispatchEvent(new Event('pagehide'));
   for (const dispose of cleanup.splice(0)) dispose();
