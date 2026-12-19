@@ -135,7 +135,8 @@ try {
     const checkNavigation = async () => {
       const inset = await page.locator('.lp-navigation').evaluate(nav =>
         nav.getBoundingClientRect().right - parseFloat(getComputedStyle(nav).paddingRight) - nav.querySelector('#lp-tab-chats').getBoundingClientRect().right);
-      assert.ok(Math.abs(inset) < 1, 'Bot chats is flush with the right edge of the navigation content');
+      assert.equal(await page.locator('#lp-tab-chats').textContent(), lang === 'zh-cn' ? 'Bot 工作台' : 'Bot Workbench');
+      assert.ok(Math.abs(inset) < 1, 'Bot Workbench is flush with the right edge of the navigation content');
       assert.equal(await page.locator('.lp-navigation button:not([role=tab]), .lp-chat-divider, .lp-chats [role=separator]').count(), 0);
     };
     const railLayout = panel => page.locator(`#lp-page-${panel} > aside`).evaluate(rail => {
@@ -380,7 +381,7 @@ try {
     assert.equal(await page.locator('.lp-chat-placeholder').isVisible(), false);
     await variant('review.code-workspace').click();
     await variant('team/other').click({button:'right'});
-    assert.deepEqual(await menuLabels(), [lang==='zh-cn'?'从 Bot 对话移除':'Remove from Bot chats']);
+    assert.deepEqual(await menuLabels(), [lang==='zh-cn'?'从 Bot 工作台移除':'Remove from Bot Workbench']);
     await page.evaluate(() => runChatAction('removeBot'));
     await variant('team/other').waitFor({state:'detached'});
     await page.setViewportSize({width: 520, height: 680});
@@ -438,9 +439,10 @@ try {
     assert.deepEqual(await page.evaluate(() => actions.at(-1).slice(0,3)), ['mount','file:///review.code-workspace',false]);
     assert.equal(await page.evaluate(() => actions.some(a=>a[0]==='new'||a[0]==='draft'||a[0]==='mount'&&a[2])),false);
     await page.evaluate(() => multiProject());
+    assert.equal(await page.locator('[data-key="chat:file:///multi"]').textContent(),lang==='zh-cn'?'Bot 工作台…':'Bot Workbench…');
     await page.locator('[data-key="chat:file:///multi"]').click();
     assert.equal(await page.locator('dialog[open]').count(),0);
-    assert.match(await page.evaluate(()=>botPick.items.find(item=>item.id==='beta').description),/加入 Bot 对话|Add to Bot chats/);
+    assert.equal(await page.evaluate(()=>botPick.items.find(item=>item.id==='beta').description),lang==='zh-cn'?'加入 Bot 工作台':'Add to Bot Workbench');
     await page.evaluate(()=>botPick.choose(botPick.items.find(item=>item.id==='beta')));
     await variant('multi').waitFor();
     assert.equal(await variant('multi').getAttribute('data-entry'),'beta');
@@ -448,7 +450,7 @@ try {
     await page.evaluate(() => libraryDetail('file:///multi'));
     await page.locator('[data-key="chat:file:///multi"]').click();
     assert.match(await page.evaluate(()=>botPick.items.find(item=>item.id==='beta').description),/打开对话|Open chat/);
-    assert.match(await page.evaluate(()=>botPick.items.find(item=>item.id==='alpha').description),/加入 Bot 对话|Add to Bot chats/);
+    assert.equal(await page.evaluate(()=>botPick.items.find(item=>item.id==='alpha').description),lang==='zh-cn'?'加入 Bot 工作台':'Add to Bot Workbench');
     await page.evaluate(()=>changeOwner());
     assert.equal(await page.evaluate(()=>!!window.botPick),false,'changing account closes the Bot picker');
     assert.deepEqual(errors, []);
