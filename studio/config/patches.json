@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "aefc91fba346a20fc8df670e510b519122333ae5",
+  "commit": "46f562f3d02a0b234fb5727f922a9267b62a0b54",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -278,6 +278,7 @@
     "0281-studio-keep-bot-chats-alive.patch": "eba877994dd89f3d8f3ccf9abcc4f3c85a2cb83dc5740b22888cbacdcc697753",
     "0282-studio-project-window-actions.patch": "0a3e607150c997d6582027dbc2d897f0cdb339d692e95b3c85dacb9f7557da14",
     "0283-studio-bot-chat-tools.patch": "4e5160ccf81a0fa39e983f7a34b409746a45f7a58c050ec3aee3288794ded988",
-    "0284-studio-choose-bots-for-chats.patch": "80b18c97936ac0ac55e3f473c3e90f6ae6552c3df4618358ca4bfcf873d7d442"
+    "0284-studio-choose-bots-for-chats.patch": "80b18c97936ac0ac55e3f473c3e90f6ae6552c3df4618358ca4bfcf873d7d442",
+    "0285-studio-inline-bot-picker.patch": "645d9924ade902f35b10f758043c9ba8d1d539a36d642d7d921181f72a54fd8a"
   }
 }
