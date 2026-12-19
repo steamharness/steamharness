@@ -1,0 +1,102 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index 04db9936ed8..9218feb3f86 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -29,6 +29,14 @@
+ .studio-launchpad .lp-chat-row button :is(.lp-chat-running,.lp-chat-background) { color: var(--vscode-charts-green); }
+ .studio-launchpad .lp-chat-row button .lp-chat-waiting { color: var(--vscode-editorWarning-foreground); }
+ .studio-launchpad .lp-chat-row button .lp-chat-failed { color: var(--vscode-errorForeground); }
++.studio-launchpad .lp-chat-row button .lp-chat-success { color: var(--vscode-testing-iconPassed,var(--vscode-charts-green)); }
++.studio-launchpad .lp-chat-row button :is(.lp-chat-timed_out,.lp-chat-interrupted) { color: var(--vscode-editorWarning-foreground); }
++.studio-launchpad .lp-chat-row button .lp-chat-aborted { color: var(--lp-muted); }
++@media (max-width: 1000px) {
++	.lp-chats[data-kind=workflow] :is(.lp-index-projects,.lp-index-builtin) .lp-purpose { display: none; }
++	.lp-chats[data-kind=workflow] .lp-chat-history { margin-inline-start: 6px; }
++	.studio-launchpad .lp-chats[data-kind=workflow] .lp-chat-row > .lp-chat-link { gap: 4px; padding-inline: 3px 6px; }
++}
+ .lp-chat-area { display: flex; position: relative; min-width: 0; min-height: 0; container: lp-chat-area / size; }
+ .lp-chat-body { flex: 1; display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); min-height: 0; min-width: 0; }
+ .lp-chat-tools { position: relative; width: clamp(300px,var(--preview-width,46%),100% - 360px); min-width: 0; min-height: 0; margin-inline-start: 1px; box-shadow: -1px 0 var(--lp-line); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 7a2fbf9b541..5a31c7109f3 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -23,14 +23,14 @@ import type { LaunchpadState } from './studioLaunchpadView.js';
+ 
+ interface Chat {
+ 	id: string; title: string; im: boolean; updatedAt: number; pinnedAt: number;
+-	status?: 'running' | 'waiting' | 'background' | 'failed'; executingUri?: string;
++	status?: 'running' | 'waiting' | 'background' | 'failed' | 'success' | 'aborted' | 'timed_out' | 'interrupted'; executingUri?: string;
+ }
+ interface Group { key: string; uris: string[]; projectId: string; entryId: string; sessions: Chat[]; unavailable?: boolean }
+ interface Catalogue { groups: Group[]; blocked: { uri: string; entryId?: string }[] }
+ interface Selection { key: string; uri: string; id?: string; visit: number; saved?: boolean; pending?: BotChatRequest }
+ interface BotCopy extends LaunchpadProject { group: Group; hostUri: string }
+ type ChatAction = 'rename' | 'pin' | 'export' | 'delete';
+-const active = (chat: Chat) => !!chat.status && chat.status !== 'failed';
++const active = (chat: Chat) => chat.status === 'running' || chat.status === 'waiting' || chat.status === 'background';
+ const maxIdleFrames = 3;
+ const recentChatCount = 5;
+ // History can be shared across editions. Joining a Bot is specific to one copy and entry.
+@@ -224,7 +224,11 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 				return;
+ 			}
+ 			const signature = JSON.stringify(result);
+-			if (!this.pending && signature === this.lastResult) { this.trimFrames(navigation); return; }
++			if (!this.pending && signature === this.lastResult) {
++				this.trimFrames(navigation);
++				for (const time of this.tree.querySelectorAll<HTMLTimeElement>('time[data-timestamp]')) { this.updateTime(time); }
++				return;
++			}
+ 			this.lastResult = signature;
+ 			this.blocked = result.blocked;
+ 			this.groups = result.groups.map(group => ({ ...group, sessions: group.sessions ?? this.groups.find(g => g.key === group.key)?.sessions ?? [] }));
+@@ -542,6 +546,13 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		if (previous) { this.tree.querySelector<HTMLElement>(`[data-chat-focus="${CSS.escape(previous)}"]`)?.focus({ preventScroll: true }); }
+ 	}
+ 
++	private updateTime(time: HTMLTimeElement): void {
++		const t = this.t;
++		const minutes = Math.max(0, Math.floor((Date.now() - Number(time.dataset.timestamp)) / 60000));
++		const label = minutes < 1 ? t('Now', '刚刚') : minutes < 60 ? minutes + t('m', '分') : minutes < 1440 ? Math.floor(minutes / 60) + t('h', '小时') : Math.floor(minutes / 1440) + t('d', '天');
++		if (time.textContent !== label) { time.textContent = label; }
++	}
++
+ 	private row(copy: BotCopy, chat: Chat, shortcut = false): HTMLElement {
+ 		const group = copy.group;
+ 		const t = this.t;
+@@ -562,20 +573,27 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		if (chat.im && !shortcut) { open.append(element('small', '', t('IM · Read-only', 'IM · 只读'))); }
+ 		if (chat.status) {
+ 			const [glyph, label] = { running: ['loading', t('Running', '正在运行')], waiting: ['question', t('Waiting for input', '待处理')],
+-				background: ['server-process', t('Background task', '后台任务')], failed: ['error', t('Failed', '失败')] }[chat.status];
+-			const status = icon(glyph); status.classList.add(`lp-chat-${chat.status}`); status.title = label; open.ariaLabel = `${open.title} · ${label}`; open.append(status);
+-		} else if (chat.updatedAt) {
+-			const minutes = Math.max(0, Math.floor((Date.now() - chat.updatedAt) / 60000));
+-			const time = minutes < 1 ? t('Now', '刚刚') : minutes < 60 ? minutes + t('m', '分') : minutes < 1440 ? Math.floor(minutes / 60) + t('h', '小时') : Math.floor(minutes / 1440) + t('d', '天');
+-			open.append(element('time', '', time));
++				background: ['server-process', t('Background task', '后台任务')], failed: ['error', t('Failed', '失败')],
++				success: ['pass', t('Completed', '已完成')], aborted: ['debug-stop', t('Stopped', '已停止')],
++				timed_out: ['watch', t('Timed out', '已超时')], interrupted: ['debug-disconnect', t('Interrupted', '已中断')] }[chat.status];
++			const status = icon(glyph); status.classList.add(`lp-chat-${chat.status}`); status.title = label; open.ariaLabel = `${open.title} · ${label}`;
++			if (this.workflow) { text.before(status); } else { open.append(status); }
++		}
++		if (chat.updatedAt && (this.workflow || !chat.status)) {
++			const time = element('time');
++			time.dataset.timestamp = String(chat.updatedAt);
++			this.updateTime(time);
++			open.append(time);
+ 		}
+ 		row.append(open);
+ 		const menu = (origin: HTMLElement, point?: { x: number; y: number }) => {
+ 			const membership = this.joined;
+-			const action = (id: ChatAction, label: string) => toAction({ id: `studio.${this.workflow ? 'workflowRun' : 'botChat'}.${id}`, label, run: () => {
++			const canDelete = (item: Chat) => !this.workflow || !active(item);
++			const action = (id: ChatAction, label: string) => toAction({ id: `studio.${this.workflow ? 'workflowRun' : 'botChat'}.${id}`, label, enabled: id !== 'delete' || canDelete(chat), run: () => {
+ 				const current = this.groups.find(g => g.key === group.key && !g.unavailable && g.uris.includes(copy.hostUri));
+ 				const target = current?.sessions.find(item => item.id === chat.id);
+ 				if (!this.visible || this.joined !== membership || !current || !target || target.im && id !== 'export') { return; }
++				if (id === 'delete' && !canDelete(target)) { return; }
+ 				if (id === 'pin' && !!target.pinnedAt !== !!chat.pinnedAt) { return; }
+ 				return this.open(current, copy.hostUri, target, id);
+ 			} });
