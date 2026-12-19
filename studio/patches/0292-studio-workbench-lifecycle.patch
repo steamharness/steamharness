@@ -1,0 +1,138 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+index dc1ef7a7d80..d27c0370bb2 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+@@ -70,11 +70,11 @@ export class BotChatFrame extends Disposable {
+ 			} else if (kind === 'workflow') {
+ 				// A fresh Workflow opens its parameter form without creating a run.
+ 				if (message?.type !== 'workflow-workbench' || message.id !== undefined && (typeof message.id !== 'string' || !isUUID(message.id))) { return; }
+-				this.busy = message.busy === true;
+ 			} else {
+ 				if (message?.type !== 'workflow-bot-chat' || typeof message.id !== 'string' || !isUUID(message.id)) { return; }
+ 				if (!this.ready && target.conversationId && message.id !== target.conversationId) { return; }
+ 			}
++			this.busy = kind !== 'kanban' && message.busy === true;
+ 			this.deadline.cancel();
+ 			this.ready = true;
+ 			if (this.flushRequest && this.flushRequest.id === message.flushed) { this.flushRequest.done(true); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 1b0d95543f8..c7c61dbb8db 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -129,10 +129,9 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	private fingerprint = '';
+ 	private version = 0;
+ 	private navigation = 0;
+-	private reading = false;
+-	private dirty = false;
++	private reading?: { again: boolean };
+ 	private loaded = false;
+-	private boardListFailed = false;
++	private listFailed = false;
+ 	private selected?: Selection;
+ 	private pending?: { uri: string; entryId?: string };
+ 	private lastResult = '';
+@@ -207,8 +206,10 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		}
+ 		if (this.addBot.getAttribute('aria-expanded') === 'true' && (!visible || owner !== this.owner || state.libraryPreview || state.libraryLoading)) { this.commandCenter.close(); }
+ 		if (owner !== this.owner || state.libraryPreview || state.libraryLoading) {
++			// Do not serialize a new account's reads behind work that belongs to a retired scope.
++			this.reading = undefined;
+ 			this.owner = owner; this.version++; this.navigation++; this.frames.clearAndDisposeAll(); this.selected = this.pending = undefined;
+-			this.groups = []; this.blocked = []; this.loaded = false; this.boardListFailed = false; this.projects.clear(); this.linked.clear(); this.expandedHistory = false;
++			this.groups = []; this.blocked = []; this.loaded = false; this.listFailed = false; this.projects.clear(); this.linked.clear(); this.expandedHistory = false;
+ 			this.expansion.clear(); this.filteredExpansion.clear(); this.search.value = ''; this.filter = 'all'; this.filterButton.removeAttribute('aria-pressed');
+ 			this.lastResult = this.fingerprint = ''; this.render(); this.empty();
+ 		}
+@@ -257,9 +258,9 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 
+ 	async refresh(): Promise<void> {
+ 		if (!this.visible || this._store.isDisposed) { return; }
+-		if (this.reading) { this.dirty = true; return; }
++		if (this.reading) { this.reading.again = true; return; }
+ 		const version = this.version, navigation = this.navigation;
+-		this.reading = true;
++		const reading = this.reading = { again: false };
+ 		try {
+ 			const targets = [...this.projects].flatMap(([uri, p]) => workbenchEntries(p, this.kind)
+ 				.filter(entry => this.isJoined(p, entry.entryId))
+@@ -267,12 +268,11 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			const result = targets.length ? await this.commands.executeCommand<Catalogue>(this.config.list, this.owner, targets).catch(() => undefined) : { groups: [], blocked: [] };
+ 			if (this._store.isDisposed || version !== this.version || !this.visible) { return; }
+ 			if (!result) {
+-				// Boards have no history poll. Keep the current page and pending selection available for a retry.
+-				if (this.board) { this.boardListFailed = true; this.lastResult = ''; this.render(); }
+-				else if (!this.loaded) { this.tree.replaceChildren(button(this.labels.retry, 'refresh', () => void this.refresh())); }
++				// Keep both the current page and the requested selection while the catalogue is unavailable.
++				if (!this.listFailed) { this.listFailed = true; this.lastResult = ''; this.render(); }
+ 				return;
+ 			}
+-			this.boardListFailed = false;
++			this.listFailed = false;
+ 			const signature = JSON.stringify(result);
+ 			if (!this.pending && signature === this.lastResult) {
+ 				this.trimFrames(navigation);
+@@ -310,8 +310,10 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			}
+ 			if (!this.selected) { this.empty(); }
+ 		} finally {
+-			this.reading = false;
+-			if (this.dirty && !this._store.isDisposed) { this.dirty = false; this.reload.schedule(); }
++			if (this.reading === reading) {
++				this.reading = undefined;
++				if (reading.again && this.visible && !this._store.isDisposed) { this.reload.schedule(); }
++			}
+ 		}
+ 	}
+ 
+@@ -533,7 +535,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const filtered = !!query || this.filter !== 'all';
+ 		const previous = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.chatFocus : undefined;
+ 		const nodes = document.createDocumentFragment();
+-		if (this.boardListFailed) { nodes.append(button(this.labels.retry, 'refresh', () => void this.refresh())); }
++		if (this.listFailed) { nodes.append(button(this.labels.retry, 'refresh', () => void this.refresh())); }
+ 		const expansion = filtered ? this.filteredExpansion : this.expansion;
+ 		const copies = this.copies();
+ 		const selection = copies.find(p => this.isSelected(p));
+@@ -721,6 +723,19 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		void this.open(group, uri, this.cached(group, uri) ? undefined : latestChat([group], uri)?.chat);
+ 	}
+ 
++	private dispatchHistory(target: Selection, request: BotChatRequest): void {
++		// An initial selection can finish in a parked page. Menu commands belong to one foreground visit.
++		if (request.action !== 'open' && (!this.visible || this.selected !== target || this.navigation !== target.visit)) { return; }
++		const group = this.groups.find(g => g.key === target.key && !g.unavailable && g.uris.includes(target.uri));
++		const chat = group?.sessions.find(item => item.id === request.id);
++		if (!chat || chat.executingUri && chat.executingUri !== target.uri) { return; }
++		if (request.action === 'open' && chat.id === target.id) { return; }
++		if (chat.im && request.action !== 'open' && request.action !== 'export') { return; }
++		if (request.action === 'pin' && !!chat.pinnedAt === request.pinned) { return; }
++		if (request.action === 'delete' && this.workflow && active(chat)) { return; }
++		this.frames.get(target)?.post(request);
++	}
++
+ 	private async open(group: Group, requested: string, chat?: Chat, action?: ChatAction): Promise<void> {
+ 		const uri = chat?.executingUri ?? requested;
+ 		if (!this.visible || this._store.isDisposed || group.unavailable || !this.projects.has(uri) || !group.uris.includes(uri)) { return; }
+@@ -740,10 +755,11 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			const saved = await frame.flush();
+ 			if (visit !== this.navigation || this.frames.get(target) !== frame) { return; }
+ 			if (!saved) { this.notifications.warn(this.t('The draft is not saved yet. Try again.', '草稿尚未保存，请稍后重试。')); return; }
+-			frame.post(request);
++			this.dispatchHistory(target, request);
+ 			return;
+ 		}
+ 		if (chat) { target.pending = this.workflow || action || chat.id !== target.id ? request : undefined; }
++		else if (target.pending?.action !== 'open') { target.pending = undefined; }
+ 		this.placeholder.hidden = false;
+ 		this.placeholder.replaceChildren(element('span', '', this.labels.loading));
+ 		if (frame) { frame.setVisible(true); return; }
+@@ -753,7 +769,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			const changed = target.id !== id;
+ 			target.id = id;
+ 			const pending = target.pending; target.pending = undefined;
+-			if (pending && (pending.action !== 'open' || pending.id !== id)) { this.frames.get(target)?.post(pending); }
++			if (pending) { this.dispatchHistory(target, pending); }
+ 			if (this.selected === target) {
+ 				this.placeholder.hidden = true;
+ 				if (changed) { this.render(); }
