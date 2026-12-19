@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {register} from 'tsx/esm/api';
+import {chromium} from '../upstream/vscode/node_modules/playwright/index.mjs';
+
+register();
+const home=await mkdtemp(path.join(tmpdir(),'workflow-bot-ui-'));
+process.env.HOME=process.env.USERPROFILE=home;
+process.env.STEAMHARNESS_CLI_AUTH_DIR=path.join(home,'auth');
+const {startWebServer}=await import('../../cli/src/__tests__/web-test-storage.ts');
+const {offlineModel}=await import('../../cli/src/__tests__/offline-model.ts');
+const projectDir=process.env.STEAMHARNESS_TEST_PROJECT || path.resolve(import.meta.dirname,'../examples/workflow-bot');
+const screenshot=process.env.STEAMHARNESS_BOARD_SCREENSHOT;
+const modelCalls=[],errors=[];
+const model=await offlineModel(body=>{
+  const index=body.messages.findLastIndex(item=>item.role==='user');
+  const text=JSON.stringify(body.messages[index]?.content);
+  modelCalls.push(text);
+  if(body.messages.slice(index+1).some(item=>item.role==='tool'))return 'Final copy confirmed.';
+  if(text.includes('Confirm final'))return {tool:'confirm_copy',args:{text:'Registration opens on Friday at 9 am.'}};
+  if(text.includes('Registration'))return 'Specify when registration opens.';
+  return 'Replace soon with a specific time.';
+});
+model.settings.agent.permissionPolicy='workspace';
+let app,browser,page;
+try {
+  app=await startWebServer({projectDir,entryId:'editorial',dataDir:home,host:{surface:'editor',userSettings:model.settings}});
+  browser=await chromium.launch({headless:true,executablePath:process.env.STEAMHARNESS_TEST_CHROMIUM});
+  const context=await browser.newContext({viewport:{width:1150,height:760}});
+  context.setDefaultTimeout(15000);
+  context.on('page',tab=>tab.on('pageerror',error=>errors.push(error.message)));
+  page=await context.newPage();await page.goto(app.url);
+  const card=page.locator('#run-output .resource-card[data-card-id^="bot:"]');
+  const start=async text=>{
+    await page.locator('#workflow-form[aria-busy=false]').waitFor();
+    await page.locator('#run').click();
+    await page.locator('#run-output').filter({hasText:text}).waitFor();
+    await card.waitFor();
+    assert.equal(context.pages().length,1);
+    return card.getAttribute('data-card-id');
+  };
+  const next=async id=>{
+    await page.locator('#new').click();
+    const operation=page.locator(`[data-entrypoint="${id}"]`);
+    await operation.waitFor();
+    if(!await operation.evaluate(el=>el.open))await operation.locator('summary').click();
+  };
+  const open=async()=>{
+    const [tab]=await Promise.all([context.waitForEvent('page'),card.locator('.resource-target').click()]);
+    await tab.locator('#message').waitFor();
+    const target=new URL(tab.url());
+    assert.equal(target.pathname,'/entries/reviewer/');
+    assert.equal('bot:'+target.searchParams.get('conversationId'),await card.getAttribute('data-card-id'));
+    assert.equal(target.searchParams.get('createConversation'),null);
+    return tab;
+  };
+  const first=await start('Replace soon with a specific time.');
+  await page.reload();await card.waitFor();
+  assert.equal(await card.getAttribute('data-card-id'),first);
+  const original=await open();
+  await original.getByText('Replace soon with a specific time.',{exact:true}).first().waitFor();
+  await original.close();
+  await next('dispatch');
+  const background=await start(/news-01 · (accepted|queued)/);
+  assert.notEqual(background,first);
+  const submitted=await open();
+  await submitted.getByText('Specify when registration opens.',{exact:true}).first().waitFor();
+  await submitted.close();
+  const count=modelCalls.length;
+  await next('check');
+  assert.equal(await start('Specify when registration opens.'),background);
+  assert.equal(modelCalls.length,count);
+  await next('review');
+  await page.locator('#workflow-param-text').fill('Confirm final wording: Registration opens on Friday at 9 am.');
+  const pending=await start('Awaiting confirmation');
+  assert.notEqual(pending,first);
+  assert.equal(await page.locator('#run-prompt .prompt-primary').count(),0);
+  if(screenshot)await page.screenshot({path:screenshot+'.png'});
+  const review=await open();
+  await review.locator('.prompt-primary:visible').waitFor();
+  if(screenshot)await review.screenshot({path:screenshot+'.review.png'});
+  await review.locator('.prompt-primary:visible').click();
+  await review.getByText('Final copy confirmed.',{exact:true}).first().waitFor();
+  await review.close();
+  await page.reload();await card.waitFor();
+  const reopened=await open();
+  await reopened.getByText('Final copy confirmed.',{exact:true}).first().waitFor();
+  assert.equal(modelCalls.length,count+2);
+  await page.setViewportSize({width:390,height:780});
+  await page.locator('html').evaluate(el=>el.dataset.theme='dark');
+  await card.scrollIntoViewIfNeeded();
+  assert.ok(await card.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+  if(screenshot)await page.screenshot({path:screenshot+'.mobile.png'});
+  assert.deepEqual(errors,[]);
+  console.log('PASS independent ask, saved Bot card, background receipt and lookup, native confirmation, reload, narrow dark layout');
+} catch(error) {
+  for(const tab of page?.context().pages() ?? [])console.error((await tab.locator('body').innerText({timeout:1000}).catch(()=>'' )).slice(-1000));
+  throw error;
+} finally {
+  await browser?.close();await app?.close();await model.close();await rm(home,{recursive:true,force:true,maxRetries:5});
+}

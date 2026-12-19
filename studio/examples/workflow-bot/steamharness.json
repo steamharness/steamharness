@@ -1,0 +1,13 @@
+{
+  "id": "31c31628-9b5b-49ec-a726-b669bc31347c",
+  "name": "Workflow · Bot",
+  "version": "0.1.0",
+  "projectCard": { "icon": "file-text", "iconColor": "#ffffff", "iconBackgroundColor": "#334155" },
+  "defaultEntry": "editorial",
+  "entries": [
+    { "entryId": "editorial", "name": "Editorial review", "type": "workflow", "root": ".", "entry": "index.ts",
+      "projectCard": { "icon": "workflow", "iconColor": "#ffffff", "iconBackgroundColor": "#2563eb" } },
+    { "entryId": "reviewer", "name": "Copy editor", "type": "bot", "root": ".", "entry": "reviewer.ts",
+      "projectCard": { "icon": "bot", "iconColor": "#ffffff", "iconBackgroundColor": "#0f766e" } }
+  ]
+}
