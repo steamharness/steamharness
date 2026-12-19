@@ -2,12 +2,13 @@ import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtemp, mkdir, readFile, writeFile, rm, symlink, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { buildProjectTemplateBundle } from '../scripts/project-template-bundle.mjs';
 import { IMPORTED_PROJECTS_KEY } from '../extensions/studio-workstation/src/projects.ts';
 
 const require = createRequire(import.meta.url);
@@ -62,6 +63,72 @@ async function fixture(t, services) {
 const ids = ['294b1eec-23fa-42cf-9fd3-2417f71c0570', '615e6cf6-b40a-456a-8d19-b71c63454c7a', '4d8d3580-6356-42b1-a8f0-2a14b0a7b955'];
 const manifest = id => ({ id, name: 'Notes', version: "0.1.0",  defaultEntry:'main',entries:[{entryId:'main',type:'workflow',name:'Main',root:'.',entry:'index.ts'}],projectInfo:{ localizedNames:{en:'English notes','zh-cn':'Chinese notes'} }  });
 const saveManifest = (directory, value) => writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify(value));
+
+test('the managed launchpad creates importable starter projects outside account storage with no open editor folder', async t => {
+  const f = await fixture(t);
+  const { register } = await import('tsx/esm/api');
+  t.after(register());
+  const { projectTemplatesRuntime, defaultProjectParentDirectory } = await import('../extensions/studio-workstation/src/project-create-node.ts');
+  const userHome = await realpath(f.outside);
+  t.mock.method(os, 'homedir', () => userHome);
+  const home = path.join(userHome, '.steamharness', 'accounts', 'one', 'projects', 'assistant');
+  const workdir = path.join(home, 'builds', 'one');
+  await mkdir(workdir, { recursive: true });
+  const extension = f.workdir;
+  await buildProjectTemplateBundle(path.resolve('vendor/project-templates'), path.join(extension, 'dist/project-templates.mjs'));
+  await writeFile(path.join(extension, 'dist/project-template-versions.json'), JSON.stringify({ harness: '1.2.3', cli: '1.2.3' }));
+  const projectCreation = { ...projectTemplatesRuntime(extension, 'en'), parentDirectory: defaultProjectParentDirectory() };
+  const expected = path.join(userHome, 'Documents', 'steamharness-projects');
+  assert.equal(projectCreation.parentDirectory, expected);
+  f.vscode.workspace.workspaceFolders = [];
+  const scope = { standalone: true, workdir, roots: [{ name: 'Assistant', uri: f.uri(workdir).toString(), folderPath: workdir }] };
+  const context = { globalState: { get: key => f.state.get(key), update: async (key, value) => f.state.set(key, value) } };
+  const { createStudioControlHandler } = load(hostCode, f.vscode);
+  const execute = createStudioControlHandler(scope, f.controller.signal, context, { projectCreation }, home, true);
+  const state = await execute('studio.state.get', {}, 'auto');
+  assert.equal(state.workdir, home);
+  assert.equal(state.projectCreation.parentDirectory, expected);
+  const starters = Array.from(state.projectCreation.templates, template => template.id);
+  assert.deepEqual(starters.sort(), ['bot-llm', 'bot-starter', 'kanban-starter', 'workflow-starter']);
+  const input = { name: 'notes', templateId: 'kanban-starter' };
+  const create = (extra = {}, policy = 'auto') => execute('studio.project.create', { ...input, ...extra }, policy);
+  await assert.rejects(create({}, 'read-only'), /Read-only/);
+  await assert.rejects(create({}, 'workspace'), /registered workspace/);
+  await assert.rejects(create({ templateId: 'workflow-hello' }), /starter template/);
+  await assert.rejects(create({ parentDirectory: '.' }), /existing parent folder/);
+  await assert.rejects(create({ parentDirectory: home }), /private storage/);
+  await assert.rejects(create({ parentDirectory: workdir }, 'workspace'), /private storage/);
+  const alias = path.join(userHome, 'private-alias');
+  await symlink(home, alias, 'junction');
+  await assert.rejects(create({ parentDirectory: alias }), /private storage/);
+  await assert.rejects(create({ name: '../escape' }), /valid as a folder/);
+  await assert.rejects(readFile(path.join(expected, 'notes', 'steamharness.json')), { code: 'ENOENT' });
+  for (const templateId of starters) {
+    const project = await create({ templateId, name: templateId });
+    assert.equal(project.created, true);
+    assert.equal(project.projectDir, path.join(expected, templateId));
+    const folder = project.projectDir;
+    const entries = await execute('studio.entries.get', { projectDir: folder }, 'auto');
+    assert.equal(entries.projectId, project.projectId);
+    assert.equal(entries.entries[0].type, project.projectType);
+    assert.equal(entries.entries[0].entry, project.entryFile);
+    const pkg = JSON.parse(await readFile(path.join(folder, 'package.json'), 'utf8'));
+    assert.equal(pkg.devDependencies.steamharness, '1.2.3');
+    assert.equal(f.state.get(IMPORTED_PROJECTS_KEY).length, 0);
+    await assert.rejects(create({ templateId, name: templateId }), /already exists/);
+  }
+  const { projectDir, projectId } = await create({ parentDirectory: f.linked });
+  assert.equal(projectDir, path.join(await realpath(f.linked), 'notes'));
+  assert.equal((await execute('studio.project.import', { projectDir, projectId }, 'auto')).imported, true);
+  assert.equal(f.state.get(IMPORTED_PROJECTS_KEY).length, 1);
+  f.vscode.workspace.workspaceFolders = [{ name: 'Other', uri: f.uri(f.workdir) }];
+  await assert.rejects(create(), /workspace is no longer available/);
+  f.vscode.workspace.workspaceFolders = [];
+  f.vscode.workspace.isTrusted = false;
+  await assert.rejects(create(), /Trust the current workspace/);
+  f.controller.abort();
+  await assert.rejects(create(), { name: 'AbortError' });
+});
 
 test('entry queries return the aggregate registrations and reject removed operations', async t => {
   const f=await fixture(t);await saveManifest(f.workdir,manifest(ids[0]));

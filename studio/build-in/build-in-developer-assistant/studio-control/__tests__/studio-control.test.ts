@@ -23,7 +23,7 @@ describe("Studio Control workflow", () => {
     const { executor } = await import("../index");
     expect(executor.entrypoints?.map(entry => entry.id)).toEqual([
       "search_store_projects", "get_store_project", "get_store_status", "download_store_project", "update_store_project", "publish_store_project",
-      "get_configurations", "manage_configurations", "open_configurations", "studio_state", "get_entries", "import_local_project", "open_file", "get_kanban_diagnostics", "get_diagnostics", "set_theme", "open_terminal", "show_view",
+      "get_configurations", "manage_configurations", "open_configurations", "studio_state", "get_entries", "create_local_project", "import_local_project", "open_file", "get_kanban_diagnostics", "get_diagnostics", "set_theme", "open_terminal", "show_view",
     ]);
   });
 
@@ -40,6 +40,8 @@ describe("Studio Control workflow", () => {
     ["open_configurations", {input:JSON.stringify({storage:"local",projectDir:"/workspace"})}, "studio.configurations.open", {storage:"local",projectDir:"/workspace"}],
     ["get_kanban_diagnostics", {input:JSON.stringify({projectDir:"/workspace",entryId:"map-2d"})}, "studio.kanban.diagnostics", {projectDir:"/workspace",entryId:"map-2d"}],
     ["studio_state", {}, "studio.state.get", {}],
+    ["create_local_project", { name: " notes ", templateId: "kanban-starter" }, "studio.project.create", { name: "notes", templateId: "kanban-starter" }],
+    ["create_local_project", { name: "agent", templateId: "bot-starter", parentDirectory: " /projects " }, "studio.project.create", { name: "agent", templateId: "bot-starter", parentDirectory: "/projects" }],
     ["get_entries", {}, "studio.entries.get", {}],
     ["get_entries", { projectDir: "" }, "studio.entries.get", {}],
     ["get_entries", { projectDir: " projects/notes " }, "studio.entries.get", { projectDir: "projects/notes" }],

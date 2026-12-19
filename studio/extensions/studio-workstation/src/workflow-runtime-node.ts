@@ -15,7 +15,7 @@ import { startLegacyLocalFrame } from './workflow-legacy-frame';
 import { readUserSettings, USER_PERMISSION_SETTING } from './user-settings';
 import type { AccountController } from './workflow-auth';
 import { assistantDependencySources, prepareAssistantApplication, prepareAnalysisApplication, prepareBuiltinApplication, ANALYSIS_PROJECT_ID } from './assistant-application';
-import { assistantWorkspaceAvailable, createAssistantProject, DEVELOPER_ASSISTANT_PROJECT_ID } from './assistant-workspace';
+import { assistantResourceProjects, assistantWorkspaceAvailable, createAssistantProject, DEVELOPER_ASSISTANT_PROJECT_ID } from './assistant-workspace';
 import type { Project } from './workflow-types';
 import { createStudioControlHandler, STUDIO_CONTROL_ENTRY_ID, studioControlWorkspaceAvailable } from './studio-control';
 import type { StoreControlServices } from './services/store-control';
@@ -642,14 +642,23 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         const trustedAnalysis = builtin && project.id === ANALYSIS_PROJECT_ID &&
           projectDirectory === await realpath(await analysisDirectory(scope.data));
         const assistantAggregate = project.entries.some(entry => entry.entryId === STUDIO_CONTROL_ENTRY_ID && entry.type === 'workflow');
+        const resources = trustedAssistant ? assistantResourceProjects(options?.resourceProjects) : undefined;
         if (trustedAssistant && (project.assistant || assistantAggregate)) {
           const directory = project.assistant ? await assistantDirectory() : project.folderPath;
           const assistantScope = (managedWorkspace ? workspaceAssistant : assistant) ?? { workdir: directory, roots };
-          // The launchpad shares the standalone assistant's managed home. Its control
-          // handler still checks real workspace roots on every editor operation.
-          if (!(managedWorkspace && !roots.length) && !studioControlWorkspaceAvailable(assistantScope, roots)) { throw new Error(t('Studio Control workspace is no longer available.')); }
-          bridge = await startStudioControlBridge(createStudioControlHandler(assistantScope, runSignal, context, configurationService,
-            projectHome && await realpath(projectHome)), runSignal);
+          const launchpad = managedWorkspace && !!options?.embedded && !vscode.workspace.workspaceFolders?.length;
+          if (!launchpad && !studioControlWorkspaceAvailable(assistantScope, roots)) { throw new Error(t('Studio Control workspace is no longer available.')); }
+          bridge = await startStudioControlBridge(createStudioControlHandler(assistantScope, runSignal, context, {
+            ...configurationService, projectCreation: {
+              parentDirectory: defaultProjectParentDirectory(), templates: templates.templates,
+              create: async (input, signal) => {
+                const created = await templates.create(input, signal);
+                signal.throwIfAborted();
+                resources!.created(created.directory);
+                return created;
+              },
+            },
+          }, projectHome && await realpath(projectHome), launchpad), runSignal);
           studioControl = { url: bridge.url, token: bridge.token, mcpServer: JSON.stringify({
             id: 'workflow-studio', command: [runtime.nodePath, (await resolveProjectCli(directory)).entry, 'mcp', directory, '--entry', STUDIO_CONTROL_ENTRY_ID],
             environment: { PATH: nodeRuntimeEnvironment(runtime).PATH!, ...createProjectCliEnvironment({}, undefined, runtime, authRoot), STEAMHARNESS_LOCAL_ACCOUNT_KEY: scope.workspace?.owner ?? 'local', ...(runtime.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
@@ -820,6 +829,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         void session.closed.then(() => { accountChanged.dispose(); webAppErrors?.dispose(); webAppLogin?.dispose(); });
         const sessionBridge = bridge;
         void session.closed.then(() => sessionBridge?.close());
+        if (resources) session.updateResourceProjects = resources.bind(session.updateResourceProjects);
         try { if (options?.resourceProjects) session.updateResourceProjects(options.resourceProjects); }
         catch (error) { await session.close(); throw error; }
         if (assistant || session.ready.project.entries.some(entry => entry.type === 'kanban')) {

@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import path from 'node:path';
-import { realpath, stat } from 'node:fs/promises';
+import { lstat, realpath, stat } from 'node:fs/promises';
+import type { CreatedProject, ProjectCreationInput, StartTemplate } from './start-page-types';
 import type { AssistantWorkspaceFolder, Project } from './workflow-types';
 import { projectId, rememberImportedProjects, rememberProjects } from './projects';
 import { readProjectHistory, updateProjectHistory } from './project-history';
@@ -18,7 +19,7 @@ const views: Record<string, string> = {
   'source-control': 'workbench.view.scm', terminal: 'workbench.action.terminal.focus',
   assistant: 'studio.openAssistant',
 };
-const operations = ['studio.configurations.get', 'studio.configurations.manage', 'studio.configurations.open', 'studio.state.get', 'studio.entries.get', 'studio.project.import', 'studio.file.open', 'studio.diagnostics.get', 'studio.kanban.diagnostics', 'studio.theme.set', 'studio.terminal.open', 'studio.view.show', ...Object.keys(storeOperations)];
+const operations = ['studio.configurations.get', 'studio.configurations.manage', 'studio.configurations.open', 'studio.state.get', 'studio.entries.get', 'studio.project.create', 'studio.project.import', 'studio.file.open', 'studio.diagnostics.get', 'studio.kanban.diagnostics', 'studio.theme.set', 'studio.terminal.open', 'studio.view.show', ...Object.keys(storeOperations)];
 
 export const STUDIO_CONTROL_ENTRY_ID = 'studio-control';
 
@@ -34,14 +35,23 @@ export function studioControlWorkspaceAvailable(scope: NonNullable<Project['assi
 
 export function createStudioControlHandler(assistant: NonNullable<Project['assistant']>, signal: AbortSignal, context: Pick<vscode.ExtensionContext, 'globalState'>, services?: {
   store?: StoreControlServices;
+  projectCreation?: {
+    parentDirectory: string;
+    templates(): Promise<StartTemplate[]>;
+    create(input: ProjectCreationInput, signal: AbortSignal): Promise<CreatedProject>;
+  };
   configuration(input: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
   systemModelCatalog?(signal: AbortSignal): Promise<{
     entries: AgentModelCatalogEntry[]; unavailable?: boolean; defaultModel?: { credentialId: string; model: string };
   }>;
   kanban?(input: { projectDir: string; projectId: string; entryId: string; call?: unknown }, signal: AbortSignal): Promise<unknown>;
-}, managedProjectDir?: string) {
+}, managedProjectDir?: string, launchpad = false) {
   // The editor registers the loaded build; local files and terminals belong to its stable project home.
   const workdir = managedProjectDir ?? assistant.workdir;
+  const managedLaunchpad = launchpad && !!managedProjectDir && assistant.standalone === true && assistant.roots.length === 1
+    && assistant.roots[0].folderPath === assistant.workdir;
+  const creation = services?.projectCreation;
+  const starters = async () => (await creation?.templates() ?? []).filter(template => template.kind === 'starter');
   const installedThemes = (): string[] => [...new Set(vscode.extensions.all.flatMap(extension =>
     (extension.packageJSON?.contributes?.themes ?? []).flatMap((theme: { id?: string; label?: string }) =>
       typeof (theme.id ?? theme.label) === 'string' ? [theme.id ?? theme.label as string] : [])))].sort();
@@ -50,17 +60,20 @@ export function createStudioControlHandler(assistant: NonNullable<Project['assis
     if (!vscode.workspace.isTrusted) { throw new Error(t('Trust the current workspace first.')); }
     const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file')
       .map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name }));
+    // A trusted launchpad session has a synthetic root, never an editor folder that was later removed.
+    if (managedLaunchpad && !vscode.workspace.workspaceFolders?.length) return;
     if (!studioControlWorkspaceAvailable(assistant, folders)) { throw new Error(t('Studio Control workspace is no longer available.')); }
   };
 
   return async (operation: string, input: Record<string, unknown>, permissionPolicy: StudioControlPermissionPolicy = 'workspace', requestSignal = signal): Promise<unknown> => {
     assertAvailable();
+    requestSignal.throwIfAborted();
+    if (managedProjectDir && (await realpath(managedProjectDir) !== managedProjectDir
+      || !contains(path.join(managedProjectDir, 'builds'), await realpath(assistant.workdir)))) {
+      throw new Error(t('Studio Control workspace is no longer available.'));
+    }
     const allowedPath = async (filename: string, base = workdir): Promise<string> => {
       const candidate = await realpath(path.resolve(base, filename));
-      if (managedProjectDir && (await realpath(managedProjectDir) !== managedProjectDir
-        || !contains(path.join(managedProjectDir, 'builds'), await realpath(assistant.workdir)))) {
-        throw new Error(t('Studio Control workspace is no longer available.'));
-      }
       if (permissionPolicy !== 'auto') {
         const roots = await Promise.all(assistant.roots.map(root => realpath(root.folderPath)));
         if (managedProjectDir) { roots.push(managedProjectDir); }
@@ -75,6 +88,7 @@ export function createStudioControlHandler(assistant: NonNullable<Project['assis
       'studio.configurations.manage': ['storage', 'projectDir', 'projectId', 'entryId', 'target', 'call'],
       'studio.configurations.open': ['storage', 'projectDir', 'projectId', 'entryId', 'target'],
       'studio.state.get': [], 'studio.entries.get': ['projectDir'], 'studio.project.import': ['projectDir', 'projectId'], 'studio.file.open': ['filePath', 'line', 'column'],
+      'studio.project.create': ['templateId', 'name', 'parentDirectory'],
       'studio.diagnostics.get': ['filePath'], 'studio.theme.set': ['theme'],
       'studio.kanban.diagnostics': ['projectDir', 'entryId', 'call'],
       'studio.terminal.open': ['cwd'], 'studio.view.show': ['view'],
@@ -197,11 +211,39 @@ export function createStudioControlHandler(assistant: NonNullable<Project['assis
               line: editor.selection.active.line + 1, column: editor.selection.active.character + 1 };
           } catch { /* An editor outside this assistant's scope is not exposed. */ }
         }
+        // A missing template bundle must not disable state queries or imports of existing projects.
+        const projectCreation = creation && { parentDirectory: creation.parentDirectory, templates: await starters().catch(() => []) };
         assertAvailable();
         return { appName: vscode.env.appName, vscodeVersion: vscode.version, language: vscode.env.language,
+          ...(projectCreation && { projectCreation }),
           workdir, folders: assistant.roots, activeEditor, permissionPolicy, pathAccess: permissionPolicy === 'auto' ? 'all' : 'workspace',
           theme: vscode.workspace.getConfiguration('workbench').get<string>('colorTheme'),
           themes: installedThemes(), views: Object.keys(views), operations };
+      }
+      case 'studio.project.create': {
+        if (permissionPolicy === 'read-only') throw new Error(t('Read-only mode does not allow project creation.'));
+        if (!creation) throw new Error(t('No project templates are available.'));
+        const templateId = requiredString('templateId'), name = requiredString('name');
+        const parent = optionalString('parentDirectory') ?? creation.parentDirectory;
+        if (!path.isAbsolute(parent)) throw new Error(t('Choose an existing parent folder.'));
+        if (!(await starters()).some(template => template.id === templateId)) throw new Error(t('Choose a starter template for the new project.'));
+        // Only Studio's default parent may be missing. Authorize its nearest existing ancestor before any mkdir.
+        let ancestor = parent;
+        if (parent === creation.parentDirectory) {
+          while (path.dirname(ancestor) !== ancestor) {
+            try { await lstat(ancestor); break; }
+            catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+            ancestor = path.dirname(ancestor);
+          }
+        }
+        const resolved = await allowedPath(ancestor);
+        const privatePath = (directory: string) => path.resolve(directory).split(path.sep).some(part => part.toLowerCase() === '.steamharness')
+          || !!managedProjectDir && contains(managedProjectDir, directory);
+        if (privatePath(parent) || privatePath(resolved)) throw new Error(t('Choose a project folder outside SteamHarness private storage.'));
+        requestSignal.throwIfAborted(); assertAvailable();
+        const project = await creation.create({ templateId, name, parentDirectory: ancestor === parent ? resolved : parent }, requestSignal);
+        requestSignal.throwIfAborted(); assertAvailable();
+        return { created: true, templateId, projectId: project.id, projectDir: project.directory, projectType: project.projectType, entryFile: project.entryFile };
       }
       case 'studio.project.import':
       case 'studio.entries.get': {

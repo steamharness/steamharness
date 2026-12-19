@@ -59,6 +59,7 @@ it.each(["workspace", "read-only", "auto"])("exposes the Workflow through real s
       ["publish_store_project", { input: JSON.stringify({ action: "saveProfile", projectDir: ".", title: "Notes", description: "Description", usesSystemAI: false }) }, "studio.store.publish"],
       ["get_kanban_diagnostics", {input:JSON.stringify({projectDir:"/workspace",entryId:"map-2d",call:{instanceId:"page",configurationId:"config",method:"map.getInfo",args:{}}})}, "studio.kanban.diagnostics"],
       ["get_entries", {}, "studio.entries.get"],
+      ["create_local_project", { name: "notes", templateId: "kanban-starter" }, "studio.project.create"],
       ["import_local_project", { projectDir: "projects/notes", projectId: "notes" }, "studio.project.import"],
       ["get_diagnostics", {}, "studio.diagnostics.get"],
       ["get_diagnostics", { filePath: "index.ts" }, "studio.diagnostics.get"],

@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createAssistantProject } from '../extensions/studio-workstation/src/assistant-workspace.ts';
+import { assistantResourceProjects, createAssistantProject } from '../extensions/studio-workstation/src/assistant-workspace.ts';
+
+test('a newly created project remains previewable only in its assistant session across library changes', () => {
+  const updates = [], resources = assistantResourceProjects(['/imported']);
+  const update = resources.bind(paths => updates.push(paths));
+  resources.created('/public/notes');
+  assert.deepEqual(updates.at(-1), ['/imported', '/public/notes']);
+  update(['/public/notes']);
+  assert.deepEqual(updates.at(-1), ['/public/notes']);
+  update([]);
+  assert.deepEqual(updates.at(-1), ['/public/notes']);
+  assistantResourceProjects().bind(paths => updates.push(paths))([]);
+  assert.deepEqual(updates.at(-1), []);
+});
 
 test('the assistant keeps every supported Studio Control tool and the template permission default', () => {
-  const tools = ['studio_state', 'get_entries', 'import_local_project', 'get_diagnostics', 'get_kanban_diagnostics', 'open_file', 'set_theme', 'open_terminal', 'show_view',
+  const tools = ['studio_state', 'get_entries', 'create_local_project', 'import_local_project', 'get_diagnostics', 'get_kanban_diagnostics', 'open_file', 'set_theme', 'open_terminal', 'show_view',
     'search_store_projects', 'get_store_project', 'get_store_status', 'download_store_project', 'update_store_project', 'publish_store_project']
     .map(name => ({ name: `workflow-studio_${name}`, enabled: true, autoApprove: true }));
   const target = { uri: 'file:///workspace', folderPath: '/workspace', name: 'Workspace' };

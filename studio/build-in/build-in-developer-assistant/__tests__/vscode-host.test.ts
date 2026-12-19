@@ -151,12 +151,17 @@ describe("VS Code assistant host", () => {
       const set = await host.options.createTools!(context) as AgentToolSet;
       const names = set.catalogs![0]!.allowedTools;
       for (const name of ["search_store_projects", "get_store_project", "get_store_status"]) expect(names).toContain(`workflow-studio_${name}`);
-      for (const name of ["download_store_project", "update_store_project", "publish_store_project", "import_local_project"]) {
+      for (const name of ["download_store_project", "update_store_project", "publish_store_project", "create_local_project", "import_local_project"]) {
         expect(names?.includes(`workflow-studio_${name}`)).toBe(policy !== "read-only");
       }
     }
     const prompt = createDeveloperAssistantSystemPrompt({ schemaVersion: 2, primaryTarget: { kind: "folder", folderId: "file:///project" }, roots: [], warnings: [] });
     expect(prompt).toContain("workflow-studio_publish_store_project");
+    expect(prompt).toContain("workflow-studio_create_local_project");
+    expect(prompt).toContain("create the minimal Studio starter FIRST");
+    expect(prompt).toContain("~/Documents/steamharness-projects");
+    expect(prompt).toContain("Never put new projects in .steamharness");
+    expect(host.module.executor.tools!.find(tool => tool.name === "workflow-studio_create_local_project")).toMatchObject({ enabled: true, autoApprove: false });
     expect(prompt).toContain("workflow-studio_import_local_project");
     expect(host.module.executor.tools!.find(tool => tool.name === "workflow-studio_import_local_project")).toMatchObject({ enabled: true, autoApprove: false, approvalMode: "always" });
     expect(prompt).toContain("without waiting for profile approval");

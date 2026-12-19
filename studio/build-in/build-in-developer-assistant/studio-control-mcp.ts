@@ -10,7 +10,7 @@ const environment: NodeJS.ProcessEnv = Object.fromEntries(environmentKeys.map(ke
 // Capability credentials belong only to the control child, never to coding-tool shells.
 for (const key of ["STEAMHARNESS_STUDIO_CONTROL_MCP_SERVER", ...environmentKeys]) delete process.env[key];
 
-const projectWrites = new Set(["download_store_project", "update_store_project", "publish_store_project", "import_local_project"]);
+const projectWrites = new Set(["download_store_project", "update_store_project", "publish_store_project", "create_local_project", "import_local_project"]);
 const toolNames = new Set(["get_configurations", "manage_configurations", "open_configurations", "studio_state", "get_entries", "open_file", "get_diagnostics", "get_kanban_diagnostics", "set_theme", "open_terminal", "show_view",
   "search_store_projects", "get_store_project", "get_store_status", ...projectWrites]);
 

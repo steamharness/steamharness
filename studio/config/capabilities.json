@@ -54,6 +54,7 @@
   },
   "services": [
     "studio.steamAvailable",
+    "studio.project.create",
     "studio.project.import",
     "models",
     "system-ai",
