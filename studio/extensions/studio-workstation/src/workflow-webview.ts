@@ -155,7 +155,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
             vscode.postMessage({type:'workflow-workbench',id:message.id,busy:message.busy===true,flushed:validId(message.flushed)?message.flushed:undefined});return;
           }
           if(${!!features?.botChats}&&message?.type==='workflow-bot-chat'&&message.version===1&&validId(message.id)){
-            vscode.postMessage({type:'workflow-bot-chat',id:message.id,flushed:validId(message.flushed)?message.flushed:undefined});return;
+            vscode.postMessage({type:'workflow-bot-chat',id:message.id,busy:message.busy===true,flushed:validId(message.flushed)?message.flushed:undefined});return;
           }
           if(message?.type==='workflow-store-update'&&message.version===1){
             supportsStoreUpdate=true;supportsStoreProgress=message.progress===true;drawLegacyStoreUpdate();

@@ -49,9 +49,9 @@ test('launchpad only accepts conversation and draft receipts from the selected C
       assert.equal(url.searchParams.has('studioBotChats'), botChats);
       assert.equal(url.searchParams.get('conversationId'), id);
       const send = (from, target) => dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source: frame.contentWindow, origin: from,
-        data: { type: 'workflow-bot-chat', version: 1, id: target, flushed, draft: 'private draft' } }));
+        data: { type: 'workflow-bot-chat', version: 1, id: target, busy: true, flushed, draft: 'private draft' } }));
       send('https://other.test', id); send(origin, 'invalid'); send(origin, id);
-      assert.deepEqual(posted.filter(row => row.type === 'workflow-bot-chat').map(row => ({ ...row })), botChats ? [{ type: 'workflow-bot-chat', id, flushed }] : []);
+      assert.deepEqual(posted.filter(row => row.type === 'workflow-bot-chat').map(row => ({ ...row })), botChats ? [{ type: 'workflow-bot-chat', id, busy: true, flushed }] : []);
     } finally { dom.window.close(); }
   }
 });

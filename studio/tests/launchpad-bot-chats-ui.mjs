@@ -37,6 +37,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const commands={async executeCommand(id,owner,targets){
     if(id==='studio.internalListKanbanBoards'){
       boardRequests.push(targets);
+      if(window.pauseNextBoards){
+        window.pauseNextBoards=false;
+        await new Promise(resolve=>{window.resumeBoards=resolve;});
+      }
       if(window.failBoardList) throw Error('Board catalogue unavailable');
       const blocked=targets.filter(item=>window.blockedBoards?.includes(item.entryId));
       return {groups:targets.filter(item=>!blocked.includes(item)).map(({uri,projectId,entryId='main'})=>({key:uri+'#'+entryId,uris:[uri],projectId,entryId,sessions:[]})),blocked};
@@ -44,6 +48,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     if(id==='studio.internalListBotChats'||id==='studio.internalListWorkflowRuns'){
     const workflow=id==='studio.internalListWorkflowRuns';
     (workflow?workflowRequests:requests).push(targets);
+    if(window.failList===id) throw Error('List unavailable');
     const joined=structuredClone(workflow?workflows:groups).filter(group=>{
       group.uris=group.uris.filter(uri=>targets.some(target=>uri===target.uri&&(!target.entryId||target.entryId===group.entryId)));
       group.sessions=group.sessions.filter(chat=>!chat.executingUri||group.uris.includes(chat.executingUri));
@@ -72,6 +77,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     try{return await previewChat(request,'browser');}finally{registration.dispose();}
   };
   window.failPage=uri=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},pages.get(uri).request,'failed');
+  window.failWorkflowPage=uri=>CommandsRegistry.getCommand('studio.internalWorkflowFailed').handler({},workflowPages.get(uri).request,'failed');
   window.refreshChats=()=>view.refreshLibraryActivity();
   const botChats={storage,localUri:p=>p.uri, workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
     keys:{createScoped(){return {dispose(){}};}},webviews:{createWebviewElement({providedViewType}){
@@ -97,7 +103,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return {setContextKeyService(){}, onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
         mountTo(surface){ const input=JSON.parse(this.state);events.push(['mount',input.uri,!!input.create,input.conversationId]);id=input.conversationId||crypto.randomUUID();
           uri=input.uri;surface.dataset.uri=uri;
-          const ready=()=>emitter.fire({message:{type:'workflow-bot-chat',id}});
+          const ready=()=>emitter.fire({message:{type:'workflow-bot-chat',id,busy:uri===window.busyBot}});
           pages.set(uri,{ready, request:input.request,surface});
           if(uri!==window.delayPage)queueMicrotask(ready); },
         postMessage({botChat:b}){events.push([b.action,b.id,b.pinned]);if(b.action==='open')id=b.id;
@@ -105,7 +111,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
             window.finishSave=()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId}});return;
           }
           if(b.action==='pin')groups.flatMap(g=>g.sessions).find(chat=>chat.id===b.id).pinnedAt=b.pinned?Date.now():0;
-          if(b.action==='new')id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId}}));},
+          if(b.action==='new')id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId,busy:uri===window.busyBot}}));},
         dispose(){emitter.dispose();pages.delete(uri);events.push(['dispose',uri]);}};}},views:{async resolve(viewType,page,token){
           const input=JSON.parse(page.webview.state);
           const entry=viewType==='studio.launchpadKanban'?boardPages.get(input.uri+'#'+input.entryId):(viewType==='studio.launchpadWorkflow'?workflowPages:pages).get(input.uri);entry.token=token;entry.visible=true;
@@ -130,7 +136,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     const builtin={...assistant,uri:'file:///builtin-board',projectType:'kanban',name:'Builtin board',entries:[{type:'kanban',entryId:'main',name:'Dashboard'}]};
     const mixed={...source,entries:[...source.entries,...['overview','tasks'].map(entryId=>({type:'kanban',entryId,name:entryId})),{type:'kanban',entryId:'offline',name:'Disabled',available:false}]};
     const board={...builtin,builtin:false,uri:'file:///board',name:'Standalone',entries:undefined,projectId:crypto.randomUUID()};
-    view.update({...state,recent:[mixed,board,folder,...['missing','remote','previewOnly','managed'].map(flag=>({...board,uri:board.uri+flag,[flag]:true}))],builtinProjects:[assistant,builtin]});
+    const catalogue={...state,recent:[mixed,board,folder,...['missing','remote','previewOnly','managed'].map(flag=>({...board,uri:board.uri+flag,[flag]:true}))],builtinProjects:[assistant,builtin]};
+    window.boardOwner=owner=>view.update({...catalogue,account:{workspaceOwner:owner}});
+    view.update(catalogue);
     view.select('kanban');
   };
   window.workflowFixture=()=>{
@@ -433,6 +441,10 @@ try {
     await variant('review.code-workspace').click();
     await variant('team/other').click({button:'right'});
     assert.deepEqual(await menuLabels(), [lang==='zh-cn'?'从 Bot 工作台移除':'Remove from Bot Workbench']);
+    await page.evaluate(()=>{window.busyBot='file:///team/other';return runChatAction('removeBot');});
+    assert.equal(await page.evaluate(()=>pages.has('file:///team/other') && actions.at(-1)[0]==='warn'),true,'Bot started running during flush; do not dispose its frame');
+    await page.evaluate(()=>{window.busyBot=undefined;pages.get('file:///team/other').ready();});
+    await variant('team/other').click({button:'right'});
     await page.evaluate(() => runChatAction('removeBot'));
     await variant('team/other').waitFor({state:'detached'});
     await page.setViewportSize({width: 520, height: 680});
@@ -515,6 +527,14 @@ try {
     await page.evaluate(()=>{window.delayWorkflow='file:///source';botPick.choose(botPick.items[0]);});
     await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
     assert.equal(await runList.locator('.lp-chat-row').count(),inventory.launchpadWorkflows.visibleRuns);
+    await runList.getByText('Build 1',{exact:true}).click({button:'right'});
+    await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.pin').run());
+    await page.locator('#lp-tab-chats').click();
+    await page.evaluate(()=>workflowPages.get('file:///source').ready());
+    assert.equal(await page.evaluate(()=>actions.some(a=>a[0]==='run'&&a[1]==='pin')),false,'a delayed menu action cannot run after leaving its workbench');
+    await page.evaluate(()=>failWorkflowPage('file:///source'));
+    await page.locator('#lp-tab-workflows').click();
+    await workflowRail.locator('[data-uri="file:///source"]').click();
     const runningRow=runList.locator('.lp-chat-row').filter({hasText:'Build 0'});
     assert.deepEqual(await runList.locator('.lp-chat-link > .codicon').evaluateAll(nodes=>nodes.map(n=>n.title)),
       lang==='zh-cn'?['正在运行','已完成','已停止','已超时','已中断']:['Running','Completed','Stopped','Timed out','Interrupted']);
@@ -535,6 +555,12 @@ try {
     await workflowRail.locator('[data-uri="file:///source"]').click();
     await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
     assert.equal(await page.evaluate(()=>actions.some(a=>a[0]==='run'&&a[1]==='open'&&a[2]===workflows[0].sessions[0].id)),true,'a late first render retains the requested run after switching away');
+    await page.evaluate(()=>{window.failList='studio.internalListWorkflowRuns';refreshChats();});
+    const retryRuns=workflowRail.getByRole('button',{name:lang==='zh-cn'?'重新加载运行记录':'Retry loading runs'});
+    await retryRuns.waitFor();
+    await page.evaluate(()=>{window.failList=undefined;});
+    await retryRuns.click();
+    await retryRuns.waitFor({state:'hidden'});
     await runList.locator('.lp-chat-more').click();
     await runList.getByText('Build 5',{exact:true}).click();
     await runList.locator('[aria-current=true]').filter({hasText:'Build 5'}).waitFor();
@@ -553,7 +579,7 @@ try {
     assert.equal(await rail.getByText('Build 5').count(),0);
     await page.locator('#lp-tab-workflows').click();
     await tools.waitFor();
-    assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='workflowMount'&&a[1]==='file:///source').length),1);
+    assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='workflowMount'&&a[1]==='file:///source').length),2,'only an explicit failure caused a remount');
     await page.evaluate(()=>libraryDetail('file:///flow'));
     assert.equal(await page.locator('[data-key="chat:file:///flow"]').count(),0);
     await page.locator('[data-key="workflow:file:///flow"]').click();
@@ -634,6 +660,14 @@ try {
         assert.ok(surfaceBox.x>=railBox.x+railBox.width-1,'wide windows keep a fixed left rail');
       }
     }
+    await page.evaluate(()=>{window.pauseNextBoards=true;libraryDetail('file:///source');});
+    await page.locator('#lp-tab-kanban').click();
+    await page.waitForFunction(()=>!!window.resumeBoards);
+    await page.evaluate(()=>boardOwner('other'));
+    await boards.locator('[data-board="file:///builtin-board#main"]').waitFor({timeout:2000});
+    await page.evaluate(()=>resumeBoards());
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.deepEqual(await page.evaluate(()=>[...boardPages.keys()]),['file:///builtin-board#main'],'a retired catalogue cannot delay or overwrite the new account');
     await page.evaluate(()=>changeOwner());
     assert.equal(await page.evaluate(()=>boardPages.size),0);
     assert.deepEqual(errors, []);
