@@ -967,6 +967,8 @@ const credential = credentials[0];
 const provider = credential.createProvider({ model: credential.models[0] });
 ```
 
+用模型 ID 选择系统模型，不按套餐复制配置。`credential.createProvider({ model, protocol })` 和 `credential.startLLMProxyBridge({ protocol })` 可从 `credential.protocols` 选择 `openai-responses`、`openai-completion` 或 `anthropic`。未指定协议时使用 `credential.providerType`。
+
 系统 AI 目录按服务地址和账号在进程内复用 30 秒，合并并发刷新；设置或显式刷新可传 `{ signal: abortSignal, fresh: true }`。临近过期的代理凭据仍在线刷新，401/403 后不得复用旧 token。目录和短期 token 不落盘，取消一次等待不取消其他调用的共享刷新。
 
 每个凭据对象公开 `id`、`name`、`platform`、`providerType`、`models`、逐模型 `modelDetails`、`createProvider`、`startLLMProxyBridge` 和兼容方法 `startOpenAIProxyBridge`。`modelDetails` 包含模型显示名称以及 `vision`、`webSearch`、`reasoning`、`toolCalling`；未知模型的能力均为 `false`。短期代理 token 保存在 Core 闭包中，workflow 不应读取、持久化或输出它。只有 `credential.modelDetails` 为当前模型声明 `capabilities.webSearch: true` 时，才调用 `credential.createProvider({ model, webSearch: true })`，不要按模型 ID 推断。

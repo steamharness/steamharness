@@ -6,6 +6,7 @@ import { readRetryAfterMs } from "./retry-after";
 import { createLLMProvider } from "./factory";
 import {
   startLLMProxyBridge,
+  modelEndpoint,
   startOpenAIProxyBridge,
   type ServerLLMProxyBridge,
   type ServerOpenAIProxyBridge,
@@ -34,11 +35,13 @@ export interface ServerLLMCredential {
   readonly name: string;
   readonly platform: string;
   readonly providerType: LLMProviderType;
+  readonly protocols?: readonly LLMProviderType[];
   readonly models: readonly string[];
   readonly modelDetails: readonly ServerLLMModelDetails[];
   readonly defaultModelId: string | null;
   createProvider(options: {
     model: string;
+    protocol?: LLMProviderType;
     system?: string;
     defaults?: LLMCallSettings;
     webSearch?: boolean;
@@ -48,6 +51,7 @@ export interface ServerLLMCredential {
   }): Promise<ServerOpenAIProxyBridge>;
   startLLMProxyBridge(options?: {
     signal?: AbortSignal;
+    protocol?: LLMProviderType;
   }): Promise<ServerLLMProxyBridge>;
 }
 
@@ -114,6 +118,7 @@ interface ServerLLMCredentialRecord {
   name: string;
   platform: string;
   providerType: ServerLLMSupportedProviderType;
+  protocols?: LLMProviderType[];
   models: string[];
   modelDetails: ServerLLMModelDetails[];
   defaultModelId?: string | null;
@@ -208,16 +213,23 @@ class ServerLLMCredentialManager {
     // spelling, so a default that passed Server validation is never dropped
     // here just because the two sides disagree on case.
     const defaultModelId = readDefaultModelId(record.defaultModelId, models);
+    const protocols = Object.freeze(record.protocols ?? [record.providerType]);
+    const selectProtocol = (protocol: LLMProviderType = record.providerType) => {
+      if (!protocols.includes(protocol)) throw new HarnessError({ type: 'input_validation', message: `Unsupported system AI protocol: ${protocol}` });
+      return protocol;
+    };
     return Object.freeze({
       id: record.id,
       name: record.name,
       platform: record.platform,
       providerType: record.providerType,
+      ...(record.protocols && { protocols }),
       models,
       modelDetails,
       defaultModelId,
       createProvider: (options: {
         model: string;
+        protocol?: LLMProviderType;
         system?: string;
         defaults?: LLMCallSettings;
         webSearch?: boolean;
@@ -248,8 +260,9 @@ class ServerLLMCredentialManager {
             },
           });
         }
+        const protocol = selectProtocol(options.protocol);
         return createLLMProvider({
-          type: record.providerType,
+          type: protocol,
           apiKey: "steamharness-server-proxy",
           baseURL: joinServerUrl(this.connection.serverUrl, record.proxyPath),
           model,
@@ -257,12 +270,12 @@ class ServerLLMCredentialManager {
           defaults: options.defaults,
           webSearch: options.webSearch,
           modelAttributes: toAgentModelAttributes(modelDetailsById.get(model)),
-          fetch: this.createCredentialFetch(record.id, record.providerType,
-            record.providerType === "anthropic" ? joinServerUrl(this.connection.serverUrl, `${record.proxyPath.replace(/\/+$/, "")}/messages`) : undefined),
+          fetch: this.createCredentialFetch(record.id, protocol,
+            joinServerUrl(this.connection.serverUrl, `${record.proxyPath.replace(/\/+$/, "")}/${modelEndpoint(protocol)}`)),
         });
       },
       startOpenAIProxyBridge: async (options: { signal?: AbortSignal } = {}) => {
-        if (record.providerType !== "openai-responses") {
+        if (!protocols.includes('openai-responses')) {
           throw new HarnessError({
             type: "input_validation",
             message: `AI configuration "${record.name}" does not support the OpenAI Responses proxy bridge.`,
@@ -280,19 +293,20 @@ class ServerLLMCredentialManager {
             this.connection.serverUrl,
             `${record.proxyPath.replace(/\/+$/, "")}/responses`,
           ),
-          fetchImpl: this.createCredentialFetch(record.id, record.providerType),
+          fetchImpl: this.createCredentialFetch(record.id, 'openai-responses'),
           signal: options.signal,
         });
       },
-      startLLMProxyBridge: async (options: { signal?: AbortSignal } = {}) => {
-        const endpoint = record.providerType === "anthropic" ? "messages" : "responses";
+      startLLMProxyBridge: async (options: { signal?: AbortSignal; protocol?: LLMProviderType } = {}) => {
+        const protocol = selectProtocol(options.protocol);
+        const endpoint = modelEndpoint(protocol);
         return startLLMProxyBridge({
           targetUrl: joinServerUrl(
             this.connection.serverUrl,
             `${record.proxyPath.replace(/\/+$/, "")}/${endpoint}`,
           ),
-          fetchImpl: this.createCredentialFetch(record.id, record.providerType),
-          protocol: record.providerType,
+          fetchImpl: this.createCredentialFetch(record.id, protocol),
+          protocol,
           signal: options.signal,
         });
       },
@@ -301,7 +315,7 @@ class ServerLLMCredentialManager {
 
   private createCredentialFetch(
     credentialId: string,
-    providerType: ServerLLMSupportedProviderType,
+    providerType: LLMProviderType,
     targetUrl?: string,
   ): typeof fetch {
     return async (input, init) => {
@@ -575,6 +589,8 @@ function validateCredentialRecord(value: unknown): ServerLLMCredentialRecord {
     typeof value.name !== "string" ||
     typeof value.platform !== "string" ||
     (value.providerType !== "anthropic" && value.providerType !== "openai-responses") ||
+    (value.protocols !== undefined && (!Array.isArray(value.protocols) || !value.protocols.includes(value.providerType) ||
+      !value.protocols.every(p => ['anthropic', 'openai-responses', 'openai-completion'].includes(p)))) ||
     !Array.isArray(value.models) || !value.models.every((model) => typeof model === "string" && model.trim() !== "") ||
     typeof value.proxyPath !== "string" || !value.proxyPath.startsWith("/") ||
     typeof value.credentialToken !== "string" || value.credentialToken.trim() === "" ||
@@ -587,6 +603,7 @@ function validateCredentialRecord(value: unknown): ServerLLMCredentialRecord {
     name: value.name,
     platform: value.platform,
     providerType: value.providerType,
+    ...(Array.isArray(value.protocols) && { protocols: [...new Set<LLMProviderType>(value.protocols)] }),
     models,
     modelDetails: validateModelDetails(value.modelDetails, models),
     // The Server merges the user's personal default model with the admin's

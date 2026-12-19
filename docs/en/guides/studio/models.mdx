@@ -38,6 +38,10 @@ The table contains model, provider, and action columns. On narrow windows only t
 2. Review the model parameters and choose an available model as the default. You don't need a provider key for built-in models.
 3. Open **Settings → System AI** for usage and subscription summaries. Open the Console for usage details, plans, and orders. Your browser may ask you to sign in again.
 
+Select a model once, even if several plans cover it. In the Console, open **Settings → AI configuration**, find the model, and open **Billing settings**. Set the order and save. Switching plans keeps the same conversation model.
+
+Balance billing is off by default for each model. Enabling it lets that model spend your account balance if you have no plan, a plan expires, or you run out of quota. Other models keep their own settings. Open **System AI** to check the expected billing source and credit pack expiration dates.
+
 ## Project permissions
 
 Unless Studio has verified a built-in project, it asks before the project first uses your Studio account, System AI, or custom models. Check the directory, then deny the request, allow it once, or always allow it. Model requests can consume your plan or incur provider charges.
@@ -51,7 +55,7 @@ Older CLI versions still support local development. To use protected features, u
 ## Troubleshooting
 
 - Signed out: sign in and refresh built-in models. Local development does not require sign-in.
-- No models available to your account: check plans and groups in the Console. Refresh in Studio after subscribing.
+- No models available to your account: check plans and model billing settings in the Console. Refresh in Studio after subscribing.
 - Refresh failed: check your connection and service address, then retry. A failed refresh doesn't mean the subscription expired.
 - Older servers may lack usage summaries. You can still check models and plans, or open the Console for usage details.
 - A setting did not affect the current reply: wait for current and background tasks to finish before sending again.

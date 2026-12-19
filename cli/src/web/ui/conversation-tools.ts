@@ -297,7 +297,17 @@ export class ConversationTools {
     const balance = document.createElement('div'); balance.className = 'usage-balance';
     balance.innerHTML = `<span>${t("Account balance")}</span><strong>${escapeHtml(usageAmount(data.balance))}</strong><small>USD</small>`; body.append(balance);
     const plans = data.groups.filter((group) => group.subscriptionType === 'subscription' && group.subscription?.status === 'active');
-    if (!plans.length) { const empty = document.createElement('p'); empty.className = 'usage-status'; empty.textContent = t("No active subscriptions"); body.append(empty); }
+    for (const source of data.sources ?? []) {
+      const row = document.createElement('p');
+      row.textContent = `${source.model} · ${source.balance ? t('Account balance') : source.name ?? t('No available quota')}`;
+      body.append(row);
+    }
+    for (const pack of data.packs ?? []) {
+      const row = document.createElement('p');
+      row.textContent = `${pack.name} · ${t('{0} remaining', usageAmount(pack.remainingUsd))} · ${pack.expiresAt ? new Date(pack.expiresAt).toLocaleString() : t('No expiry')}`;
+      body.append(row);
+    }
+    if (!plans.length && !data.packs?.length) { const empty = document.createElement('p'); empty.className = 'usage-status'; empty.textContent = t("No active subscriptions"); body.append(empty); }
     for (const plan of plans) {
       const section = document.createElement('section'); section.className = 'usage-plan'; const title = document.createElement('h3'); title.textContent = plan.name; section.append(title);
       for (const period of usagePeriods(plan.subscription!)) {

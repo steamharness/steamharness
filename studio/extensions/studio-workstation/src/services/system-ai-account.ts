@@ -10,6 +10,8 @@ interface ModelCatalog {
 
 export interface SystemAiCatalog {
   balance: number;
+  packs?: { id: string; name: string; remainingUsd: number; expiresAt: string | null }[];
+  sources?: { model: string; name: string | null; balance: boolean }[];
   groups: {
     groupId: number; name: string; platform: string; status: string; subscriptionType: string;
     effectiveDefaultModelId?: string | null;
@@ -77,8 +79,16 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
         ],
       }];
       if (catalog) {
+        if (catalog.sources?.length) sections.push({
+          id: 'sources', title: zh ? '预计扣费来源' : 'Expected billing source',
+          rows: catalog.sources.map(source => ({ label: source.model, value: source.balance ? copy.balance : source.name ?? (zh ? '暂无可用额度' : 'No available quota') })),
+        });
+        for (const pack of catalog.packs ?? []) sections.push({
+          id: `pack-${pack.id}`, title: pack.name, description: copy.remaining(money(pack.remainingUsd)),
+          rows: [{ label: copy.expires, value: pack.expiresAt ? new Date(pack.expiresAt).toLocaleString(language) : copy.noExpiry }],
+        });
         const subscriptions = catalog.groups.filter(group => group.subscriptionType === "subscription" && group.subscription);
-        if (!subscriptions.length) { sections.push({ id: "plans", title: copy.plans, message: copy.noPlans }); }
+        if (!subscriptions.length && !catalog.packs?.length) { sections.push({ id: "plans", title: copy.plans, message: copy.noPlans }); }
         for (const group of subscriptions) {
           const plan = group.subscription!;
           const quota = (label: string, value: number, max: number | null, remaining: number | null): NonNullable<AccountSection["meters"]>[number] => ({

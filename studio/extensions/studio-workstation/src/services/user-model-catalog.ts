@@ -71,6 +71,19 @@ export function createUserModelCatalogProvider(account: InternalAccount, languag
       const response = await read("/api/ai/usage", signal, plansUnavailable);
       if (!response || !Array.isArray(response.data.groups)) throw new Error(plansUnavailable);
       const page = `${response.base}/settings/ai`;
+      if (Array.isArray(response.data.products)) {
+        const offers: {name:string; price:string; url:string; description?:string}[] = [];
+        for (const product of response.data.products) {
+          if (!product || !['subscription','pack'].includes(product.kind) || !Number.isSafeInteger(product.id) ||
+              !Number.isSafeInteger(product.priceCents) || product.priceCents <= 0 || !isValidModelText(product.name)) continue;
+          const period = product.kind === 'subscription' ? (zh ? ' / 30 天' : ' / 30 days') : '';
+          offers.push({ name: product.name, price: price.format(product.priceCents / 100) + period,
+            description: Array.isArray(product.models) ? product.models.filter(isValidModelText).join(', ') : undefined,
+            url: `${page}#ai-product-${product.id}` });
+          if (offers.length === 3) break;
+        }
+        return { url: `${page}#ai-products`, offers };
+      }
       const groups = response.data.groups.flatMap(value => {
         if (!value || typeof value !== "object" || Array.isArray(value)) return [];
         const { groupId, name, description, status, subscriptionType, priceCents, configuredAt } = value as Record<string, unknown>;

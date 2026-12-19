@@ -90,6 +90,18 @@ export function createAgentModelsControl(options: {
       // Preserve a removed subscription/model instead of silently using another plan.
       if (selectedCredential && !entries.some(entry => entry.id === selectedCredential)) credential.add(new Option(selectedCredential, selectedCredential));
       if (selectedCredential) credential.value = selectedCredential;
+      const unified = entries.length > 0 && entries.every(item => item.models.length === 1) &&
+        new Set(entries.map(item => item.models[0]!.id)).size === entries.length &&
+        (!selectedCredential || entries.some(item => item.id === selectedCredential && item.models[0]!.id === selectedModel));
+      credential.parentElement!.hidden = unified;
+      if (unified) {
+        const picker = model as HTMLSelectElement;
+        picker.replaceChildren(...entries.map(item => new Option(item.models[0]!.name, item.models[0]!.id)));
+        if (selectedModel) picker.value = selectedModel;
+        const select = () => { credential.value = entries.find(item => item.models[0]!.id === picker.value)?.id ?? ''; };
+        select(); picker.onchange = () => { select(); edited(); };
+      } else {
+      model.onchange = edited;
       const updateModels = (selected?: string) => {
         model.replaceChildren();
         for (const entry of entries.find(entry => entry.id === credential.value)?.models ?? []) (model as HTMLSelectElement).add(new Option(entry.name, entry.id));
@@ -97,6 +109,7 @@ export function createAgentModelsControl(options: {
         if (selected) model.value = selected;
       };
       updateModels(selectedModel); credential.onchange = () => { updateModels(); edited(); };
+      }
       if (!entries.length) {
         status.textContent = t(result.unavailable ? systemOnly ? 'Sign in and configure system AI.' : 'Sign in and configure system AI, or use a third-party model.' : 'No subscribed AI models. Subscribe to system AI to add a model.');
         if (result.subscriptionUrl) { const link = document.createElement('a'); link.href = result.subscriptionUrl; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = t('Manage subscriptions'); status.append(' ', link); }

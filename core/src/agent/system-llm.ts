@@ -114,7 +114,10 @@ export function selectAgentSystemLLM(
     });
   }
 
-  const credential = credentials.find((item) => item.id === requested.provider) ?? credentials[0];
+  const requestedModel = requested.model?.trim().toLowerCase();
+  const credential = credentials.find(item =>
+    (!requested.provider || item.id === requested.provider) &&
+    (!requestedModel || item.models.some(model => model.toLowerCase() === requestedModel)));
   if (credential === undefined) {
     throw new HarnessError({
       type: "input_validation",
@@ -132,7 +135,7 @@ export function selectAgentSystemLLM(
 
   const models = listAgentSystemModels(credential);
   const lookup = new Map(models.map((model) => [model.toLowerCase(), model]));
-  const model = (requested.model === undefined ? undefined : lookup.get(requested.model.toLowerCase())) ??
+  const model = (requestedModel ? lookup.get(requestedModel) : undefined) ??
     (credential.defaultModelId === null
       ? undefined
       : lookup.get(credential.defaultModelId.toLowerCase())) ??

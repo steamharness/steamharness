@@ -39,7 +39,11 @@ export interface ServerOpenAIProxyBridge {
   close(): Promise<void>;
 }
 
-export type ServerLLMProxyProtocol = "openai-responses" | "anthropic";
+export type ServerLLMProxyProtocol = "openai-responses" | "openai-completion" | "anthropic";
+
+export function modelEndpoint(protocol: ServerLLMProxyProtocol) {
+  return protocol === 'anthropic' ? 'messages' : protocol === 'openai-completion' ? 'chat/completions' : 'responses';
+}
 export type ServerLLMProxyBridge = ServerOpenAIProxyBridge;
 
 interface StartOpenAIProxyBridgeOptions {
@@ -62,7 +66,7 @@ export async function startLLMProxyBridge(
   options: StartLLMProxyBridgeOptions,
 ): Promise<ServerLLMProxyBridge> {
   options.signal?.throwIfAborted();
-  const endpoint = options.protocol === "anthropic" ? "messages" : "responses";
+  const endpoint = modelEndpoint(options.protocol);
   const endpointPath = `/${randomBytes(24).toString("hex")}/v1/${endpoint}`;
   const activeRequests = new Set<AbortController>();
   const server = createServer((request, response) => {

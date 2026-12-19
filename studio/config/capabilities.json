@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "systemModelProtocols": ["openai-responses", "openai-completion", "anthropic"],
   "launchpadBotChats": { "manualMembership": true, "visibleConversations": 5 },
   "projectWindowActions": [
     "studio.library.open",

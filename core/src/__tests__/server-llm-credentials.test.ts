@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { getServerLLMCredentials } from "../provider/llm/server";
+import { selectAgentSystemLLM } from '../agent/system-llm';
 import { llmSSE } from "./fixtures/llm-sse";
 
 test("server LLM credentials hide proxy tokens and refresh before provider calls", async () => {
@@ -854,6 +855,34 @@ function restoreEnv(name: string, value: string | undefined): void {
   if (value === undefined) delete process.env[name];
   else process.env[name] = value;
 }
+
+test('one model can use every advertised protocol without changing its identity', async t => {
+  const localFetch = globalThis.fetch;
+  const sent: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url).endsWith('/catalog')) return Response.json({errCode: 0, errMessage: '', data: { fetchedAt: new Date().toISOString(), credentials: [{
+      ...createCredentialRecord('same', 'model'), protocols: ['anthropic','openai-responses','openai-completion'],
+    }] }});
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get(String(url).endsWith('/messages') ? 'x-api-key' : 'authorization'), String(url).endsWith('/messages') ? 'proxy-token' : 'Bearer proxy-token');
+    sent.push(String(url));
+    return new Response('ok');
+  });
+  const [credential] = await getServerLLMCredentials({connection:{serverUrl:'https://multi.invalid',accessToken:'account'}});
+  const records = [{...credential!,id:'other',models:['other']},credential!];
+  assert.equal(selectAgentSystemLLM(records,{model:'gpt-test'}).credential.id,'same');
+  assert.throws(()=>selectAgentSystemLLM(records,{model:'absent'}));
+  assert.throws(()=>selectAgentSystemLLM(records,{provider:'other',model:'gpt-test'}));
+  for (const [protocol,path] of [['anthropic','messages'],['openai-responses','responses'],['openai-completion','chat/completions']] as const) {
+    const bridge = await credential!.startLLMProxyBridge({protocol});
+    try {
+      const result = await localFetch(`${bridge.baseUrl}/${path}`, {method:'POST', body:JSON.stringify({model:'gpt-test'})});
+      assert.equal(await result.text(),'ok');
+      assert.equal(sent.at(-1), `https://multi.invalid/api/ai/proxy/same/${path}`);
+    } finally { await bridge.close(); }
+  }
+  assert.equal(sent.length, 3);
+});
 
 function createCatalogResponse(options: {
   credentialToken?: string;

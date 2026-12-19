@@ -13,6 +13,12 @@ import type { ConfiguredAgentModel } from './user-model-types';
 
 const nonce = () => randomBytes(32).toString('hex');
 const forbidden = () => { throw new Error('Access denied'); };
+const systemRoutes = new Map([
+  ['/system/v1/responses', 'openai-responses'], ['/system/v1/chat/completions', 'openai-completion'], ['/system/v1/messages', 'anthropic'],
+]);
+function allowedProtocols(record: { providerType: string; protocols?: string[] }) {
+  return (Array.isArray(record.protocols) ? record.protocols : [record.providerType]).filter(p => [...systemRoutes.values()].includes(p));
+}
 class ModelServiceError extends Error {
   constructor(readonly status: number, readonly retryAfter?: string | null) {
     super(t('SteamHarness Server request failed ({0}).', status));
@@ -145,7 +151,7 @@ export async function projectAccess(options: AccessOptions) {
   const signal = AbortSignal.any([options.signal,lifetime.signal]);
   const fetcher = options.fetcher ?? fetch;
   const custom = new Map<string,{model:Custom; key:string}>();
-  const system = new Map<string,{key:string;id:string;models:string[];providerType:string}>();
+  const system = new Map<string,{key:string;id:string;models:string[];providerType:string;protocols:string[]}>();
   let project: Connection | undefined, ai: Connection | undefined;
   let projectKey=nonce(), aiKey=nonce(), requests = new AbortController();
   const invalidate = () => { requests.abort(); requests = new AbortController(); };
@@ -203,7 +209,7 @@ export async function projectAccess(options: AccessOptions) {
       if (abort.aborted) return forbidden();
       throw new ModelServiceError(502);
     }) as {errCode:number;data:{credentials:Array<{id:string; name:string; models:string[]; modelDetails:unknown;
-      providerType:string;platform:string;defaultModelId?:string;proxyPath:string;credentialToken:string;expiresAt:string}>}};
+      providerType:string;protocols?:string[];platform:string;defaultModelId?:string;proxyPath:string;credentialToken:string;expiresAt:string}>}};
     if (payload?.errCode!==0) return forbidden();
     if (!Array.isArray(payload.data?.credentials)) throw new ModelServiceError(502);
     return payload.data.credentials;
@@ -248,10 +254,12 @@ export async function projectAccess(options: AccessOptions) {
         if (!await current() || requestSignal.aborted || token!==aiKey) return forbidden();
         const available = new Set(records.map(record => record.id));
         for (const id of system.keys()) if (!available.has(id)) system.delete(id);
-        const credentials = records.map(({id,name,models,modelDetails,platform,providerType,defaultModelId,expiresAt})=>{
+        const credentials = records.map(item=>{
+          const {id,name,models,modelDetails,platform,providerType,defaultModelId,expiresAt}=item;
+          const protocols=allowedProtocols(item);
           const key = system.get(id)?.key ?? nonce();
-          system.set(id,{key,id,models,providerType});
-          return {id,name,models,modelDetails,platform,providerType,defaultModelId,expiresAt,proxyPath:'/system/v1',credentialToken:key};
+          system.set(id,{key,id,models,providerType,protocols});
+          return {id,name,models,modelDetails,platform,providerType,protocols,defaultModelId,expiresAt,proxyPath:'/system/v1',credentialToken:key};
         });
         return json({credentials,fetchedAt:new Date().toISOString(),warnings:[]});
       }
@@ -271,19 +279,19 @@ export async function projectAccess(options: AccessOptions) {
         key=item.apiKey;
       } else {
         const record=Array.from(system.values()).find(item=>item.key===token);
-        if (!record || !ai || !record.models.includes(model)) return forbidden();
+        const protocol = systemRoutes.get(path);
+        if (!record || !ai || !record.models.includes(model) || !protocol || !record.protocols.includes(protocol)) return forbidden();
         // Concurrent catalog reads replace the record object while retaining
         // its scoped key. Recheck the grant itself after each asynchronous step.
         const stillGranted = () => {
           const latest = system.get(record.id);
-          return latest?.key===record.key && latest.providerType===record.providerType && latest.models.includes(model);
+          return latest?.key===record.key && latest.protocols.includes(protocol) && latest.models.includes(model);
         };
         if (!await allowed('system', !background, true) || requestSignal.aborted || !stillGranted()) return forbidden();
-        anthropic=record.providerType==='anthropic';
-        const suffix=anthropic?'/messages':'/responses';
-        if (path!==`/system/v1${suffix}`) return forbidden();
+        anthropic=protocol==='anthropic';
+        const suffix=path.slice('/system/v1'.length);
         const connection=ai;
-        const live=(await catalog(connection,requestSignal)).find(item=>item.id===record.id && item.providerType===record.providerType && item.models.includes(model));
+        const live=(await catalog(connection,requestSignal)).find(item=>item.id===record.id && allowedProtocols(item).includes(protocol) && item.models.includes(model));
         if (!live || !await current() || requestSignal.aborted || connection!==ai || !stillGranted() ||
           !/^\/api\/[a-z0-9/-]+\/v1$/.test(live.proxyPath)) return forbidden();
         targetUrl=endpoint(connection.serverUrl,live.proxyPath+suffix);

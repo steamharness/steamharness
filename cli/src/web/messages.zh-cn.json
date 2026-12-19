@@ -189,6 +189,8 @@
   "{1} in {0}": "{0} 中 {1}",
   "Account balance ${0}": "账户余额 ${0}",
   "Account balance": "账户余额",
+  "No available quota": "暂无可用额度",
+  "No expiry": "永久有效",
   "Account changed. Refresh usage.": "账号已切换，请重新获取用量。",
   "Slash command \"{0}\" must be unique and use lowercase letters, digits, underscores or hyphens.": "Slash 命令 \"{0}\" 必须唯一，并使用小写字母、数字、下划线或连字符。",
   "AI usage": "AI 用量",
