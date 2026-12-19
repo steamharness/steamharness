@@ -41,6 +41,8 @@ interface State { parameterRevision?: number;
 }
 const app = document.querySelector<HTMLElement>('#app')!;
 const host = acquireProjectHost();
+const viewQuery = new URLSearchParams(window.location?.search);
+const workbench = window.parent !== window && !!viewQuery.get('projectView') && viewQuery.get('studioWorkflowWorkbench') === '1';
 app.classList.add('workflow-app');
 app.innerHTML = `
   <header class="toolbar"><div class="project-title"><button id="menu-toggle" class="icon-button" aria-label="${t("Show runs")}" title="${t("Show runs")}">${iconHtml('layout-sidebar-left')}</button><h1 id="workflow-title">Workflow</h1></div><div class="toolbar-actions"><span id="running-count" class="running-count" hidden></span>${projectToolbarButtons()}</div></header>
@@ -83,7 +85,8 @@ const stateRevisions = new StateRevisions();
 let paramStates: Record<string, ParamState> = {};
 const drafts: Record<string, Draft> = {};
 const saved = (host.getState() ?? {}) as { menuOpen?: boolean; entrypointId?: string; tab?: string };
-let menuOpen = saved.menuOpen ?? true, tab = 'result', scale = 1, graphWidth = 400, graphHeight = 160, graphSignature = '';
+let menuOpen = !workbench && (saved.menuOpen ?? true), tab = 'result', scale = 1, graphWidth = 400, graphHeight = 160, graphSignature = '';
+if (workbench) document.querySelector('.toolbar-actions')!.prepend(element('new'));
 let editTimer: ReturnType<typeof setTimeout> | undefined, searchTimer: ReturnType<typeof setTimeout> | undefined;
 let prompt: InputPrompt | undefined, promptKey = '';
 const narrow = matchMedia('(max-width: 680px)'), dialogs = new ConversationTools({
@@ -143,14 +146,14 @@ async function deleteRun(id: string): Promise<void> {
 }
 function persist(): void { host.setState({ menuOpen, entrypointId, tab }); }
 function menu(open: boolean): void {
-  menuOpen = open; app.classList.toggle('menu-open', open); element('menu-toggle').hidden = open;
+  menuOpen = open; app.classList.toggle('menu-open', open); element('menu-toggle').hidden = workbench || open;
   element('menu-toggle').setAttribute('aria-expanded', String(open));
   persist();
 }
 menu(menuOpen); narrow.addEventListener('change', () => menu(menuOpen));
 function scheduleResolve(trigger: Record<string, unknown>): void {
   ++requestId; resolving = !!parameters().paramResolver?.enabled; controls(); clearTimeout(editTimer);
-  editTimer = setTimeout(() => resolve(trigger), 200);
+  editTimer = setTimeout(() => { editTimer = undefined; resolve(trigger); }, 200);
 }
 function resolve(trigger: Record<string, unknown> = { kind: 'init' }): void {
   if (!state || !connected) { return; }
@@ -160,7 +163,7 @@ function resolve(trigger: Record<string, unknown> = { kind: 'init' }): void {
 function selectEntrypoint(id?: string): void {
   if (entrypointId !== id) dialogs.close();
   if (editTimer && state && entrypointId !== id) { post({ type: 'workflow-draft', params: draft().values, rawArgs: draft().rawArgs, inputMode: draft().inputMode }); }
-  clearTimeout(editTimer); ++requestId; clearError(); submitting = false; fields.close(); entrypointId = id;
+  clearTimeout(editTimer); editTimer = undefined; ++requestId; clearError(); submitting = false; fields.close(); entrypointId = id;
   paramStates = {}; const current = draft();
   for (const field of parameters().fields) { current.values[field.name] ??= projectParamValue(field, field.defaultValue ?? (field.type === 'boolean' ? 'false' : '')); }
   const detail = Array.from(element('entrypoints').querySelectorAll<HTMLDetailsElement>('.workflow-entry')).find(detail => detail.dataset.entrypoint === (id ?? ''));
@@ -359,7 +362,7 @@ element('refresh-params').onclick = () => resolve();
 for (const button of Array.from(element('input-mode').querySelectorAll<HTMLButtonElement>('button'))) { button.onclick = () => { draft().inputMode = button.dataset.mode as 'form' | 'raw'; controls(); scheduleResolve({ kind: 'init' }); }; }
 element('raw-args').addEventListener('input', () => { draft().rawArgs = element<HTMLTextAreaElement>('raw-args').value; scheduleResolve({ kind: 'input' }); });
 element('run').onclick = () => {
-  if (disabled() || resolving) { return; } clearTimeout(editTimer); ++requestId; submitting = true; controls();
+  if (disabled() || resolving) { return; } clearTimeout(editTimer); editTimer = undefined; ++requestId; submitting = true; controls();
   post({ type: 'workflow-run', params: draft().values, inputMode: draft().inputMode, rawArgs: draft().rawArgs });
 };
 element('rerun').onclick = () => { submitting = true; controls(); post({ type: 'workflow-rerun', id: state?.run?.id }); };
@@ -371,12 +374,39 @@ element('close-node').onclick = () => element<HTMLDialogElement>('node-dialog').
 bindStoreUpdate();
 bindProjectReload(host, message => renderRequestError(element('error'), message), () => {
   if (!state || !editTimer) return;
-  clearTimeout(editTimer);
+  clearTimeout(editTimer); editTimer = undefined;
   return { type: 'workflow-draft', projectUri: state.project.uri, entrypointId,
     params: draft().values, rawArgs: draft().rawArgs, inputMode: draft().inputMode };
 });
 element('project-info').onclick = () => { if (state) { fields.close(); dialogs.projectInfo(state.project); } };
 let pendingScheduleRun: string | undefined;
+const validRunId = (value: unknown): value is string => typeof value === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
+let lastSelection: string | undefined, pendingFlush: string | undefined;
+function reportWorkbench(): void {
+  if (!workbench || !state || !connected) return;
+  const id = state.run?.id;
+  const busy = submitting || state.running;
+  const flushed = !editTimer && !resolving && !submitting ? pendingFlush : undefined;
+  const signature = JSON.stringify([id, busy, state.history.total, state.runs.map(run => [run.id, run.title, run.pinnedAt, run.status])]);
+  if (!flushed && signature === lastSelection) return;
+  if (flushed) pendingFlush = undefined;
+  lastSelection = signature;
+  // Keep parameters, results and logs inside the project page.
+  window.parent.postMessage({ type: 'workflow-workbench', version: 1, id, busy, flushed }, '*');
+}
+function handleWorkbench(request: Record<string, unknown>): void {
+  if (!state || !connected) return;
+  const { action, id, requestId, pinned, title } = request;
+  if (action === 'flush' && validRunId(requestId)) { pendingFlush = requestId; reportWorkbench(); return; }
+  if (!validRunId(id)) return;
+  switch (action) {
+    case 'open': fields.close(); post({ type: 'workflow-select', id }); break;
+    case 'pin': if (typeof pinned === 'boolean') post({ type: 'workflow-pin', id, pinned }); break;
+    case 'rename': void renameRun(id, state.runs.find(run => run.id === id)?.title ?? (typeof title === 'string' ? title : '')); break;
+    case 'export': post({ type: 'workflow-export', id }); break;
+    case 'delete': void deleteRun(id); break;
+  }
+}
 const openScheduledRun = () => {
   if (!state || !connected || !pendingScheduleRun) return;
   const id = pendingScheduleRun; pendingScheduleRun = undefined;
@@ -385,6 +415,9 @@ const openScheduledRun = () => {
 addEventListener('message', event => {
   if (event.source !== null && event.source !== window.parent) return;
   const message = event.data;
+  if (workbench && event.source === window.parent && message?.type === 'workflow-host' && message.workflowRun) {
+    handleWorkbench(message.workflowRun); return;
+  }
   if (message?.type === 'workflow-host' && event.source && event.source === window.parent && window.parent !== window
     && typeof message.showScheduledRun === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(message.showScheduledRun)) {
     pendingScheduleRun = message.showScheduledRun; openScheduledRun(); return;
@@ -397,16 +430,18 @@ addEventListener('message', event => {
     if (!stateRevisions.accept(message)) return;
     applyState(message);
     openScheduledRun();
+    reportWorkbench();
   }
   else if (message?.type === 'connection') {
     const restored = !connected && message.status === 'connected'; connected = message.status === 'connected'; controls(); if (restored) { resolve(); }
     openScheduledRun();
-    if (!connected) { dialogs.close(); }
+    reportWorkbench();
+    if (!connected) { lastSelection = undefined; dialogs.close(); }
   } else if (message?.type === 'params' && message.requestId === requestId && message.entrypointId === entrypointId) {
     resolving = false;
     if (message.error) { renderRequestError(element('parameter-error'), message.error); }
     else { element('parameter-error').hidden = true; paramStates = message.params ?? {}; draft().values = message.values ?? draft().values; }
-    controls();
+    controls(); reportWorkbench();
   } else if (message?.type === 'attachments') {
     if (message.runId && prompt && message.requestId === prompt.request.requestId) { prompt.fileValue(message.paramName, JSON.stringify(message.files)); }
     else if (message.entrypointId === entrypointId) {

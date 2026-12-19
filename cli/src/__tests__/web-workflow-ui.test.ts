@@ -74,12 +74,12 @@ function record(status: RunRecord['status']): RunRecord {
 beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
-async function fixture() {
+async function fixture(workbench = false) {
   const elements = new Map<string, Element>();
   const element = (id: string) => { if (!elements.has(id)) { elements.set(id, new Element()); } return elements.get(id)!; };
-  let receive!: (event: { data: unknown; source: null }) => void;
+  let receive!: (event: { data: unknown; source: null | Window }) => void;
   vi.stubGlobal('document', { querySelectorAll: () => [], querySelector: element, getElementById: element, createElement: () => new Element(), addEventListener() {} });
-  vi.stubGlobal('window', { addEventListener() {}, parent: { postMessage: vi.fn() } });
+  vi.stubGlobal('window', { addEventListener() {}, location: { search: workbench ? '?projectView=view&studioWorkflowWorkbench=1' : '' }, parent: { postMessage: vi.fn() } });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }));
   vi.stubGlobal('addEventListener', (_type: string, callback: typeof receive) => { receive = callback; });
   await import('../web/ui/workflow-main');
@@ -90,8 +90,52 @@ async function fixture() {
   const fail = (message: Record<string, unknown>, text = 'Please enter Theme.') => emit({ type: 'error', requestType: message.type, errorScope: message.errorScope, message: text });
   resolved();
   const select = (id: string) => { element('entrypoints').children.find(child => child.dataset.entrypoint === id)!.children[0].click(); resolved(); };
-  return { element, emit, request, fail, select };
+  const workbenchAction = (workflowRun: object, source: Window | null = window.parent) => receive({ data: { type: 'workflow-host', workflowRun }, source });
+  return { element, emit, request, fail, select, workbenchAction };
 }
+
+it('routes run history actions only from the embedded Workflow Workbench and reports scalar selection receipts', async () => {
+  const { element, emit, request, workbenchAction } = await fixture(true);
+  const id = crypto.randomUUID(), requestId = crypto.randomUUID();
+  expect(element('menu-toggle').hidden).toBe(true);
+  workbenchAction({ action: 'open', id }, null);
+  workbenchAction({ action: 'open', id: 'invalid' });
+  expect(request('workflow-select')).toBeUndefined();
+  workbenchAction({ action: 'open', id });
+  expect(request('workflow-select')).toMatchObject({ id });
+  emit(state({ ...record('success'), id, logs: 'private result' }));
+  workbenchAction({ action: 'pin', id, pinned: true });
+  expect(request('workflow-pin')).toMatchObject({ id, pinned: true });
+  workbenchAction({ action: 'export', id });
+  expect(request('workflow-export')).toMatchObject({ id });
+  workbenchAction({ action: 'flush', requestId });
+  expect(window.parent.postMessage).toHaveBeenLastCalledWith({ type: 'workflow-workbench', version: 1, id, busy: false, flushed: requestId }, '*');
+  expect(JSON.stringify(vi.mocked(window.parent.postMessage).mock.calls)).not.toContain('private result');
+  element('new').click();
+  expect(request('workflow-select').id).toBeUndefined();
+});
+
+it('keeps standalone Workflow navigation independent from workbench commands', async () => {
+  const { request, workbenchAction } = await fixture();
+  workbenchAction({ action: 'delete', id: crypto.randomUUID() });
+  workbenchAction({ action: 'open', id: crypto.randomUUID() });
+  expect(request('workflow-select')).toBeUndefined();
+  expect(window.parent.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-workbench' }), '*');
+});
+
+it('does not acknowledge a parked Workflow form before its pending parameters settle', async () => {
+  const { element, request, emit, workbenchAction } = await fixture(true);
+  const requestId = crypto.randomUUID(), previous = request('resolve');
+  const raw = element('raw-args'); raw.value = '["edited"]'; raw.events.get('input')!({ preventDefault() {} });
+  workbenchAction({ action: 'flush', requestId });
+  const receipt = expect.objectContaining({ type: 'workflow-workbench', flushed: requestId });
+  expect(window.parent.postMessage).not.toHaveBeenCalledWith(receipt, '*');
+  await vi.waitFor(() => expect(request('resolve')).not.toBe(previous));
+  const current = request('resolve');
+  expect(current.rawArgs).toBe(raw.value);
+  emit({ type: 'params', entrypointId: current.entrypointId, requestId: current.requestId, params: {} });
+  expect(window.parent.postMessage).toHaveBeenCalledWith(receipt, '*');
+});
 
 describe('Workflow request alerts', () => {
   it('places project reload directly before the avatar and saves the current form before reloading', async () => {
