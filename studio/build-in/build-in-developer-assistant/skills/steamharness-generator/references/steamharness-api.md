@@ -1477,6 +1477,10 @@ const snapshot = await bot.snapshot(receipt.conversationId);
 
 在本地 CLI Web 或 Studio 中，页面通过 `window.steamHarnessKanban.entries.workflow("api").call("state", { payload: {} })` 调用同项目 Workflow 的操作。使用声明的参数名，不拼接命令行。页面不能指定用户或项目身份。
 
+同项目看板互调使用 `const board = window.steamHarnessKanban.entries.kanban("tasks")`。在目标看板入口声明 `"businessMethods": { "tasks.list": { "entryId": "api", "entrypointId": "list" } }`，并将 Workflow `api` 一同打包。`await board.call("tasks.list", {})` 不要求打开目标页面，不创建运行历史。
+
+要操作目标用 `methods.register()` 注册的页面方法，先调用 `await board.instances()`，让用户选定一个实例，传给 `await board.invoke(selected, "focusTask", { id })`。也可以给容器设置高度，调用 `const view = await board.mount(container, { signal })` 后使用 `await view.invoke("focusTask", { id })`。用 `await view.dispose()` 等待清理，或在组件卸载时中止信号。没有实例时返回空列表；刷新、关闭或配置更改后需重新获取实例。禁止循环嵌入。Server 静态预览和资源卡片不提供这组操作。
+
 `await window.steamHarnessKanban.entries.list()` 直接读取本地聚合入口目录，返回 `entryId`、`name`、`type` 和 `status`。可以先显示本地 Conversation，再后台读取已保存的 Bot 档案。入口存在不代表档案或执行权限已经就绪；加载失败时保留本地列表及重试指引。
 
 `window.steamHarnessKanban.bots.list()` 发现本地 Bot。用 `const bot = window.steamHarnessKanban.bots.get(entryId)` 选择入口，`await bot.list()` 查询当前账号、项目和 Bot 共享的本地历史，不含 IM 托管会话。`const client = await bot.open({ conversationId, draft, locale, signal })` 连接同一原生控制器，参数均可省略，不传会话 ID 时新建会话。

@@ -48,6 +48,37 @@ window.steamHarnessKanban.methods.register({
 
 方法目标包括 `projectId`、`entryId`、来源、位置与实例。资源卡片及预览同样携带 `entryId`。方法必须验证业务参数并响应取消信号；刷新或关闭实例后重新枚举。
 
+## 调用或嵌入另一个看板
+
+在 Studio 或本地 CLI Web 中打开聚合项目。要查询任务列表，即使任务看板没有打开，也可以调用它声明的业务方法。要让某个页面选中任务，则需要指定那个页面的实例。
+
+在 `steamharness.json` 的 `tasks` 入口声明业务方法。下面的 `tasks.list` 由同一项目中 `api` 这个 Workflow 的 `list` 操作执行。打包时要同时包含这两个入口。
+
+```json
+{
+  "entryId": "tasks", "type": "kanban", "name": "Tasks", "root": ".",
+  "businessMethods": { "tasks.list": { "entryId": "api", "entrypointId": "list" } }
+}
+```
+
+```js
+const board = window.steamHarnessKanban.entries.kanban("tasks");
+const { tasks } = await board.call("tasks.list", { locale: "zh-CN" });
+```
+
+`call()` 使用目标操作声明的参数和权限，不打开页面，也不新增运行历史。页面方法由目标看板用 `methods.register()` 注册。给容器设置高度，挂载完成后可以直接操作这个实例：
+
+```js
+const view = await board.mount(document.querySelector("#panel"));
+await view.invoke("focusTask", { id: tasks[0].id });
+// 切换页面或卸载组件时
+await view.dispose();
+```
+
+要操作已打开的标签或另一个嵌入实例，先用 `await board.instances()` 列出页面。让用户选择目标后，调用 `await board.invoke(selected, "focusTask", { id: "UX-12" })`。`selected` 是列表中的一项。列表为空时不自动打开页面；页面刷新、关闭或配置改变后，旧引用失效，重新列举或挂载。写操作超时后先核对结果。
+
+`studio/examples/kanban-kanban` 演示了双实例对照和纯 API 查询。Vue 和 React 组件可传入 `mount(container, { signal })`，卸载时取消信号，即使挂载尚未完成也能清理。嵌入仅支持同一项目的普通看板，不支持账号 Web 应用、循环嵌入、Server 静态预览或资源卡片。
+
 ## 安全与宿主
 
 Studio 中的快捷键以页面处理为先：在 `keydown` 处理函数中调用 `event.preventDefault()` 可保留项目快捷键；未处理的按键交给 Studio 的快捷键系统。该规则同时适用于独立 Kanban 标签和资源卡片预览。普通浏览器中的 Kanban 保留浏览器的按键行为。

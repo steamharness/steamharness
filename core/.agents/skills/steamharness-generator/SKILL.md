@@ -242,6 +242,8 @@ rg '<requestId>|postgres|database|storage' server/.data/logs/server.log
 
 看板用 `window.steamHarnessKanban.entries.workflow(entryId)` 获取同项目 Workflow。短操作用 `call(operation, params)`，持久任务用 `start(operation, params)`，参数按声明的字段名传对象。用 `mount(container, { mode: "workspace" })` 嵌入原生工作区，或传 `{ mode: "run", runId: run.id }` 展示一次运行。刷新后用 `open(runId)` 重新连接。确认请求只能由用户在原生界面处理。
 
+看板调用同项目看板用 `window.steamHarnessKanban.entries.kanban(entryId)`。业务方法在目标入口声明 `businessMethods`，用 `call(method, params)` 调用，不依赖页面。页面方法先用 `instances()` 让用户指定实例，再用 `invoke(selected, method, args)`；嵌入时用 `const view = await board.mount(container, { signal })` 和 `view.invoke()`，卸载时 `await view.dispose()`。禁止隐藏开页、循环嵌入和自动重试写操作。
+
 Bot 的业务发送可在 `open()` 时设置 `submit`。Workflow 用 `context.entries.conversations.get(id)` 复用已登记 Bot 的原生控制器和持久队列。业务身份从可信 `context.entries.caller` 与会话关联推导，不接受 sender 参数。提交立即返回持久回执，不另造 Agent 调度器或复制 Core 执行历史。需要重开后显式恢复时声明 `recovery: { enabled: true, startup: "manual" }`。详细接口与隔离要求见 API 参考。
 
 ## 项目发行

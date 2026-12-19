@@ -48,6 +48,37 @@ window.steamHarnessKanban.methods.register({
 
 Targets include `projectId`, `entryId`, source, location and instance. Resource cards and previews also carry `entryId`. Validate business parameters and honor cancellation signals. Enumerate again after an instance refreshes or closes.
 
+## Call or embed another board
+
+Open the aggregate project in Studio or local CLI Web. You can query the task list even when the task board is closed. To select a task on a particular page, specify that page's instance instead.
+
+Declare the business method on the `tasks` entry in `steamharness.json`. Here `tasks.list` runs the `list` operation of the `api` Workflow in the same project. Include both entries in the release.
+
+```json
+{
+  "entryId": "tasks", "type": "kanban", "name": "Tasks", "root": ".",
+  "businessMethods": { "tasks.list": { "entryId": "api", "entrypointId": "list" } }
+}
+```
+
+```js
+const board = window.steamHarnessKanban.entries.kanban("tasks");
+const { tasks } = await board.call("tasks.list", { locale: "en" });
+```
+
+`call()` uses the operation's declared parameters and permissions. It neither opens a page nor adds a run to history. The target board registers page methods with `methods.register()`. Give the container a height, then invoke a method on the mounted instance:
+
+```js
+const view = await board.mount(document.querySelector("#panel"));
+await view.invoke("focusTask", { id: tasks[0].id });
+// When navigating away or unmounting the component
+await view.dispose();
+```
+
+To control an open tab or a different embedded instance, list pages with `await board.instances()`. Let the user pick an item, then call `await board.invoke(selected, "focusTask", { id: "UX-12" })` with that item. An empty list does not open a page. List or mount again when the page reloads, closes or changes configuration. Check the outcome before retrying a timed-out write.
+
+See `studio/examples/kanban-kanban` for a side-by-side comparison and API-only queries. Vue and React components can pass `mount(container, { signal })` and abort on unmount, even before mounting finishes. Embedding supports ordinary boards in the same project. It excludes account web apps, circular embeds, static Server previews and resource cards.
+
 ## Hosts and security
 
 In Studio, page shortcuts take priority: call `event.preventDefault()` in a `keydown` handler to claim a shortcut. Unhandled keys reach Studio's keybinding service. This applies to both Kanban tabs and resource card previews. Kanban pages in a standalone browser retain normal browser keyboard behavior.

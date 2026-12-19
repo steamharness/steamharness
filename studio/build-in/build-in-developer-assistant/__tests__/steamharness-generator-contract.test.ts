@@ -96,6 +96,12 @@ function createDefinitionChecker(): DefinitionChecker {
 }
 
 describe("steamharness-generator contract", () => {
+  it('distinguishes declared board operations from methods on an explicit page', async () => {
+    for (const file of [path.join(root,'assistant-prompt.ts'),path.join(skillRoot,'SKILL.md'),path.join(skillRoot,'references','steamharness-api.md')]) {
+      const text = await readFile(file,'utf8');
+      for (const api of ['entries.kanban(', 'businessMethods', 'instances()', 'invoke(selected,', 'view.invoke(']) expect(text).toContain(api);
+    }
+  });
   it("distinguishes binary file migration from project publication and global runtime discovery", async () => {
     const rules = await readFile(path.join(skillRoot, "SKILL.md"), "utf8");
     const prompt = await readFile(path.join(root, "assistant-prompt.ts"), "utf8");
