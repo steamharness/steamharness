@@ -39,6 +39,7 @@ class Element {
   onclick?: () => void;
   events = new Map<string, (event: { preventDefault(): void }) => void>();
   classList = { add: vi.fn(), toggle: vi.fn(), contains: (value: string) => this.className.split(' ').includes(value) };
+  scrollIntoView = vi.fn();
   append(...elements: Element[]) { for (const element of elements) { this.insertBefore(element, null); } }
   insertBefore(element: Element, before: Element | null) {
     element.remove(); this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, element); element.parentElement = this;
@@ -74,7 +75,7 @@ function record(status: RunRecord['status']): RunRecord {
 beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
-async function fixture(workbench = false) {
+async function fixture(workbench = false, initial: ReturnType<typeof state> & { runtimeStorage?: { ready: boolean } } = state()) {
   const elements = new Map<string, Element>();
   const element = (id: string) => { if (!elements.has(id)) { elements.set(id, new Element()); } return elements.get(id)!; };
   let receive!: (event: { data: unknown; source: null | Window }) => void;
@@ -84,15 +85,59 @@ async function fixture(workbench = false) {
   vi.stubGlobal('addEventListener', (_type: string, callback: typeof receive) => { receive = callback; });
   await import('../web/ui/workflow-main');
   const emit = (data: unknown) => receive({ data, source: null });
-  emit(state()); emit({ type: 'connection', status: 'connected' });
+  emit(initial); emit({ type: 'connection', status: 'connected' });
   const request = (type: string) => host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === type).at(-1)!;
   const resolved = () => { const message = request('resolve'); emit({ type: 'params', entrypointId: message.entrypointId, requestId: message.requestId, params: {} }); };
   const fail = (message: Record<string, unknown>, text = 'Please enter Theme.') => emit({ type: 'error', requestType: message.type, errorScope: message.errorScope, message: text });
-  resolved();
+  if (request('resolve')) resolved();
   const select = (id: string) => { element('entrypoints').children.find(child => child.dataset.entrypoint === id)!.children[0].click(); resolved(); };
   const workbenchAction = (workflowRun: object, source: Window | null = window.parent) => receive({ data: { type: 'workflow-host', workflowRun }, source });
   return { element, emit, request, fail, select, workbenchAction };
 }
+
+it('reveals the active form on first open and reopens its collapsed group on New run without resetting the draft', async () => {
+  const { element, emit } = await fixture(true);
+  const detail = element('workflow-form').parentElement!;
+  expect(detail.scrollIntoView).toHaveBeenCalledTimes(1);
+  const group = new Element(); group.className = 'workflow-group'; group.append(detail);
+  detail.open = false;
+  element('raw-args').value = '["draft"]';
+  emit(state());
+  expect(detail.open).toBe(false);
+  element('new').click(); emit(state());
+  expect([group.open, detail.open]).toEqual([true, true]);
+  expect(detail.scrollIntoView).toHaveBeenCalledTimes(2);
+  expect(element('raw-args').value).toBe('["draft"]');
+});
+
+it('waits for Workflow storage before opening a run and never resolves a hidden or occupied form', async () => {
+  const { emit, request, element } = await fixture(true, { ...state(), runtimeStorage: { ready: false } });
+  expect(window.parent.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-workbench' }), '*');
+  const run = { ...record('running'), id: crypto.randomUUID() };
+  emit({ ...state(run), occupiedId: run.id, running: true });
+  expect(window.parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ id: run.id, busy: true }), '*');
+  emit({ ...state(), occupiedId: run.id, running: true });
+  expect(element('run').disabled).toBe(true);
+  emit(state({ ...run, status: 'success' }));
+  emit({ type: 'connection', status: 'disconnected' }); emit({ type: 'connection', status: 'connected' });
+  expect(request('resolve')).toBeUndefined();
+  element('new').click(); emit(state());
+  expect(request('resolve')).toMatchObject({ entrypointId: 'theme' });
+});
+
+it('does not release a Workbench submission on an intermediate draft update and settles a failed submission', async () => {
+  const { element, emit, request, fail, workbenchAction } = await fixture(true);
+  const requestId = crypto.randomUUID();
+  element('run').click();
+  expect(window.parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ busy: true }), '*');
+  emit(state());
+  expect(element('run').disabled).toBe(true);
+  workbenchAction({ action: 'flush', requestId });
+  expect(window.parent.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ flushed: requestId }), '*');
+  fail(request('workflow-run'));
+  expect(element('run').disabled).toBe(false);
+  expect(window.parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ busy: false, flushed: requestId }), '*');
+});
 
 it('routes run history actions only from the embedded Workflow Workbench and reports scalar selection receipts', async () => {
   const { element, emit, request, workbenchAction } = await fixture(true);

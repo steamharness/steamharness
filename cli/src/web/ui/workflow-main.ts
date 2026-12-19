@@ -80,6 +80,7 @@ const runMenu = new HistoryMenu(element('run-menu'), id => state?.runs.find(run 
     }
   }, undefined, (action, run) => action === 'delete' && run.id === state?.occupiedId ? t('Stop the workflow before deleting its record.') : undefined);
 let connected = false, resolving = false, submitting = false, draftsLoaded = false, requestId = 0, revision = -1;
+let historyReady = true;
 let errorScope = 0;
 const stateRevisions = new StateRevisions();
 let paramStates: Record<string, ParamState> = {};
@@ -116,7 +117,7 @@ const outputPager = new WorkflowOutputPager(element('output-pagination'), {
 });
 const parameters = () => state ? projectParameters(state.project, entrypointId) : { fields: [] };
 const draft = (): Draft => drafts[entrypointId ?? ''] ??= { scopeId: '', values: {}, rawArgs: '[]', inputMode: 'form', policies: {} };
-const disabled = () => !connected || !!state?.running || submitting;
+const disabled = () => !connected || !historyReady || !!state?.running || submitting;
 const fields = new Fields(element('main-fields'), element('parameter-actions'), {
   openUserSetting: key => host.postMessage({ type: 'open-user-setting', key }),
   values: () => draft().values, states: () => paramStates, disabled, loading: () => resolving,
@@ -134,6 +135,7 @@ function clearError(invalidate = true): void {
 function post(message: Record<string, unknown>): void {
   if (['workflow-select', 'workflow-pin', 'workflow-rename', 'workflow-delete', 'workflow-run', 'workflow-rerun', 'workflow-resume', 'attach'].includes(String(message.type))) { clearError(); }
   if (message.type === 'workflow-select') { submitting = false; controls(); }
+  if (submitting) reportWorkbench();
   host.postMessage({ projectUri: state?.project.uri, entrypointId, ...message, errorScope });
 }
 async function renameRun(id: string, currentTitle: string): Promise<void> {
@@ -156,11 +158,21 @@ function scheduleResolve(trigger: Record<string, unknown>): void {
   editTimer = setTimeout(() => { editTimer = undefined; resolve(trigger); }, 200);
 }
 function resolve(trigger: Record<string, unknown> = { kind: 'init' }): void {
-  if (!state || !connected) { return; }
+  if (!state || !connected || !historyReady) { return; }
+  // Resolving parameters writes a draft. Viewing history must not take another window's run lease.
+  if (workbench && trigger.kind === 'init' && (state.run || state.running)) return;
   resolving = true; controls();
   post({ type: 'resolve', requestId: ++requestId, params: draft().values, rawArgs: draft().rawArgs, inputMode: draft().inputMode, trigger });
 }
-function selectEntrypoint(id?: string): void {
+function revealForm(): void {
+  const entry = element('workflow-form').parentElement as HTMLDetailsElement | null;
+  if (!entry?.classList.contains('workflow-entry')) return;
+  const group = entry.parentElement;
+  if (group?.classList.contains('workflow-group')) (group as HTMLDetailsElement).open = true;
+  entry.open = true;
+  entry.scrollIntoView({ block: 'nearest' });
+}
+function selectEntrypoint(id?: string, initialize = false): void {
   if (entrypointId !== id) dialogs.close();
   if (editTimer && state && entrypointId !== id) { post({ type: 'workflow-draft', params: draft().values, rawArgs: draft().rawArgs, inputMode: draft().inputMode }); }
   clearTimeout(editTimer); editTimer = undefined; ++requestId; clearError(); submitting = false; fields.close(); entrypointId = id;
@@ -172,12 +184,13 @@ function selectEntrypoint(id?: string): void {
     detail.open = true; detail.append(element('workflow-form'));
   }
   element<HTMLTextAreaElement>('raw-args').value = current.rawArgs;
-  element('parameter-error').hidden = true; fields.render(parameters()); controls(); persist(); resolve();
+  element('parameter-error').hidden = true; fields.render(parameters()); controls(); persist();
+  if (!initialize) resolve();
 }
-function renderEntrypoints(): void {
-  if (!state) { return; }
+function renderEntrypoints(): boolean {
+  if (!state) { return false; }
   const signature = JSON.stringify([state.project.id, state.project.entrypoints, state.project.fields]);
-  if (signature === entrySignature) { return; }
+  if (signature === entrySignature) { return false; }
   entrySignature = signature; const form = element('workflow-form'); form.remove(); const root = element('entrypoints'); root.replaceChildren();
   const entries = state.project.entrypoints.length ? [...state.project.entrypoints].sort((a, b) => (a.group?.order ?? 0) - (b.group?.order ?? 0)) : [{ id: '', title: state.project.name, fields: state.project.fields }];
   const defaultId = state.project.defaultEntrypoint ?? entries[0]?.id;
@@ -193,23 +206,28 @@ function renderEntrypoints(): void {
     }
     const detail = document.createElement('details'); detail.className = 'workflow-entry'; detail.dataset.entrypoint = entry.id;
     const summary = document.createElement('summary'); summary.innerHTML = `${iconHtml('chevron-right')}<span>${escapeHtml(entry.title || entry.id)}</span>${entry.id === defaultId ? `<small>${t("Default")}</small>` : ''}`;
-    summary.addEventListener('click', event => { if (!detail.open) { event.preventDefault(); selectEntrypoint(entry.id || undefined); } });
+    summary.addEventListener('click', event => {
+      if (workbench && submitting) { event.preventDefault(); return; }
+      if (!detail.open) { event.preventDefault(); selectEntrypoint(entry.id || undefined); }
+    });
     detail.append(summary);
     if (entry.description) { const description = document.createElement('p'); description.textContent = entry.description; detail.append(description); }
     parent.append(detail);
   }
   root.append(form);
-  selectEntrypoint(entries.some(entry => entry.id === saved.entrypointId) ? saved.entrypointId : defaultId || undefined);
+  selectEntrypoint(entries.some(entry => entry.id === saved.entrypointId) ? saved.entrypointId : defaultId || undefined, true);
+  return true;
 }
 function controls(): void {
   dialogs.updatePermissions?.();
   if (state) { updateProjectAvatar(element('project-info'), state.project); }
   element('entrypoints').hidden = !!state?.run;
+  if (workbench) element<HTMLButtonElement>('new').disabled = !historyReady || !connected || submitting;
   element<HTMLButtonElement>('run').disabled = disabled() || resolving;
   element<HTMLButtonElement>('rerun').disabled = disabled();
   element<HTMLButtonElement>('delete-run').disabled = !connected || state?.run?.id === state?.occupiedId;
   element<HTMLButtonElement>('stop-active').disabled = !connected;
-  element<HTMLButtonElement>('refresh-params').disabled = !connected || resolving;
+  element<HTMLButtonElement>('refresh-params').disabled = disabled() || resolving;
   element<HTMLTextAreaElement>('raw-args').disabled = disabled();
   element('raw-args').hidden = draft().inputMode !== 'raw'; element('main-fields').hidden = draft().inputMode !== 'form';
   element('parameter-actions').hidden = draft().inputMode !== 'form'; element('parameter-status').hidden = !resolving;
@@ -324,6 +342,7 @@ function renderRun(): void {
   element('logs-view').textContent = run.logs || t("No logs"); changeTab(tab); controls();
 }
 function applyState(next: State): void {
+  const previous = state;
   // State can arrive before the current request finishes, including a save failure.
   if (state?.project.uri !== next.project.uri || state?.run?.id !== next.run?.id) { clearError(false); }
   const authChanged = revision !== next.authenticationRevision; revision = next.authenticationRevision; state = next;
@@ -335,19 +354,29 @@ function applyState(next: State): void {
   element('workflow-title').textContent = next.project.name;
   const runningCount = next.runningCount ?? Number(next.occupiedRun?.status === 'running');
   updateRunningCount(element('running-count'), runningCount, t('Running workflows: {0}', runningCount));
-  historyRows(element('run-list')); historyRows(element('search-results'));
-  runMenu.refresh();
-  element('empty-history').hidden = next.runs.length > 0; element('load-more-history').hidden = element('search-more').hidden = !next.history.hasMore;
+  if (!workbench) {
+    historyRows(element('run-list')); historyRows(element('search-results'));
+    runMenu.refresh();
+    element('empty-history').hidden = next.runs.length > 0; element('load-more-history').hidden = element('search-more').hidden = !next.history.hasMore;
+  }
   element('active-run').hidden = !next.occupiedRun;
   if (next.occupiedRun) { element('show-active').textContent = `${next.occupiedRun.title} \u00b7 ${statusLabels[next.occupiedRun.status] ?? next.occupiedRun.status}`; }
-  submitting = false;
+  // Draft writes can broadcast state before the submitted run even exists.
+  if (!workbench || next.running || previous?.run?.id !== next.run?.id) submitting = false;
   app.dataset.runState = next.running ? next.occupiedRun?.pendingInput ? 'waiting' : 'running' : 'idle';
-  renderEntrypoints(); renderRun();
-  if (authChanged) { ++requestId; resolving = false; paramStates = {}; resolve(); controls(); }
+  const rebuilt = renderEntrypoints();
+  renderRun();
+  const returnedToForm = workbench && !next.run && !!previous?.run;
+  if (workbench && !next.run && (rebuilt || returnedToForm)) revealForm();
+  if (authChanged) { ++requestId; resolving = false; paramStates = {}; }
+  if (authChanged || rebuilt || returnedToForm || workbench && previous?.running && !next.running) { resolve(); controls(); }
 }
 element('menu-toggle').onclick = () => menu(true); element('hide-menu').onclick = () => menu(false);
 document.querySelector('main')!.addEventListener('click', narrowMenuDismiss(narrow, () => menuOpen, () => menu(false)));
-element('new').onclick = () => { post({ type: 'workflow-select' }); fields.close(); };
+element('new').onclick = () => {
+  if (workbench && !state?.run) revealForm();
+  post({ type: 'workflow-select' }); fields.close();
+};
 element('show-active').onclick = () => post({ type: 'workflow-select', id: state?.occupiedId });
 element('stop-active').onclick = () => post({ type: 'workflow-stop' });
 element('load-more-history').onclick = element('search-more').onclick = () => post({ type: 'workflow-history', query: state?.history.query, more: true });
@@ -383,7 +412,7 @@ let pendingScheduleRun: string | undefined;
 const validRunId = (value: unknown): value is string => typeof value === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
 let lastSelection: string | undefined, pendingFlush: string | undefined;
 function reportWorkbench(): void {
-  if (!workbench || !state || !connected) return;
+  if (!workbench || !state || !connected || !historyReady) return;
   const id = state.run?.id;
   const busy = submitting || state.running;
   const flushed = !editTimer && !resolving && !submitting ? pendingFlush : undefined;
@@ -395,7 +424,7 @@ function reportWorkbench(): void {
   window.parent.postMessage({ type: 'workflow-workbench', version: 1, id, busy, flushed }, '*');
 }
 function handleWorkbench(request: Record<string, unknown>): void {
-  if (!state || !connected) return;
+  if (!state || !connected || !historyReady) return;
   const { action, id, requestId, pinned, title } = request;
   if (action === 'flush' && validRunId(requestId)) { pendingFlush = requestId; reportWorkbench(); return; }
   if (!validRunId(id)) return;
@@ -428,6 +457,10 @@ addEventListener('message', event => {
   }
   if (message?.type === 'state' && message.project?.projectType === 'workflow') {
     if (!stateRevisions.accept(message)) return;
+    if (workbench && message.runtimeStorage?.ready === false) {
+      historyReady = false; lastSelection = undefined; controls(); return;
+    }
+    historyReady = true;
     applyState(message);
     openScheduledRun();
     reportWorkbench();
@@ -454,7 +487,7 @@ addEventListener('message', event => {
     if (message.requestType === 'resource' && message.requestId) { return; }
     if (message.requestType === 'usage') { dialogs.usageResult(message.requestId, undefined, message.message); return; }
     if (message.errorScope !== undefined && message.errorScope !== errorScope) { return; }
-    submitting = false; resolving = false; controls();
+    submitting = false; resolving = false; controls(); reportWorkbench();
     if (!message.silent) { renderRequestError(element('error'), message.message); }
     if (message.requestType === 'workflow-resume') { prompt?.setBusy(false, message.message); }
   }
