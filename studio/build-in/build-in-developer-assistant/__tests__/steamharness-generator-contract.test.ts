@@ -102,6 +102,8 @@ describe("steamharness-generator contract", () => {
       for (const api of ['entries.kanban(', 'businessMethods', 'instances()', 'invoke(selected,', 'view.invoke(']) expect(text).toContain(api);
       for (const api of ['context.entries.kanban(', 'context.ui.present(board', 'board.tools(']) expect(text).toContain(api);
       for (const api of ['context.entries.workflow(', 'context.ui.present(run)', 'waiting_for_input']) expect(text).toContain(api);
+      for (const api of ['context.entries.bot(', 'bot.ask(', 'chat.send(', 'bot.reconnect(receipt)', 'context.ui.present(receipt)']) expect(text).toContain(api);
+      expect(text).not.toContain('resolveInput(');
     }
   });
   it("distinguishes binary file migration from project publication and global runtime discovery", async () => {

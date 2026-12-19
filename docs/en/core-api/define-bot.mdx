@@ -77,6 +77,66 @@ In other permission modes, tools follow Core's Plan/Build approval rules. To con
 
 While an Agent Bot waits for tool approval in Studio or CLI Web, you can read the text it wrote before requesting the tool. Choose **Stop** to cancel the pending approval. The tool does not run, and earlier messages stay in the conversation.
 
+## Call another Bot from a Bot
+
+Open `studio/examples/bot-bot` in Studio or local CLI Web. The project has a writing assistant (`assistant`) and a reviewer (`reviewer`). In a hook on the writing assistant, select the reviewer by entry ID. Both Agent and LLM Bots support these calls.
+
+### Wait for a reply
+
+```ts
+const reviewer = context.entries.bot("reviewer");
+const result = await reviewer.ask("Review: We will reply soon.");
+if (result.status === "success") console.log(result.text);
+await context.ui.present(result);
+```
+
+`ask()` starts a separate conversation by default. To follow up, pass `{ conversationId: result.conversationId }` as the second argument. `present()` adds a card to the current reply. The review opens only when the user clicks the card.
+
+If the reviewer needs confirmation, `ask()` and `wait()` return `waiting_for_input`. Ask the user to open the card and decide, then check the same receipt again. If the task or queue is `paused`, check the target conversation. The caller cannot submit approvals, change permissions or access IM-managed conversations.
+
+### Send in the background and reconnect
+
+```ts
+const reviewer = context.entries.bot("reviewer");
+const chat = await reviewer.open({ conversationId: "task-001" });
+try {
+  const receipt = await chat.send("Review the second draft", { requestId: "draft-2" });
+  await context.ui.present(receipt);
+  return { conversationId: receipt.conversationId, requestId: receipt.requestId };
+} finally {
+  chat.dispose();
+}
+```
+
+Neither `accepted` nor `queued` means the review is complete. `dispose()` releases the subscription. The reviewer continues while the local host runs. You can supply stable short keys. The receipt contains native IDs. In the same conversation, sending the same request ID and content twice produces one turn. Use a new ID for different content. After a timeout, check the original request first.
+
+In a later call, pass the two IDs returned above as `saved`:
+
+```ts
+const task = await context.entries.bot("reviewer").reconnect(saved);
+const off = task.subscribe(turn => console.log(turn.status));
+try {
+  const result = await task.wait();
+  await context.ui.present(result);
+} finally {
+  off();
+}
+```
+
+`task.snapshot()` and `task.stop()` apply to one request. `chat.snapshot()`, `chat.subscribe()` and `chat.stop()` apply to the selected conversation. Use `reviewer.list()` to find conversations. The chat also provides `setDraft()`, `setParams()`, `queue`, `retry(messageId)`, `trace(messageId)` and `logs(messageId)`. Writes may fail while another window is editing the conversation.
+
+### Expose selected tools to the model
+
+Declare the enabled and approval policies for `ask_reviewer` in the top-level `tools` list. Return the following from `llm.createTools(context)` or `agent.createTools(context)`:
+
+```ts
+return context.entries.bot("reviewer").tools({
+  ask_reviewer: { action: "ask", description: "Review a passage", present: true },
+});
+```
+
+The model can supply only `text`. Set `action` to `"send"` for background delivery. Code selects the entry and optional `conversationId`. The host rejects self-calls, cycles and chains deeper than 16 calls. This API is unavailable across projects and in read-only previews.
+
 ## Call a Workflow from a Bot
 
 Open an aggregate project containing a Bot and a Workflow in Studio or local CLI Web. Both Agent and LLM Bots can use `context.entries.workflow(entryId)` in a hook. Pass fields by their declared names, without command-line flags.

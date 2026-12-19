@@ -52,6 +52,9 @@ const RESOURCE_INTERFACES = [
   { file: "../vendor/shared/kanban-project/workflow.ts", name: "RunOperations", title: "Workflow 业务调用与运行管理" },
   { file: "../vendor/shared/kanban-project/workflow.ts", name: "WorkflowRunHandle", title: "持久运行句柄" },
   { file: "entries/runs.ts", name: "EntryRunClient", title: "Bot 运行工具绑定" },
+  { file: "entries/bots.ts", name: "EntryBotClient", title: "本地 Bot 调用和工具绑定" },
+  { file: "entries/bots.ts", name: "EntryChat", title: "Bot 会话发送" },
+  { file: "entries/bots.ts", name: "BotReceipt", title: "Bot 消息回执" },
   { file: "entries/presentation.ts", name: "EntryUI", title: "Bot 回复卡片 context.ui" },
 ];
 
@@ -175,6 +178,7 @@ export async function renderRuntimeCapabilities() {
     "export const RUNTIME_CAPABILITIES = `Runtime surface (generated from Core):",
     ...resourceContexts.map(context => `- ${context.name}: ${context.members.map(member => member.signature).join(", ")}.`),
     "- Bots use context.entries.workflow(entryId) for RunOperations and tool bindings. Use context.ui.present(run) for a saved run. Only Workflow callers use context.entries.get(entryId).",
+    "- Bots use context.entries.bot(entryId) for independent questions and persistent conversations. Present the receipt with context.ui.present(receipt). Only the user can approve pending requests.",
     "- context.entries.kanban(entryId) returns KanbanOperations plus EntryKanbanClient tools. Use context.ui.present(board) for reply cards.",
     "`;", "",
   ].join("\n");

@@ -12,6 +12,7 @@
 
 - `caller`
 - `conversations`
+- `bot(entryId)`
 - `kanban(entryId)`
 - `workflow(entryId)`
 - `list()`
@@ -55,6 +56,27 @@
 ### Bot 运行工具绑定（`EntryRunClient`）
 
 - `tools(bindings)`
+
+### 本地 Bot 调用和工具绑定（`EntryBotClient`）
+
+- `list()`
+- `ask(text, options)`
+- `open(options)`
+- `reconnect(receipt)`
+- `tools(bindings)`
+
+### Bot 会话发送（`EntryChat`）
+
+- `send(text, options)`
+
+### Bot 消息回执（`BotReceipt`）
+
+- `entryId`
+- `status`
+- `snapshot()`
+- `subscribe(listener, onError)`
+- `wait(options)`
+- `stop()`
 
 ### Bot 回复卡片 context.ui（`EntryUI`）
 

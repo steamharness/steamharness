@@ -1068,7 +1068,7 @@ Studio 提供通用的 `https.get-json`（Bearer、Basic 或自定义请求头�
 
 Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, context)` 返回扩展的 `AgentInput`，可读取配置、调用聚合入口或加载索引；context 提供资源、取消信号、args 与 paramValues。工具工厂 `agent.createTools(context, input)` 和 session 工厂 `agent.createSession(context, input)` 接收准备后的输入。会话队列、durable、recovery、用量和网关由 Core 固定提供；`conversation` 仅定制展示、命令、输入交互和 `recovery.startup: "automatic" | "manual"`。
 
-`onCompleted({ requestId, output }, context)` 接收成功结果的只读快照，返回 void。按 requestId 幂等保存业务回执，不修改输出或再次运行模型。Core 持久化结果与通知状态；通知失败单独报告，恢复只补通知。持久宿主的后续消息也经过输入钩子与完成通知。`conversationId`、会话历史及 `context.entries.conversations` 继续表示会话。
+`onCompleted({ requestId, output }, context)` 接收成功结果的只读快照，返回 void。按 requestId 幂等保存业务回执，不修改输出或再次运行模型。Core 持久化结果与通知状态；通知失败单独报告，恢复只补通知。持久宿主的后续消息也经过输入钩子与完成通知。
 
 独立 Workflow 用 `steamharness.createAgentNode` 创建节点，再在 `run(input, context)` 里调用 `await steamharness.runStreamNode(node, input, context)`。节点发送标准输出项，返回的 `output` 是 `AgentOutputPayload`，可继续处理 `output.items` 或直接作为入口结果。需要工具时在 Workflow 的 `defineEntrypoint({ tools: [...] })` 中声明权限，再在节点选项中允许对应工具。
 
@@ -1459,7 +1459,25 @@ Bot 需要处理独立于源码的本机文件夹时，把 `folderContext: true`
 
 Core 将该目录设为 Bot 内置工具的工作目录。项目显式权限优先，未设置或 `inherit` 时使用宿主用户设置。`permissionCeiling` 超限时拒绝执行，不是沙箱，也不能限制自定义工具。
 
-CLI Web / Studio 的聚合宿主提供 `context.entries.conversations.get(entryId)`。目标必须是已登记的 Conversation，所有操作复用原生控制器、执行 owner、持久输入队列及 Core 历史，不创建第二份执行会话：
+在本地 CLI Web 或 Studio 的 Agent 或 LLM Bot 中，用 `context.entries.bot(entryId)` 获取同项目 Bot。不要使用 Workflow 调用方的入口接口。
+
+```ts
+const bot = context.entries.bot("reviewer");
+const result = await bot.ask("独立检查这份文案");
+await context.ui.present(result);
+const chat = await bot.open({ conversationId: "task-001" });
+try {
+  const receipt = await chat.send("继续审阅第二稿");
+  await context.ui.present(receipt);
+  // 保存 receipt 的 conversationId、requestId。后续用 await bot.reconnect(receipt) 取回句柄。
+} finally { chat.dispose(); }
+```
+
+`ask()` 默认独立会话，指定 `conversationId` 则续聊。`chat.subscribe()` 订阅会话，`receipt.subscribe()` 只看本轮。`receipt.wait()` 返回 `status`、`text` 和回执 ID；遇到 `waiting_for_input` 或 `paused` 先返回，待用户在目标会话处理后再查。`receipt.stop()` 只停止本轮；`chat.stop()` 停止会话。禁止读取 IM 历史、修改权限、代用户批准或循环调用。
+
+用顶层 `tools` 声明策略，再在 `llm.createTools` 或 `agent.createTools` 返回 `bot.tools({ review: { action: "ask", description: "审阅文案", present: true } })`。只把 `text` 交给模型，目标入口、会话及 `ask` 或 `send` 由代码绑定。
+
+仅 Workflow 调用方使用 `context.entries.conversations.get(entryId)`，复用目标的原生控制器、持久输入队列及 Core 历史：
 
 ```ts
 const bot = context.entries.conversations.get("assistant");
@@ -1467,7 +1485,7 @@ const receipt = await bot.submit({
   conversationId: "support-room", requestId: "stable-request-id", text: "整理待办",
 });
 const snapshot = await bot.snapshot(receipt.conversationId);
-// 其它操作：list()、resolveInput({ conversationId, messageId, requestId, values })、
+// 其它操作：list()、
 // cancel({ conversationId, requestId })、resumeQueue({ conversationId, requestId })。
 ```
 

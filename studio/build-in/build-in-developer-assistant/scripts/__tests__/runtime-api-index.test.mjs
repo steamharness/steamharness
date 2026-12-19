@@ -20,6 +20,7 @@ async function createCoreSource(files) {
   await writeFile(path.join(dir,'entries/kanban.ts'),'export interface EntryKanbanClient { tools():void }');
   await writeFile(path.join(dir,'entries/presentation.ts'),'export interface EntryUI { present():void }');
   await writeFile(path.join(dir,'entries/runs.ts'),'export interface EntryRunClient { tools():void }');
+  await writeFile(path.join(dir,'entries/bots.ts'),'export interface EntryBotClient { ask():void }; export interface EntryChat { send():void }; export interface BotReceipt { wait():void }');
   await writeFile(path.join(dir,'../vendor/shared/kanban-project/workflow.ts'),'export interface RunOperations { start():void }; export interface WorkflowRunHandle { wait():void }');
   for (const [relative, contents] of Object.entries(files)) {
     await writeFile(path.join(dir, relative), contents, "utf8");
@@ -42,10 +43,11 @@ describe("the runtime API index", () => {
   it("lists entry capabilities", async () => {
     const { resourceContexts } = await readRuntimeApiIndex();
     expect(resourceContexts.find(context => context.name === "EntryContext").members.map(member => member.signature)).toContain("runEntrypoint(entrypointId, args, options)");
-    expect(resourceContexts.map(context => context.name)).toEqual(["EntriesContext", "EntryContext", "KanbanOperations", "EntryKanbanClient", "RunOperations", "WorkflowRunHandle", "EntryRunClient", "EntryUI"]);
+    expect(resourceContexts.map(context => context.name)).toEqual(["EntriesContext", "EntryContext", "KanbanOperations", "EntryKanbanClient", "RunOperations", "WorkflowRunHandle", "EntryRunClient", "EntryBotClient", "EntryChat", "BotReceipt", "EntryUI"]);
     expect(resourceContexts.flatMap(context => context.members.map(member => member.signature))).toEqual(expect.arrayContaining([
       'kanban(entryId)', 'call(method, params, options)', 'instances()', 'invoke(target, method, args)', 'tools(bindings)', 'present(resource, options)',
       'workflow(entryId)', 'start(operation, params, options)', 'open(runId)', 'snapshot()', 'wait(options)', 'stop()',
+      'bot(entryId)', 'ask(text, options)', 'send(text, options)', 'reconnect(receipt)',
     ]));
   });
 
