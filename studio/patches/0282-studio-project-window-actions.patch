@@ -1,0 +1,275 @@
+diff --git a/src/vs/platform/native/electron-main/nativeHostMainService.ts b/src/vs/platform/native/electron-main/nativeHostMainService.ts
+index 6e29b6901791b6343049e455495e4b74157bbdf1..aa31511098071b8998b049928819104d2bc1edab 100644
+--- a/src/vs/platform/native/electron-main/nativeHostMainService.ts
++++ b/src/vs/platform/native/electron-main/nativeHostMainService.ts
+@@ -405,6 +405,8 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
+ 				urisToOpen: toOpen,
+ 				cli: this.environmentMainService.args,
+ 				studioProjectEntry: studioEntryForOpenables(toOpen, options),
++				studioNewProjectWindow: options.studioNewProjectWindow === true && options.forceNewWindow === true && !options.forceReuseWindow
++					&& !options.addMode && !options.removeMode && toOpen.length === 1 && windowId !== undefined && this.windowsMainService.getWindowById(windowId)?.isStudioLaunchpad,
+ 				forceNewWindow: options.forceNewWindow,
+ 				forceReuseWindow: options.forceReuseWindow,
+ 				preferNewWindow: options.preferNewWindow,
+diff --git a/src/vs/platform/window/common/window.ts b/src/vs/platform/window/common/window.ts
+index 4076e87cfccfaf02a77e3552f04a035216127e55..4e5196230a30fbc79fc37bf4f6aadb795d401d0e 100644
+--- a/src/vs/platform/window/common/window.ts
++++ b/src/vs/platform/window/common/window.ts
+@@ -83,6 +83,8 @@ export interface IOpenWindowOptions extends IBaseOpenWindowsOptions {
+ 
+ 	/** Run the requested entry (or the default if omitted) in the single folder being opened. */
+ 	readonly studioProjectEntry?: Omit<IStudioProjectEntry, 'uri'>;
++	/** The Launchpad explicitly requested another window for an already open project. */
++	readonly studioNewProjectWindow?: boolean;
+ }
+ 
+ export interface IAddRemoveFoldersRequest {
+diff --git a/src/vs/platform/windows/electron-main/windows.ts b/src/vs/platform/windows/electron-main/windows.ts
+index 40379a925fe63c04a037089a8af3a47706070be9..4e64b9feda598e949b6db8c114770e25e32d4b78 100644
+--- a/src/vs/platform/windows/electron-main/windows.ts
++++ b/src/vs/platform/windows/electron-main/windows.ts
+@@ -109,6 +109,7 @@ export interface IBaseOpenConfiguration {
+ export interface IOpenConfiguration extends IBaseOpenConfiguration {
+ 	readonly cli: NativeParsedArgs;
+ 	readonly studioProjectEntry?: IStudioProjectEntry;
++	readonly studioNewProjectWindow?: boolean;
+ 	readonly userEnv?: IProcessEnvironment;
+ 	readonly urisToOpen?: IWindowOpenable[];
+ 	readonly waitMarkerFileURI?: URI;
+diff --git a/src/vs/platform/windows/electron-main/windowsMainService.ts b/src/vs/platform/windows/electron-main/windowsMainService.ts
+index 5c44b50a660143c428ada1803728950b3f0c1762..43f56eb2f5dbd7f669f5e45e8f2c29f02364c84f 100644
+--- a/src/vs/platform/windows/electron-main/windowsMainService.ts
++++ b/src/vs/platform/windows/electron-main/windowsMainService.ts
+@@ -72,6 +72,7 @@ import { studioEntryForWorkspace, type IStudioProjectEntry } from '../../window/
+ 
+ interface IOpenBrowserWindowOptions {
+ 	readonly studioOpenedFromLibrary?: boolean;
++	readonly studioNewProjectWindow?: boolean;
+ 	readonly studioProjectEntry?: IStudioProjectEntry;
+ 	readonly studioLaunchpad?: { background: boolean };
+ 	readonly userEnv?: IProcessEnvironment;
+@@ -780,7 +781,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 		if (allWorkspacesToOpen.length > 0) {
+ 
+ 			// Check for existing instances
+-			const windowsOnWorkspace = coalesce(allWorkspacesToOpen.map(workspaceToOpen => findWindowOnWorkspaceOrFolder(this.getWindows(), workspaceToOpen.workspace.configPath)));
++			const windowsOnWorkspace = openConfig.studioNewProjectWindow ? [] : coalesce(allWorkspacesToOpen.map(workspaceToOpen => findWindowOnWorkspaceOrFolder(this.getWindows(), workspaceToOpen.workspace.configPath)));
+ 			if (windowsOnWorkspace.length > 0) {
+ 				const windowOnWorkspace = windowsOnWorkspace[0];
+ 				const filesToOpenInWindow = isEqualAuthority(filesToOpen?.remoteAuthority, windowOnWorkspace.remoteAuthority) ? filesToOpen : undefined;
+@@ -812,7 +813,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 		if (allFoldersToOpen.length > 0) {
+ 
+ 			// Check for existing instances
+-			const windowsOnFolderPath = coalesce(allFoldersToOpen.map(folderToOpen => findWindowOnWorkspaceOrFolder(this.getWindows(), folderToOpen.workspace.uri)));
++			const windowsOnFolderPath = openConfig.studioNewProjectWindow ? [] : coalesce(allFoldersToOpen.map(folderToOpen => findWindowOnWorkspaceOrFolder(this.getWindows(), folderToOpen.workspace.uri)));
+ 			if (windowsOnFolderPath.length > 0) {
+ 				const windowOnFolderPath = windowsOnFolderPath[0];
+ 				const filesToOpenInWindow = isEqualAuthority(filesToOpen?.remoteAuthority, windowOnFolderPath.remoteAuthority) ? filesToOpen : undefined;
+@@ -987,6 +988,7 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 		return this.openInBrowserWindow({
+ 			workspace: folderOrWorkspace.workspace,
+ 			studioOpenedFromLibrary: typeof openConfig.contextWindowId === 'number' && this.getWindowById(openConfig.contextWindowId)?.isStudioLaunchpad,
++			studioNewProjectWindow: openConfig.studioNewProjectWindow,
+ 			studioProjectEntry: studioEntryForWorkspace(openConfig.studioProjectEntry, folderOrWorkspace.workspace),
+ 			...folderLocation,
+ 			userEnv: openConfig.userEnv,
+@@ -1886,24 +1888,20 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 		// keep any backups.
+ 
+ 		if (!configuration.extensionDevelopmentPath) {
+-			if (isWorkspaceIdentifier(configuration.workspace)) {
++			if (!options.studioNewProjectWindow && isWorkspaceIdentifier(configuration.workspace)) {
+ 				configuration.backupPath = this.backupMainService.registerWorkspaceBackup({
+ 					workspace: configuration.workspace,
+ 					remoteAuthority: configuration.remoteAuthority
+ 				});
+-			} else if (isSingleFolderWorkspaceIdentifier(configuration.workspace)) {
++			} else if (!options.studioNewProjectWindow && isSingleFolderWorkspaceIdentifier(configuration.workspace)) {
+ 				configuration.backupPath = this.backupMainService.registerFolderBackup({
+ 					folderUri: configuration.workspace.uri,
+ 					remoteAuthority: configuration.remoteAuthority
+ 				});
+ 			} else {
+ 
+-				// Empty windows are special in that they provide no workspace on
+-				// their configuration. To properly register them with the backup
+-				// service, we either use the provided associated `backupFolder`
+-				// in case we restore a previously opened empty window or we have
+-				// to generate a new empty window workspace identifier to be used
+-				// as `backupFolder`.
++				// Extra Studio windows share a project URI but must not overwrite the original window's
++				// unsaved backups. Use the same independent recovery slots as empty windows.
+ 
+ 				configuration.backupPath = this.backupMainService.registerEmptyWindowBackup({
+ 					backupFolder: options.emptyWindowBackupInfo?.backupFolder ?? createEmptyWorkspaceIdentifier().id,
+diff --git a/src/vs/workbench/browser/studioLaunchpadLibrary.ts b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+index bc1fe0aea8c72553c965b81857070f6195576589..d2b505c7fb34836b0f8efb1d81e44ebe877e1ff3 100644
+--- a/src/vs/workbench/browser/studioLaunchpadLibrary.ts
++++ b/src/vs/workbench/browser/studioLaunchpadLibrary.ts
+@@ -46,6 +46,7 @@ export interface LibraryActions {
+ 	importProjects(): void;
+ 	controlTransfer?: ControlTransfer;
+ 	project(p: LaunchpadProject, entryId?: string): void;
++	openInNewWindow?(p: LaunchpadProject): void;
+ 	openPreview?(p: LaunchpadProject, scopeKey?: string): Promise<void>;
+ 	runProject?(p: LaunchpadProject, entryId?: string): void;
+ 	openChat?(p: LaunchpadProject, origin: HTMLElement): void;
+@@ -331,6 +332,9 @@ export class LaunchpadLibrary extends Disposable {
+ 			this.actions.contextMenu.showContextMenu({ getAnchor: () => point ?? origin, getActions: () => items, autoSelectItem: !point });
+ 			return;
+ 		}
++		if (this.actions.openInNewWindow && p.windowId !== undefined && !p.remote && !p.missing) {
++			items.push(action('openInNewWindow', t('Open in new window', '在新窗口中打开'), () => this.actions.openInNewWindow?.(p)));
++		}
+ 		if (!p.builtin && !p.remote && this.actions.setPinned) {
+ 			const pinned = !!p.pinnedAt;
+ 			items.push(action(pinned ? 'unpin' : 'pin', this.pinLabel(p), () => this.actions.setPinned!(p, !pinned)));
+@@ -829,7 +833,7 @@ export class LaunchpadLibrary extends Disposable {
+ 				if (this.actions.runProject) { this.actions.runProject(selected, entryId); }
+ 				else { this.actions.project(selected, entryId); }
+ 			};
+-			const showRun = canRun && (!selected.builtin || selected.windowId === undefined);
++			const showRun = canRun && selected.windowId === undefined;
+ 			const runLabel = selected.distribution === 'source' ? t('Run project (IDE)', '运行项目（IDE）') : t('Run project (Steam)', '运行项目（Steam）');
+ 			const primary = showRun
+ 				? button(runLabel, 'play', () => runProject(), 'studio-project-action lp-primary')
+diff --git a/src/vs/workbench/electron-browser/studioLaunchpad.ts b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+index c1a0b96070767c2b59f32cf090d65ca99c622823..3fd9f9eeed0048faf38d49140a670ce6162d7fee 100644
+--- a/src/vs/workbench/electron-browser/studioLaunchpad.ts
++++ b/src/vs/workbench/electron-browser/studioLaunchpad.ts
+@@ -68,6 +68,12 @@ import '../browser/media/studioLaunchpad.css';
+ type LibraryExtras = { projects: LaunchpadProject[]; hiddenUris: string[] };
+ type BuiltinLibrary = { projects: LaunchpadProject[]; pending?: boolean };
+ type ProjectWindow = LaunchpadProject & { studioWorkspaceOwner?: string | null };
++interface ProjectOpenOptions {
++	entryId?: string;
++	conversationId?: string;
++	current?: () => boolean;
++	newWindow?: boolean;
++}
+ const workstationExtensionId = 'studio.studio-workstation';
+ 
+ export class StudioLaunchpad extends Disposable {
+@@ -182,9 +188,10 @@ export class StudioLaunchpad extends Disposable {
+ 			controlTransfer: (id, scope, action, source) => run(commands.executeCommand(source === 'server' ? 'studio.internalControlSourceDownload' : 'studio.internalControlProjectTransfer', id, scope, action)),
+ 			importLink: () => run(commands.executeCommand('studio.importProjectFromLink')),
+ 			importProjects: () => run(this.pickProjectsToImport()),
+-			project: (project, entryId) => { if (!this.previewOpens.has(`${this.previewEpoch}:${project.uri}`)) { run(entryId === undefined && project.windowId !== undefined ? this.switchToProjectWindow(project) : this.openProject(project, entryId)); } },
++			project: (project, entryId) => { if (!this.previewOpens.has(`${this.previewEpoch}:${project.uri}`)) { run(entryId === undefined && project.windowId !== undefined ? this.switchToProjectWindow(project) : this.openProject(project, { entryId })); } },
++			openInNewWindow: project => { if (!this.previewOpens.has(`${this.previewEpoch}:${project.uri}`)) { run(this.openProject(project, { newWindow: true })); } },
+ 			openPreview: (project, key) => this.openPreviewProject(project, key).catch(error => { notifications.error(error); }),
+-			runProject: (project, entryId) => { if (!this.previewOpens.has(`${this.previewEpoch}:${project.uri}`)) { run(this.openProject(project, entryId)); } },
++			runProject: (project, entryId) => { if (!this.previewOpens.has(`${this.previewEpoch}:${project.uri}`)) { run(this.openProject(project, { entryId })); } },
+ 			mountBotManagement: (kind, project, entryId, modal) => mountStudioBotManagement(kind, { uri: project.uri, projectId: project.projectId, entryId, owner: this.account?.workspaceOwner ?? null }, modal, webviews, webviewViews, contextKeys),
+ 			openBotCredentials: (project, entryId, modal) => {
+ 				if (!project.uri.startsWith('file:')) { modal.fail(); return; }
+@@ -527,14 +534,14 @@ export class StudioLaunchpad extends Disposable {
+ 			}
+ 			if (!current()) { return; }
+ 			if (!ready()) { throw new Error(this.language.startsWith('zh') ? '暂时无法确认项目所属账号，请稍后重试。' : 'Could not verify the project account. Try again shortly.'); }
+-			if (card.managed) { await this.openProject(card, undefined, undefined, current); return; }
++			if (card.managed) { await this.openProject(card, { current }); return; }
+ 			if (card.kind === 'workspace') {
+ 				const uri = URI.parse(card.uri), roots = await this.readManagedWorkspaceRoots();
+ 				if (!current() || !ready() || roots.some(root => extUriBiasedIgnorePathCase.isEqualOrParent(uri, root))) { return; }
+ 			}
+ 			const project = await this.commands.executeCommand<LaunchpadProject | null | undefined>('studio.internalResolveLibraryPreviewProject', scope.owner, card.uri, !!card.builtin);
+ 			if (!current() || !ready()) { return; }
+-			if (project?.uri === card.uri) { await this.openProject(project, undefined, undefined, current); }
++			if (project?.uri === card.uri) { await this.openProject(project, { current }); }
+ 			else if (project === null && this.preview) {
+ 				this.preview = { recent: this.preview.recent.filter(p => p.uri !== card.uri), builtins: this.preview.builtins.filter(p => p.uri !== card.uri) };
+ 				this.latestLibrary = undefined;
+@@ -655,9 +662,9 @@ export class StudioLaunchpad extends Disposable {
+ 		const uri = URI.parse(target.uri);
+ 		if (uri.scheme !== 'file' || uri.query || uri.fragment || target.managed && !uri.path.endsWith('.code-workspace')) { return false; }
+ 		if (target.managed) {
+-			await this.openManagedWorkspace(target.uri, target.conversationId);
++			await this.openManagedWorkspace(target.uri, { conversationId: target.conversationId });
+ 		} else {
+-			await this.openProject({ uri: target.uri, kind: 'folder', path: uri.fsPath, name: uri.path.split('/').pop() || '' }, undefined, target.conversationId);
++			await this.openProject({ uri: target.uri, kind: 'folder', path: uri.fsPath, name: uri.path.split('/').pop() || '' }, { conversationId: target.conversationId });
+ 		}
+ 		return true;
+ 	}
+@@ -667,7 +674,7 @@ export class StudioLaunchpad extends Disposable {
+ 		const owner = this.account?.workspaceOwner;
+ 		const current = () => !this._store.isDisposed && this.projectScopeReady() && owner === this.account?.workspaceOwner;
+ 		if (await this.native.focusStudioProjectWindow(URI.parse(project.uri), owner, project.windowId, conversationId ? { entryId, conversationId } : undefined) || !current()) { return; }
+-		await this.openProject(project, entryId, conversationId, current);
++		await this.openProject(project, { entryId, conversationId, current });
+ 	}
+ 
+ 	private async switchToProjectWindow(project: LaunchpadProject): Promise<void> {
+@@ -677,16 +684,17 @@ export class StudioLaunchpad extends Disposable {
+ 		}
+ 	}
+ 
+-	private async openProject(project: LaunchpadProject, entryId?: string, conversationId?: string, current = () => true): Promise<void> {
++	private async openProject(project: LaunchpadProject, options: ProjectOpenOptions = {}): Promise<void> {
++		const { entryId, conversationId, current = () => true, newWindow } = options;
+ 		if (!current() || !this.projectScopeReady()) { return; }
+ 		const owner = this.account?.workspaceOwner;
+ 		if (project.builtin) {
+-			await this.openBuiltinProject(project, entryId, current, conversationId);
++			await this.openBuiltinProject(project, options);
+ 			return;
+ 		}
+ 		if (project.managed) {
+ 			const result = await this.commands.executeCommand<{ workspace?: string } | undefined>('studio.runFolderBotAction', project.uri, 'open-folder-bot', owner);
+-			if (current() && result?.workspace && owner === this.account?.workspaceOwner && this.projectScopeReady()) { await this.openManagedWorkspace(result.workspace, conversationId, current); }
++			if (current() && result?.workspace && owner === this.account?.workspaceOwner && this.projectScopeReady()) { await this.openManagedWorkspace(result.workspace, options); }
+ 			return;
+ 		}
+ 		const uri = URI.parse(project.uri);
+@@ -705,17 +713,17 @@ export class StudioLaunchpad extends Disposable {
+ 		}
+ 		if (!current() || this._store.isDisposed || owner !== this.account?.workspaceOwner || !this.projectScopeReady()) { return; }
+ 		const runEntry = project.kind === 'folder' && (!!distribution || entryId !== undefined || !!conversationId);
+-		if (!runEntry) {
++		if (!runEntry && !newWindow) {
+ 			if (await this.native.focusStudioProjectWindow(uri, owner, project.windowId)) { return; }
+ 			if (!current() || this._store.isDisposed || owner !== this.account?.workspaceOwner || !this.projectScopeReady()) { return; }
+ 		}
+ 		this.missing.delete(project.uri);
+ 		await this.native.openWindow([project.kind === 'workspace' ? { workspaceUri: uri } : { folderUri: uri }], {
+-			forceNewWindow: true, noRecentEntry: !!owner, ...(runEntry ? { studioProjectEntry: { entryId, conversationId } } : {}),
++			forceNewWindow: true, studioNewProjectWindow: newWindow, noRecentEntry: !!owner, ...(runEntry ? { studioProjectEntry: { entryId, conversationId } } : {}),
+ 		});
+ 	}
+ 
+-	private async openBuiltinProject(project: LaunchpadProject, entryId?: string, current = () => true, conversationId?: string): Promise<void> {
++	private async openBuiltinProject(project: LaunchpadProject, { entryId, conversationId, current = () => true, newWindow }: ProjectOpenOptions): Promise<void> {
+ 		if (this.openingBuiltins.has(project.uri)) { return; }
+ 		this.openingBuiltins.add(project.uri);
+ 		const owner = this.account?.workspaceOwner;
+@@ -726,13 +734,13 @@ export class StudioLaunchpad extends Disposable {
+ 				.then(([declaration, manifest]) => parseStudioReleaseProject(project.uri, declaration, manifest, this.language), () => undefined);
+ 			if (!current() || this._store.isDisposed || owner !== this.account?.workspaceOwner || !this.projectScopeReady()) { return; }
+ 			if (!release) { throw new Error(this.language.startsWith('zh') ? '内置项目的发行文件不可用，请重新构建或修复 Studio。' : 'The built-in project release is unavailable. Rebuild or repair Studio.'); }
+-			if (entryId === undefined && await this.native.focusStudioProjectWindow(uri, owner)) { return; }
++			if (!newWindow && entryId === undefined && await this.native.focusStudioProjectWindow(uri, owner)) { return; }
+ 			if (!current() || this._store.isDisposed || owner !== this.account?.workspaceOwner || !this.projectScopeReady()) { return; }
+-			await this.native.openWindow([{ folderUri: uri }], { forceNewWindow: true, noRecentEntry: true, studioProjectEntry: { entryId, conversationId } });
++			await this.native.openWindow([{ folderUri: uri }], { forceNewWindow: true, studioNewProjectWindow: newWindow, noRecentEntry: true, studioProjectEntry: { entryId, conversationId } });
+ 		} finally { this.openingBuiltins.delete(project.uri); }
+ 	}
+ 
+-	private async openManagedWorkspace(value: string, conversationId?: string, current = () => true): Promise<void> {
++	private async openManagedWorkspace(value: string, { conversationId, current = () => true, newWindow }: ProjectOpenOptions = {}): Promise<void> {
+ 		const uri = URI.parse(value);
+ 		if (uri.scheme !== 'file' || uri.query || uri.fragment || !uri.path.endsWith('.code-workspace') || this.openingManaged.has(value)) { return; }
+ 		this.openingManaged.add(value);
+@@ -742,9 +750,9 @@ export class StudioLaunchpad extends Disposable {
+ 				await this.native.openWindow([{ workspaceUri: uri }], { forceNewWindow: true, studioProjectEntry: { conversationId } });
+ 				return;
+ 			}
+-			if (!this.projectScopeReady() || await this.native.focusStudioProjectWindow(uri, owner)) { return; }
++			if (!this.projectScopeReady() || !newWindow && await this.native.focusStudioProjectWindow(uri, owner)) { return; }
+ 			if (!current() || this._store.isDisposed || owner !== this.account?.workspaceOwner || !this.projectScopeReady()) { return; }
+-			await this.native.openWindow([{ workspaceUri: uri }], { forceNewWindow: true });
++			await this.native.openWindow([{ workspaceUri: uri }], { forceNewWindow: true, studioNewProjectWindow: newWindow });
+ 		} finally { this.openingManaged.delete(value); }
+ 	}
+ 
