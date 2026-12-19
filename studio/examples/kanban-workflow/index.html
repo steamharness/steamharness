@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Kanban Workflow</title>
+  <link rel="stylesheet" href="./board.css"><script type="module" src="./board.js"></script>
+</head>
+<body>
+  <header>
+    <h1><i data-lucide="workflow"></i>Kanban Workflow</h1>
+    <nav>
+      <button data-mode="workspace" aria-pressed="true"><i data-lucide="panel-left"></i><span data-text="workspace"></span></button>
+      <button data-mode="run" aria-pressed="false"><i data-lucide="file-text"></i><span data-text="run"></span></button>
+      <button data-mode="api" aria-pressed="false"><i data-lucide="code-xml"></i>API</button>
+    </nav>
+    <button id="controls" aria-controls="side" data-label="controls"><i data-lucide="panel-right"></i></button>
+  </header>
+  <main>
+    <section id="native"></section>
+    <section id="output" hidden><h2 data-text="output"></h2><pre></pre></section>
+    <aside id="side">
+      <h2><i data-lucide="sliders-horizontal"></i><span data-text="controls"></span><output id="status" role="status"></output></h2>
+      <label for="topic" data-text="topic"></label><input id="topic" maxlength="90" required>
+      <label for="steps"><span data-text="steps"></span><output id="amount">4</output></label>
+      <input id="steps" type="range" min="1" max="10" value="4">
+      <label><input id="review" type="checkbox"><span data-text="review"></span></label>
+      <div class="actions">
+        <button id="preview"><i data-lucide="calculator"></i><span data-text="estimate"></span></button>
+        <button id="start" class="primary"><i data-lucide="play"></i><span data-text="start"></span></button>
+        <button id="stop" data-label="stop"><i data-lucide="square"></i></button>
+      </div>
+      <output id="estimate"></output>
+      <h2><i data-lucide="history"></i><span data-text="history"></span><button id="refresh" data-label="refresh"><i data-lucide="refresh-cw"></i></button></h2>
+      <div id="runs"></div>
+    </aside>
+  </main>
+  <div id="error" role="alert" hidden></div>
+</body>
+</html>

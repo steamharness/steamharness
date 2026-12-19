@@ -1,0 +1,11 @@
+{
+  "id": "183b5964-2aec-4b91-8201-057643ddbec6",
+  "name": "Kanban Workflow",
+  "version": "0.1.0",
+  "description": "Run and inspect local reports from a Kanban.",
+  "defaultEntry": "main",
+  "entries": [
+    { "entryId": "main", "type": "kanban", "name": "Kanban Workflow", "root": ".", "entry": "dist/steamharness/build/main/index.html", "configuration": "configuration.json" },
+    { "entryId": "analysis", "type": "workflow", "name": "Reports", "root": ".", "entry": "index.ts", "configuration": "configuration.json" }
+  ]
+}

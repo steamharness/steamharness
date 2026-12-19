@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { register } from 'tsx/esm/api';
+import { build } from 'esbuild';
+import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
+import inventory from '../config/capabilities.json' with { type: 'json' };
+
+register();
+const home = await mkdtemp(path.join(tmpdir(), 'kanban-workflow-ui-'));
+process.env.HOME = process.env.USERPROFILE = home;
+process.env.STEAMHARNESS_CLI_AUTH_DIR = path.join(home, 'auth');
+const { startWebServer } = await import('../../cli/src/__tests__/web-test-storage.ts');
+const projectDir = process.env.STEAMHARNESS_TEST_PROJECT || path.resolve(import.meta.dirname, '../examples/kanban-workflow');
+let browser, app, page;
+const errors = [];
+try {
+  app = await startWebServer({ projectDir, entryId: 'main', dataDir: home, host: { surface: 'editor' } });
+  browser = await chromium.launch({ headless: true, executablePath: process.env.STEAMHARNESS_TEST_CHROMIUM });
+  const context = await browser.newContext({ viewport: { width: 1360, height: 800 } });
+  page = await context.newPage();
+  page.setDefaultTimeout(12_000);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') console.error(message.text().slice(0, 180)); });
+  await page.goto(app.url);
+  const board = page.frameLocator('#kanban-preview'), native = board.frameLocator('#native iframe');
+  const api = fn => board.locator('#native').evaluate(fn);
+  await native.locator('#app[data-connection=connected]').waitFor();
+  assert.deepEqual(await board.locator('[data-mode]').evaluateAll(buttons => buttons.map(button => button.dataset.mode)), [...inventory.kanbanRuns.layouts, 'api']);
+  assert.deepEqual(await api(() => {
+    const { entries, workflows } = window.steamHarnessKanban;
+    return [entries.get, workflows, ...Object.keys(entries.workflow('analysis')).sort()];
+  }), [undefined, undefined, ...[...inventory.kanbanRuns.actions, 'mount'].sort()]);
+  await board.locator('#topic').fill('Daily');
+  await board.locator('#preview').click();
+  await board.locator('#estimate').filter({ hasText: 'Daily · 4' }).waitFor();
+  assert.equal(await api(async () => (await window.steamHarnessKanban.entries.workflow('analysis').list()).total), 0);
+  await board.locator('#start').click();
+  await native.locator('html[data-workflow-layout=run]').waitFor({state:'attached'});
+  await native.locator('#run-output').filter({ hasText: 'Daily · 4/4' }).waitFor();
+  assert.equal(await native.locator('#project-menu').isVisible(), false);
+  const beforeReconnect = await board.locator('#native iframe').getAttribute('src');
+  await context.setOffline(true);
+  await native.locator('#app[data-connection=disconnected]').waitFor();
+  await context.setOffline(false);
+  await board.locator(`#native iframe:not([src="${beforeReconnect}"])`).waitFor();
+  await native.locator('#run-output').filter({ hasText: 'Daily · 4/4' }).waitFor();
+  assert.equal(await api(async () => (await window.steamHarnessKanban.entries.workflow('analysis').list()).total), 1);
+  const completed = await api(async () => {
+    const client = window.steamHarnessKanban.entries.workflow('analysis');
+    const run = await client.open((await client.list()).runs[0].id);
+    const result = await run.wait();
+    return [result.status, result.output.total, result.output.items.at(-1).content];
+  });
+  assert.deepEqual(completed, ['success', 4, 'Daily · 4/4']);
+  await board.locator('[data-mode=workspace]').click();
+  await native.locator('#run-list').filter({ hasText: 'Daily' }).waitFor();
+  await native.locator('#run-output').filter({ hasText: 'Daily · 4/4' }).waitFor();
+  if (process.env.STEAMHARNESS_WORKFLOW_SCREENSHOT) await page.screenshot({path: process.env.STEAMHARNESS_WORKFLOW_SCREENSHOT + '.workspace.png'});
+  await board.locator('[data-mode=api]').click();
+  await board.locator('#output pre').filter({ hasText: 'Daily · 4/4' }).waitFor();
+  assert.equal(await board.locator('#native iframe').count(), 0);
+  await board.locator('#review').check();
+  await board.locator('#topic').fill('Review');
+  await board.locator('#start').click();
+  await board.locator('#output pre').filter({ hasText: 'waiting_for_input' }).waitFor();
+  await board.locator('[data-mode=run]').click();
+  await native.locator('#run-prompt').filter({ hasText: 'Review report' }).waitFor();
+  await native.locator('#run-prompt input').fill('Reviewed');
+  await native.locator('#run-prompt .prompt-primary').click();
+  await native.locator('#run-output').filter({ hasText: 'Review · 4/4' }).waitFor();
+  await board.locator('#review').uncheck();
+  await board.locator('#topic').fill('Stop this');
+  await board.locator('#start').click();
+  await native.locator('#run-title').filter({ hasText: 'Stop this' }).waitFor();
+  await board.locator('#stop').click();
+  await native.locator('#app[data-run-state=idle]').waitFor();
+  assert.equal(await api(async () => (await window.steamHarnessKanban.entries.workflow('analysis').list()).runs.find(item => item.title === 'Stop this').status), 'aborted');
+  await board.locator('#runs button').filter({ hasText: 'Daily' }).click();
+  await native.locator('#run-output').filter({ hasText: 'Daily · 4/4' }).waitFor();
+  await page.setViewportSize({width:390,height:760});
+  await page.locator('html').evaluate(element => element.dataset.theme = 'dark');
+  await native.locator('html[data-theme=dark]').waitFor({state:'attached'});
+  await board.locator('#side').waitFor({ state: 'hidden' });
+  if (process.env.STEAMHARNESS_WORKFLOW_SCREENSHOT) await page.screenshot({path: process.env.STEAMHARNESS_WORKFLOW_SCREENSHOT + '.mobile.png'});
+  const tab = await context.newPage();
+  const target = new URL('/entries/analysis/', app.url); target.hash = new URL(app.url).hash;
+  await tab.goto(target.href);
+  await tab.locator('#run-list').filter({ hasText: 'Daily' }).waitFor({ timeout: 6000 });
+  await tab.close();
+  await page.setViewportSize({width:1360,height:800});
+  for (const framework of ['vue', 'react']) {
+    const contents = `import {RunView} from './adapters/${framework}.js';
+      const root = document.getElementById('native');
+      const client = window.steamHarnessKanban.entries.workflow('analysis');
+      const run = (await client.list()).runs.find(item => item.title === 'Daily');
+      const props = {entryId:'analysis',runId:run.id};
+      ${framework === 'vue' ? `import {createApp} from 'vue';
+      const app = createApp(RunView, props); app.mount(root);` : `import {createRoot} from 'react-dom/client'; import {createElement, StrictMode} from 'react';
+      const app = createRoot(root); app.render(createElement(StrictMode, null, createElement(RunView, props)));`}
+      window.unmount = () => app.unmount();`;
+    const bundle = await build({ stdin:{contents,resolveDir:path.resolve(import.meta.dirname,'../examples/kanban-workflow')},
+      bundle:true, write:false, format:'esm', platform:'browser' });
+    await page.route('**/board.js', route => route.fulfill({contentType:'text/javascript',body:bundle.outputFiles[0].text}), {times:1});
+    await page.reload();
+    await native.locator('#run-output').filter({ hasText: 'Daily · 4/4' }).waitFor();
+    assert.equal(await board.locator('#native iframe').count(), 1);
+    await api(() => window.unmount());
+    await board.locator('#native iframe').waitFor({state:'detached'});
+    assert.equal(await api(async () => (await window.steamHarnessKanban.entries.workflow('analysis').list()).total), 3);
+    console.log(`PASS ${framework} mounted a saved run and unmounted without a duplicate task`);
+  }
+  assert.deepEqual(errors, []);
+  console.log('PASS call, start, wait, live updates, scoped view, workspace, API only, native resume, stop, history, mobile and dark theme');
+} catch (error) {
+  console.error(errors);
+  for (const frame of page?.frames() ?? []) console.error((await frame.locator('body').innerText({timeout:1000}).catch(() => '')).slice(0, 400));
+  throw error;
+} finally {
+  await browser?.close(); await app?.close();
+  await rm(home, {recursive:true,force:true});
+}

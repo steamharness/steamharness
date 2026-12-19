@@ -52,6 +52,10 @@
     "layouts": ["conversation", "workspace"],
     "headless": true
   },
+  "kanbanRuns": {
+    "layouts": ["workspace", "run"],
+    "actions": ["call", "start", "list", "open"]
+  },
   "services": [
     "studio.steamAvailable",
     "studio.project.create",

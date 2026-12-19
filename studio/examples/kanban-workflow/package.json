@@ -1,0 +1,20 @@
+{
+  "name": "kanban-workflow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@steamharness/cli": "0.2.21",
+    "steamharness": "0.2.21",
+    "esbuild": "0.28.2",
+    "lucide": "0.468.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vue": "3.5.43"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs && steamharness web .",
+    "release": "steamharness release ."
+  }
+}
