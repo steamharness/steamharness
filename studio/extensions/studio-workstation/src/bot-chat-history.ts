@@ -11,7 +11,7 @@ export interface BotChatSource {
 }
 interface ChatSummary {
   id: string; title: string; updatedAt: number; pinnedAt: number; im: boolean;
-  status?: 'waiting' | 'running' | 'background' | 'failed'; executingUri?: string;
+  status?: 'waiting' | 'running' | 'background' | 'failed' | 'success' | 'aborted' | 'timed_out' | 'interrupted'; executingUri?: string;
 }
 
 /** Read each account/entry/instance once, including when several releases share it. */
@@ -75,12 +75,14 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           // A shared history can be executing in a copy that wasn't added to Bot chats.
           // Never reopen a live turn in a different runtime just because it is the only visible copy.
           if (active && !active.uri) return [];
-          const failed = row.status === 'failed' || workflow && (row.status === 'timed_out' || row.status === 'interrupted');
+          // Stored 'running' alone can be left over from a closed process. Only a live lease proves activity.
+          const terminal = row.status === 'failed' || workflow && (row.status === 'success' || row.status === 'aborted'
+            || row.status === 'timed_out' || row.status === 'interrupted') ? row.status : undefined;
           return [{ id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
             pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,
             status: active?.waiting || row.pending === 'object' ? 'waiting' : active ? Number(row.background) > 0 ? 'background' : 'running'
-              : failed ? 'failed' : undefined }];
-        }).sort((a, b) => b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt);
+              : terminal }];
+        }).sort((a, b) => (workflow ? 0 : b.pinnedAt - a.pinnedAt) || b.updatedAt - a.updatedAt);
       });
       return { key, uris, projectId, entryId, sessions, revision };
     } catch { return { key, uris, projectId, entryId, unavailable: true as const }; }

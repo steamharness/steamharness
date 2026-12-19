@@ -112,8 +112,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.workflowFixture=()=>{
     const flow={...source,uri:'file:///flow',projectId:crypto.randomUUID(),name:'Publish reports',projectType:'workflow',entries:undefined};
     const builtin={...flow,uri:'file:///builtin-flow',projectId:crypto.randomUUID(),name:'Builtin workflow',builtin:true};
-    const runs=Array.from({length:7},(_,i)=>({id:crypto.randomUUID(),title:'Build '+i,updatedAt:100-i,pinnedAt:0}));
-    runs[0].status='running';runs[0].executingUri=source.uri;runs[6].pinnedAt=42;
+    const runs=['running','success','aborted','timed_out','interrupted','failed','waiting'].map((status,i)=>({
+      id:crypto.randomUUID(),title:'Build '+i,status,updatedAt:Date.now()-i*60000,pinnedAt:0}));
+    runs[0].executingUri=source.uri;runs[6].pinnedAt=42;
     workflows.push({key:'build',uris:[source.uri,release.uri],projectId:source.projectId,entryId:'build',sessions:runs},
       ...[flow,builtin].map(p=>({key:p.uri,uris:[p.uri],projectId:p.projectId,entryId:'main',sessions:[]})));
     view.update({...state,recent:[source,release,folder,flow,...['missing','remote','previewOnly'].map(flag=>({...flow,uri:flow.uri+flag,[flag]:true})),
@@ -489,6 +490,19 @@ try {
     await page.evaluate(()=>{window.delayWorkflow='file:///source';botPick.choose(botPick.items[0]);});
     await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
     assert.equal(await runList.locator('.lp-chat-row').count(),inventory.launchpadWorkflows.visibleRuns);
+    const runningRow=runList.locator('.lp-chat-row').filter({hasText:'Build 0'});
+    assert.deepEqual(await runList.locator('.lp-chat-link > .codicon').evaluateAll(nodes=>nodes.map(n=>n.title)),
+      lang==='zh-cn'?['正在运行','已完成','已停止','已超时','已中断']:['Running','Completed','Stopped','Timed out','Interrupted']);
+    assert.equal(await runList.locator('.lp-chat-link > time:last-child').count(),5);
+    await runningRow.hover();
+    assert.equal(await runningRow.locator('time').evaluate(n=>getComputedStyle(n).opacity),'0');
+    assert.equal(await runningRow.locator('.lp-chat-running').evaluate(n=>getComputedStyle(n).opacity),'1');
+    await runningRow.click({button:'right'});
+    assert.equal(await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.delete').enabled),false);
+    await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.delete').run());
+    await page.clock.setFixedTime(new Date(Date.now()+120000));
+    await page.evaluate(()=>refreshChats());
+    await runningRow.locator('time').filter({hasText:lang==='zh-cn'?'2分':'2m'}).waitFor();
     assert.deepEqual(await page.evaluate(()=>workflowRequests.at(-1).map(t=>[t.uri,t.entryId])),[['file:///source','build'],['file:///builtin-flow',undefined]]);
     assert.equal(await workflowRail.locator('.lp-index-pinned-chats .lp-chat-row').count(),1);
     await workflowRail.getByText('Builtin workflow',{exact:true}).click();
@@ -500,6 +514,7 @@ try {
     await runList.getByText('Build 5',{exact:true}).click();
     await runList.locator('[aria-current=true]').filter({hasText:'Build 5'}).waitFor();
     await runList.getByText('Build 5',{exact:true}).click({button:'right'});
+    assert.equal(await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.delete').enabled),true);
     assert.deepEqual(await menuLabels(),lang==='zh-cn'?['重命名','置顶','导出运行记录','删除运行记录']:['Rename','Pin to top','Export run','Delete run']);
     await page.evaluate(()=>chatMenu.find(item=>item.id==='studio.workflowRun.pin').run());
     await workflowRail.locator('.lp-index-pinned-chats').getByText('Build 5',{exact:true}).waitFor();

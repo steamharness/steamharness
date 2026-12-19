@@ -27,6 +27,7 @@ test('Workflow Workbench reads only run metadata, routes live runs by directory 
   insert(run, { createdAt: 40, status: 'running' });
   insert(waiting, { createdAt: 30, pendingInput: { secret: 'private' }, status: 'waiting_for_input' });
   insert(failed, { createdAt: 20, status: 'failed' });
+  for (const [index, status] of ['aborted', 'timed_out', 'interrupted', 'running'].entries()) insert(randomUUID(), { createdAt: 15 - index, status });
   insert(chat, { createdAt: 80 }, 'conversation');
   insert(randomUUID(), { createdAt: 90 }, 'run', 1);
   db.close();
@@ -35,13 +36,15 @@ test('Workflow Workbench reads only run metadata, routes live runs by directory 
   await writeFile(path.join(root, 'activity', `${randomUUID()}.json`), JSON.stringify({ version: 1, projectId, entryId: 'build', pid: process.pid,
     projectDirectory: release.directory, updatedAt: now, runs: [{ id: run, status: 'running', changedAt: now }] }));
   const [workflow, bot] = await readBotChats({ storage, sources: [source, release, { ...source, kind: 'bot' }] });
-  assert.deepEqual(workflow.sessions.map(row => row.id), [pinned, run, waiting, failed]);
-  assert.deepEqual(workflow.sessions.map(row => row.status), [undefined, 'running', 'waiting', 'failed']);
-  assert.equal(workflow.sessions[1].executingUri, release.uri);
+  assert.deepEqual(workflow.sessions.slice(0, 3).map(row => row.id), [run, waiting, failed]);
+  assert.deepEqual(workflow.sessions.map(row => row.status), ['running', 'waiting', 'failed', 'aborted', 'timed_out', 'interrupted', undefined, 'success']);
+  assert.equal(workflow.sessions[0].executingUri, release.uri);
+  assert.equal(workflow.sessions.at(-1).id, pinned, 'pins have their own section and cannot displace the five latest runs');
+  assert.equal(workflow.sessions.at(-1).pinnedAt, 50);
   assert.deepEqual(bot.sessions.map(row => row.id), [chat]);
   assert.doesNotMatch(JSON.stringify(workflow), /private/);
   const [visible] = await readBotChats({ storage, sources: [source], previous: new Map([[workflow.key, workflow.revision]]) });
-  assert.deepEqual(visible.sessions.map(row => row.id), [pinned, waiting, failed]);
+  assert.deepEqual(visible.sessions, workflow.sessions.slice(1));
 });
 
 test('Bot tree separates instances and entries, deduplicates shared copies and ignores stale leases without reading message bodies', async t => {
