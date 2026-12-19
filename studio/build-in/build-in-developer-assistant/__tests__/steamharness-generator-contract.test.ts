@@ -104,6 +104,7 @@ describe("steamharness-generator contract", () => {
       for (const api of ['context.entries.workflow(', 'operations()', 'context.ui.present(run)', 'waiting_for_input']) expect(text).toContain(api);
       expect(text).not.toContain('context.entries.get(');
       for (const api of ['context.entries.bot(', 'bot.ask(', 'chat.send(', 'bot.reconnect(receipt)', 'context.ui.present(receipt)']) expect(text).toContain(api);
+      expect(text).not.toContain('entries.conversations');
       expect(text).not.toContain('resolveInput(');
     }
   });

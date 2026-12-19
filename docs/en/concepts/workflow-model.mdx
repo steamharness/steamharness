@@ -408,3 +408,5 @@ When you ask the Studio assistant to create a project, it chooses an icon and co
 Paths must stay inside the aggregate directory and cannot contain `..`, absolute paths or host data directories. Static analysis scans each registered entry independently, allowing different executors in one aggregate. Each Workflow or Bot executor must match its registered type; Kanban points to built HTML. Only the root owns the SteamHarness identity. Child directories retain ordinary npm packages and dependencies.
 
 [Bots](/en/core-api/define-bot#call-a-workflow-from-a-bot) and [Workflows](/en/core-api/run-workflow#call-another-workflow-entry) use `context.entries.workflow(entryId)` to call another Workflow in the same project. Use `call()` for a direct result or `start()` for a task with its own run history.
+
+To call a Bot, [Workflows](/en/core-api/run-workflow#call-a-bot-from-a-workflow) and [Bots](/en/core-api/define-bot#call-another-bot-from-a-bot) use `context.entries.bot(entryId)`. Use `ask()` for a reply or `open()` and `send()` for follow-ups and background requests.

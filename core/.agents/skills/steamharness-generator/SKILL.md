@@ -39,7 +39,7 @@ Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, c
 - 一个根 steamharness.json.id UUID 注册多个 steamharness.json.entries，并指定 defaultEntry。每项含 entryId、type、name、root、entry，可选 configuration/schedulePresets。可注册同类型多入口，根不声明单一类型。entryId 是窗口身份，entrypointId 是 Workflow 操作身份。
 - Workflow/Bot 从相对 entry.root 的注册模块加载 executor。Kanban 的 entry 相对聚合根，指向当前源码根的 build/<entryId>/index.html：根入口使用 dist/steamharness/build/<entryId>/，子入口使用 dist/steamharness/entries/<encodeURIComponent(完整 entry.root)>/build/<entryId>/。可重建产物使用聚合根 dist/steamharness/；构建器仅清理自身子目录。
 - entryId 不得使用 steamharness、cache、reports、release、tmp 或 Windows 设备名 con、prn、aux、nul、com1–com9、lpt1–lpt9；显式入口路径位于 dist 时必须进入当前源码根对应的 build/<entryId>/，不得占用 generated 或其他入口的输出。打包名称只用单个可移植目录名，源码位置用 --path 指定。下载校验入口与生成清单，拒绝运行数据及未登记产物。
-- Bot 调同项目 Bot 用 `const bot = context.entries.bot(entryId)`。单次提问用 `bot.ask(text)`，续聊用 `bot.open({ conversationId })` 和 `chat.send(text)`。后台任务用 `bot.reconnect(receipt)` 重连，`await context.ui.present(receipt)` 提供会话卡片；`waiting_for_input` 交给用户在目标会话确认。用完 `chat.dispose()` 释放订阅。仅通过 `bot.tools()` 绑定有明确工具策略的目标，不读 IM、不代审。
+- Bot 和 Workflow 在本地 CLI Web 或 Studio 调用同项目 Bot 时都用 `const bot = context.entries.bot(entryId)`。单次提问用 `bot.ask(text)`，续聊用 `bot.open({ conversationId })` 和 `chat.send(text)`。保存 `conversationId`、`requestId`，用 `bot.reconnect(receipt)` 重连，`await context.ui.present(receipt)` 在回复或运行结果中显示会话卡片。`waiting_for_input` 交给用户在目标会话确认。用完 `chat.dispose()` 释放订阅。仅通过 `bot.tools()` 绑定有明确工具策略的目标，不读 IM、不代审。
 - Bot 和 Workflow 都用 `context.entries.workflow(entryId)` 获取同项目 Workflow。`operations()` 列操作，`list()` 查运行历史。按声明传结构化参数：`call(operation, params)` 直接返回结果，`start(operation, params)` 在本地 CLI Web 或 Studio 中创建持久任务。用 `await context.ui.present(run)` 显示运行卡片，用 `open(runId)` 重连。`waiting_for_input` 时交给用户在原生界面处理，不能代审。只有复用当前上下文的已导入定义才用 `runProject()`。
 - 一个聚合是一个商品、版本和安装单元。发行所有注册入口、依赖清单及静态产物；安装后由宿主校验身份和授权。普通 npm 依赖按包管理。
 
@@ -247,7 +247,7 @@ rg '<requestId>|postgres|database|storage' server/.data/logs/server.log
 
 Bot 调用同项目看板用 `const board = context.entries.kanban(entryId)`。用 `board.call()` 查询，`await context.ui.present(board)` 展示卡片。页面由用户从 `board.instances()` 里选定，再调用 `board.invoke(selected, method, args)`。在 `createTools` 中用 `board.tools()` 显式绑定已声明工具，模型不能修改实例标识。只读预览不提供页面控制。
 
-Bot 的业务发送可在 `open()` 时设置 `submit`。Workflow 用 `context.entries.conversations.get(id)` 复用已登记 Bot 的原生控制器和持久队列。业务身份从可信 `context.entries.caller` 与会话关联推导，不接受 sender 参数。提交立即返回持久回执，不另造 Agent 调度器或复制 Core 执行历史。需要重开后显式恢复时声明 `recovery: { enabled: true, startup: "manual" }`。详细接口与隔离要求见 API 参考。
+Kanban 的 Bot 嵌入可在 `open()` 时设置 `submit`。Workflow 通过 `context.entries.bot(id)` 使用 Bot 的原生控制器和持久队列。业务身份从可信 `context.entries.caller` 与会话关联推导，不接受 sender 参数。`accepted` 和 `queued` 只表示已接收，按回执查询结果。需要重开后显式恢复时声明 `recovery: { enabled: true, startup: "manual" }`。详细接口与隔离要求见 API 参考。
 
 ## 项目发行
 

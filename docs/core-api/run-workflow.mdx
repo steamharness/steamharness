@@ -32,6 +32,47 @@ const state = await run.wait();
 
 同一父运行中，使用相同请求 ID 和参数再次 `start()` 会返回原任务。超时后先查运行记录。宿主拒绝自调用、循环调用和超过 16 层的调用。只读预览不提供执行能力。
 
+## 从 Workflow 调用 Bot
+
+在 Studio 或本地 CLI Web 中打开 `studio/examples/workflow-bot`，为 `reviewer` 选择支持工具调用的模型。`editorial` 提供三个操作：**Review now** 等待回复，**Review in background** 提交稿件，**Check draft** 查询已提交的稿件。
+
+在 Workflow 的 `run(input, context)` 中，用 `context.entries.bot(entryId)` 选择同项目的 Agent Bot 或 LLM Bot：
+
+```ts
+const reviewer = context.entries.bot("reviewer");
+const result = await reviewer.ask("审阅：我们将尽快答复。");
+await context.ui.present(result, { title: "查看审阅会话" });
+if (result.status === "success") console.log(result.text);
+```
+
+`ask()` 默认新建独立会话。要追问，传入第二个参数 `{ conversationId: result.conversationId }`。卡片只引用原会话，用户点击才会打开。遇到 `waiting_for_input`，请用户在卡片指向的 Bot 对话里确认。Workflow 不能代为审批，也不能访问 IM 托管会话。
+
+如果不需要当场拿到结果，用 `send()`。在示例中，每份稿件使用独立编号，同一编号对应同一条审阅请求：
+
+```ts
+const chat = await reviewer.open({ conversationId: "draft-news-01" });
+try {
+  const receipt = await chat.send("周五开放报名。", { requestId: "review" });
+  await context.ui.present(receipt);
+} finally {
+  chat.dispose();
+}
+```
+
+`accepted` 和 `queued` 只表示已接收。`dispose()` 释放订阅，本地宿主继续处理消息。后续运行可以使用同一组标识，或保存回执中的 `conversationId` 和 `requestId`，再重连查询：
+
+```ts
+const task = await context.entries.bot("reviewer").reconnect({
+  conversationId: "draft-news-01", requestId: "review",
+});
+const state = await task.snapshot();
+await context.ui.present(task);
+```
+
+`task.subscribe(listener)` 订阅本轮变化，`task.wait()` 等到完成、暂停或需要确认。停止等待中的 `ask()` 会取消对应请求；已独立投递的任务需显式调用 `task.stop()`。如需管理队列、草稿或查看日志，参见 [Bot 会话控制](/core-api/define-bot#后台发送和重连)。
+
+Workflow 在用户输入后从头恢复时，同一运行按原顺序发起的调用会复用自动生成的 ID。新运行默认独立。跨运行去重或分支顺序可能变化时，请指定稳定的会话和请求 ID。同一请求 ID 不能改发不同内容。独立单次执行和只读预览没有本地会话宿主，调用会返回 `ENTRY_RUNTIME_UNAVAILABLE`。
+
 ## 示例
 
 ```ts

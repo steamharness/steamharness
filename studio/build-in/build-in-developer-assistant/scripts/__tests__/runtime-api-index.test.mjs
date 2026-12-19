@@ -42,6 +42,7 @@ describe("the runtime API index", () => {
 
   it("lists entry capabilities", async () => {
     const { resourceContexts } = await readRuntimeApiIndex();
+    expect(resourceContexts.find(context=>context.name==='EntriesContext').members.map(member=>member.signature)).not.toContain('conversations');
     expect(resourceContexts.find(context => context.name === "EntryRunClient").members.map(member => member.signature)).toContain("operations()");
     expect(resourceContexts.map(context => context.name)).toEqual(["EntriesContext", "KanbanOperations", "EntryKanbanClient", "RunOperations", "WorkflowRunHandle", "EntryRunClient", "EntryBotClient", "EntryChat", "BotReceipt", "EntryUI"]);
     expect(resourceContexts.flatMap(context => context.members.map(member => member.signature))).toEqual(expect.arrayContaining([

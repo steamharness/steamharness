@@ -177,7 +177,7 @@ export async function renderRuntimeCapabilities() {
     "export const RUNTIME_CAPABILITIES = `Runtime surface (generated from Core):",
     ...resourceContexts.map(context => `- ${context.name}: ${context.members.map(member => member.signature).join(", ")}.`),
     "- Bots and Workflows use context.entries.workflow(entryId). Use operations() for methods, list() for history, call() for direct results and start() for a saved run. Use context.ui.present(run) to link the original run.",
-    "- Bots use context.entries.bot(entryId) for independent questions and persistent conversations. Present the receipt with context.ui.present(receipt). Only the user can approve pending requests.",
+    "- Bots and Workflows use context.entries.bot(entryId) in local CLI Web or Studio. Use ask() for a reply, open() and send() for background work, reconnect() for a saved receipt and context.ui.present(receipt) for the original conversation. Only the user can approve pending requests.",
     "- context.entries.kanban(entryId) returns KanbanOperations plus EntryKanbanClient tools. Use context.ui.present(board) for reply cards.",
     "`;", "",
   ].join("\n");

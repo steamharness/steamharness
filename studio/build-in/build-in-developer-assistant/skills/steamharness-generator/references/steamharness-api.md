@@ -1459,7 +1459,7 @@ Bot 需要处理独立于源码的本机文件夹时，把 `folderContext: true`
 
 Core 将该目录设为 Bot 内置工具的工作目录。项目显式权限优先，未设置或 `inherit` 时使用宿主用户设置。`permissionCeiling` 超限时拒绝执行，不是沙箱，也不能限制自定义工具。
 
-在本地 CLI Web 或 Studio 的 Agent 或 LLM Bot 中，用 `context.entries.bot(entryId)` 获取同项目 Bot。不要使用 Workflow 调用方的入口接口。
+在本地 CLI Web 或 Studio 的 Workflow、Agent Bot 或 LLM Bot 中，用 `context.entries.bot(entryId)` 获取同项目 Bot。卡片显示在当前 Workflow 运行结果或 Bot 回复中，点击才打开原会话。
 
 ```ts
 const bot = context.entries.bot("reviewer");
@@ -1477,21 +1477,9 @@ try {
 
 用顶层 `tools` 声明策略，再在 `llm.createTools` 或 `agent.createTools` 返回 `bot.tools({ review: { action: "ask", description: "审阅文案", present: true } })`。只把 `text` 交给模型，目标入口、会话及 `ask` 或 `send` 由代码绑定。
 
-仅 Workflow 调用方使用 `context.entries.conversations.get(entryId)`，复用目标的原生控制器、持久输入队列及 Core 历史：
+`chat.send(text, { requestId })` 在输入持久化后返回回执，不等模型完成。`accepted` 或 `queued` 都不表示任务成功。相同会话内同一请求 ID 只能用于相同内容。保存回执的两个 ID，在后续 Workflow 中用 `const task = await bot.reconnect(receipt)` 和 `await task.snapshot()` 查询，不要重新发送。暂停的队列由 `chat.queue.run()` 恢复。
 
-```ts
-const bot = context.entries.conversations.get("assistant");
-const receipt = await bot.submit({
-  conversationId: "support-room", requestId: "stable-request-id", text: "整理待办",
-});
-const snapshot = await bot.snapshot(receipt.conversationId);
-// 其它操作：list()、
-// cancel({ conversationId, requestId })、resumeQueue({ conversationId, requestId })。
-```
-
-`submit` 在输入持久化后返回 `{ conversationId, requestId, messageId, status }`，不等待模型；相同会话与请求 ID 的相同内容不会重复执行，不同内容会失败。省略参数时复用该会话的参数与宿主模型默认值。失败、停止或重开保留队列，显式调用 `resumeQueue` 后继续。项目可用 `conversation.recovery: { enabled: true, startup: "manual" }` 要求重开后的未完成轮次也等待恢复；默认 `automatic` 保持原恢复行为。
-
-快照含 `ownerId`、递增 `revision`、消息、待确认请求、运行状态和 FIFO 队列位置。消费者拒绝旧 revision，并在 owner 更换后丢弃退休 owner 的结果。宿主凭据、用户设置和运行参数不会进入此投影。业务共享聊天可以保存投影与回执，执行历史仍以 Core 为准。
+Workflow 从用户输入恢复时，同一次运行按原顺序执行的 Bot 调用会复用自动生成的 ID。跨运行或分支顺序可能改变时，给同一业务步骤指定稳定的 `conversationId` 和 `requestId`。不要把调用顺序当作业务身份。需要重开后手动恢复时声明 `conversation.recovery: { enabled: true, startup: "manual" }`。
 
 `context.entries.caller` 是可信直接调用来源 `{ entryId, conversationId?, runId? }`；由宿主或 Core 设置，不从业务参数读取。Bot 身份应从此来源及受控会话关联识别。调用保留用户、项目、权限和取消信号，并再次验证目标授权。单独命令运行或 Server 静态预览没有执行宿主，返回 `ENTRY_RUNTIME_UNAVAILABLE`；Server 不执行项目代码。
 

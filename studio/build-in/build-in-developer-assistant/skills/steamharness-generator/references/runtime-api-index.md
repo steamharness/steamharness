@@ -11,7 +11,6 @@
 ### 聚合入口目录（`EntriesContext`）
 
 - `caller`
-- `conversations`
 - `bot(entryId)`
 - `kanban(entryId)`
 - `workflow(entryId)`

@@ -33,6 +33,9 @@ export function validateStandaloneDocsSource(relativeFile, source, options = {})
   if (!/^(?:en\/)?guides\/releases\//u.test(relativeFile) && REMOVED_PROJECT_MODEL.test(source)) {
     throw new Error(`${relativeFile} still documents the removed single-entry project or relationship model.`);
   }
+  if (!/^(?:en\/)?guides\/releases\//u.test(relativeFile) && /\bcontext\.entries\.conversations\b/u.test(source)) {
+    throw new Error(`${relativeFile} documents a removed conversation client. Use context.entries.bot(entryId).`);
+  }
   if (!/^(?:en\/)?guides\/releases\//u.test(relativeFile) && REMOVED_BOT_DECLARATIONS.test(source)) {
     throw new Error(`${relativeFile} documents a removed Bot declaration. Use defineBot and the fixed Core contract.`);
   }
