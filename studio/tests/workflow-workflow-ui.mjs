@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {register} from 'tsx/esm/api';
+import {chromium} from '../upstream/vscode/node_modules/playwright/index.mjs';
+
+register();
+const home = await mkdtemp(path.join(tmpdir(),'workflow-workflow-ui-'));
+process.env.HOME = process.env.USERPROFILE = home;
+process.env.STEAMHARNESS_CLI_AUTH_DIR = path.join(home,'auth');
+const {startWebServer} = await import('../../cli/src/__tests__/web-test-storage.ts');
+const projectDir = process.env.STEAMHARNESS_TEST_PROJECT || path.resolve(import.meta.dirname,'../examples/workflow-workflow');
+const screenshot = process.env.STEAMHARNESS_BOARD_SCREENSHOT;
+let app,browser,page;
+const errors=[];
+try {
+  app=await startWebServer({projectDir,entryId:'pipeline',dataDir:home});
+  browser=await chromium.launch({headless:true,executablePath:process.env.STEAMHARNESS_TEST_CHROMIUM});
+  const context=await browser.newContext({viewport:{width:1150,height:760}});
+  context.setDefaultTimeout(15000);
+  context.on('page',tab=>tab.on('pageerror',error=>errors.push(error.message)));
+  page=await context.newPage();
+  await page.goto(app.url);
+  const card=page.locator('#run-output .resource-card[data-card-id^="run:"]');
+  const run=async text=>{
+    await page.locator('#workflow-form[aria-busy=false]').waitFor();
+    await page.locator('#run').click();
+    await page.locator('#run-output').filter({hasText:text}).waitFor();
+    await card.waitFor();
+    return card.getAttribute('data-card-id');
+  };
+  const open=async()=>{
+    const [child]=await Promise.all([context.waitForEvent('page'),card.locator('.resource-target').click()]);
+    await child.locator('#run-title').waitFor();
+    const target=new URL(child.url());
+    assert.equal(target.pathname,'/entries/analysis/');
+    assert.equal('run:'+target.searchParams.get('projectRun'),await card.getAttribute('data-card-id'));
+    return child;
+  };
+  const first=await run('Weekly update · Awaiting review');
+  assert.equal(context.pages().length,1);
+  assert.equal(await page.locator('#run-prompt input').count(),0);
+  await page.reload();await card.waitFor();
+  assert.equal(await card.getAttribute('data-card-id'),first);
+  const child=await open();
+  await child.locator('#run-prompt').filter({hasText:'Review report'}).waitFor();
+  assert.equal(await child.locator('#run-list .session').count(),1);
+  if(screenshot)await child.screenshot({path:screenshot+'.review.png'});
+  await child.locator('#run-prompt input').fill('Reviewed');
+  await child.locator('#run-prompt .prompt-primary').click();
+  await child.locator('#run-output').filter({hasText:'Weekly update · 3/3'}).waitFor();
+  if(screenshot)await child.screenshot({path:screenshot+'.child.png'});
+  await child.close();
+  await page.locator('#new').click();
+  await page.locator('[data-entrypoint=latest] summary').click();
+  assert.equal(await run('Weekly update · success · 3 sections'),first);
+  const reopened=await open();
+  await reopened.locator('#run-output').filter({hasText:'Weekly update · 3/3'}).waitFor();
+  assert.equal(await reopened.locator('#run-list .session').count(),1);
+  await reopened.close();
+  await page.locator('#new').click();
+  await page.locator('[data-entrypoint=compile] summary').click();
+  await page.locator('#input-mode [data-mode=raw]').click();
+  await page.locator('#raw-args').fill('["--topic","Sprint recap","--review","false"]');
+  const second=await run('Sprint recap · 1200 ms · 3 sections complete');
+  assert.notEqual(second,first);
+  assert.equal(context.pages().length,1);
+  if(screenshot)await page.screenshot({path:screenshot+'.png'});
+  await page.setViewportSize({width:390,height:780});
+  await page.locator('html').evaluate(el=>el.dataset.theme='dark');
+  await card.scrollIntoViewIfNeeded();
+  assert.ok(await card.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+  if(screenshot)await page.screenshot({path:screenshot+'.mobile.png'});
+  assert.deepEqual(errors,[]);
+  console.log('PASS native run links, no auto-open, approval in child, reload, latest without duplicate, direct estimate and wait, narrow dark layout');
+} catch(error) {
+  for(const tab of page?.context().pages() ?? [])console.error((await tab.locator('body').innerText({timeout:1000}).catch(()=>'' )).slice(-1000));
+  throw error;
+} finally {
+  await browser?.close();await app?.close();await rm(home,{recursive:true,force:true,maxRetries:5});
+}

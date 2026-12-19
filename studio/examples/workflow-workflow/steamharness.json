@@ -1,0 +1,10 @@
+{
+  "id": "ea6ac983-e9e1-4fa8-84ad-049644194e6a",
+  "name": "Workflow · Workflow",
+  "version": "0.1.0",
+  "defaultEntry": "pipeline",
+  "entries": [
+    { "entryId": "pipeline", "name": "Report pipeline", "type": "workflow", "root": ".", "entry": "index.ts" },
+    { "entryId": "analysis", "name": "Report generator", "type": "workflow", "root": ".", "entry": "analysis.ts" }
+  ]
+}
