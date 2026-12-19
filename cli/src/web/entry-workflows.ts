@@ -5,6 +5,7 @@ import type { Controller } from './workflow-controller';
 import type { RunRecord } from './workflow-workspace';
 import { projectParamArgs, projectFormValue, validateProjectValues, type Runtime, type Project, type ParamValues, type ParamState } from './workflow-types';
 import { readEntrypointOutput } from 'steamharness';
+import { projectParamsToMcpJsonSchema, type McpParamDefinition } from '@steamharness/workflow-mcp';
 
 /** Both calls and durable runs obey the target's declared form, never a caller-provided argv. */
 export async function workflowInput(project: Project, runtime: Runtime, operation: string, input: Record<string, unknown>, signal?: AbortSignal) {
@@ -49,7 +50,17 @@ export class EntryWorkflows {
       updatedAt: run.updatedAt, total: run.outputSummary?.total ?? run.items.length, revision: run.outputSummary?.revision ?? run.updatedAt, error: run.error,
       pendingInput: run.pendingInput && { requestId: run.pendingInput.requestId, title: run.pendingInput.title } };
   }
-  async invoke(input: Record<string, unknown>, sourceEntryId: string, readOnly = false, signal?: AbortSignal): Promise<unknown> {
+  describe(operation: string) {
+    const entry = this.project.entrypoints.find(item => item.id === operation);
+    if (!entry) throw new Error('Unknown Workflow operation.');
+    // Only describe public inputs. Runtime defaults and user credentials never belong in the model's schema.
+    const fields = entry.fields.filter(field => field.userSetting?.mode !== 'fixed' && field.userSetting?.key !== 'agent.permissionPolicy');
+    const schema = projectParamsToMcpJsonSchema(fields.map(({name,type,control,label,description,required,options,multiple,range}) =>
+      ({name,type,control,label,description,required,options,multiple,range} as McpParamDefinition)), 'server');
+    for (const field of fields) if (field.format === 'json') schema.properties[field.name] = {description:field.description ?? field.label ?? field.name};
+    return {description:entry.description || entry.title || entry.id,inputSchema:schema};
+  }
+  async invoke(input: Record<string, unknown>, sourceEntryId: string, readOnly = false, signal?: AbortSignal, source?: {conversationId?:string;runId?:string}): Promise<unknown> {
     signal?.throwIfAborted();
     validateWorkflowCall(input);
     if (input.entryId !== this.project.entryId) throw new Error('Workflow entry identity changed.');
@@ -63,7 +74,7 @@ export class EntryWorkflows {
       const requestId = String(input.requestId), entrypointId = String(input.entrypointId), params = input.params as Record<string, unknown>;
       if (!this.project.entrypoints.some(entry => entry.id === entrypointId)) throw new Error('Unknown Workflow operation.');
       const signature = createHash('sha256').update(JSON.stringify([entrypointId, Object.entries(params).sort(([a], [b]) => a.localeCompare(b)), input.title ?? null])).digest('hex');
-      const key = JSON.stringify([sourceEntryId, input.action, requestId]);
+      const key = JSON.stringify([sourceEntryId,source?.conversationId,input.action,requestId]);
       const pending = this.pending.get(key);
       if (pending) {
         if (pending.signature !== signature) throw new Error('Request id already has different parameters.');
@@ -77,7 +88,7 @@ export class EntryWorkflows {
         if (input.action === 'call') {
           const runId = crypto.randomUUID();
           const report = await this.runtime.run({ project: this.project, runId, conversationId: runId, entrypointId, args: prepared.args,
-            entryCall: { entryId: sourceEntryId }, abortSignal: signal }, () => {});
+            entryCall: { entryId: sourceEntryId, ...source }, abortSignal: signal }, () => {});
           if (report.status !== 'success') throw new Error(report.error?.message ?? report.result?.error?.message ?? 'Workflow operation failed.',
             { cause: report.error ?? report.result?.error });
           return readEntrypointOutput(report.result?.data ?? report.output);

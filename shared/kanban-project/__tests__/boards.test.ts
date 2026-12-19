@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { createBoardClients, parseKanbanBridgeCall } from '../index';
+import { createBoardClients, parseKanbanBridgeCall, validateBoardOperation } from '../index';
 
 const target = {instanceId:'mounted', configurationId:'config'};
 const parse = (data: object) => parseKanbanBridgeCall({operation:'entries.kanban', requestId:'bridge', input:{entryId:'tasks', ...data}});
@@ -8,6 +8,16 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done; });
   return {promise, resolve};
 }
+
+it('only exposes declared operations, selected pages and schema lookup over worker IPC', () => {
+  const lookup = {entryId:'tasks',action:'describe',method:'tasks.list'};
+  expect(() => validateBoardOperation('tasks',lookup)).not.toThrow();
+  expect(() => parse(lookup)).toThrow();
+  for (const input of [{...lookup,entryId:'other'},{...lookup,projectId:'other'},{...lookup,actor:{}},{...lookup,params:{}},
+    {...lookup,method:'../read'},{...lookup,action:'approve'}, ...['mount','ready','unmount'].map(action => ({entryId:'tasks',action,viewId:crypto.randomUUID()}))]) {
+    expect(() => validateBoardOperation('tasks',input)).toThrow();
+  }
+});
 
 it('separates the business, instance and mount protocols and refuses caller identity', () => {
   const call = {action:'call', method:'tasks.list', params:{filter:['open']}, requestId:'stable'};

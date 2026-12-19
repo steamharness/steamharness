@@ -47,9 +47,13 @@ export async function startAggregateWebServer(options: WebOptions) {
     if (closing || replacing) throw new Error('The aggregate execution host changed.');
     call.abortSignal?.throwIfAborted();
     if (call.projectId !== manifest.projectId) throw new Error("The aggregate project identity changed.");
-    selectProjectEntry(manifest, call.sourceEntryId);
+    const source = selectProjectEntry(manifest, call.sourceEntryId);
     const target = selectProjectEntry(manifest, call.entryId);
-    if (target.type !== (call.action === 'workflow' || call.action === 'workflow-control' ? 'workflow' : 'bot')) throw new Error('The entry does not support this operation.');
+    if (call.action === 'kanban' && (source.type !== 'bot' || call.readOnly || options.remoteViewer || !call.sourceRunId || !call.sourceConversationId)) {
+      throw Object.assign(new Error('A local Bot conversation is required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+    }
+    const expected = call.action === 'kanban' ? 'kanban' : call.action.startsWith('workflow') ? 'workflow' : 'bot';
+    if (target.type !== expected) throw new Error('The entry does not support this operation.');
     const runtime = entries.get(call.entryId);
     if (!runtime) throw new Error('The target entry is unavailable.');
     return trackCall(() => runtime.invokeEntry(call));

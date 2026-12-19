@@ -3,6 +3,18 @@ import { conversationResourceCards, inspectedCardDirectory } from '../web/resour
 import type { OutputItem } from '../web/workflow-types';
 
 describe('custom tool resource cards', () => {
+  it('keeps native board links on the saved entry and never persists caller URLs or preview identifiers', async () => {
+    const {boardCardItem} = await import('../web/resource-cards');
+    const project = {id:'project',entries:[{entryId:'board',type:'kanban'},{entryId:'other',type:'bot'}]} as import('../web/workflow-types').Project;
+    const target = {entryId:'board',source:'current',projectId:'project'};
+    const value = {action:'upsert',kind:'kanban',title:'Tasks',cardId:'sprint',target};
+    const item = boardCardItem(project,{...value,target:{...target,url:'https://example.invalid',viewId:'temp'}})!;
+    expect(item.content).toEqual({cardId:'sprint',entryId:'board',title:'Tasks',preview:false});
+    expect(conversationResourceCards([item],project.id,'chat','turn')).toMatchObject([{entryLink:true,target:{source:'local',entryId:'board',projectId:'project'}}]);
+    for (const change of [{source:'server'},{projectId:'elsewhere'},{entryId:'other'},{entryId:'missing'}]) {
+      expect(boardCardItem(project,{...value,target:{...target,...change}})).toBeUndefined();
+    }
+  });
   const projectId = 'agent', conversationId = 'conversation';
   const item = (tool: string, output: unknown, status = 'success'): OutputItem => ({
     id: 'tool-call', contentType: 'application/json', title: tool,

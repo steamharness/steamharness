@@ -1,6 +1,6 @@
 import { isConfigurationValue, type ConfigurationValues } from "@steamharness/project-configuration";
 import { t } from './localization';
-import type { OutputItem } from './workflow-types';
+import type { OutputItem, Project } from './workflow-types';
 
 export interface ResourceCardReference {
   cardId: string;
@@ -17,10 +17,22 @@ export interface ResourceCard {
   itemId?: string;
   preview?: boolean;
   pinned?: boolean;
+  entryLink?: true;
   kanban?: { mode: 'preview' | 'save'; values: ConfigurationValues };
 }
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const string = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value.trim() : undefined;
+
+// Persist an entry reference, never a browser address, preview ticket or page instance.
+export function boardCardItem(project: Project, value: unknown): OutputItem | undefined {
+  const card = record(value), target = record(card?.target);
+  if (card?.action !== 'upsert' || card.kind !== 'kanban' || target?.source !== 'current' || target.projectId !== project.id
+    || !project.entries.some(entry => entry.type === 'kanban' && entry.entryId === target.entryId)
+    || typeof card.cardId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(card.cardId)
+    || typeof card.title !== 'string' || !card.title.trim() || card.title.length > 200) return;
+  return {id:`entry-card:${card.cardId}`,contentType:'application/json',metadata:{kind:'entry-card'},
+    content:{cardId:card.cardId,title:card.title,entryId:target.entryId,preview:card.preview === true}};
+}
 
 // A saved get_entries result identifies a candidate, never a filesystem permission.
 export function inspectedCardDirectory(items: OutputItem[], card: ResourceCard, assistantId: string): string | undefined {
@@ -48,6 +60,14 @@ export function inspectedCardDirectory(items: OutputItem[], card: ResourceCard, 
 export function conversationResourceCards(items: OutputItem[], projectId: string, entryId: string, conversationId: string, storageSource: 'local' | 'server' = 'local'): ResourceCard[] {
   const cards = new Map<string, ResourceCard>();
   for (const [index, item] of items.entries()) {
+    if (item.metadata?.kind === 'entry-card') {
+      const ref = record(item.content);
+      if (typeof ref?.cardId === 'string' && typeof ref.title === 'string' && typeof ref.entryId === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(ref.entryId)) {
+        cards.set(ref.cardId,{id:ref.cardId,kind:'kanban',title:ref.title.slice(0,200),itemId:item.id,entryLink:true,
+          target:{source:storageSource,projectId,entryId:ref.entryId},preview:ref.preview === true});
+      }
+      continue;
+    }
     if (!['agent-part', 'opencode-part'].includes(String(item.metadata?.kind)) || item.metadata?.partType !== 'tool') { continue; }
     const content = record(item.content);
     if (content?.status !== 'success') { continue; }

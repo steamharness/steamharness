@@ -75,12 +75,9 @@ export class BoardViews {
     signal.throwIfAborted();
     const target = this.lookup(String(input.entryId));
     if (!target || target.project.id !== source.project.id || target.userId !== source.userId) throw unavailable();
-    if (input.action === 'instances') return target.methods.list().filter(item => item.ready);
-    if (input.action === 'invoke') {
-      const { instanceId, configurationId, method, args } = input;
-      return target.methods.invoke({instanceId,configurationId,method,args}, {signal});
+    if (input.action === 'instances' || input.action === 'invoke' || input.action === 'call') {
+      return target.boardOperation(input,signal,(call,active) => source.callMappedOperation(call,active));
     }
-    if (input.action === 'call') return target.callBusiness(source, String(input.method), input.params, String(input.requestId), signal);
     const id = String(input.viewId);
     if (input.action === 'mount') return this.mount(source,target,owner,id);
     const view = this.views.get(id);
@@ -117,6 +114,7 @@ export class BoardViews {
     view.session.receive(message);
     if (message.type === KANBAN_METHOD_CATALOG_MESSAGE && view.session.getState().ready && !view.unregister) {
       view.unregister = view.target.methods.registerView(view.session);
+      view.publish({type:'steamharness:kanban-presentation',presentation:{mode:'fullscreen',instanceId:view.session.instanceId}});
       clearTimeout(view.timer); view.loaded();
     }
     return {};

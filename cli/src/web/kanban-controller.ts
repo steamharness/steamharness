@@ -4,7 +4,7 @@ import { configurationSnapshot, type ProjectConfigurationState } from '@steamhar
 import { watch, type FSWatcher } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { createKanbanBridgeError, parseKanbanBridgeCall, type KanbanBridgeCall, type KanbanInjectedConfiguration, type KanbanParamDefinition } from '@steamharness/kanban-project';
+import { createKanbanBridgeError, parseKanbanBridgeCall, validateBoardOperation, type KanbanBridgeCall, type KanbanInjectedConfiguration, type KanbanParamDefinition } from '@steamharness/kanban-project';
 import { KanbanPreview } from './kanban-preview';
 import { KanbanMethodHub } from './kanban-methods';
 import { KanbanDiagnostics, failureCategory, failureLogReason, type KanbanReadAttempt } from './kanban-diagnostics';
@@ -45,19 +45,32 @@ export class KanbanController {
   private businessMethods?: import('@steamharness/project-manifest').KanbanBusinessMethods;
   get userId() { return this.hooks.userId?.(); }
   emitTo(clientId: string, message: Message) { this.hooks.emit(message, clientId); }
-  async callBusiness(source: KanbanController, method: string, params: unknown, requestId: string, signal: AbortSignal) {
+  async boardOperation(input: Record<string,unknown>, signal: AbortSignal, execute: (call: KanbanBridgeCall, signal: AbortSignal) => Promise<unknown>) {
+    signal.throwIfAborted();
+    validateBoardOperation(this.project.entryId,input);
+    if (this.disposed) throw Object.assign(new Error('Kanban closed.'),{code:'KANBAN_METHOD_INSTANCE_UNAVAILABLE'});
+    if (input.action === 'instances') return this.methods.list().filter(item => item.ready);
+    if (input.action === 'invoke') {
+      const {instanceId,configurationId,method,args} = input;
+      return this.methods.invoke({instanceId,configurationId,method,args},{signal});
+    }
+    const method = String(input.method), requestId = input.action === 'describe' ? randomUUID() : String(input.requestId);
     const mapping = this.businessMethods && Object.hasOwn(this.businessMethods, method) && this.businessMethods[method];
-    if (!mapping || this.disposed || !source.runtime.kanbanBridge) throw Object.assign(new Error('Unknown Kanban business method.'), {code:'KANBAN_METHOD_UNAVAILABLE'});
+    if (!mapping) throw Object.assign(new Error('Unknown Kanban business method.'), {code:'KANBAN_METHOD_UNAVAILABLE'});
     const call = parseKanbanBridgeCall({ operation:'entries.workflow', requestId,
-      input:{action:'call',...mapping,params,requestId} });
+      input:{action:'call',...mapping,params:input.params ?? {},requestId} });
     const generation = this.generation;
     const lifetime = new AbortController(); this.requests.add(lifetime);
     try {
       // The target owns the declaration, but the original caller owns the request and its permissions.
-      const result = await source.runtime.kanbanBridge(source.project,call,AbortSignal.any([signal,lifetime.signal]));
+      const result = await execute(call,AbortSignal.any([signal,lifetime.signal]));
       if (generation !== this.generation || this.disposed) throw new Error('The Kanban configuration changed.');
       return result;
     } finally { this.requests.delete(lifetime); }
+  }
+  callMappedOperation(call: KanbanBridgeCall, signal: AbortSignal) {
+    if (!this.runtime.kanbanBridge) throw Object.assign(new Error('Execution host unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+    return this.runtime.kanbanBridge(this.project,call,signal);
   }
   workflowChanged(entryId: string) {
     if (!this.disposed && this.preview) this.hooks.emit({ type: 'kanban-workflow-changed', entryId, nonce: this.preview.nonce });

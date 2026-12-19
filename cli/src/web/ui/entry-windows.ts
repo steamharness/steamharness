@@ -107,5 +107,11 @@ export function mountEntryWindows(toolbar: Element) {
     disposed = true; lifecycle.abort(); dialog.remove(); trigger.remove();
   };
   addEventListener('pagehide', event => { if (!event.persisted) dispose(); }, { signal: lifecycle.signal });
-  return { trigger, dispose };
+  return { trigger, dispose, openBoard(projectId: string, entryId: string) {
+    if (disposed || !aggregate || aggregate.projectId !== projectId || project?.id !== projectId) return false;
+    const entry = aggregate.entries.find(item => item.type === 'kanban' && item.entryId === entryId);
+    if (!entry) return false;
+    openNew(entry);
+    return true;
+  } };
 }

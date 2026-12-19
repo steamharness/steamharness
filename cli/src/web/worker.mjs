@@ -31,9 +31,9 @@ function waitForInput(request, signal = controller.signal) {
     signal.addEventListener('abort', abort, { once: true });
   });
 }
-const entryConversationHost = { invoke: (entryId, action, input, identity) => new Promise((resolve, reject) => {
+const invokeEntry = (entryId, action, input, identity) => new Promise((resolve, reject) => {
   const signal = identity.abortSignal ?? controller.signal;
-  if (!process.connected || ownerDisconnected) { reject(new Error('Conversation entry control requires a local execution host.')); return; }
+  if (!process.connected || ownerDisconnected) { reject(new Error('Entry control requires a local execution host.')); return; }
   if (signal.aborted) { reject(signal.reason); return; }
   const id = crypto.randomUUID();
   const finish = (error, value) => {
@@ -41,15 +41,21 @@ const entryConversationHost = { invoke: (entryId, action, input, identity) => ne
     clearTimeout(timer); signal.removeEventListener('abort', aborted);
     error ? reject(error) : resolve(value);
   };
-  const aborted = () => finish(signal.reason ?? new Error('Entry call stopped.'));
+  const stop = error => {
+    if (process.connected && action === 'kanban') process.send({type:'entry-runtime-cancel',id}, () => {});
+    finish(error);
+  };
+  const aborted = () => stop(signal.reason ?? new Error('Entry call stopped.'));
   // Admission includes target initialization and persisting its receipt, but never
   // waits for the model. Match the Workflow bridge budget for these mutations.
-  const timeout = ['submit', 'resumeQueue', 'resolveInput', 'cancel'].includes(action) ? 120_000 : 15_000;
-  const timer = setTimeout(() => finish(new Error('Entry runtime request timed out.')), timeout);
+  const timeout = ['submit', 'resumeQueue', 'resolveInput', 'cancel', 'kanban'].includes(action) ? 120_000 : 15_000;
+  const timer = setTimeout(() => stop(Object.assign(new Error('Entry request timed out. Check its result before retrying.'), {code:'ENTRY_RUNTIME_TIMEOUT'})), timeout);
   pendingEntryCalls.set(id, { finish });
   signal.addEventListener('abort', aborted, { once: true });
   process.send({ type: 'entry-runtime', id, call: { entryId, action, input } }, error => { if (error) finish(error); });
-}) };
+});
+const entryConversationHost = { invoke:invokeEntry };
+const entryKanbanHost = { invoke:(entryId,input,identity) => invokeEntry(entryId,'kanban',input,identity) };
 const dispatchAgentControl = message => {
   const pending = handleAgentControl(message);
   activeAgentControls.add(pending);
@@ -90,7 +96,7 @@ process.on('message', message => {
   }
   if (message?.type === 'entry-runtime-result') {
     const waiting = pendingEntryCalls.get(message.id);
-    waiting?.finish(message.error ? new Error(message.error) : undefined, message.value);
+    waiting?.finish(message.error ? Object.assign(new Error(message.error),{code:message.code}) : undefined, message.value);
     return;
   }
   if (message?.type === 'shutdown') disconnectOwner();
@@ -370,6 +376,7 @@ try {
         uploadDirectory: path.join(dataDir, 'files', 'uploads'),
         folderContext: request.folderBot && { directory: request.folderBot.directory, projectId: request.folderBot.projectId, permissionCeiling: request.folderBot.permissionCeiling, profile: request.folderBotProfile },
         entryConversationHost,
+        entryKanbanHost: request.allowBoardCalls === true ? entryKanbanHost : undefined,
         entryCall: request.entryCall,
         readOnly: request.readOnly === true,
         expectedBotEngine: request.project.conversation?.engine,

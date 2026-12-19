@@ -9,10 +9,11 @@ import { confirmAgentCommand, retryableAgentCommandError } from './agent-command
 import { credentialUnavailable, credentialUseSupported, parseBotCredentialUse, parseBotCredentialUseResult, parseCredentialCapture, type BotCredentialApproval, type BotCredentialHost } from './bot-credential-host';
 import { credentialCaptureCard } from './bot-credential-capture-card';
 import { HistoryUpdates } from './history-pins';
+import { boardCardItem } from './resource-cards';
 import {
   applyOutputChunk, outputText, validateProjectValues, projectParameters, projectParamArgs, projectParamValue, resolvedProjectValues, projectFormValue, sessionRunning, messageSettled, conversationModelName, conversationMessageRequestId, archivedConversation, compactionInput,
   type ConversationSession, type ConversationMessage, type ConversationQueuedInput, type ConversationDraftUpdate, type Attachment,
-  type Project, type Runtime, type Run, type ParamValues,
+  type Project, type Runtime, type Run, type ParamValues, type OutputItem,
   type InputRequest, type ResolvedInput,
   type TimerRecord,
 } from './workflow-types';
@@ -582,8 +583,35 @@ export class ConversationController {
       const llmBot = this.project.conversation?.engine === 'llm';
       let modelExecutionId: string | undefined;
       let modelRequests: NonNullable<ConversationMessage['modelRequest']> | undefined;
+      // prepareInput can run before the durable session publishes its new assistant turn.
+      const pendingCards = new Map<string,Map<string,OutputItem>>();
+      const attachCards = () => {
+        for (const [requestId,cards] of pendingCards) {
+          const reply = entry.messages.find(item => item.role === 'assistant' && (item.sessionRequestId === requestId || item.id === requestId))
+            ?? (!historical && requestId === answer.runId ? answer : undefined);
+          if (!reply) continue;
+          const items = reply.items ??= [];
+          for (const item of cards.values()) {
+            const index = items.findIndex(existing => existing.id === item.id);
+            if (index >= 0) items[index] = item;
+            else if (items.filter(existing => existing.metadata?.kind === 'entry-card').length < 32) items.push(item);
+          }
+          pendingCards.delete(requestId);
+        }
+      };
       const onEvent = (event: Record<string, unknown>) => {
         if (task.cancelled || this.disposed || this.tasks.get(answer.runId!) !== task) { return; }
+        if (event.type === 'entry_presented') {
+          if (entry.origin || event.runId !== request.runId || event.projectId !== this.project.id || event.entryId !== this.project.entryId) return;
+          const item = boardCardItem(this.project,event.card);
+          if (!item?.id || typeof event.requestId !== 'string' || event.requestId.length > 256) return;
+          const cards = pendingCards.get(event.requestId) ?? new Map<string,OutputItem>();
+          if ((!pendingCards.has(event.requestId) && pendingCards.size >= 32) || (!cards.has(item.id) && cards.size >= 32)) return;
+          cards.set(item.id,item); pendingCards.set(event.requestId,cards);
+          attachCards();
+          this.changed();
+          return;
+        }
         const metadata = event.metadata as { type?: unknown; title?: unknown } | undefined;
         if (llmBot && event.type === 'node_started' && metadata?.type === 'llm-stream' && metadata.title === 'bot-llm-answer'
           && typeof event.executionId === 'string') { modelExecutionId = event.executionId; }
@@ -596,6 +624,7 @@ export class ConversationController {
           if (chunk?.type === 'output_item_start' && chunk.item?.metadata?.kind === 'agent-session') {
             const snapshot = chunk.item.content;
             this.projectAgent(entry, snapshot);
+            attachCards();
             if (snapshot && entry.agent === snapshot) task.agentReady = true;
           } else if (!historical && chunk?.itemId !== 'agent-session' && (!this.project.conversation?.durable?.enabled || !entry.agent || chunk?.item?.display)) {
             applyOutputChunk(answer.items ??= [], event.chunk); answer.content = outputText(answer.items);
@@ -663,7 +692,7 @@ export class ConversationController {
       const items = (report.output?.items ?? []).filter(item => item.metadata?.kind !== 'agent-session');
       if ((!entry.agent || report.status === 'waiting_for_input') && report.output && (report.status === 'success' || !answer.items?.length || (report.status !== 'waiting_for_input' && items.length))) {
         const preceding = new Set([...(answer.resolvedInputs ?? []), ...(answer.submittingInput ? [answer.submittingInput] : [])].flatMap(input => input.precedingOutputItemIds ?? []));
-        const history = (answer.items ?? []).filter((item, index) => preceding.has(item.id ?? String(index)));
+        const history = (answer.items ?? []).filter((item, index) => item.metadata?.kind === 'entry-card' || preceding.has(item.id ?? String(index)));
         const historyIds = new Set(history.map(item => item.id));
         const current = new Map(items.filter(item => item.id).map(item => [item.id, item]));
         answer.items = [...history.map(item => current.get(item.id) ?? item), ...items.filter(item => !item.id || !historyIds.has(item.id))];
@@ -1056,7 +1085,7 @@ export class ConversationController {
         // Authoritative spans repair views first opened mid-run and completed
         // turns first opened later, including older Web checkpoints.
         if (startedAt !== undefined && turn.endedAt !== undefined && terminal) answer.durationMs = Math.max(0, turn.endedAt - startedAt);
-        const extras = answer.items?.filter(item => item.display) ?? [];
+        const extras = answer.items?.filter(item => item.display || item.metadata?.kind === 'entry-card') ?? [];
         answer.items = [...outputTurns.flatMap(part => part.items), ...extras]; answer.content = outputText(answer.items);
         if (answer.pendingInput) answer.status = 'waiting_for_input';
       }

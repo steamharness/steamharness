@@ -101,7 +101,7 @@ function inject(): void {
   for (const message of [
     ...(configurationChanged ? [{ type: 'steamharness:kanban-configuration', configuration: state.configuration }] : []),
     { type: 'steamharness:kanban-theme', theme: document.documentElement.dataset.theme },
-    { type: 'steamharness:kanban-presentation', presentation: { mode } },
+    { type: 'steamharness:kanban-presentation', presentation: { mode, instanceId:methodSession?.instanceId } },
     { type: 'steamharness:kanban-keyboard-host', version: 1, enabled: host.keyboard?.enabled === true },
     { type: 'steamharness:kanban-edit-host', version: 1, enabled: host.editing?.enabled === true },
   ]) { frame.contentWindow?.postMessage({ ...message, nonce: state.preview.nonce }, '*'); }

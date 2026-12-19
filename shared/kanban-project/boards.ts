@@ -9,11 +9,24 @@ export interface KanbanView {
   invoke(method: string, args?: Args): Promise<KanbanJsonValue>;
   dispose(): Promise<void>;
 }
-export interface KanbanClient {
+export interface KanbanOperations {
   call(method: string, params?: Args, options?: { requestId?: string }): Promise<unknown>;
   instances(): Promise<KanbanInstance[]>;
   invoke(target: Pick<KanbanInstance, 'instanceId' | 'configurationId'>, method: string, args?: Args): Promise<KanbanJsonValue>;
+}
+export interface KanbanClient extends KanbanOperations {
   mount(container: HTMLElement, options?: { signal?: AbortSignal }): Promise<KanbanView>;
+}
+
+/** Only the local execution host can describe a declared business method. No DOM controls over IPC. */
+export function validateBoardOperation(entryId: string, input: Record<string, unknown>) {
+  if (input.entryId !== entryId || !['call','instances','invoke','describe'].includes(String(input.action))) {
+    throw new Error('Invalid Kanban operation.');
+  }
+  if (input.action === 'describe') {
+    if (Object.keys(input).some(key => !['entryId','action','method'].includes(key))) throw new Error('Invalid Kanban method lookup.');
+    validateBoardCall({...input, action:'call', requestId:'describe', params:{}});
+  } else validateBoardCall(input);
 }
 
 const fields: Record<string, string[]> = {

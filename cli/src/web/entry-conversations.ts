@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 export interface AggregateEntryCall {
   readOnly?: boolean;
   entryId: string;
-  action: EntryConversationAction | 'workflow' | 'workflow-control';
+  action: EntryConversationAction | 'workflow' | 'workflow-control' | 'workflow-description' | 'kanban';
   input: Record<string, unknown>;
   sourceEntryId: string;
   sourceConversationId?: string;

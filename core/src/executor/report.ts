@@ -56,6 +56,7 @@ export type RunStatus = "running" | "waiting_for_input" | "success" | "failed" |
 export type RuntimeEvent = RuntimeEventPayload & { projectId?: string; entryId?: string };
 
 type RuntimeEventPayload =
+  | { type: 'entry_presented'; projectName: string; runId: string; requestId: string; card: unknown }
   | {
       type: "project_started";
       runId: string;

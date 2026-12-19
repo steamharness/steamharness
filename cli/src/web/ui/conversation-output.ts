@@ -681,8 +681,8 @@ export class ConversationOutput {
     separate.dataset.action = 'window'; row.append(button);
     if (refresh) { refresh.hidden = true; refresh.dataset.action = 'refresh'; row.append(refresh); }
     row.append(toggle, separate); root.append(row, preview);
-    if (card.kind === 'project' || card.kind === 'kanban') { row.append(iconButton('folder-opened', t('Open project'), () => this.options.resource(card, 'project'))); }
-    if (item) {
+    if (!card.entryLink && (card.kind === 'project' || card.kind === 'kanban')) { row.append(iconButton('folder-opened', t('Open project'), () => this.options.resource(card, 'project'))); }
+    if (item && !card.entryLink) {
       const details = document.createElement('div'); details.className = 'resource-call-details'; details.hidden = true;
       const data = document.createElement('pre'); data.textContent = JSON.stringify(item.content, null, 2); details.append(data);
       const inspect = iconButton('info', t('Tool call details'), () => { details.hidden = !details.hidden; inspect.setAttribute('aria-expanded', String(!details.hidden)); });

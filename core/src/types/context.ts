@@ -126,6 +126,7 @@ export interface NodeContext {
   config: import("../configuration").ConfigurationValues;
   providers: ProviderRegistry;
   entries: EntriesContext;
+  ui: import('../entries/index').EntryUI;
   actor?: AccessActor;
   conversation: ConversationContext;
   tokenUsage: TokenUsageContext;

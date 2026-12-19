@@ -125,7 +125,7 @@ function initialize(): void {
     open: () => { if (state) { parameterActions.close(); dialogs.projectInfo(state.project, 'configurations'); } },
     isOpen: () => dialogs.activeSection === 'configurations',
   });
-  mountAggregateToolbar();
+  const entryWindows = mountAggregateToolbar();
 
   interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
   interface FieldView {
@@ -1251,7 +1251,12 @@ function initialize(): void {
         path: target => post({ type: 'open-path', ...target }), checkPaths: vscode.checkOutputPaths,
         browser: url => post({ type: 'open-url', url }),
         subagent: (conversationId, ownerId) => post({ type: 'agent-open', conversationId, agentOwner: ownerId, requestId: beginAgentNavigation('open') }),
-        image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => post({ type: 'resource', messageId: view.message.id, cardId: card.id, action, requestId }),
+        image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => {
+          if (card.entryLink && card.target.source === 'local' && (action === 'open' || action === 'project')
+            && !embeddedConversation && !hostHistory() && !document.body.dataset.remoteViewer
+            && entryWindows?.openBoard(card.target.projectId,card.target.entryId)) return;
+          post({ type: 'resource', messageId: view.message.id, cardId: card.id, action, requestId });
+        },
       });
       view.metadata.after(view.output.processToggle);
       const actions = root.querySelector('.message-actions')!;

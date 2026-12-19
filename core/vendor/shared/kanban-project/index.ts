@@ -59,6 +59,8 @@ export type KanbanPresentationMode = "fullscreen" | "phone" | "tablet" | "card";
 
 export interface KanbanPresentation {
   mode: KanbanPresentationMode;
+  /** Live entry only. A read-only resource preview is not an addressable board. */
+  instanceId?: string;
 }
 
 import { assertConversationUi } from "./conversation";
@@ -605,8 +607,9 @@ onHost(function(event){
   }
   if(event.data.type===${presentationMessage}){
     const mode=event.data.presentation?.mode;
-    if(!["fullscreen","phone","tablet","card"].includes(mode)||presentation.mode===mode)return;
-    presentation={mode};
+    const instanceId=event.data.presentation?.instanceId;
+    if(!["fullscreen","phone","tablet","card"].includes(mode)||presentation.mode===mode&&presentation.instanceId===instanceId)return;
+    presentation={mode,...(typeof instanceId==='string'&&instanceId.length<=200?{instanceId}:{})};
     window.dispatchEvent(new CustomEvent(${presentationEvent},{detail:{...presentation}}));
     return;
   }

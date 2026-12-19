@@ -3,6 +3,8 @@ import { selectProjectEntry, type ProjectEntry, type ProjectManifest } from "@st
 import type { AccessActor } from "@steamharness/project-access";
 import type { ToolPermissionContext } from "../tool-permissions/index";
 import type { EntryConversationContext, EntryConversationHost, EntryConversationAction } from './conversations';
+import { createEntryKanban, type EntryKanbanClient, type EntryKanbanHost } from './kanban';
+export type { EntryKanbanClient, EntryKanbanHost, EntryPresentation, EntryUI } from './kanban';
 export * from './conversations';
 export * from "@steamharness/project-manifest";
 export { readProjectDeclarationFromDirectory, readProjectDeclarationFromDirectorySync, readProjectDocument, readProjectDocumentSync, resolveProjectEntry, resolveProjectEntrySync, readProjectManifestFromDirectory, readProjectManifestFromDirectorySync, type ResolvedProjectEntry } from "@steamharness/project-manifest/node";
@@ -31,12 +33,14 @@ export interface EntriesContext {
   /** Trusted immediate caller of this operation, never supplied in business arguments. */
   readonly caller?: Readonly<EntryCallSource>;
   readonly conversations: { get(entryId: string): EntryConversationContext };
+  kanban(entryId: string): EntryKanbanClient;
   list(): ReadonlyArray<ProjectEntry>;
   get(entryId: string): EntryContext;
 }
-export function createEntriesContext(manifest: ProjectManifest, identity: EntryCallIdentity, runner: EntryRunner, conversations?: EntryConversationHost, caller?: EntryCallSource): EntriesContext {
+export function createEntriesContext(manifest: ProjectManifest, identity: EntryCallIdentity, runner: EntryRunner, conversations?: EntryConversationHost, caller?: EntryCallSource, boards?: EntryKanbanHost): EntriesContext {
   return {
     caller: caller && Object.freeze({ ...caller }),
+    kanban: entryId => createEntryKanban(manifest, entryId, identity, boards),
     conversations: { get(entryId) {
       const registration = selectProjectEntry(manifest, entryId);
       if (registration.type !== 'bot') throw new Error(`Entry "${entryId}" is not a Bot.`);

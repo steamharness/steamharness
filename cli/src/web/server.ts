@@ -177,7 +177,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   // The stdio capability is issued only by the local desktop Bot host.
   const localBotManagement = hostKind === 'studio' && options.host?.localBotArtifacts === true && !folderBot?.background;
   const executor = options.runtime ?? createWebRuntime(projectDir, storageDir, runtimeConnection, { entryId: options.entryId, accountKey: options.accountKey, workdir: options.workdir, hostKind, folderBot, actor: () => ({ userId: account.user?.userId, isSystemAdmin: false }), userSettings: () => userSettings, entryRuntime: call => {
-    if (!options.mount?.invokeEntry) throw new Error('Conversation entry control requires an aggregate host.');
+    if (!options.mount?.invokeEntry) throw new Error('Entry control requires an aggregate host.');
+    if (call.action === 'kanban' && (call.sourceEntryId !== project.entryId || options.remoteViewer || folderBot?.background || isHostConversation(call.sourceConversationId ?? ''))) {
+      throw Object.assign(new Error('Local Bot conversation required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+    }
     return options.mount.invokeEntry(call);
   } });
   const runtimeOverrides: Pick<Runtime, 'run' | 'resolveParams' | 'cancel' | 'dispose' | 'kanbanBridge' | 'openConversationView'> = {
@@ -202,6 +205,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const allowBotCredentialInput = credentialsAllowed && request.allowBotCredentialInput && !request.readOnly && !request.entryCall ? true as const : undefined;
       const allowUse = hosted ? backgroundCredentialMode === 'capture-and-use' : credentialUse;
       const input = { ...request, allowBotArtifactPublish: artifactStore && request.allowBotArtifactPublish && !hosted ? true as const : undefined,
+        allowBoardCalls: options.mount?.boards && !options.remoteViewer && !folderBot?.background && !hosted && !request.readOnly && !request.entryCall && request.project.projectType === 'bot' ? true as const : undefined,
         allowBotSettings: settingsAvailable && !hosted && !request.entryCall && (request.allowBotArtifactPublish || allowBotCredentialInput) ? true as const : undefined,
         allowBotCredentialInput, allowBotCredentialStructured: allowBotCredentialInput && options.host?.localBotCredentialStructured,
         allowBotCredentialUse: allowBotCredentialInput && allowUse ? true as const : undefined,
@@ -1584,9 +1588,22 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (call.projectId !== project.id || call.actor.userId !== account.user?.userId) throw new Error('The entry caller identity changed.');
       if (!storageReady) throw new Error(storageError ?? 'Runtime storage is unavailable.');
       call.abortSignal?.throwIfAborted();
+      if (call.action === 'kanban') {
+        if (!kanbanController || !options.mount?.invokeEntry || options.remoteViewer || call.readOnly || call.entryId !== project.entryId) {
+          throw Object.assign(new Error('Local Kanban unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+        }
+        return kanbanController.boardOperation(call.input,call.abortSignal ?? new AbortController().signal,(mapped,signal) =>
+          options.mount!.invokeEntry!({...call, action:call.input.action === 'describe' ? 'workflow-description' : 'workflow-control',
+            entryId:String(mapped.input.entryId), input:mapped.input, abortSignal:signal}));
+      }
+      if (call.action === 'workflow-description') {
+        if (!entryWorkflows || call.input.entryId !== project.entryId) throw new Error('Workflow unavailable.');
+        return entryWorkflows.describe(String(call.input.entrypointId));
+      }
       if (call.action === 'workflow-control') {
         if (!entryWorkflows) throw new Error('The target is not a Workflow.');
-        const action = () => entryWorkflows.invoke(call.input, call.sourceEntryId, call.readOnly, call.abortSignal);
+        const action = () => entryWorkflows.invoke(call.input, call.sourceEntryId, call.readOnly, call.abortSignal,
+          {conversationId:call.sourceConversationId,runId:call.sourceRunId});
         const write = !call.readOnly && (call.input.action === 'start' || call.input.action === 'stop');
         const result = await (workflowAccess && call.input.action !== 'call' ? workflowAccess.run(write ? 'write' : 'read', action) : action());
         return result === undefined ? null : publicState(result);
