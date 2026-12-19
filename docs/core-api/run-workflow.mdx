@@ -7,7 +7,30 @@ description: "在当前 RunContext 中调用另一个 workflow，并复用父级
 
 用 `steamharness.runProject()` 在一次运行中调用已导入的 `Definition<Input, Output>`。子流程复用父级 `RunContext`，适合复用公共业务步骤。
 
-它与项目 entrypoint 是两层不同概念：entrypoint 是本地 CLI 可直接启动的一层扁平目录；`runProject()` 是一次 run 内部的业务组合。运行某个 entrypoint 不会自动运行默认入口或其它入口。需要“主流程调用子流程”时，由所选入口的 workflow 显式调用 `runProject(childProject, ...)`。
+如果目标是 `steamharness.json` 中另一个已注册的 Workflow，请用 `context.entries.workflow(entryId)`。它使用目标入口的配置和权限。运行一个入口不会自动启动其他入口。
+
+## 调用另一个 Workflow 入口
+
+在 Studio 或本地 CLI Web 中打开 `studio/examples/workflow-workflow`。`pipeline` 先向 `analysis` 查询预计耗时，再启动报告任务。`operations()` 列出可调用的操作，`list()` 列出保存的运行记录。
+
+```ts
+const analysis = context.entries.workflow("analysis");
+const methods = await analysis.operations();
+const estimate = await analysis.call("estimate", { topic: "项目周报" });
+const run = await analysis.start("generate", {
+  topic: "项目周报", review: true,
+}, { title: "项目周报", requestId: "weekly-report" });
+await context.ui.present(run);
+const state = await run.wait();
+```
+
+`call()` 直接返回业务结果，不创建原生运行记录。独立 Core、CLI 和 MCP 中的 Workflow 也能使用它。按目标操作声明的字段名传参，不传命令行参数数组。可用第三个参数 `{ signal }` 取消单次调用。
+
+需要确认、查看进度或保留历史时，在本地 CLI Web 或 Studio 中用 `start()`。`present()` 在父流程的结果中显示卡片，用户点击才会打开子任务。`wait()` 返回 `waiting_for_input` 时，请用户在该卡片指向的原生运行页处理。调用方不能代为确认。
+
+保存 `run.id`，后续用 `await analysis.open(runId)` 重连。`snapshot()` 读取当前状态，`subscribe(listener)` 返回取消订阅函数，`page()` 和 `timeline()` 分别读取分页输出和时间线。取消 `wait({ signal })` 或调用 `dispose()` 只结束等待或订阅。要停止子任务，用 `stop()`。
+
+同一父运行中，使用相同请求 ID 和参数再次 `start()` 会返回原任务。超时后先查运行记录。宿主拒绝自调用、循环调用和超过 16 层的调用。只读预览不提供执行能力。
 
 ## 示例
 
@@ -113,7 +136,7 @@ steamharness.runProject<Input, Output>(
 
 `conversationMode: "shared-readonly"` 会让子 workflow 读取父会话快照，但 `appendMessage`、`setValue` 和 `setTitle` 不会写回父会话。推荐由父 workflow 统一追加 user/assistant transcript 和设置标题，避免父子 workflow 重复写入消息。
 
-`conversationMode` 只控制会话状态，业务资源隔离由入口绑定决定。Workflow 调用方使用 `context.entries.get(entryId)`，Bot 调用方使用 `context.entries.workflow(entryId)`。宿主加载目标配置并重新鉴权。
+`conversationMode` 只控制当前运行中的会话状态，不改变其他入口的配置、权限或运行历史。
 
 ## 执行记录与输出
 

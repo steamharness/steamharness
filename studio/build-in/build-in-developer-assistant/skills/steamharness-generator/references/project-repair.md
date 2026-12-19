@@ -8,4 +8,4 @@
 
 不兼容旧项目声明，不自动导入旧数据。删除旧 KV、PersistentValue、本地注册表、项目关系与组合发行锁。保留普通 npm 依赖。多模块代码保持目录结构，只在根声明聚合身份。
 
-Bot 调用 Workflow 使用 `context.entries.workflow(entryId)`，Workflow 调用方使用 `context.entries.get(entryId)`。保留原 actor、取消信号及工具限制；目标配置和 Server 项目授权在执行时重新校验。平台会话、运行记录和用量由宿主存储，按身份隔离。测试使用专用身份、项目、入口与会话，不清理其他业务数据。
+Bot 和 Workflow 都通过 `context.entries.workflow(entryId)` 调用同项目 Workflow。用 `operations()` 查询操作，按字段传结构化参数。保留原 actor、取消信号及工具限制；目标配置和 Server 项目授权在执行时重新校验。平台会话、运行记录和用量由宿主存储，按身份隔离。测试使用专用身份、项目、入口与会话，不清理其他业务数据。

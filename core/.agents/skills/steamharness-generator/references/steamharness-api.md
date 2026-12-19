@@ -122,9 +122,9 @@ Studio 小助手新建项目时，先从 `workflow-studio_studio_state` 的 `pro
 
 每个入口可指定相对其 root 的 configuration JSON 和 schedulePresets。会话、草稿、工具权限、运行记录、定时计划、配置方案及快照按 projectId + entryId 隔离。配置修改在下一次执行生效。
 
-`context.entries.list()` 列出注册。Workflow 调用方使用 `context.entries.get("jobs").listEntrypoints()` 列举 Workflow 操作，使用 `runEntrypoint("refresh", ["--limit", "10"])` 调用操作。嵌套调用上限 16。
+`context.entries.list()` 列出注册入口。Bot 和 Workflow 使用 `const jobs = context.entries.workflow("jobs")`，`await jobs.operations()` 列操作。独立 Core、CLI 和 MCP 中的 Workflow 可用 `await jobs.call("refresh", { limit: 10 })`，不创建原生运行记录。使用 `runProject()` 复用当前上下文内的定义。禁止自调用和循环调用，嵌套调用上限 16。
 
-本地 Bot 调用同项目 Workflow 使用 `const jobs = context.entries.workflow("jobs")`，不要拼接 CLI 参数。`await jobs.call("estimate", { count: 3 })` 不写运行历史。用 `const run = await jobs.start("generate", { count: 3 }, { requestId, title })` 启动持久任务，保存 `run.id`。`await context.ui.present(run)` 在当前回复显示指向真实历史的卡片。用 `jobs.list()` 列出运行，`jobs.open(runId)` 重连。用 `run.snapshot()`、`run.subscribe(listener)`、`run.page()`、`run.timeline()` 读取状态和结果。`await run.wait({ signal })` 在完成或需要用户确认时返回；`waiting_for_input` 时让用户点击卡片进入原生界面，不能代审。取消等待或 `run.dispose()` 不停止任务；用户要求停止时才用 `run.stop()`。
+本地 CLI Web 或 Studio 中的 Bot 和 Workflow 调用同项目 Workflow 使用 `const jobs = context.entries.workflow("jobs")`，不要拼接 CLI 参数。`await jobs.call("estimate", { count: 3 })` 不写运行历史。用 `const run = await jobs.start("generate", { count: 3 }, { requestId, title })` 启动持久任务，保存 `run.id`。`await context.ui.present(run)` 在当前回复显示指向真实历史的卡片。用 `jobs.list()` 列出运行，`jobs.open(runId)` 重连。用 `run.snapshot()`、`run.subscribe(listener)`、`run.page()`、`run.timeline()` 读取状态和结果。`await run.wait({ signal })` 在完成或需要用户确认时返回；`waiting_for_input` 时让用户点击卡片进入原生界面，不能代审。取消等待或 `run.dispose()` 不停止任务；用户要求停止时才用 `run.stop()`。
 
 模型工具先在 Bot 顶层 `tools` 声明同名权限，再在 `createTools` 中返回 `jobs.tools({ estimate_report: { call: "estimate" }, generate_report: { start: "generate", present: true, titleFrom: "topic" } })`。`titleFrom` 只能指定目标已声明的字符串字段。启动回执不代表任务成功。写操作超时先查询历史，不自动重放。
 

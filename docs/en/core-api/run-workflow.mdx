@@ -7,7 +7,30 @@ description: "Invoke another workflow in the current RunContext while reusing th
 
 Use `steamharness.runProject()` to call an imported `Definition<Input, Output>` within a run. The child workflow reuses the parent `RunContext`, making it useful for shared business steps.
 
-This is distinct from a project entrypoint. An entrypoint is a flat target that CLI and local hosts can start directly. `runProject()` composes business logic inside one run. Running an entrypoint never runs the default or another entrypoint automatically. When a main flow needs to invoke a child flow, the selected entrypoint's workflow explicitly calls `runProject(childProject, ...)`.
+To call another Workflow registered in `steamharness.json`, use `context.entries.workflow(entryId)`. The target uses its own configuration and permissions. Running one entry never starts another automatically.
+
+## Call another Workflow entry
+
+Open `studio/examples/workflow-workflow` in Studio or local CLI Web. The `pipeline` entry asks `analysis` for an estimate, then starts a report. Use `operations()` to discover methods and `list()` to see saved runs.
+
+```ts
+const analysis = context.entries.workflow("analysis");
+const methods = await analysis.operations();
+const estimate = await analysis.call("estimate", { topic: "Weekly update" });
+const run = await analysis.start("generate", {
+  topic: "Weekly update", review: true,
+}, { title: "Weekly update", requestId: "weekly-report" });
+await context.ui.present(run);
+const state = await run.wait();
+```
+
+`call()` returns the result without creating a native run record. Workflows running in standalone Core, CLI and MCP can also use it. Pass named fields from the operation declaration, not an array of command-line arguments. Pass `{ signal }` as the third argument to cancel that call.
+
+For confirmation, progress or saved history, use `start()` in local CLI Web or Studio. `present()` adds a card to the parent result. The child opens only when the user clicks the card. If `wait()` returns `waiting_for_input`, ask the user to open the native run and decide there. The caller cannot submit the confirmation.
+
+Keep `run.id` and reconnect with `await analysis.open(runId)`. Use `snapshot()` for current status, `subscribe(listener)` for updates, `page()` for output pages and `timeline()` for the timeline. The subscription returns an unsubscribe function. Aborting `wait({ signal })` or calling `dispose()` ends the wait or subscription. Use `stop()` to stop the task.
+
+Within one parent run, repeating `start()` with the same request ID and parameters returns the original task. After a timeout, check history first. The host rejects self-calls, cycles and chains deeper than 16 calls. Read-only previews cannot execute entries.
 
 ## Example
 
@@ -113,7 +136,7 @@ Workflows may nest `runProject()` calls, but the default total depth is limited 
 
 `conversationMode: "shared-readonly"` gives a child workflow a read-only snapshot of the parent conversation. `appendMessage`, `setValue`, and `setTitle` do not write back to the parent session. Let the parent workflow append user and assistant transcripts and set the title when you need to avoid duplicate writes.
 
-`conversationMode` controls only conversation state. Business resource isolation follows the entry binding. Workflow callers use `context.entries.get(entryId)` and Bot callers use `context.entries.workflow(entryId)`. The host loads the target configuration and checks authorization again.
+`conversationMode` only controls conversation state within the current run. It does not change another entry's configuration, permissions or history.
 
 ## Execution records and output
 

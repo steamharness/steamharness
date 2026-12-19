@@ -42,8 +42,8 @@ describe("the runtime API index", () => {
 
   it("lists entry capabilities", async () => {
     const { resourceContexts } = await readRuntimeApiIndex();
-    expect(resourceContexts.find(context => context.name === "EntryContext").members.map(member => member.signature)).toContain("runEntrypoint(entrypointId, args, options)");
-    expect(resourceContexts.map(context => context.name)).toEqual(["EntriesContext", "EntryContext", "KanbanOperations", "EntryKanbanClient", "RunOperations", "WorkflowRunHandle", "EntryRunClient", "EntryBotClient", "EntryChat", "BotReceipt", "EntryUI"]);
+    expect(resourceContexts.find(context => context.name === "EntryRunClient").members.map(member => member.signature)).toContain("operations()");
+    expect(resourceContexts.map(context => context.name)).toEqual(["EntriesContext", "KanbanOperations", "EntryKanbanClient", "RunOperations", "WorkflowRunHandle", "EntryRunClient", "EntryBotClient", "EntryChat", "BotReceipt", "EntryUI"]);
     expect(resourceContexts.flatMap(context => context.members.map(member => member.signature))).toEqual(expect.arrayContaining([
       'kanban(entryId)', 'call(method, params, options)', 'instances()', 'invoke(target, method, args)', 'tools(bindings)', 'present(resource, options)',
       'workflow(entryId)', 'start(operation, params, options)', 'open(runId)', 'snapshot()', 'wait(options)', 'stop()',
@@ -72,8 +72,7 @@ describe("the runtime API index", () => {
 
   it("refuses a context member it cannot name", async () => {
     const coreSource = await createCoreSource({
-      "entries/index.ts": "export interface EntriesContext { list(): void }; export interface EntryContext { run(): void }",
-      "entries/index.ts": "export interface EntriesContext { [key: string]: unknown }; export interface EntryContext { run(): void }",
+      "entries/index.ts": "export interface EntriesContext { [key: string]: unknown }",
     });
 
     await expect(readResourceContextMembers(coreSource)).rejects.toThrow(/cannot read/);
@@ -81,8 +80,7 @@ describe("the runtime API index", () => {
 
   it("refuses a context that publishes no members", async () => {
     const coreSource = await createCoreSource({
-      "entries/index.ts": "export interface EntriesContext { list(): void }; export interface EntryContext { run(): void }",
-      "entries/index.ts": "export interface EntriesContext {}; export interface EntryContext { run(): void }",
+      "entries/index.ts": "export interface EntriesContext {}",
     });
 
     await expect(readResourceContextMembers(coreSource)).rejects.toThrow(/no members to publish/);

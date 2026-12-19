@@ -16,13 +16,6 @@
 - `kanban(entryId)`
 - `workflow(entryId)`
 - `list()`
-- `get(entryId)`
-
-### Workflow 入口（`EntryContext`）
-
-- `registration`
-- `listEntrypoints()`
-- `runEntrypoint(entrypointId, args, options)`
 
 ### 看板业务和页面方法（`KanbanOperations`）
 
@@ -53,8 +46,10 @@
 - `readImage(fileId)`
 - `dispose()`
 
-### Bot 运行工具绑定（`EntryRunClient`）
+### Workflow 操作查询、调用和工具绑定（`EntryRunClient`）
 
+- `operations()`
+- `call(operation, params, options)`
 - `tools(bindings)`
 
 ### 本地 Bot 调用和工具绑定（`EntryBotClient`）
@@ -78,7 +73,7 @@
 - `wait(options)`
 - `stop()`
 
-### Bot 回复卡片 context.ui（`EntryUI`）
+### Bot 和 Workflow 结果卡片 context.ui（`EntryUI`）
 
 - `present(resource, options)`
 
