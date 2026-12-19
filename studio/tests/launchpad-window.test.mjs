@@ -16,6 +16,7 @@ const { outputFiles } = await build({ stdin: { contents: `
   export { URI } from './src/vs/base/common/uri.ts';
   export { Event } from './src/vs/base/common/event.ts';
   export { WindowsMainService } from './src/vs/platform/windows/electron-main/windowsMainService.ts';
+  export { NativeHostMainService } from './src/vs/platform/native/electron-main/nativeHostMainService.ts';
   export { LaunchMainService } from './src/vs/platform/launch/electron-main/launchMainService.ts';
   export { ElectronURLListener } from './src/vs/platform/url/electron-main/electronUrlListener.ts';
   export { LifecycleMainService } from './src/vs/platform/lifecycle/electron-main/lifecycleMainService.ts';
@@ -282,6 +283,55 @@ test('background creation is silent and concurrent tray requests share the conso
   await windows.openStudioLaunchpad(); assert.deepEqual(window.calls, ['show', 'focus', 'studio.internalShowLaunchpad']);
   assert.deepEqual(windows.resolveContextWindow.call({ getWindowById: () => window }, { contextWindowId: 1 }, false), { windowToUse: undefined, forceNewWindow: true });
 });
+
+test('only a single explicit Launchpad request can opt out of window reuse', async () => {
+  const { NativeHostMainService } = loadKernel(process.platform);
+  const requests = [];
+  const host = Object.assign(Object.create(NativeHostMainService.prototype), {
+    environmentMainService: { args: {} },
+    windowsMainService: { getWindowById: id => ({ isStudioLaunchpad: id === 1 }), open: async config => { requests.push(config); } },
+  });
+  const target = { folderUri: URI.file('/projects/demo') };
+  const options = { forceNewWindow: true, studioNewProjectWindow: true };
+  await host.openWindow(1, [target], options);
+  await host.openWindow(2, [target], options);
+  await host.openWindow(1, [target, target], options);
+  await host.openWindow(1, [target], { ...options, forceReuseWindow: true });
+  await host.openWindow(1, [target], { forceNewWindow: true });
+  assert.deepEqual(requests.map(config => config.studioNewProjectWindow), [true, false, false, false, false]);
+});
+
+for (const kind of ['folder', 'workspace']) {
+  test(`only an explicit new project window bypasses ${kind} reuse and gets its own backup`, async () => {
+    const folder = kind === 'folder';
+    const uri = URI.file(folder ? '/projects/demo' : '/projects/demo.code-workspace');
+    const workspace = { id: 'demo', [folder ? 'uri' : 'configPath']: uri };
+    const existing = { openedWorkspace: workspace }, created = {}, backups = [];
+    const windows = Object.assign(Object.create(WindowsMainService.prototype), {
+      logService: { trace() {} }, configurationService: { getValue: () => undefined },
+      getWindows: () => [existing], getWindowById: () => ({ isStudioLaunchpad: true }),
+      folderLocationsMainService: { getFolderLocation: () => undefined },
+      doOpenFilesInExistingWindow: (_config, window) => window,
+      backupMainService: { registerEmptyWindowBackup: ({ backupFolder }) => { backups.push(backupFolder); return backupFolder; } },
+      userDataProfilesMainService: { getProfileForWorkspace: () => undefined, setProfileForWorkspace: async () => {} },
+      openInBrowserWindow: async options => {
+        assert.equal(options.forceNewWindow, true);
+        assert.equal(options.studioOpenedFromLibrary, true);
+        assert.equal(options.workspace, workspace);
+        assert.deepEqual(options.studioProjectEntry, folder ? { uri: uri.toString() } : undefined);
+        await windows.doOpenInBrowserWindow({ load() {} }, { workspace, profiles: {} }, options, {});
+        return created;
+      },
+    });
+    const open = studioNewProjectWindow => windows.doOpen({ forceNewWindow: true, contextWindowId: 7, studioNewProjectWindow,
+      studioProjectEntry: folder ? { uri: uri.toString() } : undefined }, folder ? [] : [{ workspace }], folder ? [{ workspace }] : [], [], false, undefined, [], []);
+    assert.equal((await open(false)).windows[0], existing);
+    assert.equal((await open(true)).windows[0], created);
+    assert.equal(backups.length, 1);
+    assert.ok(backups[0] && backups[0] !== workspace.id);
+    assert.equal((await open(false)).windows[0], existing);
+  });
+}
 
 test('tray clear-read is scoped to the resident Launchpad, and cancels on account change', async () => {
   const { WindowsMainService } = loadKernel('linux');

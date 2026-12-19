@@ -1,5 +1,9 @@
 {
   "schemaVersion": 1,
+  "projectWindowActions": [
+    "studio.library.open",
+    "studio.library.openInNewWindow"
+  ],
   "commands": [
     "studio.enterSteamMode",
     "studio.toggleMode",

@@ -384,6 +384,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     openWindow:async (entries,opts)=>{
       const openables=entries.map(entry=>{const kind=Object.keys(entry)[0]; return {kind,path:entry[kind].path};});
       window.openRequests.push({openables,forceNewWindow:opts.forceNewWindow,...(opts.studioProjectEntry ? {studioProjectEntry:opts.studioProjectEntry} : {}),
+        ...(opts.studioNewProjectWindow ? {studioNewProjectWindow:true} : {}),
         ...(opts.noRecentEntry ? {noRecentEntry:true} : {})});
       window.actions.push(['open',openables[0].kind,opts.forceNewWindow]);
       if (openables[0].path === builtinUri.path) {
@@ -935,6 +936,11 @@ async function checkBuiltinProjects(page, language, screenshot) {
   await focus.click();
   await page.waitForFunction(() => window.actions.some(([id, windowId]) => id === 'focus' && windowId === 60));
   assert.equal(await page.evaluate(() => window.openRequests.length), 1);
+  await details.getByRole('button', { name: t('Project actions', '项目操作'), exact: true }).click();
+  await menu.getByRole('menuitem', { name: t('Open in new window', '在新窗口中打开'), exact: true }).click({ delay: 150 });
+  await page.waitForFunction(() => window.openRequests.length === 2);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(window.openRequests[1]))),
+    { openables: [{ kind: 'folderUri', path }], forceNewWindow: true, studioNewProjectWindow: true, noRecentEntry: true, studioProjectEntry: {} });
 
   await page.setViewportSize(viewport);
   await page.evaluate(() => window.clearHistory());
@@ -976,7 +982,7 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
     const sameName = page.locator('.lp-index-row[data-key="index:file:///projects/another/account-project"]');
     const more = page.locator('.lp-detail-actions').getByRole('button', { name: t('Project actions', '项目操作'), exact: true });
     const switched = page.getByRole('menuitem', { name: t('Switch to window', '切换到项目窗口'), exact: true });
-    const switchWindow = async () => { await more.click(); await switched.click({ delay: 150 }); };
+    const switchWindow = () => page.locator('.lp-detail-actions').getByRole('button', { name: t('Switch to window', '切换到项目窗口'), exact: true }).click();
     await row.click();
     await page.evaluate(() => {
       window.publishProjectScope(false, 'a'.repeat(64), ['/projects/account-project', '/projects/another/account-project']);
@@ -1012,12 +1018,17 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
     await switchWindow();
     await page.waitForFunction(() => window.actions.some(([action, id]) => action === 'focus' && id === 73));
     const count = await page.evaluate(() => window.openRequests.length);
-    await page.getByRole('button', { name: t('Run project (IDE)', '运行项目（IDE）'), exact: true }).click();
+    await more.click();
+    await page.getByRole('menuitem', { name: t('Open in new window', '在新窗口中打开'), exact: true }).click({ delay: 150 });
     await page.waitForFunction(count => window.openRequests.length === count + 1, count);
+    assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(window.openRequests.at(-1)))), {
+      openables: [{kind: 'folderUri', path: '/projects/account-project'}], forceNewWindow: true, noRecentEntry: true, studioNewProjectWindow: true, studioProjectEntry: {},
+    });
     const focused = await page.evaluate(() => window.actions.filter(([action]) => action === 'focus').length);
     await page.evaluate(() => window.setScopedProjectWindow(73, 'a'.repeat(64), false, undefined, false));
     await switchWindow();
     await dot.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: t('Run project (IDE)', '运行项目（IDE）'), exact: true }).waitFor();
     await more.click();
     assert.equal(await switched.count(), 0, 'another account’s window must not keep the same project marked open');
     await page.keyboard.press('Escape');

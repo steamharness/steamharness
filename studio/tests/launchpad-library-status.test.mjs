@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import inventory from '../config/capabilities.json' with { type: 'json' };
 
 const kernel = new URL('../upstream/vscode/src/vs/workbench/browser/', import.meta.url);
 const { outputFiles } = await build({ entryPoints: [fileURLToPath(new URL('studioLaunchpadLibrary.ts', kernel))],
@@ -34,6 +35,44 @@ function fixture(t, language = 'en', actions = {}) {
 }
 
 for (const language of ['en', 'zh-cn']) {
+  test(`project actions follow the open copy, not its name or running state (${language})`, async t => {
+    let menu;
+    const calls = [], f = fixture(t, language, {
+      contextMenu: { showContextMenu: options => { menu = options.getActions(); } },
+      project: p => calls.push(['focus', p.uri, p.windowId]),
+      runProject: (p, entryId) => calls.push(['run', p.uri, entryId]),
+      openInNewWindow: p => calls.push(['new', p.uri]),
+    });
+    const source = f.project('source/demo', { name: 'Demo', distribution: 'source', windowId: 7, dirty: true });
+    const release = f.project('release/demo', { name: 'Demo', distribution: 'release' });
+    const primary = () => f.library.element.querySelector('.lp-detail-actions .lp-primary');
+    const actions = () => {
+      f.library.element.querySelector('.lp-detail-actions .lp-tool').click();
+      return menu.filter(item => inventory.projectWindowActions.includes(item.id));
+    };
+    f.library.update([source, release], [], true, 'scope');
+    f.library.show(source.uri);
+    const switchLabel = language === 'zh-cn' ? '切换到项目窗口' : 'Switch to window';
+    assert.equal(primary().textContent, switchLabel);
+    primary().click();
+    const [focus, another] = actions();
+    assert.equal(focus.label, switchLabel);
+    assert.equal(another.label, language === 'zh-cn' ? '在新窗口中打开' : 'Open in new window');
+    await another.run();
+    f.library.show(release.uri);
+    assert.equal(primary().textContent, language === 'zh-cn' ? '运行项目（Steam）' : 'Run project (Steam)');
+    assert.equal(actions().length, 1);
+    primary().click();
+    f.library.update([source, { ...release, windowId: 12 }], [], true, 'scope');
+    assert.equal(primary().textContent, switchLabel);
+    primary().click();
+    f.library.update([source, release], [], true, 'scope');
+    assert.equal(primary().textContent, language === 'zh-cn' ? '运行项目（Steam）' : 'Run project (Steam)');
+    f.library.update([source, release], [], true, 'other');
+    await another.run();
+    assert.deepEqual(calls, [['focus', source.uri, 7], ['new', source.uri], ['run', release.uri, undefined], ['focus', release.uri, 12]]);
+  });
+
   test(`same-name copies share a collapsible heading and retain their version, location and URI (${language})`, t => {
     const pinned = [], f = fixture(t, language, { setPinned: project => pinned.push(project.uri) });
     const name = 'test-bot';
