@@ -133,6 +133,8 @@ it('does not release a Workbench submission on an intermediate draft update and 
   emit(state());
   expect(element('run').disabled).toBe(true);
   workbenchAction({ action: 'flush', requestId });
+  emit({ type: 'error', requestType: 'open-url', message: 'Preview failed' });
+  expect(element('run').disabled).toBe(true);
   expect(window.parent.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ flushed: requestId }), '*');
   fail(request('workflow-run'));
   expect(element('run').disabled).toBe(false);
@@ -178,6 +180,10 @@ it('does not acknowledge a parked Workflow form before its pending parameters se
   await vi.waitFor(() => expect(request('resolve')).not.toBe(previous));
   const current = request('resolve');
   expect(current.rawArgs).toBe(raw.value);
+  emit({ type: 'error', requestType: 'resolve', requestId: previous.requestId, message: 'Old request' });
+  emit({ type: 'error', requestType: 'open-path', message: 'Preview failed' });
+  expect(window.parent.postMessage).not.toHaveBeenCalledWith(receipt, '*');
+  expect(element('workflow-form').attributes.get('aria-busy')).toBe('true');
   emit({ type: 'params', entrypointId: current.entrypointId, requestId: current.requestId, params: {} });
   expect(window.parent.postMessage).toHaveBeenCalledWith(receipt, '*');
 });

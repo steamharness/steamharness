@@ -963,13 +963,16 @@ function initialize(): void {
     const session = currentSession();
     if (!session) return;
     const flushed = flushId && !draftUpdates.size && !uploading && !submitting && !pendingSend() ? flushId : undefined;
+    // A draft receipt does not mean the turn has finished. The activity lease can lag this page.
+    const status = conversationHistoryStatus(session)?.status;
+    const busy = status === 'running' || status === 'waiting_for_input' || status === 'background';
     // A launchpad menu may pin a different conversation without selecting it.
     const pins = state.sessions.filter(historyItemPinned).map(item => [item.id, item.pinnedAt]);
-    const signature = JSON.stringify([session.id, session.title, pins, session.origin, state.sessions.length, state.running]);
+    const signature = JSON.stringify([session.id, session.title, pins, session.origin, state.sessions.length, status]);
     if (notified === signature && !flushed) return;
     if (flushed) flushId = undefined;
     notified = signature;
-    window.parent.postMessage({ type: 'workflow-bot-chat', version: 1, id: session.id, flushed }, '*');
+    window.parent.postMessage({ type: 'workflow-bot-chat', version: 1, id: session.id, busy, flushed }, '*');
   }
 
   function dispatchSubmissions(): void {

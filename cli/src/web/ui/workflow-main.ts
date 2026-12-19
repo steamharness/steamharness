@@ -486,8 +486,17 @@ addEventListener('message', event => {
     if (message.requestType === 'workflow-output-page') { outputPager.fail(message.requestId, message.message); return; }
     if (message.requestType === 'resource' && message.requestId) { return; }
     if (message.requestType === 'usage') { dialogs.usageResult(message.requestId, undefined, message.message); return; }
-    if (message.errorScope !== undefined && message.errorScope !== errorScope) { return; }
-    submitting = false; resolving = false; controls(); reportWorkbench();
+    // Parameter replies have their own sequence. A preview failure must not acknowledge a pending draft or submission.
+    if (message.requestType === 'resolve') {
+      if (message.requestId !== undefined && message.requestId !== requestId) return;
+      resolving = false;
+    }
+    if (message.errorScope !== undefined && message.errorScope !== errorScope) {
+      if (message.requestType === 'resolve') { controls(); reportWorkbench(); }
+      return;
+    }
+    if (['workflow-run', 'workflow-rerun', 'workflow-resume'].includes(message.requestType)) submitting = false;
+    controls(); reportWorkbench();
     if (!message.silent) { renderRequestError(element('error'), message.message); }
     if (message.requestType === 'workflow-resume') { prompt?.setBusy(false, message.message); }
   }
