@@ -1,0 +1,12 @@
+{
+  "id": "25decb32-63fe-42f6-84ed-677cf34ccbd9",
+  "name": "Bot · Kanban",
+  "version": "0.1.0",
+  "defaultEntry": "assistant",
+  "entries": [
+    { "entryId": "assistant", "name": "Sprint assistant", "type": "bot", "root": ".", "entry": "index.ts" },
+    { "entryId": "tasks", "name": "Sprint", "type": "kanban", "root": ".",
+      "businessMethods": { "tasks.list": { "entryId": "api", "entrypointId": "list" } } },
+    { "entryId": "api", "name": "Sprint data", "type": "workflow", "root": ".", "entry": "api.ts" }
+  ]
+}

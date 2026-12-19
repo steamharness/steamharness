@@ -57,6 +57,7 @@
     "actions": ["call", "start", "list", "open"]
   },
   "kanbanBoards": ["call", "instances", "invoke", "mount"],
+  "botKanban": { "actions": ["call", "instances", "invoke", "tools"], "presentation": "ui.present" },
   "services": [
     "studio.steamAvailable",
     "studio.project.create",

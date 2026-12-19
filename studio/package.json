@@ -52,6 +52,7 @@
     "test:kanban-bot-ui": "node tests/kanban-bot-ui.mjs",
     "test:kanban-workflow-ui": "node tests/kanban-workflow-ui.mjs",
     "test:kanban-kanban-ui": "node tests/kanban-kanban-ui.mjs",
+    "test:bot-kanban-ui": "node tests/bot-kanban-ui.mjs",
     "test:kanban-desktop-ui": "node tests/kanban-desktop-ui.mjs",
     "test:trace-ui": "node tests/trace-desktop-ui.mjs",
     "test:trace-agent-ui": "node tests/trace-agent-ui.mjs",
