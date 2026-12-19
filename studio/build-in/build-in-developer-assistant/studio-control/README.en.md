@@ -14,7 +14,8 @@ Open the Assistant project root in Studio to run the `studio-control` entry and 
 | `get_configurations` | Query or fully export fields, profiles, values, selection and revision for an explicit local or Server project |
 | `manage_configurations` | Manage profiles and custom fields, set or clear values, or atomically import; revision checks apply and read-only mode rejects writes |
 | `open_configurations` | Open the selected project's configuration panel |
-| `studio_state` | Read the run's permission policy, path access, workspace, active editor, installed themes and supported views |
+| `studio_state` | Read the run's permission policy, path access, workspace, editor, themes, views and `projectCreation` (default parent and starter templates). |
+| `create_local_project` | Create a source project with a listed starter `templateId` and a single folder `name`. Returns `projectDir` and `projectId`. Defaults to `~/Documents/steamharness-projects` unless an authorized absolute `parentDirectory` is supplied. Does not overwrite, import or run projects. |
 | `get_entries` | Read registered entries, types and code roots |
 | `import_local_project` | Add a local source project to the current library using `projectDir` and `projectId` from `get_entries`. Does not run the project. Unavailable in read-only mode. |
 | `open_file` | Open a permitted file at an optional one-based line and column |

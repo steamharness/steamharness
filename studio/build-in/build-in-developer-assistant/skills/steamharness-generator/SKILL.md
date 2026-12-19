@@ -7,11 +7,11 @@ description: 生成、修改或迁移 steamharness Workflow、Bot 或 Kanban 项
 
 ## 核心流程
 
-1. 将用户指定目录视为项目根目录；如果用户没有指定目录，使用当前工作目录。
+1. 先区分新建项目和修改已有项目。修改或新增入口时使用目标项目的原目录，不重新创建。Studio 小助手新建项目默认使用 `~/Documents/steamharness-projects/<项目名>`，不得使用小助手的工作目录、`.steamharness` 账号数据目录或内置项目构建目录。
 2. 先明确项目类型。Workflow/Bot 继续确认输入、输出和运行语义；Kanban 确认静态产物目录、HTML 入口、画面、静态资源以及是否需要命名参数配置。
 3. 确认文案语言和国际化范围。生成项目默认采用简体中文的用户可见文案、示例数据、README、错误与页面 `lang`，且默认不创建翻译字典、locale 状态、语言切换、locale 检测或 i18n 依赖，也不自动声明 `multilingual` 或 `multiplatform`。仅当用户明确要求国际化或多语言支持时才适配：先确认默认语言、目标语言和切换方式，再复用项目既有国际化方案或选用成熟兼容方案，并将所有用户可见文本、ARIA 文案、错误及日期/数字格式纳入资源、回退和测试。用户仅提供英文名称、代码标识或单条英文文案不构成国际化请求。
 4. 需要选择 API、定位公开类型或寻找项目示例时，先读短索引 `references/task-map.md`，再按其指向读取详细契约；要改参数入口或控件（`kind` / `fields` / `control`），先读 `references/param-panels.md`。
-5. 新建 Workflow/Bot 时使用 `scripts/create_workflow.py`，生成 `.steamharnessignore`、`configuration.json` 和 TypeScript executor。Kanban 项目按现有构建工具维护 HTML 与静态资源。
+5. Studio 小助手新建任何类型的项目，都先通过 `workflow-studio_create_local_project` 创建最小模板，再在返回的 `projectDir` 内开发。多入口项目只按主入口创建一次，保留模板生成的 UUID 和依赖。详见下文「从 Studio 最小模板开始」。
 6. 如果项目已存在且被 Studio 降级为普通文件夹，完整读取 `references/project-repair.md`，再按当前授权根目录修复并验证声明。
 7. 新建 Workflow、Bot 或 Kanban 项目时，默认设置项目和入口头像，不必等用户提出。脚手架生成的头像只是占位，按项目用途选择图标和配色。预览、导入或交付前回读清单，确认头像已写入且图标清晰可辨。
 8. 所有项目运行 `steamharness structure <project-dir>`；只有 Workflow/Bot 才运行 json/run 或 runtime smoke。运行历史默认保存在宿主应用数据目录；独立 SDK 默认使用 `~/.steamharness/runtime/<projectId>/<entryId>/`。可重建缓存使用聚合根 `dist/steamharness/cache/`，报告使用 `dist/steamharness/reports/`。不得读写其它项目的历史和业务数据。structure 成功不等于宿主识别或真实运行成功。
@@ -19,7 +19,7 @@ description: 生成、修改或迁移 steamharness Workflow、Bot 或 Kanban 项
 
 ## 项目修复边界
 
-- 先读取系统提示词中的可信 `workspace_context`。只有 `roots` 列出的目录可写；`primaryTarget.kind: "folder"` 表示当前 run 只有普通文件夹能力，即使目录内存在 Workflow 声明，也不能据此自行扩大权限。
+- 先读取可信 `workspace_context` 和本轮权限。`workspace` 只能在登记的 `roots` 内写入，`read-only` 和 Plan 不写入。`auto` 下 `roots` 是默认工作目录，不是访问边界，可在宿主允许的项目目录操作。目录内的项目声明不授予权限。
 - 当前根看起来是被降级的 SteamHarness 项目时，先完成该根内可以独立验证的清单和源码迁移。需要其它项目配合时，继续完成不依赖外部根的部分，并明确报告已完成和未验证的环节，不要笼统声称项目已经修复。
 - 项目内已安装的旧版 `steamharness structure` 只能作为补充证据，不能覆盖本 skill 的当前 package 字段白名单。必须先直接校验当前 `entries` 与 `defaultEntry` 合同；旧 CLI 返回 `0` 也不能证明 Desktop 能重新识别项目。
 - API 语义以本 skill 为准。项目内 `node_modules/**/dist/**` 只是某个已安装版本的实现，不要从里面反推运行时 API，也不要把它的失败当成当前合同；本地 CLI 的结果与本文档冲突时，先按通道升级到同线最新的精确版本再复跑，而不是按旧实现改项目代码。
@@ -90,7 +90,7 @@ Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, c
 ## 依赖安装与环境
 
 - 小助手和其它开发 agent 处在开发者侧，运行在用户本机的项目目录里。依赖没装不是停下来的理由：先判断环境，再决定装还是停。
-- 环境可用要同时满足三件事：项目根在当前可写的 `roots` 内、`packageManager` 声明或现有 lockfile 指向的包管理器在 PATH 上可执行、安装确属当前任务必需（要跑项目已有的 `<manager> run build`、要执行 `steamharness structure`，或按核心流程第 7 步核对并固定 Core/CLI 精确版本）。三条都满足就直接执行安装一次，不必等用户明确要求：先用一句话说明要装什么、为什么，装完把原先被卡住的检查复跑一遍。
+- 安装前确认本轮权限允许写入目标项目，包管理器可用，且确实需要安装才能构建或验证。满足条件后说明原因，在返回的 `projectDir` 中按项目声明安装一次并重跑检查。保留 Studio 模板选定的依赖，不因项目位于 Documents 下就切回小助手目录。
 - 安装只补「缺」，不动「依赖图」：只运行 `<manager> install`，并优先使用与现有 lockfile 对齐的不可变模式（`pnpm install --frozen-lockfile`、`npm ci`、`yarn install --immutable` 或等价形式）。不得 `add`、`remove`、`update` 或 `upgrade` 任何依赖，不得修改 `package.json` 里的依赖版本，不得创建或改写 `build` 脚本——这些是设计决策，必须先问用户。只有当不可变模式因为 lockfile 与 `package.json` 不一致而失败时，才退回普通安装让包管理器补齐 lockfile，并在结论里说明 lockfile 变了什么。
 - 环境不满足时不要绕路：没有可用包管理器、无网络、目录只读或运行在不可写的宿主沙箱里时，保留真实错误，说明哪一步、哪个版本没有验证，不要改用其它 registry、手工下载 tarball、往 `node_modules` 里塞包，也不要为了绕开缺失的依赖去改项目源码。
 
@@ -203,19 +203,19 @@ rg '<requestId>|postgres|database|storage' server/.data/logs/server.log
 <message-cli> <send-command> --markdown '**smoke test**'
 ```
 
-## 推荐 Scaffold
+## 从 Studio 最小模板开始
 
-```bash
-python <skill-dir>/scripts/create_workflow.py <workflow-name> --dir <target-dir> \
-  --project-type workflow \
-  --description "一句话描述" \
-  --prompt "默认文本"
-```
+1. 用 `tool_search` 查找 Studio Control 工具，调用 `workflow-studio_studio_state`，从 `projectCreation.templates` 中选择与主入口对应的最小模板。Workflow 用 `workflow-starter`，有工具的 Agent 用 `bot-starter`，直接调用模型用 `bot-llm`，看板用 `kanban-starter`。
+2. 调用 `workflow-studio_create_local_project`，例如 `{ "name": "reading-board", "templateId": "kanban-starter" }`。默认省略 `parentDirectory`。只有用户指定其它位置时才传已存在且有权限的绝对父目录，项目名不能是路径。
+3. 确认 `created: true`，使用返回的绝对路径 `projectDir` 编辑、准备依赖和验证。目录冲突时不覆盖；工具不可用、权限不足或模板加载失败时说明原因，不回退到手写骨架、Python 脚本或私有目录。Plan 和只读模式不创建项目。
+4. 预览或导入前用 `workflow-studio_get_entries` 核对 `projectDir`、`projectId` 和实际入口。只在用户要求导入时调用 `workflow-studio_import_local_project` 并确认 `imported: true`。
 
-生成文件：
+在 Studio 以外独立使用本技能时，`scripts/create_workflow.py` 可供手动生成 Workflow 或 Bot；不要将它用作 Studio 的备用创建路径。
+
+按模板和任务检查相关文件：
 
 - `steamharness.json`：项目 UUID、名称、版本、defaultEntry、显式 entries、projectCard、projectInfo；子入口仅在父 entries 登记后生效。
-- `package.json`：npm `name`、`version`、`type`、精确 Core/CLI dev dependency，以及必要时才加入的真实第三方依赖。
+- `package.json`：保留 Studio 模板提供的 Core/CLI 依赖，包括指向项目内归档的 `file:` 引用；按需添加第三方依赖。
 - `.steamharnessignore`：上传文件的唯一忽略规则；默认排除编译输出、缓存、报告、发行目录和临时文件。
 - `configuration.json`：为所有业务配置声明字段和安全默认值；无字段时使用空 fields。实际值不进入源码，由面板及 Studio Control 管理。
 - `interface.ts`：本地 `RunPayload`、`ExecutorResult`、输入类型、输出 payload 和输出结果类型。

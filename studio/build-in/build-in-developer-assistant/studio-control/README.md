@@ -14,7 +14,8 @@ Studio Control 是小助手聚合项目内的 `studio-control` Workflow 入口�
 | `get_configurations` | 查询或完整导出明确的本地/Server 项目的字段、配置、值、选择和版本 |
 | `manage_configurations` | 管理配置和自定义字段、设置或清除值、原子导入；检查版本并拒绝只读写入 |
 | `open_configurations` | 打开目标项目的配置面板 |
-| `studio_state` | 读取本轮权限、目录访问范围、当前工作区、活动编辑器、已安装主题和可打开的视图 |
+| `studio_state` | 读取本轮权限、目录访问范围、工作区、编辑器、主题、视图和 `projectCreation` 中的默认目录及最小模板列表 |
+| `create_local_project` | 使用模板列表中的 `templateId` 和单个文件夹名 `name` 创建源码项目，返回 `projectDir`、`projectId`。默认使用 `~/Documents/steamharness-projects`，可指定有权限的绝对父目录 `parentDirectory`。不覆盖、不导入、不执行。 |
 | `get_entries` | 查询聚合项目的入口清单、类型和代码根目录 |
 | `import_local_project` | 用 `get_entries` 返回的 `projectDir` 和 `projectId` 把本地源码项目加入当前项目库。只读模式不可用，导入不运行项目。 |
 | `open_file` | 打开当前权限允许的文件，可指定从 1 开始的行、列 |

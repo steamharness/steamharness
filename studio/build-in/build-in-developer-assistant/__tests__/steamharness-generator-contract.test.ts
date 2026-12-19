@@ -115,7 +115,6 @@ describe("steamharness-generator contract", () => {
       "references/param-panels.md",
       "references/steamharness-api.md",
       "assets/examples/bot/index.ts",
-      "scripts/create_workflow.py",
     ]) {
       expect(taskMap).toContain(relative.split("/").at(-1));
       expect(existsSync(path.join(skillRoot, relative)), `${relative} must exist`).toBe(true);
@@ -132,6 +131,16 @@ describe("steamharness-generator contract", () => {
       expect(taskMap).toContain(name);
       expect(hasExport(name), `${name} must be exported by steamharness`).toBe(true);
     }
+  });
+
+  it("uses the Studio starter and a public project directory before customization", async () => {
+    const files = await Promise.all(["SKILL.md", "references/task-map.md", "references/steamharness-api.md"].map(file => readFile(path.join(skillRoot, file), "utf8")));
+    for (const text of files) {
+      expect(text).toContain("workflow-studio_create_local_project");
+      expect(text).toContain("~/Documents/steamharness-projects");
+      expect(text).not.toContain("如果用户没有指定目录，使用当前工作目录");
+    }
+    for (const id of ["bot-starter", "bot-llm", "workflow-starter", "kanban-starter"]) expect(files[0]).toContain(id);
   });
 
   it("routes Open with Bot setup to the entry manifest and the bundled contract", async () => {

@@ -64,7 +64,9 @@ Control requires a Node extension host. Closing the conversation, removing the w
 
 ## Preview and import local projects
 
-When the assistant creates a Kanban project in a workspace subfolder, you can preview it directly in the conversation. Previewing it does not add it to your library.
+When you ask the assistant to create a project, it starts from a Studio starter template and then makes your requested changes. Projects go in `~/Documents/steamharness-projects/<project-name>` by default, outside the assistant's account data. You can specify another existing parent folder. The assistant won't overwrite an existing folder.
+
+With workspace permissions, choose a destination inside an authorized workspace. Read-only and Plan modes do not allow project creation. You can preview a new Kanban project in the current conversation without adding it to your library.
 
 To keep the project in your library, say “Import the Kanban project you just created into Studio.” The assistant verifies the directory and project ID before adding the source project to your current library. Importing does not install dependencies or run the project. Read-only mode does not allow imports.
 

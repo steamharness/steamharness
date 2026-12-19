@@ -18,7 +18,7 @@ Studio 在用户级 `studio.agent.permissionPolicy` 保存设置，默认 `auto`
 
 精确依赖与运行兼容是两个不同约束：
 
-- 项目必须写完整的 `devDependencies.steamharness`，例如 `"0.2.7"` 或 `"0.2.7-20260826001"`。`^0.2.7`、`0.2.x`、`workspace:*`、`file:` 和其它 range 都是无效项目声明。`@steamharness/cli` 也必须精确，但独立版本化。
+- 保留 Studio 模板为 `steamharness` 和 `@steamharness/cli` 写入的依赖。使用项目内运行时归档时，保留模板生成的 `file:` 引用和对应归档，不要替换成仓库外的路径。使用 npm 版本时分别指定精确版本，不能用 `^0.2.7`、`0.2.x` 或 `workspace:*`。
 - Core 运行门禁只比较宿主与项目的 `major.minor`。`0.2.0`、`0.2.99`、`0.2.4-20260826001` 和 `0.2.4-beta.1` 都属于 `0.2.x`；宿主 patch 无论较新或较旧都可直接运行，不比较 patch、日期或预发布顺序。`0.1.x`、`0.2.x` 和 `1.2.x` 不兼容。
 - patch 版本因此不得引入需要新兼容线的破坏性 Core API；此类 API 变化必须提升 minor。遇到 major/minor 不匹配时，保留项目精确声明并升级本地宿主或 CLI，不要把项目依赖改成 range 绕过门禁。
 - Desktop 精确绑定 Core/CLI，并在本地运行、恢复、参数解析和结构检查前校验项目 Core。CLI 同时校验实际 Core、CLI 自身的精确 Core 绑定和项目 Core，peer 只覆盖绑定 Core 的同一 minor。Server 只校验静态元数据，不加载或执行项目。
@@ -58,6 +58,10 @@ Studio 在用户级 `studio.agent.permissionPolicy` 保存设置，默认 `auto`
 
 
 ## 聚合项目声明与交付
+
+Studio 小助手新建项目时，先从 `workflow-studio_studio_state` 的 `projectCreation.templates` 选最小模板，再调用 `workflow-studio_create_local_project({ templateId, name, parentDirectory? })`。省略父目录时由 Studio 创建 `~/Documents/steamharness-projects/<name>`，不要拼接小助手自己的工作目录。已存在的目标不会被覆盖。
+
+创建只生成本地源码。后续操作使用返回的 `projectDir` 绝对路径和 `projectId`，按模板保留 Core、CLI 依赖与运行时归档。多入口项目先建主入口，再扩展同一项目。使用 `get_entries` 复核入口，预览不要求导入。用户明确要求导入时再调用 `import_local_project`。控制连接失效时不要通过读写账号数据库、猜测账号或复制到私有目录来替代这些操作。
 
 根 `steamharness.json.id` 是聚合项目的发行 UUID，本地运行可省略或暂用非 UUID 值。Studio、CLI Web 和本地运行不会检查云端登记或因 Server/AI 服务离线而阻止启动；无有效 UUID 时按规范项目目录生成稳定的内部存储身份，不写回清单。发行构建必须校验源码中的 UUID。类型属于入口，可注册多个同类型入口；entryId 唯一且与 Workflow 内部 entrypointId 分别传递。注册路径必须位于聚合目录内，禁止绝对路径、上级路径、符号链接越界、node_modules 和 .git。Workflow/Conversation 各模块导出自己的 executor，类型必须与注册匹配；静态分析仅遍历该模块的相对导入图。
 
