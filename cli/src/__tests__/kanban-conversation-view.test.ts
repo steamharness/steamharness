@@ -7,29 +7,52 @@ import type { ConversationView } from '../web/conversation-view';
 function fixture() {
   const views: ConversationView[] = [];
   const open = vi.fn(async (): Promise<ConversationView> => {
-    const view = { html: '<html></html>', close: vi.fn(), request: vi.fn(async () => []) };
+    const view = { render: vi.fn(async () => '<html></html>'), close: vi.fn(), request: vi.fn(async () => []) };
     views.push(view); return view;
   });
-  const unsubscribe = vi.fn(), subscribe = vi.fn(() => unsubscribe);
   const controller = new KanbanController({ id: 'project', entryId: 'board' } as Project,
-    { openConversationView: open, subscribeConversation: subscribe } as unknown as Runtime, '/unused', { changed() {}, emit: vi.fn(), connection() { return undefined; }, log() {} });
+    { openConversationView: open } as unknown as Runtime, '/unused', { changed() {}, emit: vi.fn(), connection() { return undefined; }, log() {} });
   controller.preview = { nonce: 'preview' } as typeof controller.preview;
   const call = (operation: string, input: object, clientId = 'page') => controller.bridge(parseKanbanBridgeCall({ requestId: 'request', operation, input }), clientId);
   const mount = (viewId: string, documentId = 'document', clientId = 'page') => call('conversations.openView', { viewId, documentId, entryId: 'agent', conversationId: 'conversation' }, clientId);
-  return { controller, open, views, call, mount, subscribe, unsubscribe };
+  return { controller, open, views, call, mount };
 }
 
 describe('Kanban Conversation view lifecycle', () => {
-  it('releases only disconnected clients and permits their views and subscriptions to reconnect', async () => {
+  it('only accepts privileged input from the active native document on the correct client', async () => {
+    const f = fixture();
+    await f.mount('chat');
+    const view = f.views[0]!;
+    vi.mocked(view.render).mockImplementation(async proof => proof);
+    const issue = async (mountId: number) => {
+      const mount = await f.call('conversations.viewMessage', { viewId: 'chat', message: { type: 'view-mount', mountId, mode: 'conversation', ui: {} } }) as { url: string }[];
+      const ticket = mount.at(-1)!.url.split('/').at(-1)!;
+      await f.call('conversations.viewMessage', { viewId: 'chat', message: { type: 'view-unmount', mountId: mountId - 1 } });
+      const proof = await f.controller.botDocument(ticket);
+      expect(proof).toBeTruthy();
+      expect(await f.controller.botDocument(ticket)).toBeUndefined();
+      return proof;
+    };
+    const message = { type: 'resume', requestId: 'request', values: { approved: true } };
+    const input = { type: 'kanban-native', clientId: 'page', viewId: 'chat', proof: await issue(1), message };
+    await expect(f.controller.handle({ ...input, proof: 'forged' })).rejects.toThrow('Invalid native');
+    await expect(f.controller.handle({ ...input, clientId: 'other' })).rejects.toThrow('Invalid native');
+    await f.controller.handle(input);
+    expect(view.request).toHaveBeenLastCalledWith(message, true);
+    const proof = await issue(2);
+    await expect(f.controller.handle(input)).rejects.toThrow('Invalid native');
+    await f.controller.handle({ ...input, proof });
+    await f.call('conversations.viewMessage', { viewId: 'chat', message: { type: 'view-unmount', mountId: 2 } });
+    await expect(f.controller.handle({ ...input, proof })).rejects.toThrow('Invalid native');
+    await f.controller.close();
+  });
+  it('releases only disconnected clients and permits their views to reconnect', async () => {
     const f = fixture();
     await f.mount('mine'); await f.mount('theirs', 'document', 'other');
-    const subscription = { entryId: 'agent', conversationId: 'conversation', subscriptionId: 'subscription' };
-    await f.call('conversations.subscribe', subscription);
     f.controller.disconnectClient('page');
     expect(f.views[0]!.close).toHaveBeenCalledOnce(); expect(f.views[1]!.close).not.toHaveBeenCalled();
-    expect(f.unsubscribe).toHaveBeenCalledOnce();
-    await f.mount('mine'); await f.call('conversations.subscribe', subscription);
-    expect(f.subscribe).toHaveBeenCalledTimes(2);
+    await f.mount('mine');
+    expect(f.views).toHaveLength(3);
     await f.controller.close();
   });
   it('binds views to a page client and releases old document views on reload', async () => {
@@ -54,7 +77,7 @@ describe('Kanban Conversation view lifecycle', () => {
       const rejected = expect(pending).rejects.toThrow('preview changed');
       if (invalidate === 'close') await f.call('conversations.closeView', { viewId: 'pending' });
       else f.controller.authenticationChanged();
-      const view = { html: '', request: vi.fn(), close: vi.fn() };
+      const view = { render: vi.fn(), request: vi.fn(), close: vi.fn() };
       finish(view); await rejected;
       expect(view.close).toHaveBeenCalledOnce();
       await f.controller.close();

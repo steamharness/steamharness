@@ -67,19 +67,12 @@ export async function startAggregateWebServer(options: WebOptions) {
         const runtime = await startEntryWebServer({ ...options, runtimePersistence: options.runtimePersistenceForEntry?.(entryId) ?? options.runtimePersistence, host, projectDir: directory, entryId,
           mount: { openConversationView: (source, target, emit) => {
             if (closing || replacing || source.projectId !== manifest.projectId) throw new Error('The aggregate host changed.');
-            selectProjectEntry(manifest, source.entryId);
+            if (selectProjectEntry(manifest, source.entryId).type !== 'kanban') throw new Error('The source is not a Kanban.');
             if (selectProjectEntry(manifest, target.entryId).type !== 'bot') throw new Error('The target is not a Bot.');
             const runtime = entries.get(target.entryId);
             if (!runtime) throw Object.assign(new Error('Conversation entry unavailable.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
             return runtime.openConversationView(source, target, emit);
           }, origin, basePath: `/entries/${entryId}`, catalog, identityChanged: reset, reloadProject: () => reload(entryId), invokeEntry,
-            subscribeConversation(sourceEntryId, targetId, conversationId, listener) {
-              selectProjectEntry(manifest, sourceEntryId);
-              if (closing || replacing || selectProjectEntry(manifest, targetId).type !== 'bot') throw new Error('The conversation entry is unavailable.');
-              const target = entries.get(targetId);
-              if (!target) throw new Error('The conversation entry is unavailable.');
-              return target.subscribeConversation(conversationId, listener);
-            },
           } }, credentials);
         if (closing) await runtime.close(); else entries.set(entryId, runtime);
       } catch (error) { failures.set(entryId, error instanceof Error ? error.message : String(error)); }

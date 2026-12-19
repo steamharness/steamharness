@@ -41,14 +41,6 @@ export interface KanbanConversationMountOptions {
   onMessageCardAction?(event: { id: string; requestId: string }): void;
 }
 
-export interface KanbanConversationMount {
-  (): void;
-  /** Update project UI without replacing the composer or its draft. */
-  update(ui: KanbanConversationUi): Promise<void>;
-  /** Explicitly retry an unsuccessful native submission with its original identity. */
-  retry(requestId: string): void;
-}
-
 export function assertConversationUi(value: unknown): asserts value is KanbanConversationUi {
   const record = (item: unknown): item is Record<string, unknown> => !!item && typeof item === "object" && !Array.isArray(item);
   const string = (item: unknown, max: number) => typeof item === "string" && item.trim().length > 0 && item.length <= max;

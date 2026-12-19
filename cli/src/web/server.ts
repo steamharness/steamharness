@@ -66,7 +66,6 @@ export interface WebOptions { entryId?: string; accountKey?: string; workdir?: s
   reloadProject?(): Promise<string | undefined>;
   openConversationView?: OpenConversationView;
   invokeEntry?(call: AggregateEntryCall): Promise<unknown>;
-  subscribeConversation?(sourceEntryId: string, entryId: string, conversationId: string, listener: (snapshot: EntryConversationSnapshot) => void): () => void;
 }; projectDir: string; port?: number; dataDir?: string; theme?: 'auto' | 'light' | 'dark'; runtime?: Runtime; runtimePersistence?: RuntimePersistence; runtimePersistenceForEntry?(entryId: string): RuntimePersistence; host?: WebHostConfiguration; initialPlatform?: PlatformConnections;
   remoteViewer?: { userId: string; serverUrl: string; credentialOperations?: readonly BotCredentialUseOperation[] };
   botCredentialHost?: BotCredentialHost;
@@ -108,7 +107,6 @@ export async function startEntryWebServer(options: WebOptions, sharedCredentials
     openConversationView: (...args: Parameters<OpenConversationView>) => current.openConversationView(...args),
     invokeEntry: (call: AggregateEntryCall) => current.invokeEntry(call),
     hostTurn: async (input: Record<string, unknown>) => { await restarting; return current.hostTurn(input); },
-    subscribeConversation: (id: string, listener: (snapshot: EntryConversationSnapshot) => void) => current.subscribeConversation(id, listener),
     setHostUserSettings: async (value: UserSettings) => {
       const settings = parseUserSettings(value);
       host = { ...host, surface: host?.surface ?? 'editor', userSettings: settings };
@@ -177,22 +175,18 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (!options.mount?.invokeEntry) throw new Error('Conversation entry control requires an aggregate host.');
     return options.mount.invokeEntry(call);
   } });
-  const runtimeOverrides: Pick<Runtime, 'run' | 'resolveParams' | 'cancel' | 'dispose' | 'kanbanBridge' | 'subscribeConversation' | 'openConversationView'> = {
+  const runtimeOverrides: Pick<Runtime, 'run' | 'resolveParams' | 'cancel' | 'dispose' | 'kanbanBridge' | 'openConversationView'> = {
     openConversationView: (source, target, emit) => {
       if (!options.mount?.openConversationView || source.projectId !== project.id || source.entryId !== project.entryId) throw Object.assign(new Error('A local aggregate host is required.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
       return options.mount.openConversationView({ ...source, userId: account.user?.userId }, target, emit);
     },
-    subscribeConversation: (entryId, id, listener) => {
-      if (!options.mount?.subscribeConversation) throw new Error('Conversation entry control requires an aggregate host.');
-      return options.mount.subscribeConversation(options.entryId!, entryId, id, listener);
-    },
     kanbanBridge: async (source, call, abortSignal) => {
       if (call.operation === 'entries.list') return (options.mount?.catalog() as { entries?: unknown[] } | undefined)?.entries ?? [];
-      if (call.operation === 'entries.runEntrypoint' || call.operation === 'entries.workflow' || call.operation === 'conversations.snapshot') {
+      if (call.operation === 'entries.runEntrypoint' || call.operation === 'entries.workflow' || call.operation === 'conversations.list') {
         if (!options.mount?.invokeEntry || source.id !== project.id || source.folderPath !== project.folderPath) throw Object.assign(new Error('A local aggregate execution host is required.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
         return options.mount.invokeEntry({ entryId: String(call.input.entryId),
           projectId: source.id, actor: { userId: account.user?.userId, isSystemAdmin: false }, abortSignal,
-          action: call.operation === 'entries.workflow' ? 'workflow-control' : call.operation === 'entries.runEntrypoint' ? 'workflow' : 'snapshot', input: call.input, sourceEntryId: source.entryId });
+          action: call.operation === 'entries.workflow' ? 'workflow-control' : call.operation === 'entries.runEntrypoint' ? 'workflow' : 'list', input: call.input, sourceEntryId: source.entryId });
       }
       throw Object.assign(new Error('The requested Kanban file is unavailable.'), { code: 'KANBAN_FILE_UNAVAILABLE' });
     },
@@ -469,6 +463,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   });
   const controller = conversationController!;
   const projectConversation = (session: ConversationSession) => redactProjectData(conversationProjection(project.entryId, session, serverInstanceId, conversationRevision), [...sensitiveTokens]) as EntryConversationSnapshot;
+  const botSummary = (session: ConversationSession) => ({ conversationId: session.id, title: session.title,
+    pinned: !!session.pinnedAt, running: sessionRunning(session), updatedAt: session.updatedAt });
   const entryConversations = controller ? new EntryConversations(controller, projectConversation, async (session, text, submitted) => {
     const auth = authRevision, configuration = parameterRevision;
     const params = { ...session.parameterValues?.[''], ...submitted };
@@ -1020,6 +1016,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
             ? { kind: 'param' as const, paramName: message.trigger.paramName as string } : { kind: message.trigger?.kind === 'input' ? 'input' as const : 'init' as const };
           const result = parameters.paramResolver?.enabled ? await runtime.resolveParams(project, { draftText: String(message.draftText ?? '').slice(0, 20_000), args: projectParamArgs(parameters.fields, values, states), inputMode: 'form', trigger }, entrypointId) : { params: {} };
           const latest = controller.sessions.find(session => session.id === current.id);
+          if (pinnedId && (page?.aborted || selections.get(message.clientId) !== pinnedId)) {
+            return [{ type: 'params', projectUri: project.uri, sessionId: current.id, requestId: message.requestId, stale: true }];
+          }
           if (revision !== authRevision || configurationRevision !== parameterRevision || !latest || parameterRevisions !== JSON.stringify(latest.parameterRevisions?.[entrypointId ?? ''] ?? {})) {
             replies.push(replyState(), { type: 'params', projectUri: project.uri, sessionId: current.id, requestId: message.requestId, stale: true });
             break;
@@ -1221,6 +1220,16 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         json(response, 400, { message: 'Invalid sign-in return.' }); return;
       }
       if (resourceAsset && ['GET', 'HEAD'].includes(request.method ?? '')) {
+        const ticket = /^\/kanban\/([^/]+)\/\.bot\/([a-f0-9-]{36})$/.exec(url.pathname);
+        if (ticket) {
+          const html = request.method === 'GET' && request.headers['sec-fetch-dest'] === 'iframe' && ticket[1] === kanbanController?.preview.nonce
+            ? await kanbanController.botDocument(ticket[2]!) : undefined;
+          if (!html) { response.writeHead(404); response.end(); return; }
+          const nonce = randomBytes(24).toString('base64url');
+          response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+            'Content-Security-Policy': `sandbox allow-scripts; default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'` });
+          response.end(html.replaceAll('__STEAMHARNESS_KANBAN_NONCE__', nonce)); return;
+        }
         const asset = await kanbanController?.preview.asset(url) ?? await resources.asset(url);
         if (!asset) { json(response, 404, { message: 'Kanban asset not found.' }); return; }
         response.writeHead(200, asset.headers); response.end(request.method === 'HEAD' ? undefined : asset.content); return;
@@ -1572,7 +1581,14 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         return data?.output ?? data ?? report.output;
       }
       if (!entryConversations) throw new Error('The target is not a Conversation.');
-      if (call.action === 'list' || call.action === 'snapshot') return entryConversations.invoke(call.action, call.input, call.abortSignal);
+      if (call.action === 'list' || call.action === 'snapshot') {
+        if (project.entries.some(entry => entry.entryId === call.sourceEntryId && entry.type === 'kanban')) {
+          await refreshHistory();
+          if (call.action === 'list') return publicState(controller.sessions.filter(session => !session.origin).map(botSummary));
+          assertLocalConversation(String(call.input.conversationId));
+        }
+        return entryConversations.invoke(call.action, call.input, call.abortSignal);
+      }
       const id = call.input.conversationId;
       if (typeof id !== 'string' || !id.trim() || id.length > 200) throw new Error('Invalid conversation id.');
       await refreshHistory();
@@ -1591,18 +1607,19 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     },
     openConversationView: (async (source, target, emit) => {
       if (!controller || !entryConversations || source.projectId !== project.id || source.userId !== account.user?.userId) throw new Error('Conversation runtime is unavailable.');
-      const epoch = authRevision, configuration = parameterRevision, id = target.conversationId;
+      const epoch = authRevision, configuration = parameterRevision;
+      let id = target.conversationId, layout: 'workspace' | 'conversation' | undefined, revision = 0;
       // A group's composer and its focused Bot view belong to one page. They
       // may share a session writer; another page still gets a different identity.
       // A remounted iframe may reuse viewId while its predecessor is still closing.
       const clientId = crypto.randomUUID();
-      const writerId = conversationViewClientId(source.entryId, source.clientId, `conversation:${id}`);
+      const writerId = conversationViewClientId(source.entryId, source.clientId, 'bot');
       const lifetime = new AbortController();
       const signal = source.signal ? AbortSignal.any([source.signal, lifetime.signal]) : lifetime.signal;
       let closed = false, bound = false;
       // Background profile checks advance authEpoch even when identity is unchanged.
       const currentView = () => !closing && !signal.aborted && epoch === authRevision && configuration === parameterRevision
-        && (!bound || controller.sessions.some(session => session.id === id && session.origin !== 'host'));
+        && (!bound || controller.sessions.some(session => session.id === id && !session.origin));
       const check = () => { if (!currentView()) throw Object.assign(new Error('The conversation view expired. Reopen it.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' }); };
       await refreshHistory();
       check();
@@ -1630,10 +1647,29 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         check();
         const current = state(clientId, id);
         // Project/account configuration is managed by the enclosing host.
-        return { ...current, aggregate: undefined, configurations: undefined,
-          sessions: current.sessions.filter((session: ConversationSession) => session.id === id), activeId: id };
+        return { ...current, aggregate: undefined, configurations: undefined, account: undefined, botMemoryDirectories: undefined,
+          sessions: current.sessions.filter((session: ConversationSession) => !session.origin && (layout === 'workspace' || session.id === id)), activeId: id };
       };
-      const notify = () => { if (currentView()) emit([snapshot()]); else close(); };
+      const botState = () => {
+        check();
+        const selected = controller.sessions.find(session => session.id === id)!;
+        const projection = projectConversation(selected);
+        return { type: 'bot-state', value: publicState({ ...projection, ...botSummary(selected),
+          messages: projection.messages.map(({ pendingInput, ...message }) => ({ ...message,
+            pendingInput: pendingInput && { requestId: pendingInput.requestId, title: pendingInput.title } })),
+          // Editing retains the queue item ID but admits a new request ID.
+          queue: projection.queue.map((input, index) => ({ ...input, requestId: input.id, id: selected.queuedInputs![index].id })),
+          editingQueueId: selected.draft?.editingQueueId,
+          revision: ++revision, draft: selected.draft?.text ?? '', params: selected.parameterValues?.[''] ?? {},
+          readOnly: selectAccess(clientId, id).readOnly }) };
+      };
+      const states = (): Message[] => [botState(), ...(layout ? [snapshot()] : [])];
+      const notify = () => { if (currentView()) emit(states()); else close(); };
+      const select = async (next: string) => {
+        if (!controller.sessions.some(session => session.id === next && !session.origin)) throw new Error(t('Conversation no longer exists.'));
+        await ownership?.acquire(next);
+        check(); id = next; rememberSelection(clientId, id); ownership?.select(clientId, id);
+      };
       entryObservers.add(notify);
       source.signal?.addEventListener('abort', close, { once: true });
       try {
@@ -1642,15 +1678,77 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           try { check(); if (!session.draft?.text) await controller.updateDraft(id, target.draft, session.draft?.attachments ?? []); }
           finally { release(); }
         }
-        const html = await conversationViewHtml(path.join(cliRoot(), 'dist/web'), target.viewId, id, target.locale ?? locale(), !!target.submit);
         check();
-        return { html, close,
-          request: async (input: Message): Promise<Message[]> => {
+        return { close,
+          render: async proof => {
             check();
-            const message = scopeConversationViewMessage(input, id, project.uri, clientId);
-            if (passiveConversationViewMessage(message.type)) return [];
-            if (message.type === 'ready') return [{ type: 'connection', status: 'connected' }, { type: 'conversation-ui', ui: target.ui }, snapshot()];
+            return conversationViewHtml(path.join(cliRoot(), 'dist/web'), target.viewId, id, target.locale ?? locale(), !!target.submit, proof);
+          },
+          request: async (input: Message, native = false): Promise<Message[]> => {
+            check();
+            if (input.type === 'view-state') return [botState()];
+            if (input.type === 'view-unmount') { layout = undefined; return []; }
+            if (input.type === 'view-mount' || input.type === 'view-mode') {
+              if (input.mode !== 'workspace' && input.mode !== 'conversation') throw new Error('Invalid Bot layout.');
+              if (input.type === 'view-mount') {
+                assertConversationUi(input.ui); target.ui = structuredClone(input.ui);
+                // A new document starts its own navigation sequence at one.
+                navigationSequences.delete(clientId);
+              }
+              layout = input.mode;
+              return [{ type: 'conversation-layout', mode: layout }, ...states()];
+            }
+            if (input.type === 'view-select') {
+              if (input.sessionId !== id || typeof input.id !== 'string') throw new Error('The conversation view target changed.');
+              if (input.create === true) {
+                if (!sessionIdPattern.test(input.id) || controller.sessions.some(item => item.id === input.id)) throw new Error('Invalid new session.');
+                const release = await ownership?.edit(input.id, clientId, check);
+                try { await controller.navigate(input.id, [{ id: input.id, create: true, draft: { text: '', attachments: [] } }], false); }
+                finally { release?.(); }
+              }
+              await select(input.id); return [{ type: 'conversation-selected', id }, ...states()];
+            }
+            if (passiveConversationViewMessage(input.type)) return [];
+            // A debounced native parameter request can arrive after the SDK has switched sessions.
+            const staleParams = () => [{ type: 'params', stale: true, sessionId: input.sessionId, projectUri: project.uri, requestId: input.requestId }];
+            if (input.type === 'resolve' && input.sessionId !== undefined && input.sessionId !== id) return staleParams();
+            const message = scopeConversationViewMessage(input, id, project.uri, clientId, layout === 'workspace', native);
+            if (['resolve', 'send', 'command'].includes(message.type) && message.params && typeof message.params === 'object') {
+              // The project may choose model parameters, but not increase its host-granted permissions.
+              const fields = projectParameters(project, message.entrypointId).fields;
+              for (const field of fields) {
+                if (field.userSetting?.key !== 'agent.permissionPolicy' && field.name !== 'permissionPolicy') continue;
+                if (message.params[field.name] !== undefined && !['', 'inherit', userSettings.agent.permissionPolicy].includes(message.params[field.name])) {
+                  throw new Error('Bot permissions are managed by the host.');
+                }
+              }
+            }
+            if (message.type === 'ready') return [{ type: 'connection', status: 'connected' }, { type: 'conversation-ui', ui: target.ui },
+              { type: 'conversation-layout', mode: layout ?? 'conversation' }, botState(), snapshot()];
             if (message.type === 'view-ui') { assertConversationUi(message.ui); target.ui = structuredClone(message.ui); return [{ type: 'conversation-ui', ui: target.ui }]; }
+            if (message.type === 'session-action') {
+              if (!controller.sessions.some(item => item.id === message.id && !item.origin)) throw new Error(t('Conversation no longer exists.'));
+              if (message.action === 'rename' && (typeof message.title !== 'string' || !message.title.trim())) throw new Error('Invalid title.');
+              if (message.action === 'delete' && message.id === id) {
+                await ownership?.assertWritable(id, clientId);
+                check();
+                if (message.id !== id) throw new Error('The conversation view target changed.');
+                const other = controller.sessions.find(item => item.id !== id && !item.origin && !item.agentOwnerId);
+                if (other) await select(other.id);
+                else {
+                  const nextId = globalThis.crypto.randomUUID();
+                  await controller.navigate(nextId, [{ id: nextId, create: true, draft: { text: '', attachments: [] } }], false);
+                  await select(nextId);
+                }
+                message.sessionId = id;
+              }
+            }
+            if (message.type === 'navigate') {
+              assertLocalConversation(message.id);
+              for (const update of message.updates) assertLocalConversation(update.id);
+            }
+            if (message.type === 'draft' && (typeof message.text !== 'string' || message.text.length > 100_000)) throw new Error('Invalid draft.');
+            if (message.type === 'send' && !message.attachments?.length && !message.references?.length && (typeof message.text !== 'string' || !message.text.trim())) throw new Error('An empty message cannot be sent.');
             if (message.type === 'send' && target.submit && !message.editingQueueId) {
               const adapter = target.submit;
               if (message.attachments?.length || message.references?.length) throw new Error('This Workflow submission adapter accepts text and parameters.');
@@ -1671,25 +1769,26 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
                 const own = receipts?.find(receipt => receipt.conversationId === id);
                 const receiptId = own?.id ?? receipts?.[0]?.id;
                 if (typeof receiptId !== 'string' || !receiptId) throw Object.assign(new Error('The Workflow did not return a durable receipt.'), { code: 'KANBAN_SUBMISSION_INVALID_RECEIPT' });
-                return [snapshot(), { type: 'sent', projectUri: project.uri, sessionId: id, requestId: message.requestId, receiptId,
+                return [...states(), { type: 'sent', projectUri: project.uri, sessionId: id, requestId: message.requestId, receiptId,
                   external: !own || target.ui?.presentation === 'composer', submissionResult: receipts }];
               } finally { release(); }
             }
             // Editing a persisted queued input retains its Core identity; Bot context
             // freezes the edited text when that queued turn actually starts.
-            const replies = await handleMessage(message, false, false, signal, id);
+            const previous = id;
+            // The reply's client state pins its selection. Never repin the previous session after navigation.
+            const replies = await handleMessage(message, false, false, signal, message.type === 'navigate' ? message.id : id);
+            if (message.type === 'resolve' && (!currentView() || previous !== id)) return staleParams();
             check();
-            return replies.map(reply => reply.type === 'state' ? snapshot() : reply);
+            if (previous !== id) {
+              throw new Error('The conversation view target changed.');
+            }
+            if (message.type === 'navigate' && message.id !== id && replies.some(reply => reply.type === 'navigated' && reply.activeId === message.id)) await select(message.id);
+            return [...states(), ...replies.filter(reply => reply.type !== 'state').map(reply => publicState(reply))];
           },
         };
       } catch (error) { close(); throw error; }
     }) satisfies OpenConversationView,
-    subscribeConversation: (id: string, listener: (snapshot: EntryConversationSnapshot) => void) => {
-      if (!controller || !storageReady) throw new Error('Conversation runtime is unavailable.');
-      const notify = () => { const session = controller.sessions.find(session => session.id === id); if (session) listener(projectConversation(session)); };
-      entryObservers.add(notify); notify();
-      return () => { entryObservers.delete(notify); };
-    },
     get running() { return projectController?.runs.some(run => run.status === "running") || conversationController?.sessions.some(sessionRunning) || false; },
     get reloadBusy() {
       return browserLogin.busy || !!projectController?.running || !!conversationController?.reloadBusy;

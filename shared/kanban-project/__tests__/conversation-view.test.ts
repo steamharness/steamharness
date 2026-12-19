@@ -51,11 +51,15 @@ describe('embedded Conversation bridge', () => {
     try {
       const transcript = document.createElement('div'), submitted = vi.fn(), submission = vi.fn(), cardAction = vi.fn();
       const card = { id: 'delivery', requestId: 'turn', title: 'Bot', text: '你好', action: { label: '查看对话' } };
-      const mounting = pageWindow.steamHarnessKanban.conversations.mount(container, { entryId: 'agent', conversationId: 'private', ui: { presentation: 'composer', messageCards: [card] } },
-        { slots: { transcript }, onSubmitted: submitted, onSubmission: submission, onMessageCardAction: cardAction });
+      const opening = pageWindow.steamHarnessKanban.bots.get('agent').open({ conversationId: 'private' });
       const opened = posted.at(-1);
       expect(opened).toMatchObject({ operation: 'conversations.openView', input: { entryId: 'agent', conversationId: 'private', documentId: expect.any(String) } });
-      reply(opened, { html: '<html><body>Native</body></html>' });
+      reply(opened, { messages: [{ type: 'bot-state', value: { entryId: 'agent', conversationId: 'private', revision: 1 } }] });
+      const client = await opening;
+      expect(container.children).toHaveLength(0);
+      const mounting = client.mount(container, { ui: { presentation: 'composer', messageCards: [card] },
+        slots: { transcript }, onSubmitted: submitted, onSubmission: submission, onMessageCardAction: cardAction });
+      reply(posted.at(-1), [{ type: 'view-document', url: '/entries/main/kanban/view' }]);
       const dispose = await mounting;
       const frame = container.querySelector('iframe')!;
       expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
@@ -79,6 +83,10 @@ describe('embedded Conversation bridge', () => {
       const copied = posted.at(-1);
       expect(copied).toMatchObject({ type: 'steamharness:kanban-copy', version: 1, nonce: 'nonce', text: '正文\n引用' });
       const clipboardReply = vi.spyOn(frame.contentWindow!, 'postMessage');
+      const log = client.logs('turn');
+      reply(posted.at(-1), [{ type: 'preview', title: 'Logs', content: 'isolated' }]);
+      await expect(log).resolves.toBe('isolated');
+      expect(clipboardReply).not.toHaveBeenCalledWith(expect.objectContaining({ message: expect.objectContaining({ type: 'preview' }) }), '*');
       send(parent, { type: 'steamharness:kanban-copy-result', version: 1, nonce: 'nonce', requestId: copied.requestId, ok: true });
       await vi.waitFor(() => expect(clipboardReply).toHaveBeenCalledWith(expect.objectContaining({
         message: { type: 'conversation-copy-result', requestId: 'native-copy', ok: true },
@@ -128,7 +136,9 @@ describe('embedded Conversation bridge', () => {
             connectionError: code === 'KANBAN_BRIDGE_UNAVAILABLE', silent: code === 'KANBAN_BRIDGE_UNAVAILABLE' }),
         }), '*'));
       }
-      dispose(); expect(container.children).toHaveLength(0);
+      dispose.dispose(); expect(container.children).toHaveLength(0);
+      reply(posted.at(-1), []);
+      client.dispose();
       expect(posted.at(-1)).toMatchObject({ operation: 'conversations.closeView', input: { viewId } });
       reply(posted.at(-1), {});
       const stopped = posted.length; send(frame.contentWindow, envelope); expect(posted).toHaveLength(stopped);

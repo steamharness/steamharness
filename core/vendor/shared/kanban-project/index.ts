@@ -60,7 +60,9 @@ export interface KanbanPresentation {
 }
 
 import { assertConversationUi } from "./conversation";
-import type { KanbanConversationUi, KanbanConversationMountOptions, KanbanConversationMount } from "./conversation";
+import type { KanbanConversationUi } from "./conversation";
+import { createBotClients, type KanbanBots } from './bots';
+export * from './bots';
 export * from "./conversation";
 
 export interface KanbanConversationViewTarget {
@@ -74,8 +76,7 @@ export interface KanbanConversationViewTarget {
 
 export interface KanbanBrowserApi {
   entries: { list(): Promise<{ entryId: string; name: string; type: string; status: string }[]>; get(entryId: string): { runEntrypoint(entrypointId: string, args?: readonly string[], options?: { requestId?: string }): Promise<unknown> } };
-  conversations: { mount(container: HTMLElement, target: KanbanConversationViewTarget, options?: KanbanConversationMountOptions): Promise<KanbanConversationMount>; snapshot(entryId: string, conversationId: string): Promise<unknown>;
-    subscribe(target: { entryId: string; conversationId: string }, listener: (snapshot: unknown) => void, onError?: (error: Error) => void): () => void };
+  bots: KanbanBots;
   getConfiguration(): KanbanInjectedConfiguration;
   getPresentation(): KanbanPresentation;
   getRuntimeLocale(): Promise<KanbanRuntimeLocale>;
@@ -96,13 +97,11 @@ export type KanbanJsonValue =
 export type KanbanBridgeOperation =
   | "entries.list"
   | "entries.workflow"
+  | "conversations.list"
   | "conversations.openView"
   | "conversations.viewMessage"
   | "conversations.closeView"
   | "entries.runEntrypoint"
-  | "conversations.snapshot"
-  | "conversations.subscribe"
-  | "conversations.unsubscribe"
   | "runtime.getLocale"
   | "studio.getLocalAnalysis"
   | "files.readFile";
@@ -141,14 +140,12 @@ const KANBAN_BRIDGE_SAFE_ERRORS = {
 const KANBAN_BRIDGE_CALL_FIELDS = new Set(["requestId", "operation", "input"]);
 const KANBAN_BRIDGE_INPUT_FIELDS: Record<KanbanBridgeOperation, readonly string[]> = {
   "entries.list": [],
+  "conversations.list": ["entryId"],
   "entries.workflow": ["entryId", "action", "entrypointId", "params", "requestId", "title", "runId", "page", "fileId", "offset", "limit", "from", "to", "at", "position", "direction"],
   "conversations.openView": ["entryId", "conversationId", "viewId", "documentId", "draft", "locale", "submit", "ui"],
   "conversations.viewMessage": ["viewId", "message"],
   "conversations.closeView": ["viewId"],
   "entries.runEntrypoint": ["entryId", "entrypointId", "args", "requestId"],
-  "conversations.snapshot": ["entryId", "conversationId"],
-  "conversations.subscribe": ["entryId", "conversationId", "subscriptionId"],
-  "conversations.unsubscribe": ["subscriptionId"],
   "runtime.getLocale": [],
   "studio.getLocalAnalysis": [],
   "files.readFile": ["fileId"],
@@ -375,7 +372,6 @@ window.addEventListener("message",event=>{
 let sequence=0;
 const safeErrorMessages=${safeErrorMessages};
 const pending=new Map();
-const conversationListeners=new Map();
 const conversationViews=new Map();
 const copyRequests=new Map();
 let contextConversation;
@@ -404,7 +400,7 @@ const copyBridge=window.document?.addEventListener?(${installProjectCopyBridge.t
     contextConversation=undefined;
     if(!view)return !!contextual;view.deliver({type:"conversation-edit",command,restoreFocus,clipboardData});return true;
   }}):{command:()=>false,dispose:()=>{}};
-const clearConversations=()=>{for(const stop of [...conversationListeners.values()].map(value=>value.stop))stop();for(const view of [...conversationViews.values()])view.stop();};
+const clearConversations=()=>{for(const view of [...conversationViews.values()])view.stop();};
 const clone=()=>JSON.parse(JSON.stringify(current));
 const createError=(message,code,operation,diagnosticId,category)=>{const error=new Error(message);for(const [key,value] of Object.entries({code,operation,diagnosticId,category}))if(value)Object.defineProperty(error,key,{value,enumerable:true});return error;};
 const describeError=(message,code,operation,diagnosticId,category)=>createError(message+" ["+["operation: "+operation,"code: "+code,...(category&&category!=="other"?["category: "+category]:[]),...(diagnosticId?["diagnostic: "+diagnosticId]:[])].join("; ")+"]",code,operation,diagnosticId,category);
@@ -444,10 +440,56 @@ const workflows=Object.freeze({get:(entryId)=>Object.freeze({
  stop:(runId)=>request("entries.workflow",{entryId,runId,action:"stop"}),
  readImage:async(runId,fileId)=>{const file=await request("entries.workflow",{entryId,runId,fileId,action:"file"});const bytes=Uint8Array.from(atob(file.base64),value=>value.charCodeAt(0));return {mimeType:file.mimeType,buffer:bytes.buffer};}
 })});
-const conversations=Object.freeze({mount:async(container,target,options={})=>{
-  if(!(container instanceof HTMLElement))throw invalidRequest();
+// tsx decorates named callbacks in development. The serialized client has no module scope.
+const __name=fn=>fn;
+const bots=(${createBotClients.toString()})({request,connect:(target,receiveState,reportError,invalidate)=>{
   target=JSON.parse(JSON.stringify(target));
-  const viewId="view-"+Date.now().toString(36)+"-"+(++sequence),frame=document.createElement("iframe");
+  let viewId='bot-'+crypto.randomUUID();
+  let disposed=false,renderer,revision=-1,offset=0,connected=false,mountSequence=0;
+  const check=()=>{if(disposed)throw createError('Bot session expired.','KANBAN_BRIDGE_SESSION_INVALID');};
+  const deliver=message=>{
+    if(disposed)return;
+    if(message.type==='bot-state'){
+      if(message.value.revision<=revision)return;
+      revision=message.value.revision;target.conversationId=message.value.conversationId;receiveState({...message.value,revision:revision+offset});return;
+    }
+    if(message.type==='error')reportError(createError(message.message,message.code));
+    renderer?.deliver(message);
+  };
+  const command=async(message,fromClient=false)=>{
+    check();const sent=viewId;
+    const replies=await request('conversations.viewMessage',{viewId,message});
+    check();if(sent!==viewId)throw invalidRequest();
+    // API receipts and diagnostic previews belong to their caller, not the native composer.
+    for(const m of replies)if(!fromClient||['bot-state','state','conversation-selected'].includes(m.type))deliver(m);
+    return replies;
+  };
+  const release=()=>{if(!connected)return;connected=false;request('conversations.closeView',{viewId}).catch(()=>{});};
+  const start=async()=>{
+    const result=await request('conversations.openView',{...target,viewId,documentId:methodDocumentId});
+    connected=true;
+    if(disposed){release();check();}
+    delete target.draft;
+    for(const message of result.messages)deliver(message);
+  };
+  const close=()=>{if(disposed)return;disposed=true;renderer?.stop();conversationViews.delete(viewId);release();};
+  const reconnect=async()=>{
+    try{await command({type:'ready'});}catch(error){
+      if(disposed||error.code!=='KANBAN_BRIDGE_SESSION_INVALID')throw error;
+      conversationViews.delete(viewId);connected=false;viewId='bot-'+crypto.randomUUID();conversationViews.set(viewId,channel);
+      offset+=Math.max(0,revision)+1;revision=-1;await start();await renderer?.reload();
+    }
+    return [];
+  };
+  const channel={deliver,stop:invalidate,reconnect,get frame(){return renderer?.frame;}};
+  conversationViews.set(viewId,channel);
+  return {start,close,command:message=>command(message,true),mount:async(container,options={})=>{
+  check();
+  if(!(container instanceof HTMLElement))throw invalidRequest();
+  renderer?.stop();
+  let mode=options.mode??'conversation',mountId;
+  target.ui=options.ui;
+  const frame=document.createElement("iframe");
   frame.title=(target.locale||document.documentElement.lang)==="zh-CN"?"对话":"Conversation";frame.setAttribute("sandbox","allow-scripts");frame.style.cssText="width:100%;height:100%;border:0;display:block";
   const shell=document.createElement("div"),composer=document.createElement("div"),slots=options.slots||{};
   shell.dataset.conversationShell="";shell.style.cssText="display:flex;flex-direction:column;min-height:0;height:100%;position:relative";
@@ -460,8 +502,8 @@ const conversations=Object.freeze({mount:async(container,target,options={})=>{
     frame.style.height=custom?Math.min(composerHeight+menuHeight,container.clientHeight||composerHeight+menuHeight)+"px":"100%";};
   let closed=false,loaded=false;const backlog=[],submissions=new Map();
   const announce=event=>Promise.resolve().then(()=>{if(!closed)options.onSubmission?.(event);}).catch(()=>{});
-  const forward=message=>{if(loaded)frame.contentWindow?.postMessage({type:"steamharness:conversation-message",viewId,message},"*");else backlog.push(message);};
-  const deliver=message=>{if(closed)return;
+  const forward=message=>{if(loaded)frame.contentWindow?.postMessage({type:"steamharness:conversation-message",viewId,message},"*");else if(message.type!=='state')backlog.push(message);};
+  const render=message=>{if(closed)return;
     const pending=submissions.get(message.requestId);
     if(message.type==="sent"&&message.requestId&&message.receiptId){
       if(pending){announce({...pending,phase:"accepted",receiptId:message.receiptId,result:message.submissionResult});submissions.delete(message.requestId);}
@@ -495,38 +537,35 @@ const conversations=Object.freeze({mount:async(container,target,options={})=>{
     if(message?.type==="send"&&typeof message.requestId==="string"&&typeof message.text==="string"){
       const pending={requestId:message.requestId,text:message.text,createdAt:Date.now()};submissions.set(message.requestId,pending);announce({...pending,phase:"sending"});
     }
-    request("conversations.viewMessage",{viewId,message}).then(messages=>{for(const reply of messages||[])deliver(reply);}).catch(error=>deliver({type:"error",silent:error.code==="KANBAN_BRIDGE_UNAVAILABLE",connectionError:error.code==="KANBAN_BRIDGE_UNAVAILABLE",requestType:message?.type,requestId:message?.requestId,sessionId:target.conversationId,projectUri:message?.projectUri,errorScope:message?.errorScope,message:error.message}));
+    command(message).catch(error=>render({type:"error",silent:error.code==="KANBAN_BRIDGE_UNAVAILABLE",connectionError:error.code==="KANBAN_BRIDGE_UNAVAILABLE",requestType:message?.type,requestId:message?.requestId,sessionId:target.conversationId,projectUri:message?.projectUri,errorScope:message?.errorScope,message:error.message}));
   };
   const theme=()=>deliver({type:"conversation-theme",theme:document.documentElement.dataset.theme||"light"});
   const resize=typeof ResizeObserver==="function"?new ResizeObserver(layout):undefined;
-  const stop=()=>{if(closed)return;closed=true;resize?.disconnect();conversationViews.delete(viewId);window.removeEventListener("message",receive);window.removeEventListener("steamharness:kanban-theme-change",theme);shell.remove();request("conversations.closeView",{viewId}).catch(()=>{});};
+  const stop=()=>{if(closed)return;closed=true;resize?.disconnect();renderer=undefined;window.removeEventListener("message",receive);window.removeEventListener("steamharness:kanban-theme-change",theme);shell.remove();if(!disposed)command({type:'view-unmount',mountId}).catch(()=>{});};
   stop.retry=requestId=>{if(!closed&&typeof requestId==="string")forward({type:"conversation-retry",requestId});};
-  let updating=Promise.resolve();stop.update=ui=>updating=updating.catch(()=>{}).then(async()=>{if(closed)return;const messages=await request("conversations.viewMessage",{viewId,message:{type:"view-ui",ui}});if(closed)return;target.ui=JSON.parse(JSON.stringify(ui));layout();for(const message of messages||[])deliver(message);});
-  const open=()=>request("conversations.openView",{locale:document.documentElement.lang==="zh-CN"?"zh-CN":"en",...target,viewId,documentId:methodDocumentId});
-  const reconnect=async()=>{try{return await request("conversations.viewMessage",{viewId,message:{type:"ready"}});}catch(error){if(closed||error.code!=="KANBAN_BRIDGE_SESSION_INVALID")throw error;await open();if(closed){request("conversations.closeView",{viewId}).catch(()=>{});return [];}return request("conversations.viewMessage",{viewId,message:{type:"ready"}});}};
-  conversationViews.set(viewId,{deliver,stop,reconnect,frame});window.addEventListener("message",receive);window.addEventListener("steamharness:kanban-theme-change",theme);
+  let updating=Promise.resolve();stop.update=ui=>updating=updating.catch(()=>{}).then(async()=>{if(closed)return;const messages=await request("conversations.viewMessage",{viewId,message:{type:"view-ui",ui,mountId}});if(closed)return;target.ui=JSON.parse(JSON.stringify(ui));layout();for(const message of messages||[])deliver(message);});
+  const reload=async()=>{
+    mountId=++mountSequence;
+    const replies=await command({type:'view-mount',mountId,mode,ui:target.ui??{}});
+    if(closed)return;
+    const documentUrl=replies.find(m=>m.type==='view-document')?.url;
+    if(!documentUrl)throw invalidRequest();
+    loaded=false;backlog.length=0;frame.src=new URL(documentUrl,location.href).href;
+    theme();render({type:'conversation-edit-host',enabled:editHost});
+  };
+  renderer={deliver:render,stop,reload,frame};window.addEventListener("message",receive);window.addEventListener("steamharness:kanban-theme-change",theme);
   try{
-    const result=await open();
-    if(closed)return stop;
-    delete target.draft;
-    frame.srcdoc=result.html.replaceAll("__STEAMHARNESS_KANBAN_NONCE__",${safeNonce});
+    await reload();
+    if(closed)throw invalidRequest();
     for(const name of ["header","transcript"]){if(slots[name] instanceof HTMLElement){slots[name].dataset.conversationSlot=name;if(name==="transcript")slots[name].style.cssText+=";flex:1;min-height:0;overflow:hidden";shell.append(slots[name]);}}
-    composer.append(frame);shell.append(composer);if(slots.footer instanceof HTMLElement){slots.footer.dataset.conversationSlot="footer";shell.append(slots.footer);}container.append(shell);layout();resize?.observe(container);theme();deliver({type:"conversation-edit-host",enabled:editHost});
-    return stop;
+    composer.append(frame);shell.append(composer);if(slots.footer instanceof HTMLElement){slots.footer.dataset.conversationSlot="footer";shell.append(slots.footer);}container.append(shell);layout();resize?.observe(container);
+    return Object.freeze({dispose:stop,retry:stop.retry,update:stop.update,setMode:async next=>{if(closed)throw invalidRequest();await command({type:'view-mode',mountId,mode:next});mode=next;}});
   }catch(error){stop();throw error;}
-},snapshot:(entryId,conversationId)=>request("conversations.snapshot",{entryId,conversationId}),subscribe:(target,listener,onError)=>{
-  if(typeof listener!=="function")throw invalidRequest();
-  const subscriptionId="conversation-"+Date.now().toString(36)+"-"+(++sequence);
-  let closed=false;
-  const stop=()=>{if(closed)return;closed=true;conversationListeners.delete(subscriptionId);request("conversations.unsubscribe",{subscriptionId}).catch(()=>{});};
-  const reconnect=()=>request("conversations.subscribe",{entryId:target.entryId,conversationId:target.conversationId,subscriptionId}).catch(error=>{if(!closed&&typeof onError==="function")onError(error);});
-  conversationListeners.set(subscriptionId,{listener,stop,reconnect,entryId:target.entryId,conversationId:target.conversationId});
-  reconnect();
-  return stop;
+}};
 }});
 window.addEventListener("pagehide",clearConversations);
 window.addEventListener("pagehide",()=>{copyBridge.dispose();for(const item of copyRequests.values()){window.clearTimeout(item.timer);item.resolve(false);}copyRequests.clear();});
-Object.defineProperty(window,"steamHarnessKanban",{configurable:false,enumerable:true,value:Object.freeze({entries,workflows,conversations,getConfiguration:clone,getPresentation:()=>({...presentation}),getRuntimeLocale:()=>request("runtime.getLocale",{}),studio:Object.freeze({getLocalAnalysis:()=>request("studio.getLocalAnalysis",{})}),methods})});
+Object.defineProperty(window,"steamHarnessKanban",{configurable:false,enumerable:true,value:Object.freeze({entries,workflows,bots,getConfiguration:clone,getPresentation:()=>({...presentation}),getRuntimeLocale:()=>request("runtime.getLocale",{}),studio:Object.freeze({getLocalAnalysis:()=>request("studio.getLocalAnalysis",{})}),methods})});
 window.addEventListener("message",function(event){
   if(event.source!==window.parent||!event.data||event.data.nonce!==${safeNonce})return;
   if(event.data.type==="steamharness:kanban-edit-host"&&event.data.version===1){editHost=event.data.enabled===true;for(const view of conversationViews.values())view.deliver({type:"conversation-edit-host",enabled:editHost});return;}
@@ -536,15 +575,10 @@ window.addEventListener("message",function(event){
   if(event.data.type==="steamharness:kanban-conversation-view-connection"){
     window.dispatchEvent(new CustomEvent("steamharness:kanban-connection-change",{detail:{status:event.data.status}}));
     for(const view of conversationViews.values()){view.deliver({type:"connection",status:event.data.status==="connected"?"reconnecting":event.data.status});if(event.data.status==="connected")view.reconnect().then(messages=>{for(const message of messages||[])view.deliver(message);}).catch(error=>view.deliver({type:"error",message:error.message}));}
-    if(event.data.status==="connected")for(const listener of conversationListeners.values())listener.reconnect();return;
+    return;
   }
   if(event.data.type==="steamharness:kanban-conversation-view"){
     const view=conversationViews.get(event.data.viewId);if(view)for(const message of event.data.messages||[])view.deliver(message);return;
-  }
-  if(event.data.type==="steamharness:kanban-conversation"){
-    const target=conversationListeners.get(event.data.subscriptionId);
-    if(target&&event.data.snapshot?.entryId===target.entryId&&event.data.snapshot?.conversationId===target.conversationId)Promise.resolve().then(()=>{if(conversationListeners.get(event.data.subscriptionId)===target)target.listener(event.data.snapshot);}).catch(()=>{});
-    return;
   }
   if(event.data.type===${presentationMessage}){
     const mode=event.data.presentation?.mode;
@@ -757,6 +791,9 @@ function validateKanbanBridgeInput(
   switch (operation) {
     case "entries.workflow": validateWorkflowCall(input); return;
     case "entries.list": return;
+    case "conversations.list":
+      if (typeof input.entryId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId)) throw new Error('Invalid target entry.');
+      return;
     case "conversations.openView":
     case "conversations.viewMessage":
     case "conversations.closeView": {
@@ -773,20 +810,12 @@ function validateKanbanBridgeInput(
       } else if (operation === "conversations.viewMessage" && (!isRecord(input.message) || !isKanbanJsonValue(input.message))) throw new Error("Invalid conversation message.");
       return;
     }
-    case "entries.runEntrypoint":
-    case "conversations.snapshot":
-    case "conversations.subscribe":
-    case "conversations.unsubscribe": {
+    case "entries.runEntrypoint": {
       if (JSON.stringify(input).length > 262_144) throw new Error('Entry request is too large.');
-      if (operation !== 'conversations.unsubscribe' && (typeof input.entryId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId))) throw new Error('Invalid target entry.');
-      if (operation === 'entries.runEntrypoint') {
-        if (typeof input.entrypointId !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,99}$/.test(input.entrypointId)) throw new Error('Invalid Workflow operation.');
-        if (!Array.isArray(input.args) || input.args.length > 256 || !input.args.every(arg => typeof arg === 'string')) throw new Error('Invalid Workflow arguments.');
-        if (readNonEmptyString(input.requestId, 'requestId').length > 200) throw new Error('Invalid operation requestId.');
-      } else {
-        if (operation !== 'conversations.unsubscribe' && readNonEmptyString(input.conversationId, 'conversationId').length > 200) throw new Error('Invalid conversation ID.');
-        if (operation !== 'conversations.snapshot' && readNonEmptyString(input.subscriptionId, 'subscriptionId').length > 100) throw new Error('Invalid subscription ID.');
-      }
+      if (typeof input.entryId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId)) throw new Error('Invalid target entry.');
+      if (typeof input.entrypointId !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,99}$/.test(input.entrypointId)) throw new Error('Invalid Workflow operation.');
+      if (!Array.isArray(input.args) || input.args.length > 256 || !input.args.every(arg => typeof arg === 'string')) throw new Error('Invalid Workflow arguments.');
+      if (readNonEmptyString(input.requestId, 'requestId').length > 200) throw new Error('Invalid operation requestId.');
       return;
     }
     case "runtime.getLocale":
@@ -801,7 +830,7 @@ function validateKanbanBridgeInput(
 }
 
 function isKanbanBridgeOperation(value: unknown): value is KanbanBridgeOperation {
-  return value === 'entries.workflow' || value === 'entries.list' || value === 'conversations.openView' || value === 'conversations.viewMessage' || value === 'conversations.closeView' || value === 'entries.runEntrypoint' || value === 'conversations.snapshot' || value === 'conversations.subscribe' || value === 'conversations.unsubscribe' || value === "runtime.getLocale" ||
+  return value === 'entries.workflow' || value === 'entries.list' || value === 'conversations.list' || value === 'conversations.openView' || value === 'conversations.viewMessage' || value === 'conversations.closeView' || value === 'entries.runEntrypoint' || value === "runtime.getLocale" ||
     value === "studio.getLocalAnalysis" ||
     value === "files.readFile";
 }

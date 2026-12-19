@@ -240,11 +240,20 @@ function initialize(): void {
   const allHistorySearch = document.querySelector<HTMLInputElement>('#search-all-history')!;
   const historyPopover = document.querySelector<HTMLDivElement>('#history-popover')!;
   const historyAction = (action: string, id: string, session: ConversationSession, pinned = !historyItemPinned(session)) => {
+    if (embeddedConversation && (action === 'rename' || action === 'delete')) {
+      const owner = state?.project.uri;
+      void requestAction(action === 'rename'
+        ? { title: t('Rename conversation'), label: t('Conversation name'), value: session.title, confirm: t('Save'), required: true }
+        : { title: t('Delete this conversation?'), confirm: t('Delete'), danger: true }).then(title => {
+        if (title !== undefined && state?.project.uri === owner) post({ type: 'session-action', id, action, title });
+      });
+      return;
+    }
     if (action === 'pin') post({ type: 'session-action', id, action, pinned });
     else post({ type: 'session-action', id, action, currentTitle: session.title });
   };
   const sessionMenu = new HistoryMenu(document.querySelector<HTMLElement>('#session-menu')!,
-    id => state?.sessions.find(session => session.id === id), historyAction, (action, session) => session.origin !== 'host' || action === 'export');
+    id => state?.sessions.find(session => session.id === id), historyAction, (action, session) => embeddedConversation ? action !== 'export' : session.origin !== 'host' || action === 'export');
   const fields = new Map<string, FieldView>();
   const messages = new Map<string, MessageView>();
   let subagentOutput: ConversationOutput | undefined;
@@ -1516,7 +1525,7 @@ function initialize(): void {
     }
     const editingChanged = editingQueueId !== session.draft?.editingQueueId;
     const observingDraft = fromServer && !switching && !draftUpdates.has(session.id)
-      && (previous?.conversationAccess?.readOnly || next.conversationAccess?.readOnly)
+      && (embeddedConversation && !navigationRequest && draftTimer === undefined || previous?.conversationAccess?.readOnly || next.conversationAccess?.readOnly)
       && (conversationMentions.text() !== (session.draft?.text ?? '') || attachmentSignature(draftFiles) !== attachmentSignature(session.draft?.attachments ?? [])
         || JSON.stringify(draftReferences) !== JSON.stringify(session.draft?.references ?? []));
     if (editingChanged) { fileMenu.close(); dropGeneration++; uploading = Math.max(0, uploading - pendingDrops.size); pendingDrops.clear(); }
@@ -2046,6 +2055,15 @@ function initialize(): void {
       if (submission?.phase === 'failed' && submission.projectUri === state.project.uri && submission.sessionId === state.activeId && connectionAvailable) {
         submissions.retry(message.requestId); render(state, false); persist(); dispatchSubmissions();
       }
+      return;
+    }
+    if (message.type === 'conversation-layout' && embeddedConversation) {
+      document.documentElement.dataset.botLayout = message.mode;
+      showMenu(message.mode === 'workspace' && !narrow.matches);
+      return;
+    }
+    if (message.type === 'conversation-selected' && embeddedConversation) {
+      preferredSessionId = message.id; initialConversation = undefined;
       return;
     }
     if (message.type === 'conversation-ui' && embeddedConversation) {

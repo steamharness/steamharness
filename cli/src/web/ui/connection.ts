@@ -345,7 +345,7 @@ export class BrowserConnection {
         : ['bot-credential-input', 'bot-credentials-manage'].includes(message.type) ? 310_000
         : ['project-server-check', 'project-reload'].includes(message.type) ? 180_000
         : ['kanban-bridge', 'resource-bridge'].includes(message.type) && message.call?.operation?.startsWith('files.') ? 125_000
-        : message.type === 'kanban-bridge' && ['entries.runEntrypoint', 'conversations.viewMessage'].includes(message.call?.operation) ? AGENT_COMMAND_REQUEST_TIMEOUT_MS
+        : message.type === 'kanban-native' || message.type === 'kanban-bridge' && ['entries.runEntrypoint', 'conversations.viewMessage'].includes(message.call?.operation) ? AGENT_COMMAND_REQUEST_TIMEOUT_MS
         : control || ['send', 'agent-command', 'queue-promote', 'queue-remove'].includes(message.type) ? AGENT_COMMAND_REQUEST_TIMEOUT_MS : 60_000;
       for (let attempt = 0; ; attempt++) {
         let response: Response, reply: Message;
@@ -388,11 +388,13 @@ export class BrowserConnection {
     if (!this.token) { return path; }
     const url = new URL(path, location.href); url.searchParams.set('session', this.token); return `${url.pathname}${url.search}${url.hash}`;
   }
-  private publicFiles(value: any): any {
-    if (Array.isArray(value)) { return value.map(entry => this.publicFiles(entry)); }
+  private publicFiles(value: any, board = false): any {
+    if (Array.isArray(value)) { return value.map(entry => this.publicFiles(entry, board)); }
     if (!value || typeof value !== 'object') { return value; }
+    // Nested project data is not a trusted client. Never decorate it with this tab's capability.
+    board ||= value.type === 'kanban-bridge-result' || value.type === 'kanban-conversation-view' || value.type === 'kanban-native-result';
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
-      if (key === 'previewUrl' && typeof entry === 'string' && entry.includes('/api/file/')) return [key, this.fileUrl(entry)];
+      if (key === 'previewUrl' && typeof entry === 'string' && entry.includes('/api/file/')) return [key, board ? undefined : this.fileUrl(entry)];
       if (key === 'url' && studioMount() && typeof entry === 'string') {
         if (/^(?:\/entries\/[a-z0-9_-]+)?\/(?:kanban|resource-assets|resource)\//.test(entry)) return [key, mountedPath(entry)];
         if (value.webApp === true && /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{32}\//.test(entry)) {
@@ -400,7 +402,7 @@ export class BrowserConnection {
           return [key, `${entryBase()}/studio-app${url.pathname}${url.search}${url.hash}`];
         }
       }
-      return [key, this.publicFiles(entry)];
+      return [key, this.publicFiles(entry, board)];
     }));
   }
 }

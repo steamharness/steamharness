@@ -50,6 +50,18 @@ async function connectionFixture(status: number, live = true, recoverHost?: () =
   return { listeners, updates, messages, retry, clear, fetcher, connection, navigatorState, timers, fire, open, source: () => source };
 }
 
+it('keeps local file capabilities out of nested Bot and Kanban messages', async () => {
+  const fixture = await connectionFixture(200);
+  fixture.listeners.get('online')!();
+  await vi.waitFor(() => expect(fixture.source()).toBeDefined());
+  fixture.open();
+  for (const type of ['kanban-bridge-result', 'kanban-conversation-view', 'kanban-native-result']) {
+    const message = { type, messages: [{ previewUrl: '/entries/assistant/api/file/wf_test' }] };
+    fixture.source()!.onmessage!({ data: JSON.stringify(message) });
+    expect(fixture.messages.at(-1)).toMatchObject({ type, messages: [{ previewUrl: undefined }] });
+  }
+});
+
 it('resumes only the previous document of the same Studio view', async () => {
   const view = { id: randomUUID(), storage: new Map<string, string>() };
   const connect = async (target: typeof view) => {

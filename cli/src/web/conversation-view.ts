@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto';
 import { installProjectCopyBridge, type KanbanConversationViewTarget } from '@steamharness/kanban-project';
 
 export interface ConversationView {
-  html: string;
-  request(message: Record<string, any>): Promise<Record<string, any>[]>;
+  render(proof: string): Promise<string>;
+  request(message: Record<string, any>, native?: boolean): Promise<Record<string, any>[]>;
   close(): void;
 }
 export type OpenConversationView = (source: { projectId: string; entryId: string; clientId: string; userId?: string; signal?: AbortSignal },
@@ -19,20 +19,22 @@ export function conversationViewClientId(entryId: string, parentClientId: string
 
 // Only conversation controls cross the sandbox. Project configuration, account,
 // resource and arbitrary entry operations keep their existing host boundaries.
-const actions = new Set(['ready', 'navigate', 'resolve', 'send', 'stop', 'resume', 'tool-policy', 'agent-command',
+const actions = new Set(['ready', 'navigate', 'resolve', 'send', 'stop', 'draft', 'agent-command',
   'command', 'retry', 'project-server-check', 'project-skills', 'project-mention-files', 'view-ui', 'queue-edit', 'queue-remove', 'queue-promote', 'queue-cancel-edit', 'queue-run', 'queue-reorder', 'trace', 'logs', 'usage']);
 const passive = new Set(['trace-active', 'drop-target', 'file-icons', 'aggregate-ready', 'project-configurations-ready']);
-export function scopeConversationViewMessage(message: Record<string, any>, conversationId: string, projectUri: string, clientId: string): Record<string, any> {
-  if (!message || typeof message !== 'object' || !actions.has(message.type) && !passive.has(message.type)) throw new Error('This action is unavailable in an embedded conversation.');
+export function scopeConversationViewMessage(message: Record<string, any>, conversationId: string, projectUri: string, clientId: string, workspace = false, native = false): Record<string, any> {
+  if (!message || typeof message !== 'object' || !actions.has(message.type) && !passive.has(message.type)
+    && !(native && ['resume', 'tool-policy'].includes(message.type))
+    && !(message.type === 'session-action' && ['rename', 'pin', 'delete'].includes(message.action) && (workspace || message.id === conversationId))) throw new Error('This action is unavailable in an embedded conversation.');
   if (message.projectUri !== undefined && message.projectUri !== projectUri || message.sessionId !== undefined && message.sessionId !== conversationId) throw new Error('The conversation view target changed.');
   if (message.type === 'agent-command' && (message.command?.type !== 'cancel' || !['foreground', 'all'].includes(message.command.scope))) throw new Error('A conversation view can only stop its own agent.');
-  if (message.type === 'navigate' && (message.id !== conversationId || !Array.isArray(message.updates) || message.updates.some((update: any) => update?.id !== conversationId || update.create))) throw new Error('A conversation view cannot navigate to another session.');
+  if (message.type === 'navigate' && (!Array.isArray(message.updates) || !workspace && (message.id !== conversationId || message.updates.some((update: any) => update?.id !== conversationId || update.create)))) throw new Error('A conversation view cannot navigate to another session.');
   return { ...message, clientId, projectUri, sessionId: conversationId };
 }
 export const passiveConversationViewMessage = (type: string) => passive.has(type);
 
 const assetCache = new Map<string, Promise<{ js: string; css: string }>>();
-export async function conversationViewHtml(assets: string, viewId: string, conversationId: string, language: string, textOnly = false): Promise<string> {
+export async function conversationViewHtml(assets: string, viewId: string, conversationId: string, language: string, textOnly = false, proof = ''): Promise<string> {
   let pending = assetCache.get(assets);
   if (!pending) {
     pending = (async () => {
@@ -45,11 +47,15 @@ export async function conversationViewHtml(assets: string, viewId: string, conve
   const { js, css } = await pending;
   const json = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c');
   const attribute = (value: string) => value.replace(/[&"<>]/g, char => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[char]!);
-  return `<!doctype html><html lang="${attribute(language)}" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="steamharness-conversation-view" content="${attribute(conversationId)}"><meta name="steamharness-conversation-text-only" content="${textOnly}"><style>${css}\n#app>.toolbar,#project-menu,.aggregate-toolbar{display:none!important}#app{grid-template-rows:minmax(0,1fr)!important;grid-template-areas:'main'!important;grid-template-columns:minmax(0,1fr)!important}main{grid-row:1!important;grid-column:1/-1!important}html,body,#app{height:100%;min-height:0}#app{--toolbar-height:0px}</style></head><body data-surface="editor" data-account-host="true"><div id="app"></div><script nonce="__STEAMHARNESS_KANBAN_NONCE__">
+  return `<!doctype html><html lang="${attribute(language)}" data-theme="light" data-bot-layout="conversation"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="steamharness-conversation-view" content="${attribute(conversationId)}"><meta name="steamharness-conversation-text-only" content="${textOnly}"><style>${css}\n.aggregate-toolbar,#project-info,#project-reload{display:none!important}html[data-bot-layout=conversation] :is(#app>.toolbar,#project-menu){display:none!important}html[data-bot-layout=conversation] #app{grid-template-rows:minmax(0,1fr)!important;grid-template-areas:'main'!important;grid-template-columns:minmax(0,1fr)!important;--toolbar-height:0px}html,body,#app{height:100%;min-height:0}</style></head><body data-surface="editor" data-account-host="true"><div id="app"></div><script nonce="__STEAMHARNESS_KANBAN_NONCE__">
 (()=>{const viewId=${json(viewId)};let saved,editHost=false,sequence=0;const copyDocument=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);const copies=new Map();const postMessage=message=>{
+if(message.type==='resume'||message.type==='tool-policy'){
+  parent.parent.postMessage({type:'steamharness:bot-native',proof:${json(proof)},viewId,message},location.origin);return;
+}
 if(message.type==='copy')return new Promise(resolve=>{const requestId='copy-'+copyDocument+'-'+(++sequence);const timer=setTimeout(()=>{copies.delete(requestId);resolve(false);},10000);copies.set(requestId,{resolve,timer});parent.postMessage({type:'steamharness:conversation-request',viewId,message:{type:'copy',requestId,text:String(message.text??'')}},'*');});
 parent.postMessage({type:'steamharness:conversation-request',viewId,message},'*');};
 const copyBridge=(${installProjectCopyBridge.toString()})(window,{enabled:()=>editHost,writeText:text=>postMessage({type:'copy',text}),contextMenu:value=>postMessage({type:'view-contextmenu',...value})});
+addEventListener('message',event=>{if(event.source===parent.parent&&event.data?.type==='steamharness:native-result'&&event.data.viewId===viewId)dispatchEvent(new MessageEvent('message',{data:event.data.message}));});
 Object.defineProperty(globalThis,'acquireVsCodeApi',{value:()=>({postMessage,getState:()=>saved,setState:value=>{saved=value;}})});
 addEventListener('message',event=>{if(event.source!==parent||event.data?.viewId!==viewId||event.data.type!=='steamharness:conversation-message')return;const message=event.data.message;
 if(message?.type==='conversation-edit-host'){editHost=message.enabled===true;return;}

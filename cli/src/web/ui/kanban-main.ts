@@ -71,7 +71,7 @@ function request(message: Message): Promise<Message> {
   const requestId = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     const timeout = message.type === 'project-server-check' ? 180_000
-      : ['entries.runEntrypoint', 'conversations.viewMessage'].includes(message.call?.operation) ? KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS
+      : message.type === 'kanban-native' || ['entries.runEntrypoint', 'conversations.viewMessage'].includes(message.call?.operation) ? KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS
       : message.call?.operation?.startsWith('files.') ? 120_000 : 20_000;
     const timer = setTimeout(() => { pending.delete(requestId); reject(Object.assign(new Error(t("The request timed out. Check the current status.")), { code: 'KANBAN_BRIDGE_TIMEOUT' })); }, timeout);
     pending.set(requestId, { resolve, reject, timer }); host.postMessage({ projectUri: project?.uri, ...message, requestId });
@@ -178,6 +178,17 @@ element('invoke-method').onclick = async () => { if (!connected || methodWorking
 element('project-info').onclick = () => { if (project) { dialogs.projectInfo(project); } };
 window.addEventListener('message', event => {
   const message: Message = event.data;
+  if (message?.type === 'steamharness:bot-native' && event.source && event.source !== frame.contentWindow && event.source !== window.parent
+    && typeof message.proof === 'string' && typeof message.viewId === 'string' && ['resume', 'tool-policy'].includes(message.message?.type)) {
+    const source = event.source as Window, generation = methodSession;
+    const reply = (value: Message) => {
+      if (generation === methodSession) source.postMessage({ type: 'steamharness:native-result', viewId: message.viewId, message: value }, '*');
+    };
+    void request({ type: 'kanban-native', viewId: message.viewId, proof: message.proof, message: message.message })
+      .then(result => { for (const item of result.messages) reply(item); })
+      .catch(error => reply({ type: 'error', message: error.message, requestType: message.message.type, requestId: message.message.requestId, sessionId: message.message.sessionId }));
+    return;
+  }
   if (event.source === frame.contentWindow) {
     if (!state || message?.nonce !== state.preview.nonce) { return; }
     if (message.type === 'steamharness:kanban-copy' && message.version === 1) {
@@ -246,10 +257,6 @@ window.addEventListener('message', event => {
   if (message.type === 'kanban-method-cancel') { methodCalls.get(message.requestId)?.abort(); return; }
   if (message.type === 'kanban-conversation-view') {
     if (state?.preview.nonce === message.nonce) frame.contentWindow?.postMessage({ ...message, type: 'steamharness:kanban-conversation-view' }, '*');
-    return;
-  }
-  if (message.type === 'kanban-conversation') {
-    if (state?.preview.nonce === message.nonce) frame.contentWindow?.postMessage({ ...message, type: 'steamharness:kanban-conversation' }, '*');
     return;
   }
   if (message.requestId && pending.has(message.requestId)) { const waiting = pending.get(message.requestId)!; clearTimeout(waiting.timer); pending.delete(message.requestId); message.type === 'error' ? waiting.reject(Object.assign(new Error(message.message), { code: message.connectionError ? 'KANBAN_BRIDGE_UNAVAILABLE' : message.code })) : waiting.resolve(message); }

@@ -30,19 +30,27 @@ export class KanbanController {
   private generation = 0;
   private readonly requests = new Set<AbortController>();
   private readonly diagnostics = new KanbanDiagnostics();
-  private readonly viewOwners = new Map<string, { clientId: string; documentId: string; lifetime: AbortController }>();
+  private readonly viewOwners = new Map<string, { clientId: string; documentId: string; lifetime: AbortController;
+    mountId?: number; document?: { ticket?: string; expires: number; proof: string } }>();
   private readonly conversationViews = new Map<string, import("./conversation-view").ConversationView>();
-  private readonly conversationSubscriptions = new Map<string, () => void>();
-  private readonly subscriptionOwners = new Map<string, string>();
   private closeView(id: string): void {
     const owner = this.viewOwners.get(id), view = this.conversationViews.get(id);
     this.viewOwners.delete(id); this.conversationViews.delete(id);
     owner?.lifetime.abort(); view?.close();
   }
-  private clearConversationSubscriptions() { for (const id of this.viewOwners.keys()) this.closeView(id); for (const stop of this.conversationSubscriptions.values()) stop(); this.conversationSubscriptions.clear(); this.subscriptionOwners.clear(); }
+  // Only an iframe navigation can redeem this ticket. The board never receives the native input proof.
+  async botDocument(ticket: string): Promise<string | undefined> {
+    for (const [id, owner] of this.viewOwners) {
+      const document = owner.document;
+      if (!document || document.ticket !== ticket || document.expires < Date.now()) continue;
+      delete document.ticket;
+      const html = await this.conversationViews.get(id)?.render(document.proof);
+      if (owner.document === document && !owner.lifetime.signal.aborted) return html;
+    }
+  }
+  private closeViews() { for (const id of this.viewOwners.keys()) this.closeView(id); }
   disconnectClient(clientId: string) {
     for (const [id, owner] of this.viewOwners) if (owner.clientId === clientId) this.closeView(id);
-    for (const [id, owner] of this.subscriptionOwners) if (owner === clientId) { this.conversationSubscriptions.get(id)?.(); this.conversationSubscriptions.delete(id); this.subscriptionOwners.delete(id); }
   }
   readonly methods: KanbanMethodHub;
   constructor(readonly project: Project, private readonly runtime: Runtime, private readonly storageDir: string, private readonly hooks: Hooks) {
@@ -101,8 +109,15 @@ export class KanbanController {
     if (this.disposed || epoch !== this.webAppEpoch) { await app.close(); return; }
     this.webApp = app; this.hooks.changed();
   }
-  private newPreview() { this.generation++; this.clearConversationSubscriptions(); this.methods.clear(); this.diagnostics.clear(); this.preview = new KanbanPreview(this.project.folderPath, this.project.kanban!, () => this.configuration()); }
+  private newPreview() { this.generation++; this.closeViews(); this.methods.clear(); this.diagnostics.clear(); this.preview = new KanbanPreview(this.project.folderPath, this.project.kanban!, () => this.configuration()); }
   async handle(message: Message): Promise<Message[]> {
+    if (message.type === 'kanban-native') {
+      const owner = this.viewOwners.get(message.viewId), view = this.conversationViews.get(message.viewId);
+      if (!view || !owner?.document || owner.clientId !== message.clientId || owner.document.proof !== message.proof
+        || !['resume', 'tool-policy'].includes(message.message?.type)) throw new Error('Invalid native Bot view.');
+      const replies = await view.request(message.message, true);
+      return [{ type: 'kanban-native-result', requestId: message.requestId, messages: replies }];
+    }
     if (message.type === 'kanban-diagnostics') {
       const generation = this.generation;
       const result = message.call === undefined ? undefined : await this.methods.invoke(message.call, { readOnly: true });
@@ -142,6 +157,12 @@ export class KanbanController {
   }
   async bridge(call: Parameters<NonNullable<Runtime['kanbanBridge']>>[1], clientId = 'local', diagnosticId?: string): Promise<unknown> {
     if (this.disposed) throw new Error('Kanban has closed.');
+    if (call.operation === 'conversations.closeView' && !this.viewOwners.has(String(call.input.viewId))) return { closed: true };
+    if (call.operation === 'conversations.viewMessage' && !this.viewOwners.has(String(call.input.viewId))) {
+      const message = call.input.message as Message;
+      if (message.type === 'view-unmount') return [];
+      if (message.type === 'resolve') return [{ type: 'params', stale: true, sessionId: message.sessionId, requestId: message.requestId }];
+    }
     if (['conversations.closeView', 'conversations.viewMessage'].includes(call.operation) && this.viewOwners.get(String(call.input.viewId))?.clientId !== clientId) throw Object.assign(new Error('The conversation view expired.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
     if (call.operation === 'conversations.closeView') {
       this.closeView(String(call.input.viewId)); return { closed: true };
@@ -149,7 +170,28 @@ export class KanbanController {
     if (call.operation === 'conversations.viewMessage') {
       const id = String(call.input.viewId), view = this.conversationViews.get(id);
       if (!view) throw Object.assign(new Error('The conversation view expired.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
-      try { return await view.request(call.input.message as Message); }
+      const input = call.input.message as Message;
+      const owner = this.viewOwners.get(id)!;
+      try {
+        // HTTP calls can arrive out of order when a component unmounts and immediately remounts.
+        if (input.type === 'view-mount') {
+          if (!Number.isSafeInteger(input.mountId) || input.mountId <= (owner.mountId ?? 0)) throw new Error('Invalid Bot mount.');
+          owner.mountId = input.mountId;
+          delete owner.document;
+        } else if (input.type === 'view-unmount') {
+          if (input.mountId !== owner.mountId) return [];
+          delete owner.document;
+        } else if ((input.type === 'view-mode' || input.type === 'view-ui') && (!owner.document || input.mountId !== owner.mountId)) {
+          throw new Error('The native Bot view changed.');
+        }
+        const replies = await view.request(input);
+        if (input.type === 'view-mount' && input.mountId === owner.mountId && !owner.lifetime.signal.aborted) {
+          const ticket = randomUUID();
+          owner.document = { ticket, proof: randomUUID(), expires: Date.now() + 30_000 };
+          replies.push({ type: 'view-document', url: `/entries/${this.project.entryId}/kanban/${this.preview.nonce}/.bot/${ticket}` });
+        }
+        return replies;
+      }
       catch (error) {
         if ((error as { code?: string }).code === 'KANBAN_BRIDGE_SESSION_INVALID' && this.conversationViews.get(id) === view) this.closeView(id);
         throw error;
@@ -168,24 +210,9 @@ export class KanbanController {
           if (!this.disposed && generation === this.generation && this.viewOwners.get(id) === owner) this.hooks.emit({ type: 'kanban-conversation-view', nonce, viewId: id, messages });
         });
       if (this.disposed || generation !== this.generation || this.viewOwners.get(id) !== owner) { view.close(); throw Object.assign(new Error('Kanban preview changed.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' }); }
-      this.conversationViews.set(id, view); return { html: view.html };
+      this.conversationViews.set(id, view);
+      return { messages: await view.request({ type: 'view-state' }) };
       } catch (error) { if (this.viewOwners.get(id) === owner) this.closeView(id); throw error; }
-    }
-    if (call.operation === 'conversations.unsubscribe') {
-      const id = String(call.input.subscriptionId);
-      if (this.subscriptionOwners.has(id) && this.subscriptionOwners.get(id) !== clientId) throw new Error('The conversation subscription expired.');
-      this.conversationSubscriptions.get(id)?.(); this.conversationSubscriptions.delete(id); this.subscriptionOwners.delete(id); return { unsubscribed: true };
-    }
-    if (call.operation === 'conversations.subscribe') {
-      if (!this.runtime.subscribeConversation) throw Object.assign(new Error('Local execution host unavailable.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
-      const id = String(call.input.subscriptionId), nonce = this.preview.nonce;
-      if (this.subscriptionOwners.has(id) && this.subscriptionOwners.get(id) !== clientId) throw new Error('The conversation subscription expired.');
-      this.conversationSubscriptions.get(id)?.(); this.conversationSubscriptions.delete(id);
-      if (this.conversationSubscriptions.size >= 16) throw new Error('Too many conversation subscriptions.');
-      const stop = this.runtime.subscribeConversation(String(call.input.entryId), String(call.input.conversationId), snapshot => {
-        if (!this.disposed && nonce === this.preview.nonce) this.hooks.emit({ type: 'kanban-conversation', nonce, subscriptionId: id, snapshot });
-      });
-      this.conversationSubscriptions.set(id, stop); this.subscriptionOwners.set(id, clientId); return { subscribed: true };
     }
     if (call.operation === 'runtime.getLocale') return getCurrentLocale();
     const generation = this.generation;
@@ -215,6 +242,6 @@ export class KanbanController {
       throw error;
     } finally { this.requests.delete(abort); }
   }
-  authenticationChanged(clearWebApp = true) { if (clearWebApp && this.project.kanban?.webApp) void this.setWebAppBinding(undefined); this.generation++; this.clearConversationSubscriptions(); this.methods.clear(); this.diagnostics.clear(); for (const request of this.requests) request.abort(); }
-  async close() { this.disposed = true; ++this.webAppEpoch; await this.webApp?.close(); this.clearConversationSubscriptions(); this.watcher?.close(); clearTimeout(this.timer); this.methods.clear(); this.diagnostics.clear(); for (const request of this.requests) request.abort(); }
+  authenticationChanged(clearWebApp = true) { if (clearWebApp && this.project.kanban?.webApp) void this.setWebAppBinding(undefined); this.generation++; this.closeViews(); this.methods.clear(); this.diagnostics.clear(); for (const request of this.requests) request.abort(); }
+  async close() { this.disposed = true; ++this.webAppEpoch; await this.webApp?.close(); this.closeViews(); this.watcher?.close(); clearTimeout(this.timer); this.methods.clear(); this.diagnostics.clear(); for (const request of this.requests) request.abort(); }
 }

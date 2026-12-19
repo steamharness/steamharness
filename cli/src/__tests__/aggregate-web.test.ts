@@ -30,7 +30,7 @@ async function fixture(options: {
   configurationChanged?: Parameters<typeof startWebServer>[0]['onWebAppConfigurationChanged'];
   restrictedEntry?: string; botSettings?: boolean; botSettingsChildren?: boolean; localHistory?: ConversationSession[];
   folderHistory?: ConversationSession[];
-  recovery?: 'manual' | 'automatic'; durable?: boolean;
+  recovery?: 'manual' | 'automatic'; durable?: boolean; inputQueue?: boolean;
   credentials?: { host: BotCredentialHost; policy?: 'read-only' | 'workspace' | 'auto'; ceiling?: 'read-only' | 'workspace' | 'auto'; legacy?: boolean; previewKey?: string };
 } = {}) {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'aggregate-web-'))); folders.push(directory);
@@ -76,6 +76,7 @@ async function fixture(options: {
   }
   const projects: Project[] = entries.map(entry => ({ id, entryId: entry.entryId, name: entry.name, aggregateName: pkg.name, entries, defaultEntry: 'agent', entryRoot: path.join(directory, entry.root), folderPath: directory, uri: '', projectType: entry.type, fields: [], entrypoints: entry.type === 'workflow' ? [{ id: 'operation', title: 'Operation', fields: [] }] : [], ...(entry.type === 'workflow' ? { defaultEntrypoint: 'operation' } : entry.type === 'kanban' ? { kanban: { artifactDir: 'dist/steamharness/entries/board/build/board', entry: 'index.html', ...(options.webApp ? { webApp: { service: 'sample.app' } } : {}) } } : {}) }));
   if (options.botSettings) projects[0].tools = [{ name: 'bot_vars', enabled: true, autoApprove: true }];
+  if (options.inputQueue) projects[0].conversation = { inputQueue: { enabled: true } };
   const storage = temporaryRuntimePersistence(history, 'agent');
   for (const session of options.localHistory ?? options.folderHistory ?? []) {
     const lease = await storage.acquire(session.agentOwnerId ?? session.id);
@@ -601,9 +602,9 @@ it('routes nonce-bound Kanban operations to the aggregate Workflow and streams t
   expect(vi.mocked(f.runtime.run).mock.calls.at(-1)![0]).toMatchObject({entryCall:{entryId:'board'},project:{entryId:'workflow'}});
   await f.call('agent',{type:'send',text:'native text',params:{},attachments:[],requestId:randomUUID()});
   await vi.waitFor(()=>expect(f.active.has('agent')).toBe(true));
-  const read=await bridge('conversations.snapshot',{entryId:'agent',conversationId});
-  expect(read).toMatchObject({ok:true,value:{entryId:'agent',conversationId,running:true,messages:[{role:'user',content:'native text'},{role:'assistant',requestId:f.active.get('agent')!.runId}]}});
-  const invalid=await f.call('board',{type:'kanban-bridge',nonce:'old',requestId:randomUUID(),call:{requestId:'old',operation:'conversations.snapshot',input:{entryId:'agent',conversationId}}});
+  const read=await bridge('conversations.openView',{viewId:'live',entryId:'agent',conversationId});
+  expect(read.value.messages[0]).toMatchObject({type:'bot-state',value:{entryId:'agent',conversationId,running:true,messages:[{role:'user',content:'native text'},{role:'assistant',requestId:f.active.get('agent')!.runId}]}});
+  const invalid=await f.call('board',{type:'kanban-bridge',nonce:'old',requestId:randomUUID(),call:{requestId:'old',operation:'conversations.openView',input:{viewId:'stale',entryId:'agent',conversationId}}});
   expect(invalid.ok).toBe(false);
   f.active.get('agent')!.finish({status:'success',output:{items:[]}});
 });
@@ -640,8 +641,15 @@ it('discovers local entries and embeds one existing controller without exposing 
   const viewId = 'view-isolated', conversationId = 'bot-private-workbench';
   const opened = await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId, draft: `Native draft ${privateKey}` });
   expect(opened.ok).toBe(true);
-  expect(opened.value.html).toContain('steamharness-conversation-view');
-  expect(opened.value.html).not.toContain(new URLSearchParams(new URL(f.app.url).hash.slice(1)).get('session'));
+  expect(opened.value.html).toBeUndefined();
+  expect(opened.value.messages[0]).toMatchObject({ type: 'bot-state', value: { conversationId, entryId: 'agent' } });
+  const mounted = await bridge('conversations.viewMessage', { viewId, message: { type: 'view-mount', mountId: 1, mode: 'conversation', ui: {} } });
+  const url = new URL(mounted.value.find((item: any) => item.type === 'view-document').url, f.app.url);
+  expect((await fetch(url)).status).toBe(404);
+  const html = await (await fetch(url, { headers: { 'sec-fetch-dest': 'iframe' } })).text();
+  expect(html).toContain('steamharness-conversation-view');
+  expect(html).not.toContain(new URLSearchParams(new URL(f.app.url).hash.slice(1)).get('session'));
+  expect((await fetch(url, { headers: { 'sec-fetch-dest': 'iframe' } })).status).toBe(404);
   // A profile check advances the check epoch without changing the identity.
   await f.call('agent', { type: 'verify' });
   const ready = await bridge('conversations.viewMessage', { viewId, message: { type: 'ready' } });
@@ -651,7 +659,8 @@ it('discovers local entries and embeds one existing controller without exposing 
   expect(snapshot.sessions[0].draft.text).toContain('Native draft');
   expect(JSON.stringify(snapshot)).not.toContain(privateKey);
   expect(snapshot.configurations).toBeUndefined();
-  for (const message of [{ type: 'send', sessionId: agent.activeId, text: 'Forged', params: {} }, { type: 'project-configuration', call: { action: 'save' } }, { type: 'project-reload' }])
+  for (const message of [{ type: 'send', sessionId: agent.activeId, text: 'Forged', params: {} }, { type: 'project-configuration', call: { action: 'save' } }, { type: 'project-reload' },
+    { type: 'resume', values: { approved: true } }, { type: 'tool-policy', policies: {} }])
     expect((await bridge('conversations.viewMessage', { viewId, message })).ok).toBe(false);
   await bridge('conversations.closeView', { viewId });
   expect((await bridge('conversations.viewMessage', { viewId, message: { type: 'ready' } })).error.code).toBe('KANBAN_BRIDGE_SESSION_INVALID');
@@ -710,6 +719,76 @@ it('shows a Workflow business rejection and links embedded send failures to Kanb
   const invalid = await bridge('conversations.viewMessage', { viewId, message: { type: 'send', text: 'Continue', params: {}, requestId: 'invalid' } });
   expect(invalid).toMatchObject({ ok: false, error: { code: 'KANBAN_SUBMISSION_INVALID_RECEIPT' } });
   await bridge('conversations.closeView', { viewId });
+});
+
+it('shares Bot history and controls with a headless client, without selecting another native tab or admitting stale commands', async () => {
+  const f = await fixture({ localHistory: [{ id: 'private-im', title: 'Private IM', origin: 'host', messages: [], createdAt: 1, updatedAt: 1 }] });
+  const board = await f.state('board'), original = (await f.state('agent')).activeId;
+  const clientId = randomUUID(), viewId = 'test-control', conversationId = randomUUID();
+  const bridge = (operation: string, input: object, page = clientId) => f.call('board', { type: 'kanban-bridge', clientId: page, nonce: board.kanban.preview.nonce,
+    call: { requestId: randomUUID(), operation, input } });
+  const run = (message: object) => bridge('conversations.viewMessage', { viewId, message });
+  const state = async (message: object) => {
+    const result = await run(message);
+    expect(result.ok, JSON.stringify(result.error)).toBe(true);
+    return result.value.find((m: any) => m.type === 'bot-state').value;
+  };
+  const open = await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId });
+  expect(open.value.messages).toMatchObject([{ type: 'bot-state', value: { conversationId, readOnly: false } }]);
+  expect(await state({ type: 'draft', text: 'Draft A' })).toMatchObject({ draft: 'Draft A' });
+  expect(await state({ type: 'session-action', id: conversationId, action: 'rename', title: 'First' })).toMatchObject({ title: 'First' });
+  expect(await state({ type: 'session-action', id: conversationId, action: 'pin', pinned: true })).toMatchObject({ pinned: true });
+  const other = randomUUID();
+  expect(await state({ type: 'view-select', sessionId: conversationId, id: other, create: true })).toMatchObject({ conversationId: other, draft: '' });
+  expect((await run({ type: 'draft', sessionId: conversationId, text: 'Stale' })).ok).toBe(false);
+  expect((await run({ type: 'view-select', sessionId: other, id: 'private-im' })).ok).toBe(false);
+  const list = (await bridge('conversations.list', { entryId: 'agent' })).value;
+  expect(list).toContainEqual(expect.objectContaining({ conversationId, title: 'First', pinned: true }));
+  expect(JSON.stringify(list)).not.toContain('private-im');
+  const mounted = await run({ type: 'view-mount', mountId: 1, mode: 'workspace', ui: {} });
+  expect(JSON.stringify(mounted.value)).not.toContain('private-im');
+  expect(mounted.value.find((m: any) => m.type === 'state').sessions.length).toBeGreaterThan(1);
+  expect((await run({ type: 'view-mode', mountId: 1, mode: 'conversation' })).value.find((m: any) => m.type === 'state').sessions).toHaveLength(1);
+  expect(await state({ type: 'view-select', sessionId: other, id: conversationId })).toMatchObject({ draft: 'Draft A' });
+  expect((await f.state('agent')).activeId).toBe(original);
+  const secondPage = randomUUID();
+  const duplicate = await bridge('conversations.openView', { viewId: 'second', entryId: 'agent', conversationId }, secondPage);
+  expect(duplicate.value.messages[0].value.readOnly).toBe(true);
+  const second = (message: object) => bridge('conversations.viewMessage', { viewId: 'second', message }, secondPage);
+  expect((await second({ type: 'session-action', id: conversationId, action: 'delete' })).ok).toBe(false);
+  expect((await second({ type: 'view-state' })).value[0].value.conversationId).toBe(conversationId);
+  expect((await run({ type: 'resolve', sessionId: other, params: {}, requestId: 41 })).value[0]).toMatchObject({ type: 'params', stale: true, requestId: 41 });
+  expect((await run({ type: 'session-action', id: conversationId, action: 'delete' })).ok).toBe(true);
+  expect((await bridge('conversations.list', { entryId: 'agent' })).value.some((row: any) => row.conversationId === conversationId)).toBe(false);
+});
+
+it('controls the native queue by stable item ID, stops and retries without a mounted document', async () => {
+  const f = await fixture({ inputQueue: true }), board = await f.state('board');
+  const viewId = 'headless', conversationId = randomUUID();
+  const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', nonce: board.kanban.preview.nonce,
+    call: { requestId: randomUUID(), operation, input } });
+  await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId });
+  const call = async (type: string, fields: object = {}) => {
+    const reply = await bridge('conversations.viewMessage', { viewId, message: { type, sessionId: conversationId, ...fields } });
+    expect(reply.ok, JSON.stringify(reply.error)).toBe(true);
+    return reply.value.find((m: any) => m.type === 'bot-state').value;
+  };
+  const first = randomUUID(), queued = randomUUID(), last = randomUUID(), edited = randomUUID();
+  const send = (requestId: string, text: string) => call('send', { requestId, text, params: {} });
+  expect((await send(first, 'start')).running).toBe(true);
+  await send(queued, 'second'); await send(last, 'third');
+  expect((await call('queue-reorder', { ids: [last, queued] })).queue[0].id).toBe(last);
+  expect(await call('queue-edit', { id: queued })).toMatchObject({ draft: 'second', editingQueueId: queued });
+  const result = await call('send', { requestId: edited, text: 'edited', params: {}, editingQueueId: queued });
+  expect(result.queue[1]).toMatchObject({ id: queued, requestId: edited, text: 'edited' });
+  expect((await call('queue-edit', { id: queued })).draft).toBe('edited');
+  await call('queue-cancel-edit');
+  await call('queue-remove', { id: last });
+  expect((await call('queue-remove', { id: queued })).queue).toHaveLength(0);
+  await call('stop');
+  await vi.waitFor(async () => expect((await call('view-state')).running).toBe(false));
+  expect((await call('retry', { messageId: first })).running).toBe(true);
+  await call('stop');
 });
 
 it('lets same-page views share a session writer and retains it until the final view closes', async () => {
