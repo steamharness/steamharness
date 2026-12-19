@@ -1,0 +1,287 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index 30362bbf60d..74bcc244d20 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -29,7 +29,18 @@
+ .studio-launchpad .lp-chat-row button :is(.lp-chat-running,.lp-chat-background) { color: var(--vscode-charts-green); }
+ .studio-launchpad .lp-chat-row button .lp-chat-waiting { color: var(--vscode-editorWarning-foreground); }
+ .studio-launchpad .lp-chat-row button .lp-chat-failed { color: var(--vscode-errorForeground); }
+-.lp-chat-body { display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); min-height: 0; min-width: 0; }
++.lp-chat-area { display: flex; position: relative; min-width: 0; min-height: 0; container: lp-chat-area / size; }
++.lp-chat-body { flex: 1; display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); min-height: 0; min-width: 0; }
++.lp-chat-tools { position: relative; width: clamp(300px,var(--preview-width,46%),100% - 360px); min-width: 0; min-height: 0; margin-inline-start: 1px; box-shadow: -1px 0 var(--lp-line); }
++/* Keep the entire hit area on the chat side of the fixed editor, including in floating-panel mode. */
++.lp-chat-tools > .monaco-sash.vertical { transform: none !important; }
++.monaco-workbench.studio-launchpad-window .part.editor.lp-chat-editors { visibility: visible; }
++.monaco-workbench .part.lp-chat-editors[hidden] { display: none !important; }
++@container lp-chat-area (width < 720px) {
++	.lp-chat-area:has(> .lp-chat-tools:not([hidden])) > .lp-chat-body { margin-bottom: 45cqh; }
++	.lp-chat-tools { position: absolute; inset: auto 0 0; width: 100%; height: 45%; margin: 0; box-shadow: 0 -1px var(--lp-line); }
++	.lp-chat-tools > .monaco-sash { display: none; }
++}
+ .lp-chat-surface,.lp-chat-placeholder { grid-area: 1 / 1; position: relative; min-width: 0; min-height: 0; }
+ .lp-chat-surface[inert] { visibility: hidden; pointer-events: none; }
+ .lp-chat-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; gap: 16px; background: var(--lp-bg); text-align: center; }
+diff --git a/src/vs/workbench/browser/parts/editor/editorParts.ts b/src/vs/workbench/browser/parts/editor/editorParts.ts
+index 3dedf315c86..0c68cbdf409 100644
+--- a/src/vs/workbench/browser/parts/editor/editorParts.ts
++++ b/src/vs/workbench/browser/parts/editor/editorParts.ts
+@@ -183,18 +183,18 @@ export class EditorParts extends MultiWindowParts<EditorPart, IEditorPartsMement
+ 
+ 	//#region Auxiliary Editor Parts
+ 
+-	createEmbeddedEditorPart(container: unknown, id: string, label: string): IEmbeddedEditorPart {
++	createEmbeddedEditorPart(container: unknown, id: string, label: string, options?: { persist?: boolean }): IEmbeddedEditorPart {
+ 		if (!isHTMLElement(container)) { throw new Error('An embedded editor part requires an HTML container.'); }
+ 		const disposables = new DisposableStore();
+ 		const part = this.instantiationService.createInstance(EmbeddedEditorPart, this, id, label, getWindow(container).vscodeWindowId);
+ 		disposables.add(this.registerPart(part));
+-		part.create(container);
++		part.create(container, { restorePreviousState: options?.persist !== false });
+ 		const service = this.instantiationService.invokeFunction(accessor => disposables.add(part.scopedInstantiationService.createChild(new ServiceCollection(
+ 			[IEditorService, accessor.get(IEditorService).createScoped(part, disposables)]
+ 		))));
+ 		this.embeddedParts.set(part, service);
+ 		disposables.add(part.onWillDispose(() => {
+-			new Memento(id, this.storageService).saveMemento();
++			if (part.willRestoreState) { new Memento(id, this.storageService).saveMemento(); }
+ 			this.embeddedParts.delete(part);
+ 			disposables.dispose();
+ 			for (const group of part.groups) { this._onDidRemoveGroup.fire(group); }
+@@ -1381,6 +1381,10 @@ export class EditorParts extends MultiWindowParts<EditorPart, IEditorPartsMement
+ class EmbeddedEditorPart extends EditorPart {
+ 	override get isTransient(): boolean { return true; }
+ 
++	protected override saveState(): void {
++		if (this.willRestoreState) { super.saveState(); }
++	}
++
+ 	override dispose(): void {
+ 		if (this._store.isDisposed) { return; }
+ 		this.saveState();
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+index 31f5400d3b1..7b314b80d58 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatFrame.ts
+@@ -10,8 +10,11 @@ import { Emitter } from '../../base/common/event.js';
+ import { Disposable, toDisposable } from '../../base/common/lifecycle.js';
+ import { generateUuid, isUUID } from '../../base/common/uuid.js';
+ import type { IContextKeyService } from '../../platform/contextkey/common/contextkey.js';
++import type { ServicesAccessor } from '../../platform/instantiation/common/instantiation.js';
+ import type { IWebviewElement, IWebviewService } from '../contrib/webview/browser/webview.js';
+ import type { IWebviewViewService } from '../contrib/webviewView/browser/webviewViewService.js';
++import { IEditorGroupsService } from '../services/editor/common/editorGroupsService.js';
++import { BotChatTools, type BotChatPreview } from './studioLaunchpadBotChatTools.js';
+ import type { LaunchpadProject } from './studioLaunchpadCards.js';
+ 
+ export interface BotChatActions {
+@@ -34,7 +37,9 @@ export class BotChatFrame extends Disposable {
+ 	private readonly webview: IWebviewElement;
+ 	private flushRequest?: { id: string; done(value: boolean): void };
+ 	private ready = false;
++	private tools?: BotChatTools;
+ 	get connected(): boolean { return this.ready; }
++	get dirty(): boolean { return this.tools?.dirty ?? false; }
+ 
+ 	constructor(actions: BotChatActions, body: HTMLElement, title: string, target: BotChatTarget, selected: (id: string) => void, error: (reason: string) => void) {
+ 		super();
+@@ -64,9 +69,16 @@ export class BotChatFrame extends Disposable {
+ 		}, source.token).catch(() => fail('failed'));
+ 	}
+ 
++	preview(accessor: ServicesAccessor, target: BotChatPreview, area: HTMLElement, label: string) {
++		if (!this.ready || this.surface.inert || this._store.isDisposed) { return undefined; }
++		this.tools ??= this._register(new BotChatTools(area, label, this.request, accessor.get(IEditorGroupsService)));
++		return this.tools.open(accessor, target);
++	}
++
+ 	setVisible(visible: boolean): void {
+ 		if (this.surface.inert === !visible) { return; }
+ 		this.surface.inert = !visible;
++		this.tools?.setVisible(visible);
+ 		this.visibility.fire(visible);
+ 		// Background frames can have their first paint throttled by Chromium.
+ 		if (!this.ready) {
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+new file mode 100644
+index 00000000000..3812e60cec8
+--- /dev/null
++++ b/src/vs/workbench/browser/studioLaunchpadBotChatTools.ts
+@@ -0,0 +1,108 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { OverlayLayoutElement } from '../../base/browser/overlayLayoutElement.js';
++import { Orientation, Sash } from '../../base/browser/ui/sash/sash.js';
++import { mainWindow } from '../../base/browser/window.js';
++import { RunOnceScheduler } from '../../base/common/async.js';
++import { Disposable, toDisposable } from '../../base/common/lifecycle.js';
++import { Schemas } from '../../base/common/network.js';
++import { URI } from '../../base/common/uri.js';
++import { generateUuid } from '../../base/common/uuid.js';
++import { BrowserViewUri } from '../../platform/browserView/common/browserViewUri.js';
++import { CommandsRegistry, ICommandService } from '../../platform/commands/common/commands.js';
++import { ServicesAccessor } from '../../platform/instantiation/common/instantiation.js';
++import { editorGroupToColumn } from '../services/editor/common/editorGroupColumn.js';
++import { IEditorGroupsService, IEmbeddedEditorPart } from '../services/editor/common/editorGroupsService.js';
++import { IEditorService } from '../services/editor/common/editorService.js';
++import { element } from './studioLaunchpadPicker.js';
++
++export type BotChatPreview = { kind: 'file'; uri: URI; view?: string; line?: number; column?: number }
++	| { kind: 'browser'; url: string } | { kind: 'panel' };
++
++/** A single, non-restoring Steam editor group owned by a live Bot copy. */
++export class BotChatTools extends Disposable {
++	private readonly anchor = element('div', 'lp-chat-tools');
++	private readonly overlay = this._register(new OverlayLayoutElement());
++	private readonly part: IEmbeddedEditorPart;
++	private readonly sync = this._register(new RunOnceScheduler(() => this.layout(), 0));
++	private visible = true;
++
++	constructor(parent: HTMLElement, label: string, id: string, private readonly groups: IEditorGroupsService) {
++		super();
++		this.anchor.hidden = true;
++		parent.append(this.anchor);
++		// Keep native controls outside the launchpad's button, font and box-sizing rules.
++		const host = this.overlay.content;
++		host.className = 'part editor lp-chat-editors';
++		host.setAttribute('aria-label', label);
++		host.hidden = true;
++		parent.closest('.monaco-workbench')!.append(this.overlay.root);
++		this.overlay.setAnchorElement(this.anchor);
++		const part = this.part = this._register(groups.createEmbeddedEditorPart(host, `workbench.parts.botChat.${id}`, label, { persist: false }));
++		this._register(part.enforceSingleGroup(part.activeGroup));
++		this._register(part.enforcePartOptions({ showTabs: 'multiple', editorActionsLocation: 'default', enablePreview: true }));
++		this._register(part.activeGroup.onDidActiveEditorChange(() => this.sync.schedule()));
++		this._register(part.activeGroup.onDidCloseEditor(() => this.sync.schedule()));
++		const sash = this._register(new Sash(this.anchor, { getVerticalSashLeft: () => -3 }, { orientation: Orientation.VERTICAL, size: 6 }));
++		let width = 0;
++		this._register(sash.onDidStart(() => width = this.anchor.clientWidth));
++		this._register(sash.onDidChange(({ startX, currentX }) => this.anchor.style.setProperty('--preview-width', `${width + startX - currentX}px`)));
++		this._register(sash.onDidReset(() => this.anchor.style.removeProperty('--preview-width')));
++		sash.layout();
++		const observer = new mainWindow.ResizeObserver(() => this.resize());
++		observer.observe(this.anchor);
++		this._register(toDisposable(() => { observer.disconnect(); this.anchor.remove(); }));
++	}
++
++	get dirty(): boolean { return this.part.activeGroup.editors.some(editor => editor.isDirty()); }
++
++	setVisible(visible: boolean): void {
++		this.visible = visible;
++		this.layout();
++	}
++
++	private layout(): void {
++		const hidden = !this.visible || this.part.activeGroup.isEmpty;
++		if (this.anchor.hidden !== hidden) {
++			this.anchor.hidden = this.overlay.content.hidden = hidden;
++			if (!hidden) { this.overlay.setAnchorElement(this.anchor); this.resize(); }
++			this.part.setVisible(!hidden);
++		} else if (hidden && !this.part.activeGroup.isEmpty) {
++			// An editor may finish resolving after the Bot was parked.
++			this.part.setVisible(false);
++		}
++	}
++
++	private resize(): void {
++		const { clientWidth, clientHeight } = this.anchor;
++		if (clientWidth && clientHeight) { this.part.layout(clientWidth, clientHeight, 0, 0); }
++	}
++
++	async open(accessor: ServicesAccessor, target: BotChatPreview): Promise<number | undefined> {
++		const editors = accessor.get(IEditorService);
++		const commands = accessor.get(ICommandService);
++		await this.part.whenReady;
++		if (!this.visible || this._store.isDisposed) { return undefined; }
++		const group = this.part.activeGroup;
++		if (target.kind === 'file') {
++			const { uri, line, column, view } = target;
++			if (!URI.isUri(uri) || (uri.scheme !== Schemas.file && uri.scheme !== Schemas.vscodeRemote)) { return undefined; }
++			const selection = line ? { startLineNumber: line, startColumn: column ?? 1 } : undefined;
++			if (!await editors.openEditor({ resource: uri, options: { override: view, selection, pinned: true } }, group)) { return undefined; }
++		} else if (target.kind === 'browser') {
++			if (!/^https?:\/\//i.test(target.url)) { return undefined; }
++			if (CommandsRegistry.getCommand('workbench.action.browser.open')) {
++				const resource = BrowserViewUri.forId(generateUuid());
++				if (!await editors.openEditor({ resource, options: { pinned: true, viewState: { url: target.url } } }, group)) { return undefined; }
++			} else {
++				await commands.executeCommand('simpleBrowser.show', target.url, { forceNew: true, viewColumn: editorGroupToColumn(this.groups, group) + 1 });
++			}
++		}
++		if (this._store.isDisposed || !this.visible) { return undefined; }
++		// Webview panels (including Simple Browser) take one-based VS Code columns.
++		return editorGroupToColumn(this.groups, group) + 1;
++	}
++}
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 2d8d6d158e0..65e65d35d0b 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -11,6 +11,7 @@ import { CommandsRegistry, type ICommandService } from '../../platform/commands/
+ import type { IContextMenuService } from '../../platform/contextview/browser/contextView.js';
+ import type { INotificationService } from '../../platform/notification/common/notification.js';
+ import { BotChatActions, BotChatFrame, type BotChatRequest } from './studioLaunchpadBotChatFrame.js';
++import type { BotChatPreview } from './studioLaunchpadBotChatTools.js';
+ import { edition, LaunchpadProject, projectMark } from './studioLaunchpadCards.js';
+ import { LaunchpadLibrary } from './studioLaunchpadLibrary.js';
+ import { compareLibraryRows, displayVersion, libraryGroups, libraryVariants, type LibraryGroup, type LibraryVariant } from './studioLaunchpadVariants.js';
+@@ -107,7 +108,14 @@ export class LaunchpadBotChats extends Disposable {
+ 		search.append(icon('search'), this.search, this.filterButton);
+ 		rail.append(tools, search, this.tree);
+ 		this.body.append(this.placeholder);
+-		this.element.append(rail, this.body);
++		const area = element('div', 'lp-chat-area');
++		area.append(this.body);
++		this.element.append(rail, area);
++		this._register(CommandsRegistry.registerCommand('studio.internalBotChatPreview', (accessor, id: string, target: BotChatPreview) => {
++			const frame = this.visible && this.selected ? this.frames.get(this.selected) : undefined;
++			if (frame && frame.request === id) { return frame.preview(accessor, target, area, t('Chat preview', '对话预览')); }
++			return undefined;
++		}));
+ 		this._register(CommandsRegistry.registerCommand('studio.internalBotChatFailed', (_accessor, id: string, reason: string) => {
+ 			for (const [target, frame] of this.frames) {
+ 				if (frame.request === id) { this.failed(target, reason); break; }
+@@ -467,7 +475,7 @@ export class LaunchpadBotChats extends Disposable {
+ 		for (const target of this.frames.keys()) {
+ 			const group = this.groups.find(g => g.key === target.key && g.uris.includes(target.uri));
+ 			if (!group) { this.frames.deleteAndDispose(target); continue; }
+-			if (target === this.selected || this.navigation !== navigation || !target.saved || group.unavailable) { continue; }
++			if (target === this.selected || this.navigation !== navigation || !target.saved || group.unavailable || this.frames.get(target)?.dirty) { continue; }
+ 			if (!group.sessions.some(chat => active(chat) && (!chat.executingUri || chat.executingUri === target.uri))) { idle.push(target); }
+ 		}
+ 		idle.sort((a, b) => b.visit - a.visit);
+diff --git a/src/vs/workbench/contrib/webviewPanel/browser/webviewEditor.ts b/src/vs/workbench/contrib/webviewPanel/browser/webviewEditor.ts
+index 11dbe822c84..7a88b4ddd38 100644
+--- a/src/vs/workbench/contrib/webviewPanel/browser/webviewEditor.ts
++++ b/src/vs/workbench/contrib/webviewPanel/browser/webviewEditor.ts
+@@ -193,8 +193,10 @@ export class WebviewEditor extends EditorPane {
+ 		// Check if this editor is inside a modal editor
+ 		const modalEditorContainer = this._editorGroupsService.activeModalEditorPart?.modalElement;
+ 		const isModal = isHTMLElement(modalEditorContainer) && this._element && modalEditorContainer.contains(this._element);
+-		// Embedded editor parts own their own clipping bounds, just like the main editor.
+-		this._clippingContainer = isModal ? undefined : this._element?.closest<HTMLElement>('.part.editor')
++		// A fixed overlay cannot be an anchor for the absolutely positioned clipping root.
++		// Like a modal, the launchpad preview already bounds its single editor pane.
++		const part = this._element?.closest<HTMLElement>('.part.editor');
++		this._clippingContainer = isModal || part?.classList.contains('lp-chat-editors') ? undefined : part
+ 			?? this._workbenchLayoutService.getContainer(this.window, Parts.EDITOR_PART);
+ 
+ 		this._webviewVisibleDisposables.clear();
+diff --git a/src/vs/workbench/services/editor/common/editorGroupsService.ts b/src/vs/workbench/services/editor/common/editorGroupsService.ts
+index 5c03bd29623..eee31cf122f 100644
+--- a/src/vs/workbench/services/editor/common/editorGroupsService.ts
++++ b/src/vs/workbench/services/editor/common/editorGroupsService.ts
+@@ -889,8 +889,8 @@ export interface IEditorGroupsService extends IEditorGroupsContainer {
+ 	 */
+ 	createAuxiliaryEditorPart(options?: { bounds?: Partial<IRectangle>; compact?: boolean; alwaysOnTop?: boolean }): Promise<IAuxiliaryEditorPart>;
+ 
+-	/** Creates a registered editor surface with its own scoped services and persisted editor state. */
+-	createEmbeddedEditorPart(container: unknown /* HTMLElement */, id: string, label: string): IEmbeddedEditorPart;
++	/** Embedded surfaces persist their editor state unless their owner opts out. */
++	createEmbeddedEditorPart(container: unknown /* HTMLElement */, id: string, label: string, options?: { persist?: boolean }): IEmbeddedEditorPart;
+ 
+ 	/**
+ 	 * Creates an editor part that renders into the provided container,
