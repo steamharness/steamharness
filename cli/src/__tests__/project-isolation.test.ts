@@ -48,3 +48,12 @@ it('returns plain output only for other runs',()=>{
   const items=historyText([{content:'hello',metadata:{token:'secret'}},{content:{path:'/private'}},{contentType:'image',content:'file-id'}]);
   expect(items).toEqual([{contentType:'text',content:'hello'}]);
 });
+
+it('returns the matching turn on stop only when the caller also has receipt access',()=>{
+  const state=conversationProjection('bot',session,1,false,{});
+  const stop={...call,input:{type:'stop',requestId:'current'},dependency:{...access,allow:['send','stop']}};
+  expect(dependencyBotState(state,session,stop).messages.map(item=>item.content)).toEqual(['allowed']);
+  for (const restricted of [{...stop,sourceRunId:'other'},{...stop,dependency:{...access,allow:['stop']}}]) {
+    expect(dependencyBotState(state,session,restricted).messages).toEqual([]);
+  }
+});

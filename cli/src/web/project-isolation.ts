@@ -35,15 +35,19 @@ export function dependencyBotState(state: BotState, session: ConversationSession
   const read = access.allow.includes('read');
   if (own && read) return state;
   const requestId = call.input.requestId;
-  const receipt = typeof requestId === 'string' && ['snapshot','ask','send'].includes(String(call.input.type));
-  if (!read && receipt) {
+  const stopping = call.input.type === 'stop';
+  let receipt = typeof requestId === 'string' && (['snapshot','ask','send'].includes(String(call.input.type))
+    || stopping && (access.allow.includes('send') || access.allow.includes('ask')));
+  if (!read && receipt && typeof requestId === 'string') {
     const matches = (origin?: {caller:{projectId?:string;entryId:string;runId?:string}}) => origin?.caller.projectId === access.sourceProjectId
       && origin.caller.entryId === call.sourceEntryId && origin.caller.runId === call.sourceRunId;
     const submitted = session.messages.some(message=>(message.sessionRequestId ?? message.input?.requestId ?? message.id) === requestId
       && matches(message.botOrigin ?? message.input?.botOrigin))
       || session.queuedInputs?.some(item=>(item.requestId ?? item.id) === requestId && matches(item.botOrigin))
       || matches(session.agentInputs?.[requestId]?.botOrigin);
-    if (!submitted) throw projectError('PROJECT_HISTORY_DENIED');
+    // Removing a queued input may have erased its admission. Stop alone never grants a read.
+    if (!submitted && !stopping) throw projectError('PROJECT_HISTORY_DENIED');
+    if (!submitted) receipt = false;
   }
   const messages = state.messages.filter(item=>read || receipt && item.role === 'assistant' && item.requestId === requestId)
     .map(({id,role,content,status,requestId,pendingInput})=>({id,role,content,status,requestId,...(own && pendingInput && {pendingInput})}));

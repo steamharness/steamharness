@@ -233,6 +233,7 @@ it('reconnects to the exact Bot turn without requiring a history grant', async (
     });
     await run('host', 'shutdown');
     expect(await run('task', 'result', job.receipt)).toMatchObject({ conversationId: job.conversationId, text: 'Reviewed' });
+    expect(await run('task', 'stop', job.receipt)).toMatchObject({ requestId: job.requestId, status: 'success' });
   } finally {
     await close();
     await model.close();

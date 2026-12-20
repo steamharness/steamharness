@@ -69,14 +69,22 @@ export async function startAggregateWebServer(options: WebOptions) {
       const request = {alias,kind,entryId,input,bindingId};
       const required = typeof alias === 'string' && manifest.imports && Object.hasOwn(manifest.imports,alias) ? manifest.imports[alias] : undefined;
       authorizeProjectOperation(request,required,required);
+      const boardRequestId = source.type === 'kanban' && kind === 'bot' && input.type === 'send' ? input.requestId : undefined;
       if (source.type === 'kanban' && kind === 'bot' && input.type !== 'list') {
         const id = nativeBotId(input.sessionId as string,`${manifest.projectId}:${alias}:${entryId}`);
         input.sessionId = id;
         if (input.requestId !== undefined) input.requestId = nativeBotId(input.requestId as string,id);
       }
       validateOperation(request);
-      return trackCall(()=>options.projectRoute!({...request,sourceEntryId:source.entryId, sourceRunId:call.sourceRunId,
-        sourceConversationId:call.sourceConversationId,entryChain:call.entryChain ?? []},call.abortSignal ?? new AbortController().signal));
+      return trackCall(async()=>{
+        const result = await options.projectRoute!({...request,sourceEntryId:source.entryId,sourceRunId:call.sourceRunId,
+          sourceConversationId:call.sourceConversationId,entryChain:call.entryChain ?? []},call.abortSignal ?? new AbortController().signal);
+        if (boardRequestId === undefined || boardRequestId === input.requestId) return result;
+        // The board correlates the ack with its submitted key and reconnects with the native UUID.
+        const value = result.value as {replies:Record<string,unknown>[]};
+        return {...result,value:{...value,replies:value.replies.map(reply=>reply.type==='sent' && reply.requestId===input.requestId
+          ? {...reply,requestId:boardRequestId,nativeRequestId:input.requestId} : reply)}};
+      });
     }
     const target = selectProjectEntry(manifest, call.entryId);
     const fromExecutor = source.type === 'bot' || source.type === 'workflow';
