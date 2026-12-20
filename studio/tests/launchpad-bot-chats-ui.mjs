@@ -158,7 +158,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     for(const {entryId} of multi.entries)groups.push({key:entryId,uris:[multi.uri],projectId:multi.projectId,entryId,sessions:[]});
     view.update({...state,recent:[multi]});libraryDetail(multi.uri);
   };
-  window.joinCopies=uris=>{for(const uri of uris){libraryDetail(uri);document.querySelector('[data-key="chat:'+uri+'"]').click();}};
+  window.joinCopies=uris=>{for(const uri of uris){libraryDetail(uri);document.querySelector('[data-key^="workbench:'+uri+':bot:"]').click();}};
   window.extraChats=enabled=>{
     groups[0].sessions=groups[0].sessions.slice(0,3);
     if(enabled)for(let i=0;i<8;i++)groups[0].sessions.push({id:crypto.randomUUID(),title:'Older '+i,updatedAt:10-i});
@@ -191,6 +191,10 @@ try {
     assert.equal(await page.locator('#lp-tab-workflows + #lp-tab-kanban').textContent(),lang==='zh-cn'?'Kanban 工作台':'Kanban Workbench');
     assert.equal(await page.locator('#lp-tab-chats + #lp-tab-workflows').textContent(),lang==='zh-cn'?'Workflow 工作台':'Workflow Workbench');
     const botPanel=page.locator('#lp-page-chats');
+    const library = page.locator('#lp-page-library');
+    const workbenchAction = (uri, type, entryId = '') => library.locator(`.lp-detail-entries li [data-key="workbench:${uri}:${type}:${entryId}"]`);
+    const joinBot = lang === 'zh-cn' ? '加入 Bot 工作台' : 'Add to Bot Workbench';
+    const openBot = lang === 'zh-cn' ? '打开对话' : 'Open chat';
     const checkNavigation = async () => {
       const inset = await page.locator('.lp-navigation').evaluate(nav =>
         nav.getBoundingClientRect().right - parseFloat(getComputedStyle(nav).paddingRight) - nav.querySelector('#lp-tab-kanban').getBoundingClientRect().right);
@@ -420,8 +424,9 @@ try {
     assert.equal(await history.locator('.lp-chat-link').count(), 1);
     assert.equal(await current().getAttribute('data-uri'), 'file:///review.code-workspace');
     await page.evaluate(() => libraryDetail());
-    assert.equal(await page.locator('[data-key="chat:file:///review.code-workspace"]').textContent(),lang==='zh-cn'?'打开对话':'Open chat');
-    await page.locator('[data-key="chat:file:///review.code-workspace"]').click();
+    const reviewer = workbenchAction('file:///review.code-workspace', 'bot', 'main');
+    assert.equal(await reviewer.textContent(), openBot);
+    await reviewer.click();
     await page.locator('#lp-tab-chats[aria-selected=true]').waitFor();
     await rail.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Update documents'}).waitFor();
     await page.addStyleTag({ content: `body{--vscode-foreground:#e2e2e2;--vscode-descriptionForeground:#b0b0b0;--vscode-sideBar-background:#222;--vscode-editor-background:#191919}` });
@@ -502,18 +507,21 @@ try {
     assert.deepEqual(await page.evaluate(() => actions.at(-1).slice(0,3)), ['mount','file:///review.code-workspace',false]);
     assert.equal(await page.evaluate(() => actions.some(a=>a[0]==='new'||a[0]==='draft'||a[0]==='mount'&&a[2])),false);
     await page.evaluate(() => multiProject());
-    assert.equal(await page.locator('[data-key="chat:file:///multi"]').textContent(),lang==='zh-cn'?'Bot 工作台…':'Bot Workbench…');
-    await page.locator('[data-key="chat:file:///multi"]').click();
-    assert.equal(await page.locator('dialog[open]').count(),0);
-    assert.equal(await page.evaluate(()=>botPick.items.find(item=>item.id==='beta').description),lang==='zh-cn'?'加入 Bot 工作台':'Add to Bot Workbench');
-    await page.evaluate(()=>botPick.choose(botPick.items.find(item=>item.id==='beta')));
+    const alpha = workbenchAction('file:///multi', 'bot', 'alpha');
+    const beta = workbenchAction('file:///multi', 'bot', 'beta');
+    assert.equal(await alpha.textContent(), joinBot);
+    assert.equal(await beta.textContent(), joinBot);
+    await beta.press('Enter');
+    assert.equal(await page.evaluate(() => !!window.botPick), false, 'an entry button opens that entry directly');
     await variant('multi').waitFor();
     assert.equal(await variant('multi').getAttribute('data-entry'),'beta');
     assert.deepEqual(await page.evaluate(() => requests.at(-1).filter(t=>t.uri==='file:///multi').map(t=>t.entryId)),['beta']);
     await page.evaluate(() => libraryDetail('file:///multi'));
-    await page.locator('[data-key="chat:file:///multi"]').click();
-    assert.match(await page.evaluate(()=>botPick.items.find(item=>item.id==='beta').description),/打开对话|Open chat/);
-    assert.equal(await page.evaluate(()=>botPick.items.find(item=>item.id==='alpha').description),lang==='zh-cn'?'加入 Bot 工作台':'Add to Bot Workbench');
+    assert.equal(await beta.textContent(), openBot);
+    assert.equal(await alpha.textContent(), joinBot);
+    await library.locator('.lp-detail-actions').getByRole('button', { name: lang === 'zh-cn' ? '项目操作' : 'Project actions', exact: true }).click();
+    await page.evaluate(() => chatMenu.find(item => item.id === 'studio.library.chat').run());
+    assert.deepEqual(await page.evaluate(() => botPick.items.map(({ id, description }) => [id, description])), [['alpha', joinBot], ['beta', openBot]]);
     await page.evaluate(()=>changeOwner());
     assert.equal(await page.evaluate(()=>!!window.botPick),false,'changing account closes the Bot picker');
     await page.evaluate(()=>workflowFixture());
@@ -581,8 +589,10 @@ try {
     await tools.waitFor();
     assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='workflowMount'&&a[1]==='file:///source').length),2,'only an explicit failure caused a remount');
     await page.evaluate(()=>libraryDetail('file:///flow'));
-    assert.equal(await page.locator('[data-key="chat:file:///flow"]').count(),0);
-    await page.locator('[data-key="workflow:file:///flow"]').click();
+    assert.equal(await workbenchAction('file:///flow', 'bot').count(), 0);
+    const flow = workbenchAction('file:///flow', 'workflow');
+    assert.equal(await flow.textContent(), lang === 'zh-cn' ? '加入 Workflow 工作台' : 'Add to Workflow Workbench');
+    await flow.click();
     await runList.getByText(lang==='zh-cn'?'暂无运行记录':'No runs yet').waitFor();
     await workflows.locator('.lp-chat-placeholder').waitFor({state:'hidden'});
     await workflowRail.locator('[data-uri="file:///flow"]').click({button:'right'});
@@ -615,10 +625,18 @@ try {
     await boardRail.locator('.lp-chat-workspace').click();
     assert.deepEqual(await page.evaluate(()=>actions.at(-1)),['workspace','file:///source','tasks',undefined]);
     await page.evaluate(()=>libraryDetail('file:///source'));
-    await page.locator('[data-key="kanban:file:///source"]').click();
-    assert.deepEqual(await page.evaluate(()=>botPick.items.map(item=>item.id)),['overview','tasks']);
-    await page.evaluate(()=>botPick.choose(botPick.items[0]));
+    const entries = library.locator('.lp-detail-entries');
+    assert.deepEqual(await entries.locator('li').evaluateAll(rows => rows.map(row => [row.dataset.entryId,
+      [...row.querySelectorAll('button[data-key^="workbench:"]')].map(button => button.dataset.key.split(':').slice(-2).join(':'))])),
+    [['main', ['bot:main']], ['build', ['workflow:build']], ['overview', ['kanban:overview']], ['tasks', ['kanban:tasks']], ['offline', []]]);
+    const overview = workbenchAction('file:///source', 'kanban', 'overview');
+    const tasks = workbenchAction('file:///source', 'kanban', 'tasks');
+    assert.equal(await overview.textContent(), lang === 'zh-cn' ? '加入 Kanban 工作台' : 'Add to Kanban Workbench');
+    assert.equal(await tasks.textContent(), lang === 'zh-cn' ? '打开看板' : 'Open board');
+    await overview.click();
+    assert.equal(await page.evaluate(() => !!window.botPick), false);
     await boards.locator('[data-board="file:///source#overview"]').waitFor();
+    assert.deepEqual(await page.evaluate(() => boardRequests.at(-1).filter(t => t.uri === 'file:///source').map(t => t.entryId).sort()), ['overview', 'tasks']);
     await page.evaluate(()=>{window.blockedBoards=['overview','tasks'];});
     await page.locator('#lp-tab-workflows').click();
     await page.locator('#lp-tab-kanban').click();

@@ -93,9 +93,11 @@ interface EntryListOptions {
 	heading?: 'h2' | 'h4';
 	uri?: string;
 	openEntry?(entryId: string): void;
+	entryAction?(entry: ProjectDetailsEntry): HTMLElement | undefined;
 }
 
-interface ProjectDetailsOptions extends Pick<EntryListOptions, 'openEntry'> {
+interface ProjectDetailsOptions extends Pick<EntryListOptions, 'openEntry' | 'entryAction'> {
+	defaultEntry?: ProjectDetailsEntry;
 	title?: 'h1' | 'h3';
 	fallbackIcon?: string;
 	formatLabel?: string;
@@ -289,8 +291,11 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
 	if (options.runtimeDependencies) { page.append(options.runtimeDependencies); }
 	if (options.secondaryActions) { page.append(options.secondaryActions); }
 	if (options.usage) { page.append(options.usage); }
-	if (project.entries?.length) {
-		page.append(renderProjectEntryList(doc, project.entries, t, { uri: project.uri, openEntry: options.openEntry, heading: options.title === 'h3' ? 'h4' : 'h2' }));
+	const entries = project.entries?.length ? project.entries : options.defaultEntry && [options.defaultEntry];
+	if (entries) {
+		page.append(renderProjectEntryList(doc, entries, t, {
+			uri: project.uri, openEntry: options.openEntry, entryAction: options.entryAction, heading: options.title === 'h3' ? 'h4' : 'h2',
+		}));
 	}
 	for (const section of options.sections ?? []) {
 		if (!section.rows.length) { continue; }
@@ -311,17 +316,23 @@ export function renderProjectEntryList(doc: Document, entries: readonly ProjectD
 		identity.append(element(doc, 'strong', 'lp-entry-name', entry.name));
 		if (entry.primary) { identity.append(element(doc, 'small', 'lp-entry-default', t('Default', '默认入口'))); }
 		if (entry.avatarUrl?.startsWith('data:image/')) { row.append(projectDetailMark(doc, entry.avatarUrl, 'extensions')); }
-		row.append(identity, element(doc, 'small', 'lp-entry-type', typeLabel(entry.type, t)));
+		const controls = element(doc, 'span', 'lp-entry-controls');
+		controls.append(element(doc, 'small', 'lp-entry-type', typeLabel(entry.type, t)));
 		const openEntry = options.openEntry;
 		if (entry.available === false) {
-			row.append(element(doc, 'small', 'lp-entry-unavailable', t('Unavailable', '不可用')));
-		} else if (entryId && openEntry) {
-			const label = t('Open entry', '打开入口');
-			const button = projectDetailButton(doc, label, 'play', () => openEntry(entryId));
-			button.setAttribute('aria-label', `${label}: ${entry.name}`);
-			button.dataset.key = `entry:${options.uri}:${entryId}`;
-			row.append(button);
+			controls.append(element(doc, 'small', 'lp-entry-unavailable', t('Unavailable', '不可用')));
+		} else {
+			const action = options.entryAction?.(entry);
+			if (action) { controls.append(action); }
+			if (entryId && openEntry) {
+				const label = t('Open entry', '打开入口');
+				const button = projectDetailButton(doc, label, 'play', () => openEntry(entryId));
+				button.setAttribute('aria-label', `${label}: ${entry.name}`);
+				button.dataset.key = `entry:${options.uri}:${entryId}`;
+				controls.append(button);
+			}
 		}
+		row.append(identity, controls);
 		list.append(row);
 	}
 	section.append(element(doc, options.heading ?? 'h2', 'lp-entry-title', t('Project entries', '项目入口')), list);

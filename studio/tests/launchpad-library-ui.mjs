@@ -12,9 +12,14 @@ async function checkProjectActions(detail, t, hasAccountService, mode, hasChat =
   const bot = t('Open with Bot…', '用 Bot 打开…');
   await header.getByRole('button', { name: primary, exact: true }).waitFor();
   if (hasAccountService) await header.getByRole('button', { name: bot, exact: true }).waitFor();
-  assert.deepEqual(await header.locator(':scope > button').allTextContents(),
-    [primary, ...(hasChat ? [t('Add to Bot Workbench', '加入 Bot 工作台')] : []), ...(hasWorkflow ? [t('Add to Workflow Workbench', '加入 Workflow 工作台')] : []),
-      ...(hasKanban ? [t('Add to Kanban Workbench', '加入 Kanban 工作台')] : []), ...(hasAccountService ? [bot] : []), '']);
+  assert.deepEqual(await header.locator(':scope > button').allTextContents(), [primary, ...(hasAccountService ? [bot] : []), '']);
+  const workbenchButtons = detail.locator('.lp-detail-entries li button[data-key^="workbench:"]');
+  const expected = [
+    ...(hasChat ? [t('Add to Bot Workbench', '加入 Bot 工作台')] : []),
+    ...(hasWorkflow ? [t('Add to Workflow Workbench', '加入 Workflow 工作台')] : []),
+    ...(hasKanban ? [t('Add to Kanban Workbench', '加入 Kanban 工作台')] : []),
+  ];
+  assert.deepEqual((await workbenchButtons.allTextContents()).sort(), expected.sort());
   assert.equal(await detail.locator('.lp-detail-secondary [data-detail-action="create-folder-bot"]').count(), 0);
   assert.equal(await detail.locator('.lp-folder-bot-hint').count(), 0);
   assert.equal(await detail.getByRole('region', { name: t('Bot instances', 'Bot 分身'), exact: true }).count(), 0);
@@ -29,7 +34,7 @@ async function checkDetailActionLayout(page, detail, screenshot) {
         const frame = article.parentElement.getBoundingClientRect(), content = article.getBoundingClientRect();
         const headerActions = [...article.querySelectorAll('.lp-detail-actions > button')];
         const actions = headerActions.map(button => button.getBoundingClientRect());
-        const controls = [...headerActions, ...article.querySelectorAll('.lp-detail-secondary button')].map(button => button.getBoundingClientRect());
+        const controls = [...headerActions, ...article.querySelectorAll('.lp-detail-secondary button, .lp-detail-entries button')].map(button => button.getBoundingClientRect());
         const mark = article.querySelector('.lp-detail-mark').getBoundingClientRect();
         const identity = article.querySelector('.lp-detail-identity').getBoundingClientRect();
         const isSingleLine = heading => {
@@ -242,7 +247,8 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
     t('Open Bot chat', '打开 Bot 对话'), t('Review IM permissions…', '确认 IM 权限…'), t('Unlink from IM…', '解除 IM 绑定…'),
   ]);
   assert.equal(await botGroup.count(), 0, 'an existing instance has an IM section but no create-Bot section');
-  assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Switch to window', '切换到项目窗口'), t('Add to Bot Workbench', '加入 Bot 工作台'), '']);
+  assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Switch to window', '切换到项目窗口'), '']);
+  await detail.locator('.lp-detail-entries li').getByRole('button', { name: t('Add to Bot Workbench', '加入 Bot 工作台') }).waitFor();
   await checkDetailActionLayout(page, detail, width => screenshot(`folder-bot-details-${width}`));
   await review.click();
   await page.waitForFunction(() => window.actions.some(([id, uri, action]) => id === 'studio.runLibraryProjectAction' && uri.endsWith('/Folder%20Bot%201.code-workspace') && action === 'review-folder-permission'));
