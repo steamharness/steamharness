@@ -1,5 +1,6 @@
 import { createRunClients, validateWorkflowCall, type WorkflowClient } from './workflow';
 import { createBoardClients, validateBoardCall, type KanbanClient } from './boards';
+import { createProjectLookup, type ImportedProject, type ProjectImports } from '@steamharness/project-manifest';
 export * from './boards';
 export * from './workflow';
 export * from './workflow-input';
@@ -81,7 +82,13 @@ export interface KanbanConversationViewTarget {
 }
 
 export interface KanbanBrowserApi {
-  entries: { list(): Promise<{ entryId: string; name: string; type: string; status: string }[]>; bot(entryId:string): KanbanBotEntry; workflow(entryId: string): WorkflowClient; kanban(entryId: string): KanbanClient };
+  entries: {
+    list(): Promise<{ entryId: string; name: string; type: string; status: string }[]>;
+    project(alias:string): ImportedProject<KanbanBotEntry,WorkflowClient,KanbanClient>;
+    bot(entryId:string): KanbanBotEntry;
+    workflow(entryId: string): WorkflowClient;
+    kanban(entryId: string): KanbanClient;
+  };
   getConfiguration(): KanbanInjectedConfiguration;
   getPresentation(): KanbanPresentation;
   getRuntimeLocale(): Promise<KanbanRuntimeLocale>;
@@ -365,6 +372,7 @@ export function createKanbanBridgeScript(
   configuration: KanbanInjectedConfiguration,
   nonce: string,
   embedded?: EmbeddedBoardChannel,
+  imports?: ProjectImports,
 ): string {
   const initial = JSON.stringify(configuration).replaceAll("<", "\\u003c");
   const safeNonce = JSON.stringify(nonce);
@@ -462,7 +470,8 @@ ${createKanbanMethodsBridgeScript(nonce)}
 const __name=fn=>fn;
 const workflows=(${createRunClients.toString()})(request,invalidRequest);
 const boards=(${createBoardClients.toString()})(request,invalidRequest);
-const entries=Object.freeze({list:()=>request('entries.list',{}),bot:entryId=>(${createBoardBot.toString()})(entryId,bots.bot(entryId),(${botTurn.toString()})),workflow:workflows.workflow,kanban:boards.kanban});
+const project=(${createProjectLookup.toString()})(${JSON.stringify(imports ?? {}).replaceAll('<','\\u003c')},'kanban');
+const entries=Object.freeze({project,list:()=>request('entries.list',{}),bot:entryId=>(${createBoardBot.toString()})(entryId,bots.bot(entryId),(${botTurn.toString()})),workflow:workflows.workflow,kanban:boards.kanban});
 window.addEventListener('pagehide',boards.clear);
 window.addEventListener('pagehide',workflows.clear);
 const bots=(${createBotClients.toString()})({request,connect:(target,receiveState,reportError,invalidate)=>{
@@ -702,8 +711,9 @@ export function injectKanbanBridge(
   configuration: KanbanInjectedConfiguration,
   nonce: string,
   embedded?: EmbeddedBoardChannel,
+  imports?: ProjectImports,
 ): string {
-  const bridge = createKanbanBridgeScript(configuration, nonce, embedded);
+  const bridge = createKanbanBridgeScript(configuration, nonce, embedded, imports);
   const htmlWithNoncedScripts = html.replace(/<script\b([^>]*)>/gi, (tag, attributes: string) => {
     if (/\bsrc\s*=/.test(attributes)) return tag;
     const withoutNonce = attributes.replace(/\s+nonce\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");

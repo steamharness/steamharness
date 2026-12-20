@@ -16,7 +16,7 @@ import { build, transform } from "esbuild";
 import { BOT_MEMORY_CONFIGURATION_KEY, inspectLocalProjectStructure, inspectProjectAgentModelUsage, readProjectConfigurationDefinition } from "steamharness";
 import { inspectProjectScripts } from "steamharness/executor/rules";
 import { readProjectDeclarationFromDirectory, readProjectDocument } from "@steamharness/project-manifest/node";
-import { projectManifestForDistribution, projectEntryFilePath, validateBusinessTargets, PROJECT_RELEASE_BASE_DIRECTORY, PROJECT_RELEASE_DIRECTORY, PROJECT_RELEASE_FILE, releasePath, isForbiddenReleasePath, type ProjectDistributionMode, type ProjectEntryDeclaration, type ProjectReleaseManifest } from "@steamharness/project-manifest";
+import { projectManifestForDistribution, projectEntryFilePath, validateBusinessTargets, validateProjectExports, PROJECT_RELEASE_BASE_DIRECTORY, PROJECT_RELEASE_DIRECTORY, PROJECT_RELEASE_FILE, releasePath, isForbiddenReleasePath, type ProjectDistributionMode, type ProjectEntryDeclaration, type ProjectReleaseManifest } from "@steamharness/project-manifest";
 import { readProjectReleaseSync, releaseHash, releaseRegularFile, sealProjectRelease } from "@steamharness/project-manifest/release-node";
 import { parseConfigurationDefinition, type ProjectConfigurationDefinition } from "@steamharness/project-configuration";
 import { readProjectCardMetadata } from "@steamharness/project-card-metadata";
@@ -175,6 +175,7 @@ export async function buildProjectRelease(directory: string, options: ReleaseOpt
     const declaration = await readProjectDeclarationFromDirectory(root), config = declaration.release ?? {};
     const selected = declaration.entries.filter(entry => (config.entries ?? declaration.entries.map(item => item.entryId)).includes(entry.entryId));
     validateBusinessTargets(selected);
+    validateProjectExports(declaration.exports,selected);
     const defaultEntry = config.defaultEntry ?? declaration.defaultEntry;
     if (!selected.some(entry => entry.entryId === defaultEntry)) throw new Error("The release must include its defaultEntry.");
     const pkg = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
@@ -250,6 +251,8 @@ export async function buildProjectRelease(directory: string, options: ReleaseOpt
       // Hosts read the separate configuration definition, including publication filtering.
       portable.configuration = undefined;
       portable.entries = undefined;
+      delete portable.imports;
+      delete portable.exports;
       if (entry.type === "kanban") portable.kanban = { artifactDir: targetRoot, entry: "index.html" };
       await writeJson(stage, `${targetRoot}/structure.json`, { version: 1, report: portable, scripts: sanitizeStructure(scripts, root, artifactFile), agentModels: inspectProjectAgentModelUsage(sourceRoot, module, root) });
       entries.push({ entryId, root: targetRoot, entry: targetEntry, structure: `${targetRoot}/structure.json`, ...(configuration ? { configuration: "configuration.json" } : {}), ...(override.profiles ? { profiles: override.profiles } : {}) });

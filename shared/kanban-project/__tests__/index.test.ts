@@ -22,6 +22,28 @@ import {
 } from "../index";
 
 describe("kanban project contract", () => {
+  it('scopes dependency clients to the declared alias without posting to a local entry',async()=>{
+    const parent = {postMessage:vi.fn()};
+    const page = {parent,addEventListener:vi.fn()} as unknown as Window & {steamHarnessKanban:KanbanBrowserApi};
+    const script = createKanbanBridgeScript({id:'',name:'',params:{}},'nonce',undefined,{
+      tools:{entries:{assistant:{type:'bot',allow:['ask']},render:{type:'workflow',allow:['start','read']},
+        dashboard:{type:'kanban',allow:['mount']}}},
+    }).replace(/^<script[^>]*>/,'').replace(/<\/script>$/,'');
+    new Function('window','document',script)(page,{readyState:'loading'});
+    const {entries} = page.steamHarnessKanban;
+    const project = entries.project('tools');
+    expect(project.list().map(item=>item.entryId)).toEqual(['assistant','render','dashboard']);
+    expect(()=>entries.project('constructor')).toThrow(expect.objectContaining({code:'PROJECT_IMPORT_UNKNOWN'}));
+    expect(()=>project.bot('render')).toThrow(expect.objectContaining({code:'PROJECT_ENTRY_TYPE_MISMATCH'}));
+    expect(()=>project.kanban('other')).toThrow(expect.objectContaining({code:'PROJECT_ENTRY_NOT_IMPORTED'}));
+    const unbound = {code:'PROJECT_DEPENDENCY_UNBOUND'};
+    await expect(project.bot('assistant').ask('check')).rejects.toMatchObject(unbound);
+    await expect(project.workflow('render').start('generate')).rejects.toMatchObject(unbound);
+    await expect(project.kanban('dashboard').mount({} as HTMLElement)).rejects.toMatchObject(unbound);
+    await expect(project.workflow('render').mount({} as HTMLElement)).rejects.toMatchObject({code:'PROJECT_CAPABILITY_DENIED'});
+    expect(parent.postMessage).not.toHaveBeenCalled();
+  });
+
   it("settles the host ready/configuration handshake without repeated events or method catalogs", () => {
     const configuration = { id: "map", name: "Map", params: { layers: ["ground"], view: { zoom: 1 } } };
     const listeners: Array<(event: MessageEvent) => void> = [];

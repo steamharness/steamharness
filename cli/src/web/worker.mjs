@@ -218,6 +218,7 @@ try {
           entryId: registration.entryId, entryRoot: path.resolve(folderPath, registration.root),
           aggregateName: resolveProjectName(pkg.name, projectInfo, language),
           entries: manifest.entries, defaultEntry: manifest.defaultEntry,
+          imports: manifest.imports, exports: manifest.exports,
           runtime: { harnessVersion: coreManifest.version, harnessPath, botSettingsChildVersion: settingsChildren, botMemoryManagementVersion: memoryManagement, botMemoryDirectoryVersion: memoryDirectories, folderBotProfileVersion: core.LOCAL_BOT_PROFILE_PROTOCOL_VERSION, botCredentialInputVersion: core.BOT_CREDENTIAL_INPUT_VERSION, botCredentialUseVersion: core.BOT_CREDENTIAL_USE_VERSION },
           folderPath,
           name: resolveProjectName(registration.name, readProjectInfo(registration), language),

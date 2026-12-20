@@ -26,7 +26,7 @@ export function localRunHost(projectDir: string, options: RunLocalProjectOptions
         target.paramResolver?.enabled ? async args => (await resolveLocalProjectParams({...scope,
           request:{args,draftText:'',inputMode:'form',trigger:{kind:'init'}}})).params : undefined, abortSignal);
       const report = await ancestry.run(chain, () => runLocalProjectWithReport({
-        ...scope, args, actor, authorizeEntry:options.authorizeEntry,
+        ...scope, args, actor, authorizeEntry:options.authorizeEntry,entryProjectHost:options.entryProjectHost,
         toolPermissionPolicies:Object.fromEntries((target.tools ?? []).map(tool => [tool.name, {
           enabled: tool.enabled !== false && identity.toolPermissions?.getTool(tool.name)?.enabled !== false, autoApprove:false,
         }])),

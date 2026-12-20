@@ -56,6 +56,7 @@ export function createExecutorResources(declaration: EntryDeclaration, options: 
     ui,
     entries: createEntriesContext(manifest, identity, {
       caller: options.entryCall,
+      projects: canCall ? options.entryProjectHost : undefined,
       boards: boards && {
         async invoke(entryId, input, caller) {
           await options.authorizeEntry?.(entryId, String(input.method ?? input.action), caller.actor);

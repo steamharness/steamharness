@@ -8,6 +8,8 @@ export * from "./artifacts";
 import { normalizeProjectCardMetadata, validateProjectCardMetadata, type ProjectCardMetadata } from "../project-card-metadata/index";
 import { normalizeProjectInfo, type ProjectInfoContract } from "../project-info/index";
 import { parseProjectReleaseConfiguration, type ProjectReleaseConfiguration } from "./release";
+import { parseProjectDependencies, validateProjectExports, type ProjectDependencies } from './dependencies';
+export * from './dependencies';
 export * from "./release";
 export const PROJECT_MANIFEST_FILE = "steamharness.json";
 
@@ -39,7 +41,7 @@ export interface ProjectEntry {
   webApp?: ProjectWebApp;
   businessMethods?: KanbanBusinessMethods;
 }
-export interface ProjectManifest {
+export interface ProjectManifest extends ProjectDependencies {
   projectId: string;
   name: string;
   version?: string;
@@ -64,9 +66,11 @@ export function normalizeProjectManifest(value: unknown): ProjectManifest {
   if (!Array.isArray(input.entries) || !input.entries.length || input.entries.length > 64) throw new Error("Project registration requires 1–64 entries.");
   const entries = input.entries.map((entry, index) => normalizeProjectEntry(entry, `entries[${index}]`));
   validateBusinessTargets(entries);
+  const dependencies = parseProjectDependencies(input);
+  validateProjectExports(dependencies.exports,entries);
   if (new Set(entries.map(entry => entry.entryId)).size !== entries.length) throw new Error("Project registration contains duplicate entryId values.");
   if (typeof input.defaultEntry !== "string" || !entries.some(entry => entry.entryId === input.defaultEntry)) throw new Error("Project registration defaultEntry must identify a registered entry.");
-  return { projectId: input.projectId.toLowerCase(), name: input.name, entries, defaultEntry: input.defaultEntry,
+  return { projectId: input.projectId.toLowerCase(), name: input.name, entries, defaultEntry: input.defaultEntry, ...dependencies,
     ...(typeof input.version === "string" ? {version:input.version} : {}),
     ...(typeof input.description === "string" ? {description:input.description} : {}),
     ...(input.projectCard === undefined ? {} : {projectCard: validateProjectCardMetadata(input.projectCard)}),
@@ -76,7 +80,7 @@ export function normalizeProjectManifest(value: unknown): ProjectManifest {
 /** Parse the authored root document. Child configurations are loaded only for explicit registrations. */
 function rootDocument(value: unknown): Record<string, unknown> {
   const input = record(value, PROJECT_MANIFEST_FILE);
-  if (Object.keys(input).some(key => !["id", "name", "version", "description", "defaultEntry", "entries", "projectCard", "projectInfo", "builtinRelease", "release", "distribution", "store", "storeInstall"].includes(key))) throw new Error(`${PROJECT_MANIFEST_FILE} contains unsupported fields.`);
+  if (Object.keys(input).some(key => !["id", "name", "version", "description", "defaultEntry", "entries", "imports", "exports", "projectCard", "projectInfo", "builtinRelease", "release", "distribution", "store", "storeInstall"].includes(key))) throw new Error(`${PROJECT_MANIFEST_FILE} contains unsupported fields.`);
   // Studio persists distribution metadata at the aggregate root. Runtime identity still comes from id.
   for (const key of ["store", "storeInstall"] as const) {
     if (input[key] === undefined) continue;
@@ -108,7 +112,14 @@ function rootDocument(value: unknown): Record<string, unknown> {
   }
   if (typeof input.defaultEntry !== "string" || !ids.has(input.defaultEntry)) throw new Error(`${PROJECT_MANIFEST_FILE}.defaultEntry must identify a registered entry.`);
   parseProjectReleaseConfiguration(input.release, [...ids]);
-  return input;
+  const dependencies = parseProjectDependencies(input);
+  for (const [id, access] of Object.entries(dependencies.exports?.entries ?? {})) {
+    const entry = (input.entries as ProjectEntry[]).find(item => item.entryId === id);
+    // Child settings are only available once readProjectDeclaration loads their documents.
+    if (entry && entry.root !== '.') continue;
+    validateProjectExports({ entries: { [id]: access } }, entry ? [normalizeProjectEntry(entry)] : []);
+  }
+  return { ...input, ...dependencies };
 }
 export function projectEntryConfigRoots(value: unknown): string[] {
   const input = rootDocument(value);
@@ -138,8 +149,11 @@ export function readProjectDeclaration(value: unknown, children: Record<string, 
     return normalizeProjectEntry(entry, `entries[${index}]`);
   });
   validateBusinessTargets(entries);
+  validateProjectExports(input.exports as ProjectDependencies['exports'],entries);
   const defaultType = selectProjectEntry({entries, defaultEntry: input.defaultEntry as string}).type;
   return { projectId: typeof input.id === "string" ? input.id.toLowerCase() : "", name: input.name as string, version: input.version as string, entries, defaultEntry: input.defaultEntry as string,
+    ...(input.imports !== undefined && {imports:input.imports as ProjectDependencies['imports']}),
+    ...(input.exports !== undefined && {exports:input.exports as ProjectDependencies['exports']}),
     ...(input.release === undefined ? {} : { release: parseProjectReleaseConfiguration(input.release, entries.map(entry => entry.entryId)) }),
     ...(input.description === undefined ? {} : {description: input.description as string}),
     ...(input.projectCard === undefined ? {} : {projectCard: validateProjectCardMetadata({...normalizeProjectCardMetadata(undefined, defaultType), ...record(input.projectCard, "projectCard")})}),

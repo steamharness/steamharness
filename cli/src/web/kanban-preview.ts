@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { lstat, realpath, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { EmbeddedBoardChannel } from '@steamharness/kanban-project';
+import type { ProjectImports } from '@steamharness/project-manifest';
 import { createKanbanContentSecurityPolicy, encodeKanbanAssetUrlPath, injectKanbanBridge, isSafeKanbanPublicAssetPath, readKanbanAssetMimeType, type KanbanArtifactConfig, type KanbanInjectedConfiguration } from '@steamharness/kanban-project';
 
 function injectTheme(html: string, nonce: string): string {
@@ -24,7 +25,7 @@ function injectTheme(html: string, nonce: string): string {
 export class KanbanPreview {
   readonly nonce = randomBytes(24).toString('base64url');
   constructor(private readonly projectRoot: string, readonly artifact: KanbanArtifactConfig, private readonly configuration: () => KanbanInjectedConfiguration,
-    private readonly embedded?: EmbeddedBoardChannel) {}
+    private readonly embedded?: EmbeddedBoardChannel, private readonly imports?: ProjectImports) {}
   get url(): string { return `/kanban/${this.nonce}/${encodeKanbanAssetUrlPath(this.artifact.entry)}`; }
   private redeemed = false;
   async asset(url: URL, frameNavigation = false): Promise<{ content: Buffer | string; headers: Record<string, string> } | undefined> {
@@ -53,9 +54,9 @@ export class KanbanPreview {
       if (this.embedded && asset === this.artifact.entry) {
         // Opaque ancestors cannot match 'self'. Only a one-use sandbox navigation may load this document.
         headers['Content-Security-Policy'] = `${createKanbanContentSecurityPolicy(this.nonce)}; sandbox allow-scripts; form-action 'none'`;
-        return {headers, content: injectKanbanBridge(await readFile(canonical, 'utf8'), this.configuration(), this.nonce, this.embedded)};
+        return {headers, content: injectKanbanBridge(await readFile(canonical, 'utf8'), this.configuration(), this.nonce, this.embedded, this.imports)};
       }
-      return { headers, content: asset === this.artifact.entry ? injectKanbanBridge(injectTheme(await readFile(canonical, 'utf8'), this.nonce), this.configuration(), this.nonce) : await readFile(canonical) };
+      return { headers, content: asset === this.artifact.entry ? injectKanbanBridge(injectTheme(await readFile(canonical, 'utf8'), this.nonce), this.configuration(), this.nonce, undefined, this.imports) : await readFile(canonical) };
     } catch { return; }
   }
 }

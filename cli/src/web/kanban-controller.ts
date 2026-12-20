@@ -164,6 +164,8 @@ export class KanbanController {
       path.join(declaration.rootDir, 'steamharness.json'), path.join(declaration.rootDir, 'package.json'), declaration.configurationPath,
     ].filter((file): file is string => typeof file === 'string').map(file => path.relative(this.project.folderPath, file).replaceAll('\\', '/')));
     this.project.entryRoot = declaration.rootDir;
+    this.project.imports = declaration.manifest.imports;
+    this.project.exports = declaration.manifest.exports;
     this.businessMethods = declaration.registration.businessMethods;
     this.project.kanban = { artifactDir: path.posix.dirname(declaration.registration.entry), entry: path.posix.basename(declaration.registration.entry), webApp: declaration.registration.webApp };
     this.newPreview();
@@ -185,7 +187,7 @@ export class KanbanController {
     if (this.disposed || epoch !== this.webAppEpoch) { await app.close(); return; }
     this.webApp = app; this.hooks.changed();
   }
-  private newPreview() { this.generation++; this.closeViews(); this.methods.clear(); this.diagnostics.clear(); this.preview = new KanbanPreview(this.project.folderPath, this.project.kanban!, () => this.configuration()); }
+  private newPreview() { this.generation++; this.closeViews(); this.methods.clear(); this.diagnostics.clear(); this.preview = new KanbanPreview(this.project.folderPath, this.project.kanban!, () => this.configuration(), undefined, this.project.imports); }
   async handle(message: Message): Promise<Message[]> {
     if (message.type === 'kanban-board') {
       if (!this.hooks.boards) throw new Error('Embedded Kanban unavailable.');

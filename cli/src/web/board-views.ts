@@ -56,7 +56,7 @@ export class BoardViews {
     const proof = randomUUID(), clientId = randomUUID(), root = parent?.root ?? source, rootClient = parent?.rootClient ?? owner;
     const lifetime = new AbortController();
     const preview = new KanbanPreview(target.project.folderPath, target.project.kanban!, () => target.configuration(),
-      {viewId:id, proof, depth:chain.length});
+      {viewId:id, proof, depth:chain.length},target.project.imports);
     const publish = (message: Message) => {
       if (!lifetime.signal.aborted) root.emitTo(rootClient, {type:'kanban-board-event',viewId:id,message:{...message,nonce:preview.nonce}});
     };

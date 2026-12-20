@@ -2,6 +2,7 @@ import { t } from './localization';
 import { projectParamValue, projectParamEffectiveValue, validateProjectValues as validateForm } from '@steamharness/kanban-project';
 export { projectFormValue, projectParamArgs, projectParamEffectiveValue, projectParamValue } from '@steamharness/kanban-project';
 import type { KanbanArtifactConfig, KanbanBridgeCall } from '@steamharness/kanban-project';
+import type { ProjectDependencies } from '@steamharness/project-manifest';
 import type { ProjectInfoContract } from '@steamharness/project-info';
 import type { LLMBotModelRequestSnapshot } from 'steamharness';
 import type { AgentSessionCommand, AgentSessionReceipt, AgentSessionSnapshot } from 'steamharness/agent';
@@ -88,7 +89,7 @@ export interface ParamRequest {
   trigger: { kind: 'init' | 'input' } | { kind: 'param'; paramName: string };
 }
 
-export interface Project extends Parameters {
+export interface Project extends Parameters, ProjectDependencies {
   distribution?: 'source' | 'release';
   sourceUri?: string;
   releasePreview?: boolean;

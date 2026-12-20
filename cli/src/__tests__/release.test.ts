@@ -8,7 +8,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { buildProjectRelease, prepareReleaseRun, resolveProjectDistribution } from "../release/build";
-import { readProjectReleaseSync } from "@steamharness/project-manifest/release-node";
+import { readProjectReleaseSync, readReleaseStructureSync } from "@steamharness/project-manifest/release-node";
 import { createMemoryRuntimePersistence } from "steamharness/runtime-storage";
 import { BOT_MEMORY_CONFIGURATION_KEY, createLocalProjectConfigurationStore, inspectLocalProjectStructure, projectUsesConfiguredAgentModels, runLocalProjectWithReport, withUserSettings, readProjectConfigurationDefinition } from "steamharness";
 import { startWebServer } from "./web-test-storage";
@@ -185,6 +185,42 @@ it("preserves versioned configuration profiles when adding the Bot memory switch
   expect((await store.snapshot()).values[BOT_MEMORY_CONFIGURATION_KEY]).toBe(false);
   expect((await store.snapshot()).profileKey).toBe("ask");
 });
+it('retains dependency contracts on the root through release, download and execution without binding to a local namesake',async()=>{
+  const {directory,declaration} = await fixture();
+  const contract = {entries:{main:{type:'workflow',allow:['call']}}};
+  const metadata = {imports:{tools:contract},exports:contract};
+  await writeFile(path.join(directory,'steamharness.json'),JSON.stringify({...declaration,...metadata}));
+  await writeFile(path.join(directory,'index.ts'),source.replace('async run(){',`async run(input,context){
+    const tools=context.entries.project('tools');
+    if (tools.list()[0].entryId !== 'main') throw new Error('Missing dependency');
+    try { await tools.workflow('main').call('main');throw new Error('Local fallback'); }
+    catch(error){if(error.code!=='PROJECT_DEPENDENCY_UNBOUND')throw error;}
+  `));
+  const build = await buildProjectRelease(directory);
+  const root = JSON.parse(await readFile(path.join(build.directory,'steamharness.json'),'utf8'));
+  expect(root).toMatchObject(metadata);
+  expect(readReleaseStructureSync(build.directory,'main')!.report).not.toHaveProperty('imports');
+  const plan = await createProjectUploadPlan(build.directory);
+  const download = path.join(directory,'download');
+  await materializeAggregateDownload({projectId:id,files:await Promise.all(plan.files.map(async file=>({
+    path:file.path,content:(await readFile(file.absolutePath)).toString('base64'),encoding:'base64' as const,
+  })))},download);
+  for (const projectDir of [directory,build.directory,download]) {
+    expect(inspectLocalProjectStructure({projectDir})).toMatchObject(metadata);
+    const result = await runLocalProjectWithReport({projectDir,storage:{host:'local',local:{runtimePersistence:createMemoryRuntimePersistence()}}});
+    expect(result.status,JSON.stringify(result.error)).toBe('success');
+  }
+});
+
+it('refuses a release which filters out an exported entry',async()=>{
+  const {directory,declaration} = await fixture();
+  await writeFile(path.join(directory,'steamharness.json'),JSON.stringify({...declaration,
+    entries:[...declaration.entries,{...declaration.entries[0],entryId:'other'}],release:{entries:['main']},
+    exports:{entries:{other:{type:'workflow',allow:['read']}}},
+  }));
+  await expect(buildProjectRelease(directory)).rejects.toThrow('exports.entries.other');
+});
+
 it("builds a portable compiled project with readable metadata and checks inventory on roundtrip", async () => {
   initI18n({ preference: "en" });
   const { directory } = await fixture();
@@ -332,7 +368,8 @@ it("releases multiple roots and shared roots and serves detached Kanban HTML, CS
   await writeFile(path.join(directory, "apps/board/steamharness.json"), JSON.stringify({ name: "Board", type: "kanban", businessMethods }));
   const buildScript = `import{mkdir,writeFile}from'node:fs/promises';const root='dist/steamharness/entries/apps%2Fboard/build/board';await mkdir(root,{recursive:true});for(const [name,content]of Object.entries({'index.html':'<html><head><link rel="stylesheet" href="style.css"></head><body><script type="module" src="main.js"></script></body></html>','style.css':'body { color: red; }','main.js':'import("./dynamic.js").then(value=>document.body.textContent=value.answer)','dynamic.js':'export const answer="loaded"'}))await writeFile(root+'/'+name,content);`;
   await writeFile(path.join(directory, "build.mjs"), buildScript);
-  await writeFile(path.join(directory, "steamharness.json"), JSON.stringify({ ...declaration, entries: [...declaration.entries, { ...declaration.entries[0], entryId: "alias" }, { entryId: "board", root: "apps/board" }], release: { build: [process.execPath, "build.mjs"] } }));
+  const imports = {'remote-tools':{entries:{main:{type:'workflow',allow:['call']}}}};
+  await writeFile(path.join(directory, "steamharness.json"), JSON.stringify({ ...declaration, imports, entries: [...declaration.entries, { ...declaration.entries[0], entryId: "alias" }, { entryId: "board", root: "apps/board" }], release: { build: [process.execPath, "build.mjs"] } }));
   const release = await buildProjectRelease(directory);
   expect(release.entries).toEqual(["main", "alias", "board"]);
   expect(JSON.parse(await readFile(path.join(release.directory,'entries/board/steamharness.json'),'utf8')).businessMethods).toEqual(businessMethods);
@@ -349,7 +386,11 @@ it("releases multiple roots and shared roots and serves detached Kanban HTML, CS
     expect(response.status, JSON.stringify(ready)).toBe(200);
     const preview = ready.messages[0].kanban.preview.url;
     const base = new URL(preview, `${app.origin}/entries/board/`);
-    const html = await fetch(base); expect(html.status).toBe(200); expect(await html.text()).toContain('src="main.js"');
+    expect(ready.messages[0].project.imports).toEqual(imports);
+    const html = await fetch(base); expect(html.status).toBe(200);
+    const content = await html.text();
+    expect(content).toContain('src="main.js"');
+    expect(content).toContain(JSON.stringify(imports));
     for (const [asset, mime] of [["main.js", "javascript"], ["dynamic.js", "javascript"], ["style.css", "css"]]) {
       const result = await fetch(new URL(asset, base)); expect(result.status).toBe(200); expect(result.headers.get("content-type")).toContain(mime);
     }

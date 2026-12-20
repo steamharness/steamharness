@@ -1,3 +1,4 @@
+import type { ProjectDependencies } from '@steamharness/project-manifest';
 import type {
   NodeExecutionHookFinishEvent,
   NodeExecutionHooks,
@@ -261,7 +262,7 @@ export interface DefinitionEvent {
   nodes: DefinedNode[];
 }
 
-export interface StructureReport {
+export interface StructureReport extends ProjectDependencies {
   distribution?: "release";
   releaseBuildId?: string;
   projectId?: string;
