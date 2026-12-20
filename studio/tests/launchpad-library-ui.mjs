@@ -66,6 +66,7 @@ async function checkDetailActionLayout(page, detail, screenshot) {
 export async function checkFolderBotStartup({ page, hasAccountService }) {
   const library = page.locator('#lp-page-library');
   const index = library.locator('.lp-index');
+  await library.locator('.lp-library-name .lp-tool').click();
   const ordinary = index.getByRole('button', { name: '035a4096-66aa-496b-8ebc-f94288f3bc76.code-workspace', exact: true });
   await index.getByRole('button', { name: 'Project 2', exact: true }).waitFor();
   await ordinary.waitFor();
@@ -109,12 +110,15 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   const imGroup = detail.getByRole('region', { name: t('IM integration', 'IM 集成'), exact: true });
   const withBot = detail.locator('.lp-detail-actions').getByRole('button', { name: t('Open with Bot…', '用 Bot 打开…'), exact: true });
   const libraryTab = home.locator('#lp-tab-library');
+  const showIndex = async () => {
+    if (!await index.isVisible()) await library.locator('.lp-library-name .lp-tool').click();
+  };
   const choose = (en, zh) => page.getByRole('menuitem', { name: t(en, zh), exact: true }).click({ delay: 150 });
-  await row('Project 8').click();
+  await showIndex(); await row('Project 8').click();
   await detail.getByText(t('Development source', '开发源码'), { exact: true }).waitFor();
   await checkProjectActions(detail, t, hasAccountService, 'open', true, true);
   await checkDetailActionLayout(page, detail);
-  await row('Project 5').click();
+  await showIndex(); await row('Project 5').click();
   const hint = detail.getByRole('note');
   if (!hasAccountService) {
     assert.equal(await hint.count(), 0);
@@ -140,13 +144,13 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   const url = page.url();
   if (language === 'zh-cn') await storeLink.click();
   else await storeLink.press('Enter');
-  assert.equal(await home.locator('#lp-tab-store').getAttribute('aria-selected'), 'true');
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'lp-tab-store');
+  assert.equal(await home.locator('#lp-tab-store').getAttribute('aria-current'), 'page');
+  assert.ok(await page.evaluate(() => document.activeElement.matches('.lp-window-controls .lp-tool')));
   assert.equal(page.url(), url);
   await page.setViewportSize(viewport);
   await libraryTab.click();
   for (const name of ['Project 6', 'folder.code-workspace', 'Project 8']) {
-    await row(name).click();
+    await showIndex(); await row(name).click();
     await checkProjectActions(detail, t, hasAccountService, name === 'folder.code-workspace' ? 'IDE' : 'open', name !== 'folder.code-workspace', name === 'Project 8', name === 'folder.code-workspace');
     const glyph = withBot.locator('.codicon-steamharness-bot');
     assert.equal(await glyph.getAttribute('aria-hidden'), 'true');
@@ -156,11 +160,12 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   assert.equal(await imGroup.count(), 0, 'IM actions require a signed-in account but local Bot actions do not');
   const workspace = number => `/profile/Folder Bot ${number}.code-workspace`;
   const create = async (parent, number) => {
-    await row(parent).click();
+    await showIndex(); await row(parent).click();
     if (await library.locator('.lp-group').count()) {
       await library.locator('.lp-group .lp-library-card').getByText(parent, { exact: true }).first().click();
     }
     await withBot.click();
+    await showIndex();
     const instance = row(botName(number));
     await instance.waitFor();
     assert.equal(await instance.locator('xpath=ancestor::*[@role="group"][1]').getAttribute('aria-labelledby'), await row(parent).getAttribute('id'));
@@ -181,22 +186,25 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   assert.equal(await row(botName(1)).count(), 0);
   assert.equal(await opens(), before);
   assert.ok(await detail.isVisible(), 'the arrow leaves the current details in place');
-  await row('Project 2').click();
+  await showIndex(); await row('Project 2').click();
   await library.locator('.lp-group').getByRole('heading', { name: 'Project 2', exact: true }).waitFor();
   assert.deepEqual(await library.locator('.lp-group .lp-library-card .lp-project-name').allTextContents(), ['Project 2', botName(1), botName(2)]);
   await screenshot('project-group');
+  await showIndex();
   await toggle.click();
 
   await create('Project 8', 3);
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false', 'unrelated updates preserve the collapsed branch');
-  const find = library.getByRole('searchbox');
+  await libraryTab.click();
+  const find = library.locator('.lp-query');
   await find.fill('Folder Bot 1');
+  await showIndex();
   assert.equal(await branch.locator('.lp-index-children .lp-index-row').count(), 1);
   assert.ok(await row(botName(1)).isVisible());
   await find.fill('');
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false', 'clearing the query restores the previous collapse state');
   await toggle.click();
-  await row(botName(1)).click();
+  await showIndex(); await row(botName(1)).click();
   assert.equal(await withBot.count(), 0);
   const focused = await opens();
   await action(t('Switch to window', '切换到项目窗口')).click();
@@ -206,14 +214,17 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
 
   await libraryTab.click();
   const filter = (en, zh) => library.getByRole('button', { name: t(en, zh), exact: true });
-  await filter('Folders', '文件夹').click();
+  await filter('Folders', '文件夹').click(); await showIndex();
   assert.ok(await row('Project 2').isVisible());
   assert.equal(await row(botName(1)).count(), 0);
   assert.equal(await row('Folder Bot 3').count(), 0);
-  await filter('Source', '源码').click();
+  await page.keyboard.press('Escape');
+  assert.ok(await library.locator('.lp-library-name .lp-tool').evaluate(el=>el===document.activeElement));
+  await filter('Source', '源码').click(); await showIndex();
   assert.ok(await row('Project 8').isVisible());
   assert.equal(await row('Folder Bot 3').count(), 0);
   assert.equal(await row(botName(1)).count(), 0);
+  await page.keyboard.press('Escape');
   await library.locator('.lp-quick-filter').click();
   await page.getByRole('menuitemcheckbox', { name: t('Bot instances', 'Bot 分身') }).click({ delay: 150 });
   assert.equal(await index.locator('.lp-instance-context').count(), 3);
@@ -231,12 +242,13 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   assert.deepEqual(await index.locator('.lp-project-name').allTextContents(), ['Project 2', botName(1)]);
   assert.equal(await library.locator('.lp-product .lp-library-card').count(), 1, 'the parent is context, not itself linked');
   await filter('All', '全部').click();
+  await showIndex();
   if (await row(botName(2)).isHidden()) await toggle.click();
 
-  await row(botName(2)).click();
+  await showIndex(); await row(botName(2)).click();
   await imGroup.getByRole('button', { name: t('Add to IM contacts', '添加到 IM 通讯录'), exact: true }).waitFor();
 
-  await row(botName(1)).click();
+  await showIndex(); await row(botName(1)).click();
   const review = imGroup.getByRole('button', { name: t('Review IM permissions…', '确认 IM 权限…'), exact: true });
   await review.waitFor();
   assert.deepEqual(await imGroup.getByRole('button').allTextContents(), [
@@ -249,15 +261,17 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   await review.click();
   await page.waitForFunction(() => window.actions.some(([id, uri, action]) => id === 'studio.runLibraryProjectAction' && uri.endsWith('/Folder%20Bot%201.code-workspace') && action === 'review-folder-permission'));
 
-  await row('Project 2').click({ button: 'right' });
+  await showIndex(); await row('Project 2').click({ button: 'right' });
   await choose('Remove from history…', '移除打开记录…');
-  await page.locator('.native-message').getByRole('button', { name: t('Remove record', '移除记录'), exact: true }).click();
+  await page.locator('.lp-dialog').getByRole('button', { name: t('Remove record', '移除记录'), exact: true }).click();
+  await showIndex();
   await row('Project 2').waitFor({ state: 'detached' });
-  for (const number of [1, 2]) assert.ok(await index.locator('.lp-index-projects .lp-index-list > .lp-index-line > .lp-index-row').getByText(botName(number), { exact: true }).isVisible());
+  for (const number of [1, 2]) await index.locator('.lp-index-projects .lp-index-list > .lp-index-line > .lp-index-row').getByText(botName(number), { exact: true }).waitFor();
   if (await row(botName(3)).isHidden()) await row('Project 8').click();
   for (const number of [1, 2, 3]) {
-    await row(botName(number)).click({ button: 'right' });
+    await showIndex(); await row(botName(number)).click({ button: 'right' });
     await choose('Remove folder Bot…', '移除分身…');
+    await showIndex();
     await row(botName(number)).waitFor({ state: 'detached' });
   }
   assert.equal(await index.locator('.lp-index-toggle').count(), 0);
@@ -274,7 +288,7 @@ export async function checkLaunchpadSearch({ page, language, hasAccountService, 
   const previousOpens = await openCount();
   await home.press('F1'); await quick.getByRole('listbox').waitFor();
   assert.deepEqual(await labels.allTextContents(), [
-    t('Open folder…', '打开文件夹…'), t('Open workspace…', '打开工作区…'),
+    t('Open folder…', '打开文件夹…'), t('Open workspace…', '打开工作区…'), t('Add to Workbench', '加入工作台'),
     ...(hasAccountService ? [t('View recent chats', '查看最近会话')] : []), t('Search projects', '搜索项目'),
   ]);
   await page.keyboard.press('Escape');
@@ -285,7 +299,7 @@ export async function checkLaunchpadSearch({ page, language, hasAccountService, 
   const columns = await labels.evaluateAll(nodes => nodes.map(label => label.getBoundingClientRect().left));
   assert.ok(columns.length > 1 && columns.every(left => left === columns[0]), 'commands and projects align on the same native label column');
   for (const name of ['Project 8', 'Project 6']) {
-    const avatar = home.locator('.lp-index-row').filter({ hasText: name }).locator('img');
+    const avatar = home.locator('.lp-library-index .lp-index-row').filter({ hasText: name }).locator('img');
     const icon = quick.getByRole('option', { name: new RegExp(name) }).locator('.quick-input-list-icon');
     const match = await icon.evaluate(async (element, source) => {
       const imageUrl = getComputedStyle(element).backgroundImage.slice(5, -2).replaceAll('\\"', '"');
@@ -333,6 +347,8 @@ export async function checkLaunchpadSearch({ page, language, hasAccountService, 
   assert.equal(await openCount(), previousOpens);
   const originalSize = page.viewportSize();
   await page.setViewportSize({ width: 420, height: originalSize.height });
+  await home.locator('.lp-sidebar').waitFor({state:'hidden'});
+  await home.locator('.lp-window-controls .lp-tool').click();
   await center.click(); await query.waitFor();
   const { x, width } = await quick.boundingBox();
   assert.ok(x >= 0 && x + width <= 420, 'the native picker stays within the compact window');
@@ -341,7 +357,7 @@ export async function checkLaunchpadSearch({ page, language, hasAccountService, 
   await page.keyboard.press('Escape');
   await page.setViewportSize(originalSize);
   await home.locator('#lp-tab-workbench').click();
-  const add = home.locator('#lp-page-workbench .lp-chat-actions .lp-chat-add');
+  const add = home.locator('.lp-sidebar .lp-chat-actions .lp-chat-add');
   const prompt = t('Add a project or folder by name or path', '按名称或路径添加项目或文件夹');
   await add.click();
   await query.waitFor();
@@ -371,45 +387,33 @@ export async function checkLaunchpadSearch({ page, language, hasAccountService, 
 
 export async function checkLaunchpadResources({ page, language, hasAccountService }) {
   const zh = language === 'zh-cn';
-  const header = page.locator('.studio-launchpad .lp-titlebar');
-  const resources = header.getByRole('group', { name: zh ? '资源' : 'Resources' });
-  const names = [zh ? '文档' : 'Documentation', 'GitHub', ...(hasAccountService ? [zh ? 'Web 控制台' : 'Web console'] : [])];
-  const buttons = names.map(name => resources.getByRole('button', { name, exact: true }));
-  const viewport = page.viewportSize();
-  const checkLabels = async (width, expanded) => {
-    await page.setViewportSize({ ...viewport, width });
-    for (const [i, button] of buttons.entries()) {
-      const label = button.locator('.lp-resource-label');
-      await label.waitFor({ state: expanded ? 'visible' : 'hidden' });
-      assert.equal(await button.getAttribute('title'), names[i]);
-      assert.ok(await button.locator('.codicon').isVisible());
-      if (expanded) {
-        assert.equal(await label.textContent(), names[i]);
-        assert.ok(await label.evaluate(el => el.scrollWidth <= el.clientWidth), `The label must fit at ${width}px`);
-      }
-    }
-    const [search, tools] = await Promise.all([header.locator('.lp-command-center').boundingBox(), resources.boundingBox()]);
-    assert.ok(search.x + search.width <= tools.x, `Resources overlap search at ${width}px`);
-  };
-  try {
-    await page.evaluate(() => window.placeWindowControls('right'));
-    await checkLabels(1680, true);
-    assert.equal(await resources.getByRole('button').count(), names.length);
-    await buttons[0].focus();
-    if (hasAccountService && !zh) await checkLabels(1280, false);
-    await checkLabels(768, false);
-    await checkLabels(360, false);
-    assert.ok(await buttons[0].evaluate(button => button === document.activeElement));
-    for (const button of buttons) { await button.click(); }
-    assert.deepEqual(await page.evaluate(() => window.actions.filter(([id]) => ['external', 'studio.openLaunchpadResource'].includes(id))), [
-      ['studio.openLaunchpadResource', 'docs'], ['external', 'https://github.com/steamharness/steamharness', true],
-      ...(hasAccountService ? [['studio.openLaunchpadResource', 'server']] : []),
-    ]);
-    await checkLabels(1680, true);
-  } finally {
-    await page.evaluate(() => window.placeWindowControls('left'));
-    await page.setViewportSize(viewport);
-  }
+  const sidebar = page.locator('.lp-sidebar');
+  const initial = page.viewportSize();
+  const toggle = page.locator('.lp-window-controls .lp-tool');
+  assert.equal(await sidebar.locator('.lp-resources').count(), 0);
+  assert.equal((await sidebar.boundingBox()).width, 296);
+  await sidebar.locator('[role=separator]').press('ArrowRight');
+  assert.equal((await sidebar.boundingBox()).width, 308);
+  await sidebar.locator('.lp-account').click();
+  const settings = page.frameLocator('.studio-launchpad-settings iframe, .webview-overlay-content iframe').first();
+  await settings.locator('[data-section=about]').click();
+  const links = settings.locator('.settings-resources');
+  await links.waitFor();
+  assert.deepEqual(await links.locator('button').allTextContents(), [zh ? '文档' : 'Documentation', 'GitHub', ...(hasAccountService ? [zh ? 'Web 控制台' : 'Web console'] : [])]);
+  assert.equal((await settings.locator('.settings-sidebar').boundingBox()).width, 308);
+  await page.locator('.studio-launchpad-app-close').click();
+  await sidebar.locator('[role=separator]').press('ArrowLeft');
+  await toggle.click();
+  await sidebar.waitFor({state:'hidden'});
+  await toggle.click();
+  await page.setViewportSize({width:360,height:660});
+  await sidebar.waitFor({state:'hidden'});
+  await toggle.click();
+  assert.ok(await sidebar.isVisible());
+  await page.keyboard.press('Escape');
+  await sidebar.waitFor({state:'hidden'});
+  await page.setViewportSize(initial);
+  await sidebar.waitFor();
 }
 
 export async function checkLibraryExperience({ page, language, hasAccountService, checkEditorSashes, checkProjectDrop, screenshot, loads }) {
@@ -421,19 +425,16 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   const checkActionsHidden=async()=>{
     for (const name of [createLabel,importLabel]) assert.equal(await home.getByRole('button',{name,exact:true}).count(),0);
   };
-  const header=home.locator('.lp-titlebar'), resources=header.getByRole('group',{name:t('Resources','资源')});
+  const header=home.locator('.lp-sidebar');
   const searchLabel=t('Search projects or commands','搜索项目或命令');
   const center=header.getByRole('button',{name:searchLabel,exact:true});
-  const settingsLabel=t('Settings','设置'), settingsButton=header.getByRole('button',{name:settingsLabel,exact:true});
+  const settingsLabel=t('Account and settings','账号与设置'), settingsButton=header.getByRole('button',{name:settingsLabel,exact:true});
   page.setDefaultTimeout(6000);
   await cards.first().waitFor();
-  assert.equal(await tab('library').getAttribute('aria-selected'), 'true');
-  assert.deepEqual(await header.locator('.lp-utilities > button').evaluateAll(buttons=>buttons.map(button=>button.getAttribute('aria-label'))), [
-    t('Studio notifications','Studio 通知'), settingsLabel, t('Studio account','Studio 账号'),
-  ]);
+  assert.equal(await tab('library').getAttribute('aria-current'), 'page');
   assert.equal(await settingsButton.getAttribute('title'),settingsLabel);
-  assert.deepEqual(await home.locator('.lp-navigation').getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.dataset.tab)),
-    ['store', 'library', 'community', 'profile', 'workbench']);
+  assert.deepEqual(await home.locator('.lp-tabs [data-tab]').evaluateAll(tabs => tabs.map(tab => tab.dataset.tab)),
+    ['store', 'library', 'community', 'profile']);
   assert.equal(await library.locator('[aria-selected=true]').count(), 0);
   assert.ok(await create.isDisabled()); assert.ok(await importProject.isEnabled());
   assert.deepEqual((await cards.locator('.lp-project-name').allTextContents()).slice(0, 3), ['Sample.code-workspace','Project 8','folder.code-workspace']);
@@ -447,15 +448,19 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   assert.ok(ratio>0.35 && ratio<0.5);
   assert.equal(await cards.filter({hasText:'Project 5'}).locator('.lp-art-file').count(),3);
   await page.evaluate(()=>{window.stopLaunchpad();window.delayProjects();window.startLaunchpad();});
+  await tab('library').click();
   await downloaded.getByText(t('Downloaded copy','下载副本')).waitFor();
   await page.evaluate(()=>window.activateProjects());
   await checkLaunchpadResources({ page, language, hasAccountService });
   const logo=await header.locator('.lp-brand img').boundingBox(), avatar=await header.locator('.lp-avatar').boundingBox();
-  assert.deepEqual([logo.width,logo.height,avatar.width,avatar.height],[36,36,32,32]);
+  assert.deepEqual([logo.width,logo.height,avatar.width,avatar.height],[23,23,26,26]);
   await checkEditorSashes(page,false);
   await library.locator('.lp-recent .lp-cover').evaluate(img => img.decode());
   await screenshot('library');
   const detail = library.locator('.lp-project-details'), row = name => library.locator('.lp-index').getByRole('button',{name,exact:true});
+  const openIndex = async () => {
+    if (await library.locator('.lp-library-index').isHidden()) await library.locator('.lp-library-name .lp-tool').click();
+  };
   const openCount = () => page.evaluate(()=>window.actions.filter(([id])=>id==='focus'||id==='open').length);
   // The workbench menu intentionally ignores mouseup for 100 ms after it first appears.
   const choose = (en,cn) => page.getByRole('menuitem',{name:t(en,cn),exact:true}).click({delay:150});
@@ -465,14 +470,15 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   if(hasAccountService){await productAction.click();assert.ok(await page.evaluate(()=>window.actions.some(([id,uri,key])=>id==='studio.runLibraryProjectAction' && uri.startsWith('file:') && key==='fixture')));}
   else {assert.equal(await productAction.count(),0);assert.equal(await page.evaluate(()=>window.actions.some(([id])=>id==='studio.listLibraryProjectActions')),false);}
   await checkActionsHidden();
+  await openIndex();
   assert.equal(await row('Project 8').getAttribute('aria-current'),'page');
   for (const text of [t('Development source','开发源码'),'1.2.0','/projects/Project 8','294b1eec-23fa-42cf-9fd3-2417f71c0570','Main workflow',t('Default','默认入口')]) await detail.getByText(text,{exact:true}).waitFor();
-  await row('Project 6').click({button:'right'}); await choose('Copy path','复制路径');
+  await openIndex(); await row('Project 6').click({button:'right'}); await choose('Copy path','复制路径');
   await page.waitForFunction(()=>window.actions.some(([id,path])=>id==='copy' && path==='/projects/Project 6'));
-  await row('Project 6').focus(); await page.keyboard.press('Shift+F10'); await choose('Show in file manager','在文件管理器中显示');
+  await openIndex(); await row('Project 6').focus(); await page.keyboard.press('Shift+F10'); await choose('Show in file manager','在文件管理器中显示');
   await page.waitForFunction(()=>window.actions.some(([id,path])=>id==='reveal' && path==='/projects/Project 6'));
-  await row('Project 6').click({button:'right'}); await choose('View details','查看详情'); await detail.getByText(t('Downloaded copy','下载副本')).waitFor();
-  await row('Project 8').press('Enter'); await page.evaluate(()=>window.editProject(23,true)); await detail.getByText(t('Unsaved','未保存')).waitFor();
+  await openIndex(); await row('Project 6').click({button:'right'}); await choose('View details','查看详情'); await detail.getByText(t('Downloaded copy','下载副本')).waitFor();
+  await openIndex(); await row('Project 8').press('Enter'); await page.evaluate(()=>window.editProject(23,true)); await detail.getByText(t('Unsaved','未保存')).waitFor();
   await page.evaluate(()=>window.editProject(23,false)); await detail.getByText(t('Open','已打开'),{exact:true}).waitFor();
   assert.equal(await openCount(),before,'browsing the library must not open or focus a project');
   if (hasAccountService) await productAction.waitFor();
@@ -495,17 +501,17 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   await library.locator('.lp-recent .lp-library-card').first().click(); await detail.getByText(t('Workspace','工作区'),{exact:true}).waitFor();
   assert.equal(await openCount(),before+3);
   await detail.getByRole('button',{name:t('Open in new window','在新窗口打开')}).click(); assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),['open','workspaceUri',true]);
-  await row('folder.code-workspace').click(); await detail.getByRole('button',{name:t('Run project (IDE)','运行项目（IDE）'),exact:true}).click();
+  await openIndex(); await row('folder.code-workspace').click(); await detail.getByRole('button',{name:t('Run project (IDE)','运行项目（IDE）'),exact:true}).click();
   await expectEntry('/projects/folder.code-workspace',{});
-  await row('Project 4').click(); await detail.getByText(t('Release package','发行包')).waitFor();
+  await openIndex(); await row('Project 4').click(); await detail.getByText(t('Release package','发行包')).waitFor();
   await checkProjectActions(detail, t, hasAccountService, 'Steam', true, false, true);
   await detail.getByRole('button',{name:t('Run project (Steam)','运行项目（Steam）'),exact:true}).click();
   await expectEntry('/projects/Project 4',{});
   await detail.getByRole('button',{name:`${t('Open entry','打开入口')}: Release board`,exact:true}).click(); await expectEntry('/projects/Project 4',{entryId:'board'});
-  await row('Project 1').click(); await row('Project 1').click({button:'right'}); await choose('Remove from history…','移除打开记录…');
-  await page.locator('.native-message').getByRole('button',{name:t('Remove record','移除记录'),exact:true}).click();
+  await openIndex(); await row('Project 1').click(); await openIndex(); await row('Project 1').click({button:'right'}); await choose('Remove from history…','移除打开记录…');
+  await page.locator('.lp-dialog').getByRole('button',{name:t('Remove record','移除记录'),exact:true}).click();
   await cards.first().waitFor(); await row('Project 1').waitFor({state:'detached'}); assert.equal(await detail.count(),0);
-  const find = library.getByRole('searchbox'); await find.fill('Project 8'); assert.equal(await cards.count(),1);
+  const find = library.locator('.lp-query'); await find.fill('Project 8'); assert.equal(await cards.count(),1);
   await tab('community').click(); await home.getByText(t('Coming soon','暂未开放')).waitFor();
   await checkActionsHidden();
   await tab('library').click(); assert.equal(await find.inputValue(),'Project 8'); await find.fill('');
@@ -544,7 +550,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   await checkStoreExperience({page,t,hasAccountService,screenshot});
   await checkActionsHidden();
   await tab('profile').click(); await checkActionsHidden();
-  assert.ok(await center.getByText(searchLabel, { exact:true }).isVisible());
+  assert.ok(await center.isVisible());
   await checkLaunchpadSearch({ page, language, hasAccountService, screenshot });
   await tab('library').click(); await home.getByRole('button',{name:t('Open project…','打开项目…'),exact:true}).click();
   await home.getByRole('button',{name:t('Open folder…','打开文件夹…')}).click();
@@ -555,20 +561,37 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   await create.click(); await page.getByRole('dialog').waitFor();
   assert.equal(await page.getByRole('dialog').locator('input[name="projectType"][value="link"]').count(), 0);
   await page.keyboard.press('Escape');
+  const modal = page.locator('.lp-dialog');
   const chooseLocal = async () => {
     await importProject.click();
-    if (hasAccountService) await page.locator('.quick-input-widget').getByRole('option', { name: new RegExp(t('Local import','本地导入')) }).click();
+    await modal.getByRole('button',{name:t('Add folder','添加文件夹')}).click();
+    if (await modal.locator('.lp-import-folder').count()) await modal.locator('.lp-primary').click();
+    else await page.keyboard.press('Escape');
   };
   if (hasAccountService) {
     await importProject.click();
-    const modes = page.locator('.quick-input-widget');
-    await modes.getByRole('option', { name: new RegExp(t('Local import','本地导入')) }).waitFor();
-    await modes.getByRole('option', { name: new RegExp(t('Link import','链接导入')) }).click();
+    await screenshot('import');
+    await modal.getByRole('button',{name:t('Share link','分享链接')}).click();
+    await modal.locator('input').fill('invalid');
+    await modal.locator('.lp-primary').click();
+    await modal.getByRole('alert').waitFor();
+    await modal.locator('input').fill('https://example.test/projects/demo');
+    await modal.locator('.lp-primary').click();
     await page.waitForFunction(() => window.actions.some(([id]) => id === 'studio.importProjectFromLink'));
   }
+  await page.evaluate(()=>{ window.selectedPaths=['/projects/One','/projects/Two','/projects/One']; });
+  await importProject.click();
+  await modal.getByRole('button',{name:t('Add folder','添加文件夹')}).click();
+  const selected = modal.locator('.lp-import-folder');
+  assert.equal(await selected.count(), 2);
+  await selected.first().getByRole('button').click();
+  assert.equal(await selected.count(), 1);
+  await modal.locator('.lp-dismiss').click();
+  assert.equal(await page.evaluate(()=>window.actions.some(([id])=>id==='import')),false);
+  await page.evaluate(()=>{ window.selectedPaths=undefined; });
   const oldOpens=await openCount(); await find.fill('no matching folder'); await chooseLocal();
   assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id])=>id==='pickPaths').at(-1)[1]),{
-    title:importLabel,openLabel:t('Import','导入'),canSelectFolders:true,canSelectFiles:false,canSelectMany:true,availableFileSystems:['file']});
+    title:importLabel,openLabel:t('Add','添加'),canSelectFolders:true,canSelectFiles:false,canSelectMany:true,availableFileSystems:['file']});
   assert.equal(await find.inputValue(),'no matching folder'); assert.equal(await page.evaluate(()=>window.actions.some(([id])=>id==='import')),false);
   await page.evaluate(()=>{
     window.selectedPaths=['/projects/Imported folder'];window.delayHistory=true;
@@ -608,7 +631,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
     await latest.getByText('Team: Review the plan').waitFor();
     assert.equal(await home.locator('.lp-chat-launch').count(), 0);
     await page.evaluate(()=>window.imError='offline'); await latest.click();
-    const warning=page.locator('.native-message'); await warning.getByText(/offline/).waitFor(); await warning.getByRole('button').click();
+    const warning=page.locator('.lp-dialog'); await warning.getByText(/offline/).waitFor(); await warning.locator('.lp-primary').click();
     assert.equal(await page.locator('.part.editor').isVisible(),false); assert.equal(page.context().pages().length,1);
     await page.evaluate(()=>{window.imError='';window.socialFailure='unsupported';window.socialGate=new Promise(resolve=>window.resumeSocial=resolve);});
     await tab('profile').click(); const profile=home.locator('#lp-page-profile');
@@ -651,7 +674,6 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   await tab('library').click();
   for (const width of [768,480,360]) {
     await page.setViewportSize({width,height:640}); assert.ok(await find.isVisible());
-    for (const button of await resources.getByRole('button').all()) { await button.click({ trial: true }); }
     await importProject.click({trial:true}); await create.click({trial:true});
     const overflow=await home.evaluate(el=>[el.scrollWidth,el.clientWidth,Array.from(el.querySelectorAll('*')).filter(c=>{if(c.getBoundingClientRect().right<=innerWidth)return false;for(let p=c.parentElement;p&&p!==el;p=p.parentElement)if(/hidden|scroll|auto|clip/.test(getComputedStyle(p).overflowX))return false;return true;}).map(c=>[c.className,c.textContent.slice(0,40)])]);
     assert.ok(overflow[0]<=overflow[1],`overflow at ${width}: ${JSON.stringify(overflow)}`);
@@ -661,20 +683,17 @@ export async function checkLibraryExperience({ page, language, hasAccountService
     for (const side of ['right','left']) {
       await page.evaluate(side=>window.placeWindowControls(side),side);
       const controls=page.locator('.window-controls-container'), nativeBox=await controls.boundingBox();
-      const edge=await header.locator(side==='left'?'.lp-brand img':'.lp-account').boundingBox();
+      const edge=await home.locator('.lp-window-controls .lp-tool').boundingBox();
       assert.ok(side==='left'?edge.x>=nativeBox.x+nativeBox.width:edge.x+edge.width<=nativeBox.x,`header must clear ${side} window controls at ${width}px`);
-      const [brand, search, tools] = await Promise.all([header.locator('.lp-brand').boundingBox(), center.boundingBox(), resources.boundingBox()]);
-      assert.ok(search.width >= 24 && brand.x + brand.width <= search.x && search.x + search.width <= tools.x, `command center overlaps at ${width} with ${side} controls`);
-      if (width >= 768) assert.ok(Math.abs(search.x + search.width / 2 - width / 2) <= 1, `command center is not centered at ${width} with ${side} controls`);
       await controls.click({trial:true});
-      for (const button of await header.getByRole('button').all()) await button.click({trial:true});
+      await home.locator('.lp-window-controls .lp-tool').click({trial:true});
     }
   }
   await create.hover(); assert.notEqual(await create.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)'); await page.mouse.move(0,0);
   await screenshot('narrow');
   await cards.filter({hasText:'Project 8'}).click(); await checkProjectActions(detail, t, hasAccountService, 'open', true, true);
   assert.ok(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
-  await detail.getByText(t('Default','默认入口')).scrollIntoViewIfNeeded(); await tab('library').click();
+  await detail.getByText(t('Default','默认入口')).scrollIntoViewIfNeeded(); await home.locator('.lp-window-controls .lp-tool').click(); await tab('library').click();
   await page.evaluate(()=>{window.closeProject();window.clearHistory();}); await cards.first().waitFor({state:'detached'});
   await library.locator('.lp-empty').waitFor(); await checkProjectDrop(page,language);
   assert.ok(!await page.evaluate(()=>window.actions.some(([id])=>id==='studio.internalEnterIdeMode'||id==='studio.builtinIm.focus')));

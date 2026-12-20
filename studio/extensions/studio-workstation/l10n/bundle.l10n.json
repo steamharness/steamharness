@@ -1048,6 +1048,7 @@
   "Choose when edited files are saved automatically.": "Choose when edited files are saved automatically.",
   "Control how long lines wrap in the editor.": "Control how long lines wrap in the editor.",
   "Display language": "Display language",
+  "Web console": "Web console",
   "Documentation": "Documentation",
   "Editor font size in pixels.": "Editor font size in pixels.",
   "Enter a valid value for {0}.": "Enter a valid value for {0}.",

@@ -1048,6 +1048,7 @@
   "Choose when edited files are saved automatically.": "选择何时自动保存已编辑的文件。",
   "Control how long lines wrap in the editor.": "设置编辑器中长行的换行方式。",
   "Display language": "显示语言",
+  "Web console": "Web 控制台",
   "Documentation": "文档",
   "Editor font size in pixels.": "编辑器字号，单位为像素。",
   "Enter a valid value for {0}.": "请为“{0}”输入有效值。",

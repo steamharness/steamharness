@@ -84,8 +84,10 @@ async function checkPublishedIdentity(page) {
   assert.ok(scrolledToLast, 'the last same-width recent card is reachable by scrolling');
   await page.setViewportSize({ width: 1040, height: 700 });
   const standardWidth = (await card.boundingBox()).width;
+  await page.locator('.lp-library-name .lp-tool').click();
   const toggle = page.locator('.lp-variants-toggle');
   await toggle.click();
+  await page.locator('.lp-library-name .lp-tool').click();
   assert.equal((await toggle.boundingBox()).height, 29);
   assert.equal(await toggle.locator('.lp-project-name').evaluate(el => getComputedStyle(el).fontWeight), '400');
   const children = page.locator('.lp-index-children .lp-index-row');
@@ -96,6 +98,7 @@ async function checkPublishedIdentity(page) {
   assert.equal(await page.locator('.lp-group .lp-library-card').first().locator('.lp-art-stack img').count(), 1);
   assert.equal(await toggle.locator('.lp-project-name').innerText(), 'Published bot');
   assert.equal(await page.locator('.lp-group .lp-library-card').count(), 2);
+  await page.keyboard.press('Escape');
   const filters = page.getByRole('group', { name: 'Filter this group' });
   assert.equal(await page.getByRole('button', { name: 'Folders', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Back to library' }).count(), 0);

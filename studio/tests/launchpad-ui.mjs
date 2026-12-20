@@ -730,7 +730,7 @@ async function checkEditorSashes(page, visible) {
 }
 async function checkProjectDrop(page, language) {
   const home=page.locator('.studio-launchpad'), title=home.locator('.lp-library-heading h1'), hint=page.locator('.lp-project-drop');
-  const warning=page.locator('.native-message');
+  const warning=page.locator('.lp-dialog');
   const count=await page.evaluate(()=>window.openRequests.length);
   const fileTransfer=names=>page.evaluateHandle(names=>{
     const transfer=new DataTransfer();
@@ -758,6 +758,7 @@ async function checkProjectDrop(page, language) {
   assert.equal(await hint.isVisible(),false);
   assert.ok(await home.isVisible(),'importing a dropped folder leaves the launchpad resident');
 
+  if (await home.locator('.lp-sidebar').isHidden()) await home.locator('.lp-window-controls .lp-tool').click();
   await home.locator('#lp-tab-community').click();
   const batch=await fileTransfer(['Batch A','notes.txt','Batch B','Batch A']); await home.dispatchEvent('drop',{dataTransfer:batch});
   await home.locator('.lp-all .lp-library-card').filter({hasText:'Batch B'}).waitFor();
@@ -772,12 +773,13 @@ async function checkProjectDrop(page, language) {
   await home.dispatchEvent('drop',{dataTransfer:file});
   await warning.waitFor();
   assert.ok((await warning.textContent()).includes(language==='zh-cn'?'没有可导入的项目文件夹':'No project folders could be imported'));
-  await warning.getByRole('button').click();
+  await warning.locator('.lp-primary').click();
   assert.equal(await page.evaluate(()=>window.openRequests.length),count,'dropping folders, links or regular files never opens an editor');
 }
 
 async function checkProjectStatusGuide(page, language) {
   const zh = language === 'zh-cn';
+  await page.locator('.lp-library-name .lp-tool').click();
   const heading = page.locator('#lp-page-library .lp-rail-heading');
   const help = heading.getByRole('button', { name: zh ? '项目状态说明' : 'Project status guide' });
   const guide = page.locator('.monaco-hover .lp-status-guide');
@@ -794,10 +796,15 @@ async function checkProjectStatusGuide(page, language) {
   await guide.waitFor();
   await page.keyboard.press('Escape');
   await guide.waitFor({ state: 'hidden' });
+  await page.locator('.lp-library-name .lp-tool').click();
   const viewport = page.viewportSize();
   await page.setViewportSize({ ...viewport, width: 680 });
   assert.equal(await help.isVisible(), false, 'do not show the legend when the project index is hidden');
   await page.setViewportSize(viewport);
+}
+
+async function showLibraryIndex(page) {
+  if (await page.locator('.lp-library-index').isHidden()) await page.locator('.lp-library-name .lp-tool').click();
 }
 
 async function checkIndexPinOverlay(page, row) {
@@ -849,6 +856,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
   const row = index.getByRole('button', { name, exact: true });
   const cards = library.locator('.lp-builtins');
   const builtinToggle = index.locator('.lp-section-toggle');
+  await showLibraryIndex(page);
   await builtinToggle.waitFor();
   assert.equal(await builtinToggle.getAttribute('aria-expanded'), 'false');
   await builtinToggle.click();
@@ -871,6 +879,8 @@ async function checkBuiltinProjects(page, language, screenshot) {
     await checkIndexPinOverlay(page, linked);
   }
   await folder.click();
+  await showLibraryIndex(page);
+  await folder.hover();
   await library.getByRole('button', {name:t('Pin: Project 5','固定: Project 5'),exact:true}).click();
   const pins = library.getByRole('region', {name:t('Pinned','已固定'),exact:true});
   await pins.getByRole('button', {name:'Project 5',exact:true}).waitFor();
@@ -883,6 +893,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
   await page.getByRole('menuitem', {name:t('Unpin','取消固定'),exact:true}).click({delay:150});
   await pins.waitFor({state:'detached'});
   await page.locator('#lp-tab-library').click();
+  await showLibraryIndex(page);
   await folder.waitFor();
   await screenshot();
 
@@ -898,6 +909,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
   await library.getByRole('button', { name: t('Installed', '已安装'), exact: true }).click();
   await cards.getByText(name, { exact: true }).waitFor();
 
+  await showLibraryIndex(page);
   await row.click({ button: 'right' });
   const menu = page.getByRole('menu');
   const reveal = t('Show in file manager', '在文件管理器中显示');
@@ -944,6 +956,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
 
   await page.setViewportSize(viewport);
   await page.evaluate(() => window.clearHistory());
+  await showLibraryIndex(page);
   await row.waitFor();
   assert.ok(await row.isVisible());
   assert.equal(await page.evaluate(() => window.actions.some(([id]) => id === 'forget')), false);
@@ -983,7 +996,9 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
     const more = page.locator('.lp-detail-actions').getByRole('button', { name: t('Project actions', '项目操作'), exact: true });
     const switched = page.getByRole('menuitem', { name: t('Switch to window', '切换到项目窗口'), exact: true });
     const switchWindow = () => page.locator('.lp-detail-actions').getByRole('button', { name: t('Switch to window', '切换到项目窗口'), exact: true }).click();
+    await showLibraryIndex(page);
     await row.click();
+    await showLibraryIndex(page);
     await page.evaluate(() => {
       window.publishProjectScope(false, 'a'.repeat(64), ['/projects/account-project', '/projects/another/account-project']);
       window.setScopedProjectWindow(70, 'b'.repeat(64), true);
@@ -999,6 +1014,7 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
     assert.ok(await row.isHidden());
     await page.locator('.lp-detail-facts').getByText(t('Open', '已打开'), { exact: true }).waitFor();
     await variants.press('Enter');
+    await showLibraryIndex(page);
     await dot.waitFor();
     assert.equal(await row.getAttribute('aria-description'), t('Open', '已打开'));
     assert.notEqual(await sameName.getAttribute('aria-label'), await row.getAttribute('aria-label'));
@@ -1038,7 +1054,9 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
       window.updateAccount({ scopeKey: 'b'.repeat(64), workspaceOwner: 'b'.repeat(64) });
       window.publishProjectScope(false, 'b'.repeat(64));
     });
+    await showLibraryIndex(page);
     await dot.waitFor();
+    await page.keyboard.press('Escape');
     await switchWindow();
     await page.waitForFunction(() => window.actions.some(([action, id]) => action === 'focus' && id === 70));
     await page.evaluate(() => {
@@ -1047,7 +1065,8 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
       window.setScopedProjectWindow(74, 'a'.repeat(64), true, path);
       window.setScopedProjectWindow(75, 'b'.repeat(64), true, path);
     });
-    const bot = page.getByRole('button', { name: 'Scoped Folder Bot', exact: true });
+    await showLibraryIndex(page);
+    const bot = page.locator('.lp-library-index').getByRole('button', { name: 'Scoped Folder Bot', exact: true });
     const botDot = bot.locator('.lp-index-dot-open');
     await botDot.waitFor();
     await bot.click();
@@ -1177,10 +1196,10 @@ try {
       window.vscode={ipcRenderer:{on:(id,fn)=>window.events[id]=fn,removeListener:id=>delete window.events[id]},
         webUtils:{getPathForFile:file=>'/projects/'+file.name}};
     },{language,hasAccountService,coverBytes:coverBytes.toString('base64'),coverName,store:storeFixture(language==='zh-cn'),projectCommandLabels:projectCommandLabels[language]});
-    if (hasAccountService) {
+    {
       const localization = JSON.stringify({locale:language,bundle:language==='zh-cn'?chinese:{}}).replace(/</g,'\\u003c');
       const html = `<!doctype html><html lang="${language}"><head><style>${settingsThemeCss(light?'light':'dark')}\n${settingsCss}\n${iconCss}</style></head>
-        <body data-platform="true" data-launchpad="true"><main id="account-app"></main><script id="studio-localization" type="application/json">${localization}</script><script src="/settings-fixture.js"></script></body></html>`;
+        <body data-platform="${hasAccountService}" data-launchpad="true"><main id="account-app"></main><script id="studio-localization" type="application/json">${localization}</script><script src="/settings-fixture.js"></script></body></html>`;
       const snapshot = {...settingsFixture(language),workspaceAvailable:false};
       await page.evaluate(({html,snapshot})=>{window.settingsHtml=html;window.settingsSnapshot=snapshot;},{html,snapshot});
     }
@@ -1212,9 +1231,12 @@ try {
     await page.locator('.studio-launchpad').waitFor({timeout:5000}).catch(error=>{throw new Error(errors.join('\n') || error.message);});
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'the splash leaves as soon as the launchpad renders');
     assert.equal(await page.evaluate(() => typeof window.resumeHistory), 'function', 'history has not returned at handoff');
+    assert.ok(await page.locator('#lp-page-workbench').isVisible());
+    await page.locator('#lp-tab-library').click();
     if (reloadOnly) {
+      await page.locator('.lp-library-name .lp-tool').click();
       page.setDefaultTimeout(6000);
-      const index=page.locator('.lp-index');
+      const index=page.locator('.lp-library-index .lp-index');
       await index.locator('.lp-remote-preview').waitFor();
       await page.evaluate(async () => {
         await document.fonts.ready;
@@ -1248,10 +1270,11 @@ try {
       console.log(stem+': stable sidebar throughout cached preview, account history, native windows, remote projects and Bot catalogue'); continue;
     }
     if (previewOnly) {
-      const row = name => page.locator('.lp-index-row').getByText(name,{exact:true});
+      await showLibraryIndex(page);
+      const row = name => page.locator('.lp-library-index .lp-index-row').getByText(name,{exact:true});
       const title = hasAccountService ? 'Cached Store title' : 'Cached account-project';
       await row(title).waitFor();
-      const header = page.locator('.lp-utilities');
+      const header = page.locator('.lp-sidebar');
       const dot = header.locator('.lp-has-unread');
       if (hasAccountService) {
         await page.waitForFunction(() => document.querySelector('.lp-account img')?.naturalWidth > 0);
@@ -1270,12 +1293,13 @@ try {
       assert.equal(await page.locator('.lp-library-loading').isVisible(),false);
       assert.equal(await page.locator('.lp-index-dot-open, .lp-index-dot-running').count(),0);
       await page.locator('.lp-library .lp-query').fill('Cached');
+      await showLibraryIndex(page);
       await row(title).click();
       const open = page.locator('.lp-project-details button[data-key^="open:"]');
       await open.evaluate(b => { b.click(); b.click(); });
-      await row('Cached removed').click(); await open.click();
+      await showLibraryIndex(page); await row('Cached removed').click(); await open.click();
       await page.evaluate(() => { window.holdPreviewOpen = true; });
-      await row('Cached switch').click(); await open.click();
+      await showLibraryIndex(page); await row('Cached switch').click(); await open.click();
       assert.equal(await page.evaluate(() => window.openRequests.length),0);
       await page.evaluate(() => {
         const { owner } = window.previewHint;
@@ -1292,6 +1316,7 @@ try {
       await row('Cached removed').waitFor({state:'detached'});
       assert.equal(await page.evaluate(() => window.readLibraryCache().recent.some(p=>p.name==='Cached removed')),false);
       const library = page.locator('.lp-library');
+      await page.locator('#lp-tab-library').click();
       await library.locator('.lp-query').fill('');
       const label = (en, zh) => language === 'zh-cn' ? zh : en;
       const create = library.getByRole('button',{name:label('New project','新建项目'),exact:true});
@@ -1301,9 +1326,11 @@ try {
       await create.click(); await page.getByRole('dialog').waitFor(); await page.keyboard.press('Escape');
       await page.evaluate(()=>{window.selectedPaths=['/projects/Imported folder'];});
       await importProject.click();
-      if (hasAccountService) { await page.getByRole('option',{name:new RegExp(label('Local import','本地导入'))}).click(); }
+      await page.locator('.lp-dialog').getByRole('button',{name:label('Add folder','添加文件夹')}).click();
+      await page.locator('.lp-dialog .lp-primary').click();
       await library.getByRole('heading',{name:'Imported folder',exact:true}).waitFor();
       assert.equal(await page.evaluate(()=>window.actions.findLast(([id])=>id==='studio.internalEditWorkspaceHistory')[1] === window.previewHint.owner),true);
+      await showLibraryIndex(page);
       await row(hasAccountService ? title : 'Account project').click();
       await library.getByRole('button',{name:label('Run project (IDE)','运行项目（IDE）'),exact:true}).click();
       await page.waitForFunction(()=>window.openRequests.length===2 && window.openRequests[1].studioProjectEntry);
@@ -1343,11 +1370,20 @@ try {
     if (resourcesOnly) {
       page.setDefaultTimeout(6000);
       await page.evaluate(() => window.activateProjects());
+      await page.locator('#lp-tab-workbench').click();
+      await page.locator('.lp-chat-tree > p').waitFor({state:'hidden'});
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-home.png',proof))});
+      await page.locator('#lp-tab-library').click();
+      await page.locator('.lp-location .lp-current-page').getByText(language === 'zh-cn' ? '仓库' : 'Library').waitFor();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-library.png',proof))});
+      await page.locator('.lp-library-actions .lp-outline').click();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-import.png',proof))});
+      await page.keyboard.press('Escape');
       await checkLaunchpadResources({ page, language, hasAccountService });
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();
-      console.log(`${stem}: resource labels, compact layout, keyboard focus and actions passed`);
+      console.log(`${stem}: persistent sidebar, drawer and About resources passed`);
       continue;
     }
     if (storeOnly) {
@@ -1363,7 +1399,7 @@ try {
     if (searchOnly) {
       page.setDefaultTimeout(6000);
       await page.evaluate(() => window.activateProjects());
-      await page.locator('.lp-index-row').getByText('Project 8', { exact: true }).waitFor();
+      await page.locator('.lp-library-index .lp-index-row').getByText('Project 8', { exact: true }).waitFor({state:'attached'});
       const screenshot = name => page.screenshot({ path: fileURLToPath(new URL(`${stem}-${name}.png`, proof)) });
       await checkLaunchpadSearch({ page, language, hasAccountService, screenshot });
       await checkProjectWindowActions(page, language, hasAccountService, screenshot);

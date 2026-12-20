@@ -310,3 +310,21 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
   .run-options select { max-width: 120px; }
   .param-action { max-width: 190px; }
 }
+
+/* Dialog shells in Studio-owned webviews. */
+body dialog[open] {
+  box-sizing: border-box;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+  border-radius: 20px;
+  color: var(--vscode-foreground);
+  background: color-mix(in srgb, var(--vscode-editor-background) 92%, var(--vscode-foreground));
+  box-shadow: 0 12px 48px #0003;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 28px);
+  user-select: text;
+}
+body dialog[open]::backdrop { background: #0004; }
+body dialog[open] :is(input:not([type=checkbox],[type=radio]), textarea, select) { border-radius: 9px; padding: 8px 10px; min-width: 0; }
+body dialog[open] button { border-radius: 8px; }
+body dialog[open] button.primary { color: var(--vscode-editor-background); background: var(--vscode-editor-foreground); }
+body dialog[open] :focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }

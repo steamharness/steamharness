@@ -53,7 +53,7 @@ export async function checkStoreExperience({ page, t, hasAccountService }) {
   const title = t('SteamHarness Store', 'SteamHarness 商店');
   if (hasAccountService) await page.evaluate(() => { window.storeFailure = true; });
   await tab.click();
-  assert.equal(await tab.getAttribute('aria-selected'), 'true');
+  assert.equal(await tab.getAttribute('aria-current'), 'page');
   const panel = home.locator('#lp-page-store');
   if (!hasAccountService) {
     await panel.getByRole('heading', { name: t('Built-in catalog', '内置目录') }).waitFor();

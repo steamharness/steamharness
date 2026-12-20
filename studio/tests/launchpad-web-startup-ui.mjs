@@ -36,7 +36,9 @@ const history={onDidChangeRecentlyOpened:Event.None,async getRecentlyOpened(){re
 const files={async stat(){return {isDirectory:true};}};
 const host={async openWindow(entries){window.openedAt=performance.now();window.opened=entries[0].folderUri.path;}};
 const notify={error(e){throw e;}}, hover={setupDelayedHover:()=>({dispose(){}})};
-const ui=new StudioWebLaunchpad(authority,notices,start,{mainContainer:document.querySelector('main')},commands,host,{}, {},files,history,{getUriLabel:u=>u.path},notify,{}, {}, {},hover,{}, {}, {}, {},new InMemoryStorageService(), {});
+window.previous=${!!previous};
+const ui=new StudioWebLaunchpad(authority,notices,start,{mainContainer:document.querySelector('main')},commands,host,{}, {},files,history,{getUriLabel:u=>u.path},notify,...(window.previous ? [{}] : []), {}, {},hover,{}, {}, {}, {},new InMemoryStorageService(), {});
+if(!window.previous)document.querySelector('#lp-tab-library').click();
 window.stop=()=>ui.dispose();
 ` }, tsconfig: `${kernel}src/tsconfig.json`, bundle:true, write:false, platform:'browser', format:'iife', loader:{'.css':'empty'},
   plugins: previous ? [{name:'baseline',setup(b){b.onLoad({filter:/studioWebLaunchpad\.ts$/},async () => ({loader:'ts',contents:await readFile(previous,'utf8')}));}}] : [] });
@@ -65,6 +67,7 @@ try {
     if(!previous){assert.ok(metrics.open<metrics.done,JSON.stringify(metrics));assert.deepEqual(metrics.inspected,[['file:///unknown']]);
       await page.evaluate(()=>{otherState();otherState();});await page.waitForTimeout(180);
       assert.equal(await page.evaluate(()=>calls.filter(([id])=>id==='studio.internalDetectProjectTypes').length),1);
+      await page.locator('.lp-library-name .lp-tool').click();
       await page.locator('[data-key="index:vscode-remote://fixture/known"]').hover();
       await page.locator('[data-key="pin:vscode-remote://fixture/known"]').click();
       const pins=page.locator('.lp-index-pinned'); await pins.getByRole('button',{name:'Known Bot',exact:true}).waitFor();

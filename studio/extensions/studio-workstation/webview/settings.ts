@@ -87,7 +87,11 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
               </div>
             </div>
           </section>
-          <button type="button" class="secondary" data-settings-action="documentation">${t('Documentation')}</button>
+          <div class="settings-resources">
+            <button type="button" class="secondary" data-settings-action="documentation"><span class="codicon codicon-book"></span>${t('Documentation')}</button>
+            <button type="button" class="secondary" data-settings-action="github"><span class="codicon codicon-github"></span>GitHub</button>
+            ${platform ? `<button type="button" class="secondary" data-settings-action="server"><span class="codicon codicon-link-external"></span>${t('Web console')}</button>` : ''}
+          </div>
         </div></section>
         <div id="settings-no-results" class="settings-empty" hidden><p>${t('No matching settings')}</p>${launchpad ? '' : `<p class="muted">${t('Other editor and extension settings are available in settings JSON.')}</p><button type="button" class="secondary" data-settings-action="json-current">${t('Open settings JSON')}</button>`}</div>
       </section>
@@ -567,6 +571,8 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       view.target = snapshot?.target;
       sidebar.update(snapshot?.sidebar);
       renderSettings(); renderNavigation();
+    } else if (message.type === 'settings-sidebar-width' && launchpad && Number.isFinite(message.width)) {
+      root.style.setProperty('--studio-sidebar-width', Math.max(252, Math.min(420, message.width)) + 'px');
     } else if (message.type === 'settings-sidebar-state') {
       if (snapshot) snapshot.sidebar = message.state;
       sidebar.update(message.state, message.done, message.error);

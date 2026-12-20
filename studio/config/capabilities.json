@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "launchpadWorkbench": { "types": ["bot", "workflow", "kanban", "folder"], "manualMembership": true, "inlinePicker": true, "commandCenterPicker": true, "includeBuiltinsByDefault": true, "visibleConversations": 5, "visibleRuns": 5, "steamFolderBrowser": true, "filePreview": true },
+  "launchpadWorkbench": { "types": ["bot", "workflow", "kanban", "folder"], "manualMembership": true, "inlinePicker": true, "commandCenterPicker": true, "includeBuiltinsByDefault": true, "visibleConversations": 5, "visibleRuns": 5, "defaultHome": true, "persistentSidebar": true, "restoreSelection": true, "recentHistory": 10, "importReview": true, "steamFolderBrowser": true, "filePreview": true },
   "projectWindowActions": [
     "studio.library.open",
     "studio.library.openInNewWindow"

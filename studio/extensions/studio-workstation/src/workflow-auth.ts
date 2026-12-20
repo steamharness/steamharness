@@ -196,6 +196,8 @@ export class AccountController implements vscode.Disposable {
         if (resource === 'docs') {
           const { docs } = publicServiceUrls(this.platform ? serviceChannelFromServerUrl(server) ?? studioAuthChannel : studioAuthChannel);
           await vscode.env.openExternal(vscode.Uri.parse(docs));
+        } else if (resource === 'github') {
+          await vscode.env.openExternal(vscode.Uri.parse('https://github.com/steamharness/steamharness'));
         } else if (resource === 'server' && this.platform) {
           await vscode.env.openExternal(vscode.Uri.parse(normalizeProjectServerUrl(server)));
         }
@@ -985,8 +987,8 @@ export class AccountController implements vscode.Disposable {
           if (!this.launchpad && Object.hasOwn(commands, message.action)) { await vscode.commands.executeCommand(commands[message.action]); }
           else if (message.action === 'notification-settings' && this.hasDesktopNotifications) {
             if (!await vscode.commands.executeCommand<boolean>('studio.internalOpenNotificationSettings')) throw new Error('Notification settings unavailable');
-          } else if (message.action === 'documentation') {
-            await vscode.env.openExternal(vscode.Uri.parse(publicServiceUrls(serviceChannelFromServerUrl(this.getState().serverUrl) ?? 'main').docs));
+          } else if (message.action === 'documentation' || message.action === 'github' || message.action === 'server') {
+            await vscode.commands.executeCommand('studio.openLaunchpadResource', message.action === 'documentation' ? 'docs' : message.action);
           }
         } catch { await panel.webview.postMessage({ type: 'settings-error', message: t('Unable to complete settings action.') }); }
         return;
