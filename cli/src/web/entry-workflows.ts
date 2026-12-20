@@ -22,7 +22,8 @@ export async function workflowInput(project: Project, runtime: Runtime, operatio
 /** Reuses the entry's native controller, journal and execution lease. */
 export class EntryWorkflows {
   private readonly pending = new Map<string, { signature: string; result: Promise<unknown> }>();
-  constructor(private readonly controller: Controller, private readonly project: Project, private readonly runtime: Runtime) {}
+  constructor(private readonly controller: Controller, private readonly project: Project, private readonly runtime: Runtime,
+    private readonly localCopy?:string) {}
   private summary(run: RunRecord) {
     return { id: run.id, title: run.title, entrypointId: run.entrypointId, status: run.status, createdAt: run.createdAt,
       updatedAt: run.updatedAt, total: run.outputSummary?.total ?? run.items.length, revision: run.outputSummary?.revision ?? run.updatedAt, error: run.error,
@@ -45,8 +46,8 @@ export class EntryWorkflows {
     validateWorkflowCall(input);
     if (input.entryId !== this.project.entryId) throw new Error('Workflow entry identity changed.');
     if (readOnly && !['list', 'snapshot', 'page', 'timeline', 'file'].includes(String(input.action))) throw new Error('Read-only views cannot control a Workflow.');
-    const visible = (run:RunRecord) => !bindingId || ((!access || run.historyCopy === access.targetCopy)
-      && (run.entryRequest?.bindingId === bindingId || access?.allow.includes('readAllHistory')));
+    const visible = (run:RunRecord) => (!this.localCopy || run.historyCopy === this.localCopy) && (!bindingId
+      || ((!access || run.historyCopy === access.targetCopy) && (run.entryRequest?.bindingId === bindingId || access?.allow.includes('readAllHistory'))));
     const summary = (run:RunRecord) => {
       const state = this.summary(run);
       if (!access) return state;
@@ -100,7 +101,7 @@ export class EntryWorkflows {
     }
     const run = this.controller.runs.find(run => run.id === input.runId);
     const foreign = bindingId && run?.entryRequest?.bindingId !== bindingId;
-    if (bindingId && (!run || !visible(run) || foreign && !['snapshot','page'].includes(String(input.action)))) throw projectError('PROJECT_HISTORY_DENIED');
+    if ((bindingId || this.localCopy) && (!run || !visible(run) || foreign && !['snapshot','page'].includes(String(input.action)))) throw projectError('PROJECT_HISTORY_DENIED');
     if (!run) throw new Error('Run no longer exists.');
     if (input.action === 'snapshot') return summary(run);
     if (input.action === 'stop') {

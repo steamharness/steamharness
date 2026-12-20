@@ -79,7 +79,9 @@ export async function main(argv: string[]): Promise<number> {
   const channel = input && host?.surface === 'editor' && !host.folderBot && !host.assistant && process.env.STEAMHARNESS_WEB_HOST === 'studio'
     ? projectChannel<ProjectDispatch,ProjectResult>('project-call', message=>console.log(JSON.stringify(message)),
       (request,signal):Promise<unknown>=>app.dispatchProject(request,signal)) : undefined;
-  const app = await startWebServer({ ...options, accountKey, initialPlatform, host, projectRoute:channel?.request, botCredentialHost: credentials?.open, onWebAppConfigurationChanged: publishWebAppConfigurations ? (entryId, configuration) => {
+  const standalone = !input && !options.online.length && accountKey==='local';
+  const route = standalone ? (await (await import('./host/client')).terminalClients(options.projectDir)).route : channel?.request;
+  const app = await startWebServer({ ...options, accountKey, initialPlatform, host, projectRoute:route, sharedCliHistory:standalone, botCredentialHost: credentials?.open, onWebAppConfigurationChanged: publishWebAppConfigurations ? (entryId, configuration) => {
     console.log(JSON.stringify({ type: 'web-app-configuration', entryId, configuration }));
   } : undefined, onWebAppLogin: publishWebAppConfigurations ? (entryId, configuration) => {
     console.log(JSON.stringify({ type: 'web-app-login', entryId, configuration }));

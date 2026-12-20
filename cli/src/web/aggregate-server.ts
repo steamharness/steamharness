@@ -234,8 +234,10 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
       app.handleUpgrade(request, socket, head, origin);
     } catch { socket.destroy(); }
   });
-  await new Promise<void>((resolve,reject) => { server.once('error',reject); server.listen(options.port ?? 0,'127.0.0.1',() => { server.off('error',reject); resolve(); }); });
-  origin = `http://127.0.0.1:${(server.address() as {port:number}).port}`;
+  if (!options.cliBackground) {
+    await new Promise<void>((resolve,reject) => { server.once('error',reject); server.listen(options.port ?? 0,'127.0.0.1',() => { server.off('error',reject); resolve(); }); });
+    origin = `http://127.0.0.1:${(server.address() as {port:number}).port}`;
+  } else origin = 'http://127.0.0.1';
   await Promise.all(manifest.entries.map(entry => launch(entry.entryId)));
   if (folderBot && !entries.has(selectedId)) {
     await new Promise<void>(resolve => server.close(() => resolve()));
@@ -251,6 +253,23 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
   return {
     origin, url:`${origin}/entries/${selectedId}/#session=${credentials.capability}`,
     invokeEntry,
+    get backgroundBusy() {
+      return !!(activeCalls || starting.size || resetting || [...entries.values()].some(entry=>{
+        const controller=entry.projectController, run=controller?.occupied;
+        return (run && controller!.isExecuting(run.id)) || (!controller && entry.running) || entry.pendingMessages.length;
+      }));
+    },
+    // Only commands issued by the terminal itself may start the selected entry without a source entry.
+    async terminalTask(kind:'workflow'|'bot',entryId:string,input:Record<string,unknown>,scope:string,signal:AbortSignal) {
+      signal.throwIfAborted();
+      const target=selectProjectEntry(manifest,entryId), runtime=entries.get(entryId);
+      if (!options.cliBackground || closing || replacing || target.type!==kind || target.webApp) throw projectError('PROJECT_HOST_UNAVAILABLE');
+      if (!runtime) throw new Error(failures.get(entryId) ?? 'The target entry is unavailable.');
+      validateOperation({alias:'terminal',kind,entryId,input});
+      return trackCall(()=>runtime.invokeEntry({entryId,projectId:manifest.projectId,action:kind==='bot'?'bot':'workflow-control',input,
+        sourceEntryId:'terminal',sourceConversationId:scope,sourceRunId:String(input.requestId ?? input.runId ?? scope),
+        entryChain:[`${scope}:terminal`],actor:{isSystemAdmin:false},abortSignal:signal}));
+    },
     // Private host endpoint. No HTTP route accepts a grant or a source identity.
     async dispatchProject(request:ProjectDispatch,signal:AbortSignal) {
       signal.throwIfAborted();
@@ -290,7 +309,7 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
       finally {
         // Entry subscribers must detach before cancelling login emits an account change.
         sharedWebLogin(credentials).cancel();
-        await new Promise<void>(resolve => server.close(() => resolve()));
+        if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
       }
     },
   };

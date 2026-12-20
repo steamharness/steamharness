@@ -7,7 +7,7 @@ export class StudioHistoryAccess {
   private pending: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly history: WorkflowHistory, private readonly controller: Controller,
-    private readonly available: () => boolean, private readonly changed: () => void) {}
+    private readonly available: () => boolean, private readonly changed: () => void, private readonly releaseWaiting = false) {}
 
   async refresh(): Promise<void> { await this.run('read', () => undefined); }
 
@@ -29,6 +29,9 @@ export class StudioHistoryAccess {
               this.controller.replace(saved, { observing: true, preserveSelection: true });
               this.changed();
             }
+            if (this.releaseWaiting && this.available() && this.controller.runs.some(run=>run.entryRequest && run.status==='running')) {
+              await this.reconcileWorker();
+            }
           }
         }
         return await action();
@@ -38,7 +41,23 @@ export class StudioHistoryAccess {
     return operation;
   }
 
+  /** A crashed terminal host leaves a running journal entry, but never a live writer lease. */
+  private async reconcileWorker() {
+    try {
+      const saved=await this.history.prepareWrite();
+      if (!saved || !this.available()) return;
+      const interrupted=saved.runs.some(run=>run.entryRequest && run.status==='running');
+      this.controller.replace(saved,{observing:!interrupted,preserveSelection:true});
+      if (interrupted) await this.controller.persist();
+      this.changed();
+    } catch (error) {
+      if ((error as {code?:string}).code!=='RUNTIME_STORAGE_OWNER_CONFLICT') throw error;
+    }
+  }
+
   private async releaseIdle(): Promise<void> {
-    if (this.history.ownsHistory && !this.controller.running) await this.history.release();
+    const run=this.controller.occupied;
+    if (this.history.ownsHistory && (!this.controller.running || this.releaseWaiting && run?.status === 'waiting_for_input'
+      && !this.controller.isExecuting(run.id))) await this.history.release();
   }
 }

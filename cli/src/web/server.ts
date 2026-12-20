@@ -77,6 +77,9 @@ export interface WebOptions { entryId?: string; accountKey?: string; workdir?: s
   remoteViewer?: { userId: string; serverUrl: string; credentialOperations?: readonly BotCredentialUseOperation[] };
   botCredentialHost?: BotCredentialHost;
   projectRoute?: import('@steamharness/project-manifest').ProjectRoute;
+  /** Local terminal daemon: use native controllers without serving a browser. */
+  cliBackground?: boolean;
+  sharedCliHistory?: boolean;
   onWebAppConfigurationChanged?(entryId: string, configuration: { id: string; name: string; params: Record<string, unknown> }): void;
   onWebAppLogin?(entryId: string, configuration: { id: string; name: string; params: Record<string, unknown> }): void;
 }
@@ -209,7 +212,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     },
     run: (request, emit, onModelRequest) => {
       const settings = hydrateUserSettings(request.userSettings, userSettings);
-      const external = !!request.entryCall?.projectId || request.entryChain?.some(entry=>entry.includes(':'));
+      const external = options.cliBackground || !!request.entryCall?.projectId || request.entryChain?.some(entry=>entry.includes(':'));
       const hosted = isHostConversation(request.conversationId);
       const credentialsAllowed = hosted ? backgroundCredentialMode && backgroundCredentialTurns.has(request.conversationId) : credentialInput;
       const allowBotCredentialInput = credentialsAllowed && request.allowBotCredentialInput && !request.readOnly && !request.entryCall ? true as const : undefined;
@@ -431,7 +434,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       for (const listener of entryObservers) listener();
       if (ownership && conversationController) ownership.update(conversationController.executingIds,
         new Set(conversationController.sessions.filter(sessionRunning).map(session => session.id)),
-        hostKind === 'studio' && !closing && storageReady ? id => controller.parkIdleAgent(id) : undefined);
+        (hostKind === 'studio' || options.cliBackground) && !closing && storageReady ? id => controller.parkIdleAgent(id) : undefined);
       activity?.changed();
       const writable = [...clients].filter(client => {
         if (blockedClients.has(client)) { pendingStates.add(client); return false; }
@@ -564,10 +567,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       pendingSave = workflowHistory.save(workspace); return pendingSave;
     },
   }) : undefined;
-  const workflowAccess = hostKind === 'studio' && projectController && workflowHistory
-    ? new StudioHistoryAccess(workflowHistory, projectController, () => storageReady && !closing, broadcast) : undefined;
+  const workflowAccess = (hostKind === 'studio' || options.cliBackground || options.sharedCliHistory) && projectController && workflowHistory
+    ? new StudioHistoryAccess(workflowHistory, projectController, () => storageReady && !closing, broadcast,!!options.cliBackground) : undefined;
   const projectActions = projectController ? createProjectActions(projectController, runtime, project, () => authRevision, broadcast, !!workflowAccess) : undefined;
-  const entryWorkflows = projectController ? new EntryWorkflows(projectController, project, runtime) : undefined;
+  const entryWorkflows = projectController ? new EntryWorkflows(projectController, project, runtime, options.cliBackground ? historyCopy : undefined) : undefined;
   const scheduleKey = hostKind === 'studio' && !options.host?.assistant && !folderBot ? options.host?.workflowScheduleKey : undefined;
   const schedule = scheduleKey && projectController && workflowHistory ? workflowScheduleHandler(project, projectController, workflowHistory,
     () => storageReady && !closing && !configurations.state.profilePolicy) : undefined;
@@ -1621,7 +1624,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     }) satisfies OpenRunView,
     invokeEntry: async (call: AggregateEntryCall): Promise<unknown> => {
       call.abortSignal?.throwIfAborted();
-      if (call.dependency && (!historyCopy || call.dependency.targetCopy !== historyCopy)) throw projectError('PROJECT_BINDING_CHANGED');
+      if (options.cliBackground && !historyCopy || call.dependency && (!historyCopy || call.dependency.targetCopy !== historyCopy)) throw projectError('PROJECT_BINDING_CHANGED');
       if (call.projectId !== project.id || !call.dependency && call.actor.userId !== account.user?.userId) throw new Error('The entry caller identity changed.');
       if (!storageReady) throw new Error(storageError ?? 'Runtime storage is unavailable.');
       call.abortSignal?.throwIfAborted();
@@ -1663,7 +1666,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         };
         await refreshHistory(); check();
         const binding = call.dependency?.bindingId;
-        const visible = (session:ConversationSession) => !isHostConversation(session.id) && (!call.dependency || dependencyConversationVisible(session,controller.sessions,call.dependency));
+        const visible = (session:ConversationSession) => !isHostConversation(session.id) && (!options.cliBackground || session.historyCopy===historyCopy)
+          && (!call.dependency || dependencyConversationVisible(session,controller.sessions,call.dependency));
         if (input.type === 'list') return publicState(controller.sessions.filter(visible).map(botSummary));
         const requested = String(input.sessionId), clientId = crypto.randomUUID();
         const id = binding && !controller.sessions.some(item=>item.id===requested)

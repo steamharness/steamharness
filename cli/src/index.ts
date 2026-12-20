@@ -23,6 +23,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
   const prepared = prepareCliInvocation(argv);
   argv = prepared.argv;
+  if (argv[0] === '__local-project-host' && argv[1] === 'local') return (await import('./host/transport')).serve(argv[1]);
+  if (['deps','task','host'].includes(argv[0] ?? '')) return (await import('./host/commands')).hostCommand(argv);
   if (argv[0] === "release") return (await import("./release/index")).main(argv.slice(1));
 
 
@@ -55,7 +57,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     argv[0] === "-h"
   ) {
     const { remoteHelp } = await import('./remote/commands');
-    process.stdout.write(`${formatHelp()}\n${remoteHelp()}\n${formatOnlineHelp()}\n`);
+    const { hostHelp } = await import('./host/commands');
+    process.stdout.write(`${formatHelp()}\n${hostHelp()}\n${remoteHelp()}\n${formatOnlineHelp()}\n`);
     return 0;
   }
 

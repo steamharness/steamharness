@@ -83,7 +83,15 @@ export async function main(
   const platform = await resolveOnlineConnections(runtimeOptions.online);
   const previous = process.cwd(), previousWorkdir = process.env.STEAMHARNESS_PROJECT_WORKDIR, previousAccount = process.env.STEAMHARNESS_LOCAL_ACCOUNT_KEY;
   const target = resolveProjectDeclarationEntrySync(parsed.projectDir, parsed.entryId);
+  // MCP and desktop workers supply an account scope, even for their offline `local` account.
+  const standalone = !runtimeOptions.online.length && previousAccount === undefined && !process.env[STEAMHARNESS_DESKTOP_RUNTIME_EVENTS_ENV];
+  const entries = standalone
+    && (target.manifest.imports || target.manifest.entries.length>1)
+    ? await (await import('./host/client')).terminalClients(parsed.projectDir) : undefined;
   if (platform.project) process.env.STEAMHARNESS_LOCAL_ACCOUNT_KEY = await resolveOnlineAccountKey(platform.project);
+  // SDK observers use unref'ed timers. Keep the foreground report alive between polls,
+  // but never extend the lifetime of the CLI after a project returns a receipt.
+  const foreground = entries && setInterval(() => {}, 60_000);
   try {
     const account = localRuntimeAccountDirectory();
     const home = prepareLocalDirectory(localProjectDirectory(account, target.manifest.projectId));
@@ -92,6 +100,7 @@ export async function main(
     process.chdir(parsed.workdir ?? home);
     process.env.STEAMHARNESS_PROJECT_WORKDIR = process.cwd();
     const report = await withPlatformConnections(platform, () => runLocalProjectWithReport({
+      ...entries?.hosts,
       runtimeHost: { kind: "cli", cliVersion: CLI_VERSION },
       projectDir: parsed.projectDir,
       entryId: parsed.entryId,
@@ -116,6 +125,7 @@ export async function main(
 
     return getReportExitCode(report);
   } finally {
+    clearInterval(foreground);
     process.chdir(previous);
     if (previousWorkdir === undefined) delete process.env.STEAMHARNESS_PROJECT_WORKDIR; else process.env.STEAMHARNESS_PROJECT_WORKDIR = previousWorkdir;
     if (previousAccount === undefined) delete process.env.STEAMHARNESS_LOCAL_ACCOUNT_KEY; else process.env.STEAMHARNESS_LOCAL_ACCOUNT_KEY = previousAccount;
