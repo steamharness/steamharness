@@ -32,6 +32,7 @@
     "account",
     "models",
     "permissions",
+    "project-dependencies",
     "remote-access",
     "provider:system-ai"
   ],

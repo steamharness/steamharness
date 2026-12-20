@@ -190,6 +190,49 @@ async function until(read) {
   assert.fail('Expected asynchronous operation did not finish');
 }
 
+test('only a visible, trusted dependency view can grant access, and switching or reloading cancels pending approval', async t => {
+  const f = await fixture(t,{connect:false});
+  const calls = [], saved = [];
+  let finish;
+  f.controller.setProjectDependencies({
+    snapshot: async () => ({revision:'first',callers:[],providers:[]}),
+    edit: async (input,active) => {
+      calls.push(input.action);
+      await new Promise(resolve => { finish=resolve; });
+      if (!active()) return false;
+      saved.push(input.action);
+      return true;
+    },
+  });
+  f.controller.open({section:'general'});
+  const panel = f.panel;
+  const bind = {type:'settings-dependencies',action:'bind',revision:'first'};
+  const navigate = section => panel.message({type:'settings-view-state',state:{section}});
+  await panel.message({type:'ready'});
+  await panel.message(bind);
+  await navigate('project-dependencies');
+  await panel.message(bind);
+  assert.equal(f.messages.filter(message=>message.type==='settings-dependencies').at(-1).error,'Trust the current workspace first.');
+  f.vscode.workspace.isTrusted = true;
+  panel.visible = false;
+  await panel.message(bind);
+  assert.deepEqual(calls,[]);
+  panel.visible = true;
+  for (const change of ['switch','reload','trust']) {
+    const request = panel.message(bind);
+    await panel.message(bind);
+    if (change==='switch') { await navigate('general'); await navigate('project-dependencies'); }
+    if (change==='reload') await panel.message({type:'ready'});
+    if (change==='trust') f.vscode.workspace.isTrusted = false;
+    finish(); await request;
+  }
+  const revoke = panel.message({...bind,action:'revoke'});
+  finish(); await revoke;
+  assert.deepEqual(calls,['bind','bind','bind','revoke']);
+  assert.deepEqual(saved,['revoke']);
+  assert.equal(f.requests,0);
+});
+
 test('settings and account commands share one tab and navigate to their requested categories', async t => {
   const f = await fixture(t);
   f.commands.get('studio.openSettings')({ section: 'editor', query: 'editor.fontSize' });

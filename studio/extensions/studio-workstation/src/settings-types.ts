@@ -86,6 +86,7 @@ export interface SettingsState extends StudioRuntimeVersions {
   vscodeVersion: string;
   providers: SettingsProvider[];
   remoteAccess?: boolean;
+  projectDependencies?: boolean;
   sidebar?: { items: SidebarItem[]; canAdd: boolean };
   nodeRuntime?: { source?: 'bundled' | 'local' | 'host'; version?: string; path?: string; error?: string };
   desktopNotificationStatus?: {

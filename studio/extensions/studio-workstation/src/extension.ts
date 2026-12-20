@@ -76,6 +76,7 @@ export async function activate(
   bindProjectHistory(context, () => account.workspace());
   const icons = new ProjectIcons(launcher, message => output.appendLine(message), [], () => readProjectHistory(context).imported);
   const recent = new RecentProjectsProvider(context, icons, () => !!account.workspace());
+  context.subscriptions.push(recent.onDidChangeTreeData(() => account.refreshProjectDependencies()));
   const recentLimit = () => account.workspace() ? 50 : vscode.workspace.getConfiguration('studio').get<number>('recentProjects.limit', 12);
   context.subscriptions.push(output, recent, icons, icons.onDidChange(updates => {
     recent.refresh();

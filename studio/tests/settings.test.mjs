@@ -83,6 +83,7 @@ test('permission settings persist only at user scope and reset to auto approve',
   f.global[key] = 'invalid';
   assert.throws(() => f.readUserSettings(), /valid user permission/);
   assert.equal(f.settingsViewState({ section: 'permissions' }).section, 'permissions');
+  assert.equal(f.settingsViewState({ section: 'project-dependencies' }).section, 'project-dependencies');
   assert.equal(f.settingsViewState({ section: 'previews' }).section, 'editor');
 });
 

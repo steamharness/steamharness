@@ -12,6 +12,7 @@ import { accountMenuState, accountScopeKey } from './account-menu-state';
 import { readStudioRuntimeVersions, settingsState, settingsViewState, updateSetting } from './settings';
 import type { SettingsOpenOptions, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState, StudioProductInfo, StudioRuntimeVersions } from './settings-types';
 import type { ProjectSidebar } from './project-sidebar';
+import type { DependencyManager } from './project-dependencies';
 import { UserModels, USER_MODELS_SECRET, type UserModelStorage } from './user-models';
 import { ProjectGrants, type GrantStorage } from './project-grants';
 import type { BackgroundProject, BackgroundSelection } from './services/background-models';
@@ -61,6 +62,8 @@ export class AccountController implements vscode.Disposable {
   private runtimeVersions?: StudioRuntimeVersions;
   private settingsTimer?: ReturnType<typeof setTimeout>;
   private sidebar?: ProjectSidebar;
+  private dependencies?: DependencyManager;
+  private dependencyEpoch = 0;
   private settingWrites: Promise<void> = Promise.resolve();
   private languagePreference = 'system';
   private languageWrites: Promise<void> = Promise.resolve();
@@ -234,7 +237,7 @@ export class AccountController implements vscode.Disposable {
       this.disposables.push(vscode.window.onDidChangeWindowState(state => {
         if (!state.focused) return;
         if (localModels && this.userModelsLoad) void this.userModels.reload();
-        if (this.viewState.section === 'notifications') this.scheduleSettings();
+        if (this.viewState.section === 'notifications' || this.viewState.section === 'project-dependencies') this.scheduleSettings();
         const { status, user } = this.account.getState();
         const now = Date.now();
         if (this.launchpad && !this.pendingRestore && status === 'error' && user && now - this.lastFocusReconnectAt >= FOCUS_RECONNECT_INTERVAL_MS) {
@@ -708,6 +711,7 @@ export class AccountController implements vscode.Disposable {
     if (!this.panel) { return; }
     void this.panel.webview.postMessage({ type: 'settings', state: this.settingsSnapshot() });
     this.publishModels();
+    if (this.viewState.section === 'project-dependencies') void this.publishDependencies();
     const panel = this.panel, epoch = ++this.settingsStatusEpoch;
     if (this.grants && this.viewState.section === 'permissions') {
       const send = (rows?: Awaited<ReturnType<ProjectGrants['list']>>) => {
@@ -744,6 +748,7 @@ export class AccountController implements vscode.Disposable {
     this.viewState.target = state.target;
     state.nodeRuntime = this.runtimeStatus;
     state.remoteAccess = !!this.remoteAccess;
+    state.projectDependencies = !!this.dependencies;
     state.desktopNotificationStatus = this.desktopNotificationStatus;
     state.sidebar = this.sidebarSnapshot();
     return state;
@@ -751,6 +756,34 @@ export class AccountController implements vscode.Disposable {
 
   private sidebarSnapshot(): SettingsState['sidebar'] {
     return this.sidebar ? { items: this.sidebar.items(), canAdd: this.sidebar.canAdd } : undefined;
+  }
+
+  setProjectDependencies(manager: DependencyManager): void {
+    this.dependencies = manager;
+    let owner = this.workspace();
+    this.disposables.push(this.onDidChange(() => {
+      const current = this.workspace();
+      if (owner !== current) {
+        owner = current;
+        this.dependencyEpoch++;
+        void this.panel?.webview.postMessage({ type: 'settings-dependencies-reset' });
+      }
+      this.refreshProjectDependencies();
+    }));
+    this.scheduleSettings();
+  }
+
+  refreshProjectDependencies(): void {
+    if (this.viewState.section === 'project-dependencies') this.scheduleSettings();
+  }
+
+  private async publishDependencies(error?: string): Promise<void> {
+    const panel = this.panel;
+    if (!this.dependencies || !panel?.visible || this.viewState.section !== 'project-dependencies') return;
+    const epoch = ++this.dependencyEpoch;
+    const state = await this.dependencies.snapshot().catch(() => undefined);
+    if (this.panel !== panel || !panel.visible || this.viewState.section !== 'project-dependencies' || this.dependencyEpoch !== epoch) return;
+    await panel.webview.postMessage({ type: 'settings-dependencies', state, error: state ? error : t('Cannot read project dependencies.') });
   }
 
   setProjectSidebar(sidebar: ProjectSidebar): void {
@@ -778,6 +811,8 @@ export class AccountController implements vscode.Disposable {
     panel.webview.html = this.html(panel);
     let busy = false;
     let sidebarBusy = false;
+    let dependencyBusy = false;
+    let dependencyView = 0;
     let pageGeneration = 0;
     let modelsAbort = new AbortController();
     let wantsUpdates = false;
@@ -791,6 +826,7 @@ export class AccountController implements vscode.Disposable {
     const listeners: vscode.Disposable[] = [];
     const onVisible = (): void => {
       watchUpdates();
+      if (!panel.visible) dependencyView++;
       if (!panel.visible) return;
       this.loadSettingsAi(); this.publishSettings();
     };
@@ -847,10 +883,31 @@ export class AccountController implements vscode.Disposable {
       if (message.type === 'settings-view-state') {
         const previous = this.viewState.section;
         this.viewState = settingsViewState(message.state);
+        if (previous !== this.viewState.section || this.viewState.query) dependencyView++;
         if (this.platform && previous !== 'account' && this.viewState.section === 'account') void this.connect();
         if (previous !== this.viewState.section) this.loadSettingsAi();
         if (previous !== 'permissions' && this.viewState.section === 'permissions') this.publishSettings();
+        if (previous !== this.viewState.section && this.viewState.section === 'project-dependencies') void this.publishDependencies();
         if (previous !== 'models' && this.viewState.section === 'models') this.publishModels();
+        return;
+      }
+      if (message.type === 'settings-dependencies' && this.dependencies && !dependencyBusy) {
+        const generation = pageGeneration, view = dependencyView;
+        const active = () => this.panel === panel && panel.visible && generation === pageGeneration
+          && view === dependencyView && this.viewState.section === 'project-dependencies' && !this.viewState.query;
+        if (!active()) return;
+        if (message.action === 'refresh') { await this.publishDependencies(); return; }
+        if (message.action !== 'bind' && message.action !== 'revoke') return;
+        dependencyBusy = true;
+        let failure: string | undefined;
+        try {
+          if (message.action === 'bind' && !vscode.workspace.isTrusted) failure = t('Trust the current workspace first.');
+          else if (!await this.dependencies.edit(message, () => active() && (message.action === 'revoke' || vscode.workspace.isTrusted))) {
+            failure = t('Project dependencies changed. Review the current permissions and try again.');
+          }
+        } catch { failure = t('Could not save project dependencies.'); }
+        finally { dependencyBusy = false; }
+        if (this.panel === panel && generation === pageGeneration) await this.publishDependencies(active() ? failure : undefined);
         return;
       }
       if (message.type === 'revoke-project-grant' && this.grants && panel.visible && this.viewState.section === 'permissions' && typeof message.id === 'string' && /^[a-f0-9]{64}$/.test(message.id)) {

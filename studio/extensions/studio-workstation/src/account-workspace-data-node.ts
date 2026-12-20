@@ -1,10 +1,35 @@
 import { lstatSync, mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { localAccountsDirectory, prepareLocalDirectory } from '@steamharness/project-manifest/node';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
 import { isWorkspaceOwner, type AccountWorkspace, type ProjectHistory, type RemoteLibraryProject } from './account-workspace-data';
 import { limitRecentProjects, readImportedProjects, readRecentProjects } from './projects';
+import type { ProjectBinding } from './project-dependencies';
+import { parseProjectDependencies, PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
+
+const bindingKey = 'project-dependencies-v1';
+
+function bindings(value: unknown): ProjectBinding[] {
+  if (!Array.isArray(value)) return [];
+  const validCopy = (copy: ProjectBinding['caller']) => typeof copy?.key === 'string' && /^[a-f0-9]{64}$/.test(copy.key)
+    && typeof copy.name === 'string' && typeof copy.uri === 'string' && copy.uri.startsWith('file:///');
+  return value.flatMap(row => {
+    if (!row || typeof row.id !== 'string' || !PROJECT_UUID_PATTERN.test(row.id) || typeof row.alias !== 'string'
+      || !validCopy(row.caller) || !validCopy(row.target) || row.caller.key === row.target.key) return [];
+    try {
+      const grant = parseProjectDependencies({ imports: { [row.alias]: row.grant } }).imports![row.alias];
+      return [{ id: row.id, alias: row.alias, caller: row.caller, target: row.target, grant }];
+    } catch { return []; }
+  });
+}
+
+function dependencyRecords(value: unknown) {
+  const data = object(value);
+  if (typeof data.revision !== 'string' || !PROJECT_UUID_PATTERN.test(data.revision)) return {revision:'', bindings:[] as ProjectBinding[]};
+  return {revision: data.revision, bindings: bindings(data.bindings)};
+}
 
 type Notice = { id: string; title: string; fingerprint?: string; read: boolean; source: 'studio' };
 type Inbox = { notices: Notice[]; dismissed: string[]; removed: string[] };
@@ -70,10 +95,10 @@ export class NodeAccountWorkspace implements AccountWorkspace {
     return parse(typeof row?.value === 'string' ? JSON.parse(row.value) : undefined);
   }
 
-  private update<T>(key: string, parse: (value: unknown) => T, edit: (old: T) => T): { value: T; changed: boolean } {
+  private update<T>(key: string, parse: (value: unknown) => T, edit: (old: T, db: DatabaseSync) => T): { value: T; changed: boolean } {
     return this.use(db => {
       db.exec('BEGIN IMMEDIATE');
-      const old = this.read(key, parse, db), next = edit(old), value = JSON.stringify(next);
+      const old = this.read(key, parse, db), next = edit(old, db), value = JSON.stringify(next);
       const changed = JSON.stringify(old) !== value;
       if (changed) db.prepare('INSERT OR REPLACE INTO workspace (key, value) VALUES (?, ?)').run(key, value);
       db.exec('COMMIT');
@@ -83,7 +108,43 @@ export class NodeAccountWorkspace implements AccountWorkspace {
 
   readHistory(): ProjectHistory { return this.use(db => this.read('projects', history, db)); }
   updateHistory(edit: (old: ProjectHistory) => ProjectHistory): boolean {
-    return this.update('projects', history, old => history(edit(old))).changed;
+    return this.update('projects', history, (old, db) => {
+      const next = history(edit(old));
+      // Removing either copy must also invalidate its grants, even if it is imported again later.
+      const retained = new Set([...next.recent.filter(row => row.kind === 'folder'), ...next.imported].map(row => row.uri));
+      const imported = new Map(next.imported.map(item => [item.uri, item]));
+      for (const previous of old.imported) {
+        const record = imported.get(previous.uri);
+        if (previous.storeRelease?.entryId !== record?.storeRelease?.entryId || (record && record.id !== previous.id)) {
+          retained.delete(previous.uri);
+        }
+      }
+      if ([...old.imported, ...old.recent.filter(row => row.kind === 'folder')].some(row => !retained.has(row.uri))) {
+        const {bindings: rows} = this.read(bindingKey, dependencyRecords, db);
+        const keep = rows.filter(row => retained.has(row.caller.uri) && retained.has(row.target.uri));
+        if (rows.length !== keep.length) db.prepare('UPDATE workspace SET value = ? WHERE key = ?')
+          .run(JSON.stringify({revision:randomUUID(), bindings:keep}), bindingKey);
+      }
+      return next;
+    }).changed;
+  }
+
+  readDependencies() {
+    return this.use(db => {
+      db.exec('BEGIN');
+      const result = { history: this.read('projects', history, db), ...this.read(bindingKey, dependencyRecords, db) };
+      db.exec('COMMIT');
+      return result;
+    });
+  }
+
+  updateDependencies(revision: string, edit: (library: ProjectHistory, rows: ProjectBinding[]) => ProjectBinding[]): boolean {
+    return this.update(bindingKey, dependencyRecords, (current, db) => {
+      if (current.revision !== revision) return current;
+      const next = bindings(edit(this.read('projects', history, db), current.bindings));
+      if (JSON.stringify(next) === JSON.stringify(current.bindings)) return current;
+      return { revision: randomUUID(), bindings: next };
+    }).changed;
   }
 
   readRemoteProjects(): RemoteLibraryProject[] {
