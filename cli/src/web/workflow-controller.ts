@@ -15,6 +15,7 @@ interface Options {
   historyCopy?: string;
   save(workspace: WorkspaceContract): Promise<void>;
   changed(): void;
+  entrySettled?(): void;
   log(message: string): void;
   legacy?: ConversationSession[];
   journal?: WorkflowOutputJournal;
@@ -290,6 +291,7 @@ export class Controller {
       if (record.status !== 'running') { this.clearTimers(record); }
       clearTimeout(this.eventSave); this.eventSave = undefined;
       record.updatedAt = Date.now(); this.task = undefined; this.changed(); await this.persist();
+      if (!this.disposed && record.entryRequest) this.options.entrySettled?.();
     }
   }
   private clearTimers(record: RunRecord): void {

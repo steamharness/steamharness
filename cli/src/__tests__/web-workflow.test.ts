@@ -101,6 +101,17 @@ describe('Workflow workspace controller', () => {
       const runs = (await desktop.state()).runs;
       expect(runs.map((run: RunRecord) => run.status)).toEqual(['success', 'success']);
       expect(runs[1].id).toBe(first.id);
+
+      // A dependency task owns its slot while paused, but its user answers in another editor process.
+      vi.mocked(desktop.executor.run).mockResolvedValueOnce({status:'waiting_for_input',pendingUserInput:request});
+      const task = await desktop.app.projectController!.start({entrypointId:'other',params:{},entryRequest:{
+        sourceEntryId:'caller',bindingId:crypto.randomUUID(),requestId:'external',signature:'external',
+      }});
+      await desktop.app.projectController!.idle();
+      expect((await desktop.state()).runs[0]).toMatchObject({id:task.id,status:'waiting_for_input'});
+      expect((await web.post('workflow-resume',{id:task.id,requestId:request.requestId,values:{approved:true}})).status).toBe(200);
+      await web.app.projectController!.idle();
+      expect((await desktop.state()).runs[0]).toMatchObject({id:task.id,status:'success'});
     } finally { release(); }
   });
 

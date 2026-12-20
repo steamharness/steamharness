@@ -558,16 +558,19 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     broadcast();
   };
   const workspace: WorkspaceContract = { version: 1, runs: [], drafts: {} };
+  let workflowAccess: StudioHistoryAccess | undefined;
   const projectController = isProject ? new Controller(project, runtime, workspace!, {
     historyCopy,
     changed: broadcast, legacy: saved.sessions, journal: workflowHistory?.journal,
+    // Enqueue after the durable save. A stop action may itself be waiting for the task to finish.
+    entrySettled: () => { void workflowAccess?.refresh().catch(error => process.stderr.write(`Workflow history: ${String(error)}\n`)); },
     log: message => process.stderr.write(`${message}\n`),
     save: workspace => {
       if (!storageReady || !workflowHistory) return Promise.reject(new Error(storageError ?? 'Workflow history is not ready.'));
       pendingSave = workflowHistory.save(workspace); return pendingSave;
     },
   }) : undefined;
-  const workflowAccess = (hostKind === 'studio' || options.cliBackground || options.sharedCliHistory) && projectController && workflowHistory
+  workflowAccess = (hostKind === 'studio' || options.cliBackground || options.sharedCliHistory) && projectController && workflowHistory
     ? new StudioHistoryAccess(workflowHistory, projectController, () => storageReady && !closing, broadcast,!!options.cliBackground) : undefined;
   const projectActions = projectController ? createProjectActions(projectController, runtime, project, () => authRevision, broadcast, !!workflowAccess) : undefined;
   const entryWorkflows = projectController ? new EntryWorkflows(projectController, project, runtime, options.cliBackground ? historyCopy : undefined) : undefined;

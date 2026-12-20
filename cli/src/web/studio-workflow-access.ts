@@ -7,7 +7,7 @@ export class StudioHistoryAccess {
   private pending: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly history: WorkflowHistory, private readonly controller: Controller,
-    private readonly available: () => boolean, private readonly changed: () => void, private readonly releaseWaiting = false) {}
+    private readonly available: () => boolean, private readonly changed: () => void, private readonly terminalHost = false) {}
 
   async refresh(): Promise<void> { await this.run('read', () => undefined); }
 
@@ -29,7 +29,7 @@ export class StudioHistoryAccess {
               this.controller.replace(saved, { observing: true, preserveSelection: true });
               this.changed();
             }
-            if (this.releaseWaiting && this.available() && this.controller.runs.some(run=>run.entryRequest && run.status==='running')) {
+            if (this.terminalHost && this.available() && this.controller.runs.some(run=>run.entryRequest && run.status==='running')) {
               await this.reconcileWorker();
             }
           }
@@ -57,7 +57,9 @@ export class StudioHistoryAccess {
 
   private async releaseIdle(): Promise<void> {
     const run=this.controller.occupied;
-    if (this.history.ownsHistory && (!this.controller.running || this.releaseWaiting && run?.status === 'waiting_for_input'
-      && !this.controller.isExecuting(run.id))) await this.history.release();
+    // The user answers in a different editor process. Keep the occupied record, not the writer lease.
+    const handoff = run?.status === 'waiting_for_input' && (this.terminalHost || !!run.entryRequest?.bindingId)
+      && !this.controller.isExecuting(run.id);
+    if (this.history.ownsHistory && (!this.controller.running || handoff)) await this.history.release();
   }
 }
