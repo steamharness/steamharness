@@ -339,7 +339,8 @@ try {
     const joinBot = lang === 'zh-cn' ? '加入工作台' : 'Add to Workbench';
     const openBot = lang === 'zh-cn' ? '打开对话' : 'Open chat';
     const checkNavigation = async () => {
-      assert.equal(await page.locator('#lp-tab-workbench').textContent(), 'SteamHarness Studio');
+      assert.equal(await page.locator('#lp-tab-home').textContent(), 'SteamHarness Studio');
+      assert.equal(await page.locator('#lp-tab-workbench').textContent(), lang === 'zh-cn' ? '工作台' : 'Workbench');
       assert.equal(await page.locator('.lp-navigation, .lp-statusbar').count(), 0);
       assert.equal(await page.locator('.lp-sidebar .lp-chat-rail').count(), 1);
     };

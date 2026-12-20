@@ -29,7 +29,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { StudioNotificationInbox } from './src/vs/workbench/browser/studioNotificationInbox.ts';
   import { NotificationService } from './src/vs/workbench/services/notification/common/notificationService.ts';
   import { Severity } from './src/vs/platform/notification/common/notification.ts';
-  import { InMemoryStorageService, StorageScope, StorageTarget } from './src/vs/platform/storage/common/storage.ts';
+  import { InMemoryStorageService, IS_NEW_KEY, StorageScope, StorageTarget } from './src/vs/platform/storage/common/storage.ts';
   import { Emitter, Event } from './src/vs/base/common/event.ts';
   import { observableValue } from './src/vs/base/common/observable.ts';
   import { IAccessibilityService } from './src/vs/platform/accessibility/common/accessibility.ts';
@@ -148,7 +148,13 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       if (args[1].endsWith('/removed')) return null;
       return { uri:args[1], kind:'folder', path:URI.parse(args[1]).fsPath, name:'Verified folder', artwork:{} };
     }
-    if (id === 'studio.internalListBuiltinProjects') return { projects: window.builtinErrors || window.testReload ? [builtin] : [] };
+    if (id === 'studio.internalListBuiltinProjects') {
+      if (window.testHome) {
+        await window.homeCatalogue;
+        return { projects: [{...builtin, uri:builtin.uri+'-copy', projectId:crypto.randomUUID()}, builtin] };
+      }
+      return { projects: window.builtinErrors || window.testReload ? [builtin] : [] };
+    }
     if (id === 'studio.internalListRemoteLibraryProjects' && window.testReload) {
       await window.remoteScan;
       return { owner: window.previewHint.owner, projects: window.remoteCards };
@@ -453,7 +459,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.startLaunchpad = () => {
     root.classList.add('studio-launchpad-window');
     const auxiliary = new BrowserAuxiliaryWindowService(layout, dialogs, {getValue:()=>undefined}, {publicLog2(){}}, {onDidChangeFullScreen:Event.None,focus(){}}, {}, {});
-    const noticeStorage = new InMemoryStorageService();
+    const noticeStorage = window.homeStorage ?? new InMemoryStorageService();
+    if (window.testHome && !window.homeStorage) {
+      window.homeStorage = noticeStorage;
+      noticeStorage.store(IS_NEW_KEY, true, StorageScope.PROFILE, StorageTarget.MACHINE);
+    }
     if (window.testLibraryPreview) {
       const owner = window.hasAccountService ? 'a'.repeat(64) : 'local';
       window.previewHint = { key:'c'.repeat(64), owner };
@@ -603,9 +613,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
         for (const item of [...notifications.model.notifications]) item.close();
         notifications.dispose();
       }
-      noticeStorage.dispose();
+      if (!window.homeStorage) noticeStorage.dispose();
     };
-    window.cleanup=()=>{ window.stopLaunchpad(); settingsResolver.dispose(); webviewViews.dispose(); sashes.forEach(sash=>sash.dispose()); commandEvent.dispose(); startEvent.dispose(); edits.dispose(); historyChange.dispose(); layoutChange.dispose(); window.removeEventListener('resize',resize); };
+    window.cleanup=()=>{ window.stopLaunchpad(); window.homeStorage?.dispose(); settingsResolver.dispose(); webviewViews.dispose(); sashes.forEach(sash=>sash.dispose()); commandEvent.dispose(); startEvent.dispose(); edits.dispose(); historyChange.dispose(); layoutChange.dispose(); window.removeEventListener('resize',resize); };
   };
 ` }, tsconfig: `${kernel}/src/tsconfig.json`, bundle: true, write: false, outdir: 'out', target: 'es2022',
   loader: { '.svg':'dataurl', '.ttf':'dataurl', '.png':'dataurl' } });
@@ -1152,6 +1162,7 @@ const previewOnly = process.argv.includes('--library-preview-only');
 const reloadOnly = process.argv.includes('--library-reload-only');
 const storeOnly = process.argv.includes('--store-only');
 const resourcesOnly = process.argv.includes('--resources-only');
+const homeOnly = process.argv.includes('--home-only');
 try {
   await checkLibraryPalette(browser);
   const project = await browser.newPage();
@@ -1221,6 +1232,10 @@ try {
       await page.evaluate(({html,snapshot})=>{window.settingsHtml=html;window.settingsSnapshot=snapshot;},{html,snapshot});
     }
     await page.addStyleTag({content:hostFocusCss}); await page.addStyleTag({content:css+'\n'+iconCss}); await page.addScriptTag({content:js});
+    if (homeOnly) await page.evaluate(()=>{
+      window.testHome=true;
+      window.homeCatalogue=new Promise(resolve=>{window.resolveHome=resolve;});
+    });
     if (accountProjectLoadingOnly || previewOnly || reloadOnly) {
       await page.evaluate(([preview,reload])=>{window.holdStartVisibility=true;window.testLibraryPreview=preview;window.testReload=reload;},[previewOnly || reloadOnly,reloadOnly]);
     }
@@ -1248,6 +1263,60 @@ try {
     await page.locator('.studio-launchpad').waitFor({timeout:5000}).catch(error=>{throw new Error(errors.join('\n') || error.message);});
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'the splash leaves as soon as the launchpad renders');
     assert.equal(await page.evaluate(() => typeof window.resumeHistory), 'function', 'history has not returned at handoff');
+    if (homeOnly) {
+      page.setDefaultTimeout(6000);
+      const home = page.locator('#lp-page-home'), brand = page.locator('#lp-tab-home');
+      const workbench = page.locator('#lp-page-workbench');
+      const ask = home.locator('.lp-home-assistant button');
+      assert.ok(await home.isVisible());
+      assert.equal(await brand.getAttribute('aria-current'),'page');
+      assert.ok(await ask.isDisabled());
+      assert.match(await home.locator('h1').textContent(), /SteamHarness Studio/);
+      assert.match(await home.locator('.lp-home-assistant p').textContent(), /AI (助手|assistant)/);
+      assert.match(await home.locator('.lp-home-folder p').textContent(), /Bot/);
+      assert.match(await home.locator('.lp-home-store p').textContent(), /Kanban/);
+      await page.evaluate(()=>{window.activateProjects();window.resumeHistory();window.resolveHome();});
+      await page.waitForFunction(()=>!document.querySelector('.lp-home-assistant button').disabled);
+      const viewport=page.viewportSize();
+      for(const width of [viewport.width,375]) {
+        await page.setViewportSize({...viewport,width});
+        assert.ok(await home.evaluate(node=>{
+          const bounds=node.getBoundingClientRect();
+          return node.scrollWidth<=node.clientWidth && node.querySelector('header img').naturalWidth>0 &&
+            [...node.querySelectorAll('section')].every(item=>{
+              const description=item.querySelector('p').getBoundingClientRect(), button=item.querySelector('button').getBoundingClientRect();
+              return button.right<=bounds.right && (button.left>=description.right || button.top>=description.bottom);
+            });
+        }));
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-welcome-'+width+'.png',proof))});
+      }
+      await page.setViewportSize(viewport);
+      await ask.click();
+      await workbench.waitFor();
+      await page.waitForFunction(()=>window.actions.some(([id,owner,targets])=>id==='studio.internalListBotChats' && targets.some(target=>target.uri.endsWith('/project'))));
+      await page.locator('.lp-current-project',{hasText:language==='zh-cn'?'小助手':'Project Assistant'}).waitFor();
+      assert.equal(await page.evaluate(()=>window.openRequests.length),0);
+      await brand.click();
+      await home.locator('.lp-home-store button').click();
+      await page.locator('#lp-page-store').waitFor();
+      await brand.press('Enter');
+      await page.evaluate(()=>{window.selectedPaths=['/projects/Notes'];});
+      await home.locator('.lp-home-folder button').click();
+      await page.locator('.lp-current-project',{hasText:'Notes'}).waitFor();
+      assert.equal(await page.locator('.lp-open-folder-bot').isVisible(),hasAccountService);
+      await brand.click();
+      await home.locator('.lp-home-workbench').click();
+      await page.locator('.lp-current-project',{hasText:'Notes'}).waitFor();
+      await brand.click();
+      await page.evaluate(()=>{window.stopLaunchpad();window.startLaunchpad();});
+      await workbench.waitFor();
+      assert.ok(await home.isHidden());
+      await brand.click(); await home.waitFor();
+      await page.locator('#lp-tab-workbench').click(); await workbench.waitFor();
+      await page.evaluate(()=>window.cleanup()); assert.deepEqual(errors,[]); await page.close();
+      console.log(`${stem}: first launch, home actions, compact layout and return to Workbench passed`);
+      continue;
+    }
     assert.ok(await page.locator('#lp-page-workbench').isVisible());
     await page.locator('#lp-tab-library').click();
     if (reloadOnly) {
