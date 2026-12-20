@@ -57,6 +57,7 @@
     "test:bot-bot-ui": "node tests/bot-bot-ui.mjs",
     "test:workflow-workflow-ui": "node tests/workflow-workflow-ui.mjs",
     "test:workflow-bot-ui": "node tests/workflow-bot-ui.mjs",
+    "test:workflow-kanban-ui": "node tests/workflow-kanban-ui.mjs",
     "test:kanban-desktop-ui": "node tests/kanban-desktop-ui.mjs",
     "test:trace-ui": "node tests/trace-desktop-ui.mjs",
     "test:trace-agent-ui": "node tests/trace-agent-ui.mjs",

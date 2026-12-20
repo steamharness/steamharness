@@ -62,6 +62,7 @@
   "botBot": { "actions": ["ask", "list", "open", "send", "reconnect", "subscribe", "wait", "stop", "tools"], "presentation": "ui.present" },
   "workflowRuns": { "actions": ["operations", "call", "start", "list", "open", "subscribe", "wait", "stop"], "presentation": "ui.present" },
   "workflowBot": { "actions": ["ask", "list", "open", "send", "reconnect", "subscribe", "wait", "stop"], "presentation": "ui.present" },
+  "workflowKanban": { "actions": ["call", "instances", "invoke"], "presentation": "ui.present" },
   "services": [
     "studio.steamAvailable",
     "studio.project.create",
