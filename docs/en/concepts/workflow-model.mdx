@@ -461,7 +461,7 @@ Run `steamharness structure . --json` in each project. The entry IDs and types m
 
 Given the two reports `consumer` and `provider`, a host can call `compareProjectCapabilities(consumer.imports.inventory, provider.exports)`. An empty array means the declarations match. Pass the declaration objects from the manifests, not the array returned by `project.list()`.
 
-Matching declarations do not grant access. Running `await stock.call("lookup", { sku: "A-17" })` requires a host binding and authorization for a specific copy. The standard CLI and Studio do not yet offer binding controls. The order example reports `PROJECT_DEPENDENCY_UNBOUND` instead of calling a local entry with the same name.
+Matching declarations do not grant access. You can bind and authorize a specific copy in [Studio's project dependency settings](/en/guides/studio/create-import#manage-project-dependencies). Running `await stock.call("lookup", { sku: "A-17" })` also requires a runtime that uses the binding. The standard CLI and Studio runtimes do not yet do so. The order example reports `PROJECT_DEPENDENCY_UNBOUND` instead of calling a local entry with the same name.
 
 | Error code | What to check |
 | --- | --- |

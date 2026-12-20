@@ -38,6 +38,18 @@ If installation or validation fails, Studio keeps the source. Reloading the wind
 
 A new window preserves the original window and unsaved files. Opening in the current window retains the editor's save prompts. Recent projects can be reopened or removed; deleted directories are removed from the registry automatically.
 
+## Manage project dependencies
+
+Import both projects into the same account's library. The consumer declares the capabilities it needs in `imports`. The provider lists the entries and actions it offers in `exports`. See [Declare a dependency on another project](/en/concepts/workflow-model#declare-a-dependency-on-another-project).
+
+1. In Studio, open **Settings → Project dependencies** and select the **Calling project**. Projects imported by the assistant are available without opening a project window. Refresh the list if needed.
+2. Find the alias and review the entry types, IDs and requested permissions. Select **Choose a copy**. Check the path and version to distinguish copies with the same name. You can select a source project or a local Store installation. Disabled copies show the missing entries or actions.
+3. Select the target and click **Bind and authorize**. To switch, select **Change copy**, choose another copy and click **Change and authorize**. **Revoke access** removes the binding.
+
+After an update, `+` marks newly requested permissions. They require **Authorize new permissions** before they take effect. If the provider stops exporting a required capability, the binding is unavailable. Removing either project from the library clears the binding.
+
+Bindings stay on this device under the current account. They do not ship with source or releases and grant no account, model, background or tool permissions. Studio can manage bindings, but the standard runtime does not yet execute cross-project calls. Calls still return `PROJECT_DEPENDENCY_UNBOUND`.
+
 ## Check runtime dependencies
 
 Open **Project details → Runtime dependencies** to check `steamharness` and `@steamharness/cli` separately. In CLI Web, find the same information under **Project information → Overview**.
