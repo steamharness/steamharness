@@ -559,7 +559,7 @@ export class ConversationOutput {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode as Text;
-        if (node.parentElement?.closest('pre,code,a')) continue;
+        if (node.parentElement?.closest('pre,code,a,kbd,.katex,.math-source')) continue;
         const value = this.options.displayText(node.data);
         if (value !== node.data) node.data = value;
       }

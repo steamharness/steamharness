@@ -1,3 +1,5 @@
+import { bindMarkdownAnchors } from './markdown-links';
+
 export interface FileLinkTarget { path: string; line?: number; column?: number }
 
 // Bare filenames can be editor references. Ambiguous website names can use an
@@ -99,10 +101,12 @@ export function bindOutputFileLinks(root: HTMLElement, options: {
     link.addEventListener('click', handleClick);
     if (web) link.addEventListener('auxclick', event => { if (event.button === 1) handleClick(event); });
   };
+  bindMarkdownAnchors(root);
   // Bind explicit links, including sanitized file:// links, before detecting plain references.
   for (const link of root.querySelectorAll('a')) {
     const file = link.dataset.workflowFile;
     const value = link.dataset.workflowPath ?? link.getAttribute('href') ?? '';
+    if (!file && (!value || value.startsWith('#'))) continue;
     const url = file ? undefined : webLinkTarget(value);
     const target = file || url ? undefined : fileLinkTarget(value);
     if (target) {
@@ -138,7 +142,7 @@ export function bindOutputFileLinks(root: HTMLElement, options: {
     const texts: Text[] = [];
     while (walker.nextNode()) {
       const node = walker.currentNode as Text;
-      if (!node.parentElement?.closest('a, pre, code, .katex, .math-source')) texts.push(node);
+      if (!node.parentElement?.closest('a, pre, code, kbd, .katex, .math-source')) texts.push(node);
     }
     for (const node of texts) {
       const pattern = /(^|[\s:：(（])((?:file:\/\/|[a-z]:[\\/]|\\\\|\/)[^\s<>"'`，。；！？（）]+)/gi;

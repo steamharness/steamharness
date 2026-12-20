@@ -207,7 +207,7 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 /* Keep the text baseline while letting an oversized inline fraction scroll independently. */
 :not(.katex-display) > .katex { display: inline-flex; max-width: 100%; }
 :not(.katex-display) > .katex > .katex-html { overflow-x: auto; overflow-y: hidden; padding: .4em .18em; margin-block: -.4em; }
-.katex-display, .math-block { display: block; max-width: 100%; margin: .5em 0; padding-block: .4em; overflow-x: auto; overflow-y: hidden; }
+.katex-display, .math-block { display: block; max-width: 100%; margin: .4em 0; padding-block: .5em; overflow-x: auto; overflow-y: hidden; }
 .katex-display > .katex { min-width: 100%; width: max-content; }
 .math-source { white-space: pre-wrap; overflow-wrap: anywhere; }
 .katex .katex-mathml { user-select: none; }
@@ -218,9 +218,18 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .message-content > :first-child { margin-top: 0; }
 .message-content > :last-child { margin-bottom: 0; }
 .message-content p { margin: 8px 0 12px; }
-.message-content h1, .message-content h2, .message-content h3, .message-content h4 { font-size: 15px; line-height: 1.5; white-space: normal; margin: 18px 0 8px; font-weight: 600; }
+.message-content :is(h1,h2,h3,h4,h5,h6) { overflow: visible; white-space: normal; line-height: 1.5; margin: 18px 0 8px; font-size: 1em; font-weight: 600; scroll-margin-top: 8px; }
+.message-content h1 { font-size: 1.35em; }
+.message-content h2 { font-size: 1.23em; }
+.message-content h3 { font-size: 1.15em; }
+.message-content h4 { font-size: 1.07em; }
+.message-content h6 { color: var(--muted); }
+.message-content :is(sup,sub) { line-height: 0; }
+.message-content kbd { font: .92em var(--vscode-editor-font-family, monospace); padding: 1px 5px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; background: var(--vscode-textCodeBlock-background); }
 .message-content li { padding-left: 2px; margin: 4px 0; }
 .message-content ul, .message-content ol { padding-left: 22px; margin: 10px 0; }
+.message-content ol[start] { padding-inline-start: 3em; }
+.message-content li > :is(ul,ol) { margin-block: 4px; }
 .message-content li:has(> input[type=checkbox]), .message-content li:has(> p > input[type=checkbox]) { list-style: none; }
 .message-content input[type=checkbox] { width: 14px; height: 14px; min-height: 14px; padding: 0; margin: 0 6px 0 -20px; vertical-align: -2px; }
 .message-content code { font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; background: var(--vscode-textCodeBlock-background); padding: 2px 5px; border-radius: 3px; }
@@ -228,14 +237,26 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .code-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 3px 8px 3px 12px; min-height: 32px; border-bottom: 1px solid var(--border); font-size: 10px; color: var(--muted); }
 .code-toolbar .icon-button { width: 24px; height: 24px; }
 .message-content pre { overflow: auto; max-width: 100%; padding: 12px 14px; margin: 0; line-height: 1.65; }
+.message-content :not(.code-block) > pre, .message-content > pre { margin-block: 12px; background: var(--vscode-textCodeBlock-background); border-radius: 6px; }
 .message-content pre code { padding: 0; background: none; }
 .message-content blockquote { border-left: 2px solid var(--vscode-textBlockQuote-border); margin: 12px 0; padding: 4px 14px; background: var(--vscode-textBlockQuote-background); color: var(--muted); }
+.message-content blockquote > :first-child { margin-top: 0; }
+.message-content blockquote > :last-child { margin-bottom: 0; }
+.message-content blockquote[data-alert] { --alert-color: var(--vscode-textLink-foreground); border-color: var(--alert-color); color: inherit; padding-block: 8px; }
+.message-content blockquote[data-alert=TIP] { --alert-color: var(--vscode-testing-iconPassed, var(--vscode-textLink-foreground)); }
+.message-content blockquote[data-alert=WARNING] { --alert-color: var(--vscode-editorWarning-foreground); }
+.message-content blockquote[data-alert=CAUTION] { --alert-color: var(--vscode-errorForeground); }
+.markdown-alert-title { display: flex; align-items: center; gap: 6px; color: var(--alert-color); }
+.message-content details { margin-block: 10px; }
+.message-content summary { cursor: pointer; font-weight: 600; }
 .message-content a[href] { color: var(--vscode-textLink-foreground); text-decoration: none; }
 .message-content a[href]:hover { text-decoration: underline; }
 .message-content hr { border: none; border-top: 1px solid var(--border); margin: 18px 0; }
 .message-content table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; font-size: 12px; margin: 12px 0; }
-.message-content th, .message-content td { border: 1px solid var(--border); padding: 7px 12px; text-align: left; }
-.message-content th { background: var(--vscode-textCodeBlock-background); }
+.message-content th, .message-content td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; vertical-align: top; overflow-wrap: break-word; min-width: 4em; max-width: 32em; }
+.message-content th { background: var(--vscode-textCodeBlock-background); word-break: keep-all; }
+.message-content :is(th,td)[align=center i] { text-align: center; }
+.message-content :is(th,td)[align=right i] { text-align: right; font-variant-numeric: tabular-nums; }
 .pending { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; padding: 8px 0; }
 .pending > .codicon, .send-button > .codicon, .activity-icon > .codicon, .activity-state > .codicon { display: inline-flex; flex: none; width: 1em; height: 1em; align-items: center; justify-content: center; transform-origin: center; }
 .output-detail { margin: 12px 0 0; color: var(--muted); border-left: 2px solid var(--border); padding-left: 10px; }
