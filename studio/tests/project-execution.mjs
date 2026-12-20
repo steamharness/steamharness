@@ -25,10 +25,11 @@ const released = process.argv.includes('--release');
 let browser, host;
 const launcher = {
   inspect: ([directory],options) => inspectProjectCli(directory,process.execPath,options?.signal),
-  async start(project,surface,signal) {
+  async start(project,surface,signal,{background=false}={}) {
     const session = await startProjectCli({projectDir:project.folderPath,expectedProjectId:project.id,entryId:project.entryId,
       dataDir,nodePath:process.execPath,surface,theme:'light',userSettings:model.settings,signal,
-      projectRoute:host.route(project,signal),managed:{manager,key:project.folderPath,entries:project.entries,release:released,sources:[project.folderPath]}});
+      projectRoute:host.route(project,signal),managed:{manager,key:JSON.stringify([project.folderPath,background]),interactiveBoards:!background,
+        entries:project.entries,release:released,sources:[project.folderPath]}});
     clients.add(session);
     return session;
   },
@@ -62,7 +63,9 @@ try {
     await writeFile(path.join(dir,'package.json'),JSON.stringify({name:'project-host-fixture',type:'module',version:'0.1.0',devDependencies:{steamharness:version,'@steamharness/cli':version}}));
     const board = path.join(dir,'dist/steamharness/build/board');
     await mkdir(board,{recursive:true});
-    await writeFile(path.join(board,'index.html'),'<html><head></head><body>Ready</body></html>');
+    await writeFile(path.join(board,'index.html'),`<html><head></head><body>Ready<script>
+      window.steamHarnessKanban.methods.register({name:'selection',description:'Current selection',readOnly:true,inputSchema:{type:'object'}},()=> 'target-selection');
+    </script></body></html>`);
     await item.save({defaultEntry:'stock',release:{build:[process.execPath,'-e','process.exit(0)']},entries:[{entryId:'stock',name:'Stock',root:'.',type:'workflow',entry:'index.ts'},
       {entryId:'reviewer',name:'Review',root:'.',type:'bot',entry:'bot.ts'},
       {entryId:'board',name:'Board',root:'.',type:'kanban',businessMethods:{lookup:{entryId:'stock',entrypointId:'lookup'}}}],
@@ -85,7 +88,7 @@ try {
   const initial = await dependencies.snapshot();
   assert.equal(await dependencies.edit({action:'bind',alias:'limited',revision:initial.revision,caller:initial.callers[0].key,
     target:initial.providers.find(item=>item.directory===first.directory).key},()=>true),true);
-  host = new ProjectExecutionHost(dependencies,launcher,async()=>true,controller.signal);
+  host = new ProjectExecutionHost(dependencies,launcher,async()=>true,controller.signal,manager.dispatchMountedBoard.bind(manager));
   const inspection = await launcher.inspect([caller.directory]);
   const source = inspection.projects.find(project=>project.entryId==='board');
   assert.ok(source,JSON.stringify({errors:inspection.errors,entries:inspection.projects.map(item=>item.entryId)}));
@@ -98,6 +101,30 @@ try {
   const visit=async id=>{const url=new URL(session.ready.url);url.pathname=`/entries/${id}/`;await page.goto(url.href);};
   await visit('board');
   const api=fn=>page.frameLocator('#kanban-preview').locator('body').evaluate(fn);
+  const instances=()=>api(async()=>window.steamHarnessKanban.entries.project('inventory').kanban('board').instances());
+  assert.deepEqual(await instances(),[]);
+  assert.equal(clients.size,1,'a page lookup must not start the provider');
+  const provider=(await launcher.inspect([first.directory])).projects.find(project=>project.entryId==='board');
+  const editor=await launcher.start(provider,'editor',controller.signal);
+  const targetPage=await browser.newPage();
+  await targetPage.goto(editor.ready.url);
+  const until=async predicate=>{
+    for(let i=0;i<80;i++) {const list=await instances();if(predicate(list))return list;await new Promise(resolve=>setTimeout(resolve,100));}
+    throw new Error('Unexpected mounted board state');
+  };
+  const [mounted]=await until(list=>list.some(item=>item.methods.some(method=>method.name==='selection')));
+  await api(async()=>{window.selectedBoard=(await window.steamHarnessKanban.entries.project('inventory').kanban('board').instances())[0];});
+  const selection=()=>api(async()=>{
+    try {return await window.steamHarnessKanban.entries.project('inventory').kanban('board').invoke(window.selectedBoard,'selection',{});}
+    catch(error){return error.code;}
+  });
+  assert.ok(mounted.instanceId);
+  assert.equal(await selection(),'target-selection');
+  await targetPage.close();await editor.close();
+  await until(list=>!list.length);
+  assert.equal(await selection(),'KANBAN_METHOD_INSTANCE_UNAVAILABLE');
+  assert.equal(clients.size,2,'an expired page must not be reopened');
+  console.log('PASS page-only calls use an existing editor and reject closed instances');
   const values=await api(async()=>{
     const project=window.steamHarnessKanban.entries.project('inventory');
     window.target=project;
@@ -113,16 +140,39 @@ try {
     try {await bot.list();}catch(error){return [reply.text,error.code];}
   }),['verified reply','PROJECT_CAPABILITY_DENIED']);
   assert.equal(await api(async()=>(await window.target.bot('reviewer').list()).length),1);
+  assert.deepEqual(await api(async()=>{
+    const bot=window.target.bot('reviewer');
+    const chat=await bot.open({conversationId:(await bot.list())[0].conversationId});
+    try {
+      const receipt=await chat.send('named request',{requestId:'board-review-1'});
+      const reply=await receipt.wait();
+      const again=await chat.send('named request',{requestId:'board-review-1'});
+      const reconnected=await bot.reconnect({conversationId:chat.conversationId,requestId:receipt.requestId});
+      return [reply.text,again.requestId===receipt.requestId,(await reconnected.snapshot()).text];
+    } finally {chat.dispose();}
+  }),['verified reply',true,'verified reply']);
   console.log('PASS Kanban to all three targets with on-demand managed CLIs');
   const receipt = await api(async()=>{
     const flow=window.target.workflow('stock');
     const run=await flow.start('lookup',{sku:'review'},{requestId:'repeat'});
     const repeated=await flow.start('lookup',{sku:'review'},{requestId:'repeat'});
     const waiting=await run.wait();
-    return {id:run.id,same:run.id===repeated.id,status:waiting.status,count:(await flow.list()).total};
+    return {id:run.id,same:run.id===repeated.id,status:waiting.status,prompt:waiting.pendingInput?.requestId,count:(await flow.list()).total};
   });
   assert.equal(receipt.same,true);assert.equal(receipt.status,'waiting_for_input');assert.equal(receipt.count,1);
-  assert.equal(await api(async()=>{const flow=window.target.workflow('stock');const run=await flow.open((await flow.list()).runs[0].id);await run.stop();return (await run.snapshot()).status;}),'aborted');
+  const reviewer=await launcher.start(provider,'editor',controller.signal);
+  try {
+    const url=new URL(reviewer.ready.url);
+    const response=await fetch(url.origin+'/entries/stock/api/message',{method:'POST',
+      headers:{authorization:`Bearer ${url.hash.slice(9)}`,'content-type':'application/json'},
+      body:JSON.stringify({type:'workflow-resume',id:receipt.id,requestId:receipt.prompt,values:{note:'Reviewed in the editor'}})});
+    assert.equal(response.status,200,await response.text());
+    assert.equal(await api(async()=>{
+      const flow=window.target.workflow('stock');
+      return (await (await flow.open((await flow.list()).runs[0].id)).wait()).status;
+    }),'success');
+  } finally {await reviewer.close();}
+  assert.equal(await api(async()=>{const flow=window.target.workflow('stock');const run=await flow.start('lookup',{sku:'slow'});await run.stop();return (await run.snapshot()).status;}),'aborted');
   console.log('PASS saved start, replay, native confirmation, reconnect and stop');
   await visit('stock');
   await page.locator('#workflow-form[aria-busy=false]').waitFor();
@@ -154,7 +204,7 @@ try {
     const {runs}=await flow.list();
     const other=await flow.open(runs[0].id);
     try{await other.stop();}catch(error){return [runs.length,error.code,(await project.bot('reviewer').list()).length];}
-  }),[1,'PROJECT_HISTORY_DENIED',0]);
+  }),[2,'PROJECT_HISTORY_DENIED',0]);
   await history('reviewer',true);
   assert.deepEqual(await api(async()=>{
     const bot=window.steamHarnessKanban.entries.project('inventory').bot('reviewer');

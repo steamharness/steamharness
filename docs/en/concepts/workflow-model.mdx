@@ -471,9 +471,11 @@ Bots, Workflows and boards can call all three target types. `workflow.start()` r
 
 For one reply, a Bot only needs `ask`. With `send`, a caller can send a message and wait for its receipt. Neither grants access to history. By default, `read` covers only conversations and runs created through the current binding.
 
+To reconnect later, save the `conversationId` and `requestId` returned by `chat.send()` and pass them to `bot.reconnect()`. Reconnecting requires `read`. A custom request ID submitted by a board identifies duplicate submissions and may differ from the native ID in the receipt.
+
 To read other local history, both projects must declare `allow: ["read", "readAllHistory"]` for the Bot or Workflow entry. The user must also [grant access separately in Studio](/en/guides/studio/create-import#manage-project-dependencies). This adds only summaries and text from records attributable to the selected copy. It excludes IM conversations, drafts, attachments and traces. The caller cannot continue, stop or delete another source's records.
 
-`kanban.call()` works without an open page. For page methods, use `instances()` to find a mounted instance and pass it to `invoke()`. Cross-project `mount()` is not available.
+`kanban.call()` works without an open page. In Studio, `instances()` lists only mounted boards. If none are mounted, it returns `[]` without opening the target project. Pass an instance from that list to `invoke()` to call a page method. After the page closes, calls to that instance return `KANBAN_METHOD_INSTANCE_UNAVAILABLE`. Cross-project `mount()` is not available.
 
 For terminal runs, grant access separately with [CLI `deps bind`](/en/cli/steamharness#bind-a-local-dependency). Standalone CLI sessions do not use Studio bindings. After `workflow.start()` or `chat.send()`, you can [check the receipt in another terminal](/en/cli/steamharness#run-tasks-in-the-background).
 
