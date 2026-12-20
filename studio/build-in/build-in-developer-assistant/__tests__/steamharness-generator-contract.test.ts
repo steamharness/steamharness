@@ -109,7 +109,7 @@ describe("steamharness-generator contract", () => {
       expect(text).not.toContain('entries.conversations');
       expect(text).toContain('window.steamHarnessKanban.entries.bot(');
       expect(text).not.toContain('steamHarnessKanban.bots');
-      for (const value of ['entries.project(alias)','imports','exports','PROJECT_DEPENDENCY_UNBOUND']) expect(text).toContain(value);
+      for (const value of ['entries.project(alias)','imports','exports','PROJECT_DEPENDENCY_UNBOUND','readAllHistory']) expect(text).toContain(value);
       expect(text).not.toContain('resolveInput(');
     }
   });

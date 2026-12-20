@@ -429,8 +429,8 @@ export const executor = steamharness.defineExecutor<Input, OutputPayload>({
 
 | 目标类型 | 可声明的动作 |
 | --- | --- |
-| `bot` | `ask`、`send`、`read`、`stop`、`manage`、`mount` |
-| `workflow` | `call`、`start`、`read`、`stop`、`mount` |
+| `bot` | `ask`、`send`、`read`、`readAllHistory`、`stop`、`manage`、`mount` |
+| `workflow` | `call`、`start`、`read`、`readAllHistory`、`stop`、`mount` |
 | `kanban` | `call`、`instances`、`invoke`、`mount` |
 
 看板导出 `call` 时要声明 `businessMethods`。账号 Web 应用不支持导出 `mount`。别名以小写字母开头，最长 64 个字符，只用小写字母、数字、下划线和短横线，不能用 `constructor`。
@@ -455,7 +455,11 @@ const result = await stock.call("lookup", { sku: "A-17" });
 
 Bot、Workflow 和看板都能调用这三类目标。`workflow.start()` 需要 `start`，等待结果和重新打开记录还需要 `read`，停止任务需要 `stop`。当 `wait()` 返回 `waiting_for_input` 时，请用户到目标项目确认，保留运行 ID 以便继续查询。调用方不能替用户审批。
 
-跨项目只能读取当前绑定创建的会话和运行记录，不包括 IM 托管会话。`kanban.call()` 可以在没有页面时执行。页面方法需要先用 `instances()` 找到已挂载的实例，再用 `invoke()` 指定该实例。跨项目暂不支持 `mount()`。独立 CLI 不读取 Studio 的绑定。
+只需一次回复时，Bot 声明 `ask` 即可。`send` 可以发送消息并等待本次回执。两者都不授予浏览历史的权限。`read` 默认只读当前绑定创建的会话和运行记录。
+
+要查看目标副本的其他本地历史，双方须为相应的 Bot 或 Workflow 入口声明 `allow: ["read", "readAllHistory"]`。用户还须在 [Studio 中单独授权](/guides/studio/create-import#管理项目依赖)。扩展范围只包括可识别副本的历史摘要和文本，不含 IM 会话、草稿、附件或执行跟踪。调用方不能续写、停止或删除其他来源的记录。
+
+`kanban.call()` 可以在没有页面时执行。页面方法需要先用 `instances()` 找到已挂载的实例，再用 `invoke()` 指定该实例。跨项目暂不支持 `mount()`。独立 CLI 不读取 Studio 的绑定。
 
 | 错误码 | 检查项 |
 | --- | --- |
@@ -465,6 +469,6 @@ Bot、Workflow 和看板都能调用这三类目标。`workflow.start()` 需要 
 | `PROJECT_CAPABILITY_DENIED` | 请求的动作是否在调用方声明、提供方导出和宿主授权范围内 |
 | `PROJECT_DEPENDENCY_UNBOUND` | 宿主是否为该别名提供了绑定 |
 | `PROJECT_BINDING_CHANGED` | 换绑后重新获取 `entries.project(alias)`，不要重用旧句柄 |
-| `PROJECT_HISTORY_DENIED` | 会话或运行是否由当前绑定创建 |
+| `PROJECT_HISTORY_DENIED` | 检查记录所属副本、当前绑定和只读范围。不要用其他记录 ID 重试。 |
 | `PROJECT_HOST_UNAVAILABLE` | 两个副本是否都安装了支持项目互调的 Core 和 CLI |
 | `ENTRY_CALL_CYCLE` | 调用链是否重复访问同一副本的同一入口，或超过 16 层 |

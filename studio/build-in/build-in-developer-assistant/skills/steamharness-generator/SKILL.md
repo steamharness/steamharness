@@ -243,6 +243,8 @@ rg '<requestId>|postgres|database|storage' server/.data/logs/server.log
 
 Bot 和 Workflow 的 `entries` 来自 `context.entries`，看板来自 `window.steamHarnessKanban.entries`。用 `entries.project(alias)` 选择依赖。`list()` 只反映调用方声明。`PROJECT_DEPENDENCY_UNBOUND` 表示宿主未绑定，不能改调同名本地入口，也不能声称已经执行。
 
+不要默认申请 `readAllHistory`。`read` 只读当前绑定创建的历史。需要读取其他本地历史时，双方还须声明 `readAllHistory`，由用户在 Studio 按入口单独授权。IM 托管会话始终排除。不代用户审批，不通过更换记录 ID 重试被拒绝的访问。
+
 ## 多 Bot 聚合工作台
 
 在本地 Studio 或 CLI Web 中，用 `window.steamHarnessKanban.entries.list()` 发现入口。`const bot = window.steamHarnessKanban.entries.bot(entryId)` 选择 Bot。`bot.ask(text)` 等待一次回复，`const client = await bot.open({ conversationId })` 连接会话。保留 `client.send(text)` 的回执，后续用 `bot.reconnect(receipt)` 重连，不重复发送。

@@ -1487,7 +1487,9 @@ Workflow 从用户输入恢复时，同一次运行按原顺序执行的 Bot 调
 
 在调用方根 `steamharness.json` 声明 `"imports": { "inventory": { "entries": { "stock": { "type": "workflow", "allow": ["call"] } } } }`。在提供方根清单声明 `"exports": { "entries": { "stock": { "type": "workflow", "allow": ["call"] } } }`。导出的入口必须实际注册，且纳入发行包。不要记录具体副本、路径、凭据或授权。
 
-Bot 可声明 `ask`、`send`、`read`、`stop`、`manage`、`mount`；Workflow 可声明 `call`、`start`、`read`、`stop`、`mount`；Kanban 可声明 `call`、`instances`、`invoke`、`mount`。只选需要的动作。导出看板的 `call` 还需声明 `businessMethods`。
+Bot 可声明 `ask`、`send`、`read`、`stop`、`manage`、`mount`；Workflow 可声明 `call`、`start`、`read`、`stop`、`mount`；Kanban 可声明 `call`、`instances`、`invoke`、`mount`。只选需要的动作。导出看板的 `call` 还需声明 `businessMethods`。跨项目 `mount()` 暂不可用。
+
+`ask`、`send` 仅返回本次回复或回执。`read` 默认只读当前绑定的历史。只有用户明确需要查看目标副本的其他记录时，才在 Bot 或 Workflow 的 `read` 之外声明 `readAllHistory`。双方都要声明，用户还须在 Studio 单独打开开关。其他历史只读，不含 IM、草稿、附件或跟踪；不得替用户授权或审批工具。
 
 用 `const project = entries.project(alias)` 选择依赖。`entries` 来自 `context.entries` 或 `window.steamHarnessKanban.entries`。`project.list()` 返回声明的 `entryId`、`type` 和 `allow`。`project.workflow("stock").call("lookup", { sku: "A-17" })` 需要执行宿主确认绑定、导出和授权。`PROJECT_DEPENDENCY_UNBOUND` 时停止调用，不查找其他项目或退回本地同名入口。
 
