@@ -679,7 +679,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         runSignal.throwIfAborted();
         const projectHost = dependencies && !assistant && !builtin && !project.folderBot && surface === 'editor'
           ? scope.projectHost ??= new ProjectExecutionHost(dependencies,launcher,async directory => vscode.workspace.isTrusted
-            && !!await vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust',vscode.Uri.file(directory).toString(),false),scope.lifetime.signal)
+            && !!await vscode.commands.executeCommand<boolean>('studio.internalSidebarProjectTrust',vscode.Uri.file(directory).toString(),false),
+            scope.lifetime.signal,scope.processes?.dispatchMountedBoard.bind(scope.processes))
           : undefined;
         const session = await startProjectCli({ projectDir: projectDirectory, nodePath: runtime.nodePath, runtime,
           projectRoute:projectHost?.route({...project,folderPath:projectDirectory},runSignal),
@@ -710,6 +711,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
           surface: assistant ? 'assistant' : surface, platform: account.platform, authRoot, locale: vscode.env.language, assistant,
           studioControl, userSettings: readUserSettings([]), signal: runSignal, port,
           managed: manager && { manager, key: JSON.stringify([key, assistant, studioControl ? desktop : null, ...(previewKey ? [previewKey] : [])]), release: project.distribution === 'release', entries: project.entries,
+            interactiveBoards:!!projectHost && !options?.background && project.entries.some(entry=>entry.type==='kanban' && !entry.webApp),
             sources: [projectDirectory, ...(options?.resourceProjects ?? []), ...assistant?.roots.map(root => root.folderPath) ?? [], ...(project.folderBot ? [project.folderBot.directory] : [])] } });
         if (runSignal.aborted || !vscode.workspace.isTrusted) {
           await session.close();

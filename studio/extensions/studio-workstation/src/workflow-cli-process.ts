@@ -137,7 +137,7 @@ export async function startProjectCli(options: {
   studioControl?: StudioControlConfiguration;
   userSettings?: StudioUserSettings;
   runtime?: NodeRuntime;
-  managed?: { manager: ProjectProcessManager; key: string; sources: ProjectProcessSources; release: boolean; entries: readonly { entryId: string }[] };
+  managed?: { manager: ProjectProcessManager; key: string; sources: ProjectProcessSources; release: boolean; interactiveBoards?: boolean; entries: readonly { entryId: string }[] };
 }): Promise<WebSession> {
   const { entry, version } = await resolveProjectCli(options.projectDir);
   options.signal?.throwIfAborted();
@@ -151,6 +151,7 @@ export async function startProjectCli(options: {
     { id: options.expectedProjectId!, entryId, assistant: options.assistant }, options.folderBot?.id), 'activity'));
   const transport = managed && await managed.manager.launch({ key: digest(JSON.stringify([managed.key, entry, version])), command: options.nodePath,
     args, env, directory: cwd, entryId: options.entryId, projectId: options.expectedProjectId, sources: managed.sources, activityRoots,
+    interactiveBoards: managed.interactiveBoards,
     controlUnavailable: options.studioControl && t('Open the project in Studio to use Studio Control.') },
     options.signal ?? new AbortController().signal);
   const child: ChildProcess | NonNullable<typeof transport> = transport || spawn(options.nodePath, args,

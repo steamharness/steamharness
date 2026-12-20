@@ -6,6 +6,7 @@ import { connect, type Socket } from 'node:net';
 import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
+import { projectChannel, projectError, type ProjectDispatch } from '@steamharness/project-manifest';
 import { sanitizeProjectEnvironment } from './workflow-auth-client';
 import { t } from './localization';
 import { isWindowsFileInUse } from './filesystem-node';
@@ -118,6 +119,27 @@ export class ProjectProcessManager {
   }
 
   async stop(signal: AbortSignal): Promise<void> { (await this.control({ type: 'stop' }, signal, false))?.end(); }
+
+  /** A page query borrows neither a browser capability nor an editor lease, including across windows. */
+  async dispatchMountedBoard(directory: string, request: ProjectDispatch, signal: AbortSignal): Promise<unknown> {
+    signal.throwIfAborted();
+    const connection = await this.connect(signal, frame => {
+      if (frame.type === 'stdout') channel.handle(JSON.parse(frame.line));
+    }, false);
+    if (!connection) {
+      if (request.input.action === 'instances') return [];
+      throw projectError('KANBAN_METHOD_INSTANCE_UNAVAILABLE');
+    }
+    const {socket} = connection;
+    const channel = projectChannel<never,unknown>('project-dispatch', message => {
+      if (message.type !== 'project-dispatch' || !send(socket, {type:'mounted-board',directory,message})) {
+        throw projectError('PROJECT_HOST_UNAVAILABLE');
+      }
+    },async()=>{ throw projectError('PROJECT_CAPABILITY_DENIED'); });
+    socket.once('close',()=>channel.close());
+    try { return await channel.request(request,signal); }
+    finally { channel.close(); socket.destroy(); }
+  }
 
   async hold(directory: string, signal: AbortSignal, scope: ProjectReplacementScope = 'project'): Promise<{ dispose(): void }> {
     const hold = typeof scope === 'object' ? { type: 'hold-store', keepAssistant: await realpath(scope.keepAssistant) }

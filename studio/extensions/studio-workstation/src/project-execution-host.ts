@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { authorizeProjectOperation, isProjectEntryId, projectError, type ProjectInvocation, type ProjectRoute } from '@steamharness/project-manifest';
+import { authorizeProjectOperation, isProjectEntryId, projectError, type ProjectDispatch, type ProjectInvocation, type ProjectRoute } from '@steamharness/project-manifest';
 import type { ProjectDependencies } from './project-dependencies-node';
 import type { Launcher, WebSession } from './workflow-cli-types';
 import type { Project } from './workflow-types';
@@ -14,7 +14,8 @@ const scopeKey = (directory:string,id:string) => createHash('sha256').update(JSO
 export class ProjectExecutionHost {
   private readonly leases = new Map<string,Lease>();
   constructor(private readonly dependencies:Pick<ProjectDependencies,'resolve'|'watch'>,private readonly launcher:Pick<Launcher,'start'|'inspect'>,
-    private readonly trusted:(directory:string)=>Promise<boolean>,private readonly lifetime:AbortSignal) {
+    private readonly trusted:(directory:string)=>Promise<boolean>,private readonly lifetime:AbortSignal,
+    private readonly mountedBoard?:(directory:string,request:ProjectDispatch,signal:AbortSignal)=>Promise<unknown>) {
     lifetime.addEventListener('abort',()=>{
       for (const [key,lease] of this.leases) this.release(key,lease);
     },{once:true});
@@ -26,7 +27,7 @@ export class ProjectExecutionHost {
     void lease.session.then(session=>session.close()).catch(()=>{});
   }
 
-  private async launch(binding:Binding,request:ProjectInvocation,background:boolean) {
+  private async launch(binding:Binding,request:ProjectInvocation) {
     const {directory,projectId} = binding;
     const inspected = await this.launcher.inspect([directory],{signal:this.lifetime});
     const target = inspected.projects.find(item=>item.id === projectId && item.folderPath === directory
@@ -34,7 +35,7 @@ export class ProjectExecutionHost {
     if (!target || target.assistant || target.builtin || target.folderBot || target.entries.some(entry=>entry.webApp && entry.entryId === request.entryId)) {
       throw projectError('PROJECT_HOST_UNAVAILABLE');
     }
-    const session = await this.launcher.start({...target,uri:pathToFileURL(directory).href},'editor',this.lifetime,{embedded:true,background});
+    const session = await this.launcher.start({...target,uri:pathToFileURL(directory).href},'editor',this.lifetime,{embedded:true,background:true});
     if (session.ready.project.id !== projectId || !session.dispatchProject) {
       await session.close(); throw projectError('PROJECT_HOST_UNAVAILABLE');
     }
@@ -71,39 +72,48 @@ export class ProjectExecutionHost {
       chain.push(`${scope}:${from.entryId}`);
       const destination = scopeKey(target.directory,target.projectId);
       if (chain.includes(`${destination}:${request.entryId}`) || new Set(chain).size !== chain.length) throw projectError('ENTRY_CALL_CYCLE');
-      // A page operation can only find an existing mounted instance in the interactive aggregate.
-      const background = request.kind !== 'kanban' || request.input.action === 'call';
-      const key = JSON.stringify([target.bindingId,request.entryId,background,target.version]);
-      let lease = this.leases.get(key);
-      if (!lease) {
-        if (this.leases.size >= 64) throw projectError('PROJECT_HOST_UNAVAILABLE');
-        const created:Lease = {session:this.launch(target,request,background),active:0};
-        this.leases.set(key,created); lease = created;
-        void created.session.then(session=>{
-          session.onExit(()=>this.release(key,created));
-          void session.closed.then(()=>this.release(key,created));
-        },()=>this.release(key,created));
-      }
-      clearTimeout(lease.idle); lease.active++;
+      const dispatch:ProjectDispatch = {alias:request.alias,entryId:request.entryId,kind:request.kind,input:request.input,
+        sourceEntryId:from.entryId,sourceRunId:request.sourceRunId,sourceConversationId:request.sourceConversationId,
+        entryChain:chain,sourceProjectId:source.id,projectId:target.projectId,targetCopy:target.targetCopy,bindingId:target.bindingId,
+        grant:{entries:{[request.entryId]:target.grant.entries[request.entryId]}}};
+      const key = JSON.stringify([target.bindingId,request.entryId,target.version]);
+      let lease:Lease|undefined;
       const unwatch = this.dependencies.watch(target.bindingId,target.revision,()=>revoked.abort(projectError('PROJECT_DEPENDENCY_UNBOUND')));
       try {
-        const session = await lease.session;
         const check = async () => {
           const current = await resolve();
           if (current.bindingId !== target.bindingId || current.version !== target.version || current.revision !== target.revision) throw projectError('PROJECT_BINDING_CHANGED');
         };
+        // Page lookups must never inspect, authorize or start an interactive editor on behalf of a project.
+        if (request.kind==='kanban' && request.input.action!=='call') {
+          if (!this.mountedBoard) throw projectError('PROJECT_HOST_UNAVAILABLE');
+          await check();
+          const value=await this.mountedBoard(target.directory,dispatch,active);
+          await check();
+          return {bindingId:target.bindingId,value};
+        }
+        lease = this.leases.get(key);
+        if (!lease) {
+          if (this.leases.size >= 64) throw projectError('PROJECT_HOST_UNAVAILABLE');
+          const created:Lease = {session:this.launch(target,request),active:0};
+          this.leases.set(key,created); lease = created;
+          void created.session.then(session=>{
+            session.onExit(()=>this.release(key,created));
+            void session.closed.then(()=>this.release(key,created));
+          },()=>this.release(key,created));
+        }
+        clearTimeout(lease.idle); lease.active++;
+        const session = await lease.session;
         await check();
         if (!session.dispatchProject) throw projectError('PROJECT_HOST_UNAVAILABLE');
-        const value = await session.dispatchProject({alias:request.alias,entryId:request.entryId,kind:request.kind,input:request.input,
-          sourceEntryId:from.entryId,sourceRunId:request.sourceRunId,sourceConversationId:request.sourceConversationId,
-          entryChain:chain,sourceProjectId:source.id,projectId:target.projectId,targetCopy:target.targetCopy,bindingId:target.bindingId,
-          grant:{entries:{[request.entryId]:target.grant.entries[request.entryId]}}},active);
+        const value = await session.dispatchProject(dispatch,active);
         await check();
         return {bindingId:target.bindingId,value};
       } finally {
         unwatch();
-        if (--lease.active === 0 && this.leases.get(key) === lease) {
-          lease.idle = setTimeout(()=>this.release(key,lease),60_000);
+        if (lease && --lease.active === 0 && this.leases.get(key) === lease) {
+          const idle=lease;
+          lease.idle = setTimeout(()=>this.release(key,idle),60_000);
           lease.idle.unref?.();
         }
       }

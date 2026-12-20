@@ -16,6 +16,7 @@ export interface ProcessLaunch {
   env: NodeJS.ProcessEnv;
   entryId: string;
   projectId?: string;
+  interactiveBoards?: boolean;
   sources: ProjectProcessSources;
   activityRoots: string[];
   controlUnavailable?: string;

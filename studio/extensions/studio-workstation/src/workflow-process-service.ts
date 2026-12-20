@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
-import { PROJECT_CALL_PROTOCOL } from '@steamharness/project-manifest';
+import { PROJECT_CALL_PROTOCOL, PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
 import { isNonce, matches, maxFrame, overlaps, processProtocol, proof, readFrames, send, type ProcessLaunch, type ProjectProcessSources, type ProjectReplacementScope } from './workflow-process-ipc';
 import { startStudioControlBridge, type StudioControlBridge } from './studio-control-bridge';
 import { renameWithRetry, removeWithRetry } from './filesystem-node';
@@ -47,7 +47,7 @@ class WindowControl {
 /** Only the CLI's own current leases can prove it is idle. History-only or
  * unknown/older runtimes must not be interrupted by a time-to-live. */
 async function idle(host: ProjectProcess): Promise<boolean> {
-  if (!host.ready || !host.child.pid || !host.launch.projectId || host.requests.size) return false;
+  if (!host.ready || !host.child.pid || !host.launch.projectId || host.requests.size || host.projectCalls.size) return false;
   const since = Date.now() - 20_000;
   const activity = await Promise.all(host.launch.activityRoots.map(async root => {
     const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
@@ -99,7 +99,10 @@ class ProjectProcess {
     this.closed = new Promise<void>(resolve => child.once('close', (code, signal) => {
       clearTimeout(timer); clearTimeout(force); lines.close(); this.control?.close();
       this.exited();
-      for (const key of this.requests.keys()) this.removeRequest(key);
+      for (const key of this.requests.keys()) {
+        const socket=this.removeRequest(key);
+        if (socket && !this.clients.has(socket)) socket.end();
+      }
       for (const client of this.clients) {
         if (!this.ready && this.stderr) send(client, { type: 'stderr', text: bridgeSecret ? this.stderr.replaceAll(bridgeSecret, '[redacted]') : this.stderr });
         send(client, { type: 'exit', code, signal }); client.end();
@@ -179,15 +182,29 @@ class ProjectProcess {
         this.projectCalls.delete(id);
         this.write({type:'project-call-result',requestId:id,code:'PROJECT_HOST_UNAVAILABLE'});
       }
-      for (const [id,request] of this.requests) if (request.socket === socket && request.project) {
-        this.removeRequest(id); this.write({type:'project-dispatch-cancel',requestId:id});
-      }
+      for (const id of this.requests.keys()) this.cancelDispatch(socket,id);
       if (this.pendingAuth?.socket === socket) this.pendingAuth = undefined;
       for (const [id, owner] of this.credentials) if (owner === socket) {
         this.credentials.delete(id); this.write({ type: 'bot-credential-result', id, status: 'unavailable' });
       }
     });
     if (this.ready) this.publishReady(socket);
+  }
+
+  dispatch(socket: Socket, message: Frame) {
+    const id = message.requestId;
+    if (typeof id !== 'string' || this.requests.has(id) || this.requests.size >= 256) return false;
+    const project = message.type === 'project-dispatch';
+    this.requests.set(id, { socket, project, timer: setTimeout(() => this.removeRequest(id), project ? 120_000 : 35_000) });
+    this.write(message);
+    return true;
+  }
+
+  cancelDispatch(socket: Socket, requestId: string) {
+    const pending=this.requests.get(requestId);
+    if (pending?.socket!==socket || !pending.project) return;
+    this.removeRequest(requestId);
+    this.write({type:'project-dispatch-cancel',requestId});
   }
 
   input(socket: Socket, message: Frame) {
@@ -217,19 +234,11 @@ class ProjectProcess {
         if (this.projectCalls.get(message.requestId) === socket) { this.projectCalls.delete(message.requestId); this.write(message); }
         break;
       case 'project-dispatch-cancel':
-        if (this.requests.get(message.requestId)?.socket === socket && this.requests.get(message.requestId)?.project) {
-          this.removeRequest(message.requestId); this.write(message);
-        }
+        this.cancelDispatch(socket,message.requestId);
         break;
       case 'project-dispatch':
       case 'host-turn':
-      case 'trace-model-request': {
-        const id = message.requestId;
-        if (typeof id !== 'string' || this.requests.has(id) || this.requests.size >= 256) return;
-        const project = message.type === 'project-dispatch';
-        this.requests.set(id, { socket, project, timer: setTimeout(() => this.removeRequest(id), project ? 120_000 : 35_000) });
-        this.write(message); break;
-      }
+      case 'trace-model-request': this.dispatch(socket,message); break;
       case 'bot-credential-result':
         if (this.credentials.get(message.id) === socket) { this.credentials.delete(message.id); this.write(message); }
         break;
@@ -332,6 +341,21 @@ async function serve(directory: string) {
             holds.set(socket, hold);
             await stopMatching(sources => held(sources, hold));
             send(socket, { type: 'ok' });
+          } else if (value.type === 'mounted-board') {
+            const {message,directory}=value;
+            const request=message?.request, action=request?.input?.action;
+            if (message?.type!=='project-dispatch' || !PROJECT_UUID_PATTERN.test(message.requestId) || request?.kind!=='kanban'
+              || (action!=='instances' && action!=='invoke') || !path.isAbsolute(directory)) throw new Error('Invalid board request.');
+            const matches=[...hosts.values()].filter(candidate=>candidate.launch.interactiveBoards && candidate.clients.size
+              && !candidate.stopping && !blocked(candidate.launch) && candidate.launch.sources[0]===directory
+              && candidate.launch.projectId===request.projectId && candidate.ready?.projectCallProtocolVersion===PROJECT_CALL_PROTOCOL);
+            const selected=matches[0], requestId=message.requestId;
+            if (!selected || matches.length!==1 || !selected.dispatch(socket,message)) {
+              const result=!selected ? action==='instances' ? {value:[]} : {code:'KANBAN_METHOD_INSTANCE_UNAVAILABLE'} : {code:'PROJECT_HOST_UNAVAILABLE'};
+              send(socket,{type:'stdout',line:JSON.stringify({type:'project-dispatch-result',requestId,...result})});
+              return;
+            }
+            socket.once('close',()=>selected.cancelDispatch(socket,requestId));
           } else if (value.type === 'activity-origins') {
             activityQuery = true;
             const origins = [...hosts.values()].flatMap(host => {
