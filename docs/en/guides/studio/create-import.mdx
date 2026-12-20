@@ -48,7 +48,9 @@ Import both projects into the same account's library. The consumer declares the 
 
 After an update, `+` marks newly requested permissions. They require **Authorize new permissions** before they take effect. If the provider stops exporting a required capability, the binding is unavailable. Removing either project from the library clears the binding.
 
-Bindings stay on this device under the current account. They do not ship with source or releases and grant no account, model, background or tool permissions. Studio can manage bindings, but the standard runtime does not yet execute cross-project calls. Calls still return `PROJECT_DEPENDENCY_UNBOUND`.
+Trust both project folders and install Core and CLI versions that support project calls in each folder. Run the consumer in Studio. Studio starts the target on demand and uses its own configuration and history. Background model use requires separate model and background permissions for the target.
+
+Bindings stay on this device under the current account. They do not ship with source or releases and grant no account, model, background or tool permissions. Handle confirmations in the target project. Changing or revoking the binding invalidates existing handles.
 
 ## Check runtime dependencies
 

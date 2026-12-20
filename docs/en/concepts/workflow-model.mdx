@@ -461,7 +461,15 @@ Run `steamharness structure . --json` in each project. The entry IDs and types m
 
 Given the two reports `consumer` and `provider`, a host can call `compareProjectCapabilities(consumer.imports.inventory, provider.exports)`. An empty array means the declarations match. Pass the declaration objects from the manifests, not the array returned by `project.list()`.
 
-Matching declarations do not grant access. You can bind and authorize a specific copy in [Studio's project dependency settings](/en/guides/studio/create-import#manage-project-dependencies). Running `await stock.call("lookup", { sku: "A-17" })` also requires a runtime that uses the binding. The standard CLI and Studio runtimes do not yet do so. The order example reports `PROJECT_DEPENDENCY_UNBOUND` instead of calling a local entry with the same name.
+Matching declarations do not grant access. Bind and authorize a specific copy in [Studio's project dependency settings](/en/guides/studio/create-import#manage-project-dependencies), then run the consumer in Studio. This call starts the inventory project on demand and returns 24 units for `A-17`. You do not need to open a tab for the provider.
+
+```ts
+const result = await stock.call("lookup", { sku: "A-17" });
+```
+
+Bots, Workflows and boards can call all three target types. `workflow.start()` requires `start`. Waiting for results and reopening a run also require `read`. Stopping a run requires `stop`. If `wait()` returns `waiting_for_input`, keep the run ID and ask the user to confirm in the target project. The caller cannot approve on the user's behalf.
+
+Only conversations and runs created through the current binding are accessible. IM-managed conversations are excluded. `kanban.call()` works without an open page. For page methods, use `instances()` to find a mounted instance and pass it to `invoke()`. Cross-project `mount()` is not available. Standalone CLI sessions do not use Studio bindings.
 
 | Error code | What to check |
 | --- | --- |
@@ -470,3 +478,7 @@ Matching declarations do not grant access. You can bind and authorize a specific
 | `PROJECT_ENTRY_TYPE_MISMATCH` | The selector (`bot()`, `workflow()` or `kanban()`) matches the declared type. |
 | `PROJECT_CAPABILITY_DENIED` | The import, export and host grant cover the requested action. |
 | `PROJECT_DEPENDENCY_UNBOUND` | The host provides a binding for the alias. |
+| `PROJECT_BINDING_CHANGED` | Get a new `entries.project(alias)` after switching copies. Discard old handles. |
+| `PROJECT_HISTORY_DENIED` | The conversation or run belongs to the current binding. |
+| `PROJECT_HOST_UNAVAILABLE` | Both copies have Core and CLI versions that support project calls. |
+| `ENTRY_CALL_CYCLE` | Check for repeated entries in the same copy or a chain deeper than 16 levels. |

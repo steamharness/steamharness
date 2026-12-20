@@ -447,7 +447,15 @@ const stock = project.workflow("stock");
 
 假设两份输出分别是 `consumer` 和 `provider`，宿主可调用 `compareProjectCapabilities(consumer.imports.inventory, provider.exports)`。返回空数组表示声明匹配。这里传入的是清单里的声明对象，不是 `project.list()` 返回的数组。
 
-匹配不代表授权。你可以在 [Studio 的项目依赖设置](/guides/studio/create-import#管理项目依赖) 中绑定并授权具体副本。执行 `await stock.call("lookup", { sku: "A-17" })` 还需要运行宿主接入绑定。普通 CLI 和 Studio 运行时尚未接入，运行订单示例时会看到 `PROJECT_DEPENDENCY_UNBOUND`，不会调用本地同名入口。
+匹配不代表授权。先在 [Studio 的项目依赖设置](/guides/studio/create-import#管理项目依赖) 中绑定并授权具体副本，再从 Studio 运行调用方。下面的调用会按需启动库存项目，返回商品 `A-17` 的库存 24，无需先打开库存项目的标签页。
+
+```ts
+const result = await stock.call("lookup", { sku: "A-17" });
+```
+
+Bot、Workflow 和看板都能调用这三类目标。`workflow.start()` 需要 `start`，等待结果和重新打开记录还需要 `read`，停止任务需要 `stop`。当 `wait()` 返回 `waiting_for_input` 时，请用户到目标项目确认，保留运行 ID 以便继续查询。调用方不能替用户审批。
+
+跨项目只能读取当前绑定创建的会话和运行记录，不包括 IM 托管会话。`kanban.call()` 可以在没有页面时执行。页面方法需要先用 `instances()` 找到已挂载的实例，再用 `invoke()` 指定该实例。跨项目暂不支持 `mount()`。独立 CLI 不读取 Studio 的绑定。
 
 | 错误码 | 检查项 |
 | --- | --- |
@@ -456,3 +464,7 @@ const stock = project.workflow("stock");
 | `PROJECT_ENTRY_TYPE_MISMATCH` | `bot()`、`workflow()` 或 `kanban()` 是否与声明的类型一致 |
 | `PROJECT_CAPABILITY_DENIED` | 请求的动作是否在调用方声明、提供方导出和宿主授权范围内 |
 | `PROJECT_DEPENDENCY_UNBOUND` | 宿主是否为该别名提供了绑定 |
+| `PROJECT_BINDING_CHANGED` | 换绑后重新获取 `entries.project(alias)`，不要重用旧句柄 |
+| `PROJECT_HISTORY_DENIED` | 会话或运行是否由当前绑定创建 |
+| `PROJECT_HOST_UNAVAILABLE` | 两个副本是否都安装了支持项目互调的 Core 和 CLI |
+| `ENTRY_CALL_CYCLE` | 调用链是否重复访问同一副本的同一入口，或超过 16 层 |

@@ -89,6 +89,8 @@ pnpm exec steamharness workspace remote bind
 
 要检查[项目依赖声明](/concepts/workflow-model#声明独立项目依赖)，在调用方和提供方分别运行 `pnpm exec steamharness structure . --json`，对照输出中的 `imports` 和 `exports`。`web --json` 的 `ready` 消息在 `project` 下提供这两个可选字段。它们不包含本机绑定或用户授权。
 
+由 Studio 托管的本地 CLI Web 编辑器通过标准输入输出处理跨项目调用，启动时报告 `projectCallProtocolVersion: 1`。直接从终端启动的 `web` 不使用 Studio 的授权。未绑定时返回 `PROJECT_DEPENDENCY_UNBOUND`，不会改调本地同名入口。
+
 CLI Web 和 Studio 的运行结果支持内嵌图片，可点击放大并在历史记录中回看。若旧页面在运行成功后仍显示进度，更新 CLI 并刷新项目页面后，再打开该记录即可查看已保存的图片，无需重新执行工作流。
 
 使用 [workspace 命令](/cli/server-workspace)在本地打包、管理账号连接和传输运行时文件。
