@@ -245,7 +245,9 @@ rg '<requestId>|postgres|database|storage' server/.data/logs/server.log
 
 看板调用同项目看板用 `window.steamHarnessKanban.entries.kanban(entryId)`。业务方法在目标入口声明 `businessMethods`，用 `call(method, params)` 调用，不依赖页面。页面方法先用 `instances()` 让用户指定实例，再用 `invoke(selected, method, args)`；嵌入时用 `const view = await board.mount(container, { signal })` 和 `view.invoke()`，卸载时 `await view.dispose()`。禁止隐藏开页、循环嵌入和自动重试写操作。
 
-Bot 调用同项目看板用 `const board = context.entries.kanban(entryId)`。用 `board.call()` 查询，`await context.ui.present(board)` 展示卡片。页面由用户从 `board.instances()` 里选定，再调用 `board.invoke(selected, method, args)`。在 `createTools` 中用 `board.tools()` 显式绑定已声明工具，模型不能修改实例标识。只读预览不提供页面控制。
+在本地 CLI Web 或 Studio 中，Bot 和 Workflow 调用同项目看板用 `const board = context.entries.kanban(entryId)`。`board.call()` 不依赖页面，业务方法不能映射回调用方 Workflow。`await context.ui.present(board)` 在当前回复或运行结果里展示卡片，只读预览不提供页面控制。
+
+让用户从 `board.instances()` 里选定页面，再调用 `board.invoke(selected, method, args)`。没有页面时返回空列表，遇到 `KANBAN_METHOD_INSTANCE_UNAVAILABLE` 请用户重新选择，不猜测首个实例。Bot 在 `createTools` 中用 `board.tools()` 显式绑定已声明工具，模型不能修改实例标识。
 
 Kanban 的 Bot 嵌入可在 `open()` 时设置 `submit`。Workflow 通过 `context.entries.bot(id)` 使用 Bot 的原生控制器和持久队列。业务身份从可信 `context.entries.caller` 与会话关联推导，不接受 sender 参数。`accepted` 和 `queued` 只表示已接收，按回执查询结果。需要重开后显式恢复时声明 `recovery: { enabled: true, startup: "manual" }`。详细接口与隔离要求见 API 参考。
 

@@ -81,7 +81,7 @@ See `studio/examples/kanban-kanban` for a side-by-side comparison and API-only q
 
 Use `getPresentation().instanceId` to distinguish live pages of the same board. Listen for `steamharness:kanban-presentation-change` to receive the ID assigned by the host. Read-only previews do not have this ID.
 
-From a Bot, use `context.entries.kanban("tasks")` to call a business method or control a selected page. Use `context.ui.present(board)` to show a card in the reply. See [Call a Kanban from a Bot](/en/core-api/define-bot#call-a-kanban-from-a-bot).
+From a [Bot](/en/core-api/define-bot#call-a-kanban-from-a-bot) or [Workflow](/en/core-api/run-workflow#call-a-kanban-from-a-workflow), use `context.entries.kanban("tasks")` to call a business method or control a selected page. Use `context.ui.present(board)` to show a card in the reply or run result.
 
 ## Hosts and security
 

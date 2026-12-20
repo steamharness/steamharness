@@ -101,6 +101,8 @@ describe("steamharness-generator contract", () => {
       const text = await readFile(file,'utf8');
       for (const api of ['entries.kanban(', 'businessMethods', 'instances()', 'invoke(selected,', 'view.invoke(']) expect(text).toContain(api);
       for (const api of ['context.entries.kanban(', 'context.ui.present(board', 'board.tools(']) expect(text).toContain(api);
+      expect(text).toMatch(/Workflow[^\n]*context\.entries\.kanban\(/);
+      expect(text).toContain('KANBAN_METHOD_INSTANCE_UNAVAILABLE');
       for (const api of ['context.entries.workflow(', 'operations()', 'context.ui.present(run)', 'waiting_for_input']) expect(text).toContain(api);
       expect(text).not.toContain('context.entries.get(');
       for (const api of ['context.entries.bot(', 'bot.ask(', 'chat.send(', 'bot.reconnect(receipt)', 'context.ui.present(receipt)']) expect(text).toContain(api);

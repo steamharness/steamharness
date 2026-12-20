@@ -73,6 +73,28 @@ Use `task.subscribe(listener)` for updates on this request. `task.wait()` return
 
 When a Workflow replays after user input, the same calls in the same order reuse their generated IDs within that run. A new run starts independently. Supply stable conversation and request IDs to deduplicate across runs or when branch order can change. Do not reuse a request ID for different content. Standalone one-shot execution and read-only previews lack a local conversation host and return `ENTRY_RUNTIME_UNAVAILABLE`.
 
+## Call a Kanban from a Workflow
+
+Open `studio/examples/workflow-kanban` in Studio or local CLI Web and run **Sprint overview**. You get the two QA tasks even when the board is closed. The result card shows a read-only preview of the entire board.
+
+On the [Kanban entry](/en/concepts/kanban#call-or-embed-another-board) in the same project, use `businessMethods` to map `tasks.list` to the `list` operation of a different Workflow. Pass named parameters in the caller's `run(input, context)`:
+
+```ts
+const board = context.entries.kanban("tasks");
+const result = await board.call("tasks.list", { team: "QA", locale: "en" });
+await context.ui.present(board, { title: "Weekly sprint", preview: true });
+```
+
+`call()` returns the result without adding a run to history. The host checks permissions for both the board method and the target operation. Mapping back to the caller raises `ENTRY_CALL_CYCLE`. Pass `{ signal }` as the third argument to cancel one call. Check the outcome before retrying a timed-out write.
+
+`present()` saves a reference to the board in the current run. By default, the card stays collapsed. `preview: true` expands the preview. Only clicking the title opens the live board. Reusing a `cardId` within a run updates the existing card.
+
+To select a task on a particular page, click the card title in the example and note the `@` code beside the board title. Start a new run, choose **Focus task** and enter the code. Only that page selects `QA-06`.
+
+In your project, list live pages with `await board.instances()`. Let the user choose one item, `selected`, then pass it to `await board.invoke(selected, "focusTask", { id: "QA-06" })`. An empty list never opens a page. Previews do not appear in this list.
+
+Reloading, closing or changing the page configuration invalidates its reference. On `KANBAN_METHOD_INSTANCE_UNAVAILABLE`, list the pages again and ask the user to choose. Standalone one-shot executions and read-only previews lack the local board host and return `ENTRY_RUNTIME_UNAVAILABLE`.
+
 ## Example
 
 ```ts

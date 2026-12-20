@@ -396,3 +396,5 @@ export const executor = steamharness.defineExecutor<Input, OutputPayload>({
 [Bot](/core-api/define-bot#从-bot-调用-workflow) 和 [Workflow](/core-api/run-workflow#调用另一个-workflow-入口) 都用 `context.entries.workflow(entryId)` 调用同项目 Workflow。用 `call()` 获取业务结果，用 `start()` 启动有独立运行记录的任务。
 
 目标是 Bot 时，[Workflow](/core-api/run-workflow#从-workflow-调用-bot) 和 [Bot](/core-api/define-bot#从-bot-调用另一个-bot) 都用 `context.entries.bot(entryId)`。`ask()` 等待回复，`open()` 和 `send()` 用于续聊或后台投递。
+
+目标是看板时，[Workflow](/core-api/run-workflow#从-workflow-调用看板) 和 [Bot](/core-api/define-bot#从-bot-调用看板) 都用 `context.entries.kanban(entryId)`。`call()` 不依赖页面，`invoke()` 只操作用户选定的页面。

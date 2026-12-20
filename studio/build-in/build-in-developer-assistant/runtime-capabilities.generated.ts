@@ -2,7 +2,7 @@
 export const RUNTIME_CAPABILITIES = `Runtime surface (generated from Core):
 - EntriesContext: caller, bot(entryId), kanban(entryId), workflow(entryId), list().
 - KanbanOperations: call(method, params, options), instances(), invoke(target, method, args).
-- EntryKanbanClient: tools(bindings).
+- EntryKanbanClient: call(method, params, options), instances(options), invoke(target, method, args, options), tools(bindings).
 - RunOperations: list(options), call(operation, params, options), start(operation, params, options), open(runId).
 - WorkflowRunHandle: id, snapshot(), subscribe(listener, onError), wait(options), page(options), timeline(query), stop(), readImage(fileId), dispose().
 - EntryRunClient: operations(), call(operation, params, options), tools(bindings).
@@ -12,5 +12,5 @@ export const RUNTIME_CAPABILITIES = `Runtime surface (generated from Core):
 - EntryUI: present(resource, options).
 - Bots and Workflows use context.entries.workflow(entryId). Use operations() for methods, list() for history, call() for direct results and start() for a saved run. Use context.ui.present(run) to link the original run.
 - Bots and Workflows use context.entries.bot(entryId) in local CLI Web or Studio. Use ask() for a reply, open() and send() for background work, reconnect() for a saved receipt and context.ui.present(receipt) for the original conversation. Only the user can approve pending requests.
-- context.entries.kanban(entryId) returns KanbanOperations plus EntryKanbanClient tools. Use context.ui.present(board) for reply cards.
+- Bots and Workflows use context.entries.kanban(entryId) in local CLI Web or Studio. Use call() without a page, instances() and invoke() for a user-selected page, and context.ui.present(board) for reply or run cards. Read-only previews are not live pages.
 `;

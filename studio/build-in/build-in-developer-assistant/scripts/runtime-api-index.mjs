@@ -47,7 +47,7 @@ const END_MARKER = "<!-- runtime-api-index:end -->";
 const RESOURCE_INTERFACES = [
   { file: "entries/index.ts", name: "EntriesContext", title: "聚合入口目录" },
   { file: "../vendor/shared/kanban-project/boards.ts", name: "KanbanOperations", title: "看板业务和页面方法" },
-  { file: "entries/kanban.ts", name: "EntryKanbanClient", title: "Bot 看板工具绑定" },
+  { file: "entries/kanban.ts", name: "EntryKanbanClient", title: "Bot 和 Workflow 调用看板" },
   { file: "../vendor/shared/kanban-project/workflow.ts", name: "RunOperations", title: "Workflow 业务调用与运行管理" },
   { file: "../vendor/shared/kanban-project/workflow.ts", name: "WorkflowRunHandle", title: "持久运行句柄" },
   { file: "entries/runs.ts", name: "EntryRunClient", title: "Workflow 操作查询、调用和工具绑定" },
@@ -178,7 +178,7 @@ export async function renderRuntimeCapabilities() {
     ...resourceContexts.map(context => `- ${context.name}: ${context.members.map(member => member.signature).join(", ")}.`),
     "- Bots and Workflows use context.entries.workflow(entryId). Use operations() for methods, list() for history, call() for direct results and start() for a saved run. Use context.ui.present(run) to link the original run.",
     "- Bots and Workflows use context.entries.bot(entryId) in local CLI Web or Studio. Use ask() for a reply, open() and send() for background work, reconnect() for a saved receipt and context.ui.present(receipt) for the original conversation. Only the user can approve pending requests.",
-    "- context.entries.kanban(entryId) returns KanbanOperations plus EntryKanbanClient tools. Use context.ui.present(board) for reply cards.",
+    "- Bots and Workflows use context.entries.kanban(entryId) in local CLI Web or Studio. Use call() without a page, instances() and invoke() for a user-selected page, and context.ui.present(board) for reply or run cards. Read-only previews are not live pages.",
     "`;", "",
   ].join("\n");
 }

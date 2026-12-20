@@ -1489,11 +1489,15 @@ Workflow 从用户输入恢复时，同一次运行按原顺序执行的 Bot 调
 
 同项目看板互调使用 `const board = window.steamHarnessKanban.entries.kanban("tasks")`。在目标看板入口声明 `"businessMethods": { "tasks.list": { "entryId": "api", "entrypointId": "list" } }`，并将 Workflow `api` 一同打包。`await board.call("tasks.list", {})` 不要求打开目标页面，不创建运行历史。
 
+在本地 CLI Web 或 Studio 的 Workflow 中，用 `const board = context.entries.kanban("tasks")`。`await board.call("tasks.list", { team: "QA" }, { signal })` 按目标声明传参。请映射到另一个 Workflow，避免循环。`await context.ui.present(board, { preview: true })` 把只读预览放进运行结果。点击标题才打开真实看板。
+
+`await board.instances()` 只列出可操作的页面，用户选定后再调用 `await board.invoke(selected, "focusTask", { id })`。遇到 `KANBAN_METHOD_INSTANCE_UNAVAILABLE` 请用户重新选择，不自动打开或切到另一个页面。Workflow 不调用 `mount()`，只读预览和独立单次执行没有本地看板宿主。
+
 Agent Bot 和 LLM Bot 在本地交互式对话中用 `const board = context.entries.kanban("tasks")`。`await board.call("tasks.list", {})` 读取业务结果；`await context.ui.present(board, { title: "本周迭代" })` 在当前回复展示入口卡片，同一回复的 `cardId` 可更新。用户点击标题打开看板，预览只读。用 `await board.instances()` 列出真实页面，再用 `await board.invoke(selected, "focusTask", { id })` 控制用户选中的页面。刷新、关闭或切换配置后重新选择，不自动重放写操作。
 
 工具名和权限在 Bot 顶层 `tools` 明确声明，`agent.createTools` 或 `llm.createTools` 返回 `board.tools({ list_tasks: "tasks.list", focus_task: { method: "focusTask", instance: selected } })`。没有选定页面时省略 `focus_task`。参数 Schema 来自 Workflow 操作和页面注册的方法。Bot 不调用 `mount()`；IM 托管对话和 Server 静态预览不提供该调用通道。
 
-要操作目标用 `methods.register()` 注册的页面方法，先调用 `await board.instances()`，让用户选定一个实例，传给 `await board.invoke(selected, "focusTask", { id })`。也可以给容器设置高度，调用 `const view = await board.mount(container, { signal })` 后使用 `await view.invoke("focusTask", { id })`。用 `await view.dispose()` 等待清理，或在组件卸载时中止信号。没有实例时返回空列表；刷新、关闭或配置更改后需重新获取实例。禁止循环嵌入。Server 静态预览和资源卡片不提供这组操作。
+只有看板页面可以嵌入另一个看板。给容器设置高度，调用 `const view = await board.mount(container, { signal })` 后使用 `await view.invoke("focusTask", { id })` 操作该实例通过 `methods.register()` 注册的方法。用 `await view.dispose()` 等待清理，或在组件卸载时中止信号。没有实例时 `instances()` 返回空列表；刷新、关闭或配置更改后需重新获取实例。禁止循环嵌入。Server 静态预览和资源卡片不提供这组操作。
 
 `await window.steamHarnessKanban.entries.list()` 直接读取本地聚合入口目录，返回 `entryId`、`name`、`type` 和 `status`。可以先显示本地 Conversation，再后台读取已保存的 Bot 档案。入口存在不代表档案或执行权限已经就绪；加载失败时保留本地列表及重试指引。
 

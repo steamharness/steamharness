@@ -410,3 +410,5 @@ Paths must stay inside the aggregate directory and cannot contain `..`, absolute
 [Bots](/en/core-api/define-bot#call-a-workflow-from-a-bot) and [Workflows](/en/core-api/run-workflow#call-another-workflow-entry) use `context.entries.workflow(entryId)` to call another Workflow in the same project. Use `call()` for a direct result or `start()` for a task with its own run history.
 
 To call a Bot, [Workflows](/en/core-api/run-workflow#call-a-bot-from-a-workflow) and [Bots](/en/core-api/define-bot#call-another-bot-from-a-bot) use `context.entries.bot(entryId)`. Use `ask()` for a reply or `open()` and `send()` for follow-ups and background requests.
+
+To call a Kanban, [Workflows](/en/core-api/run-workflow#call-a-kanban-from-a-workflow) and [Bots](/en/core-api/define-bot#call-a-kanban-from-a-bot) use `context.entries.kanban(entryId)`. Use `call()` without an open page or `invoke()` on a page the user selected.

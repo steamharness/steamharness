@@ -81,7 +81,7 @@ await view.dispose();
 
 在真实看板里，`getPresentation().instanceId` 可用来区分同一入口的多个页面。监听 `steamharness:kanban-presentation-change` 获取宿主分配的编号。只读预览没有这个编号。
 
-从 Bot 访问同一看板，用 `context.entries.kanban("tasks")` 调用业务方法或操作已选页面，用 `context.ui.present(board)` 在回复里显示卡片。参见 [从 Bot 调用看板](/core-api/define-bot#从-bot-调用看板)。
+从 [Bot](/core-api/define-bot#从-bot-调用看板) 或 [Workflow](/core-api/run-workflow#从-workflow-调用看板) 访问同一看板，用 `context.entries.kanban("tasks")` 调用业务方法或操作已选页面。`context.ui.present(board)` 在回复或运行结果里显示看板卡片。
 
 ## 安全与宿主
 

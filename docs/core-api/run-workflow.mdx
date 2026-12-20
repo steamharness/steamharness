@@ -73,6 +73,28 @@ await context.ui.present(task);
 
 Workflow 在用户输入后从头恢复时，同一运行按原顺序发起的调用会复用自动生成的 ID。新运行默认独立。跨运行去重或分支顺序可能变化时，请指定稳定的会话和请求 ID。同一请求 ID 不能改发不同内容。独立单次执行和只读预览没有本地会话宿主，调用会返回 `ENTRY_RUNTIME_UNAVAILABLE`。
 
+## 从 Workflow 调用看板
+
+在 Studio 或本地 CLI Web 中打开 `studio/examples/workflow-kanban`，运行 **Sprint overview**。即使没有打开看板，也能查到 QA 的两项任务。结果卡片里展示的是整个看板的只读预览。
+
+在同一项目的[看板入口](/concepts/kanban#调用或嵌入另一个看板)声明 `businessMethods`，把 `tasks.list` 映射到另一个 Workflow 的 `list` 操作。在调用方的 `run(input, context)` 中按参数名查询：
+
+```ts
+const board = context.entries.kanban("tasks");
+const result = await board.call("tasks.list", { team: "QA", locale: "zh-CN" });
+await context.ui.present(board, { title: "本周迭代", preview: true });
+```
+
+`call()` 直接返回业务结果，不新增运行记录。宿主检查看板方法和目标操作的权限。映射回调用方会触发 `ENTRY_CALL_CYCLE`。需要取消单次调用时，可传第三个参数 `{ signal }`。写操作超时后先核对结果。
+
+`present()` 把看板引用保存在当前运行里。默认只显示卡片，`preview: true` 展开预览。点击标题才会打开真实看板。同一次运行里使用相同的 `cardId` 会更新原卡片。
+
+要选中某个页面里的任务，在示例中点击卡片标题，记下看板标题旁的 `@` 编号。新建运行，选择 **Focus task**，填入该编号。只有对应的页面会选中 `QA-06`。
+
+在自己的项目中，用 `await board.instances()` 列出可操作的页面，让用户选定其中一项 `selected`。把它传给 `await board.invoke(selected, "focusTask", { id: "QA-06" })`。列表为空时不自动打开页面，预览也不会出现在列表中。
+
+页面刷新、关闭或切换配置后，旧引用会返回 `KANBAN_METHOD_INSTANCE_UNAVAILABLE`。重新列出页面并请用户选择。独立单次执行和只读预览没有本地看板宿主，调用会返回 `ENTRY_RUNTIME_UNAVAILABLE`。
+
 ## 示例
 
 ```ts

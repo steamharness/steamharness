@@ -22,8 +22,11 @@
 - `instances()`
 - `invoke(target, method, args)`
 
-### Bot 看板工具绑定（`EntryKanbanClient`）
+### Bot 和 Workflow 调用看板（`EntryKanbanClient`）
 
+- `call(method, params, options)`
+- `instances(options)`
+- `invoke(target, method, args, options)`
 - `tools(bindings)`
 
 ### Workflow 业务调用与运行管理（`RunOperations`）
