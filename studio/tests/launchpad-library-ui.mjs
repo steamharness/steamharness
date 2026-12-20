@@ -14,12 +14,8 @@ async function checkProjectActions(detail, t, hasAccountService, mode, hasChat =
   if (hasAccountService) await header.getByRole('button', { name: bot, exact: true }).waitFor();
   assert.deepEqual(await header.locator(':scope > button').allTextContents(), [primary, ...(hasAccountService ? [bot] : []), '']);
   const workbenchButtons = detail.locator('.lp-detail-entries li button[data-key^="workbench:"]');
-  const expected = [
-    ...(hasChat ? [t('Add to Bot Workbench', '加入 Bot 工作台')] : []),
-    ...(hasWorkflow ? [t('Add to Workflow Workbench', '加入 Workflow 工作台')] : []),
-    ...(hasKanban ? [t('Add to Kanban Workbench', '加入 Kanban 工作台')] : []),
-  ];
-  assert.deepEqual((await workbenchButtons.allTextContents()).sort(), expected.sort());
+  const expected = [hasChat, hasWorkflow, hasKanban].filter(Boolean).map(() => t('Add to Workbench', '加入工作台'));
+  assert.deepEqual(await workbenchButtons.allTextContents(), expected);
   assert.equal(await detail.locator('.lp-detail-secondary [data-detail-action="create-folder-bot"]').count(), 0);
   assert.equal(await detail.locator('.lp-folder-bot-hint').count(), 0);
   assert.equal(await detail.getByRole('region', { name: t('Bot instances', 'Bot 分身'), exact: true }).count(), 0);
@@ -248,7 +244,7 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   ]);
   assert.equal(await botGroup.count(), 0, 'an existing instance has an IM section but no create-Bot section');
   assert.deepEqual(await detail.locator('.lp-detail-actions > button').allTextContents(), [t('Switch to window', '切换到项目窗口'), '']);
-  await detail.locator('.lp-detail-entries li').getByRole('button', { name: t('Add to Bot Workbench', '加入 Bot 工作台') }).waitFor();
+  await detail.locator('.lp-detail-entries li').getByRole('button', { name: t('Add to Workbench', '加入工作台') }).waitFor();
   await checkDetailActionLayout(page, detail, width => screenshot(`folder-bot-details-${width}`));
   await review.click();
   await page.waitForFunction(() => window.actions.some(([id, uri, action]) => id === 'studio.runLibraryProjectAction' && uri.endsWith('/Folder%20Bot%201.code-workspace') && action === 'review-folder-permission'));
@@ -344,45 +340,32 @@ export async function checkLaunchpadSearch({ page, language, hasAccountService, 
   assert.equal(await quick.getByRole('option').count(), 0);
   await page.keyboard.press('Escape');
   await page.setViewportSize(originalSize);
-  await home.locator('#lp-tab-chats').click();
-  const addBot = home.locator('#lp-page-chats .lp-chat-actions .lp-chat-add');
-  await addBot.click();
+  await home.locator('#lp-tab-workbench').click();
+  const add = home.locator('#lp-page-workbench .lp-chat-actions .lp-chat-add');
+  const prompt = t('Add a project or folder by name or path', '按名称或路径添加项目或文件夹');
+  await add.click();
   await query.waitFor();
-  assert.equal(await query.getAttribute('aria-label'), t('Add Bot: search by name or path', '添加 Bot：按名称或路径搜索'));
+  assert.equal(await query.getAttribute('aria-label'), prompt);
   assert.equal(await home.locator('dialog[open]').count(), 0);
   assert.equal(await center.getAttribute('aria-expanded'), 'true');
   await query.fill('/projects/Project 8');
-  await quick.getByRole('option', {name:/Project 8/}).waitFor();
-  assert.equal(await quick.getByRole('option').count(), 1);
-  await screenshot('command-center-add-bot');
-  await page.keyboard.press('Escape');
-  await quick.waitFor({state:'hidden'});
-  assert.equal(await addBot.getAttribute('aria-expanded'), 'false');
-  await home.press('F1');
-  await quick.getByRole('option', {name:t('Add Bot','添加 Bot'),exact:true}).click();
-  await query.waitFor();
-  assert.equal(await query.getAttribute('aria-label'), t('Add Bot: search by name or path', '添加 Bot：按名称或路径搜索'));
-  await page.keyboard.press('Escape');
-  assert.equal(await openCount(),previousOpens);
-  await home.locator('#lp-tab-workflows').click();
-  await home.locator('#lp-page-workflows .lp-chat-add').click();
-  await query.waitFor();
-  assert.equal(await query.getAttribute('aria-label'), t('Add Workflow: search by name or path', '添加 Workflow：按名称或路径搜索'));
-  await query.fill('/projects/Project 8');
-  await quick.getByRole('option',{name:/Main workflow/}).waitFor();
-  assert.equal(await quick.getByRole('option').count(),1);
-  assert.equal(await home.locator('dialog[open]').count(),0);
-  await screenshot('command-center-add-workflow');
-  await page.keyboard.press('Escape');
-  await home.locator('#lp-tab-kanban').click();
-  await home.locator('#lp-page-kanban .lp-chat-add').click();
-  await query.waitFor();
-  assert.equal(await query.getAttribute('aria-label'), t('Add Kanban: search by name or path', '添加 Kanban：按名称或路径搜索'));
+  await quick.getByRole('option', {name:/Main workflow/}).waitFor();
+  await quick.getByRole('option', {name:/Chat/}).waitFor();
+  assert.equal(await quick.getByRole('option').count(), 2);
+  await screenshot('command-center-add-to-workbench');
   await query.fill('/projects/Project 4');
   await quick.getByRole('option',{name:/Release board/}).waitFor();
-  assert.equal(await quick.getByRole('option').count(),1);
-  assert.equal(await home.locator('dialog[open]').count(),0);
+  await query.fill('/projects/Project 5');
+  await quick.getByRole('option',{name:/Project 5/}).waitFor();
   await page.keyboard.press('Escape');
+  await quick.waitFor({state:'hidden'});
+  assert.equal(await add.getAttribute('aria-expanded'), 'false');
+  await home.press('F1');
+  await quick.getByRole('option', {name:t('Add to Workbench','加入工作台'),exact:true}).click();
+  await query.waitFor();
+  assert.equal(await query.getAttribute('aria-label'), prompt);
+  await page.keyboard.press('Escape');
+  assert.equal(await openCount(),previousOpens);
   await home.locator('#lp-tab-library').click();
 }
 
@@ -450,7 +433,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   ]);
   assert.equal(await settingsButton.getAttribute('title'),settingsLabel);
   assert.deepEqual(await home.locator('.lp-navigation').getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.dataset.tab)),
-    ['store', 'library', 'community', 'profile', 'chats', 'workflows', 'kanban']);
+    ['store', 'library', 'community', 'profile', 'workbench']);
   assert.equal(await library.locator('[aria-selected=true]').count(), 0);
   assert.ok(await create.isDisabled()); assert.ok(await importProject.isEnabled());
   assert.deepEqual((await cards.locator('.lp-project-name').allTextContents()).slice(0, 3), ['Sample.code-workspace','Project 8','folder.code-workspace']);

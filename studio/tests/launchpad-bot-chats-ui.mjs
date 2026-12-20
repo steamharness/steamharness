@@ -13,7 +13,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { StudioLaunchpadView } from './src/vs/workbench/browser/studioLaunchpadView.ts';
   import { Emitter, Event } from './src/vs/base/common/event.ts';
   import { URI } from './src/vs/base/common/uri.ts';
-  import { InMemoryStorageService } from './src/vs/platform/storage/common/storage.ts';
+  import { InMemoryStorageService, StorageScope, StorageTarget } from './src/vs/platform/storage/common/storage.ts';
   import { CommandsRegistry, ICommandService } from './src/vs/platform/commands/common/commands.ts';
   import { IEditorGroupsService } from './src/vs/workbench/services/editor/common/editorGroupsService.ts';
   import { IEditorService } from './src/vs/workbench/services/editor/common/editorService.ts';
@@ -79,7 +79,21 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.failPage=uri=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},pages.get(uri).request,'failed');
   window.failWorkflowPage=uri=>CommandsRegistry.getCommand('studio.internalWorkflowFailed').handler({},workflowPages.get(uri).request,'failed');
   window.refreshChats=()=>view.refreshLibraryActivity();
-  const botChats={storage,localUri:p=>p.uri, workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
+  const folderFiles={
+    async activateProvider(){}, async realpath(uri){return uri.path.endsWith('/escape') ? URI.file('/unrelated') : uri;},
+    getProvider:()=>({async readdir(uri){
+      window.folderReads.push(uri.toString());
+      return uri.path.endsWith('/Notes') ? [['readme.md',1],['escape',65]] : [['Notes',2],['plans.txt',1],['.hidden',1]];
+    }}),
+    createWatcher:()=>({onDidChange:Event.None,dispose(){}}),onDidFilesChange:Event.None,
+    async stat(){return {mtime:1700000000000,size:512};}
+  };
+  const instantiation={
+    invokeFunction:fn=>fn({get:id=>services.get(id)}),
+    createInstance:(Browser,...args)=>new Browser(...args,folderFiles,services.get(IEditorService),storage,
+      {onDidFileIconThemeChange:Event.None,getFileIconTheme:()=>({})},{},{},contextMenu,{},commands,{},{},{error:e=>events.push(['folderError',e.message])})
+  };
+  const botChats={storage,instantiation,localUri:p=>p.uri.replace('vscode-remote://host','file://'), workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
     keys:{createScoped(){return {dispose(){}};}},webviews:{createWebviewElement({providedViewType}){
       const emitter=new Emitter(); let id, uri;
       if(providedViewType==='studio.launchpadKanban'){
@@ -138,8 +152,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     const board={...builtin,builtin:false,uri:'file:///board',name:'Standalone',entries:undefined,projectId:crypto.randomUUID()};
     const catalogue={...state,recent:[mixed,board,folder,...['missing','remote','previewOnly','managed'].map(flag=>({...board,uri:board.uri+flag,[flag]:true}))],builtinProjects:[assistant,builtin]};
     window.boardOwner=owner=>view.update({...catalogue,account:{workspaceOwner:owner}});
-    view.update(catalogue);
-    view.select('kanban');
+    window.boardOwner('boards');
+    view.select('workbench');
   };
   window.workflowFixture=()=>{
     const flow={...source,uri:'file:///flow',projectId:crypto.randomUUID(),name:'Publish reports',projectType:'workflow',entries:undefined};
@@ -151,7 +165,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       ...[flow,builtin].map(p=>({key:p.uri,uris:[p.uri],projectId:p.projectId,entryId:'main',sessions:[]})));
     view.update({...state,recent:[source,release,folder,flow,...['missing','remote','previewOnly'].map(flag=>({...flow,uri:flow.uri+flag,[flag]:true})),
       {...flow,uri:'file:///disabled',entries:[{type:'workflow',entryId:'locked',name:'Disabled',available:false}]}],builtinProjects:[assistant,builtin]});
-    view.select('workflows');
+    view.select('workbench');
   };
   window.multiProject=()=>{
     const multi={...source,uri:'file:///multi',name:'Team',projectId:crypto.randomUUID(),entries:['alpha','beta'].map(entryId=>({type:'bot',entryId,name:'Agent'}))};
@@ -173,6 +187,28 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     joinCopies([...bots.map(bot=>bot.uri),release.uri]);
   };
   window.removeBot=uri=>{groups.splice(groups.findIndex(g=>g.key===uri),1);view.refreshLibraryActivity();};
+  window.mixedFixture=()=>{
+    window.folderReads=[];
+    const project={...source,entries:[...source.entries,{type:'kanban',entryId:'tasks',name:'Tasks'}]};
+    const plain={kind:'folder',uri:'file:///docs',name:'Documents',path:'/docs',artwork:{}};
+    const remote={...plain,name:'Web files',path:'/web',uri:'vscode-remote://host/web'};
+    const owner='mixed';
+    for(const [name,id] of [['botChats','main'],['workflows','build'],['kanban','tasks']]){
+      storage.store('studio.launchpad.'+name+'.joined:'+JSON.stringify(owner),
+        [JSON.stringify([source.uri,source.projectId,id])],StorageScope.PROFILE,StorageTarget.MACHINE);
+    }
+    groups[0].sessions=[{id:first,title:'Live conversation',updatedAt:Date.now()+1000,status:'running',executingUri:source.uri,pinnedAt:100}];
+    workflows[0].key=groups[0].key;
+    view.update({...state,account:{workspaceOwner:owner},recent:[project,plain,remote],builtinProjects:[]});
+    view.select('workbench');
+  };
+  window.slowFixture=()=>{
+    const folders=Array.from({length:7},(_,i)=>({kind:'folder',uri:'file:///files'+i,name:'Folder '+i,path:'/files'+i,artwork:{}}));
+    const board={...assistant,uri:'file:///delayed',projectType:'kanban',name:'Delayed board',entries:undefined};
+    window.pauseNextBoards=true;
+    view.update({...state,account:{workspaceOwner:'slow'},recent:folders,builtinProjects:[board]});
+    view.select('workbench');
+  };
   window.stopChat=()=>{view.dispose();storage.dispose();};
 ` }, tsconfig: `${kernel}src/tsconfig.json`, bundle: true, write: false, platform: 'browser', format: 'iife', outdir: 'unused', loader: { '.ttf': 'dataurl', '.woff2': 'dataurl' } });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
@@ -187,19 +223,18 @@ try {
     await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
     await page.addStyleTag({ content: `body{--vscode-foreground:#303030;--vscode-descriptionForeground:#6c7075;--vscode-editor-background:white;--vscode-sideBar-background:#f7f8fb;--vscode-textLink-foreground:#006bca;--vscode-charts-green:#1a914c;--vscode-editorWarning-foreground:#bc7317}` });
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
-    assert.equal(await page.locator('[role=tab]').last().getAttribute('data-tab'), 'kanban');
-    assert.equal(await page.locator('#lp-tab-workflows + #lp-tab-kanban').textContent(),lang==='zh-cn'?'Kanban 工作台':'Kanban Workbench');
-    assert.equal(await page.locator('#lp-tab-chats + #lp-tab-workflows').textContent(),lang==='zh-cn'?'Workflow 工作台':'Workflow Workbench');
-    const botPanel=page.locator('#lp-page-chats');
+    assert.deepEqual(await page.locator('.lp-tabs [role=tab]').evaluateAll(nodes => nodes.map(n => n.dataset.tab)), ['store', 'library', 'community', 'workbench']);
+    assert.deepEqual(inventory.launchpadWorkbench.types, ['bot', 'workflow', 'kanban', 'folder']);
+    const botPanel=page.locator('#lp-page-workbench');
     const library = page.locator('#lp-page-library');
     const workbenchAction = (uri, type, entryId = '') => library.locator(`.lp-detail-entries li [data-key="workbench:${uri}:${type}:${entryId}"]`);
-    const joinBot = lang === 'zh-cn' ? '加入 Bot 工作台' : 'Add to Bot Workbench';
+    const joinBot = lang === 'zh-cn' ? '加入工作台' : 'Add to Workbench';
     const openBot = lang === 'zh-cn' ? '打开对话' : 'Open chat';
     const checkNavigation = async () => {
       const inset = await page.locator('.lp-navigation').evaluate(nav =>
-        nav.getBoundingClientRect().right - parseFloat(getComputedStyle(nav).paddingRight) - nav.querySelector('#lp-tab-kanban').getBoundingClientRect().right);
-      assert.equal(await page.locator('#lp-tab-chats').textContent(), lang === 'zh-cn' ? 'Bot 工作台' : 'Bot Workbench');
-      assert.ok(Math.abs(inset) < 1, 'Kanban Workbench is flush with the right edge of the navigation content');
+        nav.getBoundingClientRect().right - parseFloat(getComputedStyle(nav).paddingRight) - nav.querySelector('#lp-tab-workbench').getBoundingClientRect().right);
+      assert.equal(await page.locator('#lp-tab-workbench').textContent(), lang === 'zh-cn' ? '工作台' : 'Workbench');
+      assert.ok(Math.abs(inset) < 1, 'Workbench is flush with the right edge of the navigation content');
       assert.equal(await page.locator('.lp-navigation button:not([role=tab]), .lp-chat-divider, .lp-chats [role=separator]').count(), 0);
     };
     const railLayout = panel => page.locator(`#lp-page-${panel} > aside`).evaluate(rail => {
@@ -210,11 +245,11 @@ try {
     await page.locator('#lp-tab-library').click();
     await checkNavigation();
     const libraryLayout = await railLayout('library');
-    await page.locator('#lp-tab-chats').click();
+    await page.locator('#lp-tab-workbench').click();
     const empty = botPanel.locator('.lp-chat-placeholder .lp-chat-choices');
     await empty.waitFor();
     if (lang === 'en') {
-      await empty.getByText('No available Bots').waitFor();
+      await empty.getByText('No available projects or folders').waitFor();
       assert.equal(await page.evaluate(() => actions.length), 0);
       await page.evaluate(() => loadLibrary());
     }
@@ -225,14 +260,14 @@ try {
     const variant = uri => list.locator('.lp-index-row[data-uri="file:///' + uri + '"]');
     const current = () => rail.locator('.lp-index-line:has(> .lp-chat-history) > .lp-index-row');
     const query = rail.locator('input');
-    assert.equal(inventory.launchpadBotChats.manualMembership,true);
-    assert.ok(inventory.launchpadBotChats.inlinePicker && inventory.launchpadBotChats.includeBuiltinsByDefault);
+    assert.equal(inventory.launchpadWorkbench.manualMembership,true);
+    assert.ok(inventory.launchpadWorkbench.inlinePicker && inventory.launchpadWorkbench.includeBuiltinsByDefault);
     await page.evaluate(() => refreshChats());
     const builtin = rail.locator('.lp-index-builtin .lp-index-row');
     await builtin.waitFor();
     assert.equal(await rail.locator('.lp-index-row,.lp-chat-link').count(),1);
     assert.deepEqual(await page.evaluate(() => [actions.length, requests.at(-1).map(t=>t.uri)]),[0,['file:///assistant']], 'only built-ins default to joined');
-    assert.equal(await empty.locator('.lp-chat-join').count(),3);
+    assert.equal(await empty.locator('.lp-chat-join').count(),5);
     if (lang==='zh-cn' && process.env.STUDIO_BOT_PICKER_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_BOT_PICKER_SCREENSHOT});
     await builtin.click({button:'right'});
     await page.evaluate(() => runChatAction('removeBot'));
@@ -240,27 +275,27 @@ try {
     await page.evaluate(() => { changeOwner(); loadLibrary(); refreshChats(); });
     await empty.locator('.lp-index-row').filter({hasText:'Assistant'}).locator('.lp-chat-join').waitFor();
     assert.equal(await builtin.count(),0, 'removing a built-in survives account restoration');
-    await empty.locator('.lp-index-row').filter({hasText:/发行包|Release package/}).click();
-    await page.locator('#lp-tab-chats[aria-selected=true]').waitFor();
+    await empty.locator('.lp-index-row').filter({hasText:/Bot · (发行包|Release package)/}).click();
+    await page.locator('#lp-tab-workbench[aria-selected=true]').waitFor();
     await variant('release').waitFor();
     assert.deepEqual(await page.evaluate(() => requests.at(-1).map(({uri,entryId})=>[uri,entryId])),[['file:///release','main']]);
     assert.equal(await rail.locator('.lp-index-pinned,.lp-index-builtin,.lp-variants-toggle').count(),0,'other editions, removed built-ins and library pins stay out');
-    assert.ok(inventory.launchpadBotChats.commandCenterPicker);
+    assert.ok(inventory.launchpadWorkbench.commandCenterPicker);
     const addBot = rail.locator('.lp-chat-actions .lp-chat-add');
     assert.equal(await addBot.textContent(),'');
-    assert.equal(await addBot.getAttribute('title'),lang==='zh-cn'?'添加 Bot':'Add Bot');
+    assert.equal(await addBot.getAttribute('title'),lang==='zh-cn'?'加入工作台':'Add to Workbench');
     assert.equal(await addBot.locator('.codicon-add').count(),1);
     await addBot.click();
     assert.equal(await page.locator('dialog[open]').count(),0);
     assert.equal(await addBot.getAttribute('aria-expanded'),'true');
-    assert.deepEqual(await page.evaluate(()=>botPick.items.map(item=>item.label)),['Research','Reviewer','Assistant']);
+    assert.deepEqual(await page.evaluate(()=>botPick.items.map(item=>item.label)),['Research','Research · Build','Research · Build','Reviewer','Assistant']);
     await page.evaluate(()=>botPick.hide());
     assert.equal(await addBot.getAttribute('aria-expanded'),'false');
     assert.equal(await page.evaluate(() => actions.length),1,'cancelling the picker does not reload the live chat');
     await page.evaluate(() => extraChats(true));
     const expand = history.locator('.lp-chat-more');
     await expand.waitFor();
-    assert.equal(await history.locator('.lp-chat-row').count(),inventory.launchpadBotChats.visibleConversations);
+    assert.equal(await history.locator('.lp-chat-row').count(),inventory.launchpadWorkbench.visibleConversations);
     assert.equal(await expand.textContent(),lang==='zh-cn'?'查看更多':'Show more');
     await expand.click();
     assert.equal(await history.locator('.lp-chat-row').count(),11);
@@ -278,7 +313,7 @@ try {
     assert.equal(await page.locator('.lp-chat-body textarea, .lp-chat-composer, .lp-chat-choose, .lp-chat-new').count(), 0);
     await rail.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Review the proposal'}).waitFor();
     await checkNavigation();
-    assert.deepEqual(await railLayout('chats'), libraryLayout);
+    assert.deepEqual(await railLayout('workbench'), libraryLayout);
     assert.equal(await current().getAttribute('data-uri'), 'file:///release', 'the most recently updated chat is opened in its running copy, ahead of an older pinned item');
     assert.deepEqual(await page.evaluate(() => actions[0].slice(0,3)), ['mount','file:///release',false]);
     assert.equal(await rail.locator('.lp-index-builtin .lp-section-toggle').getAttribute('aria-expanded'), 'true');
@@ -314,7 +349,7 @@ try {
     await readOnlyTime.click({button:'right'});
     assert.deepEqual(await menuLabels(), [expected[2]]);
     assert.equal(await pinRows.count(), 1, 'copies with one history share a single pinned shortcut');
-    assert.equal(await pins.getAttribute('aria-label'), lang === 'zh-cn' ? '已固定对话' : 'Pinned conversations');
+    assert.equal(await pins.getAttribute('aria-label'), lang === 'zh-cn' ? '已固定记录' : 'Pinned history');
     assert.equal(await rail.locator('.lp-index-pinned-chats + .lp-index-pinned').count(), 1);
     await link.click({button:'right'});
     assert.deepEqual(await menuLabels(), expected);
@@ -359,7 +394,7 @@ try {
     await page.mouse.move(initial.x-2,initial.y+40); await page.mouse.down();
     await page.mouse.move(initial.x-82,initial.y+40,{steps:5}); await page.mouse.up();
     assert.ok((await tools.boundingBox()).width > initial.width+70);
-    assert.deepEqual(await railLayout('chats'),libraryLayout);
+    assert.deepEqual(await railLayout('workbench'),libraryLayout);
     await page.locator('.lp-chat-tools:visible > .monaco-sash').dblclick();
     assert.equal((await tools.boundingBox()).width,initial.width);
     await page.evaluate(() => integratedPreview(original.request));
@@ -409,8 +444,8 @@ try {
     assert.equal(await tools.count(),0);
     await page.setViewportSize({width: 900, height: 680});
     const compactLayout = await railLayout('library');
-    await page.locator('#lp-tab-chats').click();
-    assert.deepEqual(await railLayout('chats'), compactLayout);
+    await page.locator('#lp-tab-workbench').click();
+    assert.deepEqual(await railLayout('workbench'), compactLayout);
     const compactChat = await body.boundingBox();
     assert.ok((await tools.boundingBox()).y >= compactChat.y + compactChat.height - 1);
     await page.setViewportSize({width: 1280, height: 780});
@@ -427,7 +462,7 @@ try {
     const reviewer = workbenchAction('file:///review.code-workspace', 'bot', 'main');
     assert.equal(await reviewer.textContent(), openBot);
     await reviewer.click();
-    await page.locator('#lp-tab-chats[aria-selected=true]').waitFor();
+    await page.locator('#lp-tab-workbench[aria-selected=true]').waitFor();
     await rail.locator('.lp-chat-link[aria-current=true]').filter({hasText:'Update documents'}).waitFor();
     await page.addStyleTag({ content: `body{--vscode-foreground:#e2e2e2;--vscode-descriptionForeground:#b0b0b0;--vscode-sideBar-background:#222;--vscode-editor-background:#191919}` });
     assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(), 1);
@@ -436,7 +471,7 @@ try {
     assert.equal(await variant('team/other').count(),0);
     await addBot.click();
     await page.evaluate(()=>botPick.choose(botPick.items.find(item=>item.description.includes('/team/other'))));
-    await page.locator('#lp-tab-chats[aria-selected=true]').waitFor();
+    await page.locator('#lp-tab-workbench[aria-selected=true]').waitFor();
     await variant('team/other').waitFor();
     assert.equal(await variant('team/other').locator('.lp-variant-location').textContent(), 'other');
     await variant('team/other').click();
@@ -445,7 +480,7 @@ try {
     assert.equal(await botPanel.locator('.lp-chat-placeholder').isVisible(), false);
     await variant('review.code-workspace').click();
     await variant('team/other').click({button:'right'});
-    assert.deepEqual(await menuLabels(), [lang==='zh-cn'?'从 Bot 工作台移除':'Remove from Bot Workbench']);
+    assert.deepEqual(await menuLabels(), [lang==='zh-cn'?'从工作台移除':'Remove from Workbench']);
     await page.evaluate(()=>{window.busyBot='file:///team/other';return runChatAction('removeBot');});
     assert.equal(await page.evaluate(()=>pages.has('file:///team/other') && actions.at(-1)[0]==='warn'),true,'Bot started running during flush; do not dispose its frame');
     await page.evaluate(()=>{window.busyBot=undefined;pages.get('file:///team/other').ready();});
@@ -501,7 +536,7 @@ try {
     assert.equal(await page.evaluate(() => actions.at(-1)[0]), 'dispose');
     assert.equal(await rail.locator('.lp-chat-link').count(),0);
     assert.equal(await page.locator('.lp-chat-body textarea, .lp-chat-composer, .lp-chat-new').count(),0);
-    assert.equal(await botPanel.locator('.lp-chat-placeholder h2').textContent(),lang==='zh-cn'?'选择 Bot':'Choose a Bot');
+    assert.equal(await botPanel.locator('.lp-chat-placeholder h2').textContent(),lang==='zh-cn'?'选择项目':'Choose a project');
     if (process.env.STUDIO_CHAT_TEST_SCREENSHOT && lang === 'zh-cn') { await page.screenshot({path:process.env.STUDIO_CHAT_TEST_SCREENSHOT}); }
     await empty.locator('.lp-index-row').filter({hasText:'Reviewer'}).click();
     assert.deepEqual(await page.evaluate(() => actions.at(-1).slice(0,3)), ['mount','file:///review.code-workspace',false]);
@@ -520,29 +555,29 @@ try {
     assert.equal(await beta.textContent(), openBot);
     assert.equal(await alpha.textContent(), joinBot);
     await library.locator('.lp-detail-actions').getByRole('button', { name: lang === 'zh-cn' ? '项目操作' : 'Project actions', exact: true }).click();
-    await page.evaluate(() => chatMenu.find(item => item.id === 'studio.library.chat').run());
+    await page.evaluate(() => chatMenu.find(item => item.id === 'studio.library.workbench').run());
     assert.deepEqual(await page.evaluate(() => botPick.items.map(({ id, description }) => [id, description])), [['alpha', joinBot], ['beta', openBot]]);
     await page.evaluate(()=>changeOwner());
     assert.equal(await page.evaluate(()=>!!window.botPick),false,'changing account closes the Bot picker');
     await page.evaluate(()=>workflowFixture());
-    const workflows=page.locator('#lp-page-workflows'), workflowRail=workflows.locator('.lp-chat-rail');
+    const workflows=page.locator('#lp-page-workbench'), workflowRail=workflows.locator('.lp-chat-rail');
     const runList=workflowRail.locator('.lp-chat-history'), workflowAdd=workflowRail.locator('.lp-chat-add');
     await workflowRail.getByText('Builtin workflow',{exact:true}).waitFor();
-    assert.equal(await workflows.locator('.lp-chat-join').count(),3,'only the workflow entries and the ordinary workflow project are candidates');
-    assert.equal(await workflowAdd.getAttribute('title'),lang==='zh-cn'?'添加 Workflow':'Add Workflow');
+    assert.equal(await workflowRail.locator('[data-kind="bot"]').count() > 0, true, 'Bot and Workflow share the project list');
+    assert.equal(await workflowAdd.getAttribute('title'),lang==='zh-cn'?'加入工作台':'Add to Workbench');
     await workflowAdd.click();
-    assert.deepEqual(await page.evaluate(()=>botPick.items.map(item=>item.label)),['Research · Build','Research · Build','Publish reports']);
-    await page.evaluate(()=>{window.delayWorkflow='file:///source';botPick.choose(botPick.items[0]);});
+    assert.deepEqual(await page.evaluate(()=>botPick.items.filter(item=>JSON.parse(item.id)[0]==='workflow').map(item=>item.label)),['Research · Build','Research · Build','Publish reports']);
+    await page.evaluate(()=>{window.delayWorkflow='file:///source';botPick.choose(botPick.items.find(item=>item.label==='Research · Build'));});
     await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
-    assert.equal(await runList.locator('.lp-chat-row').count(),inventory.launchpadWorkflows.visibleRuns);
+    assert.equal(await runList.locator('.lp-chat-row').count(),inventory.launchpadWorkbench.visibleRuns);
     await runList.getByText('Build 1',{exact:true}).click({button:'right'});
     await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.pin').run());
-    await page.locator('#lp-tab-chats').click();
+    await page.locator('#lp-tab-library').click();
     await page.evaluate(()=>workflowPages.get('file:///source').ready());
     assert.equal(await page.evaluate(()=>actions.some(a=>a[0]==='run'&&a[1]==='pin')),false,'a delayed menu action cannot run after leaving its workbench');
     await page.evaluate(()=>failWorkflowPage('file:///source'));
-    await page.locator('#lp-tab-workflows').click();
-    await workflowRail.locator('[data-uri="file:///source"]').click();
+    await page.locator('#lp-tab-workbench').click();
+    await workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]').click();
     const runningRow=runList.locator('.lp-chat-row').filter({hasText:'Build 0'});
     assert.deepEqual(await runList.locator('.lp-chat-link > .codicon').evaluateAll(nodes=>nodes.map(n=>n.title)),
       lang==='zh-cn'?['正在运行','已完成','已停止','已超时','已中断']:['Running','Completed','Stopped','Timed out','Interrupted']);
@@ -560,7 +595,7 @@ try {
     assert.equal(await workflowRail.locator('.lp-index-pinned-chats .lp-chat-row').count(),1);
     await workflowRail.getByText('Builtin workflow',{exact:true}).click();
     await page.evaluate(()=>workflowPages.get('file:///source').ready());
-    await workflowRail.locator('[data-uri="file:///source"]').click();
+    await workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]').click();
     await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
     assert.equal(await page.evaluate(()=>actions.some(a=>a[0]==='run'&&a[1]==='open'&&a[2]===workflows[0].sessions[0].id)),true,'a late first render retains the requested run after switching away');
     await page.evaluate(()=>{window.failList='studio.internalListWorkflowRuns';refreshChats();});
@@ -582,16 +617,18 @@ try {
     await page.evaluate(()=>previewChat(workflowPages.get('file:///source').request,'file','studio.internalWorkflowPreview'));
     await tools.waitFor();
     assert.equal(await tools.getAttribute('aria-label'),lang==='zh-cn'?'Workflow 预览':'Workflow preview');
-    await page.locator('#lp-tab-chats').click();
+    const botCopy = workflowRail.locator('.lp-index-projects [data-uri="file:///source"][data-kind=bot]');
+    if (!await botCopy.isVisible()) await workflowRail.locator('.lp-variants-toggle').filter({hasText:'Research'}).click();
+    await botCopy.click();
     await tools.waitFor({state:'hidden'});
-    assert.equal(await rail.getByText('Build 5').count(),0);
-    await page.locator('#lp-tab-workflows').click();
+    assert.equal(await history.getByText('Build 5').count(),0);
+    await workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]').click();
     await tools.waitFor();
     assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='workflowMount'&&a[1]==='file:///source').length),2,'only an explicit failure caused a remount');
     await page.evaluate(()=>libraryDetail('file:///flow'));
     assert.equal(await workbenchAction('file:///flow', 'bot').count(), 0);
     const flow = workbenchAction('file:///flow', 'workflow');
-    assert.equal(await flow.textContent(), lang === 'zh-cn' ? '加入 Workflow 工作台' : 'Add to Workflow Workbench');
+    assert.equal(await flow.textContent(), lang === 'zh-cn' ? '加入工作台' : 'Add to Workbench');
     await flow.click();
     await runList.getByText(lang==='zh-cn'?'暂无运行记录':'No runs yet').waitFor();
     await workflows.locator('.lp-chat-placeholder').waitFor({state:'hidden'});
@@ -600,21 +637,21 @@ try {
     assert.equal(await page.evaluate(()=>workflowPages.has('file:///flow') && actions.at(-1)[0]==='warn'),true,'a run started during flush prevents removal before the catalogue refresh');
     await page.evaluate(()=>changeOwner());
     assert.equal(await page.evaluate(()=>workflowPages.size),0);
-    assert.ok(inventory.launchpadKanban.manualMembership && inventory.launchpadKanban.commandCenterPicker && inventory.launchpadKanban.includeBuiltinsByDefault);
+    assert.ok(inventory.launchpadWorkbench.manualMembership && inventory.launchpadWorkbench.commandCenterPicker && inventory.launchpadWorkbench.includeBuiltinsByDefault);
     await page.evaluate(()=>kanbanFixture());
-    const boards=page.locator('#lp-page-kanban'), boardRail=boards.locator('.lp-chat-rail');
+    const boards=page.locator('#lp-page-workbench'), boardRail=boards.locator('.lp-chat-rail');
     const activeBoard=boards.locator('.lp-chat-surface:not([inert])');
     await boards.locator('[data-board="file:///builtin-board#main"]').waitFor();
     await boards.locator('.lp-chat-placeholder').waitFor({state:'hidden'});
-    assert.equal(await boardRail.locator('.lp-index-row').count(),1);
-    assert.equal(await boardRail.locator('.lp-project-name').textContent(),'Builtin board');
+    assert.equal(await boardRail.locator('.lp-index-row[data-kind=kanban]').count(),1);
+    assert.equal(await boardRail.locator('[data-kind=kanban] .lp-project-name').textContent(),'Builtin board');
     await boardRail.locator('input').fill('Dashboard');
     assert.equal(await boardRail.locator('.lp-index-row').count(),1,'the original entry name stays searchable');
     await boardRail.locator('input').fill('');
-    assert.equal(await boards.locator('.lp-chat-history,.lp-quick-filter,.lp-chat-more,.lp-chat-link').count(),0);
+    assert.equal(await boards.locator('.lp-chat-history,.lp-chat-more').count(),0);
     await boardRail.locator('.lp-chat-add').click();
-    assert.deepEqual(await page.evaluate(()=>botPick.items.map(item=>item.label)),['Research · overview','Research · tasks','Standalone']);
-    await page.evaluate(()=>{window.failBoardList=true;botPick.choose(botPick.items[1]);});
+    assert.deepEqual(await page.evaluate(()=>botPick.items.filter(item=>JSON.parse(item.id)[0]==='kanban').map(item=>item.label)),['Research · overview','Research · tasks','Standalone']);
+    await page.evaluate(()=>{window.failBoardList=true;botPick.choose(botPick.items.find(item=>item.label==='Research · tasks'));});
     const retryBoards=boardRail.getByRole('button',{name:lang==='zh-cn'?'重新加载看板':'Retry loading boards'});
     await retryBoards.waitFor();
     assert.equal(await activeBoard.getAttribute('data-board'),'file:///builtin-board#main');
@@ -631,15 +668,15 @@ try {
     [['main', ['bot:main']], ['build', ['workflow:build']], ['overview', ['kanban:overview']], ['tasks', ['kanban:tasks']], ['offline', []]]);
     const overview = workbenchAction('file:///source', 'kanban', 'overview');
     const tasks = workbenchAction('file:///source', 'kanban', 'tasks');
-    assert.equal(await overview.textContent(), lang === 'zh-cn' ? '加入 Kanban 工作台' : 'Add to Kanban Workbench');
+    assert.equal(await overview.textContent(), lang === 'zh-cn' ? '加入工作台' : 'Add to Workbench');
     assert.equal(await tasks.textContent(), lang === 'zh-cn' ? '打开看板' : 'Open board');
     await overview.click();
     assert.equal(await page.evaluate(() => !!window.botPick), false);
     await boards.locator('[data-board="file:///source#overview"]').waitFor();
     assert.deepEqual(await page.evaluate(() => boardRequests.at(-1).filter(t => t.uri === 'file:///source').map(t => t.entryId).sort()), ['overview', 'tasks']);
     await page.evaluate(()=>{window.blockedBoards=['overview','tasks'];});
-    await page.locator('#lp-tab-workflows').click();
-    await page.locator('#lp-tab-kanban').click();
+    await page.locator('#lp-tab-library').click();
+    await page.locator('#lp-tab-workbench').click();
     const locked=boardRail.locator('.lp-chat-blocked');
     await locked.first().waitFor();
     assert.deepEqual(await locked.allTextContents(),['Research · overview','Research · tasks']);
@@ -647,16 +684,16 @@ try {
     assert.deepEqual(await locked.allTextContents(),['Research · tasks']);
     await boardRail.locator('input').fill('');
     await page.evaluate(()=>{window.blockedBoards=[];});
-    await page.locator('#lp-tab-workflows').click();
-    await page.locator('#lp-tab-kanban').click();
+    await page.locator('#lp-tab-library').click();
+    await page.locator('#lp-tab-workbench').click();
     await boardRail.locator('[data-entry=overview]').click();
     await boards.locator('[data-board="file:///source#overview"]').waitFor();
     await boardRail.locator('input').fill('tasks');
     assert.equal(await boardRail.locator('.lp-index-row').count(),1);
     await boardRail.locator('.lp-index-row').click();
     await boardRail.locator('input').fill('');
-    await page.locator('#lp-tab-workflows').click();
-    await page.locator('#lp-tab-kanban').click();
+    await page.locator('#lp-tab-library').click();
+    await page.locator('#lp-tab-workbench').click();
     assert.equal(await activeBoard.getAttribute('data-board'),'file:///source#tasks');
     assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='boardMount').length),5,'only the two boards that lost access were remounted');
     await boardRail.locator('[data-entry=tasks]').click({button:'right'});
@@ -668,7 +705,7 @@ try {
       await page.setViewportSize({width,height:720});
       await checkNavigation();
       assert.equal(await page.locator('.lp-tabs').evaluate(tabs=>tabs.scrollWidth-tabs.clientWidth),0);
-      assert.equal(await page.locator('#lp-tab-kanban').getAttribute('aria-label'),lang==='zh-cn'?'Kanban 工作台':'Kanban Workbench');
+      assert.equal(await page.locator('#lp-tab-workbench').getAttribute('aria-label'),lang==='zh-cn'?'工作台':'Workbench');
       const railBox=await boardRail.boundingBox(),surfaceBox=await activeBoard.boundingBox();
       assert.equal(await boardRail.evaluate(rail=>rail.scrollWidth-rail.clientWidth),0);
       if(width<520){
@@ -679,7 +716,7 @@ try {
       }
     }
     await page.evaluate(()=>{window.pauseNextBoards=true;libraryDetail('file:///source');});
-    await page.locator('#lp-tab-kanban').click();
+    await page.locator('#lp-tab-workbench').click();
     await page.waitForFunction(()=>!!window.resumeBoards);
     await page.evaluate(()=>boardOwner('other'));
     await boards.locator('[data-board="file:///builtin-board#main"]').waitFor({timeout:2000});
@@ -688,6 +725,65 @@ try {
     assert.deepEqual(await page.evaluate(()=>[...boardPages.keys()]),['file:///builtin-board#main'],'a retired catalogue cannot delay or overwrite the new account');
     await page.evaluate(()=>changeOwner());
     assert.equal(await page.evaluate(()=>boardPages.size),0);
+    await page.setViewportSize({width:1280,height:820});
+    await page.evaluate(()=>mixedFixture());
+    const entryRow = kind => list.locator('.lp-index-row[data-kind="'+kind+'"][data-uri="file:///source"]');
+    await history.getByText('Live conversation').waitFor();
+    assert.deepEqual(await list.locator('.lp-index-row').evaluateAll(rows=>rows.map(r=>r.dataset.kind)),['bot','workflow','kanban']);
+    await page.evaluate(()=>{ window.firstPage=pages.get('file:///source'); window.delayWorkflow=undefined; });
+    await entryRow('workflow').click();
+    await history.getByText('Build 0').waitFor();
+    await entryRow('kanban').click();
+    await boards.locator('[data-board="file:///source#tasks"]:not([inert])').waitFor();
+    assert.equal(await history.count(),0);
+    await addBot.click();
+    assert.deepEqual(await page.evaluate(()=>botPick.items.map(i=>i.label)), ['Documents','Web files']);
+    const beforeFolder = await page.evaluate(()=>[requests.length,workflowRequests.length,boardRequests.length]);
+    await page.evaluate(()=>botPick.choose(botPick.items[0]));
+    const folderView=botPanel.locator('.lp-chat-surface:not([inert]) .studio-folder');
+    await folderView.getByText('Notes', {exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>[requests.length,workflowRequests.length,boardRequests.length]), beforeFolder, 'folders are not sent to a project runtime');
+    assert.equal(await folderView.locator('header').count(),0);
+    assert.deepEqual(await folderView.locator('.sf-label').allTextContents(),['Notes','.hidden','plans.txt']);
+    if (lang==='zh-cn' && process.env.STUDIO_WORKBENCH_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_WORKBENCH_SCREENSHOT});
+    await folderView.locator('.sf-grid').click();
+    await folderView.getByText('Notes',{exact:true}).dblclick();
+    await folderView.getByText('escape',{exact:true}).dblclick();
+    await page.waitForFunction(()=>actions.at(-1)[0]==='folderError');
+    assert.equal(await tools.count(),0,'a link outside the chosen folder cannot open a preview');
+    await folderView.locator('.sf-item').filter({hasText:'readme.md'}).dblclick();
+    await tools.waitFor();
+    assert.equal(await page.evaluate(()=>previewParts.at(-1).activeGroup.editors[0].resource.path),'/docs/Notes/readme.md');
+    await entryRow('bot').click();
+    await history.getByText('Live conversation').waitFor();
+    await tools.waitFor({state:'hidden'});
+    assert.ok(await page.evaluate(()=>pages.get('file:///source')===firstPage && firstPage.visible),'switching across types preserves the running Bot');
+    await variant('docs').click();
+    await tools.waitFor();
+    assert.equal(await folderView.locator('.sf-grid').getAttribute('aria-pressed'),'true');
+    await folderView.locator('.sf-crumbs').getByText('Notes').waitFor();
+    await page.evaluate(()=>libraryDetail('vscode-remote://host/web'));
+    const addFolder=workbenchAction('vscode-remote://host/web','folder');
+    assert.equal(await addFolder.textContent(),joinBot);
+    await addFolder.click();
+    await folderView.locator('.sf-crumbs').getByText('Web files').waitFor();
+    await folderView.locator('.sf-item').filter({hasText:'plans.txt'}).dblclick();
+    await tools.waitFor();
+    assert.equal(await page.evaluate(()=>previewParts.at(-1).activeGroup.editors[0].resource.toString()),'vscode-remote://host/web/plans.txt');
+    await variant('web').click({button:'right'});
+    await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.folder.removeFolder').run());
+    await variant('web').waitFor({state:'detached'});
+    await page.evaluate(()=>changeOwner());
+    assert.equal(await page.locator('.studio-folder,.lp-chat-editors').count(),0,'switching accounts clears folders and preview editors');
+    await page.evaluate(()=>slowFixture());
+    await page.waitForFunction(()=>!!window.pauseNextBoards===false);
+    const choiceSearch=empty.locator('input');
+    await choiceSearch.fill('Folder 3');
+    await empty.locator('.lp-index-row').click();
+    await folderView.locator('.sf-crumbs').getByText('Folder 3').waitFor();
+    await page.evaluate(()=>resumeBoards());
+    await rail.getByText('Delayed board').waitFor();
+    assert.equal(await folderView.locator('.sf-crumbs').textContent(),'Folder 3','late boards must not replace an explicit folder selection');
     assert.deepEqual(errors, []);
     await page.evaluate(() => stopChat()); await page.close();
   }
