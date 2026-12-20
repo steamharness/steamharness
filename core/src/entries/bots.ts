@@ -90,7 +90,7 @@ export function createBotEntry(manifest: ProjectManifest, entryId: string, ident
   }
   const receipt = (conversationId: string, requestId: string, status: BotReceipt['status'], title: string): BotReceipt => {
     const snapshot = async (signal?: AbortSignal) => {
-      const {state} = await invoke({type:'snapshot',sessionId:conversationId},signal);
+      const {state} = await invoke({type:'snapshot',sessionId:conversationId,...(alias && {requestId})},signal);
       return sign(botTurn(state,requestId),state.title || title);
     };
     const subscribe = (listener: (result:BotTurn) => void, error: OnError = () => {}, signal = identity.abortSignal) => {
@@ -135,7 +135,9 @@ export function createBotEntry(manifest: ProjectManifest, entryId: string, ident
         return {
           async start() {
             await update({type:'open',sessionId:id});
-            observer = watch(async () => { await update(); },reason => { error(reason); invalidate(); },signal);
+            if (!alias || manifest.imports?.[alias]?.entries[entryId]?.allow.some(action=>action==='read')) {
+              observer = watch(async () => { await update(); },reason => { error(reason); invalidate(); },signal);
+            }
           },
           close() { closed = true; observer?.close(); },
           async command({trigger:_,...message}) {
@@ -164,7 +166,7 @@ export function createBotEntry(manifest: ProjectManifest, entryId: string, ident
     const id = sessionId(options.conversationId ?? nextId('conversation'));
     const requestId = nativeId(options.requestId ?? nextId(wait ? 'ask' : 'send',id),id);
     const {state} = await invoke({type:wait?'ask':'send',sessionId:id,requestId,text,mode:'followUp',params:options.params ?? {}},options.signal);
-    const task = receipt(id,requestId,state.queue.some(item => item.requestId === requestId)?'queued':'accepted',state.title);
+    const task = receipt(state.conversationId,requestId,state.queue.some(item => item.requestId === requestId)?'queued':'accepted',state.title);
     if (!wait) return task;
     try { return await task.wait({signal:options.signal}); }
     catch (error) {

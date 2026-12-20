@@ -48,7 +48,8 @@ export function validateBotOperation(input: Record<string, unknown>): void {
   if (!uuid(input.sessionId)) invalid();
   const fields = (...keys: string[]) => only('sessionId', ...keys);
   switch (input.type) {
-    case 'open': case 'snapshot': case 'queue-cancel-edit': case 'queue-run': return fields();
+    case 'open': case 'queue-cancel-edit': case 'queue-run': return fields();
+    case 'snapshot':
     case 'stop':
       if (input.requestId !== undefined && !uuid(input.requestId)) invalid();
       return fields('requestId');
@@ -120,7 +121,7 @@ export interface BotClient {
 }
 export interface BotSessionSource {
   list(): Promise<BotSummary[]>;
-  open(options?: BotOpenOptions & { existingOnly?: boolean }): Promise<BotSession>;
+  open(options?: BotOpenOptions & { existingOnly?: boolean; receiptId?:string }): Promise<BotSession>;
 }
 interface BotSession extends BotClient {
   requestTurn(requestId:string, stop?:boolean):Promise<BotTurn>;
@@ -146,17 +147,17 @@ export interface KanbanBotEntry {
 
 /** Serialized with the page SDK. Receipts follow a request, not the visible chat selection. */
 export function createBoardBot(entryId:string, source:BotSessionSource, turn:typeof botTurn):KanbanBotEntry {
-  const existing = (conversationId:string,signal?:AbortSignal) => source.open({conversationId,existingOnly:true,signal});
+  const existing = (conversationId:string,receiptId:string,signal?:AbortSignal) => source.open({conversationId,existingOnly:true,receiptId,signal});
   const receipt = (conversationId:string,requestId:string,status:'accepted'|'queued'):KanbanBotReceipt => {
     const read = async (stop = false) => {
-      const session = await existing(conversationId);
+      const session = await existing(conversationId,requestId);
       try { return await session.requestTurn(requestId,stop); } finally { session.dispose(); }
     };
     const subscribe:KanbanBotReceipt['subscribe'] = (listener,onError) => {
       const controller = new AbortController();
       const close = () => controller.abort();
       const fail = (reason:Error) => { if (!controller.signal.aborted) { close(); onError?.(reason); } };
-      void existing(conversationId,controller.signal).then(session => {
+      void existing(conversationId,requestId,controller.signal).then(session => {
         if (!controller.signal.aborted) session.subscribe(state => listener(turn(state,requestId)),fail);
       }).catch(fail);
       return close;
@@ -201,7 +202,7 @@ export function createBoardBot(entryId:string, source:BotSessionSource, turn:typ
     },
     async reconnect(ref) {
       if (ref.entryId !== undefined && ref.entryId !== entryId) throw new Error('The Bot receipt belongs to another entry.');
-      const session = await existing(ref.conversationId);
+      const session = await existing(ref.conversationId,ref.requestId);
       try {
         const result = await session.requestTurn(ref.requestId);
         if (result.status === 'missing') throw new Error('Bot request no longer exists.');
@@ -222,7 +223,7 @@ export function createBotClients(transport: {
   return Object.freeze({
     bot: (entryId: string) => Object.freeze({
       list: () => transport.request('conversations.list', { entryId }),
-      async open({ conversationId = crypto.randomUUID(), draft, locale, submit, signal, existingOnly }: BotOpenOptions & {existingOnly?: boolean} = {}): Promise<BotSession> {
+      async open({ conversationId = crypto.randomUUID(), draft, locale, submit, signal, existingOnly,receiptId }: BotOpenOptions & {existingOnly?: boolean;receiptId?:string} = {}): Promise<BotSession> {
         signal?.throwIfAborted();
         const subscribers = new Map<(state: BotState) => void, ((reason: Error) => void) | undefined>();
         let state!: BotState, closed = false;
@@ -239,7 +240,7 @@ export function createBotClients(transport: {
           closed = true; signal?.removeEventListener('abort', dispose); subscribers.clear(); channel.close();
         };
         const notifyError = (reason:Error) => { for (const onError of subscribers.values()) onError?.(reason); };
-        const channel = transport.connect({ entryId, conversationId, draft, locale, submit, existingOnly }, receive,
+        const channel = transport.connect({ entryId, conversationId, draft, locale, submit, existingOnly,...(receiptId && {receiptId}) }, receive,
           notifyError, () => { try { notifyError(new Error('Bot session expired.')); } finally { dispose(); } });
         signal?.addEventListener('abort', dispose, { once: true });
         try { await channel.start(); check(); if (!state) throw new Error('Bot did not return its initial state.'); }

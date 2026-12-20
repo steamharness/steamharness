@@ -258,12 +258,13 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
       if (closing || replacing || options.remoteViewer || options.host?.assistant || folderBot || manifest.projectId !== request.projectId
         || !PROJECT_UUID_PATTERN.test(bindingId) || !PROJECT_UUID_PATTERN.test(sourceProjectId) || !Array.isArray(entryChain)
         || !entryChain.length || entryChain.length > 16) throw projectError('PROJECT_CAPABILITY_DENIED');
-      authorizeProjectOperation(request,request.grant,manifest.exports);
+      const access = authorizeProjectOperation(request,request.grant,manifest.exports);
       validateOperation(request);
       const target = selectProjectEntry(manifest,entryId), runtime = entries.get(entryId);
       if (!runtime || target.type !== kind || target.webApp || runtime.project.id !== request.projectId) throw projectError('PROJECT_HOST_UNAVAILABLE');
       return trackCall(()=>runtime.invokeEntry({projectId:manifest.projectId,sourceEntryId,sourceConversationId,sourceRunId,entryId,
-        action:kind === 'workflow' ? 'workflow-control' : kind, input,entryChain,dependency:{sourceProjectId,bindingId},
+        action:kind === 'workflow' ? 'workflow-control' : kind, input,entryChain,
+        dependency:{sourceProjectId,bindingId,targetCopy:request.targetCopy,allow:access.allow},
         actor:{isSystemAdmin:false},abortSignal:signal}));
     },
     hostTurn: async (entryId: string, input: Record<string, unknown>) => {

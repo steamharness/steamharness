@@ -7,7 +7,7 @@ export interface AggregateEntryCall {
   readOnly?: boolean;
   entryId: string;
   action: 'kanban-bot-list' | 'workflow-control' | 'workflow-description' | 'kanban' | 'runs' | 'bot' | 'project';
-  dependency?: {bindingId:string; sourceProjectId:string};
+  dependency?: {bindingId:string; sourceProjectId:string; targetCopy:string; allow:readonly string[]};
   entryChain?: string[];
   /** Added only by the Kanban controller when forwarding a business call. */
   viaBoard?: string;

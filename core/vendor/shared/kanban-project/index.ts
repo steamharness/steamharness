@@ -487,6 +487,7 @@ window.addEventListener('pagehide',boards.clear);
 window.addEventListener('pagehide',workflows.clear);
 const bots=(${createBotClients.toString()})({request,connect:(target,receiveState,reportError,invalidate)=>{
   target=JSON.parse(JSON.stringify(target));
+  delete target.receiptId;
   let viewId='bot-'+crypto.randomUUID();
   let disposed=false,renderer,revision=-1,offset=0,connected=false,mountSequence=0;
   const check=()=>{if(disposed)throw createError('Bot session expired.','KANBAN_BRIDGE_SESSION_INVALID');};

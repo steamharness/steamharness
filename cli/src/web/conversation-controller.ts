@@ -19,6 +19,7 @@ import {
 } from './workflow-types';
 
 interface ControllerOptions {
+  historyCopy?: string;
   canRun?(session: ConversationSession): boolean;
   canStart?(): boolean;
   canDrain?(session: ConversationSession): boolean;
@@ -199,7 +200,7 @@ export class ConversationController {
   get executingIds(): Set<string> { return new Set([...this.tasks.values()].map(task => task.sessionId)); }
   private blank(id: string = globalThis.crypto.randomUUID()): ConversationSession {
     const now = Date.now();
-    return { id, engine: this.project.conversation?.engine, title: t("New conversation"), createdAt: now, updatedAt: now, messages: [], parameterValues: {}, toolPermissionPolicies: {}, queuedInputs: [], draft: { text: '', attachments: [] } };
+    return { id, ...(this.options.historyCopy && {historyCopy:this.options.historyCopy}), engine: this.project.conversation?.engine, title: t("New conversation"), createdAt: now, updatedAt: now, messages: [], parameterValues: {}, toolPermissionPolicies: {}, queuedInputs: [], draft: { text: '', attachments: [] } };
   }
   persist(): Promise<void> {
     if (!this.pendingSave) {
@@ -840,7 +841,7 @@ export class ConversationController {
       return !inputId || admitted.has(inputId);
     });
     const fork: ConversationSession = {
-      ...this.blank(id), title: `${source.title} · ${t('Fork')}`, forkSource: { sessionId: source.id },
+      ...this.blank(id), historyCopy:source.historyCopy, origin:owner.origin, title: `${source.title} · ${t('Fork')}`, forkSource: { sessionId: source.id },
       parameterValues: structuredClone(source.parameterValues ?? {}), toolPermissionPolicies: structuredClone(source.toolPermissionPolicies ?? {}),
     };
     const release = await this.options.independent?.(fork);
@@ -969,7 +970,7 @@ export class ConversationController {
   }
   private createAgentView(owner: ConversationSession, source: ConversationSession, info: AgentSessionSnapshot['conversations'][number]): ConversationSession {
     const id = this.runtime.isolateAgentConversation && info.forkEntryId !== undefined ? forkSessionId([owner.id, info.id]) : undefined;
-    const child = { ...this.blank(id), origin: owner.origin, title: info.title, agentOwnerId: owner.id, agentConversationId: info.id, agent: owner.agent,
+    const child = { ...this.blank(id), historyCopy:owner.historyCopy, origin: owner.origin, title: info.title, agentOwnerId: owner.id, agentConversationId: info.id, agent: owner.agent,
       parameterValues: JSON.parse(JSON.stringify(source.parameterValues ?? {})), toolPermissionPolicies: JSON.parse(JSON.stringify(source.toolPermissionPolicies ?? {})) };
     if (info.forkEntryId !== undefined) {
       child.forkSource = { sessionId: source.id, entryId: info.forkEntryId };

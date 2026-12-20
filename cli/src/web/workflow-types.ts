@@ -321,6 +321,7 @@ export interface ConversationQueuedInput { botOrigin?: BotOrigin; entrySubmissio
 
 export interface ConversationSession {
   dependencyBinding?: string;
+  historyCopy?: string;
   origin?: 'host';
   engine?: NonNullable<Project['conversation']>['engine'];
   agentParameters?: { botOrigin?: BotOrigin; userSettings?: import('steamharness').UserSettings; folderBotProfile?: Run['folderBotProfile']; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; configurationRevision?: number; configurationSelection?: Run['configurationSelection']; args: string[]; entrypointId?: string; policies: unknown };

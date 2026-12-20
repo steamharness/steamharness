@@ -12,6 +12,7 @@ export interface Draft {
   policies: ToolPolicies;
 }
 export interface RunRecord {
+  historyCopy?: string;
   schedule?: import('steamharness').ScheduleSourceMetadata;
   entryRequest?: { sourceEntryId: string; projectId?:string; bindingId?:string; conversationId?: string; runId?: string; requestId: string; signature: string; entryChain?: string[] };
   entryCards?: OutputItem[];

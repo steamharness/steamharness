@@ -17,10 +17,12 @@ export interface ProjectInvocation extends ProjectOperation {
 }
 export interface ProjectDispatch extends ProjectInvocation {
   projectId: string;
+  targetCopy: string;
   sourceProjectId: string;
   bindingId: string;
   grant: ProjectCapabilities;
 }
+export const PROJECT_CALL_PROTOCOL = 2;
 export type ProjectResult = { bindingId: string; value: unknown };
 export type ProjectRoute = (request: ProjectInvocation, signal: AbortSignal) => Promise<ProjectResult>;
 export type ProjectEndpoint = (request: ProjectDispatch, signal: AbortSignal) => Promise<unknown>;
@@ -63,13 +65,14 @@ export function authorizeProjectOperation(request: ProjectOperation, grant?: Pro
   } else if (kind === 'bot') {
     if (action === 'ask' || action === 'send' || action === 'stop') needed = [action];
     else if (action === 'open') needed = ['read','send','manage','stop'];
-    else if (action === 'snapshot') needed = ['read','send','ask','manage','stop'];
+    else if (action === 'snapshot') needed = typeof input.requestId === 'string' ? ['read','send','ask'] : ['read'];
     else if (['trace','logs','list'].includes(action)) needed = ['read'];
     else if (['retry','queue-run','queue-promote'].includes(action)) needed = ['send'];
     else if (['draft','resolve','session-action','queue-edit','queue-cancel-edit','queue-reorder','queue-remove'].includes(action)) needed = ['manage'];
     else return deny();
   } else return deny();
   if (!needed.some(value=>allowed.includes(value))) return deny();
+  if (kind === 'bot' && input.editingQueueId !== undefined && !allowed.includes('manage')) return deny();
   return access;
 }
 

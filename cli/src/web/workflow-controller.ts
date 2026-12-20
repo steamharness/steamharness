@@ -12,6 +12,7 @@ import {
 } from './workflow-workspace';
 
 interface Options {
+  historyCopy?: string;
   save(workspace: WorkspaceContract): Promise<void>;
   changed(): void;
   log(message: string): void;
@@ -133,6 +134,7 @@ export class Controller {
     const policies = input.entryRequest ? this.entryPolicies(input.entrypointId) : draft?.policies
       ?? Object.fromEntries((parameters.tools ?? []).map(tool => [tool.name, { enabled: tool.enabled, autoApprove: false }]));
     const record: RunRecord = {
+      ...(this.options.historyCopy && {historyCopy:this.options.historyCopy}),
       id, scopeId: id, entrypointId: input.entrypointId, entryRequest: input.entryRequest,
       title: input.title ?? this.project.entrypoints.find(entry => entry.id === input.entrypointId)?.title ?? this.project.name,
       createdAt: now, updatedAt: now, status: 'running', args: [...args], params: { ...input.params }, policies: structuredClone(policies),

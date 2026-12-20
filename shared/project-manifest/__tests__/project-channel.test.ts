@@ -1,5 +1,19 @@
 import {expect,it,vi} from 'vitest';
-import {authorizeProjectOperation,projectChannel,projectError,type ProjectCapabilities,type ProjectOperation} from '../index';
+import {authorizeProjectOperation,parseProjectDependencies,projectChannel,projectError,scopedProjectGrant,type ProjectCapabilities,type ProjectOperation} from '../index';
+
+it('keeps optional history out of ordinary grants and restricts session reads to receipts',()=>{
+  const declaration:ProjectCapabilities = {entries:{chat:{type:'bot',allow:['read','readAllHistory']},jobs:{type:'workflow',allow:['read','readAllHistory']}}};
+  expect(scopedProjectGrant(declaration,['chat']).entries.jobs?.allow).toEqual(['read']);
+  expect(scopedProjectGrant(declaration,['chat']).entries.chat?.allow).toEqual(['read','readAllHistory']);
+  for (const type of ['bot','workflow','kanban']) expect(()=>parseProjectDependencies({exports:{entries:{test:{type,allow:['readAllHistory']}}}})).toThrow();
+  for(const capability of ['ask','send','manage','stop'] as const) {
+    const grant:ProjectCapabilities={entries:{chat:{type:'bot',allow:[capability]}}};
+    const read=(requestId?:string)=>authorizeProjectOperation({alias:'other',kind:'bot',entryId:'chat',input:{type:'snapshot',requestId}},grant,grant);
+    expect(()=>read()).toThrow(/not authorized/);
+    if (capability==='ask'||capability==='send') expect(read(crypto.randomUUID())).toEqual(grant.entries.chat);
+    else expect(()=>read(crypto.randomUUID())).toThrow(/not authorized/);
+  }
+});
 
 it('admits only matching operation types, grants and exports, never native approvals or mounts',()=>{
   const grant:ProjectCapabilities = {entries:{bot:{type:'bot',allow:['ask']},job:{type:'workflow',allow:['start','read']},

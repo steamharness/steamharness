@@ -9,6 +9,15 @@ import { PROJECT_MANIFEST_FILE, projectEntryConfigRoots, projectEntryKey, readPr
 
 export function localDataHome(): string { return path.join(userHomeDirectory(), '.steamharness'); }
 
+/** Distinguish directory copies even when the project UUID and the account data directory are shared. */
+export async function localProjectCopyKey(root: string, projectId: string, install?: {origin:string; entryId:string}): Promise<string> {
+  const directory = await realpath(root);
+  const info = await stat(directory,{bigint:true});
+  if (!info.isDirectory()) throw new Error('Invalid project copy.');
+  const identity = install ? ['store',install.origin,install.entryId] : ['source',String(info.dev),String(info.ino),String(info.birthtimeNs)];
+  return createHash('sha256').update(JSON.stringify([process.platform === 'win32' ? directory.toLowerCase() : directory,projectId,identity])).digest('hex');
+}
+
 /** Stable local Bot keys resolve identically for the Core executor and the Kanban host. */
 export function nativeBotId(key: string, scope: string): string {
   if (typeof key !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,127}$/.test(key)) throw new Error('Invalid Bot identity.');

@@ -7,6 +7,7 @@ import type { RunRecord } from './workflow-workspace';
 import type { Runtime, Project, ParamState } from './workflow-types';
 import { readEntrypointOutput } from 'steamharness';
 import { projectError } from '@steamharness/project-manifest';
+import { historyText } from './project-isolation';
 import { projectParamsToMcpJsonSchema, type McpParamDefinition } from '@steamharness/workflow-mcp';
 
 /** Both calls and durable runs obey the target's declared form, never a caller-provided argv. */
@@ -38,17 +39,27 @@ export class EntryWorkflows {
     return {description:entry.description || entry.title || entry.id,inputSchema:schema};
   }
   async invoke(input: Record<string, unknown>, sourceEntryId: string, readOnly = false, signal?: AbortSignal,
-    source?: {conversationId?:string;runId?:string;projectId?:string}, entryChain?: string[], bindingId?:string): Promise<unknown> {
+    source?: {conversationId?:string;runId?:string;projectId?:string}, entryChain?: string[], bindingId?:string,
+    access?: {targetCopy:string;allow:readonly string[]}): Promise<unknown> {
     signal?.throwIfAborted();
     validateWorkflowCall(input);
     if (input.entryId !== this.project.entryId) throw new Error('Workflow entry identity changed.');
     if (readOnly && !['list', 'snapshot', 'page', 'timeline', 'file'].includes(String(input.action))) throw new Error('Read-only views cannot control a Workflow.');
+    const visible = (run:RunRecord) => !bindingId || ((!access || run.historyCopy === access.targetCopy)
+      && (run.entryRequest?.bindingId === bindingId || access?.allow.includes('readAllHistory')));
+    const summary = (run:RunRecord) => {
+      const state = this.summary(run);
+      if (!access) return state;
+      if (!access.allow.includes('read')) return {id:run.id,status:run.status};
+      if (run.entryRequest?.bindingId !== bindingId) return {...state,pendingInput:undefined,error:undefined};
+      return state;
+    };
     if (input.action === 'list') {
       const offset = Number(input.offset ?? 0), limit = Number(input.limit ?? 50);
-      const runs = bindingId ? this.controller.runs.filter(run=>run.entryRequest?.bindingId === bindingId) : this.controller.runs;
+      const runs = this.controller.runs.filter(visible);
       const active = this.controller.occupied;
-      return { runs: runs.slice(offset, offset + limit).map(run => this.summary(run)), total: runs.length,
-        activeRunId: active && (!bindingId || active.entryRequest?.bindingId === bindingId) ? active.id : undefined,
+      return { runs: runs.slice(offset, offset + limit).map(summary), total: runs.length,
+        activeRunId: active && visible(active) ? active.id : undefined,
         nextOffset: offset + limit < runs.length ? offset + limit : undefined };
     }
     if (input.action === 'start' || input.action === 'call') {
@@ -63,7 +74,11 @@ export class EntryWorkflows {
       }
       const existing = input.action === 'start' && this.controller.runs.find(run => run.entryRequest?.sourceEntryId === sourceEntryId && run.entryRequest.bindingId === bindingId
         && run.entryRequest.conversationId === source?.conversationId && run.entryRequest.requestId === requestId);
-      if (existing) { if (existing.entryRequest!.signature !== signature) throw new Error('Request id already has different parameters.'); return this.summary(existing); }
+      if (existing) {
+        if (!visible(existing)) throw projectError('PROJECT_HISTORY_DENIED');
+        if (existing.entryRequest!.signature !== signature) throw new Error('Request id already has different parameters.');
+        return summary(existing);
+      }
       const result = (async () => {
         const prepared = await workflowInput(this.project, this.runtime, entrypointId, params, signal);
         signal?.throwIfAborted();
@@ -77,23 +92,26 @@ export class EntryWorkflows {
             { cause: report.error ?? report.result?.error });
           return readEntrypointOutput(report.result?.data ?? report.output);
         }
-        return this.summary(await this.controller.start({ entrypointId, params: prepared.params, states: prepared.states,
+        return summary(await this.controller.start({ entrypointId, params: prepared.params, states: prepared.states,
           title: input.title as string | undefined, inputMode: 'form', entryRequest: { sourceEntryId, ...source, requestId, signature, entryChain, ...(bindingId && {bindingId}) } },signal));
       })();
       this.pending.set(key, { signature, result });
       try { return await result; } finally { this.pending.delete(key); }
     }
     const run = this.controller.runs.find(run => run.id === input.runId);
-    if (bindingId && run?.entryRequest?.bindingId !== bindingId) throw projectError('PROJECT_HISTORY_DENIED');
+    const foreign = bindingId && run?.entryRequest?.bindingId !== bindingId;
+    if (bindingId && (!run || !visible(run) || foreign && !['snapshot','page'].includes(String(input.action)))) throw projectError('PROJECT_HISTORY_DENIED');
     if (!run) throw new Error('Run no longer exists.');
-    if (input.action === 'snapshot') return this.summary(run);
+    if (input.action === 'snapshot') return summary(run);
     if (input.action === 'stop') {
       if (this.controller.occupied?.id === run.id) await this.controller.stop();
-      return this.summary(run);
+      return summary(run);
     }
     if (input.action === 'page') {
       const page = await this.controller.outputPage(run.id, input.page as number | undefined);
-      return { ...page, run: this.summary(run), files: page.files.map(file => ({ id: file.id, name: file.name, mimeType: file.mimeType, size: file.size })) };
+      if (foreign) return {run:summary(run),runId:run.id,page:page.page,pageSize:page.pageSize,total:page.total,revision:page.revision,
+        items:historyText(page.items),files:[]};
+      return { ...page, run: summary(run), files:page.files.map(file => ({ id: file.id, name: file.name, mimeType: file.mimeType, size: file.size })) };
     }
     if (input.action === 'timeline') {
       const { from, to, at, limit, position, direction } = input;

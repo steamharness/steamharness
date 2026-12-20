@@ -10,7 +10,7 @@ export function createDependencyClients(request:(operation:string,input:Record<s
   const clients = new WeakMap<object,Map<string,object>>();
   const lifetime = new AbortController();
   window.addEventListener('pagehide',()=>lifetime.abort(),{once:true});
-  function create({alias,entryId,type:kind}:DependencyOperation,scope:{bindingId?:string}) {
+  function create({alias,entryId,type:kind,allow}:DependencyOperation,scope:{bindingId?:string}) {
     const invoke = async (input:Record<string,unknown>) => {
       lifetime.signal.throwIfAborted();
       const result = await request('entries.project',{alias,entryId,kind,bindingId:scope.bindingId,
@@ -40,19 +40,19 @@ export function createDependencyClients(request:(operation:string,input:Record<s
       return {
         async start() {
           if (target.submit) throw invalid();
-          await update({type:target.existingOnly?'snapshot':'open',sessionId:id});
+          await update({type:target.existingOnly?'snapshot':'open',sessionId:id,requestId:target.receiptId});
           if (target.draft !== undefined) await update({type:'draft',sessionId:id,text:target.draft});
-          if (!closed) dispose = observe(entryId,()=>{
+          if (!closed && (target.receiptId || (allow as readonly string[]).includes('read'))) dispose = observe(entryId,()=>{
             if (busy || closed) return;
             busy = true;
-            void update({type:'snapshot',sessionId:id}).catch(reason=>{ if(!closed){error(reason);invalidate();} }).finally(()=>{busy=false;});
+            void update({type:'snapshot',sessionId:id,requestId:target.receiptId}).catch(reason=>{ if(!closed){error(reason);invalidate();} }).finally(()=>{busy=false;});
           });
         },
         close() { closed = true; dispose?.(); }, mount:unsupported,
         async command({trigger:_,...message}) {
           if (message.type === 'view-select') return (await update({type:message.create?'open':'snapshot',sessionId:message.id})).replies;
           if (message.type === 'view-turn') {
-            const {state} = await update(message.stop ? {type:'stop',sessionId:id,requestId:message.requestId} : {type:'snapshot',sessionId:id});
+            const {state} = await update({type:message.stop?'stop':'snapshot',sessionId:id,requestId:message.requestId});
             return [{type:'bot-turn',value:turn(state,String(message.requestId))}];
           }
           return (await update(message)).replies;

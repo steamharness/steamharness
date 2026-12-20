@@ -4,8 +4,8 @@ import type { ProjectEntry } from './index';
 
 /** Portable declarations only. A binding, its location and the user's grants belong to the host. */
 export const PROJECT_CAPABILITIES = Object.freeze({
-  bot: Object.freeze(['ask', 'send', 'read', 'stop', 'manage', 'mount'] as const),
-  workflow: Object.freeze(['call', 'start', 'read', 'stop', 'mount'] as const),
+  bot: Object.freeze(['ask', 'send', 'read', 'readAllHistory', 'stop', 'manage', 'mount'] as const),
+  workflow: Object.freeze(['call', 'start', 'read', 'readAllHistory', 'stop', 'mount'] as const),
   kanban: Object.freeze(['call', 'instances', 'invoke', 'mount'] as const),
 } satisfies Record<ProjectKind, readonly string[]>);
 
@@ -104,6 +104,7 @@ function capabilities(value: unknown, field: string): ProjectCapabilities {
       || Array.from(allow).some(action => !supported.includes(action))) {
       throw new Error(`${label}.allow requires unique ${type} capabilities: ${supported.join(', ')}.`);
     }
+    if (allow.includes('readAllHistory') && !allow.includes('read')) throw new Error(`${label}.readAllHistory requires read.`);
     return [id, { type, allow: [...allow] } as ProjectEntryAccess];
   })) };
 }
@@ -140,6 +141,13 @@ export function validateProjectExports(exports: ProjectCapabilities | undefined,
 export type ProjectCapabilityIssue =
   | { entryId: string; reason: 'not-exported' | 'type-mismatch' }
   | { entryId: string; reason: 'missing-capabilities'; missing: ProjectCapability[] };
+
+/** Binding a copy never consents to reading its other conversations or runs. */
+export function scopedProjectGrant(requested: ProjectCapabilities, history: readonly string[] = []): ProjectCapabilities {
+  return {entries:Object.fromEntries(Object.entries(requested.entries).map(([id,access])=>[id,{
+    type:access.type, allow:access.allow.filter(action=>action !== 'readAllHistory' || history.includes(id)),
+  } as ProjectEntryAccess]))};
+}
 
 /** A match is necessary for binding, but never constitutes user authorization. */
 export function compareProjectCapabilities(required: ProjectCapabilities, offered?: ProjectCapabilities): ProjectCapabilityIssue[] {

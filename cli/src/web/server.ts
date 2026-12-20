@@ -51,6 +51,8 @@ import { projectMentionFiles } from './mention-files';
 import { importDroppedEntries, resolveDroppedPaths } from './dropped-paths';
 import { defaultServerUrl } from '../service-url';
 import { projectError } from '@steamharness/project-manifest';
+import { localProjectCopyKey, readProjectDocument } from '@steamharness/project-manifest/node';
+import { dependencyBotState, dependencyConversationVisible } from './project-isolation';
 import { projectServerBrowserLink } from './project-server-link';
 import { botMemoryDirectoryError, botMemoryDirectoryScope, createWebBotMemoryDirectories, runtimeDataDirectory } from './project-data-directory';
 import { readFolderBotProfile } from './folder-bot-profile';
@@ -207,11 +209,15 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     },
     run: (request, emit, onModelRequest) => {
       const settings = hydrateUserSettings(request.userSettings, userSettings);
+      const external = !!request.entryCall?.projectId || request.entryChain?.some(entry=>entry.includes(':'));
       const hosted = isHostConversation(request.conversationId);
       const credentialsAllowed = hosted ? backgroundCredentialMode && backgroundCredentialTurns.has(request.conversationId) : credentialInput;
       const allowBotCredentialInput = credentialsAllowed && request.allowBotCredentialInput && !request.readOnly && !request.entryCall ? true as const : undefined;
       const allowUse = hosted ? backgroundCredentialMode === 'capture-and-use' : credentialUse;
-      const input = { ...request, allowBotArtifactPublish: artifactStore && request.allowBotArtifactPublish && !hosted ? true as const : undefined,
+      const input = { ...request, allowBotArtifactPublish: artifactStore && request.allowBotArtifactPublish && !hosted && !external ? true as const : undefined,
+        ...(external && {toolPermissionPolicies:Object.fromEntries((projectParameters(request.project,request.entrypointId).tools ?? []).map(tool=>[tool.name,{
+          enabled:tool.enabled !== false && request.toolPermissionPolicies?.[tool.name]?.enabled !== false,autoApprove:false,
+        }]))}),
         allowEntryCalls: options.mount?.invokeEntry && !options.remoteViewer && !folderBot?.background && !hosted && !request.readOnly
           && (!request.entryCall || request.entryChain?.length) && ['bot','workflow'].includes(request.project.projectType) ? true as const : undefined,
         allowBotSettings: settingsAvailable && !hosted && !request.entryCall && (request.allowBotArtifactPublish || allowBotCredentialInput) ? true as const : undefined,
@@ -219,7 +225,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         allowBotCredentialUse: allowBotCredentialInput && allowUse ? true as const : undefined,
         botCredentialUseOperations: allowBotCredentialInput && allowUse ? options.remoteViewer?.credentialOperations ?? options.host?.botCredentialUseOperations : undefined,
         botCredentialScopedOperations: allowBotCredentialInput && allowUse ? options.host?.botCredentialScopedOperations : undefined,
-        userSettings: folderBot?.background ? { agent: { ...settings.agent, permissionPolicy: userSettings.agent.permissionPolicy } } : settings };
+        userSettings: external ? {agent:{...settings.agent,permissionPolicy:settings.agent.permissionPolicy === 'read-only' || userSettings.agent.permissionPolicy === 'read-only' ? 'read-only' as const : 'workspace' as const}}
+          : folderBot?.background ? { agent: { ...settings.agent, permissionPolicy: userSettings.agent.permissionPolicy } } : settings };
       return options.host?.surface === 'editor' && onModelRequest ? executor.run(input, emit, onModelRequest) : executor.run(input, emit);
     },
     resolveParams: (...args) => executor.resolveParams(...args),
@@ -237,6 +244,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (!['bot', 'workflow', 'kanban'].includes(descriptor.projectType)) throw new Error('Unsupported Workflow project type.');
   } catch (error) { unsubscribeLogin(); runtime.dispose(); throw error; }
   const project: Project = projectWithUserSettings(descriptor, userSettings);
+  const historyCopy = options.remoteViewer || folderBot || options.host?.assistant ? undefined : await readProjectDocument(projectDir)
+    .then(document=>localProjectCopyKey(projectDir,project.id,document.storeInstall as {origin:string;entryId:string}|undefined)).catch(()=>undefined);
   const remoteCredentialHost = options.remoteViewer?.credentialOperations?.length && project.projectType === 'bot' ? options.botCredentialHost : undefined;
   const credentialHost = remoteCredentialHost ?? (hostKind === 'studio' && options.host?.localBotCredentials === true && !options.host?.backgroundBotCredentials && !folderBot?.background && !projectOnline && project.projectType === 'bot'
     ? options.botCredentialHost : undefined);
@@ -465,6 +474,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   project.agentModelPolicy = configurations.state.agentModelPolicy;
   applyUserSettings();
   conversationController = isProject || isKanban ? undefined : new ConversationController(project, runtime, saved, {
+    historyCopy,
     canRun: session => (!folderBot || (folderBot.background ? session.origin === 'host' && backgroundAdmissions.has(session.id) : !session.origin)) && (ownership?.execute(session.id) ?? true),
     canStart: () => storageReady && account.status !== 'checking',
     canDrain: session => storageReady && account.status !== 'checking' && !session.origin,
@@ -546,6 +556,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   };
   const workspace: WorkspaceContract = { version: 1, runs: [], drafts: {} };
   const projectController = isProject ? new Controller(project, runtime, workspace!, {
+    historyCopy,
     changed: broadcast, legacy: saved.sessions, journal: workflowHistory?.journal,
     log: message => process.stderr.write(`${message}\n`),
     save: workspace => {
@@ -1610,6 +1621,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     }) satisfies OpenRunView,
     invokeEntry: async (call: AggregateEntryCall): Promise<unknown> => {
       call.abortSignal?.throwIfAborted();
+      if (call.dependency && (!historyCopy || call.dependency.targetCopy !== historyCopy)) throw projectError('PROJECT_BINDING_CHANGED');
       if (call.projectId !== project.id || !call.dependency && call.actor.userId !== account.user?.userId) throw new Error('The entry caller identity changed.');
       if (!storageReady) throw new Error(storageError ?? 'Runtime storage is unavailable.');
       call.abortSignal?.throwIfAborted();
@@ -1618,9 +1630,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (!kanbanController || !options.mount?.invokeEntry || options.remoteViewer || call.readOnly || call.entryId !== project.entryId) {
           throw Object.assign(new Error('Local Kanban unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
         }
-        return kanbanController.boardOperation(call.input,call.abortSignal ?? new AbortController().signal,(mapped,signal) =>
+        const result = await kanbanController.boardOperation(call.input,call.abortSignal ?? new AbortController().signal,(mapped,signal) =>
           options.mount!.invokeEntry!({...call, action:call.input.action === 'describe' ? 'workflow-description' : 'workflow-control',
             viaBoard:project.entryId, entryId:String(mapped.input.entryId), input:mapped.input, abortSignal:signal}));
+        return call.dependency && result != null ? publicState(redactProjectData(result,[...sensitiveTokens])) : result;
       }
       if (call.action === 'workflow-description') {
         if (!entryWorkflows || call.input.entryId !== project.entryId) throw new Error('Workflow unavailable.');
@@ -1632,10 +1645,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (call.input.action === 'call') await workflowAccess?.refresh();
         const action = () => entryWorkflows.invoke(call.input, call.sourceEntryId, call.readOnly, call.abortSignal,
           {conversationId:call.sourceConversationId,runId:call.sourceRunId,...(call.dependency && {projectId:call.dependency.sourceProjectId})},
-          call.entryChain,call.dependency?.bindingId);
+          call.entryChain,call.dependency?.bindingId,call.dependency);
         const write = !call.readOnly && (call.input.action === 'start' || call.input.action === 'stop');
         const result = await (workflowAccess && call.input.action !== 'call' ? workflowAccess.run(write ? 'write' : 'read', action) : action());
-        return result === undefined ? null : publicState(result);
+        return result === undefined ? null : publicState(call.dependency ? redactProjectData(result,[...sensitiveTokens]) : result);
       }
       if (!entryConversations) throw new Error('The target is not a Conversation.');
       if (call.action === 'bot') {
@@ -1650,33 +1663,38 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         };
         await refreshHistory(); check();
         const binding = call.dependency?.bindingId;
-        const visible = (session:ConversationSession) => !isHostConversation(session.id) && (!binding || session.dependencyBinding === binding);
+        const visible = (session:ConversationSession) => !isHostConversation(session.id) && (!call.dependency || dependencyConversationVisible(session,controller.sessions,call.dependency));
         if (input.type === 'list') return publicState(controller.sessions.filter(visible).map(botSummary));
         const requested = String(input.sessionId), clientId = crypto.randomUUID();
-        const id = binding && !controller.sessions.some(item=>item.id===requested && visible(item))
+        const id = binding && !controller.sessions.some(item=>item.id===requested)
           ? nativeBotId(`dep-${requested}`,`${binding}:${project.entryId}`) : requested;
         if (binding) {
           const existing = controller.sessions.find(item=>item.id===id);
-          if (existing ? !visible(existing) : !['open','ask','send'].includes(String(input.type))) throw projectError('PROJECT_HISTORY_DENIED');
+          const mayCreate = input.type === 'ask' || input.type === 'send' || input.type === 'open' && call.dependency!.allow.includes('send');
+          if (existing ? !visible(existing) || existing.dependencyBinding!==binding && !['open','snapshot'].includes(String(input.type)) : !mayCreate) throw projectError('PROJECT_HISTORY_DENIED');
           input.sessionId = id;
           if (input.type === 'session-action') input.id = id;
         }
         const session = () => {
           check(); assertLocalConversation(id);
           const selected = controller.sessions.find(item => item.id === id);
-          if (selected && !visible(selected)) throw projectError('PROJECT_HISTORY_DENIED');
+          if (selected && (!visible(selected) || binding && selected.dependencyBinding !== binding && !['open','snapshot'].includes(String(input.type)))) throw projectError('PROJECT_HISTORY_DENIED');
           if (!selected || selected.agentOwnerId && isHostConversation(selected.agentOwnerId)) throw new Error(t('Conversation no longer exists.'));
           return selected;
         };
         const projectState = () => {
           const current = session();
-          return botProjection(current,conversationRevision,!!ownership?.hasWriter(id));
+          const state = botProjection(current,conversationRevision,!!ownership?.hasWriter(id));
+          return call.dependency ? dependencyBotState(state,current,call) : state;
         };
         if (input.type === 'open' && !controller.sessions.some(item => item.id === id)) {
           const release = await ownership?.edit(id,clientId,check);
           try {
             await refreshHistory(); check(); assertLocalConversation(id);
-            if (!controller.sessions.some(item => item.id === id)) await controller.navigate(id,[{id,create:true,draft:{text:'',attachments:[]}}],false,undefined,binding);
+            if (!controller.sessions.some(item => item.id === id)) {
+              if (call.dependency && !call.dependency.allow.includes('send')) throw projectError('PROJECT_HISTORY_DENIED');
+              await controller.navigate(id,[{id,create:true,draft:{text:'',attachments:[]}}],false,undefined,binding);
+            }
           } finally { release?.(); }
         }
         if (input.type === 'open' || input.type === 'snapshot') return {state:projectState(),replies:[]};

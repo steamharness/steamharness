@@ -1,6 +1,6 @@
 import { parseWebAppBindings } from "./web/web-app-preview";
 import { localAccountDirectory } from "@steamharness/project-manifest/node";
-import { projectChannel, projectFrameLimit, type ProjectDispatch, type ProjectResult } from '@steamharness/project-manifest';
+import { PROJECT_CALL_PROTOCOL, projectChannel, projectFrameLimit, type ProjectDispatch, type ProjectResult } from '@steamharness/project-manifest';
 import { prepareReleaseRun } from "./release/build";
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -91,7 +91,7 @@ export async function main(argv: string[]): Promise<number> {
   const studioDetachProtocolVersion = input && process.env.STEAMHARNESS_WEB_HOST === 'studio' ? 1 : undefined;
   console.log(options.json ? JSON.stringify({ type: 'ready', protocolVersion: 1, hostProtocolVersion: 1, studioPreviewProtocolVersion: host ? 1 : undefined,
     projectAuthorizationProtocolVersion: host ? 1 : undefined,
-    projectCallProtocolVersion: channel ? 1 : undefined,
+    projectCallProtocolVersion: channel ? PROJECT_CALL_PROTOCOL : undefined,
     localStorageVersion: 2, studioDetachProtocolVersion, studioBotChatsVersion: studioDetachProtocolVersion,
     botCredentialCaptureReceiptVersion: credentials ? credentialCaptureReceiptVersion : undefined,
     botCredentialPreviewVersion: credentials && host?.botCredentialPreviewKey ? 1 : undefined,
