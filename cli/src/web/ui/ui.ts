@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify';
 import { projectBotGlyphSvg } from '@steamharness/project-card-metadata/avatar';
 import type { Attachment } from '../workflow-types';
 import { fileLinkTarget } from './output-file-links';
+import { markdownMath } from './markdown-math';
 import { localImagePath } from '../conversation-paths';
 
 const botGlyph = projectBotGlyphSvg();
@@ -92,12 +93,14 @@ export function markdownHtml(text: string, files: Attachment[] = [], conversatio
     const href = restore(token.href), file = managedFileForUrl(href, files);
     return `<a href="${escapeHtml(file?.previewUrl ?? href)}"${token.title ? ` title="${escapeHtml(token.title)}"` : ''}${file ? ` data-workflow-file="${escapeHtml(file.id)}"` : fileLinkTarget(href) ? ` data-workflow-path="${escapeHtml(href)}"` : ''}>${renderer.parser.parseInline(token.tokens)}</a>`;
   };
-  const fragment = DOMPurify.sanitize(restore(marked.parse(source, { async: false, breaks: true, renderer })), {
+  const math = /\\[([]|\$|(?:```|~~~)[ \t]*math/.test(source) ? markdownMath(renderer, prefix, restore) : undefined;
+  const fragment = DOMPurify.sanitize(restore((math?.parser ?? marked).parse(source, { async: false, breaks: true, renderer })), {
     ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'del', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr', 'a', 'img', 'details', 'summary', 'input'],
     ALLOWED_ATTR: ['href', 'title', 'src', 'alt', 'loading', 'class', 'open', 'data-workflow-file', 'data-workflow-path', 'data-workflow-image', 'type', 'checked', 'disabled'],
     RETURN_DOM_FRAGMENT: true,
   });
   for (const input of Array.from(fragment.querySelectorAll('input'))) { input.type = 'checkbox'; input.disabled = true; }
+  math?.render(fragment);
   const container = document.createElement('div'); container.append(fragment); return container.innerHTML;
 }
 

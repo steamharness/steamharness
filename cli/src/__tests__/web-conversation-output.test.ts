@@ -9,6 +9,30 @@ import { markdownHtml } from '../web/ui/ui';
 const outputs: ConversationOutput[] = [];
 afterEach(() => { for (const output of outputs.splice(0)) output.dispose(); document.body.replaceChildren(); });
 
+it('keeps streamed Bot equations together even when = and - look like Markdown blocks', () => {
+  const root = document.createElement('div');
+  const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image() {}, resource() {} });
+  outputs.push(output);
+  const render = (content: string) => output.update({ role: 'assistant', id: 'reply', status: 'running',
+    content: '', items: [{ id: 'answer', contentType: 'markdown', content }] }, 'p', 'main', 's', []);
+  const start = String.raw`### 3. \(\omega x_i\) 和 \(-\omega x_r\) 是从哪里来的
+GSSA 的微分性质是：
+\[
+\frac{d x_n}{dt}
+=
+\left\langle\frac{dx}{dt}\right\rangle_n
+- jn\omega x_n`;
+  render(start);
+  expect(root.querySelector('h1, ul')).toBeNull();
+  expect(root.textContent).toContain(String.raw`\frac{d x_n}{dt}`);
+  render(start + '\n\\]\n对基波 (n=1)：');
+  expect(root.querySelectorAll('h3 .katex')).toHaveLength(2);
+  expect(root.querySelector('h1, ul')).toBeNull();
+  expect(root.querySelectorAll('.katex-display math mfrac')).toHaveLength(2);
+  expect(root.querySelector('.katex-display math msub')).not.toBeNull();
+  expect(root.querySelector('p:last-child')?.textContent).toBe('对基波 (n=1)：');
+});
+
 const imagePart = { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' };
 function readImage(id: string, path: string, status = 'success', parts = [imagePart]): OutputItem {
   return { id, metadata: { kind: 'agent-part', partType: 'tool', status }, collapsed: true, contentType: 'json',

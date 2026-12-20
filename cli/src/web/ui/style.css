@@ -204,6 +204,13 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .message-connection-status { min-width: 0; overflow-wrap: anywhere; }
 .message-connection .connection-retry { width: auto; min-height: 28px; }
 .message-content { line-height: 1.85; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+/* Keep the text baseline while letting an oversized inline fraction scroll independently. */
+:not(.katex-display) > .katex { display: inline-flex; max-width: 100%; }
+:not(.katex-display) > .katex > .katex-html { overflow-x: auto; overflow-y: hidden; padding: .4em .18em; margin-block: -.4em; }
+.katex-display, .math-block { display: block; max-width: 100%; margin: .5em 0; padding-block: .4em; overflow-x: auto; overflow-y: hidden; }
+.katex-display > .katex { min-width: 100%; width: max-content; }
+.math-source { white-space: pre-wrap; overflow-wrap: anywhere; }
+.katex .katex-mathml { user-select: none; }
 .user .message-bubble { min-width: 0; background: var(--hover); border-radius: 8px; padding: 12px 16px; }
 .user .message-content { white-space: pre-wrap; }
 .user .message-bubble > .attachments { gap: 6px; margin: 0; }

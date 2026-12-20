@@ -4,6 +4,14 @@ import { ProjectWindowChrome } from '../web/ui/window-chrome';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it.each(['workflow-ui', 'workflow-workspace', 'kanban-workspace', 'resource-preview'])('bundles offline math styles and fonts in %s', async app => {
+  const css = await readFile(new URL(`../../dist/web/${app}.css`, import.meta.url), 'utf8');
+  expect(css).toContain('font-family:KaTeX_Main');
+  expect(css).toContain('url(data:font/woff2;base64,');
+  expect(css).not.toContain('url(fonts/KaTeX_');
+  expect(css).toMatch(/\.katex-display[^{]*\{[^}]*overflow-x:\s*auto/);
+});
+
 it.each(['workflow-ui', 'workflow-workspace', 'kanban-workspace'])('bundles neutral menus and selection states in %s', async app => {
   const css = await readFile(new URL(`../../dist/web/${app}.css`, import.meta.url), 'utf8');
   expect(css).toMatch(/\.session-menu,[^{]*\.quick-panel[^{]*\{[^}]*box-shadow:\s*var\(--panel-shadow\)/);

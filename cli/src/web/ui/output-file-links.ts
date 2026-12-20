@@ -138,7 +138,7 @@ export function bindOutputFileLinks(root: HTMLElement, options: {
     const texts: Text[] = [];
     while (walker.nextNode()) {
       const node = walker.currentNode as Text;
-      if (!node.parentElement?.closest('a, pre, code')) texts.push(node);
+      if (!node.parentElement?.closest('a, pre, code, .katex, .math-source')) texts.push(node);
     }
     for (const node of texts) {
       const pattern = /(^|[\s:：(（])((?:file:\/\/|[a-z]:[\\/]|\\\\|\/)[^\s<>"'`，。；！？（）]+)/gi;
