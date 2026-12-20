@@ -413,7 +413,8 @@ it('binds aggregate operations and streaming subscriptions to the current iframe
   expect(request).toMatchObject({operation:'entries.workflow',input:{entryId:'api',entrypointId:'state',action:'call',params:{payload:{}}}});
   send({type:'steamharness:kanban-bridge-response',nonce:'nonce',requestId:request.requestId,ok:true,value:{receipt:true}});
   await expect(pending).resolves.toEqual({receipt:true});
-  const opening=pageWindow.steamHarnessKanban.bots.get('bot').open({conversationId:'private'});
+  expect('bots' in pageWindow.steamHarnessKanban).toBe(false);
+  const opening=pageWindow.steamHarnessKanban.entries.bot('bot').open({conversationId:'private'});
   const sub=outgoing.at(-1),snapshot={entryId:'bot',conversationId:'private',revision:1,queue:[],params:{}};
   send({type:'steamharness:kanban-bridge-response',nonce:'nonce',requestId:sub.requestId,ok:true,value:{messages:[{type:'bot-state',value:snapshot}]}});
   const client=await opening,receive=vi.fn(),stop=client.subscribe(receive);
@@ -439,7 +440,12 @@ it('binds aggregate operations and streaming subscriptions to the current iframe
   await vi.waitFor(() => expect(client.snapshot().draft).toBe('fresh'));
   push('nonce', 100);
   expect(client.snapshot().draft).toBe('fresh');
-  expect(outgoing.filter(call => call.input?.message?.type === 'send')).toHaveLength(1);
+  expect(outgoing.filter(call => call.input?.message?.type === 'entry-send')).toHaveLength(1);
+  const expired = vi.fn();
+  client.subscribe(()=>{},expired);
+  send({type:'steamharness:kanban-conversation-view',nonce:'nonce',viewId:reopened.input.viewId,messages:[{type:'bot-closed'}]});
+  expect(expired).toHaveBeenCalledWith(expect.any(Error));
+  expect(()=>client.snapshot()).toThrow('closed');
   send({type:'steamharness:kanban-configuration',nonce:'nonce',configuration:{id:'two',name:'Two',params:{}}});
   push('nonce',3);
   expect(receive).toHaveBeenCalledTimes(3);stop();

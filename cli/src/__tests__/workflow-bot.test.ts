@@ -6,7 +6,7 @@ import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import { resolveHarnessRoot, resolveHarnessVersion } from './harness-source';
 import { testDataDirectory } from './test-data-directory';
 import { offlineModel } from './offline-model';
-import { startWebServer } from './web-test-storage';
+import { startWebServer } from '../web/server';
 import { conversationResourceCards } from '../web/resource-cards';
 import type { BotState } from 'steamharness';
 

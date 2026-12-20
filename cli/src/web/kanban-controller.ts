@@ -68,9 +68,9 @@ export class KanbanController {
       return result;
     } finally { this.requests.delete(lifetime); }
   }
-  callMappedOperation(call: KanbanBridgeCall, signal: AbortSignal) {
+  callMappedOperation(call: KanbanBridgeCall, signal: AbortSignal, targetId:string) {
     if (!this.runtime.kanbanBridge) throw Object.assign(new Error('Execution host unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
-    return this.runtime.kanbanBridge(this.project,call,signal);
+    return this.runtime.kanbanBridge(this.project,call,signal,targetId === this.project.entryId ? undefined : targetId);
   }
   workflowChanged(entryId: string) {
     if (!this.disposed && this.preview) this.hooks.emit({ type: 'kanban-workflow-changed', entryId, nonce: this.preview.nonce });

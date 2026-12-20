@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { selectProjectEntry, type ProjectManifest } from '@steamharness/project-manifest';
 import { createRunClients, isKanbanJsonValue, validateRunOperation, type RunOperations, type WorkflowRunHandle } from '@steamharness/kanban-project';
 import type { AgentTool } from '../agent/types';
@@ -47,7 +47,18 @@ export function createRunEntry(manifest: ProjectManifest, entryId: string, ident
     return runtime.workflow(entryId);
   };
   const {list,start,open} = client();
-  return Object.freeze({list,start,open,
+  // Resuming after native input replays the parent's code. Only saved starts have a durable receipt.
+  const replay = identity.sourceRunId && manifest.entries.some(entry => entry.entryId === identity.sourceEntryId && entry.type === 'workflow');
+  const sequences = new Map<string,number>();
+  return Object.freeze({list,open,
+    start(operation,params,options) {
+      if (!replay || options?.requestId !== undefined) return start(operation,params,options);
+      const index = (sequences.get(operation) ?? 0) + 1;
+      sequences.set(operation,index);
+      const scope = [identity.projectId,identity.sourceEntryId,identity.sourceRunId,entryId,operation,index];
+      const requestId = createHash('sha256').update(JSON.stringify(scope)).digest('hex');
+      return start(operation,params,{...options,requestId});
+    },
     operations: () => invoke({entryId,action:'operations'}) as Promise<EntryOperation[]>,
     call: (operation,params,options) => client(options?.signal).call(operation,params,options),
     async tools(bindings) {

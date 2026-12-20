@@ -39,6 +39,7 @@ export interface EntriesContext {
 export function createEntriesContext(manifest: ProjectManifest, identity: EntryCallIdentity, hosts: EntryHosts = {}): EntriesContext {
   const { caller, boards, runs, bots } = hosts;
   const clients = new Map<string, EntryBotClient>();
+  const runClients = new Map<string, EntryRunClient>();
   return {
     caller: caller && Object.freeze({ ...caller }),
     bot(entryId) {
@@ -50,7 +51,14 @@ export function createEntriesContext(manifest: ProjectManifest, identity: EntryC
       return client;
     },
     kanban: entryId => createEntryKanban(manifest, entryId, identity, boards),
-    workflow: entryId => createRunEntry(manifest, entryId, identity, runs),
+    workflow(entryId) {
+      let client = runClients.get(entryId);
+      if (!client) {
+        client = createRunEntry(manifest, entryId, identity, runs);
+        runClients.set(entryId, client);
+      }
+      return client;
+    },
     list: () => structuredClone(manifest.entries),
   };
 }

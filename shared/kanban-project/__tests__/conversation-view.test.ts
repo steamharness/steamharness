@@ -51,7 +51,7 @@ describe('embedded Conversation bridge', () => {
     try {
       const transcript = document.createElement('div'), submitted = vi.fn(), submission = vi.fn(), cardAction = vi.fn();
       const card = { id: 'delivery', requestId: 'turn', title: 'Bot', text: '你好', action: { label: '查看对话' } };
-      const opening = pageWindow.steamHarnessKanban.bots.get('agent').open({ conversationId: 'private' });
+      const opening = pageWindow.steamHarnessKanban.entries.bot('agent').open({ conversationId: 'private' });
       const opened = posted.at(-1);
       expect(opened).toMatchObject({ operation: 'conversations.openView', input: { entryId: 'agent', conversationId: 'private', documentId: expect.any(String) } });
       reply(opened, { messages: [{ type: 'bot-state', value: { entryId: 'agent', conversationId: 'private', revision: 1 } }] });

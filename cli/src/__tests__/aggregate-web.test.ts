@@ -30,7 +30,7 @@ async function fixture(options: {
   configurationChanged?: Parameters<typeof startWebServer>[0]['onWebAppConfigurationChanged'];
   restrictedEntry?: string; botSettings?: boolean; botSettingsChildren?: boolean; localHistory?: ConversationSession[];
   folderHistory?: ConversationSession[];
-  recovery?: 'manual' | 'automatic'; durable?: boolean; inputQueue?: boolean;
+  recovery?: 'manual' | 'automatic'; durable?: boolean; inputQueue?: boolean; submission?:boolean;
   credentials?: { host: BotCredentialHost; policy?: 'read-only' | 'workspace' | 'auto'; ceiling?: 'read-only' | 'workspace' | 'auto'; legacy?: boolean; previewKey?: string };
 } = {}) {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'aggregate-web-'))); folders.push(directory);
@@ -75,6 +75,9 @@ async function fixture(options: {
       : { version: 1, fields: [{ name: 'label', type: 'string' }] }));
   }
   const projects: Project[] = entries.map(entry => ({ id, entryId: entry.entryId, name: entry.name, aggregateName: pkg.name, entries, defaultEntry: 'agent', entryRoot: path.join(directory, entry.root), folderPath: directory, uri: '', projectType: entry.type, fields: [], entrypoints: entry.type === 'workflow' ? [{ id: 'operation', title: 'Operation', fields: [] }] : [], ...(entry.type === 'workflow' ? { defaultEntrypoint: 'operation' } : entry.type === 'kanban' ? { kanban: { artifactDir: 'dist/steamharness/entries/board/build/board', entry: 'index.html', ...(options.webApp ? { webApp: { service: 'sample.app' } } : {}) } } : {}) }));
+  if (options.submission) projects.find(item=>item.projectType==='workflow')!.entrypoints[0]!.fields = [
+    {name:'payload',type:'string',format:'json',flag:'--submission',required:true},
+  ];
   if (options.botSettings) projects[0].tools = [{ name: 'bot_vars', enabled: true, autoApprove: true }];
   if (options.inputQueue) projects[0].conversation = { inputQueue: { enabled: true } };
   const storage = temporaryRuntimePersistence(history, 'agent');
@@ -708,9 +711,11 @@ it('discovers local entries and embeds one existing controller without exposing 
   const listed = await bridge('entries.list', {});
   expect(listed.value.map((entry: any) => entry.entryId)).toEqual(f.entries.map(entry => entry.entryId));
   const agent = await f.state('agent');
-  const viewId = 'view-isolated', conversationId = 'bot-private-workbench';
-  const opened = await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId, draft: `Native draft ${privateKey}` });
+  const viewId = 'view-isolated', key = 'bot-private-workbench';
+  const opened = await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId:key, draft: `Native draft ${privateKey}` });
   expect(opened.ok).toBe(true);
+  const conversationId = opened.value.messages[0].value.conversationId;
+  expect(conversationId).toMatch(/^[a-f0-9-]{36}$/);
   expect(opened.value.html).toBeUndefined();
   expect(opened.value.messages[0]).toMatchObject({ type: 'bot-state', value: { conversationId, entryId: 'agent' } });
   const mounted = await bridge('conversations.viewMessage', { viewId, message: { type: 'view-mount', mountId: 1, mode: 'conversation', ui: {} } });
@@ -749,11 +754,11 @@ it('discovers local entries and embeds one existing controller without exposing 
 });
 
 it('returns all authorized Workflow receipts to an embedded composer without waiting for models', async () => {
-  const f = await fixture(), board = await f.state('board');
+  const f = await fixture({submission:true}), board = await f.state('board');
   const receipts = [{ id: 'durable-1', conversationId: 'researcher-session', status: 'queued', botId: 'researcher' },
     { id: 'durable-2', conversationId: 'executor-session', status: 'queued', botId: 'executor' }];
   vi.mocked(f.runtime.run).mockResolvedValueOnce({ status: 'success', result: { ok: true,
-    data: { output: { data: { errCode: 0, errMessage: '', data: receipts } } } } } as Report);
+    data: { errCode:0,errMessage:'',output: { data: { errCode: 0, errMessage: '', data: receipts } } } } } as Report);
   const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', nonce: board.kanban.preview.nonce,
     call: { requestId: randomUUID(), operation, input } });
   const viewId = 'multi-bot-composer';
@@ -763,19 +768,20 @@ it('returns all authorized Workflow receipts to an embedded composer without wai
   expect(sent.ok, JSON.stringify(sent)).toBe(true);
   expect(sent.value.find((message: any) => message.type === 'sent')).toMatchObject({ requestId: 'stable-submission', receiptId: 'durable-1', external: true, submissionResult: receipts });
   const request = vi.mocked(f.runtime.run).mock.calls.at(-1)![0];
-  expect(request.entryCall).toMatchObject({ entryId: 'board' });
+  expect(request.entryCall).toMatchObject({ entryId: 'board',conversationId:'composer-session' });
+  expect(request.args[0]).toBe('--submission');
   expect(request.args).toContain(JSON.stringify({ threadId: 'topic', conversationId: 'composer-session', text: '@bot:all review', params: {}, requestId: 'stable-submission' }));
   await bridge('conversations.closeView', { viewId });
 });
 
 it('shows a Workflow business rejection and links embedded send failures to Kanban diagnostics', async () => {
-  const f = await fixture(), board = await f.state('board');
+  const f = await fixture({submission:true}), board = await f.state('board');
   const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', nonce: board.kanban.preview.nonce,
     call: { requestId: randomUUID(), operation, input } });
   const viewId = 'rejected-composer';
   expect((await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId: 'composer-session',
     submit: { entryId: 'workflow', entrypointId: 'operation', payload: { threadId: 'topic' } } })).ok).toBe(true);
-  vi.mocked(f.runtime.run).mockResolvedValueOnce({ status: 'success', result: { data: { output: { data: {
+  vi.mocked(f.runtime.run).mockResolvedValueOnce({ status: 'success', result: { data: { errCode:0,errMessage:'',output: { data: {
     errCode: 409, errMessage: '请先恢复对话，再继续运行。',
   } } } } } as Report);
   const rejected = await bridge('conversations.viewMessage', { viewId, message: { type: 'send', text: 'Continue', params: {}, requestId: 'rejected' } });
@@ -785,7 +791,7 @@ it('shows a Workflow business rejection and links embedded send failures to Kanb
     operation: 'conversations.viewMessage', diagnosticId: rejected.error.diagnosticId, ok: false,
     error: expect.objectContaining({ code: 'KANBAN_SUBMISSION_REJECTED' }),
   }));
-  vi.mocked(f.runtime.run).mockResolvedValueOnce({ status: 'success', result: { data: { output: { data: { errCode: 0, errMessage: '', data: [] } } } } } as Report);
+  vi.mocked(f.runtime.run).mockResolvedValueOnce({ status: 'success', result: { data: { errCode:0,errMessage:'',output: { data: { errCode: 0, errMessage: '', data: [] } } } } } as Report);
   const invalid = await bridge('conversations.viewMessage', { viewId, message: { type: 'send', text: 'Continue', params: {}, requestId: 'invalid' } });
   expect(invalid).toMatchObject({ ok: false, error: { code: 'KANBAN_SUBMISSION_INVALID_RECEIPT' } });
   await bridge('conversations.closeView', { viewId });
@@ -913,7 +919,7 @@ it('checks the writer before dispatching an embedded Workflow submission', async
 
 it('keeps embedded draft navigation scoped and drops its late reply after close', async () => {
   const f = await fixture(), board = await f.state('board'), original = (await f.state('agent')).activeId;
-  const page = randomUUID(), id = 'embedded-topic', viewId = 'composer';
+  const page = randomUUID(), id = randomUUID(), viewId = 'composer';
   const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', clientId: page, nonce: board.kanban.preview.nonce,
     call: { requestId: randomUUID(), operation, input } });
   const navigate = (requestId: number, text: string, attachments: object[] = []) => bridge('conversations.viewMessage', { viewId,
@@ -940,7 +946,7 @@ it('keeps embedded draft navigation scoped and drops its late reply after close'
 
 it('expires an embedded view when its conversation is removed without claiming the default conversation', async () => {
   const f = await fixture(), board = await f.state('board'), original = (await f.state('agent')).activeId;
-  const viewId = 'removed-view', id = 'remove-this-topic', clientId = randomUUID();
+  const viewId = 'removed-view', id = randomUUID(), clientId = randomUUID();
   const bridge = (operation: string, input: object) => f.call('board', { type: 'kanban-bridge', nonce: board.kanban.preview.nonce,
     call: { requestId: randomUUID(), operation, input } });
   expect((await bridge('conversations.openView', { viewId, entryId: 'agent', conversationId: id })).ok).toBe(true);

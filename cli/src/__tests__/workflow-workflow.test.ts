@@ -5,7 +5,7 @@ import path from 'node:path';
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import { resolveHarnessRoot, resolveHarnessVersion } from './harness-source';
 import { testDataDirectory } from './test-data-directory';
-import { startWebServer } from './web-test-storage';
+import { startWebServer } from '../web/server';
 import { conversationResourceCards } from '../web/resource-cards';
 
 it('composes three native Workflow workers across calls, persisted runs, confirmation and restart', async () => {
@@ -44,6 +44,12 @@ it('composes three native Workflow workers across calls, persisted runs, confirm
       return output({caller,value:JSON.parse(value.items[0].content)});`));
     await writeFile(path.join(projectDir,'pipeline.ts'),source('pipeline',`
       const api=context.entries.workflow('analysis');
+      if(input.action==='replay'){
+        const child=await api.start('process',{action:'generate'});
+        await child.wait();await context.ui.present(child);
+        await steamharness.runNode(confirmation,input,context);
+        return output(child.id);
+      }
       if(context.entries.get||api.mount||api.resume||(await api.operations())[0].id!=='process')throw new Error('Wrong capabilities');
       if(input.action==='first'){
         const direct=await api.call('process',{action:'lookup',count:3,filter:{tag:'A'}});
@@ -112,5 +118,15 @@ it('composes three native Workflow workers across calls, persisted runs, confirm
     expect(stopped.target.runId).not.toBe(first.target.runId);
     expect(await app.invokeEntry({...query,input:{entryId:'analysis',action:'list'}})).toMatchObject({total:3,runs:[{status:'aborted'},{status:'success'},{status:'success'}]});
     expect(app.projectController!.runs.at(-1)?.entryCards).toHaveLength(1);
+    await post('pipeline',{type:'workflow-run',entrypointId:'process',params:{action:'replay'}});
+    await app.projectController!.idle();
+    const parent=app.projectController!.runs[0]!;
+    expect(parent.status,parent.error).toBe('waiting_for_input');
+    const saved=structuredClone(parent.entryCards);
+    await post('pipeline',{type:'workflow-resume',id:parent.id,requestId:parent.pendingInput!.requestId,values:{note:'Done'}});
+    await app.projectController!.idle();
+    expect(parent.status,parent.error).toBe('success');
+    expect(parent.entryCards).toEqual(saved);
+    expect(await app.invokeEntry({...query,input:{entryId:'analysis',action:'list'}})).toMatchObject({total:4});
   } finally {await app?.close();await rm(projectDir,{recursive:true,force:true,maxRetries:4});}
 },45000);

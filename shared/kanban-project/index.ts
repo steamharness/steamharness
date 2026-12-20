@@ -66,13 +66,14 @@ export interface KanbanPresentation {
 
 import { assertConversationUi } from "./conversation";
 import type { KanbanConversationUi } from "./conversation";
-import { createBotClients, type KanbanBots } from './bots';
+import { botTurn, createBoardBot, createBotClients, type KanbanBotEntry } from './bots';
 export * from './bots';
 export * from "./conversation";
 
 export interface KanbanConversationViewTarget {
   entryId: string;
   conversationId: string;
+  existingOnly?: boolean;
   draft?: string;
   locale?: KanbanRuntimeLocale;
   ui?: KanbanConversationUi;
@@ -80,8 +81,7 @@ export interface KanbanConversationViewTarget {
 }
 
 export interface KanbanBrowserApi {
-  entries: { list(): Promise<{ entryId: string; name: string; type: string; status: string }[]>; workflow(entryId: string): WorkflowClient; kanban(entryId: string): KanbanClient };
-  bots: KanbanBots;
+  entries: { list(): Promise<{ entryId: string; name: string; type: string; status: string }[]>; bot(entryId:string): KanbanBotEntry; workflow(entryId: string): WorkflowClient; kanban(entryId: string): KanbanClient };
   getConfiguration(): KanbanInjectedConfiguration;
   getPresentation(): KanbanPresentation;
   getRuntimeLocale(): Promise<KanbanRuntimeLocale>;
@@ -155,7 +155,7 @@ const KANBAN_BRIDGE_INPUT_FIELDS: Record<KanbanBridgeOperation, readonly string[
   "entries.kanban": ["entryId", "action", "viewId", "method", "params", "requestId", "args", "instanceId", "configurationId"],
   "conversations.list": ["entryId"],
   "entries.workflow": ["entryId", "action", "entrypointId", "params", "requestId", "title", "runId", "page", "fileId", "offset", "limit", "from", "to", "at", "position", "direction", "mode", "viewId"],
-  "conversations.openView": ["entryId", "conversationId", "viewId", "documentId", "draft", "locale", "submit", "ui"],
+  "conversations.openView": ["entryId", "conversationId", "existingOnly", "viewId", "documentId", "draft", "locale", "submit", "ui"],
   "conversations.viewMessage": ["viewId", "message"],
   "conversations.closeView": ["viewId"],
   "runtime.getLocale": [],
@@ -462,7 +462,7 @@ ${createKanbanMethodsBridgeScript(nonce)}
 const __name=fn=>fn;
 const workflows=(${createRunClients.toString()})(request,invalidRequest);
 const boards=(${createBoardClients.toString()})(request,invalidRequest);
-const entries=Object.freeze({list:()=>request('entries.list',{}),workflow:workflows.workflow,kanban:boards.kanban});
+const entries=Object.freeze({list:()=>request('entries.list',{}),bot:entryId=>(${createBoardBot.toString()})(entryId,bots.bot(entryId),(${botTurn.toString()})),workflow:workflows.workflow,kanban:boards.kanban});
 window.addEventListener('pagehide',boards.clear);
 window.addEventListener('pagehide',workflows.clear);
 const bots=(${createBotClients.toString()})({request,connect:(target,receiveState,reportError,invalidate)=>{
@@ -472,6 +472,7 @@ const bots=(${createBotClients.toString()})({request,connect:(target,receiveStat
   const check=()=>{if(disposed)throw createError('Bot session expired.','KANBAN_BRIDGE_SESSION_INVALID');};
   const deliver=message=>{
     if(disposed)return;
+    if(message.type==='bot-closed'){invalidate();return;}
     if(message.type==='bot-state'){
       if(message.value.revision<=revision)return;
       revision=message.value.revision;target.conversationId=message.value.conversationId;receiveState({...message.value,revision:revision+offset});return;
@@ -493,6 +494,7 @@ const bots=(${createBotClients.toString()})({request,connect:(target,receiveStat
     connected=true;
     if(disposed){release();check();}
     delete target.draft;
+    target.existingOnly=true;
     for(const message of result.messages)deliver(message);
   };
   const close=()=>{if(disposed)return;disposed=true;renderer?.stop();conversationViews.delete(viewId);release();};
@@ -506,7 +508,7 @@ const bots=(${createBotClients.toString()})({request,connect:(target,receiveStat
   };
   const channel={deliver,stop:invalidate,reconnect,get frame(){return renderer?.frame;}};
   conversationViews.set(viewId,channel);
-  return {start,close,command:message=>command(message,true),mount:async(container,options={})=>{
+  return {start,close,command:message=>command(message.type==='send'&&!target.submit?{...message,type:'entry-send'}:message,true),mount:async(container,options={})=>{
   check();
   if(!(container instanceof HTMLElement))throw invalidRequest();
   renderer?.stop();
@@ -588,7 +590,7 @@ const bots=(${createBotClients.toString()})({request,connect:(target,receiveStat
 }});
 window.addEventListener("pagehide",clearConversations);
 window.addEventListener("pagehide",()=>{copyBridge.dispose();for(const item of copyRequests.values()){window.clearTimeout(item.timer);item.resolve(false);}copyRequests.clear();});
-Object.defineProperty(window,"steamHarnessKanban",{configurable:false,enumerable:true,value:Object.freeze({entries,bots,getConfiguration:clone,getPresentation:()=>({...presentation}),getRuntimeLocale:()=>request("runtime.getLocale",{}),studio:Object.freeze({getLocalAnalysis:()=>request("studio.getLocalAnalysis",{})}),methods})});
+Object.defineProperty(window,"steamHarnessKanban",{configurable:false,enumerable:true,value:Object.freeze({entries,getConfiguration:clone,getPresentation:()=>({...presentation}),getRuntimeLocale:()=>request("runtime.getLocale",{}),studio:Object.freeze({getLocalAnalysis:()=>request("studio.getLocalAnalysis",{})}),methods})});
 onHost(function(event){
   if(!event.data||event.data.nonce!==${safeNonce})return;
   if(event.data.type==="steamharness:kanban-edit-host"&&event.data.version===1){editHost=event.data.enabled===true;for(const view of conversationViews.values())view.deliver({type:"conversation-edit-host",enabled:editHost});return;}
@@ -834,6 +836,7 @@ function validateKanbanBridgeInput(
         if (input.documentId !== undefined && (typeof input.documentId !== "string" || input.documentId.length > 200)) throw new Error("Invalid view document.");
         if (typeof input.entryId !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId)) throw new Error("Invalid target entry.");
         if (readNonEmptyString(input.conversationId, "conversationId").length > 200) throw new Error("Invalid conversation identity.");
+        if (input.existingOnly !== undefined && typeof input.existingOnly !== 'boolean') throw new Error('Invalid conversation lookup.');
         if (input.locale !== undefined && input.locale !== "zh-CN" && input.locale !== "en") throw new Error("Invalid view locale.");
         if (input.draft !== undefined && (typeof input.draft !== "string" || input.draft.length > 100_000)) throw new Error("Invalid conversation draft.");
         if (input.ui !== undefined) assertConversationUi(input.ui);

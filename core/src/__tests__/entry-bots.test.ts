@@ -97,3 +97,15 @@ test('a wait detaches on approval, subscription disposal and cancellation',async
   assert.equal((await waiting).status,'waiting_for_input');assert.equal(observers.size,1);
   lifetime.abort();assert.equal(observers.size,0);assert.throws(()=>chat.snapshot(),/closed/);
 });
+
+test('a failed or cancelled Bot wait detaches and does not stop a different request',async()=>{
+  const {bot,observers,states}=fixture();
+  const chat=await bot.open(), pending=await chat.send('slow');
+  chat.dispose();
+  const signal=AbortSignal.abort(new Error('No longer needed'));
+  await assert.rejects(pending.wait({signal}),/No longer needed/);
+  assert.equal(observers.size,0);
+  states.get(pending.conversationId)!.messages[0]!.status='cancelled';
+  assert.equal((await pending.wait()).status,'aborted');
+  assert.equal(observers.size,0);
+});

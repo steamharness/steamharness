@@ -49,6 +49,23 @@ it('watches one run, resumes after user input, and never replays writes on recon
   await expect(expired).rejects.toThrow('expired');
   await expect(run.stop()).rejects.toThrow('expired');
 });
+it('expires a wait during the final output read without replaying or stopping a run',async()=>{
+  let page!:()=>void;
+  const request = vi.fn(async (_operation:string,input:Record<string,unknown>) => {
+    if (input.action === 'page') return new Promise<void>(resolve=>{page=resolve;});
+    return {id:'run',status:'success'};
+  });
+  const clients = createRunClients(request,()=>new Error('invalid'));
+  const run = await clients.workflow('entry').open('run');
+  const pending = run.wait();
+  await vi.waitFor(()=>expect(page).toBeTypeOf('function'));
+  clients.changed('entry');
+  clients.clear();
+  await expect(pending).rejects.toThrow('expired');
+  page();
+  expect(request.mock.calls.filter(([,input])=>input.action==='page')).toHaveLength(1);
+  expect(request.mock.calls.some(([,input])=>input.action==='stop')).toBe(false);
+});
 it('accepts bounded readonly time ranges and rejects malformed or foreign timeline fields',()=>{
  const parse=(input:Record<string,unknown>)=>parseKanbanBridgeCall({requestId:'bridge',operation:'entries.workflow',input:{entryId:'capture',action:'timeline',runId:'run',...input}});
  expect(parse({from:1000,to:2000,at:1500,limit:24}).input.at).toBe(1500);

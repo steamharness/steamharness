@@ -254,7 +254,7 @@ export interface Runtime {
   forkAgentConversation?(project: Project, conversationId: string, command: Extract<AgentSessionCommand, { type: 'fork' }>): Promise<AgentSessionReceipt>;
   isolateAgentConversation?(project: Project, sourceConversationId: string, conversationId: string, targetId: number, retireSource: boolean, fileIds: string[], allowEmptySource?: boolean): Promise<{ replacements: { from: string; to: string }[]; files: Attachment[]; empty?: true }>;
   available: boolean;
-  kanbanBridge?(project: Project, call: KanbanBridgeCall, signal?: AbortSignal): Promise<unknown>;
+  kanbanBridge?(project: Project, call: KanbanBridgeCall, signal?: AbortSignal, viaBoard?: string): Promise<unknown>;
   inspect(paths: string[], entryId?: string): Promise<{ projects: Omit<Project, 'uri'>[]; errors: string[] }>;
   resolveParams(project: Project, request: ParamRequest, entrypointId?: string): Promise<{ params?: Record<string, ParamState> }>;
   run(request: Run, onEvent: (event: Record<string, unknown>) => void, onModelRequest?: (request: LLMBotModelRequestSnapshot) => void): Promise<Report>;

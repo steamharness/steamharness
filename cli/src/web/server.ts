@@ -1,7 +1,7 @@
 import type { BotCredentialUseOperation } from 'steamharness';
 import type { WebAppBinding } from "./web-app-preview";
-import { assertProjectDataDirectory, localAccountDirectory, localEntryDirectory, localProjectDirectory, prepareLocalDirectory } from "@steamharness/project-manifest/node";
-import { assertConversationUi, validateBotOperation } from '@steamharness/kanban-project';
+import { assertProjectDataDirectory, localAccountDirectory, localEntryDirectory, localProjectDirectory, nativeBotId, prepareLocalDirectory } from "@steamharness/project-manifest/node";
+import { assertConversationUi, botTurn, validateBotOperation } from '@steamharness/kanban-project';
 import { createLocalRuntimePersistence, type RuntimePersistence } from "steamharness/runtime-storage";
 import { WorkflowHistory } from "./workflow-history";
 import { StudioHistoryAccess } from './studio-workflow-access';
@@ -188,11 +188,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (!options.mount?.openConversationView || source.projectId !== project.id || source.entryId !== project.entryId) throw Object.assign(new Error('A local aggregate host is required.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
       return options.mount.openConversationView({ ...source, userId: account.user?.userId }, target, emit);
     },
-    kanbanBridge: async (source, call, abortSignal) => {
+    kanbanBridge: async (source, call, abortSignal, viaBoard) => {
       if (call.operation === 'entries.list') return (options.mount?.catalog() as { entries?: unknown[] } | undefined)?.entries ?? [];
       if (call.operation === 'entries.workflow' || call.operation === 'conversations.list') {
         if (!options.mount?.invokeEntry || source.id !== project.id || source.folderPath !== project.folderPath) throw Object.assign(new Error('A local aggregate execution host is required.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
-        return options.mount.invokeEntry({ entryId: String(call.input.entryId),
+        return options.mount.invokeEntry({ entryId: String(call.input.entryId), viaBoard,
           projectId: source.id, actor: { userId: account.user?.userId, isSystemAdmin: false }, abortSignal,
           action: call.operation === 'entries.workflow' ? 'workflow-control' : 'kanban-bot-list', input: call.input, sourceEntryId: source.entryId });
       }
@@ -286,7 +286,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       storageReady = false; storageError = String((error as Error).message); broadcast();
     }) : undefined;
   const conversationHistory = ownership ? new ConversationHistory(() => runtimePersistence, ownership) : undefined;
-  const isHostConversation = (id: string) => controller?.sessions.some(session => session.id === id && session.origin === 'host') === true;
+  const isHostConversation = (id: string) => {
+    const session = controller?.sessions.find(item => item.id === id);
+    return !!session && (session.origin === 'host' || !!session.agentOwnerId && controller.sessions.some(item => item.id === session.agentOwnerId && item.origin === 'host'));
+  };
   const selectAccess = (clientId: string, id: string) => isHostConversation(id) ? ownership!.selectHostHistory(clientId) : ownership!.select(clientId, id);
   const assertLocalConversation = (id: string) => {
     if (isHostConversation(id)) throw new Error(t('Read-only IM history. Continue this conversation in IM.'));
@@ -480,9 +483,15 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       && field.name !== 'permissionPolicy' && field.userSetting?.key !== 'agent.permissionPolicy'
       && field.control !== 'password' && !['file','image','audio','video'].includes(field.type))));
   };
-  const botProjection = (selected: ConversationSession, revision: number, readOnly: boolean, params = selected.parameterValues?.[''] ?? {}) => {
-    return publicState(redactProjectData(conversationProjection(project.entryId,selected,revision,readOnly,params,
+  const botProjection = (selected: ConversationSession, revision: number, readOnly: boolean) => {
+    return publicState(redactProjectData(conversationProjection(project.entryId,selected,revision,readOnly,botParams(selected.parameterValues?.[''] ?? {}),
       requestId => controller.admitted(selected,requestId)), [...sensitiveTokens]));
+  };
+  const stopEntryRequest = async (current:ConversationSession,requestId:string) => {
+    const queued = current.queuedInputs?.find(item => (item.requestId ?? item.id) === requestId);
+    if (queued) await controller.removeQueued(queued.id,current);
+    else if (controller.admitted(current,requestId) || current.messages.some(message => message.role === 'assistant'
+      && (message.sessionRequestId ?? message.id) === requestId && !messageSettled(message))) await controller.stop(current);
   };
   const entryConversations = controller ? new EntryConversations(controller, async (session, text, submitted) => {
     const auth = authRevision, configuration = parameterRevision;
@@ -1620,21 +1629,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const result = await (workflowAccess && call.input.action !== 'call' ? workflowAccess.run(write ? 'write' : 'read', action) : action());
         return result === undefined ? null : publicState(result);
       }
-      if (call.action === 'workflow') {
-        if (project.projectType !== 'workflow') throw new Error('The target is not a Workflow.');
-        const operation = String(call.input.entrypointId);
-        if (!project.entrypoints.some(entry => entry.id === operation && (!call.readOnly || entry.readOnly === true))) throw new Error('A declared read-only Workflow operation is required.');
-        const args = call.input.args;
-        if (!Array.isArray(args) || !args.every(arg => typeof arg === 'string')) throw new Error('Invalid Workflow arguments.');
-        const runId = globalThis.crypto.randomUUID();
-        const report = await runtime.run({ project, readOnly: call.readOnly, abortSignal: call.abortSignal, runId, conversationId: runId, args, entrypointId: operation,
-          transientCall:true, toolPermissionPolicies:projectController?.entryPolicies(operation),
-          entryCall: { entryId: call.sourceEntryId, conversationId: call.sourceConversationId, runId: call.sourceRunId },entryChain:call.entryChain }, () => {});
-        if (report.status !== 'success') throw new Error(report.error?.message ?? report.result?.error?.message ?? 'Workflow operation failed.',
-          { cause: report.error ?? report.result?.error });
-        const data = report.result?.data as { output?: unknown } | undefined;
-        return data?.output ?? data ?? report.output;
-      }
       if (!entryConversations) throw new Error('The target is not a Conversation.');
       if (call.action === 'bot') {
         if (!options.mount || call.entryId !== project.entryId || !call.entryChain?.length || call.readOnly || options.remoteViewer || folderBot?.background) {
@@ -1647,7 +1641,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           if (closing || !storageReady || epoch !== authRevision || config !== parameterRevision) throw new Error('The Bot runtime changed.');
         };
         await refreshHistory(); check();
-        if (input.type === 'list') return publicState(controller.sessions.filter(session => !session.origin).map(botSummary));
+        if (input.type === 'list') return publicState(controller.sessions.filter(session => !isHostConversation(session.id)).map(botSummary));
         const id = String(input.sessionId), clientId = crypto.randomUUID();
         const session = () => {
           check(); assertLocalConversation(id);
@@ -1657,7 +1651,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         };
         const projectState = () => {
           const current = session();
-          return botProjection(current,conversationRevision,!!ownership?.hasWriter(id),botParams(current.parameterValues?.[''] ?? {}));
+          return botProjection(current,conversationRevision,!!ownership?.hasWriter(id));
         };
         if (input.type === 'open' && !controller.sessions.some(item => item.id === id)) {
           const release = await ownership?.edit(id,clientId,check);
@@ -1708,11 +1702,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
               }
               replies.push({type:'sent',requestId:input.requestId});
             } else if (input.requestId) {
-              const current = session();
-              const queued = current.queuedInputs?.find(item => (item.requestId ?? item.id) === input.requestId);
-              if (queued) await controller.removeQueued(queued.id,current);
-              else if (controller.admitted(current,String(input.requestId)) || current.messages.some(message => message.role === 'assistant'
-                && (message.sessionRequestId ?? message.id) === input.requestId && !messageSettled(message))) await controller.stop(current);
+              await stopEntryRequest(session(),String(input.requestId));
             } else await controller.stop(session());
           } finally { release?.(); }
         } else {
@@ -1733,14 +1723,15 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       }
       if (call.action === 'kanban-bot-list') {
         await refreshHistory();
-        return publicState(controller.sessions.filter(session => !session.origin).map(botSummary));
+        return publicState(controller.sessions.filter(session => !isHostConversation(session.id)).map(botSummary));
       }
       throw new Error('Unsupported entry operation.');
     },
     openConversationView: (async (source, target, emit) => {
-      if (!controller || !entryConversations || source.projectId !== project.id || source.userId !== account.user?.userId) throw new Error('Conversation runtime is unavailable.');
+      if (!controller || !entryConversations || !storageReady || options.remoteViewer || source.projectId !== project.id || source.userId !== account.user?.userId) throw new Error('Conversation runtime is unavailable.');
       const epoch = authRevision, configuration = parameterRevision;
-      let id = target.conversationId, layout: 'workspace' | 'conversation' | undefined, revision = 0;
+      const sessionId = (key:string) => target.submit ? key : nativeBotId(key,`${project.id}:${project.entryId}`);
+      let id = sessionId(target.conversationId), layout: 'workspace' | 'conversation' | undefined, revision = 0;
       // A group's composer and its focused Bot view belong to one page. They
       // may share a session writer; another page still gets a different identity.
       // A remounted iframe may reuse viewId while its predecessor is still closing.
@@ -1751,20 +1742,24 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       let closed = false, bound = false;
       // Background profile checks advance authEpoch even when identity is unchanged.
       const currentView = () => !closing && !signal.aborted && epoch === authRevision && configuration === parameterRevision
-        && (!bound || controller.sessions.some(session => session.id === id && !session.origin));
+        && (!bound || !isHostConversation(id) && controller.sessions.some(session => session.id === id));
       const check = () => { if (!currentView()) throw Object.assign(new Error('The conversation view expired. Reopen it.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' }); };
       await refreshHistory();
       check();
+      assertLocalConversation(target.conversationId);
       assertLocalConversation(id);
       if (!controller.sessions.some(session => session.id === id)) {
+        if (target.existingOnly) throw new Error(t('Conversation no longer exists.'));
         await ownership?.assertWritable(id);
         const release = await ownership?.hold(id);
         try { check(); await controller.navigate(id, [{ id, create: true, draft: { text: '', attachments: [] } }], false); }
         finally { release?.(); }
       }
       check();
-      const session = controller.sessions.find(session => session.id === id);
       await ownership?.acquire(id);
+      // Acquiring the writer can replace stale records. Bind to the refreshed session, never its old object.
+      await refreshHistory();
+      const session = controller.sessions.find(session => session.id === id);
       bound = true;
       check(); rememberSelection(clientId, id);
       ownership?.shareWriter(clientId, writerId);
@@ -1780,7 +1775,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         const current = state(clientId, id);
         // Project/account configuration is managed by the enclosing host.
         return { ...current, aggregate: undefined, configurations: undefined, account: undefined, botMemoryDirectories: undefined,
-          sessions: current.sessions.filter((session: ConversationSession) => !session.origin && (layout === 'workspace' || session.id === id)), activeId: id };
+          sessions: current.sessions.filter((session: ConversationSession) => !isHostConversation(session.id) && (layout === 'workspace' || session.id === id)), activeId: id };
       };
       const botState = () => {
         check();
@@ -1788,8 +1783,12 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         return { type: 'bot-state', value: botProjection(selected,++revision,selectAccess(clientId, id).readOnly) };
       };
       const states = (): Message[] => [botState(), ...(layout ? [snapshot()] : [])];
-      const notify = () => { if (currentView()) emit(states()); else close(); };
+      const notify = () => {
+        if (currentView()) emit(states());
+        else if (!closed) { close(); emit([{type:'bot-closed'}]); }
+      };
       const select = async (next: string) => {
+        assertLocalConversation(next);
         if (!controller.sessions.some(session => session.id === next && !session.origin)) throw new Error(t('Conversation no longer exists.'));
         await ownership?.acquire(next);
         check(); id = next; rememberSelection(clientId, id); ownership?.select(clientId, id);
@@ -1811,6 +1810,32 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           request: async (input: Message, native = false): Promise<Message[]> => {
             check();
             if (input.type === 'view-state') return [botState()];
+            if (input.type === 'entry-send' || input.type === 'view-turn') {
+              if (target.submit || input.sessionId !== id) throw new Error('The conversation view target changed.');
+              const selected = id, requestId = nativeBotId(input.requestId,id);
+              const current = () => {
+                check();
+                if (selected !== id) throw new Error('The conversation view target changed.');
+                return controller.sessions.find(item => item.id === selected)!;
+              };
+              const sending = input.type === 'entry-send';
+              const release = sending || input.stop === true ? await ownership!.edit(selected,clientId,current) : undefined;
+              try {
+                await refreshHistory();
+                const session = current();
+                if (!sending) {
+                  if (input.stop === true) await stopEntryRequest(session,requestId);
+                  return [{type:'bot-turn',value:botTurn(botState().value,requestId)}];
+                }
+                const submit = {...input,type:'send',requestId};
+                validateBotOperation(submit);
+                if (Object.keys(botParams(input.params)).length !== Object.keys(input.params).length) throw new Error('Invalid Bot parameter.');
+                if (['/compact','/summarize'].includes(input.text)) throw new Error('Bot calls require a message, not a session command.');
+                await entryConversations.submit({...submit,conversationId:selected},{signal,origin:{caller:{entryId:source.entryId},chain:[source.entryId]}});
+                current();
+                return [botState(),{type:'sent',requestId:input.requestId,nativeRequestId:requestId}];
+              } finally { release?.(); }
+            }
             if (input.type === 'view-unmount') { layout = undefined; return []; }
             if (input.type === 'view-mount' || input.type === 'view-mode') {
               if (input.mode !== 'workspace' && input.mode !== 'conversation') throw new Error('Invalid Bot layout.');
@@ -1830,7 +1855,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
                 try { await controller.navigate(input.id, [{ id: input.id, create: true, draft: { text: '', attachments: [] } }], false); }
                 finally { release?.(); }
               }
-              await select(input.id); return [{ type: 'conversation-selected', id }, ...states()];
+              assertLocalConversation(input.id);
+              await select(sessionId(input.id)); return [{ type: 'conversation-selected', id }, ...states()];
             }
             if (passiveConversationViewMessage(input.type)) return [];
             // A debounced native parameter request can arrive after the SDK has switched sessions.
@@ -1880,9 +1906,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
               try {
                 check();
                 const result = await options.mount!.invokeEntry!({ projectId: project.id, actor: { userId: source.userId, isSystemAdmin: false }, abortSignal: signal,
-                  entryId: adapter.entryId, sourceEntryId: source.entryId, action: 'workflow',
-                  input: { entrypointId: adapter.entrypointId, args: ['--payload', JSON.stringify({ ...adapter.payload,
-                    conversationId: id, text: message.text, params: message.params, requestId: message.requestId })] } }) as { data?: { errCode?: number; errMessage?: string; data?: { id: string; conversationId: string }[] } };
+                  entryId: adapter.entryId, sourceEntryId: source.entryId, sourceConversationId:id, action: 'workflow-control',
+                  input: { action:'call',entryId:adapter.entryId,entrypointId:adapter.entrypointId,requestId:message.requestId,
+                    params:{payload:{...adapter.payload,conversationId:id,text:message.text,params:message.params,requestId:message.requestId}} } }) as { data?: { errCode?: number; errMessage?: string; data?: { id: string; conversationId: string }[] } };
                 check();
                 if (!result?.data || !Number.isSafeInteger(result.data.errCode)) throw Object.assign(new Error('The Workflow did not acknowledge the submission.'), { code: 'KANBAN_SUBMISSION_INVALID_RECEIPT' });
                 if (result.data.errCode !== 0) throw Object.assign(new Error('The Workflow rejected the message.'), {

@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { nativeBotId as nativeId } from '@steamharness/project-manifest/node';
 import { selectProjectEntry, type ProjectManifest } from '@steamharness/project-manifest';
 import { botTurn, createBotClients, validateBotOperation, type BotClient, type BotParams, type BotState, type BotSummary, type BotTurn } from '@steamharness/kanban-project';
 import type { AgentTool } from '../agent/types';
@@ -34,14 +35,6 @@ export interface EntryBotHost {
   invoke(entryId: string, input: Record<string, unknown>, identity: EntryCallIdentity): Promise<unknown>;
   observe(entryId: string, changed: () => void): () => void;
   present?(resource: BotTurn | BotReceipt): Promise<void>;
-}
-
-// Native navigation and history use UUIDs. A developer may also use a stable local key.
-function nativeId(key: string, scope: string) {
-  if (typeof key !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,127}$/.test(key)) throw new Error('Invalid Bot identity.');
-  if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(key)) return key.toLowerCase();
-  const id = createHash('sha256').update(JSON.stringify([scope,key])).digest('hex');
-  return `${id.slice(0,8)}-${id.slice(8,12)}-8${id.slice(13,16)}-a${id.slice(17,20)}-${id.slice(20,32)}`;
 }
 
 export function createBotEntry(manifest: ProjectManifest, entryId: string, identity: EntryCallIdentity, host?: EntryBotHost): EntryBotClient {
@@ -154,8 +147,8 @@ export function createBotEntry(manifest: ProjectManifest, entryId: string, ident
           async mount() { throw new Error('Only Kanban can mount a Bot.'); },
         };
       },
-    }).get(entryId).open({conversationId:sessionId(options.conversationId ?? nextId('open')),signal});
-    const {mount:_,...controls} = client;
+    }).bot(entryId).open({conversationId:sessionId(options.conversationId ?? nextId('open')),signal});
+    const {mount:_,requestTurn:_turn,...controls} = client;
     const chat: EntryChat = Object.freeze({...controls,
       get conversationId() { return client.conversationId; },
       async select(id:string) { await client.select(id); sign(chat,client.snapshot().title); },

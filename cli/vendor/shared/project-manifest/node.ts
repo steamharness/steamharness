@@ -8,6 +8,14 @@ import { projectEntryFilePath } from "./artifacts";
 import { PROJECT_MANIFEST_FILE, projectEntryConfigRoots, projectEntryKey, readProjectDeclaration, selectProjectEntry, type ProjectDeclaration, type ProjectEntryDeclaration, type ProjectEntry, type ProjectManifest } from "./index";
 
 export function localDataHome(): string { return path.join(userHomeDirectory(), '.steamharness'); }
+
+/** Stable local Bot keys resolve identically for the Core executor and the Kanban host. */
+export function nativeBotId(key: string, scope: string): string {
+  if (typeof key !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,127}$/.test(key)) throw new Error('Invalid Bot identity.');
+  if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(key)) return key.toLowerCase();
+  const id = createHash('sha256').update(JSON.stringify([scope,key])).digest('hex');
+  return `${id.slice(0,8)}-${id.slice(8,12)}-8${id.slice(13,16)}-a${id.slice(17,20)}-${id.slice(20,32)}`;
+}
 export function localAccountsDirectory(): string { return path.join(localDataHome(), 'accounts'); }
 export function localAccountDirectory(owner = 'local', accounts = localAccountsDirectory()): string {
   if (owner !== 'local' && !/^[a-f0-9]{64}$/.test(owner)) throw new Error('Invalid local account identity.');

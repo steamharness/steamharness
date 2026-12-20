@@ -63,7 +63,7 @@ export async function startAggregateWebServer(options: WebOptions) {
     }
     const expected = call.action === 'kanban' ? 'kanban' : call.action.startsWith('workflow') ? 'workflow' : 'bot';
     if (target.type !== expected) throw new Error('The entry does not support this operation.');
-    if (call.action === 'bot' || call.action === 'workflow' || call.action === 'workflow-control' || call.action === 'kanban') {
+    if (call.action === 'bot' || call.action === 'workflow-control' || call.action === 'kanban') {
       const chain = [...(call.entryChain ?? []),source.entryId];
       if (call.viaBoard) chain.push(call.viaBoard);
       if (chain.includes(target.entryId) || chain.length > 16) throw Object.assign(new Error('Circular entry call or maximum call depth exceeded.'),{code:'ENTRY_CALL_CYCLE'});
@@ -100,7 +100,7 @@ export async function startAggregateWebServer(options: WebOptions) {
             if (!runtime) throw Object.assign(new Error('Workflow unavailable.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
             return runtime.openRunView(source, target);
           }, openConversationView: (source, target, emit) => {
-            if (closing || replacing || source.projectId !== manifest.projectId) throw new Error('The aggregate host changed.');
+            if (closing || replacing || source.projectId !== manifest.projectId || source.entryId !== entryId) throw new Error('The aggregate host changed.');
             if (selectProjectEntry(manifest, source.entryId).type !== 'kanban') throw new Error('The source is not a Kanban.');
             if (selectProjectEntry(manifest, target.entryId).type !== 'bot') throw new Error('The target is not a Bot.');
             const runtime = entries.get(target.entryId);

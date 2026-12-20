@@ -76,7 +76,7 @@ export class BoardViews {
     const target = this.lookup(String(input.entryId));
     if (!target || target.project.id !== source.project.id || target.userId !== source.userId) throw unavailable();
     if (input.action === 'instances' || input.action === 'invoke' || input.action === 'call') {
-      return target.boardOperation(input,signal,(call,active) => source.callMappedOperation(call,active));
+      return target.boardOperation(input,signal,(call,active) => source.callMappedOperation(call,active,target.project.entryId));
     }
     const id = String(input.viewId);
     if (input.action === 'mount') return this.mount(source,target,owner,id);

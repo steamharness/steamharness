@@ -136,13 +136,14 @@ export function createRunClients(request: (operation: string, input: Record<stri
         id, snapshot: () => read('snapshot'), subscribe, dispose,
         wait: ({ signal } = {}) => new Promise<WorkflowCompletion>((resolve, reject) => {
           signal?.throwIfAborted();
+          let loadingOutput = false;
           const done = () => { unsubscribe(); signal?.removeEventListener('abort', abort); };
           const abort = () => { done(); reject(signal!.reason); };
           const unsubscribe = subscribe(state => {
-            if (state.status === 'running') return;
-            unsubscribe();
+            if (loadingOutput || state.status === 'running') return;
             if (state.status === 'waiting_for_input') { done(); resolve(state); return; }
-            // Return the last bounded output page. Older pages stay in the native run journal.
+            // Stay registered until the last page arrives so disposal also rejects this wait.
+            loadingOutput = true;
             void read('page').then(output => resolve({ ...state, output }), reject).finally(done);
           }, error => { done(); reject(error); });
           signal?.addEventListener('abort', abort, { once: true });

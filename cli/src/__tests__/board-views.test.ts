@@ -65,7 +65,8 @@ it('uses the real source and declared mapping without a document, and rejects un
   await expect(call('instances')).resolves.toEqual([]);
   await expect(call('call',{method:'tasks.list',params:{limit:3},requestId:'r'})).resolves.toBe('ok');
   expect(bridge).toHaveBeenCalledWith(main.project, {operation:'entries.workflow',requestId:'r',input:{action:'call',
-    entryId:'api',entrypointId:'list',requestId:'r',params:{limit:3}}}, expect.any(AbortSignal));
+    entryId:'api',entrypointId:'list',requestId:'r',params:{limit:3}}}, expect.any(AbortSignal),'tasks');
+  expect(()=>call('call',{method:'tasks.list',params:{},requestId:'r',viaBoard:'forged'})).toThrow(/unsupported fields/);
   await expect(call('call',{method:'constructor',params:{},requestId:'r'})).rejects.toMatchObject({code:'KANBAN_METHOD_UNAVAILABLE'});
   await expect(call('instances',{entryId:'api'})).rejects.toMatchObject({code:'KANBAN_METHOD_INSTANCE_UNAVAILABLE'});
   vi.spyOn(tasks,'userId','get').mockReturnValue('another-user');

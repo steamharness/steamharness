@@ -32,7 +32,8 @@ export function botTurn(state: BotState, requestId: string): BotTurn {
     return { ...ref, text: '', status: queued ? state.queuePaused || state.editingQueueId ? 'paused' : 'queued' : 'missing' };
   }
   const status = answer.pendingInput ? 'waiting_for_input' : answer.status === 'cancelled' ? 'aborted' : answer.status;
-  return { ...ref, messageId: answer.id, text: answer.content, error: answer.error, pendingInput: answer.pendingInput,
+  return { ...ref, messageId: answer.id, text: answer.content,
+    ...(answer.error !== undefined && {error:answer.error}), ...(answer.pendingInput && {pendingInput:answer.pendingInput}),
     status: status && ['waiting_for_input','paused','success','failed','aborted','timed_out'].includes(status) ? status as BotTurn['status'] : 'running' };
 }
 
@@ -117,9 +118,97 @@ export interface BotClient {
     promote(id: string): Promise<void>; reorder(ids: string[]): Promise<void>; run(): Promise<void> };
   dispose(): void;
 }
-export interface KanbanBots {
-  list(): Promise<{ entryId: string; name: string; status: string }[]>;
-  get(entryId: string): { list(): Promise<BotSummary[]>; open(options?: BotOpenOptions): Promise<BotClient> };
+export interface BotSessionSource {
+  list(): Promise<BotSummary[]>;
+  open(options?: BotOpenOptions & { existingOnly?: boolean }): Promise<BotSession>;
+}
+interface BotSession extends BotClient {
+  requestTurn(requestId:string, stop?:boolean):Promise<BotTurn>;
+}
+export interface KanbanBotReceipt {
+  readonly entryId:string;
+  readonly conversationId:string;
+  readonly requestId:string;
+  readonly status:'accepted'|'queued';
+  snapshot():Promise<BotTurn>;
+  subscribe(listener:(state:BotTurn)=>void,onError?:(reason:Error)=>void):()=>void;
+  wait(options?:{signal?:AbortSignal}):Promise<BotTurn>;
+  stop():Promise<void>;
+}
+export interface KanbanBotEntry {
+  list():Promise<BotSummary[]>;
+  open(options?:BotOpenOptions):Promise<Omit<BotClient,'send'> & {
+    send(text:string, options?:Parameters<BotClient['send']>[1]):Promise<KanbanBotReceipt>;
+  }>;
+  ask(text:string,options?:{conversationId?:string;requestId?:string;params?:BotParams;signal?:AbortSignal}):Promise<BotTurn>;
+  reconnect(reference:Pick<BotTurn,'conversationId'|'requestId'> & {entryId?:string}):Promise<KanbanBotReceipt>;
+}
+
+/** Serialized with the page SDK. Receipts follow a request, not the visible chat selection. */
+export function createBoardBot(entryId:string, source:BotSessionSource, turn:typeof botTurn):KanbanBotEntry {
+  const existing = (conversationId:string,signal?:AbortSignal) => source.open({conversationId,existingOnly:true,signal});
+  const receipt = (conversationId:string,requestId:string,status:'accepted'|'queued'):KanbanBotReceipt => {
+    const read = async (stop = false) => {
+      const session = await existing(conversationId);
+      try { return await session.requestTurn(requestId,stop); } finally { session.dispose(); }
+    };
+    const subscribe:KanbanBotReceipt['subscribe'] = (listener,onError) => {
+      const controller = new AbortController();
+      const close = () => controller.abort();
+      const fail = (reason:Error) => { if (!controller.signal.aborted) { close(); onError?.(reason); } };
+      void existing(conversationId,controller.signal).then(session => {
+        if (!controller.signal.aborted) session.subscribe(state => listener(turn(state,requestId)),fail);
+      }).catch(fail);
+      return close;
+    };
+    return Object.freeze({entryId,conversationId,requestId,status,subscribe,snapshot:()=>read(),
+      async stop(){ await read(true); },
+      wait({signal}={}) {
+        return new Promise<BotTurn>((resolve,reject) => {
+          signal?.throwIfAborted();
+          const done = () => { off(); signal?.removeEventListener('abort',abort); };
+          const abort = () => { done(); reject(signal!.reason); };
+          const off = subscribe(state => {
+            if (state.status !== 'running' && state.status !== 'queued') { done(); resolve(state); }
+          },reason => { done(); reject(reason); });
+          signal?.addEventListener('abort',abort,{once:true});
+        });
+      },
+    } satisfies KanbanBotReceipt);
+  };
+  const open:KanbanBotEntry['open'] = async options => {
+    const session = await source.open(options);
+    const {requestTurn:_,...client} = session;
+    return Object.freeze({...client,get conversationId(){return session.conversationId;},
+      async send(text:string,options?:Parameters<BotClient['send']>[1]) {
+        const id = session.conversationId;
+        const sent = await session.send(text,options);
+        return receipt(id,sent.requestId,sent.status);
+      }});
+  };
+  return Object.freeze({list:source.list,open,
+    async ask(text,options={}) {
+      options.signal?.throwIfAborted();
+      const chat = await open({conversationId:options.conversationId});
+      let task:KanbanBotReceipt;
+      try {
+        options.signal?.throwIfAborted();
+        task = await chat.send(text,{params:options.params,requestId:options.requestId});
+      }
+      finally { chat.dispose(); }
+      try { return await task.wait({signal:options.signal}); }
+      catch (error) { if (options.signal?.aborted) await task.stop().catch(()=>{}); throw error; }
+    },
+    async reconnect(ref) {
+      if (ref.entryId !== undefined && ref.entryId !== entryId) throw new Error('The Bot receipt belongs to another entry.');
+      const session = await existing(ref.conversationId);
+      try {
+        const result = await session.requestTurn(ref.requestId);
+        if (result.status === 'missing') throw new Error('Bot request no longer exists.');
+        return receipt(result.conversationId,result.requestId,result.status === 'queued' ? 'queued' : 'accepted');
+      } finally { session.dispose(); }
+    },
+  } satisfies KanbanBotEntry);
 }
 
 // Serialized into each Kanban sandbox. Keep this factory self-contained: no imports at runtime.
@@ -129,12 +218,11 @@ export function createBotClients(transport: {
     start(): Promise<void>; close(): void; command(message: Record<string, unknown>): Promise<any[]>;
     mount: BotClient['mount'];
   };
-}): KanbanBots {
+}): { bot(entryId:string): BotSessionSource } {
   return Object.freeze({
-    list: async () => (await transport.request('entries.list', {})).filter((item: { type: string }) => item.type === 'bot'),
-    get: (entryId: string) => Object.freeze({
+    bot: (entryId: string) => Object.freeze({
       list: () => transport.request('conversations.list', { entryId }),
-      async open({ conversationId = crypto.randomUUID(), draft, locale, submit, signal }: BotOpenOptions = {}): Promise<BotClient> {
+      async open({ conversationId = crypto.randomUUID(), draft, locale, submit, signal, existingOnly }: BotOpenOptions & {existingOnly?: boolean} = {}): Promise<BotSession> {
         signal?.throwIfAborted();
         const subscribers = new Map<(state: BotState) => void, ((reason: Error) => void) | undefined>();
         let state!: BotState, closed = false;
@@ -150,8 +238,9 @@ export function createBotClients(transport: {
           if (closed) return;
           closed = true; signal?.removeEventListener('abort', dispose); subscribers.clear(); channel.close();
         };
-        const channel = transport.connect({ entryId, conversationId, draft, locale, submit }, receive,
-          reason => { for (const onError of subscribers.values()) onError?.(reason); }, dispose);
+        const notifyError = (reason:Error) => { for (const onError of subscribers.values()) onError?.(reason); };
+        const channel = transport.connect({ entryId, conversationId, draft, locale, submit, existingOnly }, receive,
+          notifyError, () => { try { notifyError(new Error('Bot session expired.')); } finally { dispose(); } });
         signal?.addEventListener('abort', dispose, { once: true });
         try { await channel.start(); check(); if (!state) throw new Error('Bot did not return its initial state.'); }
         catch (error) { dispose(); throw error; }
@@ -173,6 +262,11 @@ export function createBotClients(transport: {
             return () => { subscribers.delete(listener); };
           },
           mount: channel.mount,
+          async requestTurn(requestId,stop=false) {
+            const result = (await command({type:'view-turn',requestId,stop})).find(reply=>reply.type==='bot-turn');
+            if (!result) throw new Error('Missing Bot turn.');
+            return result.value;
+          },
           create: () => act('view-select', { id: crypto.randomUUID(), create: true }),
           select: (id: string) => act('view-select', { id }),
           rename: (title: string) => manage('rename', { title }), pin: (pinned: boolean) => manage('pin', { pinned }),
@@ -187,7 +281,8 @@ export function createBotClients(transport: {
               mode: options.mode ?? 'followUp', ...(options.editingQueueId && { editingQueueId: options.editingQueueId }) });
             const receipt = replies.find(item => item.type === 'sent' && item.requestId === requestId);
             if (!receipt) throw new Error('Missing Bot receipt.');
-            return { requestId, status: state.queue.some(item => item.requestId === requestId) ? 'queued' : 'accepted' };
+            const admitted = receipt.nativeRequestId ?? requestId;
+            return { requestId:admitted, status: state.queue.some(item => item.requestId === admitted) ? 'queued' : 'accepted' };
           },
           stop: () => act('stop'), retry: (messageId: string) => act('retry', { messageId }),
           trace: (id: string) => inspect('trace', id), logs: (id: string) => inspect('logs', id),
@@ -195,7 +290,7 @@ export function createBotClients(transport: {
             remove: (id: string) => act('queue-remove', { id }), promote: (id: string) => act('queue-promote', { id }),
             reorder: (ids: string[]) => act('queue-reorder', { ids }), run: () => act('queue-run') }),
           dispose,
-        } satisfies BotClient);
+        } satisfies BotSession);
       },
     }),
   });

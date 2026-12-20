@@ -50,6 +50,23 @@ test('a waiter can be cancelled without stopping the task and all observers deta
   lifetime.abort();await assert.rejects(pending,/expired/);assert.equal(observers.size,0);
   assert.ok(!inputs.some(item=>item.action==='stop'));
 });
+test('a resumed Workflow reuses its ordered start IDs across lookups and preserves explicit IDs',async()=>{
+  const execute = async (sourceRunId:string) => {
+    const ids:string[]=[];
+    const entries=createEntriesContext({...manifest,entries:[...manifest.entries,
+      {entryId:'parent',type:'workflow',name:'Parent',root:'.',entry:'parent.ts'}]},
+      {actor:{isSystemAdmin:false},projectId:manifest.projectId,sourceEntryId:'parent',sourceRunId},
+      {runs:{observe:()=>()=>{},async invoke(_,input){ids.push(String(input.requestId));return {id:'child',title:'Child'};}}});
+    await entries.workflow('analysis').start('generate');
+    await entries.workflow('analysis').start('generate',{}, {requestId:'custom'});
+    await entries.workflow('analysis').start('generate');
+    return ids;
+  };
+  const ids = await execute('parent-run');
+  assert.equal(ids[1],'custom');assert.notEqual(ids[0],ids[2]);
+  assert.deepEqual(await execute('parent-run'),ids);
+  assert.notDeepEqual(await execute('different-run'),ids);
+});
 test('run tools bind one operation, expose only registered names and retain the receipt',async()=>{
   const {api,cards,inputs}=fixture();
   const tools = await api.tools({generate_report:{start:'generate',present:true,titleFrom:'topic'},missing:{call:'estimate'}});

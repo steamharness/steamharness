@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 export interface AggregateEntryCall {
   readOnly?: boolean;
   entryId: string;
-  action: 'kanban-bot-list' | 'workflow' | 'workflow-control' | 'workflow-description' | 'kanban' | 'runs' | 'bot';
+  action: 'kanban-bot-list' | 'workflow-control' | 'workflow-description' | 'kanban' | 'runs' | 'bot';
   entryChain?: string[];
   /** Added only by the Kanban controller when forwarding a business call. */
   viaBoard?: string;
