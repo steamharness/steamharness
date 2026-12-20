@@ -412,3 +412,61 @@ Paths must stay inside the aggregate directory and cannot contain `..`, absolute
 To call a Bot, [Workflows](/en/core-api/run-workflow#call-a-bot-from-a-workflow) and [Bots](/en/core-api/define-bot#call-another-bot-from-a-bot) use `context.entries.bot(entryId)`. Use `ask()` for a reply or `open()` and `send()` for follow-ups and background requests.
 
 To call a Kanban, [Workflows](/en/core-api/run-workflow#call-a-kanban-from-a-workflow) and [Bots](/en/core-api/define-bot#call-a-kanban-from-a-bot) use `context.entries.kanban(entryId)`. Use `call()` without an open page or `invoke()` on a page the user selected.
+
+## Declare a dependency on another project
+
+Entries in the same project can call each other without a dependency declaration. For separate projects, declare the requested and offered capabilities in each project's root `steamharness.json`. The declarations ship with the project. They contain no local paths, installed copies or user grants.
+
+In `studio/examples/project-dependencies`, the order project (`consumer`) uses `inventory` as a local alias for the project providing the `stock` entry (`provider`). Add this field alongside `entries` in the consumer's root manifest:
+
+```json
+{
+  "imports": {
+    "inventory": {
+      "entries": { "stock": { "type": "workflow", "allow": ["call"] } }
+    }
+  }
+}
+```
+
+The provider exports its registered `stock` entry in its root manifest. If you select entries with `release.entries`, include every exported entry.
+
+```json
+{
+  "exports": {
+    "entries": { "stock": { "type": "workflow", "allow": ["call"] } }
+  }
+}
+```
+
+`allow` must contain at least one action and no duplicates. Omitting `exports` keeps all entries private to the project.
+
+| Target type | Available actions |
+| --- | --- |
+| `bot` | `ask`, `send`, `read`, `stop`, `manage`, `mount` |
+| `workflow` | `call`, `start`, `read`, `stop`, `mount` |
+| `kanban` | `call`, `instances`, `invoke`, `mount` |
+
+A board must declare `businessMethods` to export `call`. Account web apps cannot export `mount`. An alias starts with a lowercase letter and contains up to 64 lowercase letters, digits, underscores or hyphens. `constructor` is reserved.
+
+Use `context.entries` in a Bot or Workflow and `window.steamHarnessKanban.entries` on a board. `project.list()` lists only the entries, types and actions requested by the caller. It does not search installed projects.
+
+```ts
+const project = context.entries.project("inventory");
+const requestedEntries = project.list();
+const stock = project.workflow("stock");
+```
+
+Run `steamharness structure . --json` in each project. The entry IDs and types must match, and the provider must export every requested action.
+
+Given the two reports `consumer` and `provider`, a host can call `compareProjectCapabilities(consumer.imports.inventory, provider.exports)`. An empty array means the declarations match. Pass the declaration objects from the manifests, not the array returned by `project.list()`.
+
+Matching declarations do not grant access. Running `await stock.call("lookup", { sku: "A-17" })` requires a host binding and authorization for a specific copy. The standard CLI and Studio do not yet offer binding controls. The order example reports `PROJECT_DEPENDENCY_UNBOUND` instead of calling a local entry with the same name.
+
+| Error code | What to check |
+| --- | --- |
+| `PROJECT_IMPORT_UNKNOWN` | The caller declares the alias in `imports`. |
+| `PROJECT_ENTRY_NOT_IMPORTED` | The alias includes the requested entry. |
+| `PROJECT_ENTRY_TYPE_MISMATCH` | The selector (`bot()`, `workflow()` or `kanban()`) matches the declared type. |
+| `PROJECT_CAPABILITY_DENIED` | The import, export and host grant cover the requested action. |
+| `PROJECT_DEPENDENCY_UNBOUND` | The host provides a binding for the alias. |

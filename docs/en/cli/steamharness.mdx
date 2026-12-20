@@ -87,6 +87,8 @@ Use `workspace remote status` to see the host's status and project link. Use `wo
 
 `check` and `structure` statically inspect registered entries without executing user modules. Unsafe paths, duplicate entry IDs, invalid defaults, mismatched types and legacy declarations fail. `json` returns a run report with project and entry identity. Failed runs return a nonzero exit code. Cancellation propagates to the current execution and calls to other entries.
 
+To check [project dependencies](/en/concepts/workflow-model#declare-a-dependency-on-another-project), run `pnpm exec steamharness structure . --json` in both projects and compare the consumer's `imports` with the provider's `exports`. The `ready` message from `web --json` includes these optional fields under `project`. They contain no local bindings or user grants.
+
 CLI Web and Studio can display inline images in run results. Click an image to enlarge it, or reopen the record to view it later. If an older page stays on progress text after a successful run, update the CLI, refresh the project page, and reopen the record to see the saved image without running the workflow again.
 
 Use [workspace commands](/en/cli/server-workspace) to package locally, manage the account connection, and transfer runtime files.

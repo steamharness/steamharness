@@ -87,6 +87,8 @@ pnpm exec steamharness workspace remote bind
 
 `check` 和 `structure` 只静态读取注册入口，不执行用户模块。非法路径、重复入口 ID、无效默认入口、类型不匹配或旧声明会失败。`json` 返回运行报告，包含项目与入口身份；运行失败使用非零退出码。取消信号传递给当前执行及其跨入口调用。
 
+要检查[项目依赖声明](/concepts/workflow-model#声明独立项目依赖)，在调用方和提供方分别运行 `pnpm exec steamharness structure . --json`，对照输出中的 `imports` 和 `exports`。`web --json` 的 `ready` 消息在 `project` 下提供这两个可选字段。它们不包含本机绑定或用户授权。
+
 CLI Web 和 Studio 的运行结果支持内嵌图片，可点击放大并在历史记录中回看。若旧页面在运行成功后仍显示进度，更新 CLI 并刷新项目页面后，再打开该记录即可查看已保存的图片，无需重新执行工作流。
 
 使用 [workspace 命令](/cli/server-workspace)在本地打包、管理账号连接和传输运行时文件。

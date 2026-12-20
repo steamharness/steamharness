@@ -46,6 +46,7 @@ const END_MARKER = "<!-- runtime-api-index:end -->";
 
 const RESOURCE_INTERFACES = [
   { file: "entries/index.ts", name: "EntriesContext", title: "聚合入口目录" },
+  { file: "../vendor/shared/project-manifest/dependencies.ts", name: "ImportedProject", title: "项目依赖声明与入口" },
   { file: "../vendor/shared/kanban-project/boards.ts", name: "KanbanOperations", title: "看板业务和页面方法" },
   { file: "entries/kanban.ts", name: "EntryKanbanClient", title: "Bot 和 Workflow 调用看板" },
   { file: "../vendor/shared/kanban-project/workflow.ts", name: "RunOperations", title: "Workflow 业务调用与运行管理" },
@@ -155,6 +156,7 @@ export async function renderRuntimeApiIndex() {
 
   lines.push(
     "会话运行存储按账号、projectId + entryId + conversationId 隔离。跨入口调用保留用户身份、取消信号与工具权限，加载目标配置快照。",
+    "`entries.project(alias).list()` 只列出调用方在 `imports` 中请求的能力。`exports` 声明不能替代宿主绑定和用户授权。",
     "",
     "## 运行时成员（`steamharness.*`）",
     "",
@@ -178,6 +180,7 @@ export async function renderRuntimeCapabilities() {
     "export const RUNTIME_CAPABILITIES = `Runtime surface (generated from Core):",
     ...resourceContexts.map(context => `- ${context.name}: ${context.members.map(member => member.signature).join(", ")}.`),
     "- Bots and Workflows use context.entries.workflow(entryId). Use operations() for methods, list() for history, call() for direct results and start() for a saved run. Use context.ui.present(run) to link the original run.",
+    "- For external entries use entries.project(alias). Its list() reflects imports, not installed projects. Matching exports do not grant access. PROJECT_DEPENDENCY_UNBOUND means no host binding.",
     "- Bots and Workflows use context.entries.bot(entryId) in local CLI Web or Studio. Use ask() for a reply, open() and send() for background work, reconnect() for a saved receipt and context.ui.present(receipt) for the original conversation. Only the user can approve pending requests.",
     "- In a Kanban use window.steamHarnessKanban.entries.bot(entryId). Use open() without a UI or mount the connected chat in a container. Reconnect by receipt, never by resending.",
     "- Bots and Workflows use context.entries.kanban(entryId) in local CLI Web or Studio. Use call() without a page, instances() and invoke() for a user-selected page, and context.ui.present(board) for reply or run cards. Read-only previews are not live pages.",

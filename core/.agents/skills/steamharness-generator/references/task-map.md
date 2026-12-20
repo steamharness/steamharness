@@ -14,6 +14,7 @@
 | 定义 Workflow 主字段、Conversation Quick/Mode/Auxiliary 或联动 | `ParamDeclaration`、`BotParamDeclaration`、`ParamResolverContext`、`ParamResolveResult` | `references/param-panels.md`；`steamharness-api.md`「参数」 | `structure` 检查 `params` 与 `paramLayout.actions` |
 | 输出正文、详情或文件 | `steamharness.createOutputNode`、`runStreamNode`、`createOutputItemChunk`；`RunContext`、`RunOutputPayload`、`OutputItem` | `steamharness-api.md`「必需本地类型」与「节点」 | run/json 检查正文 item 与详情 item |
 | 处理 Kanban 页面与命名参数 | `steamharness.json.entries`、`configuration.json` | `steamharness-api.md`「Kanban 静态入口」 | 构建产物入口、`structure` 及实际页面就绪状态 |
+| 声明独立项目依赖 | `imports`、`exports`、`entries.project(alias)` | `steamharness-api.md`「独立项目依赖」 | `structure` 对照双方能力，未绑定时不执行 |
 | 看板调用或嵌入 Bot | `window.steamHarnessKanban.entries.bot(entryId)`、`ask()`、`open()`、`reconnect()`、`client.mount()` | `steamharness-api.md`「调用聚合内 Workflow 与订阅会话」 | 会话共享、原生审批、回执重连与释放 |
 | 调用或嵌入另一个看板 | `businessMethods`、`entries.kanban(entryId)` | `steamharness-api.md`「Kanban 静态入口」 | 无页面业务调用、明确实例、卸载与循环拦截 |
 | Bot 查询看板或展示卡片 | `context.entries.kanban(entryId)`、`context.ui.present(board)`、`board.tools()` | `steamharness-api.md`「Kanban 静态入口」 | 只读预览、明确选择页面、工具审批与回复归属 |

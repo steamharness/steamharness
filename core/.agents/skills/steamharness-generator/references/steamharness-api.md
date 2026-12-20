@@ -1483,6 +1483,14 @@ Workflow 从用户输入恢复时，同一次运行按原顺序执行的 Bot 调
 
 `context.entries.caller` 是可信直接调用来源 `{ entryId, conversationId?, runId? }`；由宿主或 Core 设置，不从业务参数读取。Bot 身份应从此来源及受控会话关联识别。调用保留用户、项目、权限和取消信号，并再次验证目标授权。单独命令运行或 Server 静态预览没有执行宿主，返回 `ENTRY_RUNTIME_UNAVAILABLE`；Server 不执行项目代码。
 
+## 独立项目依赖
+
+在调用方根 `steamharness.json` 声明 `"imports": { "inventory": { "entries": { "stock": { "type": "workflow", "allow": ["call"] } } } }`。在提供方根清单声明 `"exports": { "entries": { "stock": { "type": "workflow", "allow": ["call"] } } }`。导出的入口必须实际注册，且纳入发行包。不要记录具体副本、路径、凭据或授权。
+
+Bot 可声明 `ask`、`send`、`read`、`stop`、`manage`、`mount`；Workflow 可声明 `call`、`start`、`read`、`stop`、`mount`；Kanban 可声明 `call`、`instances`、`invoke`、`mount`。只选需要的动作。导出看板的 `call` 还需声明 `businessMethods`。
+
+用 `const project = entries.project(alias)` 选择依赖。`entries` 来自 `context.entries` 或 `window.steamHarnessKanban.entries`。`project.list()` 返回声明的 `entryId`、`type` 和 `allow`。`project.workflow("stock").call("lookup", { sku: "A-17" })` 需要执行宿主确认绑定、导出和授权。`PROJECT_DEPENDENCY_UNBOUND` 时停止调用，不查找其他项目或退回本地同名入口。
+
 ## 调用聚合内 Workflow 与订阅会话
 
 在本地 CLI Web 或 Studio 中，页面通过 `window.steamHarnessKanban.entries.workflow("api").call("state", { payload: {} })` 调用同项目 Workflow 的操作。使用声明的参数名，不拼接命令行。页面不能指定用户或项目身份。

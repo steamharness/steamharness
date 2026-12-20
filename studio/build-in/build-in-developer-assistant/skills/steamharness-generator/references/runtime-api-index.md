@@ -11,10 +11,19 @@
 ### 聚合入口目录（`EntriesContext`）
 
 - `caller`
+- `project(alias)`
 - `bot(entryId)`
 - `kanban(entryId)`
 - `workflow(entryId)`
 - `list()`
+
+### 项目依赖声明与入口（`ImportedProject`）
+
+- `alias`
+- `list()`
+- `bot(entryId)`
+- `workflow(entryId)`
+- `kanban(entryId)`
 
 ### 看板业务和页面方法（`KanbanOperations`）
 
@@ -87,6 +96,7 @@
 - `present(resource, options)`
 
 会话运行存储按账号、projectId + entryId + conversationId 隔离。跨入口调用保留用户身份、取消信号与工具权限，加载目标配置快照。
+`entries.project(alias).list()` 只列出调用方在 `imports` 中请求的能力。`exports` 声明不能替代宿主绑定和用户授权。
 
 ## 运行时成员（`steamharness.*`）
 

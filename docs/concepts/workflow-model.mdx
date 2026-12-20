@@ -398,3 +398,61 @@ export const executor = steamharness.defineExecutor<Input, OutputPayload>({
 目标是 Bot 时，[Workflow](/core-api/run-workflow#从-workflow-调用-bot) 和 [Bot](/core-api/define-bot#从-bot-调用另一个-bot) 都用 `context.entries.bot(entryId)`。`ask()` 等待回复，`open()` 和 `send()` 用于续聊或后台投递。
 
 目标是看板时，[Workflow](/core-api/run-workflow#从-workflow-调用看板) 和 [Bot](/core-api/define-bot#从-bot-调用看板) 都用 `context.entries.kanban(entryId)`。`call()` 不依赖页面，`invoke()` 只操作用户选定的页面。
+
+## 声明独立项目依赖
+
+同一项目的入口互调不用声明依赖。目标在另一个项目里时，在两个项目的根 `steamharness.json` 中分别声明需要和提供的能力。声明会随项目打包，不包含本机路径、具体副本或用户授权。
+
+以 `studio/examples/project-dependencies` 为例。订单项目 `consumer` 使用别名 `inventory`，请求库存项目 `provider` 的 `stock` 入口。把下面的字段放在调用方根清单中，与 `entries` 同级：
+
+```json
+{
+  "imports": {
+    "inventory": {
+      "entries": { "stock": { "type": "workflow", "allow": ["call"] } }
+    }
+  }
+}
+```
+
+提供方在根清单中导出已注册的 `stock`。如果用 `release.entries` 选择发行入口，必须包含所有导出的入口。
+
+```json
+{
+  "exports": {
+    "entries": { "stock": { "type": "workflow", "allow": ["call"] } }
+  }
+}
+```
+
+`allow` 必须是非空且不重复的动作列表。不写 `exports` 时，其他项目没有可用的导出入口。
+
+| 目标类型 | 可声明的动作 |
+| --- | --- |
+| `bot` | `ask`、`send`、`read`、`stop`、`manage`、`mount` |
+| `workflow` | `call`、`start`、`read`、`stop`、`mount` |
+| `kanban` | `call`、`instances`、`invoke`、`mount` |
+
+看板导出 `call` 时要声明 `businessMethods`。账号 Web 应用不支持导出 `mount`。别名以小写字母开头，最长 64 个字符，只用小写字母、数字、下划线和短横线，不能用 `constructor`。
+
+在 Bot 或 Workflow 里使用 `context.entries`，在看板里使用 `window.steamHarnessKanban.entries`。`project.list()` 只列出调用方请求的入口、类型和动作，不会搜索已安装的项目。
+
+```ts
+const project = context.entries.project("inventory");
+const requestedEntries = project.list();
+const stock = project.workflow("stock");
+```
+
+分别在两个项目中执行 `steamharness structure . --json`。入口 ID 和类型必须相同，提供方要导出调用方请求的全部动作。
+
+假设两份输出分别是 `consumer` 和 `provider`，宿主可调用 `compareProjectCapabilities(consumer.imports.inventory, provider.exports)`。返回空数组表示声明匹配。这里传入的是清单里的声明对象，不是 `project.list()` 返回的数组。
+
+匹配不代表授权。执行 `await stock.call("lookup", { sku: "A-17" })` 需要宿主绑定并授权具体副本。普通 CLI 和 Studio 尚不提供绑定操作，运行订单示例时会看到 `PROJECT_DEPENDENCY_UNBOUND`，不会调用本地同名入口。
+
+| 错误码 | 检查项 |
+| --- | --- |
+| `PROJECT_IMPORT_UNKNOWN` | 别名是否出现在调用方的 `imports` 中 |
+| `PROJECT_ENTRY_NOT_IMPORTED` | 该别名下是否声明了目标入口 |
+| `PROJECT_ENTRY_TYPE_MISMATCH` | `bot()`、`workflow()` 或 `kanban()` 是否与声明的类型一致 |
+| `PROJECT_CAPABILITY_DENIED` | 请求的动作是否在调用方声明、提供方导出和宿主授权范围内 |
+| `PROJECT_DEPENDENCY_UNBOUND` | 宿主是否为该别名提供了绑定 |

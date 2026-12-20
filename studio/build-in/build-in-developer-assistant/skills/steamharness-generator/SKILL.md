@@ -237,6 +237,12 @@ rg '<requestId>|postgres|database|storage' server/.data/logs/server.log
 
 测试数据库使用本机 Docker PostgreSQL 与本机 Server，分配专用资源、账号、项目和入口。不得复用宿主实际资源或删除其数据。通过 --entry 选择运行入口；会话使用独立 conversationId/sessionKey。安装依赖时查询所选通道并固定可用的精确版本。
 
+## 独立项目依赖
+
+同项目入口直接用 `entries.bot()`、`entries.workflow()` 或 `entries.kanban()`。只有目标属于独立项目时，才在调用方根 `steamharness.json` 写 `imports`，在提供方根清单写 `exports`。按 `references/steamharness-api.md` 的「独立项目依赖」声明最少动作，不写本机路径、凭据或授权。
+
+Bot 和 Workflow 的 `entries` 来自 `context.entries`，看板来自 `window.steamHarnessKanban.entries`。用 `entries.project(alias)` 选择依赖。`list()` 只反映调用方声明。`PROJECT_DEPENDENCY_UNBOUND` 表示宿主未绑定，不能改调同名本地入口，也不能声称已经执行。
+
 ## 多 Bot 聚合工作台
 
 在本地 Studio 或 CLI Web 中，用 `window.steamHarnessKanban.entries.list()` 发现入口。`const bot = window.steamHarnessKanban.entries.bot(entryId)` 选择 Bot。`bot.ask(text)` 等待一次回复，`const client = await bot.open({ conversationId })` 连接会话。保留 `client.send(text)` 的回执，后续用 `bot.reconnect(receipt)` 重连，不重复发送。
