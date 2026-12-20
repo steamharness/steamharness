@@ -1,0 +1,14 @@
+{
+  "id": "7b49ec10-e540-49ef-bcea-9655cf3334aa",
+  "name": "Order desk",
+  "version": "0.1.0",
+  "defaultEntry": "order",
+  "entries": [
+    { "entryId": "order", "type": "workflow", "name": "Order check", "root": ".", "entry": "index.ts" }
+  ],
+  "imports": {
+    "inventory": {
+      "entries": { "stock": { "type": "workflow", "allow": ["call"] } }
+    }
+  }
+}

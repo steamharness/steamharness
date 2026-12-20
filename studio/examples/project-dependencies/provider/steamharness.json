@@ -1,0 +1,12 @@
+{
+  "id": "a2c208ec-fe57-4cdd-a815-7c55b092c5de",
+  "name": "Inventory",
+  "version": "0.1.0",
+  "defaultEntry": "stock",
+  "entries": [
+    { "entryId": "stock", "type": "workflow", "name": "Stock lookup", "root": ".", "entry": "index.ts" }
+  ],
+  "exports": {
+    "entries": { "stock": { "type": "workflow", "allow": ["call"] } }
+  }
+}
