@@ -383,7 +383,11 @@ export function createStoreInstaller<Uri extends StoreUri>({ account, vscode, pr
           folder = undefined;
           assistant?.installed?.({ projectDir: uri.fsPath, projectId: project.projectId, version: release.version, releaseId: release.id });
           controls.delete(id);
-          if (scope) controls.set(id, { scope, serverUrl, open: () => vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true }) });
+          const openInWorkbench = (reveal: boolean) => vscode.commands.executeCommand<boolean>('studio.internalAddToWorkbench', workspaceOwner ?? null, uri.toString(), reveal).then(Boolean, () => false);
+          if (!upgrading) await openInWorkbench(false);
+          if (scope) controls.set(id, { scope, serverUrl, open: async () => {
+            if (!await openInWorkbench(true)) await vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true });
+          } });
           report('complete', release.size);
           if (!scope) void vscode.window.showInformationMessage(zh ? `项目已就绪：${item.title}` : `Project ready: ${item.title}`);
         }

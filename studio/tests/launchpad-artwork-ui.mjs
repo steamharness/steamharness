@@ -12,7 +12,7 @@ async function checkFolderCoverSize(page) {
     const main = document.querySelector('main');
     main.className = 'monaco-workbench studio-launchpad-window';
     main.innerHTML = '<div class="studio-launchpad"><div class="lp-panels" style="grid-row:3"></div></div>';
-    const library = new window.cards.LaunchpadLibrary(en => en, { hoverService: { setupDelayedHover: () => ({ dispose() {} }) } });
+    const library = new window.cards.LaunchpadLibrary(en => en, { inWorkbench: () => true, hoverService: { setupDelayedHover: () => ({ dispose() {} }) } });
     main.querySelector('.lp-panels').append(library.element);
     const folder = { uri: 'file:///image', path: '/image', name: 'image', kind: 'folder', artwork: { files: [] } };
     library.update([folder, { ...folder, name: 'Bot', uri: 'file:///bot', projectType: 'bot' },
@@ -43,7 +43,7 @@ async function checkPublishedIdentity(page) {
     main.innerHTML = '<div class="studio-launchpad"><div class="lp-panels" style="grid-row:3"></div></div>';
     const avatar = window.cards.projectAvatarDataUrl({ icon: 'database', iconBackgroundColor: '#336699' }, 'bot');
     const row = { uri:'file:///demo', path:'/demo', kind:'folder', name:'Scanned bot', projectId:'demo', projectType:'bot', lastOpened:1 };
-    const library = new window.cards.LaunchpadLibrary(en => en, {hoverService:{setupDelayedHover:()=>({dispose(){}})},
+    const library = new window.cards.LaunchpadLibrary(en => en, {inWorkbench:p=>!p.builtin,hoverService:{setupDelayedHover:()=>({dispose(){}})},
       readPublished: async ids => Object.fromEntries(ids.filter(id => id === 'demo').map(id => [id,{ name:'Published bot',avatarUrl:avatar,accentColor:'#336699',backgroundColor:'#f1e7dd' }])) });
     main.querySelector('.lp-panels').append(library.element);
     library.update([

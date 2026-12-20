@@ -140,7 +140,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     if (id === 'studio.internalEditWorkspaceHistory' && window.testLibraryPreview) {
       const [owner, action, uris] = args;
       if (owner !== start.state.workspaceOwner || action !== 'import') return false;
-      const recent = uris.map(raw => ({ uri:raw, kind:'folder', label:URI.parse(raw).path.split('/').pop(), lastOpened:Date.now() }));
+      const recent = uris.map(raw => ({ uri:raw, kind:'folder', artwork:{}, label:URI.parse(raw).path.split('/').pop(), lastOpened:Date.now() }));
       start.state = { ...start.state, recent:[...recent, ...start.state.recent] }; startEvent.fire(); return true;
     }
     if (id === 'studio.internalResolveLibraryPreviewProject') {
@@ -153,6 +153,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       await window.remoteScan;
       return { owner: window.previewHint.owner, projects: window.remoteCards };
     }
+    if (id === 'studio.internalListBotChats') {
+      return { groups:args[1].map(({uri,projectId,entryId})=>({key:uri,uris:[uri],projectId:projectId || crypto.randomUUID(),entryId:entryId || 'main',sessions:[]})), blocked:[] };
+    }
+    if (id === 'studio.internalDetectProjectTypes') return args[0].map(uri=>({uri,artwork:{},...detected.get(uri)}));
     if (id === 'studio.listLibraryExtraProjects') {
       if (window.testReload) { window.readingInstances = true; await window.instanceScan; }
       if (startupBot && window.holdFolderBotStartup) {
@@ -424,6 +428,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       async postMessage(msg){frame.contentWindow.postMessage(msg,window.origin);return true;}, focus:()=>frame.focus(), dispose:()=>{owner.removeEventListener('message',receive);messages.dispose();frame.remove();} };
   } };
   const webviewViews = new WebviewViewService();
+  webviewViews.register('studio.launchpadBotChat', { async resolve({webview}) {
+    webview.setHtml('<textarea aria-label="Chat"></textarea><script>const id=crypto.randomUUID();const ready=flushed=>parent.postMessage({fixtureHost:{type:"workflow-bot-chat",id,flushed}}, "*");ready();onmessage=({data})=>{if(data.botChat)ready(data.botChat.requestId)};</script>');
+  } });
   webviewViews.register('studio.launchpadStore', { async resolve({webview}) {
     if (!window.hasAccountService) throw new Error('The offline fixture has no Store service');
     if (window.storeFailure) throw new Error('Store fixture unavailable');
@@ -754,15 +761,16 @@ async function checkProjectDrop(page, language) {
   await title.dispatchEvent('dragenter',{dataTransfer});
   await title.dispatchEvent('dragover',{dataTransfer});
   await title.dispatchEvent('drop',{dataTransfer});
-  await home.locator('.lp-project-details').getByRole('heading',{name:'拖入 project'}).waitFor();
+  await home.locator('.lp-current-project',{hasText:'拖入 project'}).waitFor();
   assert.equal(await hint.isVisible(),false);
   assert.ok(await home.isVisible(),'importing a dropped folder leaves the launchpad resident');
 
   if (await home.locator('.lp-sidebar').isHidden()) await home.locator('.lp-window-controls .lp-tool').click();
   await home.locator('#lp-tab-community').click();
   const batch=await fileTransfer(['Batch A','notes.txt','Batch B','Batch A']); await home.dispatchEvent('drop',{dataTransfer:batch});
-  await home.locator('.lp-all .lp-library-card').filter({hasText:'Batch B'}).waitFor();
-  assert.equal(await home.locator('.lp-project-details').count(),0,'a batch returns to the library without picking a project');
+  await home.locator('.lp-current-project',{hasText:'Batch A'}).waitFor();
+  assert.equal(await home.getAttribute('data-page'),'workbench');
+  for (const name of ['Batch A','Batch B']) assert.equal(await home.locator('.lp-chat-tree .lp-index-row',{hasText:name}).count(),1);
   assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id])=>id==='import').at(-1)),['import','/projects/Batch A','/projects/Batch B']);
 
   const link=await page.evaluateHandle(()=>{const transfer=new DataTransfer(); transfer.setData('text/uri-list','file:///projects/untrusted-link'); return transfer;});
@@ -775,6 +783,13 @@ async function checkProjectDrop(page, language) {
   assert.ok((await warning.textContent()).includes(language==='zh-cn'?'没有可导入的项目文件夹':'No project folders could be imported'));
   await warning.locator('.lp-primary').click();
   assert.equal(await page.evaluate(()=>window.openRequests.length),count,'dropping folders, links or regular files never opens an editor');
+  await page.evaluate(()=>{window.selectedPaths=['/projects/From picker'];});
+  await home.locator('.lp-status-open').click();
+  await home.getByRole('button',{name:language==='zh-cn'?'打开文件夹…':'Open folder…',exact:true}).click();
+  await home.locator('.lp-current-project',{hasText:'From picker'}).waitFor();
+  assert.equal(await home.getAttribute('data-page'),'workbench');
+  assert.equal(await page.evaluate(()=>window.openRequests.length),count);
+  await page.evaluate(()=>{window.selectedPaths=undefined;});
 }
 
 async function checkProjectStatusGuide(page, language) {
@@ -865,7 +880,8 @@ async function checkBuiltinProjects(page, language, screenshot) {
   assert.ok(await index.evaluate(section => section === section.parentElement.lastElementChild));
   assert.equal(await library.locator('.lp-rail .lp-index-row', { hasText: name }).count(), 1);
   assert.equal(await library.locator('.lp-index-row', { hasText: 'b'.repeat(24) }).count(), 0, 'Old built-in versions are not workspace history.');
-  assert.equal(await library.locator('.lp-recent, .lp-all').getByText(name, { exact: true }).count(), 0);
+  assert.equal(await library.locator('.lp-all').getByText(name, { exact: true }).count(), 0);
+  assert.equal(await library.locator('.lp-recent').getByText(name, { exact: true }).count(), 1);
   const projectRow = name => library.locator('.lp-index-projects .lp-index-row').filter({ has: page.getByText(name, { exact: true }) });
   const folder = projectRow('Project 5'), idle = projectRow('Project 1');
   assert.equal(await idle.locator('.lp-index-dot').count(), 0);
@@ -916,7 +932,8 @@ async function checkBuiltinProjects(page, language, screenshot) {
   const copy = t('Copy path', '复制路径');
   const steam = t('Open in Steam mode', '在 Steam 模式打开');
   await menu.getByRole('menuitem', { name: steam, exact: true }).waitFor();
-  assert.equal(await menu.getByRole('menuitem', { name: /Remove|移除|\bIDE\b/ }).count(), 0);
+  assert.equal(await menu.getByRole('menuitem', { name: /Remove|移除|\bIDE\b/ }).count(), 1);
+  await menu.getByRole('menuitem',{name:t('Remove from Workbench','从工作台移除'),exact:true}).waitFor();
   await menu.getByRole('menuitem', { name: reveal, exact: true }).click({ delay: 150 });
   await page.waitForFunction(() => window.actions.some(([id]) => id === 'reveal'));
   assert.deepEqual(await page.evaluate(() => window.actions.findLast(([id]) => id === 'reveal')), ['reveal', path]);
@@ -1284,7 +1301,7 @@ try {
       } else { assert.equal(await header.locator('.lp-account img').count(), 0); assert.equal(await dot.count(), 0); }
       assert.equal(await page.locator('.lp-builtins .lp-art-stack > img').count(),2);
       if (hasAccountService) {
-        const card = page.locator('[data-key="recent:file:///projects/account-project"]');
+        const card = page.locator('[data-key="all:file:///projects/account-project"]');
         assert.equal(await card.locator('.lp-published-badge').count(),1);
         assert.equal(await card.locator('.lp-art-stack img').getAttribute('src'),await page.evaluate(()=>window.previewAvatar));
         const filter=page.locator('.lp-filter-btn[data-id="product"]');
@@ -1328,7 +1345,8 @@ try {
       await importProject.click();
       await page.locator('.lp-dialog').getByRole('button',{name:label('Add folder','添加文件夹')}).click();
       await page.locator('.lp-dialog .lp-primary').click();
-      await library.getByRole('heading',{name:'Imported folder',exact:true}).waitFor();
+      await page.locator('.lp-current-project',{hasText:'Imported folder'}).waitFor();
+      await page.locator('#lp-tab-library').click();
       assert.equal(await page.evaluate(()=>window.actions.findLast(([id])=>id==='studio.internalEditWorkspaceHistory')[1] === window.previewHint.owner),true);
       await showLibraryIndex(page);
       await row(hasAccountService ? title : 'Account project').click();

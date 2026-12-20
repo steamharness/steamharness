@@ -232,6 +232,23 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     view.update({...state,account:{workspaceOwner:'slow'},recent:folders,builtinProjects:[board]});
     view.select('workbench');
   };
+  window.importFixture=()=>{
+    groups[0].sessions=[];
+    const project={...source,name:'Downloaded',entries:[...source.entries].reverse(),artwork:{}};
+    const add=(owner,uri,reveal=false)=>CommandsRegistry.getCommand('studio.internalAddToWorkbench').handler({},owner,uri,reveal);
+    const update=(owner,rows)=>view.update({...state,recent:rows,builtinProjects:[],account:{workspaceOwner:owner}});
+    update('install',[]);
+    window.refreshImports=()=>update('install',[project]);
+    window.queueLate=()=>{
+      const late={kind:'folder',uri:'file:///other',name:'Other',path:'/other',artwork:{}};
+      add('install',late.uri);
+      update('other',[late]);
+    };
+    const rejected=add('previous',project.uri);
+    const accepted=add('install',project.uri);
+    update('install',[{uri:project.uri,kind:'folder',name:'Uninspected',path:project.path}]);
+    return [rejected,accepted];
+  };
   window.stopChat=()=>{view.dispose();storage.dispose();};
 ` }, tsconfig: `${kernel}src/tsconfig.json`, bundle: true, write: false, platform: 'browser', format: 'iife', outdir: 'unused', loader: { '.ttf': 'dataurl', '.woff2': 'dataurl' } });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
@@ -940,6 +957,23 @@ try {
     await page.evaluate(()=>resumeBoards());
     await rail.getByText('Delayed board').waitFor();
     assert.equal(await folderView.locator('.sf-crumbs').textContent(),'Folder 3','late boards must not replace an explicit folder selection');
+    assert.ok(inventory.launchpadWorkbench.autoJoinOnImport && inventory.launchpadWorkbench.libraryWorkbenchActions && inventory.launchpadWorkbench.folderBotChat);
+    assert.deepEqual(await page.evaluate(()=>importFixture()),[false,true]);
+    assert.equal(await rail.getByText('Uninspected',{exact:true}).count(),0);
+    await page.evaluate(()=>refreshImports());
+    await page.waitForFunction(()=>requests.at(-1)?.some(p=>p.uri==='file:///source' && p.entryId==='main'));
+    await page.locator('#lp-tab-library').click();
+    const shelf=library.locator('.lp-recent .lp-library-card');
+    await shelf.getByText('Downloaded',{exact:true}).click();
+    await library.locator('.lp-detail-actions [data-key^="removeWorkbench:"]').click();
+    await library.locator('.lp-detail-actions [data-key^="removeWorkbench:"]').waitFor({state:'detached'});
+    await page.evaluate(()=>refreshImports());
+    await page.locator('#lp-tab-library').click();
+    assert.equal(await shelf.count(),0);
+    await page.evaluate(()=>queueLate());
+    await page.locator('#lp-tab-workbench').click();
+    await rail.locator('.lp-index-row').waitFor({state:'detached'});
+    assert.equal(await rail.getByText('Other',{exact:true}).count(),0);
     assert.deepEqual(errors, []);
     await page.evaluate(() => stopChat()); await page.close();
   }

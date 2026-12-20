@@ -382,7 +382,9 @@ export class StudioStartController implements vscode.Disposable {
       const project = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: t('Creating Project'), cancellable: false },
         () => this.launcher.createProject!(input, this.creation.signal));
       const pending = { ...project, ...(project.id ? {} : { id: globalThis.crypto.randomUUID(), projectId: '' }) };
+      const owner = this.account.workspace?.()?.owner ?? null;
       await this.remember(project);
+      await vscode.commands.executeCommand('studio.internalAddToWorkbench', owner, vscode.Uri.file(project.directory).toString(), false).then(undefined, () => undefined);
       await this.openProjectWindow(pending, options);
     });
   }
