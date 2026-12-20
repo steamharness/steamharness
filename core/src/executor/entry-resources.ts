@@ -13,16 +13,18 @@ export function createExecutorResources(declaration: EntryDeclaration, options: 
   const { manifest, projectDir, registration } = declaration;
   const identity: EntryCallIdentity = {
     actor: options.actor ?? { isSystemAdmin: false }, projectId: declaration.projectId, sourceEntryId: declaration.entryId,
-    get sourceConversationId() { return context().conversation.conversationId; },
-    get sourceRunId() { return String(context().metadata?.runId ?? ''); },
+    // A Workflow owns a run scope, not a Bot conversation. Never derive its identity from user metadata.
+    get sourceConversationId() { return registration.type === 'workflow' ? options.runId : context().conversation.conversationId; },
+    sourceRunId: options.runId,
     get abortSignal() { return context().abortSignal; },
     get toolPermissions() { return context().toolPermissions; },
   };
-  const boards = registration.type === 'bot' && !options.readOnly ? options.entryKanbanHost : undefined;
-  const runs = !options.readOnly && registration.type !== 'kanban' ? options.entryRunHost : undefined;
-  const workflows = runs ?? (registration.type === 'workflow' && !options.readOnly && (!options.runtimeHost || options.runtimeHost.kind === 'cli')
+  const canCall = !options.readOnly && (registration.type === 'bot' || registration.type === 'workflow');
+  const boards = canCall ? options.entryKanbanHost : undefined;
+  const bots = canCall ? options.entryBotHost : undefined;
+  const runs = canCall ? options.entryRunHost : undefined;
+  const workflows = runs ?? (canCall && registration.type === 'workflow' && (!options.runtimeHost || options.runtimeHost.kind === 'cli')
     ? localRunHost(projectDir,options) : undefined);
-  const bots = !options.readOnly && registration.type !== 'kanban' ? options.entryBotHost : undefined;
   const ui = createEntryUI(identity, (boards || runs || bots) && options.onRuntimeEvent && (async (ref, presentation) => {
     const {entryId} = ref, target = selectProjectEntry(manifest,entryId);
     if (ref.kind === 'run' ? !runs || target.type !== 'workflow' : ref.kind === 'bot' ? !bots || target.type !== 'bot' : !boards || target.type !== 'kanban') throw new Error('Entry unavailable.');

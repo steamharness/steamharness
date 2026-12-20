@@ -10,12 +10,16 @@ export interface EntryKanbanHost {
   invoke(entryId: string, input: Record<string, unknown>, identity: EntryCallIdentity): Promise<unknown>;
 }
 type Instance = Pick<KanbanInstance, 'instanceId' | 'configurationId'>;
+type Args = Record<string, KanbanJsonValue>;
 type ToolBinding = string | { method: string; instance: Instance };
 export interface EntryKanbanClient extends KanbanOperations {
+  call(method: string, params?: Args, options?: { requestId?: string; signal?: AbortSignal }): Promise<unknown>;
+  instances(options?: { signal?: AbortSignal }): Promise<KanbanInstance[]>;
+  invoke(target: Instance, method: string, args?: Args, options?: { signal?: AbortSignal }): Promise<KanbanJsonValue>;
   /** Explicit tool name to business method, or to a method on an already selected page. */
   tools(bindings: Record<string, ToolBinding>): Promise<AgentTool[]>;
 }
-const unavailable = () => Object.assign(new Error('Open this Bot in local CLI Web or Studio.'), {code:'ENTRY_RUNTIME_UNAVAILABLE'});
+const unavailable = () => Object.assign(new Error('Open this project in local CLI Web or Studio.'), {code:'ENTRY_RUNTIME_UNAVAILABLE'});
 const unknownMethod = () => Object.assign(new Error('The Kanban does not declare this method.'), {code:'KANBAN_METHOD_UNAVAILABLE'});
 
 export function createEntryKanban(manifest: ProjectManifest, entryId: string, identity: EntryCallIdentity, host?: EntryKanbanHost): EntryKanbanClient {
@@ -33,6 +37,7 @@ export function createEntryKanban(manifest: ProjectManifest, entryId: string, id
     const names = [`entry:${entryId}:${method}`];
     if (mapping) names.push(`entry:${mapping.entryId}:${mapping.entrypointId}`);
     for (const name of names) {
+      abortSignal?.throwIfAborted();
       const policy = identity.toolPermissions?.getTool(name);
       if (policy?.enabled === false) throw new Error('The caller disabled this entry operation.');
       if (policy && action !== 'describe') await identity.toolPermissions!.requireToolApproval({name,arguments:structuredClone(input)});
@@ -42,9 +47,9 @@ export function createEntryKanban(manifest: ProjectManifest, entryId: string, id
       sourceRunId: currentBotRequestId(identity.projectId,identity.sourceEntryId) ?? identity.sourceRunId});
   };
   const client: EntryKanbanClient = {
-    call: (method,params = {},options = {}) => request('call',{method,params,requestId:options.requestId ?? randomUUID()}),
-    instances: () => request('instances',{}) as Promise<KanbanInstance[]>,
-    invoke: ({instanceId,configurationId},method,args = {}) => request('invoke',{instanceId,configurationId,method,args}) as Promise<KanbanJsonValue>,
+    call: (method,params = {},options = {}) => request('call',{method,params,requestId:options.requestId ?? randomUUID()},options.signal),
+    instances: options => request('instances',{},options?.signal) as Promise<KanbanInstance[]>,
+    invoke: ({instanceId,configurationId},method,args = {},options) => request('invoke',{instanceId,configurationId,method,args},options?.signal) as Promise<KanbanJsonValue>,
     async tools(bindings) {
       const tools: AgentTool[] = [];
       for (const [name,binding] of Object.entries(bindings)) {

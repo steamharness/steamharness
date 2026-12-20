@@ -14,6 +14,7 @@ import { renderResultCard } from './result-card';
 import { imageKey, ReplyImages, reuseMarkdownImages, type LoadReplyImage } from './reply-images';
 
 interface OutputOptions {
+  entryLinks?: boolean;
   composer?: boolean;
   runningIconOnly?: boolean;
   displayText?(text: string): string;
@@ -172,7 +173,7 @@ export class ConversationOutput {
       if (content?.tool === 'workflow-ui_present_card' && content.status === 'success' && !entry.card) { continue; }
       if (entry.item && !activityRecord(entry.item) && (content?.tool !== 'workflow-ui_present_card' || content.status !== 'success')) { entry.activity = agentActivity(entry.item, message); }
       if (entry.item && content?.tool !== 'workflow-ui_present_card' && !entry.card) { entry.card = conversationResourceCards([entry.item], projectId, entryId, conversationId, storageSource)[0]; }
-      if (entry.card && entry.card.kind !== 'file') { blocks.push({ key: `resource:${entry.key}`, card: entry.card, item: entry.item }); continue; }
+      if (entry.card && entry.card.kind !== 'file') { blocks.push({ key: `resource:${message.id}:${entry.key}`, card: entry.card, item: entry.item }); continue; }
       if (entry.activity) {
         const last = blocks.at(-1);
         const images = !!entry.activity.images;
@@ -660,6 +661,10 @@ export class ConversationOutput {
       source.textContent = card.target.source === 'server' ? t('Server') : t('Local');
       button.querySelector<HTMLElement>('.resource-title')!.title = card.title;
       button.append(source);
+    }
+    if (card.entryLink && this.options.entryLinks === false) {
+      button.disabled = true; button.title = t('The resource project is unavailable.');
+      row.append(button); root.append(row); return root;
     }
     button.addEventListener('click', () => this.options.resource(card, 'open'));
     if (card.kind === 'run' || card.kind === 'bot') {

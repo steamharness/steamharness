@@ -6,7 +6,7 @@ import {writeProjectFixture} from '../../scripts/test-project-fixture.mjs';
 import {resolveHarnessRoot,resolveHarnessVersion} from './harness-source';
 import {testDataDirectory} from './test-data-directory';
 import {offlineModel} from './offline-model';
-import {startWebServer} from './web-test-storage';
+import {startWebServer} from '../web/server';
 import {conversationResourceCards} from '../web/resource-cards';
 
 it.each(['agent','llm'])('keeps %s Kanban calls on the real source and cards on their original replies', async engine => {
@@ -55,7 +55,7 @@ it.each(['agent','llm'])('keeps %s Kanban calls on the real source and cards on 
     const call = {projectId:id,entryId:'tasks',sourceEntryId:'chat',sourceRunId:'r',sourceConversationId:'c',actor:{isSystemAdmin:false},action:'kanban' as const,
       input:{entryId:'tasks',action:'instances'}};
     await expect(app.invokeEntry({...call,readOnly:true})).rejects.toMatchObject({code:'ENTRY_RUNTIME_UNAVAILABLE'});
-    await expect(app.invokeEntry({...call,sourceEntryId:'api'})).rejects.toThrow();
+    await expect(app.invokeEntry({...call,sourceEntryId:'tasks'})).rejects.toMatchObject({code:'ENTRY_RUNTIME_UNAVAILABLE'});
     await expect(app.invokeEntry({...call,projectId:crypto.randomUUID()})).rejects.toThrow();
     for (const action of ['mount','ready','unmount','approve']) await expect(app.invokeEntry({...call,input:{...call.input,action}})).rejects.toThrow();
     await expect(app.invokeEntry({...call,input:{...call.input,action:'describe',method:'undeclared'}})).rejects.toMatchObject({code:'KANBAN_METHOD_UNAVAILABLE'});

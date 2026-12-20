@@ -176,6 +176,33 @@ it('keeps a plan, trailing citations, usage and resource previews visible outsid
   expect(view.root.querySelector(':scope > .plan-card')).not.toBeNull(); expect(view.process().textContent).toContain('Planning');
 });
 
+it('scopes identical board previews to their owner and keeps embedded run links inert', async () => {
+  const view = setup();
+  const item: OutputItem = {id:'entry-card:tasks',metadata:{kind:'entry-card'},contentType:'application/json',
+    content:{cardId:'tasks',entryId:'tasks',title:'Tasks',preview:true}};
+  const first = {...turn(),items:[item]};
+  view.update(first);
+  await Promise.resolve();
+  const getCard = () => view.root.querySelector<HTMLElement>('.resource-card')!;
+  const original = getCard();
+  expect(original.dataset.requestId).toBeTruthy();
+  view.update(first);
+  expect(getCard()).toBe(original);
+  view.update({...first,id:'second'});
+  await Promise.resolve();
+  expect(original.isConnected).toBe(false);
+  expect(getCard().dataset.requestId).not.toBe(original.dataset.requestId);
+  const root = document.createElement('div'), resource = vi.fn();
+  document.body.append(root);
+  const output = new ConversationOutput(root,{entryLinks:false,copy(){},plan(){},file(){},image(){},resource});
+  outputs.push(output);
+  output.update(first,'project','summary','session',[]);
+  await Promise.resolve();
+  expect(root.querySelector<HTMLButtonElement>('.resource-target')?.disabled).toBe(true);
+  expect(root.querySelector('.resource-inline')).toBeNull();
+  expect(resource).not.toHaveBeenCalled();
+});
+
 it('keeps Kanban metadata and refresh in one row and ignores obsolete replies', () => {
   const make = document.createElement.bind(document);
   vi.spyOn(document, 'createElement').mockImplementation((tag, options) => {

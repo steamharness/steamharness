@@ -3,12 +3,16 @@ import { validateProjectValues, type Project } from '../web/workflow-types';
 import type { RunRecord } from '../web/workflow-workspace';
 
 const host = vi.hoisted(() => ({ postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn(), reloadProject: vi.fn() }));
+const outputOptions = vi.hoisted(() => vi.fn());
 const fileOptions = vi.hoisted(() => ({ current: undefined as { pasteFile(name: string): void } | undefined }));
 vi.mock('../web/ui/aggregate', () => ({ mountAggregateToolbar: () => ({ update() {} }) }));
 vi.mock('../web/ui/host', () => ({ acquireProjectHost: () => host }));
 vi.mock('../web/ui/workflow-fields', () => ({ Fields: class { constructor(_root: unknown, _actions: unknown, options: { pasteFile(name: string): void }) { fileOptions.current = options; } close() {} render() {} update() {} } }));
 vi.mock('../web/ui/output-follow', () => ({ OutputFollow: class { setScope() {} resume() {} dispose() {} } }));
-vi.mock('../web/ui/conversation-output', () => ({ ConversationOutput: class { update() {} } }));
+vi.mock('../web/ui/conversation-output', () => ({ ConversationOutput: class {
+  constructor(_root: unknown, options: unknown) { outputOptions(options); }
+  update() {}
+} }));
 vi.mock('../web/ui/conversation-tools', () => ({ ConversationTools: class { closeUsage() {} close() {} skillsResult() {} } }));
 vi.mock('../web/ui/project-configurations', () => ({ projectConfigurationsButton: () => '', mountProjectConfigurations: () => {} }));
 
@@ -74,12 +78,15 @@ function record(status: RunRecord['status']): RunRecord {
 beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
-async function fixture() {
+async function fixture(surface: 'local' | 'remote' | 'embedded' = 'local') {
   const elements = new Map<string, Element>();
   const element = (id: string) => { if (!elements.has(id)) { elements.set(id, new Element()); } return elements.get(id)!; };
   let receive!: (event: { data: unknown; source: null }) => void;
   vi.stubGlobal('location', { href: 'http://localhost/entries/example/' });
-  vi.stubGlobal('document', { documentElement: { lang: 'en', dataset: {} }, querySelectorAll: () => [], querySelector: element, getElementById: element, createElement: () => new Element(), addEventListener() {} });
+  const body = element('body');
+  if (surface === 'remote') body.dataset.remoteViewer = 'true';
+  vi.stubGlobal('document', { body, documentElement: { lang: 'en', dataset: surface === 'embedded' ? {workflowLayout:'run'} : {} },
+    querySelectorAll: () => [], querySelector: element, getElementById: element, createElement: () => new Element(), addEventListener() {} });
   vi.stubGlobal('window', { addEventListener() {}, parent: { postMessage: vi.fn() } });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }));
   vi.stubGlobal('addEventListener', (_type: string, callback: typeof receive) => { receive = callback; });
@@ -89,10 +96,15 @@ async function fixture() {
   const request = (type: string) => host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === type).at(-1)!;
   const resolved = () => { const message = request('resolve'); emit({ type: 'params', entrypointId: message.entrypointId, requestId: message.requestId, params: {} }); };
   const fail = (message: Record<string, unknown>, text = 'Please enter Theme.') => emit({ type: 'error', requestType: message.type, errorScope: message.errorScope, message: text });
-  resolved();
+  if (surface !== 'embedded') resolved();
   const select = (id: string) => { element('entrypoints').children.find(child => child.dataset.entrypoint === id)!.children[0].click(); resolved(); };
   return { element, emit, request, fail, select };
 }
+
+it.each(['local','remote','embedded'] as const)('gates entry cards in the %s run surface', async surface => {
+  await fixture(surface);
+  expect(outputOptions).toHaveBeenCalledWith(expect.objectContaining({entryLinks:surface === 'local'}));
+});
 
 describe('Workflow request alerts', () => {
   it('places project reload directly before the avatar and saves the current form before reloading', async () => {

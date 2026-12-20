@@ -4,6 +4,8 @@ import { createEntriesContext, type EntryCallIdentity, type ProjectManifest } fr
 import { createEntryUI } from '../entries/presentation';
 import { createProjectToolPermissionContext } from '../tool-permissions/index';
 import { withBotRequest } from '../agent/bot-lifecycle';
+import { createExecutorResources } from '../executor/entry-resources';
+import type { RunContext } from '../types/context';
 
 const manifest:ProjectManifest = {projectId:crypto.randomUUID(),name:'Sprint',defaultEntry:'bot',entries:[
   {entryId:'bot',name:'Bot',type:'bot',root:'.',entry:'bot.ts'},
@@ -63,4 +65,39 @@ test('only an issued client can present a card on its own current turn',async ()
   await assert.rejects(ui.present({...board}),/this execution/);
   await assert.rejects(ui.present(board,{url:'https://example.invalid'} as any),/Invalid/);
   assert.deepEqual(cards,['tasks']);
+});
+
+test('Workflow authorizes both sides of a board mapping and fences preview and cancelled requests',async () => {
+  const registration = {entryId:'summary',type:'workflow' as const,name:'Summary',root:'.',entry:'summary.ts'};
+  const declaration = {manifest:{...manifest,entries:[...manifest.entries,registration]},registration,
+    projectId:manifest.projectId,entryId:registration.entryId,projectDir:'.',rootDir:'.',modulePath:'summary.ts'};
+  const actor = {userId:'alice',isSystemAdmin:false}, parent = new AbortController();
+  const context = {metadata:{runId:'untrusted'},abortSignal:parent.signal} as unknown as RunContext;
+  const checks:string[] = [], calls:EntryCallIdentity[] = [];
+  const create = (readOnly:boolean,deny?:string) => createExecutorResources(declaration,{
+    actor, readOnly, runId:'parent', entryKanbanHost:{async invoke(_entry,_input,identity) { calls.push(identity); return []; }},
+    authorizeEntry(id,operation,user) {
+      checks.push(`${id}:${operation}:${user.userId}`);
+      if (id === deny) throw new Error('Not authorized');
+    },
+  },()=>context);
+  const preview = create(true), disabled = preview.entries.kanban('tasks');
+  await assert.rejects(disabled.instances(),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+  await assert.rejects(preview.ui.present(disabled),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
+  assert.deepEqual(checks,[]);
+  await assert.rejects(create(false,'api').entries.kanban('tasks').call('tasks.list'),/Not authorized/);
+  assert.deepEqual(checks,['tasks:tasks.list:alice','api:read:alice']);
+  assert.equal(calls.length,0);
+  const board = create(false).entries.kanban('tasks'), stop = new AbortController();
+  await board.call('tasks.list',{}, {signal:stop.signal});
+  stop.abort(new Error('Stopped'));
+  assert.equal(calls[0].abortSignal?.aborted,true);
+  assert.equal(calls[0].sourceRunId,'parent');
+  assert.equal(calls[0].sourceConversationId,'parent');
+  await assert.rejects(board.instances({signal:stop.signal}),/Stopped/);
+  await assert.rejects(board.invoke({instanceId:'page',configurationId:'config'},'focus',{}, {signal:stop.signal}),/Stopped/);
+  await board.instances();
+  assert.equal(calls[1].abortSignal?.aborted,false);
+  parent.abort();
+  assert.equal(calls[1].abortSignal?.aborted,true);
 });

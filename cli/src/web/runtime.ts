@@ -123,7 +123,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
           const parent = runCancellation.get(String(request.runId))?.signal;
           parent?.throwIfAborted();
           if (disposed || !child.connected) throw new Error("The entry caller disconnected.");
-          const allowed = current.projectType === 'bot' || (current.projectType === 'workflow' && call.action !== 'kanban');
+          const allowed = current.projectType === 'bot' || current.projectType === 'workflow';
           if (!parent || request.allowEntryCalls !== true || request.readOnly || !allowed
             || current.entryId !== options.entryId || active.get(String(request.runId)) !== child || entryCalls.size >= 32 || entryCalls.has(message.id)) {
             throw Object.assign(new Error('Entry operation unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
@@ -147,8 +147,14 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
             sourceConversationId: typeof request.conversationId === 'string' ? request.conversationId : undefined }); }
           finally { entryCalls.delete(message.id); }
         };
-        void perform().then(value => { if (child.connected) child.send({ type: 'entry-runtime-result', id: message.id, value }); },
-          error => { if (child.connected) child.send({ type: 'entry-runtime-result', id: message.id, error: String(error.message), code:error.code }); });
+        const reply = (payload: Record<string, unknown>) => {
+          if (!child.connected) return;
+          // A final snapshot can outlive the worker. Its exit and stdout determine the run result.
+          child.send({type:'entry-runtime-result', id:message.id, ...payload}, error => {
+            if (error && !['EPIPE','ERR_IPC_CHANNEL_CLOSED'].includes((error as NodeJS.ErrnoException).code ?? '')) reject(error);
+          });
+        };
+        void perform().then(value => reply({value}), error => reply({error:String(error.message), code:error.code}));
         return;
       }
       if (message?.type !== 'agent-receipt' || typeof message.id !== 'string') return;

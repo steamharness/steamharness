@@ -51,8 +51,8 @@ export async function startAggregateWebServer(options: WebOptions) {
     if (call.projectId !== manifest.projectId) throw new Error("The aggregate project identity changed.");
     const source = selectProjectEntry(manifest, call.sourceEntryId);
     const target = selectProjectEntry(manifest, call.entryId);
-    const fromRun = source.type === 'workflow' && (call.action === 'runs' || call.action === 'bot');
-    if ((call.action === 'kanban' || call.action === 'runs' || call.action === 'bot') && (source.type !== 'bot' && !fromRun || call.readOnly || options.remoteViewer || !call.sourceRunId || !call.sourceConversationId)) {
+    const fromExecutor = source.type === 'bot' || source.type === 'workflow';
+    if ((call.action === 'kanban' || call.action === 'runs' || call.action === 'bot') && (!fromExecutor || call.readOnly || options.remoteViewer || !call.sourceRunId || !call.sourceConversationId)) {
       throw Object.assign(new Error('A local Bot or Workflow execution is required.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
     }
     if (call.action === 'kanban-bot-list' && source.type !== 'kanban') throw new Error('A Kanban source is required.');
@@ -63,10 +63,12 @@ export async function startAggregateWebServer(options: WebOptions) {
     }
     const expected = call.action === 'kanban' ? 'kanban' : call.action.startsWith('workflow') ? 'workflow' : 'bot';
     if (target.type !== expected) throw new Error('The entry does not support this operation.');
-    if (call.action === 'bot' || call.action === 'workflow' || call.action === 'workflow-control') {
+    if (call.action === 'bot' || call.action === 'workflow' || call.action === 'workflow-control' || call.action === 'kanban') {
       const chain = [...(call.entryChain ?? []),source.entryId];
+      if (call.viaBoard) chain.push(call.viaBoard);
       if (chain.includes(target.entryId) || chain.length > 16) throw Object.assign(new Error('Circular entry call or maximum call depth exceeded.'),{code:'ENTRY_CALL_CYCLE'});
-      call = {...call,entryChain:chain};
+      // A board forwards with the original caller. Count both hops on the mapped execution only once.
+      if (call.action !== 'kanban') call = {...call,entryChain:chain};
     }
     const runtime = entries.get(call.entryId);
     if (!runtime) throw new Error('The target entry is unavailable.');

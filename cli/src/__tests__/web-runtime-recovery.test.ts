@@ -12,6 +12,32 @@ vi.mock('node:child_process', () => ({ spawn }));
 
 afterEach(() => { spawn.mockReset(); vi.useRealTimers(); });
 
+it.each([true,false])('uses the actual worker outcome when the last entry reply hits a closed pipe (success: %s)',async success => {
+  const child = Object.assign(new EventEmitter(), {
+    stdin:new PassThrough(), stdout:new PassThrough(), stderr:new PassThrough(), connected:true, kill:vi.fn(),
+    send:vi.fn((_message:unknown, callback?: (error:Error)=>void) => {
+      const error = Object.assign(new Error('write EPIPE'),{code:'EPIPE'});
+      if (callback) callback(error); else child.emit('error',error);
+      if (success) child.stdout.write('__STEAMHARNESS_WEB__{"kind":"result","value":{"status":"success"}}\n');
+      child.connected = false; child.emit('close',success ? 0 : 1,null);
+    }),
+  });
+  spawn.mockReturnValue(child);
+  child.stdin.once('finish',() => child.emit('message',{type:'entry-runtime',id:'last',call:{entryId:'tasks',action:'kanban',
+    input:{entryId:'tasks',action:'instances'}}}));
+  const runtime = createWebRuntime(process.cwd(),testDataDirectory(process.cwd(),'entry-exit'),()=>undefined,{
+    entryId:'summary',entryRuntime:async()=>[],
+  });
+  try {
+    const project = {id:randomUUID(),entryId:'summary',projectType:'workflow'} as Project;
+    const run = runtime.run({project,conversationId:'session',runId:'parent',args:[],allowEntryCalls:true},vi.fn());
+    if (success) await expect(run).resolves.toMatchObject({status:'success'});
+    else await expect(run).rejects.toMatchObject({code:'STEAMHARNESS_WORKER_INTERRUPTED'});
+    expect(child.send.mock.calls[0]?.[0]).toEqual({type:'entry-runtime-result',id:'last',value:[]});
+    expect(child.send).toHaveBeenCalledOnce();
+  } finally { runtime.dispose(); }
+});
+
 function conflictWorker() {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),

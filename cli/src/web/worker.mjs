@@ -389,7 +389,7 @@ try {
         uploadDirectory: path.join(dataDir, 'files', 'uploads'),
         folderContext: request.folderBot && { directory: request.folderBot.directory, projectId: request.folderBot.projectId, permissionCeiling: request.folderBot.permissionCeiling, profile: request.folderBotProfile },
         entryBotHost: request.allowEntryCalls === true ? entryBotHost : undefined,
-        entryKanbanHost: request.allowEntryCalls === true && request.project.projectType === 'bot' ? entryKanbanHost : undefined,
+        entryKanbanHost: request.allowEntryCalls === true ? entryKanbanHost : undefined,
         entryRunHost: request.allowEntryCalls === true ? entryRunHost : undefined,
         entryCall: request.entryCall,
         readOnly: request.readOnly === true,

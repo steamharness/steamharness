@@ -12,6 +12,7 @@ import { renderRequestError } from './request-error';
 import { Fields } from './workflow-fields';
 import { WorkflowOutputPager, type WorkflowOutputPage } from './workflow-output-pager';
 import { ConversationOutput } from './conversation-output';
+import { runResourceItems } from '../resource-cards';
 import { InputPrompt } from './input-prompt';
 import { ConversationTools } from './conversation-tools';
 import { updateProjectAvatar } from './avatar';
@@ -100,12 +101,13 @@ const narrow = matchMedia('(max-width: 680px)'), dialogs = new ConversationTools
     load: requestId => post({ type: 'usage', requestId }) },
 });
 const output = new ConversationOutput(element('run-output'), {
+  entryLinks: !embedded && !document.body.dataset.remoteViewer,
   copy: text => host.postMessage({ type: 'copy', text }), plan: text => dialogs.plan(text), downloadPlan: host.downloadPlan, file: id => host.postMessage({ type: 'open-file', id }),
   path: target => post({ type: 'open-path', ...target }),
   browser: url => post({ type: 'open-url', url }),
   image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => {
-    if (card.entryLink) {
-      if (!embedded && !document.body.dataset.remoteViewer && action === 'open' && (card.kind === 'run' || card.kind === 'bot') && card.target.source === 'local'
+    if (card.entryLink && action === 'open') {
+      if (!embedded && !document.body.dataset.remoteViewer && card.target.source === 'local'
         && entryWindows?.openResource(card.target.projectId,card.target.entryId,card.target.runId,card.target.conversationId)) return;
       renderRequestError(element('error'),t('The resource project is unavailable.')); return;
     }
@@ -291,7 +293,14 @@ function fitGraph(): void { zoom(Math.min(1, (element('graph-viewport').clientWi
 function renderRun(): void {
   const run = state?.run;
   element('run-detail').hidden = !run;
-  if (!run) { outputFollow.setScope('', false); outputPager.update('', 0, 0); outputPage = undefined; if (renderedRun) { fields.close(); } renderedRun = ''; controls(); return; }
+  if (!run) {
+    outputFollow.setScope('', false); outputPager.update('', 0, 0); outputPage = undefined;
+    if (renderedRun) {
+      fields.close();
+      output.update({id:'',role:'assistant',content:'',items:[]},state!.project.id,state!.project.entryId,'',[]);
+    }
+    renderedRun = ''; controls(); return;
+  }
   if (renderedRun !== run.id) { outputPage = undefined; renderedRun = run.id; tab = 'result'; graphSignature = ''; prompt = undefined; promptKey = ''; element('run-prompt').replaceChildren(); }
   element('run-title').textContent = run.title;
   const usage = run.tokenUsage?.display ? run.tokenUsage.run : undefined;
@@ -304,7 +313,7 @@ function renderRun(): void {
   outputFollow.setScope(run.id, outputPager.followingLatest && tab === 'result');
   const page = outputPage?.runId === run.id ? outputPage : undefined;
   const files = page?.files ?? run.files;
-  const items = [...(page?.items ?? []).filter(item => item.metadata?.kind !== 'entry-card'), ...(run.entryCards ?? [])];
+  const items = runResourceItems(page?.items ?? [], run.entryCards);
   element('run-output').hidden = !page && (run.outputSummary?.total ?? 0) > 0;
   output.update({ id: run.id, role: 'assistant', content: (run.outputSummary?.total ?? 0) || run.report?.result?.data === undefined ? '' : JSON.stringify(run.report.result.data, null, 2),
     items, status: run.status, pendingInput: run.pendingInput, resolvedInputs: run.resolvedInputs, submittingInput: run.submittingInput,

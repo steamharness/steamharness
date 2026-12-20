@@ -36,6 +36,11 @@ export function entryCardItem(project: Project, value: unknown): OutputItem | un
     content:{cardId:card.cardId,title:card.title,entryId:target.entryId,...(run ? {runId:card.runId} : bot ? {conversationId:card.conversationId} : {preview:card.preview === true})}};
 }
 
+// Only the controller's saved references can supply entry links, never ordinary journal output.
+export function runResourceItems(items: OutputItem[], entryCards: OutputItem[] = []): OutputItem[] {
+  return [...items.filter(item => item.metadata?.kind !== 'entry-card'), ...entryCards];
+}
+
 // A saved get_entries result identifies a candidate, never a filesystem permission.
 export function inspectedCardDirectory(items: OutputItem[], card: ResourceCard, assistantId: string): string | undefined {
   if (card.target.source !== 'local' || !['kanban', 'project'].includes(card.kind)) return;

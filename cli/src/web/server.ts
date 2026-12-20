@@ -34,7 +34,7 @@ import { createProjectActions } from './workflow-actions';
 import { migrateProjectHistory, type WorkspaceContract } from './workflow-workspace';
 import { createWebRuntime, cliRoot, WEB_HOST_ENV, type WebConnection } from './runtime';
 import { redactProjectData, projectWithUserSettings, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, archivedConversation, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState } from './workflow-types';
-import { conversationResourceCards, inspectedCardDirectory, type ResourceCardReference } from './resource-cards';
+import { conversationResourceCards, inspectedCardDirectory, runResourceItems, type ResourceCardReference } from './resource-cards';
 import type { AccountState } from './workflow-auth-client';
 import { sharedWebLogin, signOutCliAccount } from './account-auth';
 import type { WebHostConfiguration } from './host-config';
@@ -594,7 +594,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     storageReset = resetting.catch(() => undefined); return resetting;
   };
   const initializeRuntimeStorage = (): Promise<void> => {
-    if (isKanban) return Promise.resolve();
     if (storageIdentity === localStorageIdentity && storageReady) return Promise.resolve();
     const epoch = storageEpoch;
     if (storageInitialization?.epoch === epoch) return storageInitialization.promise;
@@ -609,6 +608,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (epoch !== storageEpoch) return;
       if (history) { saved = history; conversationController?.replace(history); }
       if (runs) projectController?.replace(runs, { observing: !!workflowAccess });
+      // Kanban has no history to load, but its entry router still needs the ready identity.
       storageIdentity = localStorageIdentity; storageReady = true; storageError = undefined;
     } catch (error) {
       if (epoch !== storageEpoch) return;
@@ -753,7 +753,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (projectController) {
       const run = projectController.runs.find(run => run.id === reference.runId);
       if (!run) { throw new Error(t('Run no longer exists.')); }
-      items = run.items; scopeId = run.scopeId;
+      items = runResourceItems(run.items, run.entryCards); scopeId = run.scopeId;
       source = { runId: run.id, cardId: reference.cardId };
     } else {
       const current = reference.sessionId ? conversationController?.sessions.find(entry => entry.id === reference.sessionId) : conversationController?.current;
@@ -762,7 +762,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       source = { sessionId: current.id, messageId: reference.messageId, cardId: reference.cardId };
     }
     const card = conversationResourceCards(items, project.id, project.entryId, scopeId, 'local').find(card => card.id === reference.cardId);
-    if (!card) { throw new Error(t('This resource no longer exists.')); }
+    if (!card || card.entryLink && card.kind !== 'kanban') { throw new Error(t('This resource no longer exists.')); }
     return { card, reference: source, inspectedDirectory: isLocalBuiltinAssistant(project) ? inspectedCardDirectory(items, card, project.id) : undefined };
   };
   const handleMessage = async (message: Message, allowDelivery = false, allowCredentials = false, page?: AbortSignal, pinnedId?: string): Promise<Message[]> => {
@@ -1604,7 +1604,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         }
         return kanbanController.boardOperation(call.input,call.abortSignal ?? new AbortController().signal,(mapped,signal) =>
           options.mount!.invokeEntry!({...call, action:call.input.action === 'describe' ? 'workflow-description' : 'workflow-control',
-            entryId:String(mapped.input.entryId), input:mapped.input, abortSignal:signal}));
+            viaBoard:project.entryId, entryId:String(mapped.input.entryId), input:mapped.input, abortSignal:signal}));
       }
       if (call.action === 'workflow-description') {
         if (!entryWorkflows || call.input.entryId !== project.entryId) throw new Error('Workflow unavailable.');
