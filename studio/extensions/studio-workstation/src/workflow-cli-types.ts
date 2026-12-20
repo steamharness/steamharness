@@ -29,6 +29,7 @@ export interface WebReady {
   traceProtocolVersion?: number;
   traceModelRequestProtocolVersion?: number;
   hostConversationProtocolVersion?: number;
+  projectCallProtocolVersion?: number;
   folderBotProtocolVersion?: number;
   botArtifactProtocolVersion?: number;
   botMemoryProtocolVersion?: number;
@@ -62,6 +63,7 @@ export interface WebSession {
   updateResourceProjects(projects: string[]): void;
   readModelRequest?(entryId: string, target: TraceModelRequestTarget): Promise<unknown>;
   hostTurn?(entryId: string, input: Record<string, unknown>): Promise<unknown>;
+  dispatchProject?: import('@steamharness/project-manifest').ProjectEndpoint;
   retryWebApps?(): Promise<void>;
   onWebAppError?(callback: (reason: WebAppFailureReason) => void): { dispose(): void };
   reconnect?(): Promise<boolean>;

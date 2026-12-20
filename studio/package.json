@@ -59,6 +59,7 @@
     "test:workflow-bot-ui": "node tests/workflow-bot-ui.mjs",
     "test:workflow-kanban-ui": "node tests/workflow-kanban-ui.mjs",
     "test:project-dependencies": "node tests/project-dependencies.mjs",
+    "test:project-execution": "node tests/project-execution.mjs",
     "test:project-dependencies-ui": "node tests/project-dependencies-ui.mjs",
     "test:kanban-desktop-ui": "node tests/kanban-desktop-ui.mjs",
     "test:trace-ui": "node tests/trace-desktop-ui.mjs",

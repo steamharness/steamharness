@@ -12,7 +12,6 @@ import { activateNodeRuntime } from './node-runtime-host';
 import { remoteAccessHandler, usingStudioWeb } from './remote-access-node';
 import { LocalAccountSessions } from './account-sessions-node';
 import { NodeAccountWorkspace } from './account-workspace-data-node';
-import { ProjectDependencies } from './project-dependencies-node';
 import { registerDesktopLibraryPreview } from './desktop-library-preview';
 import { DEFAULT_STEAMHARNESS_SERVER_URL, studioAuthChannel } from './studio-service-channel';
 import { activateServices } from './services/activate';
@@ -44,8 +43,5 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   registerStoreExtensions(context, () => account.getState().serverUrl || serverUrl);
   const store: StoreControlServices = {};
   const runtime = createProjectRuntime(context, account, store);
-  if (account.sharesWorkspace) account.setProjectDependencies(new ProjectDependencies(
-    () => account.workspaceRestoring ? undefined : account.workspace(),
-    directory => !!runtime.isBuiltinProjectDirectory?.(directory), () => account.getState().serverUrl || serverUrl));
   return activateWorkstation(context, runtime, account, host => activateServices(host, store));
 }

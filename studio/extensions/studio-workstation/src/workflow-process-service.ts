@@ -70,8 +70,9 @@ class ProjectProcess {
   readonly child: ChildProcessWithoutNullStreams;
   readonly closed: Promise<void>;
   readonly clients = new Set<Socket>();
-  readonly requests = new Map<string, { socket: Socket; timer: ReturnType<typeof setTimeout> }>();
+  readonly requests = new Map<string, { socket: Socket; timer: ReturnType<typeof setTimeout>; project?: boolean }>();
   readonly credentials = new Map<string, Socket>();
+  readonly projectCalls = new Map<string, Socket>();
   ready?: Frame;
   detachedAt = Date.now();
   stopping = false;
@@ -129,7 +130,16 @@ class ProjectProcess {
           const socket = this.credentials.get(message.id);
           this.credentials.delete(message.id);
           if (socket) send(socket, { type: 'stdout', line: text });
-        } else if (message.type === 'trace-model-request' || message.type === 'host-turn') {
+        } else if (message.type === 'project-call' && this.ready?.projectCallProtocolVersion === 1) {
+          const socket = this.clients.values().next().value;
+          if (typeof message.requestId !== 'string' || this.projectCalls.has(message.requestId)) return;
+          if (socket && this.projectCalls.size < 64 && send(socket,{type:'stdout',line:text})) this.projectCalls.set(message.requestId,socket);
+          else this.write({type:'project-call-result',requestId:message.requestId,code:'PROJECT_HOST_UNAVAILABLE'});
+        } else if (message.type === 'project-call-cancel') {
+          const socket = this.projectCalls.get(message.requestId);
+          this.projectCalls.delete(message.requestId);
+          if (socket) send(socket,{type:'stdout',line:text});
+        } else if (message.type === 'trace-model-request' || message.type === 'host-turn' || message.type === 'project-dispatch-result') {
           const socket = this.removeRequest(message.requestId);
           if (socket) send(socket, { type: 'stdout', line: text });
         }
@@ -164,6 +174,13 @@ class ProjectProcess {
       }
       if (this.webAppOwner === socket) { this.webAppOwner = undefined; this.write({ type: 'web-apps', webApps: {} }); }
       if (this.authOwner === socket) this.authOwner = undefined;
+      for (const [id,owner] of this.projectCalls) if (owner === socket) {
+        this.projectCalls.delete(id);
+        this.write({type:'project-call-result',requestId:id,code:'PROJECT_HOST_UNAVAILABLE'});
+      }
+      for (const [id,request] of this.requests) if (request.socket === socket && request.project) {
+        this.removeRequest(id); this.write({type:'project-dispatch-cancel',requestId:id});
+      }
       if (this.pendingAuth?.socket === socket) this.pendingAuth = undefined;
       for (const [id, owner] of this.credentials) if (owner === socket) {
         this.credentials.delete(id); this.write({ type: 'bot-credential-result', id, status: 'unavailable' });
@@ -195,11 +212,21 @@ class ProjectProcess {
         if (Array.isArray(message.resourceProjects)) this.sources = [...this.launch.sources, ...message.resourceProjects.filter(item => typeof item === 'string' && path.isAbsolute(item))];
         this.write(message); break;
       }
+      case 'project-call-result':
+        if (this.projectCalls.get(message.requestId) === socket) { this.projectCalls.delete(message.requestId); this.write(message); }
+        break;
+      case 'project-dispatch-cancel':
+        if (this.requests.get(message.requestId)?.socket === socket && this.requests.get(message.requestId)?.project) {
+          this.removeRequest(message.requestId); this.write(message);
+        }
+        break;
+      case 'project-dispatch':
       case 'host-turn':
       case 'trace-model-request': {
         const id = message.requestId;
         if (typeof id !== 'string' || this.requests.has(id) || this.requests.size >= 256) return;
-        this.requests.set(id, { socket, timer: setTimeout(() => this.removeRequest(id), 35_000) });
+        const project = message.type === 'project-dispatch';
+        this.requests.set(id, { socket, project, timer: setTimeout(() => this.removeRequest(id), project ? 120_000 : 35_000) });
         this.write(message); break;
       }
       case 'bot-credential-result':

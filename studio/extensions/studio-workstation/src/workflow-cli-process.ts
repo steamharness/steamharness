@@ -1,4 +1,5 @@
 import { openWebApp, type WebAppSession } from "./web-app-providers";
+import { projectChannel, projectError, type ProjectInvocation, type ProjectRoute } from '@steamharness/project-manifest';
 import { webAppFailureReason, type WebAppFailureReason } from "./web-app-errors";
 import { t, locale as currentLocale } from './localization';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
@@ -127,6 +128,7 @@ export async function startProjectCli(options: {
   botCredentialPreviewKey?: string;
   backgroundBotCredentials?: BackgroundBotCredentialAccess;
   workflowScheduleKey?: string;
+  projectRoute?: ProjectRoute;
   assistantProjectDir?: string;
   expectedProjectId?: string;
   webAppEntries?: import("@steamharness/project-manifest").ProjectEntry[];
@@ -282,12 +284,19 @@ export async function startProjectCli(options: {
     // The browser session URL does not grant access to private trace details.
     const pendingTrace = new Map<string, (request?: unknown) => void>();
     const pendingTurns = new Map<string, (value?: unknown, failed?: boolean) => void>();
-    if (ready.hostConversationProtocolVersion === 1 || ready.traceModelRequestProtocolVersion === 1 || ready.webAppConfigurationProtocolVersion === 1 || ready.webAppLoginProtocolVersion === 1 || ready.botCredentialProtocolVersion === 1) {
+    const projectCalls = ready.projectCallProtocolVersion === 1 && options.surface === 'editor' && !options.folderBot && !options.assistant
+      ? projectChannel<ProjectInvocation,unknown>('project-dispatch',frame=>{
+        if (closing || finished || !child.stdin?.writable) throw projectError('PROJECT_HOST_UNAVAILABLE');
+        child.stdin.write(JSON.stringify(frame)+'\n');
+      },options.projectRoute ?? (async()=>{ throw projectError('PROJECT_DEPENDENCY_UNBOUND'); })) : undefined;
+    if (projectCalls) void closed.then(()=>projectCalls.close());
+    if (projectCalls || ready.hostConversationProtocolVersion === 1 || ready.traceModelRequestProtocolVersion === 1 || ready.webAppConfigurationProtocolVersion === 1 || ready.webAppLoginProtocolVersion === 1 || ready.botCredentialProtocolVersion === 1) {
       const lines = createInterface({ input: child.stdout!, crlfDelay: Infinity });
       lines.on('line', line => {
         if (!line.startsWith('{')) return;
         try {
           const reply = JSON.parse(line);
+          if (projectCalls?.handle(reply)) return;
           if (ready.botCredentialProtocolVersion === 1 && options.botCredentials && (reply.type === 'bot-credential-request' || reply.type === 'bot-credential-cancel')) {
             if (closing || finished || typeof reply.id !== 'string' || !/^[a-f0-9-]{36}$/.test(reply.id)) return;
             if (reply.type === 'bot-credential-cancel') { credentialRequests.get(reply.id)?.abort(); return; }
@@ -354,6 +363,7 @@ export async function startProjectCli(options: {
       });
     }
     return { ready, closed, close, retired, workflowScheduleKey: transport?.getScheduleKey() ?? options.workflowScheduleKey,
+      dispatchProject: projectCalls?.request,
       botCredentialPreviewKey: ready.botCredentialPreviewVersion === 1 ? options.botCredentialPreviewKey : undefined,
       hostTurn: ready.hostConversationProtocolVersion !== 1 ? undefined : (entryId, input) => new Promise((resolve,reject) => {
         const id = globalThis.crypto.randomUUID(), line = JSON.stringify({ type:'host-turn', requestId:id, entryId, input });

@@ -138,6 +138,7 @@ export class ProjectDependencies implements DependencyManager {
       if (workspace !== this.current() || !latest.bindings.some(current => current.id === row.id)
         || digest(library(latest.history)) !== digest(entries)) return;
       return { bindingId: row.id, directory: target.display.directory, projectId: target.manifest.projectId,
+        version: digest([target.manifest,target.receipt]),
         exports: target.manifest.exports, grant };
     }
     return undefined;

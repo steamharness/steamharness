@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import {mkdir, readFile, symlink, writeFile} from 'node:fs/promises';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {execFileSync} from 'node:child_process';
+import {register} from 'tsx/esm/api';
+import {chromium} from '../upstream/vscode/node_modules/playwright/index.mjs';
+import {fixture} from './helpers/project-dependencies.mjs';
+
+register();
+const cleanup = [];
+const {root,workspace,caller,first,edit,manager:dependencies} = await fixture(fn=>cleanup.push(fn));
+process.env.HOME = process.env.USERPROFILE = root;
+process.env.STEAMHARNESS_CLI_AUTH_DIR = path.join(root,'auth');
+const {ProjectExecutionHost} = await import('../extensions/studio-workstation/src/project-execution-host.ts');
+const {startProjectCli,inspectProjectCli} = await import('../extensions/studio-workstation/src/workflow-cli-process.ts');
+const {ProjectProcessManager} = await import('../extensions/studio-workstation/src/workflow-process-client.ts');
+const {offlineModel} = await import('../../cli/src/__tests__/offline-model.ts');
+const model = await offlineModel('verified reply');
+const controller = new AbortController();
+const dataDir = workspace.runs;
+const manager = new ProjectProcessManager(dataDir,path.resolve(import.meta.dirname,'../extensions/studio-workstation/dist/workflow-process-service.cjs'));
+const clients = new Set();
+const released = process.argv.includes('--release');
+let browser, host;
+const launcher = {
+  inspect: ([directory],options) => inspectProjectCli(directory,process.execPath,options?.signal),
+  async start(project,surface,signal) {
+    const session = await startProjectCli({projectDir:project.folderPath,expectedProjectId:project.id,entryId:project.entryId,
+      dataDir,nodePath:process.execPath,surface,theme:'light',userSettings:model.settings,signal,
+      projectRoute:host.route(project,signal),managed:{manager,key:project.folderPath,entries:project.entries,release:released,sources:[project.folderPath]}});
+    clients.add(session);
+    return session;
+  },
+};
+const contract = {entries:{stock:{type:'workflow',allow:['call','start','read','stop']},
+  reviewer:{type:'bot',allow:['ask','send','read','stop']}, board:{type:'kanban',allow:['call','instances','invoke']}}};
+const version = JSON.parse(await readFile(new URL('../../core/package.json',import.meta.url),'utf8')).version;
+const workflow = body => `const approval=steamharness.createUserInputNode({name:'review',title:'Review',params:[{name:'note',type:'string',required:true}]});
+  const job=steamharness.defineProject({name:'checkStock',async run(input,context){${body}}});
+  export const executor=steamharness.defineExecutor({projectType:'workflow',defaultEntrypoint:'lookup',entrypoints:[
+    steamharness.defineEntrypoint({id:'lookup',title:'Check',workflow:job,params:[{name:'sku',flag:'--sku',type:'string',defaultValue:'A-17'}],
+    createInput:({paramValues})=>({errCode:0,errMessage:'',sku:paramValues.sku})})]});`;
+const bot = body=>`export const executor=steamharness.defineBot({engine:'llm',llm:{modelSource:'user-settings'},async prepareInput(input,context){${body}return input;}});`;
+const checks = `const target=context.entries.project('inventory');
+  const direct=await target.workflow('stock').call('lookup',{sku:'A-17'});
+  const board=await target.kanban('board').call('lookup',{sku:'A-17'});
+  const answer=await target.bot('reviewer').ask('review');
+  if(direct.stock!==24||board.stock!==24||answer.text!=='verified reply')throw new Error('Invalid project response: '+JSON.stringify({direct,board,answer}));`;
+try {
+  workspace.prepare();
+  for(const [item,provider] of [[caller,false],[first,true]]) {
+    const dir=item.directory;
+    await mkdir(path.join(dir,'node_modules/@steamharness'),{recursive:true});
+    await symlink(path.resolve(import.meta.dirname,'../../core'),path.join(dir,'node_modules/steamharness'),'junction');
+    await symlink(path.resolve(import.meta.dirname,'../../cli'),path.join(dir,'node_modules/@steamharness/cli'),'junction');
+    await writeFile(path.join(dir,'package.json'),JSON.stringify({name:'project-host-fixture',type:'module',version:'0.1.0',devDependencies:{steamharness:version,'@steamharness/cli':version}}));
+    const board = path.join(dir,'dist/steamharness/build/board');
+    await mkdir(board,{recursive:true});
+    await writeFile(path.join(board,'index.html'),'<html><head></head><body>Ready</body></html>');
+    await item.save({defaultEntry:'stock',release:{build:[process.execPath,'-e','process.exit(0)']},entries:[{entryId:'stock',name:'Stock',root:'.',type:'workflow',entry:'index.ts'},
+      {entryId:'reviewer',name:'Review',root:'.',type:'bot',entry:'bot.ts'},
+      {entryId:'board',name:'Board',root:'.',type:'kanban',businessMethods:{lookup:{entryId:'stock',entrypointId:'lookup'}}}],
+      ...(provider?{exports:contract}:{imports:{inventory:contract}})});
+    await writeFile(path.join(dir,'index.ts'),workflow(provider?`
+      if(context.entries.caller?.projectId!=='${caller.projectId}')throw new Error('Invalid project caller');
+      if(input.sku==='review')await steamharness.runNode(approval,input,context);
+      if(input.sku==='slow')await new Promise(resolve=>setTimeout(resolve,6000));
+      return {errCode:0,errMessage:'',stock:24};`:`${checks}
+      return steamharness.createOutputPayload({items:[{id:'check',title:'Check',contentType:'text',content:'verified all targets'}]});`));
+    await writeFile(path.join(dir,'bot.ts'),bot(provider?`if(context.entries.caller?.projectId!=='${caller.projectId}')throw new Error('Invalid caller');`:checks));
+    if (released) {
+      execFileSync(process.execPath,[path.resolve(import.meta.dirname,'../../cli/dist/index.js'),'release',dir,'--json'],{cwd:dir,stdio:['ignore','pipe','inherit']});
+      item.directory = path.join(dir,'dist/steamharness/release/project');
+      const move = record => record.uri === item.uri ? {...record,uri:pathToFileURL(item.directory).href} : record;
+      workspace.updateHistory(old=>({recent:old.recent.map(move),imported:old.imported.map(move)}));
+    }
+  }
+  assert.equal(await edit(first),true);
+  host = new ProjectExecutionHost(dependencies,launcher,async()=>true,controller.signal);
+  const inspection = await launcher.inspect([caller.directory]);
+  const source = inspection.projects.find(project=>project.entryId==='board');
+  assert.ok(source,JSON.stringify({errors:inspection.errors,entries:inspection.projects.map(item=>item.entryId)}));
+  const session = await launcher.start(source,'editor',controller.signal);
+  assert.ok(session.dispatchProject);
+  assert.equal(clients.size,1);
+  browser=await chromium.launch({headless:true,executablePath:process.env.STEAMHARNESS_TEST_CHROMIUM});
+  const page=await browser.newPage();
+  page.setDefaultTimeout(25_000);
+  const visit=async id=>{const url=new URL(session.ready.url);url.pathname=`/entries/${id}/`;await page.goto(url.href);};
+  await visit('board');
+  const api=fn=>page.frameLocator('#kanban-preview').locator('body').evaluate(fn);
+  const values=await api(async()=>{
+    const project=window.steamHarnessKanban.entries.project('inventory');
+    window.target=project;
+    const direct=await project.workflow('stock').call('lookup',{sku:'A-17'});
+    const board=await project.kanban('board').call('lookup',{sku:'A-17'});
+    const bot=await project.bot('reviewer').ask('hello');
+    return [direct.stock,board.stock,bot.text,await project.kanban('board').instances()];
+  });
+  assert.deepEqual(values,[24,24,'verified reply',[]]);
+  console.log('PASS Kanban to all three targets with on-demand managed CLIs');
+  const receipt = await api(async()=>{
+    const flow=window.target.workflow('stock');
+    const run=await flow.start('lookup',{sku:'review'},{requestId:'repeat'});
+    const repeated=await flow.start('lookup',{sku:'review'},{requestId:'repeat'});
+    const waiting=await run.wait();
+    return {id:run.id,same:run.id===repeated.id,status:waiting.status,count:(await flow.list()).total};
+  });
+  assert.equal(receipt.same,true);assert.equal(receipt.status,'waiting_for_input');assert.equal(receipt.count,1);
+  assert.equal(await api(async()=>{const flow=window.target.workflow('stock');const run=await flow.open((await flow.list()).runs[0].id);await run.stop();return (await run.snapshot()).status;}),'aborted');
+  console.log('PASS saved start, replay, native confirmation, reconnect and stop');
+  await visit('stock');
+  await page.locator('#workflow-form[aria-busy=false]').waitFor();
+  await page.locator('#run').click();
+  await page.locator('#run-output').filter({hasText:'verified all targets'}).waitFor();
+  console.log('PASS Workflow to all three targets');
+  await visit('reviewer');
+  await page.locator('#message').fill('verify');await page.locator('#message').press('Enter');
+  await page.getByText('verified reply',{exact:true}).first().waitFor();
+  console.log('PASS Bot to all three targets');
+  await visit('board');
+  await api(async()=>{
+    window.before=window.steamHarnessKanban.entries.project('inventory');
+    window.prior=(await window.before.workflow('stock').list()).runs[0].id;
+  });
+  assert.equal(await edit(),true);
+  assert.equal(await api(async()=>{try{await window.steamHarnessKanban.entries.project('inventory').bot('reviewer').list();}catch(error){return error.code;}}),'PROJECT_DEPENDENCY_UNBOUND');
+  assert.equal(await edit(first),true);
+  assert.equal(await api(async()=>{try{await window.before.workflow('stock').open(window.prior);}catch(error){return error.code;}}),'PROJECT_BINDING_CHANGED');
+  assert.deepEqual(await api(async()=>{
+    const target=window.steamHarnessKanban.entries.project('inventory');
+    return [(await target.workflow('stock').list()).total,(await target.bot('reviewer').list()).length];
+  }),[0,0]);
+  console.log('PASS live revocation, stale handles and isolated history',released?'release':'source');
+} finally {
+  await browser?.close();controller.abort();
+  await Promise.all([...clients].map(session=>session.close()));
+  await manager.stop(AbortSignal.timeout(10000));
+  await model.close();
+  for(const dispose of cleanup)await dispose();
+}

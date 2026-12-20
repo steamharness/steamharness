@@ -66,6 +66,11 @@ export class AggregateWebHostPool {
         },
         get botCredentialPreviewKey() { return released ? undefined : current.botCredentialPreviewKey; },
         closed, close: release, reconnect: () => current.reconnect(),
+        get dispatchProject(): WebSession['dispatchProject'] {
+          const dispatch = current.dispatchProject;
+          return released || !dispatch ? undefined : (request,signal) => request.entryId === project.entryId && !released
+            ? dispatch(request,signal) : Promise.reject(new Error('Invalid project target.'));
+        },
         get hostTurn(): WebSession['hostTurn'] {
           const call = current.hostTurn;
           return released || !call ? undefined : (entryId,input) => entryId === project.entryId ? call(entryId,input) : Promise.reject(new Error('Invalid host entry.'));
