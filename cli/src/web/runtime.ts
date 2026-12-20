@@ -118,7 +118,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
         const current = request.project as Project | undefined;
         const perform = async () => {
           if (!options.entryRuntime || !current || !call || typeof call.entryId !== 'string' || request.method !== 'run'
-            || !['bot','kanban','runs'].includes(call.action)
+            || !['bot','kanban','runs','project'].includes(call.action)
             || !call.input || typeof call.input !== 'object' || Array.isArray(call.input)) throw new Error('Entry control is unavailable.');
           const parent = runCancellation.get(String(request.runId))?.signal;
           parent?.throwIfAborted();
@@ -128,7 +128,9 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
             || current.entryId !== options.entryId || active.get(String(request.runId)) !== child || entryCalls.size >= 32 || entryCalls.has(message.id)) {
             throw Object.assign(new Error('Entry operation unavailable.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
           }
-          if (call.action === 'kanban') validateBoardOperation(call.entryId,call.input);
+          if (call.action === 'project') {
+            if (call.entryId !== call.input.entryId) throw new Error('Invalid project operation.');
+          } else if (call.action === 'kanban') validateBoardOperation(call.entryId,call.input);
           else if (call.action === 'bot') {
             validateBotOperation(call.input);
             if (current.entries.some(entry => entry.type === 'bot' && entry.entryId === call.entryId)) observed.add(call.entryId);

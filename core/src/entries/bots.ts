@@ -37,14 +37,12 @@ export interface EntryBotHost {
   present?(resource: BotTurn | BotReceipt): Promise<void>;
 }
 
-export function createBotEntry(manifest: ProjectManifest, entryId: string, identity: EntryCallIdentity, host?: EntryBotHost): EntryBotClient {
-  const target = selectProjectEntry(manifest,entryId);
-  if (target.type !== 'bot') throw new Error(`Entry "${entryId}" is not a Bot.`);
-  const sessionId = (id: string) => nativeId(id, `${manifest.projectId}:${entryId}`);
+export function createBotEntry(manifest: ProjectManifest, entryId: string, identity: EntryCallIdentity, host?: EntryBotHost, alias?:string, sequences = new Map<string,number>()): EntryBotClient {
+  if (!alias && selectProjectEntry(manifest,entryId).type !== 'bot') throw new Error(`Entry "${entryId}" is not a Bot.`);
+  const sessionId = (id: string) => nativeId(id, `${manifest.projectId}:${alias ? alias+':' : ''}${entryId}`);
   // A Workflow can replay from the beginning after native input. Reuse each
   // admission in that run, but never share the sequence with a new run or Bot turn.
   const replayable = manifest.entries.some(entry => entry.entryId === identity.sourceEntryId && entry.type === 'workflow');
-  const sequences = new Map<string,number>();
   const nextId = (operation: string, conversationId?: string) => {
     if (!replayable || !identity.sourceRunId) return randomUUID();
     const scope = JSON.stringify([identity.projectId,identity.sourceEntryId,identity.sourceRunId,entryId,operation,conversationId]);
@@ -60,7 +58,7 @@ export function createBotEntry(manifest: ProjectManifest, entryId: string, ident
     const abortSignal = combined(signal);
     abortSignal?.throwIfAborted();
     if (!host) throw Object.assign(new Error('Open this project in local CLI Web or Studio.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
-    const name = `entry:${entryId}:${input.action ?? input.type}`;
+    const name = `entry:${alias ? alias+':' : ''}${entryId}:${input.action ?? input.type}`;
     const permission = identity.toolPermissions?.getTool(name);
     if (permission?.enabled === false) throw new Error('The caller disabled this Bot operation.');
     if (permission) await identity.toolPermissions!.requireToolApproval({name,arguments:structuredClone(input)});

@@ -22,9 +22,9 @@ export interface EntryKanbanClient extends KanbanOperations {
 const unavailable = () => Object.assign(new Error('Open this project in local CLI Web or Studio.'), {code:'ENTRY_RUNTIME_UNAVAILABLE'});
 const unknownMethod = () => Object.assign(new Error('The Kanban does not declare this method.'), {code:'KANBAN_METHOD_UNAVAILABLE'});
 
-export function createEntryKanban(manifest: ProjectManifest, entryId: string, identity: EntryCallIdentity, host?: EntryKanbanHost): EntryKanbanClient {
-  const target = selectProjectEntry(manifest, entryId);
-  if (target.type !== 'kanban') throw new Error(`Entry "${entryId}" is not a Kanban.`);
+export function createEntryKanban(manifest: ProjectManifest, entryId: string, identity: EntryCallIdentity, host?: EntryKanbanHost, alias?:string): EntryKanbanClient {
+  const target = alias ? undefined : selectProjectEntry(manifest, entryId);
+  if (target && target.type !== 'kanban') throw new Error(`Entry "${entryId}" is not a Kanban.`);
   const request = async (action: string, payload: object, signal?: AbortSignal) => {
     const input = {entryId, action, ...structuredClone(payload)} as Record<string, unknown>;
     validateBoardOperation(entryId, input);
@@ -32,9 +32,9 @@ export function createEntryKanban(manifest: ProjectManifest, entryId: string, id
     abortSignal?.throwIfAborted();
     if (!host) throw unavailable();
     const method = String(input.method ?? action);
-    const mapping = action === 'call' || action === 'describe' ? target.businessMethods?.[method] : undefined;
-    if ((action === 'call' || action === 'describe') && (!mapping || !Object.hasOwn(target.businessMethods!,method))) throw unknownMethod();
-    const names = [`entry:${entryId}:${method}`];
+    const mapping = action === 'call' || action === 'describe' ? target?.businessMethods?.[method] : undefined;
+    if (target && (action === 'call' || action === 'describe') && (!mapping || !Object.hasOwn(target.businessMethods!,method))) throw unknownMethod();
+    const names = [`entry:${alias ? alias+':' : ''}${entryId}:${method}`];
     if (mapping) names.push(`entry:${mapping.entryId}:${mapping.entrypointId}`);
     for (const name of names) {
       abortSignal?.throwIfAborted();

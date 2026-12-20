@@ -345,7 +345,7 @@ export class BrowserConnection {
         : ['bot-credential-input', 'bot-credentials-manage'].includes(message.type) ? 310_000
         : ['project-server-check', 'project-reload'].includes(message.type) ? 180_000
         : ['kanban-bridge', 'resource-bridge'].includes(message.type) && message.call?.operation?.startsWith('files.') ? 125_000
-        : ['kanban-native','kanban-workflow-native','kanban-board'].includes(message.type) || message.type === 'kanban-bridge' && ['entries.workflow','entries.kanban','conversations.viewMessage'].includes(message.call?.operation) ? AGENT_COMMAND_REQUEST_TIMEOUT_MS
+        : ['kanban-native','kanban-workflow-native','kanban-board'].includes(message.type) || message.type === 'kanban-bridge' && ['entries.project','entries.workflow','entries.kanban','conversations.viewMessage'].includes(message.call?.operation) ? AGENT_COMMAND_REQUEST_TIMEOUT_MS
         : control || ['send', 'agent-command', 'queue-promote', 'queue-remove'].includes(message.type) ? AGENT_COMMAND_REQUEST_TIMEOUT_MS : 60_000;
       for (let attempt = 0; ; attempt++) {
         let response: Response, reply: Message;

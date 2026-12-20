@@ -1,5 +1,5 @@
 import { compareProjectCapabilities, createProjectLookup, type DependencyOperation, type ImportedProject,
-  type ProjectCapabilities, type ProjectEntry, type ProjectManifest } from "@steamharness/project-manifest";
+  type ProjectCapabilities, type ProjectEntry, type ProjectManifest, type ProjectOperation, type ProjectResult, projectError } from "@steamharness/project-manifest";
 import type { AccessActor } from "@steamharness/project-access";
 import type { ToolPermissionContext } from "../tool-permissions/index";
 import { currentBotRequestId } from '../agent/bot-lifecycle';
@@ -14,7 +14,7 @@ export * from "@steamharness/project-manifest";
 export { readProjectDeclarationFromDirectory, readProjectDeclarationFromDirectorySync, readProjectDocument, readProjectDocumentSync, resolveProjectEntry, resolveProjectEntrySync, readProjectManifestFromDirectory, readProjectManifestFromDirectorySync, type ResolvedProjectEntry } from "@steamharness/project-manifest/node";
 
 export interface EntryOperation { id: string; title?: string; description?: string }
-export interface EntryCallSource { entryId: string; conversationId?: string; runId?: string }
+export interface EntryCallSource { projectId?: string; entryId: string; conversationId?: string; runId?: string }
 export interface EntryCallIdentity {
   actor: AccessActor;
   projectId: string;
@@ -34,12 +34,52 @@ export interface EntryHosts {
 export type EntryProject = ImportedProject<Omit<EntryBotClient,'tools'>,Omit<EntryRunClient,'tools'>,Omit<EntryKanbanClient,'tools'>>;
 
 /** Host-only adapter. Resolve on every operation; returned handles must remain bound to that grant. */
-export interface EntryProjectHost {
+export type EntryProjectHost = {
+  request(operation: ProjectOperation, caller: EntryCallIdentity): Promise<ProjectResult>;
+} | {
   resolve(alias:string, caller:EntryCallIdentity): Promise<{
     exports: ProjectCapabilities;
     grant: ProjectCapabilities;
     invoke(operation:DependencyOperation,args:unknown[]):Promise<unknown>;
   } | undefined>;
+}
+
+/** Clients and callbacks stay in the caller. Only validated operations go over IPC. */
+function projectClients(manifest: ProjectManifest, identity: EntryCallIdentity, host: Extract<EntryProjectHost,{request:unknown}>) {
+  type Client = EntryBotClient | EntryRunClient | EntryKanbanClient;
+  const clients = new WeakMap<object,Map<string,Client>>();
+  const replay = new Map<string,Map<string,number>>();
+  return async (op:DependencyOperation,args:unknown[],selection:{bindingId?:string}) => {
+    const {alias,entryId,type:kind} = op, key = `${alias}:${entryId}`;
+    const selected = clients.get(selection) ?? new Map<string,Client>();
+    clients.set(selection,selected);
+    let client = selected.get(key);
+    if (!client) {
+      const counters = replay.get(key) ?? new Map<string,number>();
+      replay.set(key,counters);
+      const transport = {
+        async invoke(id:string,input:Record<string,unknown>,caller:EntryCallIdentity) {
+          if (id !== entryId) throw projectError('PROJECT_CAPABILITY_DENIED');
+          const result = await host.request({alias,entryId,kind,input,bindingId:selection.bindingId},caller);
+          if (!result?.bindingId || selection.bindingId && result.bindingId !== selection.bindingId) throw projectError('PROJECT_BINDING_CHANGED');
+          selection.bindingId = result.bindingId;
+          return result.value;
+        },
+        observe(_id:string,refresh:()=>void) {
+          const timer = setInterval(refresh,350);
+          timer.unref?.();
+          return () => clearInterval(timer);
+        },
+      };
+      // Give foreign handles a distinct reference owner. They must never present a local namesake.
+      const scope:EntryCallIdentity = {...identity};
+      client = kind === 'bot' ? createBotEntry(manifest,entryId,scope,transport,alias,counters)
+        : kind === 'workflow' ? createRunEntry(manifest,entryId,scope,transport,alias,counters)
+        : createEntryKanban(manifest,entryId,scope,transport,alias);
+      selected.set(key,client);
+    }
+    return Reflect.apply(Reflect.get(client,op.method),client,args);
+  };
 }
 export interface EntriesContext {
   /** Trusted immediate caller of this operation, never supplied in business arguments. */
@@ -56,7 +96,7 @@ export function createEntriesContext(manifest: ProjectManifest, identity: EntryC
   const runClients = new Map<string, EntryRunClient>();
   return {
     caller: caller && Object.freeze({ ...caller }),
-    project: createProjectLookup(manifest.imports,'executor',projects && (async (operation,args) => {
+    project: createProjectLookup(manifest.imports,'executor',projects && 'request' in projects ? projectClients(manifest,identity,projects) : projects && (async (operation,args) => {
       const caller = {...identity,sourceRunId:currentBotRequestId(identity.projectId,identity.sourceEntryId) ?? identity.sourceRunId};
       caller.abortSignal?.throwIfAborted();
       const target = await projects.resolve(operation.alias,caller);

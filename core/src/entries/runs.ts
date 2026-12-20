@@ -18,9 +18,8 @@ export interface EntryRunClient extends RunOperations {
   tools(bindings: Record<string,Binding>): Promise<AgentTool[]>;
 }
 
-export function createRunEntry(manifest: ProjectManifest, entryId: string, identity: EntryCallIdentity, host?: EntryRunHost): EntryRunClient {
-  const target = selectProjectEntry(manifest,entryId);
-  if (target.type !== 'workflow') throw new Error(`Entry "${entryId}" is not a Workflow.`);
+export function createRunEntry(manifest: ProjectManifest, entryId: string, identity: EntryCallIdentity, host?: EntryRunHost, alias?:string, sequences = new Map<string,number>()): EntryRunClient {
+  if (!alias && selectProjectEntry(manifest,entryId).type !== 'workflow') throw new Error(`Entry "${entryId}" is not a Workflow.`);
   const invalid = () => new Error('Invalid Workflow operation.');
   const invoke = async (data: Record<string,unknown>, signal?: AbortSignal) => {
     const input = structuredClone(Object.fromEntries(Object.entries(data).filter(([,v]) => v !== undefined)));
@@ -29,7 +28,7 @@ export function createRunEntry(manifest: ProjectManifest, entryId: string, ident
     const abortSignal = signal && identity.abortSignal ? AbortSignal.any([signal,identity.abortSignal]) : signal ?? identity.abortSignal;
     abortSignal?.throwIfAborted();
     if (!host) throw Object.assign(new Error('Open this project in local CLI Web or Studio.'),{code:'ENTRY_RUNTIME_UNAVAILABLE'});
-    const name = `entry:${entryId}:${input.entrypointId ?? input.action}`;
+    const name = `entry:${alias ? alias+':' : ''}${entryId}:${input.entrypointId ?? input.action}`;
     const policy = identity.toolPermissions?.getTool(name);
     if (policy?.enabled === false) throw new Error('The caller disabled this entry operation.');
     if (policy && input.action !== 'describe') await identity.toolPermissions!.requireToolApproval({name,arguments:structuredClone(input)});
@@ -49,7 +48,6 @@ export function createRunEntry(manifest: ProjectManifest, entryId: string, ident
   const {list,start,open} = client();
   // Resuming after native input replays the parent's code. Only saved starts have a durable receipt.
   const replay = identity.sourceRunId && manifest.entries.some(entry => entry.entryId === identity.sourceEntryId && entry.type === 'workflow');
-  const sequences = new Map<string,number>();
   return Object.freeze({list,open,
     start(operation,params,options) {
       if (!replay || options?.requestId !== undefined) return start(operation,params,options);

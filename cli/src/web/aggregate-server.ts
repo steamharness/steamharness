@@ -3,8 +3,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
-import { selectProjectEntry } from '@steamharness/project-manifest';
-import { readProjectManifestFromDirectory } from '@steamharness/project-manifest/node';
+import { authorizeProjectOperation, projectError, PROJECT_UUID_PATTERN, selectProjectEntry, type ProjectDispatch, type ProjectOperation } from '@steamharness/project-manifest';
+import { nativeBotId, readProjectManifestFromDirectory } from '@steamharness/project-manifest/node';
 import { startEntryWebServer, type WebOptions } from './server';
 import type { Project } from './workflow-types';
 import { t } from './localization';
@@ -12,7 +12,13 @@ import { sharedWebLogin } from './account-auth';
 import type { AggregateEntryCall } from './entry-conversations';
 import { studioPreviewMount } from './studio-preview-mount';
 import { BoardViews } from './board-views';
-import { validateBotOperation, validateRunOperation } from '@steamharness/kanban-project';
+import { validateBoardOperation, validateBotOperation, validateRunOperation } from '@steamharness/kanban-project';
+
+function validateOperation({kind, entryId, input}: ProjectOperation) {
+  if (kind === 'bot') validateBotOperation(input);
+  else if (kind === 'workflow') validateRunOperation(entryId,input);
+  else validateBoardOperation(entryId,input);
+}
 
 type EntryHost = Awaited<ReturnType<typeof startEntryWebServer>>;
 const escape = (value: string) => value.replace(/[&<>"']/g, value => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[value]!));
@@ -49,7 +55,29 @@ export async function startAggregateWebServer(options: WebOptions) {
     if (closing || replacing) throw new Error('The aggregate execution host changed.');
     call.abortSignal?.throwIfAborted();
     if (call.projectId !== manifest.projectId) throw new Error("The aggregate project identity changed.");
+    if (call.dependency && call.viaBoard && call.action === 'workflow-control') {
+      const runtime = entries.get(call.entryId);
+      if (!runtime || call.input.action !== 'call' || call.entryChain!.length >= 16) throw projectError('PROJECT_CAPABILITY_DENIED');
+      return trackCall(()=>runtime.invokeEntry({...call,entryChain:[...call.entryChain!,call.viaBoard!]}));
+    }
     const source = selectProjectEntry(manifest, call.sourceEntryId);
+    if (call.action === 'project') {
+      if (!options.projectRoute || options.remoteViewer || options.host?.assistant || folderBot || call.readOnly || source.webApp
+        || (source.type !== 'kanban' && (!call.sourceRunId || !call.sourceConversationId))) throw projectError('PROJECT_DEPENDENCY_UNBOUND');
+      const {alias,kind,entryId,bindingId} = call.input as unknown as ProjectOperation;
+      const input = structuredClone(call.input.input) as Record<string,unknown>;
+      const request = {alias,kind,entryId,input,bindingId};
+      const required = typeof alias === 'string' && manifest.imports && Object.hasOwn(manifest.imports,alias) ? manifest.imports[alias] : undefined;
+      authorizeProjectOperation(request,required,required);
+      if (source.type === 'kanban' && kind === 'bot' && input.type !== 'list') {
+        const id = nativeBotId(input.sessionId as string,`${manifest.projectId}:${alias}:${entryId}`);
+        input.sessionId = id;
+        if (input.requestId !== undefined) input.requestId = nativeBotId(input.requestId as string,id);
+      }
+      validateOperation(request);
+      return trackCall(()=>options.projectRoute!({...request,sourceEntryId:source.entryId, sourceRunId:call.sourceRunId,
+        sourceConversationId:call.sourceConversationId,entryChain:call.entryChain ?? []},call.abortSignal ?? new AbortController().signal));
+    }
     const target = selectProjectEntry(manifest, call.entryId);
     const fromExecutor = source.type === 'bot' || source.type === 'workflow';
     if ((call.action === 'kanban' || call.action === 'runs' || call.action === 'bot') && (!fromExecutor || call.readOnly || options.remoteViewer || !call.sourceRunId || !call.sourceConversationId)) {
@@ -223,6 +251,21 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
   return {
     origin, url:`${origin}/entries/${selectedId}/#session=${credentials.capability}`,
     invokeEntry,
+    // Private host endpoint. No HTTP route accepts a grant or a source identity.
+    async dispatchProject(request:ProjectDispatch,signal:AbortSignal) {
+      signal.throwIfAborted();
+      const {entryId,kind,input,sourceProjectId,bindingId,entryChain,sourceEntryId,sourceConversationId,sourceRunId} = request;
+      if (closing || replacing || options.remoteViewer || options.host?.assistant || folderBot || manifest.projectId !== request.projectId
+        || !PROJECT_UUID_PATTERN.test(bindingId) || !PROJECT_UUID_PATTERN.test(sourceProjectId) || !Array.isArray(entryChain)
+        || !entryChain.length || entryChain.length > 16) throw projectError('PROJECT_CAPABILITY_DENIED');
+      authorizeProjectOperation(request,request.grant,manifest.exports);
+      validateOperation(request);
+      const target = selectProjectEntry(manifest,entryId), runtime = entries.get(entryId);
+      if (!runtime || target.type !== kind || target.webApp || runtime.project.id !== request.projectId) throw projectError('PROJECT_HOST_UNAVAILABLE');
+      return trackCall(()=>runtime.invokeEntry({projectId:manifest.projectId,sourceEntryId,sourceConversationId,sourceRunId,entryId,
+        action:kind === 'workflow' ? 'workflow-control' : kind, input,entryChain,dependency:{sourceProjectId,bindingId},
+        actor:{isSystemAdmin:false},abortSignal:signal}));
+    },
     hostTurn: async (entryId: string, input: Record<string, unknown>) => {
       const target = entries.get(entryId);
       if (closing || replacing || !target || selectProjectEntry(manifest,entryId).type !== 'bot') throw new Error('Conversation entry unavailable.');

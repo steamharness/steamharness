@@ -1,0 +1,80 @@
+import type { DependencyOperation } from '@steamharness/project-manifest';
+import type { createRunClients } from './workflow';
+import type { createBoardClients } from './boards';
+import type { createBoardBot, createBotClients, botTurn } from './bots';
+
+/** Serialized in a local board. Only structured operations cross the bridge, never session URLs. */
+export function createDependencyClients(request:(operation:string,input:Record<string,unknown>)=>Promise<any>, invalid:()=>Error,
+  runs:typeof createRunClients, boards:typeof createBoardClients, bots:typeof createBotClients,
+  boardBot:typeof createBoardBot, turn:typeof botTurn) {
+  const clients = new WeakMap<object,Map<string,object>>();
+  const lifetime = new AbortController();
+  window.addEventListener('pagehide',()=>lifetime.abort(),{once:true});
+  function create({alias,entryId,type:kind}:DependencyOperation,scope:{bindingId?:string}) {
+    const invoke = async (input:Record<string,unknown>) => {
+      lifetime.signal.throwIfAborted();
+      const result = await request('entries.project',{alias,entryId,kind,bindingId:scope.bindingId,
+        input:Object.fromEntries(Object.entries(input).filter(([,value])=>value!==undefined))});
+      if (!result?.bindingId || scope.bindingId && scope.bindingId !== result.bindingId) throw invalid();
+      scope.bindingId = result.bindingId;
+      return result.value;
+    };
+    const observe = (_id:string,refresh:()=>void) => {
+      const timer = window.setInterval(refresh,400);
+      const stop = () => { window.clearInterval(timer); lifetime.signal.removeEventListener('abort',stop); };
+      lifetime.signal.addEventListener('abort',stop,{once:true});
+      return stop;
+    };
+    const unsupported = async () => { throw Object.assign(new Error('Cross-project views are unavailable.'),{code:'PROJECT_HOST_UNAVAILABLE'}); };
+    if (kind === 'workflow') return {...runs((_,input)=>invoke(input),invalid,observe).workflow(entryId),mount:unsupported};
+    if (kind === 'kanban') return {...boards((_,input)=>invoke(input),invalid).kanban(entryId),mount:unsupported};
+    const client = bots({request:()=>invoke({type:'list'}),connect(target,receive,error,invalidate) {
+      let id = target.conversationId, revision = 0, closed = false, busy = false;
+      let dispose: (()=>void) | undefined;
+      const update = async (input:Record<string,unknown>) => {
+        const sequence = ++revision;
+        const result = await invoke(input);
+        if (result.state && !closed && sequence === revision) { id = result.state.conversationId; receive({...result.state,revision}); }
+        return result;
+      };
+      return {
+        async start() {
+          if (target.submit) throw invalid();
+          await update({type:target.existingOnly?'snapshot':'open',sessionId:id});
+          if (target.draft !== undefined) await update({type:'draft',sessionId:id,text:target.draft});
+          if (!closed) dispose = observe(entryId,()=>{
+            if (busy || closed) return;
+            busy = true;
+            void update({type:'snapshot',sessionId:id}).catch(reason=>{ if(!closed){error(reason);invalidate();} }).finally(()=>{busy=false;});
+          });
+        },
+        close() { closed = true; dispose?.(); }, mount:unsupported,
+        async command({trigger:_,...message}) {
+          if (message.type === 'view-select') return (await update({type:message.create?'open':'snapshot',sessionId:message.id})).replies;
+          if (message.type === 'view-turn') {
+            const {state} = await update(message.stop ? {type:'stop',sessionId:id,requestId:message.requestId} : {type:'snapshot',sessionId:id});
+            return [{type:'bot-turn',value:turn(state,String(message.requestId))}];
+          }
+          return (await update(message)).replies;
+        },
+      };
+    }}).bot(entryId);
+    const bot = boardBot(entryId,client,turn);
+    return {...bot,async ask(text:string,options:Parameters<typeof bot.ask>[1]={}) {
+      options.signal?.throwIfAborted();
+      const {state,replies} = await invoke({type:'ask',sessionId:options.conversationId ?? crypto.randomUUID(),
+        requestId:options.requestId ?? crypto.randomUUID(),params:options.params ?? {},text,mode:'followUp'});
+      const requestId = replies[0].nativeRequestId ?? replies[0].requestId;
+      const receipt = await bot.reconnect({conversationId:state.conversationId,requestId});
+      return receipt.wait({signal:options.signal});
+    }};
+  }
+  return (operation:DependencyOperation,args:unknown[],scope:{bindingId?:string}) => {
+    const key = operation.entryId;
+    const selected = clients.get(scope) ?? new Map<string,object>();
+    clients.set(scope,selected);
+    let client = selected.get(key);
+    if (!client) { client = create(operation,scope); selected.set(key,client); }
+    return Reflect.apply(Reflect.get(client,operation.method),client,args);
+  };
+}

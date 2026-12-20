@@ -306,7 +306,7 @@ export class ConversationController {
     if (!this.sessions.some((entry) => entry.id === id)) { return; }
     this.activeId = id; this.changed(); await this.persist();
   }
-  async navigate(id: string, updates: ConversationDraftUpdate[], select = true, origin?: ConversationSession['origin']): Promise<void> {
+  async navigate(id: string, updates: ConversationDraftUpdate[], select = true, origin?: ConversationSession['origin'], dependencyBinding?:string): Promise<void> {
     const known = new Set(this.sessions.map(entry => entry.id));
     for (const update of updates) {
       if (!known.has(update.id) && !update.create) { throw new Error(t("Conversation no longer exists.")); }
@@ -316,7 +316,7 @@ export class ConversationController {
     for (const update of updates) {
       let entry = this.sessions.find(entry => entry.id === update.id);
       // Client-assigned IDs make recovery safe when a navigation response was lost.
-      if (!entry) { entry = { ...this.blank(update.id), ...(origin && { origin }) }; this.sessions.push(entry); }
+      if (!entry) { entry = { ...this.blank(update.id), ...(origin && { origin }), ...(dependencyBinding && {dependencyBinding}) }; this.sessions.push(entry); }
       entry.draft = { ...update.draft, attachments: [...update.draft.attachments] };
     }
     if (select) this.activeId = id;

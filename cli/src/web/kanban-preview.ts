@@ -54,9 +54,9 @@ export class KanbanPreview {
       if (this.embedded && asset === this.artifact.entry) {
         // Opaque ancestors cannot match 'self'. Only a one-use sandbox navigation may load this document.
         headers['Content-Security-Policy'] = `${createKanbanContentSecurityPolicy(this.nonce)}; sandbox allow-scripts; form-action 'none'`;
-        return {headers, content: injectKanbanBridge(await readFile(canonical, 'utf8'), this.configuration(), this.nonce, this.embedded, this.imports)};
+        return {headers, content: injectKanbanBridge(await readFile(canonical, 'utf8'), this.configuration(), this.nonce, this.embedded, this.imports, true)};
       }
-      return { headers, content: asset === this.artifact.entry ? injectKanbanBridge(injectTheme(await readFile(canonical, 'utf8'), this.nonce), this.configuration(), this.nonce, undefined, this.imports) : await readFile(canonical) };
+      return { headers, content: asset === this.artifact.entry ? injectKanbanBridge(injectTheme(await readFile(canonical, 'utf8'), this.nonce), this.configuration(), this.nonce, undefined, this.imports, true) : await readFile(canonical) };
     } catch { return; }
   }
 }

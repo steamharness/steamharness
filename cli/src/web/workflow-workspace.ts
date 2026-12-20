@@ -13,7 +13,7 @@ export interface Draft {
 }
 export interface RunRecord {
   schedule?: import('steamharness').ScheduleSourceMetadata;
-  entryRequest?: { sourceEntryId: string; conversationId?: string; runId?: string; requestId: string; signature: string; entryChain?: string[] };
+  entryRequest?: { sourceEntryId: string; projectId?:string; bindingId?:string; conversationId?: string; runId?: string; requestId: string; signature: string; entryChain?: string[] };
   entryCards?: OutputItem[];
   id: string;
   scopeId: string;

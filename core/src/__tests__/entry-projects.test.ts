@@ -15,6 +15,27 @@ const manifest:ProjectManifest = {projectId:crypto.randomUUID(),name:'Project',d
 ],imports:{tools:contract}};
 const identity:EntryCallIdentity = {projectId:manifest.projectId,sourceEntryId:'render',actor:{userId:'alice',isSystemAdmin:false},sourceRunId:'run'};
 
+test('wire clients preserve handles locally, pin their binding and never send caller-supplied identity',async()=>{
+  const requests:unknown[]=[];
+  let bindingId='original';
+  const entries = createEntriesContext(manifest,identity,{projects:{async request(operation,caller){
+    requests.push(operation);
+    assert.equal(caller.sourceEntryId,'render');
+    return {bindingId,value:{id:'child',status:'running'}};
+  }}});
+  const handle=await entries.project('tools').workflow('render').start('work');
+  assert.equal(handle.id,'child');
+  assert.equal((await handle.snapshot()).status,'running');
+  assert.deepEqual(requests[1],{bindingId,kind:'workflow',entryId:'render',alias:'tools',input:{action:'snapshot',runId:'child',entryId:'render'}});
+  bindingId='replacement';
+  await assert.rejects(handle.snapshot(),{code:'PROJECT_BINDING_CHANGED'});
+  const next=await entries.project('tools').workflow('render').start('work');
+  assert.equal((requests[3] as any).bindingId,undefined);
+  assert.notEqual((requests[3] as any).input.requestId,(requests[0] as any).input.requestId);
+  next.dispose();
+  handle.dispose();
+});
+
 test('import lookup never falls through to local entries, tools, or transitive dependencies',async()=>{
   const source = structuredClone(manifest);
   const entries = createEntriesContext(source,identity,{runs:{observe:()=>()=>{},invoke:async()=> 'local'}});

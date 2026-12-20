@@ -189,6 +189,7 @@ export class Controller {
         runId: record.id, toolPermissionPolicies: record.policies,
         entryChain: record.entryRequest?.entryChain,
         entryCall: record.entryRequest ? { entryId: record.entryRequest.sourceEntryId,
+          ...(record.entryRequest.projectId && {projectId:record.entryRequest.projectId}),
           conversationId:record.entryRequest.conversationId,runId:record.entryRequest.runId } : undefined,
         resolvedInputs: [...record.resolvedInputs, ...(record.submittingInput ? [record.submittingInput] : [])],
         resumeAfterRequestId: record.submittingInput?.requestId,

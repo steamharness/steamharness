@@ -392,6 +392,9 @@ try {
         entryBotHost: request.allowEntryCalls === true ? entryBotHost : undefined,
         entryKanbanHost: request.allowEntryCalls === true ? entryKanbanHost : undefined,
         entryRunHost: request.allowEntryCalls === true ? entryRunHost : undefined,
+        entryProjectHost: request.allowEntryCalls === true ? {
+          request: (operation, identity) => invokeEntry(operation.entryId, 'project', operation, identity),
+        } : undefined,
         entryCall: request.entryCall,
         readOnly: request.readOnly === true,
         expectedBotEngine: request.project.conversation?.engine,

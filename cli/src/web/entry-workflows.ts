@@ -6,6 +6,7 @@ import type { Controller } from './workflow-controller';
 import type { RunRecord } from './workflow-workspace';
 import type { Runtime, Project, ParamState } from './workflow-types';
 import { readEntrypointOutput } from 'steamharness';
+import { projectError } from '@steamharness/project-manifest';
 import { projectParamsToMcpJsonSchema, type McpParamDefinition } from '@steamharness/workflow-mcp';
 
 /** Both calls and durable runs obey the target's declared form, never a caller-provided argv. */
@@ -37,27 +38,30 @@ export class EntryWorkflows {
     return {description:entry.description || entry.title || entry.id,inputSchema:schema};
   }
   async invoke(input: Record<string, unknown>, sourceEntryId: string, readOnly = false, signal?: AbortSignal,
-    source?: {conversationId?:string;runId?:string}, entryChain?: string[]): Promise<unknown> {
+    source?: {conversationId?:string;runId?:string;projectId?:string}, entryChain?: string[], bindingId?:string): Promise<unknown> {
     signal?.throwIfAborted();
     validateWorkflowCall(input);
     if (input.entryId !== this.project.entryId) throw new Error('Workflow entry identity changed.');
     if (readOnly && !['list', 'snapshot', 'page', 'timeline', 'file'].includes(String(input.action))) throw new Error('Read-only views cannot control a Workflow.');
     if (input.action === 'list') {
       const offset = Number(input.offset ?? 0), limit = Number(input.limit ?? 50);
-      return { runs: this.controller.runs.slice(offset, offset + limit).map(run => this.summary(run)), total: this.controller.runs.length,
-        activeRunId: this.controller.occupied?.id, nextOffset: offset + limit < this.controller.runs.length ? offset + limit : undefined };
+      const runs = bindingId ? this.controller.runs.filter(run=>run.entryRequest?.bindingId === bindingId) : this.controller.runs;
+      const active = this.controller.occupied;
+      return { runs: runs.slice(offset, offset + limit).map(run => this.summary(run)), total: runs.length,
+        activeRunId: active && (!bindingId || active.entryRequest?.bindingId === bindingId) ? active.id : undefined,
+        nextOffset: offset + limit < runs.length ? offset + limit : undefined };
     }
     if (input.action === 'start' || input.action === 'call') {
       const requestId = String(input.requestId), entrypointId = String(input.entrypointId), params = input.params as Record<string, unknown>;
       if (!this.project.entrypoints.some(entry => entry.id === entrypointId)) throw new Error('Unknown Workflow operation.');
       const signature = createHash('sha256').update(JSON.stringify([entrypointId, Object.entries(params).sort(([a], [b]) => a.localeCompare(b)), input.title ?? null])).digest('hex');
-      const key = JSON.stringify([sourceEntryId,source?.conversationId,input.action,requestId]);
+      const key = JSON.stringify([bindingId,sourceEntryId,source?.conversationId,input.action,requestId]);
       const pending = this.pending.get(key);
       if (pending) {
         if (pending.signature !== signature) throw new Error('Request id already has different parameters.');
         return pending.result;
       }
-      const existing = input.action === 'start' && this.controller.runs.find(run => run.entryRequest?.sourceEntryId === sourceEntryId
+      const existing = input.action === 'start' && this.controller.runs.find(run => run.entryRequest?.sourceEntryId === sourceEntryId && run.entryRequest.bindingId === bindingId
         && run.entryRequest.conversationId === source?.conversationId && run.entryRequest.requestId === requestId);
       if (existing) { if (existing.entryRequest!.signature !== signature) throw new Error('Request id already has different parameters.'); return this.summary(existing); }
       const result = (async () => {
@@ -74,12 +78,13 @@ export class EntryWorkflows {
           return readEntrypointOutput(report.result?.data ?? report.output);
         }
         return this.summary(await this.controller.start({ entrypointId, params: prepared.params, states: prepared.states,
-          title: input.title as string | undefined, inputMode: 'form', entryRequest: { sourceEntryId, ...source, requestId, signature, entryChain } },signal));
+          title: input.title as string | undefined, inputMode: 'form', entryRequest: { sourceEntryId, ...source, requestId, signature, entryChain, ...(bindingId && {bindingId}) } },signal));
       })();
       this.pending.set(key, { signature, result });
       try { return await result; } finally { this.pending.delete(key); }
     }
     const run = this.controller.runs.find(run => run.id === input.runId);
+    if (bindingId && run?.entryRequest?.bindingId !== bindingId) throw projectError('PROJECT_HISTORY_DENIED');
     if (!run) throw new Error('Run no longer exists.');
     if (input.action === 'snapshot') return this.summary(run);
     if (input.action === 'stop') {

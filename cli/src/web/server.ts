@@ -50,6 +50,7 @@ import { readConversationImage } from './conversation-images';
 import { projectMentionFiles } from './mention-files';
 import { importDroppedEntries, resolveDroppedPaths } from './dropped-paths';
 import { defaultServerUrl } from '../service-url';
+import { projectError } from '@steamharness/project-manifest';
 import { projectServerBrowserLink } from './project-server-link';
 import { botMemoryDirectoryError, botMemoryDirectoryScope, createWebBotMemoryDirectories, runtimeDataDirectory } from './project-data-directory';
 import { readFolderBotProfile } from './folder-bot-profile';
@@ -73,6 +74,7 @@ export interface WebOptions { entryId?: string; accountKey?: string; workdir?: s
 }; projectDir: string; port?: number; dataDir?: string; theme?: 'auto' | 'light' | 'dark'; runtime?: Runtime; runtimePersistence?: RuntimePersistence; runtimePersistenceForEntry?(entryId: string): RuntimePersistence; host?: WebHostConfiguration; initialPlatform?: PlatformConnections;
   remoteViewer?: { userId: string; serverUrl: string; credentialOperations?: readonly BotCredentialUseOperation[] };
   botCredentialHost?: BotCredentialHost;
+  projectRoute?: import('@steamharness/project-manifest').ProjectRoute;
   onWebAppConfigurationChanged?(entryId: string, configuration: { id: string; name: string; params: Record<string, unknown> }): void;
   onWebAppLogin?(entryId: string, configuration: { id: string; name: string; params: Record<string, unknown> }): void;
 }
@@ -190,6 +192,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     },
     kanbanBridge: async (source, call, abortSignal, viaBoard) => {
       if (call.operation === 'entries.list') return (options.mount?.catalog() as { entries?: unknown[] } | undefined)?.entries ?? [];
+      if (call.operation === 'entries.project' && options.mount?.invokeEntry && source.id === project.id && source.entryId === project.entryId
+        && source.projectType === 'kanban' && !source.kanban?.webApp && !options.remoteViewer && !options.host?.assistant) {
+        return options.mount.invokeEntry({ entryId:String(call.input.entryId),projectId:source.id,sourceEntryId:source.entryId,
+          action:'project',input:call.input,actor:{userId:account.user?.userId,isSystemAdmin:false},abortSignal });
+      }
       if (call.operation === 'entries.workflow' || call.operation === 'conversations.list') {
         if (!options.mount?.invokeEntry || source.id !== project.id || source.folderPath !== project.folderPath) throw Object.assign(new Error('A local aggregate execution host is required.'), { code: 'ENTRY_RUNTIME_UNAVAILABLE' });
         return options.mount.invokeEntry({ entryId: String(call.input.entryId), viaBoard,
@@ -1603,7 +1610,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     }) satisfies OpenRunView,
     invokeEntry: async (call: AggregateEntryCall): Promise<unknown> => {
       call.abortSignal?.throwIfAborted();
-      if (call.projectId !== project.id || call.actor.userId !== account.user?.userId) throw new Error('The entry caller identity changed.');
+      if (call.projectId !== project.id || !call.dependency && call.actor.userId !== account.user?.userId) throw new Error('The entry caller identity changed.');
       if (!storageReady) throw new Error(storageError ?? 'Runtime storage is unavailable.');
       call.abortSignal?.throwIfAborted();
       if (call.action === 'runs') throw new Error('Run requests must be admitted by the aggregate host.');
@@ -1624,7 +1631,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (call.input.action === 'operations') return publicState(project.entrypoints.map(({id,title,description}) => ({id,title,description})));
         if (call.input.action === 'call') await workflowAccess?.refresh();
         const action = () => entryWorkflows.invoke(call.input, call.sourceEntryId, call.readOnly, call.abortSignal,
-          {conversationId:call.sourceConversationId,runId:call.sourceRunId},call.entryChain);
+          {conversationId:call.sourceConversationId,runId:call.sourceRunId,...(call.dependency && {projectId:call.dependency.sourceProjectId})},
+          call.entryChain,call.dependency?.bindingId);
         const write = !call.readOnly && (call.input.action === 'start' || call.input.action === 'stop');
         const result = await (workflowAccess && call.input.action !== 'call' ? workflowAccess.run(write ? 'write' : 'read', action) : action());
         return result === undefined ? null : publicState(result);
@@ -1641,11 +1649,22 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           if (closing || !storageReady || epoch !== authRevision || config !== parameterRevision) throw new Error('The Bot runtime changed.');
         };
         await refreshHistory(); check();
-        if (input.type === 'list') return publicState(controller.sessions.filter(session => !isHostConversation(session.id)).map(botSummary));
-        const id = String(input.sessionId), clientId = crypto.randomUUID();
+        const binding = call.dependency?.bindingId;
+        const visible = (session:ConversationSession) => !isHostConversation(session.id) && (!binding || session.dependencyBinding === binding);
+        if (input.type === 'list') return publicState(controller.sessions.filter(visible).map(botSummary));
+        const requested = String(input.sessionId), clientId = crypto.randomUUID();
+        const id = binding && !controller.sessions.some(item=>item.id===requested && visible(item))
+          ? nativeBotId(`dep-${requested}`,`${binding}:${project.entryId}`) : requested;
+        if (binding) {
+          const existing = controller.sessions.find(item=>item.id===id);
+          if (existing ? !visible(existing) : !['open','ask','send'].includes(String(input.type))) throw projectError('PROJECT_HISTORY_DENIED');
+          input.sessionId = id;
+          if (input.type === 'session-action') input.id = id;
+        }
         const session = () => {
           check(); assertLocalConversation(id);
           const selected = controller.sessions.find(item => item.id === id);
+          if (selected && !visible(selected)) throw projectError('PROJECT_HISTORY_DENIED');
           if (!selected || selected.agentOwnerId && isHostConversation(selected.agentOwnerId)) throw new Error(t('Conversation no longer exists.'));
           return selected;
         };
@@ -1657,7 +1676,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const release = await ownership?.edit(id,clientId,check);
           try {
             await refreshHistory(); check(); assertLocalConversation(id);
-            if (!controller.sessions.some(item => item.id === id)) await controller.navigate(id,[{id,create:true,draft:{text:'',attachments:[]}}],false);
+            if (!controller.sessions.some(item => item.id === id)) await controller.navigate(id,[{id,create:true,draft:{text:'',attachments:[]}}],false,undefined,binding);
           } finally { release?.(); }
         }
         if (input.type === 'open' || input.type === 'snapshot') return {state:projectState(),replies:[]};
@@ -1675,7 +1694,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
               if (current) session();
               if (!current && input.editingQueueId) throw new Error(t('Queued message no longer exists.'));
               if (current && input.mode === 'reject' && sessionRunning(current)) throw new Error(t('The current session is running.'));
-              const caller = {entryId:call.sourceEntryId,conversationId:call.sourceConversationId,runId:call.sourceRunId};
+              if (binding && !current) await controller.navigate(id,[{id,create:true,draft:{text:'',attachments:[]}}],false,undefined,binding);
+              const caller = {entryId:call.sourceEntryId,conversationId:call.sourceConversationId,runId:call.sourceRunId,
+                ...(call.dependency && {projectId:call.dependency.sourceProjectId})};
               await entryConversations.submit({...input,conversationId:id},{signal:call.abortSignal,origin:{caller,chain:call.entryChain}});
               // A foreground ask belongs to this caller until it finishes or hands
               // control to the user. A background send has no such lifetime link.

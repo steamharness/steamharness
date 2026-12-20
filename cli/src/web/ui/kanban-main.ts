@@ -72,7 +72,7 @@ function request(message: Message): Promise<Message> {
   const requestId = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     const timeout = message.type === 'project-server-check' ? 180_000
-      : ['kanban-native', 'kanban-workflow-native', 'kanban-board'].includes(message.type) || ['entries.workflow', 'entries.kanban', 'conversations.viewMessage'].includes(message.call?.operation) ? KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS
+      : ['kanban-native', 'kanban-workflow-native', 'kanban-board'].includes(message.type) || ['entries.project', 'entries.workflow', 'entries.kanban', 'conversations.viewMessage'].includes(message.call?.operation) ? KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS
       : message.call?.operation?.startsWith('files.') ? 120_000 : 20_000;
     const timer = setTimeout(() => { pending.delete(requestId); reject(Object.assign(new Error(t("The request timed out. Check the current status.")), { code: 'KANBAN_BRIDGE_TIMEOUT' })); }, timeout);
     pending.set(requestId, { resolve, reject, timer }); host.postMessage({ projectUri: project?.uri, ...message, requestId });

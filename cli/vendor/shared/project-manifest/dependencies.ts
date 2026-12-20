@@ -37,12 +37,13 @@ export type DependencyOperation = ProjectEntryAccess & {
 
 /** Serialized for the Kanban sandbox too. Never resolve a dependency against the local entry registry. */
 export function createProjectLookup<B,R,K>(imports: ProjectImports = {}, surface:'executor'|'kanban',
-  invoke?: (operation:DependencyOperation, args:unknown[]) => Promise<unknown>) {
+  invoke?: (operation:DependencyOperation, args:unknown[], scope:{bindingId?:string}) => Promise<unknown>) {
   const declarations = structuredClone(imports);
   const fail = (code:string, message:string):never => { throw Object.assign(new Error(message),{code}); };
   return (alias:string): ImportedProject<B,R,K> => {
     if (typeof alias !== 'string' || !Object.hasOwn(declarations,alias)) return fail('PROJECT_IMPORT_UNKNOWN','Unknown project import.');
     const {entries} = declarations[alias]!;
+    const scope: {bindingId?:string} = {};
     const select = (entryId:string,type:ProjectKind) => {
       if (typeof entryId !== 'string' || !Object.hasOwn(entries,entryId)) return fail('PROJECT_ENTRY_NOT_IMPORTED',`Entry not declared in imports.${alias}.`);
       const entry = entries[entryId]!;
@@ -53,7 +54,7 @@ export function createProjectLookup<B,R,K>(imports: ProjectImports = {}, surface
           return fail('PROJECT_CAPABILITY_DENIED',`imports.${alias}.entries.${entryId} does not allow ${method}.`);
         }
         if (!invoke) return fail('PROJECT_DEPENDENCY_UNBOUND',`Project dependency "${alias}" is not bound.`);
-        return invoke({...structuredClone(entry),alias,entryId,method},args);
+        return invoke({...structuredClone(entry),alias,entryId,method},args,scope);
       };
     };
     return Object.freeze({

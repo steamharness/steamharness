@@ -6,6 +6,27 @@ import { Controller } from '../web/workflow-controller';
 import { EntryWorkflows } from '../web/entry-workflows';
 import type { Project, Runtime } from '../web/workflow-types';
 
+it('partitions durable receipts, list counts and every run operation by the source binding',async()=>{
+  const project = {entryId:'job',fields:[],entrypoints:[{id:'work',fields:[]}]} as unknown as Project;
+  const runtime = {run:async()=>({status:'success',nodes:[]})} as unknown as Runtime;
+  const controller = new Controller(project,runtime,{}, {save:async()=>{},changed(){},log(){}});
+  const client = new EntryWorkflows(controller,project,runtime);
+  const call = (binding:string|undefined,action:string,fields:object={})=>client.invoke({entryId:'job',action,...fields},'source',false,undefined,
+    {projectId:'p',conversationId:'session'},['source'],binding);
+  const start = async (binding?:string) => {
+    const value = await call(binding,'start',{entrypointId:'work',params:{},requestId:'req'}) as {id:string};
+    await controller.idle();return value.id;
+  };
+  const first=await start('a'), second=await start('b'), local=await start();
+  expect(new Set([first,second,local]).size).toBe(3);
+  expect(await start('a')).toBe(first);
+  await expect(call('a','list')).resolves.toMatchObject({total:1,runs:[{id:first}]});
+  await expect(call(undefined,'list')).resolves.toMatchObject({total:3});
+  for (const runId of [second,local]) for (const action of ['snapshot','page','timeline','file','stop']) {
+    await expect(call('a',action,{runId,...(action==='file' && {fileId:'image'})})).rejects.toMatchObject({code:'PROJECT_HISTORY_DENIED'});
+  }
+});
+
 it('respects disabled target tools without forwarding a draft or approving on behalf of the user',async()=>{
   const project={entryId:'analysis',fields:[],entrypoints:[{id:'report',fields:[],tools:[{name:'write',enabled:true,autoApprove:true}]}]} as unknown as Project;
   const execute=vi.fn(async()=>({status:'success',result:{ok:true,data:{errCode:0,output:{}}}}));

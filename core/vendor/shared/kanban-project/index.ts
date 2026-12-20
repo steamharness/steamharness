@@ -1,6 +1,7 @@
 import { createRunClients, validateWorkflowCall, type WorkflowClient } from './workflow';
 import { createBoardClients, validateBoardCall, type KanbanClient } from './boards';
 import { createProjectLookup, type ImportedProject, type ProjectImports } from '@steamharness/project-manifest';
+import { createDependencyClients } from './dependency-clients';
 export * from './boards';
 export * from './workflow';
 export * from './workflow-input';
@@ -107,6 +108,7 @@ export type KanbanJsonValue =
   | { [key: string]: KanbanJsonValue };
 
 export type KanbanBridgeOperation =
+  | 'entries.project'
   | "entries.list"
   | "entries.workflow"
   | "entries.kanban"
@@ -133,6 +135,13 @@ export interface KanbanBridgeError {
 }
 
 const KANBAN_BRIDGE_SAFE_ERRORS = {
+  PROJECT_DEPENDENCY_UNBOUND: 'Project dependency is not bound.',
+  PROJECT_CAPABILITY_DENIED: 'The project dependency does not allow this operation.',
+  PROJECT_HISTORY_DENIED: 'This resource does not belong to the dependency.',
+  PROJECT_CALL_FAILED: 'The target project could not complete the operation.',
+  PROJECT_BINDING_CHANGED: 'The project dependency changed.',
+  PROJECT_HOST_UNAVAILABLE: 'The target project is unavailable.',
+  ENTRY_CALL_CYCLE: 'Circular entry call or maximum call depth exceeded.',
   KANBAN_EMBED_CYCLE: 'A Kanban cannot embed itself or one of its parent boards.',
   KANBAN_EMBED_LIMIT: 'Too many nested Kanban views. Close an unused view and try again.',
   KANBAN_METHOD_INSTANCE_UNAVAILABLE: 'This Kanban instance closed or changed. List instances again.',
@@ -158,6 +167,7 @@ const KANBAN_BRIDGE_SAFE_ERRORS = {
 
 const KANBAN_BRIDGE_CALL_FIELDS = new Set(["requestId", "operation", "input"]);
 const KANBAN_BRIDGE_INPUT_FIELDS: Record<KanbanBridgeOperation, readonly string[]> = {
+  'entries.project': ['alias','entryId','kind','input','bindingId'],
   "entries.list": [],
   "entries.kanban": ["entryId", "action", "viewId", "method", "params", "requestId", "args", "instanceId", "configurationId"],
   "conversations.list": ["entryId"],
@@ -373,6 +383,7 @@ export function createKanbanBridgeScript(
   nonce: string,
   embedded?: EmbeddedBoardChannel,
   imports?: ProjectImports,
+  dependencies = false,
 ): string {
   const initial = JSON.stringify(configuration).replaceAll("<", "\\u003c");
   const safeNonce = JSON.stringify(nonce);
@@ -459,7 +470,7 @@ const request=(operation,input)=>{
   if(pending.size>=${KANBAN_BRIDGE_MAX_PENDING_REQUESTS})return Promise.reject(createError("Too many Kanban bridge requests are pending.","KANBAN_BRIDGE_BUSY"));
   const requestId=Date.now().toString(36)+"-"+(++sequence).toString(36);
   return new Promise((resolve,reject)=>{
-    const timeout=window.setTimeout(()=>{pending.delete(requestId);reject(describeError("Kanban bridge request timed out.","KANBAN_BRIDGE_TIMEOUT",operation));},operation.startsWith("files.")?${KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS}:(operation==="entries.workflow"||operation==="entries.kanban"||operation==="conversations.viewMessage")?${KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS}:${KANBAN_BRIDGE_REQUEST_TIMEOUT_MS});
+    const timeout=window.setTimeout(()=>{pending.delete(requestId);reject(describeError("Kanban bridge request timed out.","KANBAN_BRIDGE_TIMEOUT",operation));},operation.startsWith("files.")?${KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS}:(operation==="entries.project"||operation==="entries.workflow"||operation==="entries.kanban"||operation==="conversations.viewMessage")?${KANBAN_ENTRY_BRIDGE_REQUEST_TIMEOUT_MS}:${KANBAN_BRIDGE_REQUEST_TIMEOUT_MS});
     pending.set(requestId,{resolve,reject,timeout,operation});
     try{hostPost({type:${requestMessage},nonce:${safeNonce},requestId,operation,input});}
     catch{window.clearTimeout(timeout);pending.delete(requestId);reject(invalidRequest());}
@@ -470,7 +481,7 @@ ${createKanbanMethodsBridgeScript(nonce)}
 const __name=fn=>fn;
 const workflows=(${createRunClients.toString()})(request,invalidRequest);
 const boards=(${createBoardClients.toString()})(request,invalidRequest);
-const project=(${createProjectLookup.toString()})(${JSON.stringify(imports ?? {}).replaceAll('<','\\u003c')},'kanban');
+const project=(${createProjectLookup.toString()})(${JSON.stringify(imports ?? {}).replaceAll('<','\\u003c')},'kanban'${dependencies && imports ? `,(${createDependencyClients.toString()})(request,invalidRequest,(${createRunClients.toString()}),(${createBoardClients.toString()}),(${createBotClients.toString()}),(${createBoardBot.toString()}),(${botTurn.toString()}))` : ''});
 const entries=Object.freeze({project,list:()=>request('entries.list',{}),bot:entryId=>(${createBoardBot.toString()})(entryId,bots.bot(entryId),(${botTurn.toString()})),workflow:workflows.workflow,kanban:boards.kanban});
 window.addEventListener('pagehide',boards.clear);
 window.addEventListener('pagehide',workflows.clear);
@@ -712,8 +723,9 @@ export function injectKanbanBridge(
   nonce: string,
   embedded?: EmbeddedBoardChannel,
   imports?: ProjectImports,
+  dependencies = false,
 ): string {
-  const bridge = createKanbanBridgeScript(configuration, nonce, embedded, imports);
+  const bridge = createKanbanBridgeScript(configuration, nonce, embedded, imports, dependencies);
   const htmlWithNoncedScripts = html.replace(/<script\b([^>]*)>/gi, (tag, attributes: string) => {
     if (/\bsrc\s*=/.test(attributes)) return tag;
     const withoutNonce = attributes.replace(/\s+nonce\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
@@ -829,6 +841,10 @@ function validateKanbanBridgeInput(
     throw new Error(`Kanban bridge ${operation} input contains unsupported fields.`);
   }
   switch (operation) {
+    case 'entries.project':
+      if (typeof input.alias !== 'string' || typeof input.entryId !== 'string' || !isRecord(input.input) || !isKanbanJsonValue(input)
+        || !['bot','workflow','kanban'].includes(String(input.kind))) throw new Error('Invalid project operation.');
+      return;
     case 'entries.kanban': validateBoardCall(input); return;
     case "entries.workflow":
       if (!isKanbanJsonValue(input)) throw new Error('Expected JSON Workflow input.');
@@ -866,6 +882,7 @@ function validateKanbanBridgeInput(
 }
 
 function isKanbanBridgeOperation(value: unknown): value is KanbanBridgeOperation {
+  if (value === 'entries.project') return true;
   return value === 'entries.kanban' || value === 'entries.workflow' || value === 'entries.list' || value === 'conversations.list' || value === 'conversations.openView' || value === 'conversations.viewMessage' || value === 'conversations.closeView' || value === "runtime.getLocale" ||
     value === "studio.getLocalAnalysis" ||
     value === "files.readFile";

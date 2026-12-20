@@ -10,6 +10,7 @@ import { normalizeProjectInfo, type ProjectInfoContract } from "../project-info/
 import { parseProjectReleaseConfiguration, type ProjectReleaseConfiguration } from "./release";
 import { parseProjectDependencies, validateProjectExports, type ProjectDependencies } from './dependencies';
 export * from './dependencies';
+export * from './project-channel';
 export * from "./release";
 export const PROJECT_MANIFEST_FILE = "steamharness.json";
 
