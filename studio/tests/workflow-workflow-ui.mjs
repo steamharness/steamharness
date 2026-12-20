@@ -9,7 +9,7 @@ register();
 const home = await mkdtemp(path.join(tmpdir(),'workflow-workflow-ui-'));
 process.env.HOME = process.env.USERPROFILE = home;
 process.env.STEAMHARNESS_CLI_AUTH_DIR = path.join(home,'auth');
-const {startWebServer} = await import('../../cli/src/__tests__/web-test-storage.ts');
+const {startWebServer} = await import('../../cli/src/web/server.ts');
 const projectDir = process.env.STEAMHARNESS_TEST_PROJECT || path.resolve(import.meta.dirname,'../examples/workflow-workflow');
 const screenshot = process.env.STEAMHARNESS_BOARD_SCREENSHOT;
 let app,browser,page;

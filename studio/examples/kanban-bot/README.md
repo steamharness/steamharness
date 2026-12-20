@@ -1,6 +1,6 @@
 # Kanban Bot
 
-这个项目有两个入口：`main` 是看板，`assistant` 是使用宿主模型的 Bot。看板用 `window.steamHarnessKanban.bots` 连接同一个 Bot，不依赖前端框架。
+这个项目有两个入口：`main` 是看板，`assistant` 是使用宿主模型的 Bot。看板用 `window.steamHarnessKanban.entries.bot("assistant")` 连接同一个 Bot，不依赖前端框架。
 
 ## 运行
 
@@ -25,13 +25,15 @@ node ../../../cli/dist/index.js web . --no-open
 ## 接入现有看板
 
 ```ts
-const bot = window.steamHarnessKanban.bots.get("assistant");
+const bot = window.steamHarnessKanban.entries.bot("assistant");
 const client = await bot.open({ conversationId: "kanban-bot" });
 const view = await client.mount(container, { mode: "conversation" });
 await view.setMode("workspace");
 ```
 
 `container` 需要明确的高度。只用 API 时省略 `mount`，通过 `client.subscribe` 接收状态。`view.dispose()` 只卸载界面，`client.dispose()` 释放整个连接。释放连接不取消运行中的任务。
+
+直接等待一次回复用 `await bot.ask("检查这段文案")`。`await client.send(text)` 返回消息回执。用 `await receipt.wait()` 等待这条消息；保存回执后，可用 `await bot.reconnect(receipt)` 重新连接，不会重新发送。遇到 `waiting_for_input`，请用户到对应会话确认。
 
 原生 JavaScript 示例在 [board.js](board.js)。[Vue](adapters/vue.ts) 和 [React](adapters/react.ts) 各导出一个 `BotChat` 组件，传入 `entryId`、`conversationId` 和可选的 `mode`。两个组件共用 [connect.ts](adapters/connect.ts) 管理异步挂载和释放。
 

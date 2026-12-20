@@ -4,7 +4,7 @@ import './board.css';
 createIcons({ icons: { Bot, MessageSquare, PanelLeft, PanelRight, CodeXml, SlidersHorizontal, Plus, NotebookPen, Square, RotateCcw, Send, Activity, ListX } });
 const $ = id => document.getElementById(id);
 const bridge = window.steamHarnessKanban;
-const bot = bridge?.bots?.get('assistant');
+const bot = bridge?.entries.bot('assistant');
 const copy = {
   conversation: ['单会话', 'Chat'], workspace: ['工作区', 'Workspace'], snapshot: ['会话快照', 'Session snapshot'],
   controls: ['Bot 控制', 'Bot controls'], sessions: ['选择会话', 'Select chat'], create: ['新建会话', 'New chat'],

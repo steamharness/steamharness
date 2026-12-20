@@ -50,6 +50,7 @@
   },
   "kanbanBot": {
     "layouts": ["conversation", "workspace"],
+    "actions": ["ask", "list", "open", "send", "reconnect", "subscribe", "wait", "stop", "mount"],
     "headless": true
   },
   "kanbanRuns": {

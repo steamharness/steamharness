@@ -11,7 +11,7 @@ export function connect(element: HTMLElement, entryId: string, conversationId: s
   const slot = document.createElement('div');
   slot.style.height = '100%'; element.append(slot);
   void (async () => {
-    const client: BotClient = await window.steamHarnessKanban.bots.get(entryId).open({ conversationId, signal });
+    const client: BotClient = await window.steamHarnessKanban.entries.bot(entryId).open({ conversationId, signal });
     signal.throwIfAborted();
     await client.mount(slot, { mode });
   })().catch(error => {
