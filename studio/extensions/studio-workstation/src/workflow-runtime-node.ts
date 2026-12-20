@@ -45,6 +45,7 @@ import { canAccessBotCredentialStorage } from './bot-credential-metadata';
 import { createBotCredentialTargetResolver } from './bot-credential-list';
 import { registerWebBotCredentialManagement } from './bot-credential-management';
 import { registerBotManagementView } from './bot-management-view';
+import { ChatArchiveService } from './chat-archive-service';
 import { createBotChatRuntime } from './bot-chat-runtime';
 import { localAccountDirectory, localDataHome, localProjectDirectory, prepareLocalDirectory, readProjectDeclarationFromDirectory } from '@steamharness/project-manifest/node';
 import { PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
@@ -389,7 +390,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   };
   return {
     available: true,
-    botChats: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget) : undefined,
+    botChats: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'bot', new ChatArchiveService(context, account, captureScope)) : undefined,
     workflowWorkbench: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'workflow') : undefined,
     kanbanWorkbench: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'kanban') : undefined,
     runtimeDependencies: !localProjectHost ? undefined : {

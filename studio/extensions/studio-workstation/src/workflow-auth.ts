@@ -51,6 +51,7 @@ export class AccountController implements vscode.Disposable {
   private previousSession?: vscode.AuthenticationSession;
   private panel?: SettingsSurface;
   private launchpad = false;
+  archiveSettings?: (input: Record<string, unknown>) => Promise<unknown>;
   private loginPanel?: vscode.WebviewPanel;
   private loginAction?: { message: string; finish(connection?: Connection): void };
   private loginBusy = false;
@@ -746,6 +747,7 @@ export class AccountController implements vscode.Disposable {
     this.viewState.target = state.target;
     state.nodeRuntime = this.runtimeStatus;
     state.remoteAccess = !!this.remoteAccess;
+    state.archiveAvailable = !!this.archiveSettings;
     state.desktopNotificationStatus = this.desktopNotificationStatus;
     state.sidebar = this.sidebarSnapshot();
     return state;
@@ -976,6 +978,14 @@ export class AccountController implements vscode.Disposable {
         }
         if (this.panel !== panel || pageGeneration !== generation) { this.publishSettings(); return; }
         await panel.webview.postMessage({ type: 'settings-language-result', value: this.languagePreference, message: failure });
+        return;
+      }
+      if (message.type === 'settings-archive' && this.archiveSettings) {
+        const generation = pageGeneration, workspace = this.workspace();
+        const result = await this.archiveSettings(message).catch(() => ({error:t('Unable to update archived chats. Try again.')}));
+        if (this.panel === panel && generation === pageGeneration && workspace === this.workspace()) {
+          await panel.webview.postMessage({type:'settings-archive-result', requestId:message.requestId, result});
+        }
         return;
       }
       if (message.type === 'settings-action') {

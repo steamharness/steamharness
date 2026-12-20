@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { Worker } from 'node:worker_threads';
 import { readBinding, type TargetInput, type TargetOptions } from './bot-management-target';
 import type { BotChatSource, readBotChats } from './bot-chat-history';
+import type { ChatArchiveService } from './chat-archive-service';
 import type { Launcher } from './workflow-cli-types';
 import type { Project, ProjectKind } from './workflow-types';
 
@@ -24,14 +25,15 @@ function readHistory(file: string, scope: Scope, sources: BotChatSource[], previ
 const valid = (target: TargetInput) => typeof target?.uri === 'string' && (target.entryId === undefined || typeof target.entryId === 'string')
   && (target.projectId === undefined || typeof target.projectId === 'string');
 
-export function createBotChatRuntime(worker: string, captureScope: () => Promise<Scope>, options: TargetOptions, kind: ProjectKind = 'bot'): NonNullable<Launcher['botChats']> {
+export function createBotChatRuntime(worker: string, captureScope: () => Promise<Scope>, options: TargetOptions, kind: ProjectKind = 'bot', archive?: ChatArchiveService): NonNullable<Launcher['botChats']> {
   const current = (scope: Scope, owner: unknown) => !scope.lifetime.signal.aborted && vscode.workspace.isTrusted && (scope.workspace?.owner ?? null) === owner;
   const history = new WeakMap<Scope, Map<string, Summary[number]>>();
   return {
-    async list(owner, targets) {
+    async list(owner, targets, protectedIds) {
       const scope = await captureScope();
       if (!current(scope, owner) || !Array.isArray(targets)) return;
       const sources: BotChatSource[] = [];
+      const names = new Map<string,string>();
       const blocked: TargetInput[] = [];
       for (let offset = 0; offset < targets.length; offset += 12) {
         if (!current(scope, owner)) return;
@@ -39,6 +41,7 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
           if (!valid(target)) return;
           const binding = await readBinding(target, options, kind).catch(() => undefined);
           if (!binding || binding === 'untrusted') { blocked.push(target); return; }
+          names.set(JSON.stringify([kind, binding.bot.projectId, binding.bot.entryId, binding.instanceId]), binding.name);
           sources.push({ uri: target.uri, directory: binding.canonical, ...binding.bot, instanceId: binding.instanceId });
         }));
       }
@@ -58,7 +61,8 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
       if (!current(scope, owner)) return;
       const groups = result.map(group => group.sessions || group.unavailable ? group : { ...group, sessions: cached?.get(group.key)?.sessions });
       history.set(scope, new Map(groups.map(group => [group.key, group])));
-      return { groups: groups.map(({ revision: _, ...group }) => group), blocked };
+      const resultGroups = groups.map(({ revision: _, ...group }) => group);
+      return { groups: archive ? archive.filter(scope, resultGroups, sources, names, new Set(Array.isArray(protectedIds) ? protectedIds : [])) : resultGroups, blocked };
     },
     async resolve(input, inspect, signal) {
       const scope = await captureScope();

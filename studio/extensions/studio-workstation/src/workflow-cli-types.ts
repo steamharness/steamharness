@@ -74,7 +74,7 @@ export interface Launcher {
   workflowWorkbench?: Launcher['botChats'];
   kanbanWorkbench?: Launcher['botChats'];
   botChats?: {
-    list(owner: unknown, targets: import('./bot-management-target').TargetInput[]): Promise<unknown>;
+    list(owner: unknown, targets: import('./bot-management-target').TargetInput[], protectedIds?: string[]): Promise<unknown>;
     resolve(input: import('./bot-management-target').TargetInput & { owner: string | null }, inspect: Launcher['inspect'], signal: AbortSignal): Promise<{ project: Project; check(): Promise<boolean> } | undefined>;
   };
   runtimeDependencies?: {

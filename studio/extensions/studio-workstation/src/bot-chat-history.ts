@@ -9,7 +9,8 @@ export interface BotChatSource {
   uri: string; directory: string; projectId: string; entryId: string; instanceId?: string;
   kind?: 'bot' | 'workflow';
 }
-interface ChatSummary {
+export interface ChatSummary {
+  protected?: boolean; revision?: number;
   id: string; title: string; updatedAt: number; pinnedAt: number; im: boolean;
   status?: 'waiting' | 'running' | 'background' | 'failed' | 'success' | 'aborted' | 'timed_out' | 'interrupted'; executingUri?: string;
 }
@@ -63,7 +64,10 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           json_extract(record,'$.state.status') AS status, json_type(record,'$.state.pendingInput') AS pending
           FROM history WHERE kind='run' AND deleted=0 AND json_valid(record)`).all()
           : db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
-          json_extract(record,'$.state.origin') AS origin, json_extract(record,'$.state.pinnedAt') AS pinned,
+          json_extract(record,'$.revision') AS revision, json_extract(record,'$.state.origin') AS origin,
+          (length(coalesce(json_extract(record,'$.state.draft.text'),''))>0 OR coalesce(json_array_length(record,'$.state.draft.attachments'),0)>0
+           OR coalesce(json_array_length(record,'$.state.draft.references'),0)>0 OR coalesce(json_array_length(record,'$.queue'),0)>0
+           OR coalesce(json_extract(record,'$.state.agent.backgroundCount'),0)>0 OR json_extract(record,'$.state.agentOwnerId') IS NOT NULL) AS protected, json_extract(record,'$.state.pinnedAt') AS pinned,
           json_extract(record,'$.state.updatedAt') AS updated, json_extract(record,'$.state.createdAt') AS created,
           json_extract(record,'$.messages[#-1].value.status') AS status,
           json_type(record,'$.messages[#-1].value.pendingInput') AS pending,
@@ -78,7 +82,7 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           // Stored 'running' alone can be left over from a closed process. Only a live lease proves activity.
           const terminal = row.status === 'failed' || workflow && (row.status === 'success' || row.status === 'aborted'
             || row.status === 'timed_out' || row.status === 'interrupted') ? row.status : undefined;
-          return [{ id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
+          return [{ ...(!workflow && row.revision ? { revision: Number(row.revision) } : {}), ...(row.protected ? { protected: true } : {}), id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
             pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,
             status: active?.waiting || row.pending === 'object' ? 'waiting' : active ? Number(row.background) > 0 ? 'background' : 'running'
               : terminal }];

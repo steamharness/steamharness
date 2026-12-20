@@ -406,7 +406,34 @@ try {
             await languageChoice.press('Escape');
           }
         }
-        checks.push(`${language}/${theme}/${width}: navigation, scopes, saves, reset, search, account, providers, expiry, layout`);
+        await send('settings',{state:{...state,archiveAvailable:true}});
+        await send('settings-navigate',{state:{section:'archive'}});
+        await category('archive').waitFor();
+        const answer = async result => send('settings-archive-result',{requestId:(await last('settings-archive')).requestId,result});
+        const archive = page.locator('#settings-archive');
+        const scope = 'local';
+        const rows = [{groupId:'group',id:'chat',title:'Review the project settings',name:'Workspace',archived:Date.now()}];
+        await answer({scope,rows,policy:{keep:30,purge:0}});
+        assert.ok(await archive.locator('#archive-keep').isChecked());
+        assert.equal(await archive.locator('#archive-keep-count').inputValue(),'30');
+        assert.equal(await archive.locator('#archive-purge').isChecked(),false);
+        assert.equal(await archive.locator('#archive-purge-count').isDisabled(),true);
+        await fits();
+        if(language==='zh-cn' && theme==='dark' && width===1440) await page.screenshot({path:path.join(output,'archived-chats.png')});
+        await archive.locator('#archive-purge').check();
+        await archive.locator('#archive-purge-count').fill('50');
+        await archive.locator('button[type=submit]').click();
+        assert.equal((await last('settings-archive')).purge,50);
+        await answer({scope,rows,policy:{keep:30,purge:50}});
+        await archive.locator('input[type=search]').fill('nothing');
+        assert.equal(await archive.locator('li button').count(),0);
+        await archive.locator('input[type=search]').fill('Workspace');
+        await archive.locator('li button').click();
+        assert.equal((await last('settings-archive')).action,'restore');
+        assert.equal((await last('settings-archive')).id,'chat');
+        await answer({scope,rows:[],policy:{keep:30,purge:50}});
+        assert.equal(await archive.locator('li button').count(),0);
+        checks.push(`${language}/${theme}/${width}: navigation, scopes, saves, reset, search, account, providers, expiry, archive policy, restore, layout`);
       }
     }
   }

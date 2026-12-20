@@ -579,7 +579,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     },removeRecentlyOpened:async ([uri])=>{
       window.actions.push(['forget',uri.path]); recent.workspaces=recent.workspaces.filter(row=>(row.folderUri??row.workspace.configPath).path!==uri.path); historyChange.fire();
     }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,webviews,contextKeys,trust,files,storage,webviewViews,auxiliary,menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
-    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput);
+    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),layout(){},dispose(){}})});
     window.clearHistory=()=>{recent.workspaces=[];historyChange.fire();};
     window.refreshInbox=()=>CommandsRegistry.getCommand('studio.internalLaunchpadInboxChanged').handler(undefined,true);
     window.refreshSocial=()=>window.events['vscode:studioSocialChanged']({});
@@ -1373,6 +1373,17 @@ try {
       await page.locator('#lp-tab-workbench').click();
       await page.locator('.lp-chat-tree > p').waitFor({state:'hidden'});
       await page.screenshot({path:fileURLToPath(new URL(stem+'-home.png',proof))});
+      const plain = page.locator('.lp-chat-choices .lp-index-row').filter({hasText:'Project 2'}).first();
+      await plain.click();
+      const project = page.locator('.lp-chat-rail .lp-index-row').filter({hasText:'Project 2'}).first();
+      await project.hover();
+      await page.locator('.lp-workbench-tip:popover-open').waitFor();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-project-hover.png',proof))});
+      await project.click({button:'right'});
+      await page.getByRole('menu').waitFor();
+      await page.locator('.studio-workbench-menu .codicon-pin').first().waitFor();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-menu.png',proof))});
+      await page.keyboard.press('Escape');
       await page.locator('#lp-tab-library').click();
       await page.locator('.lp-location .lp-current-page').getByText(language === 'zh-cn' ? '仓库' : 'Library').waitFor();
       await page.screenshot({path:fileURLToPath(new URL(stem+'-library.png',proof))});
