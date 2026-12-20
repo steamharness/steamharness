@@ -62,6 +62,13 @@
 - `reconnect(receipt)`
 - `tools(bindings)`
 
+### 看板调用 Bot（`KanbanBotEntry`）
+
+- `list()`
+- `open(options)`
+- `ask(text, options)`
+- `reconnect(reference)`
+
 ### Bot 会话发送（`EntryChat`）
 
 - `send(text, options)`

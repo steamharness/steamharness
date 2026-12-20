@@ -7,10 +7,12 @@ export const RUNTIME_CAPABILITIES = `Runtime surface (generated from Core):
 - WorkflowRunHandle: id, snapshot(), subscribe(listener, onError), wait(options), page(options), timeline(query), stop(), readImage(fileId), dispose().
 - EntryRunClient: operations(), call(operation, params, options), tools(bindings).
 - EntryBotClient: list(), ask(text, options), open(options), reconnect(receipt), tools(bindings).
+- KanbanBotEntry: list(), open(options), ask(text, options), reconnect(reference).
 - EntryChat: send(text, options).
 - BotReceipt: entryId, status, snapshot(), subscribe(listener, onError), wait(options), stop().
 - EntryUI: present(resource, options).
 - Bots and Workflows use context.entries.workflow(entryId). Use operations() for methods, list() for history, call() for direct results and start() for a saved run. Use context.ui.present(run) to link the original run.
 - Bots and Workflows use context.entries.bot(entryId) in local CLI Web or Studio. Use ask() for a reply, open() and send() for background work, reconnect() for a saved receipt and context.ui.present(receipt) for the original conversation. Only the user can approve pending requests.
+- In a Kanban use window.steamHarnessKanban.entries.bot(entryId). Use open() without a UI or mount the connected chat in a container. Reconnect by receipt, never by resending.
 - Bots and Workflows use context.entries.kanban(entryId) in local CLI Web or Studio. Use call() without a page, instances() and invoke() for a user-selected page, and context.ui.present(board) for reply or run cards. Read-only previews are not live pages.
 `;

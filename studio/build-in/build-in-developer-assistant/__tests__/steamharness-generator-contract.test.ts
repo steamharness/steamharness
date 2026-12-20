@@ -107,6 +107,8 @@ describe("steamharness-generator contract", () => {
       expect(text).not.toContain('context.entries.get(');
       for (const api of ['context.entries.bot(', 'bot.ask(', 'chat.send(', 'bot.reconnect(receipt)', 'context.ui.present(receipt)']) expect(text).toContain(api);
       expect(text).not.toContain('entries.conversations');
+      expect(text).toContain('window.steamHarnessKanban.entries.bot(');
+      expect(text).not.toContain('steamHarnessKanban.bots');
       expect(text).not.toContain('resolveInput(');
     }
   });

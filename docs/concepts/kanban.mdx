@@ -99,11 +99,11 @@ CLI Web 使用 `/entries/map/`；Studio 可以将入口打开为独立标签；�
 
 ### 挂载原生 Bot
 
-在 Studio 或本地 CLI Web 中打开聚合项目。用 `bots.list()` 找到项目中的 Bot，再用 `bot.list()` 读取当前账号在这个 Bot 下的本地会话。这里和原生 Bot 标签页共享历史，不包含 IM 托管会话。小助手的资源卡片和 Server 静态预览只读，不能发起聊天。
+在 Studio 或本地 CLI Web 中打开聚合项目。从 `await entries.list()` 中筛选 `type === "bot"` 的入口，用 `await bot.list()` 查看该 Bot 的本地会话。这里和原生 Bot 标签页共享历史，不包含 IM 托管会话。资源卡片和 Server 静态预览不能发起聊天。
 
 ```ts
-const { bots } = window.steamHarnessKanban;
-const bot = bots.get("assistant");
+const { entries } = window.steamHarnessKanban;
+const bot = entries.bot("assistant");
 const client = await bot.open({ conversationId: "task-42" });
 const unsubscribe = client.subscribe(state => showStatus(state.running));
 const view = await client.mount(container, { mode: "conversation" });
@@ -111,6 +111,18 @@ await view.setMode("workspace");
 ```
 
 `open()` 不传 `conversationId` 时新建会话。传入固定 ID 可以再次打开同一会话。可选的 `draft` 只填充空草稿，`locale` 可选 `zh-CN` 或 `en`。给容器设置明确的高度，例如 `height: 480px`。
+
+只想等一次回复，用 `await bot.ask("检查这段文案")`。需要稍后查看结果时，保存 `send()` 的回执。下面的代码即使在释放客户端后也能取回原回复：
+
+```ts
+const chat = await bot.open({ conversationId: "review-room" });
+const receipt = await chat.send("检查这段文案", { requestId: "draft-1" });
+chat.dispose();
+const task = await bot.reconnect(receipt);
+const result = await task.wait();
+```
+
+`reconnect()` 不会重发消息或创建会话。`snapshot()` 查询当前状态，`subscribe()` 订阅进度，`stop()` 停止回执对应的请求。`wait({ signal })` 取消时只结束等待。遇到 `waiting_for_input`，请用户在原生会话里处理。
 
 | 使用方式 | 调用 | 结果 |
 | --- | --- | --- |
@@ -135,7 +147,7 @@ Vue 在 `onMounted` 中、React 在 `useEffect` 中取得容器节点。把 `Abo
 项目可以给嵌入界面提供自定义 `@` 内容和展示插槽。例如，由项目把 Bot 成员转换为提及选项，并在业务 Workflow 中解析目标：
 
 ```ts
-const client = await window.steamHarnessKanban.bots.get("assistant").open({
+const client = await window.steamHarnessKanban.entries.bot("assistant").open({
   conversationId: "room-assistant",
   submit: { entryId: "api", entrypointId: "message-send", payload: { roomId } },
 });

@@ -17,6 +17,7 @@ async function createCoreSource(files) {
   await mkdir(path.join(dir, "entries"), { recursive: true });
   await mkdir(path.join(dir,'../vendor/shared/kanban-project'),{recursive:true});
   await writeFile(path.join(dir,'../vendor/shared/kanban-project/boards.ts'),'export interface KanbanOperations { call():void }');
+  await writeFile(path.join(dir,'../vendor/shared/kanban-project/bots.ts'),'export interface KanbanBotEntry { ask():void }');
   await writeFile(path.join(dir,'entries/kanban.ts'),'export interface EntryKanbanClient { tools():void }');
   await writeFile(path.join(dir,'entries/presentation.ts'),'export interface EntryUI { present():void }');
   await writeFile(path.join(dir,'entries/runs.ts'),'export interface EntryRunClient { tools():void }');
@@ -44,7 +45,7 @@ describe("the runtime API index", () => {
     const { resourceContexts } = await readRuntimeApiIndex();
     expect(resourceContexts.find(context=>context.name==='EntriesContext').members.map(member=>member.signature)).not.toContain('conversations');
     expect(resourceContexts.find(context => context.name === "EntryRunClient").members.map(member => member.signature)).toContain("operations()");
-    expect(resourceContexts.map(context => context.name)).toEqual(["EntriesContext", "KanbanOperations", "EntryKanbanClient", "RunOperations", "WorkflowRunHandle", "EntryRunClient", "EntryBotClient", "EntryChat", "BotReceipt", "EntryUI"]);
+    expect(resourceContexts.map(context => context.name)).toEqual(["EntriesContext", "KanbanOperations", "EntryKanbanClient", "RunOperations", "WorkflowRunHandle", "EntryRunClient", "EntryBotClient", "KanbanBotEntry", "EntryChat", "BotReceipt", "EntryUI"]);
     expect(resourceContexts.flatMap(context => context.members.map(member => member.signature))).toEqual(expect.arrayContaining([
       'kanban(entryId)', 'call(method, params, options)', 'instances()', 'invoke(target, method, args)', 'tools(bindings)', 'present(resource, options)',
       'workflow(entryId)', 'start(operation, params, options)', 'open(runId)', 'snapshot()', 'wait(options)', 'stop()',

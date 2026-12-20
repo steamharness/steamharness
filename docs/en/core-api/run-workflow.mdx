@@ -30,7 +30,7 @@ For confirmation, progress or saved history, use `start()` in local CLI Web or S
 
 Keep `run.id` and reconnect with `await analysis.open(runId)`. Use `snapshot()` for current status, `subscribe(listener)` for updates, `page()` for output pages and `timeline()` for the timeline. The subscription returns an unsubscribe function. Aborting `wait({ signal })` or calling `dispose()` ends the wait or subscription. Use `stop()` to stop the task.
 
-Within one parent run, repeating `start()` with the same request ID and parameters returns the original task. After a timeout, check history first. The host rejects self-calls, cycles and chains deeper than 16 calls. Read-only previews cannot execute entries.
+Within one parent run, repeating `start()` with the same request ID and parameters returns the original task. When the parent resumes after user input, child tasks started in the same order reuse their generated IDs. Supply a stable `requestId` when branches can change that order. After a timeout, check history first. The host rejects self-calls, cycles and chains deeper than 16 calls. Read-only previews cannot execute entries.
 
 ## Call a Bot from a Workflow
 

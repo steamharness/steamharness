@@ -1501,7 +1501,9 @@ Agent Bot 和 LLM Bot 在本地交互式对话中用 `const board = context.entr
 
 `await window.steamHarnessKanban.entries.list()` 直接读取本地聚合入口目录，返回 `entryId`、`name`、`type` 和 `status`。可以先显示本地 Conversation，再后台读取已保存的 Bot 档案。入口存在不代表档案或执行权限已经就绪；加载失败时保留本地列表及重试指引。
 
-`window.steamHarnessKanban.bots.list()` 发现本地 Bot。用 `const bot = window.steamHarnessKanban.bots.get(entryId)` 选择入口，`await bot.list()` 查询当前账号、项目和 Bot 共享的本地历史，不含 IM 托管会话。`const client = await bot.open({ conversationId, draft, locale, signal })` 连接同一原生控制器，参数均可省略，不传会话 ID 时新建会话。
+用 `const bot = window.steamHarnessKanban.entries.bot(entryId)` 选择入口，`await bot.list()` 查询当前账号、项目和 Bot 共享的本地历史，不含 IM 托管会话。`const client = await bot.open({ conversationId, draft, locale, signal })` 连接同一原生控制器，参数均可省略，不传会话 ID 时新建会话。
+
+`await bot.ask(text)` 等待一次回复。`const receipt = await client.send(text, { requestId })` 返回回执，`await receipt.wait()` 按请求等待。`await bot.reconnect(receipt)` 只读取已有请求。遇到 `waiting_for_input` 请用户在对应的原生会话确认。使用 `submit` 转交消息时，目标 Workflow 要声明 JSON 格式的 `payload` 参数，并由业务层管理投递回执。
 
 原生聊天优先使用 `const view = await client.mount(container, { mode: "conversation" })`，容器应有明确高度。`await view.setMode("workspace")` 展开原生工作区和历史侧栏。纯 API 模式无需挂载。Vue 和 React 用容器引用挂载，通过 `AbortController` 在组件卸载时取消连接，避免异步挂载泄漏。`view.dispose()` 只卸载界面；`client.dispose()` 同时释放连接和订阅，不停止已提交的任务。
 
@@ -1512,7 +1514,7 @@ Agent Bot 和 LLM Bot 在本地交互式对话中用 `const board = context.entr
 项目可以给嵌入界面提供自定义 `@` 内容和展示插槽。例如，由项目把 Bot 成员转换为提及选项，并在业务 Workflow 中解析目标：
 
 ```ts
-const client = await window.steamHarnessKanban.bots.get("assistant").open({
+const client = await window.steamHarnessKanban.entries.bot("assistant").open({
   conversationId: "room-assistant",
   submit: { entryId: "api", entrypointId: "message-send", payload: { roomId } },
 });

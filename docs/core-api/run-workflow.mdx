@@ -30,7 +30,7 @@ const state = await run.wait();
 
 保存 `run.id`，后续用 `await analysis.open(runId)` 重连。`snapshot()` 读取当前状态，`subscribe(listener)` 返回取消订阅函数，`page()` 和 `timeline()` 分别读取分页输出和时间线。取消 `wait({ signal })` 或调用 `dispose()` 只结束等待或订阅。要停止子任务，用 `stop()`。
 
-同一父运行中，使用相同请求 ID 和参数再次 `start()` 会返回原任务。超时后先查运行记录。宿主拒绝自调用、循环调用和超过 16 层的调用。只读预览不提供执行能力。
+同一父运行中，使用相同请求 ID 和参数再次 `start()` 会返回原任务。父流程从用户输入恢复时，按原顺序启动的子任务会复用自动编号。分支顺序可能变化时请指定稳定的 `requestId`。超时后先查运行记录。宿主拒绝自调用、循环调用和超过 16 层的调用。只读预览不提供执行能力。
 
 ## 从 Workflow 调用 Bot
 

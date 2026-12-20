@@ -99,11 +99,11 @@ In Studio or local CLI Web, use `window.steamHarnessKanban.entries.workflow("api
 
 ### Mount a native Bot
 
-Open the aggregate project in Studio or local CLI Web. Use `bots.list()` to find a Bot and `bot.list()` to read its local conversations for the current account. This history is shared with the native Bot tab and excludes IM-managed conversations. Assistant resource cards and Server static previews are read-only.
+Open the aggregate project in Studio or local CLI Web. Filter `await entries.list()` for `type === "bot"` and use `await bot.list()` to read a Bot's local conversations. This history is shared with the native Bot tab and excludes IM-managed conversations. Resource cards and static Server previews cannot start a chat.
 
 ```ts
-const { bots } = window.steamHarnessKanban;
-const bot = bots.get("assistant");
+const { entries } = window.steamHarnessKanban;
+const bot = entries.bot("assistant");
 const client = await bot.open({ conversationId: "task-42" });
 const unsubscribe = client.subscribe(state => showStatus(state.running));
 const view = await client.mount(container, { mode: "conversation" });
@@ -111,6 +111,18 @@ await view.setMode("workspace");
 ```
 
 Omit `conversationId` to start a new chat, or reuse a stable ID to return to the same conversation. The optional `draft` fills only an empty draft. Set `locale` to `zh-CN` or `en`. Give the container a definite height, such as `height: 480px`.
+
+For a single reply, use `await bot.ask("Review this draft")`. To check the result later, keep the receipt from `send()`. You can retrieve the original reply even after disposing of the client:
+
+```ts
+const chat = await bot.open({ conversationId: "review-room" });
+const receipt = await chat.send("Review this draft", { requestId: "draft-1" });
+chat.dispose();
+const task = await bot.reconnect(receipt);
+const result = await task.wait();
+```
+
+`reconnect()` never resends a message or creates a chat. Use `snapshot()` for the current state, `subscribe()` for updates and `stop()` to stop that specific request. Cancelling `wait({ signal })` only stops the wait. On `waiting_for_input`, ask the user to respond in the native chat.
 
 | Mode | Call | Result |
 | --- | --- | --- |
@@ -135,7 +147,7 @@ To submit through a business Workflow, provide `submit: { entryId: "api", entryp
 Projects can supply custom `@` references and display slots to an embedded view. For example, turn project members into mention choices and resolve recipients in a business Workflow:
 
 ```ts
-const client = await window.steamHarnessKanban.bots.get("assistant").open({
+const client = await window.steamHarnessKanban.entries.bot("assistant").open({
   conversationId: "room-assistant",
   submit: { entryId: "api", entrypointId: "message-send", payload: { roomId } },
 });
