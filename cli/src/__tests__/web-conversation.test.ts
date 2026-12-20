@@ -530,6 +530,24 @@ describe('Conversation execution lifecycle', () => {
     expect(controller.current.parameterRevisions![''].model).toBe(revision);
   });
 
+  it('requires a deliberate plan decision even when an older request defaults to approval', async () => {
+    const { controller, runtime, request } = inputFixture();
+    request.nodeName = 'plan-approval'; request.metadata = { type: 'agent-plan-approval' };
+    request.params = [{ name: 'decision', type: 'string', required: true, defaultValue: 'approve' }, { name: 'instructions', type: 'string' }];
+    request.defaultValues = { decision: 'approve' };
+    await controller.send({ text: 'Review', params: { review: 'true' }, attachments: [] }); await controller.idle();
+    const answer = controller.current.messages.at(-1)!;
+    for (const values of [{}, { instructions: 'Please revise' }, { decision: null }, { decision: ['approve'] }, { decision: 'other' }]) {
+      await expect(controller.resume(answer.id!, request.requestId, values)).rejects.toThrow();
+      expect(answer.pendingInput).toBe(request); expect(answer.submittingInput).toBeUndefined();
+    }
+    expect(runtime.run).toHaveBeenCalledOnce();
+    vi.mocked(runtime.run).mockResolvedValueOnce({ status: 'success' });
+    await controller.resume(answer.id!, request.requestId, { decision: 'approve' }); await controller.idle();
+    expect(runtime.run).toHaveBeenCalledTimes(2);
+    controller.dispose();
+  });
+
   it('has no implicit parameter changes for an unconfigured plan approval', async () => {
     const { controller, runtime, request } = inputFixture();
     controller.project.conversation!.userInput = undefined; request.metadata = { type: 'agent-plan-approval' };

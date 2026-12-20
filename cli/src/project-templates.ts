@@ -121,7 +121,7 @@ async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'te
   };
   const projectManifest = {
     id: randomUUID(), name, version: "0.1.0",
-      entries: [{ entryId: 'main', type: template.projectType, name, root: '.', entry: template.entryFile, configuration: 'configuration.json',
+      entries: [{ entryId: 'main', type: template.projectType, name, root: '.', entry: template.entryFile, configuration: 'configuration.json', projectCard,
         ...(template.folderContext === true && { folderContext: true }) }],
       defaultEntry: 'main',
       projectCard,

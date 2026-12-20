@@ -3,7 +3,7 @@ import { userSettingsJsonReplacer } from './user-settings';
 import { t } from './localization';
 import { HistoryUpdates } from './history-pins';
 import {
-  applyOutputChunk, resolvedProjectValues, validateProjectValues, projectFormValue, projectParameters, projectParamArgs,
+  applyOutputChunk, requirePlanDecision, resolvedProjectValues, validateProjectValues, projectFormValue, projectParameters, projectParamArgs,
   type ConversationSession, type Project, type Runtime, type ResolvedInput, type TimerRecord,
 } from './workflow-types';
 import {
@@ -282,6 +282,7 @@ export class Controller {
     if (this.workspace.occupiedId && this.workspace.occupiedId !== id) { throw new Error('Another workflow is waiting for input.'); }
     const request = record.pendingInput;
     if (request.credential || request.credentialUse) throw new Error('Bot credentials require a local Studio conversation.');
+    requirePlanDecision(request, values);
     const allItems = this.options.journal && record.outputSummary ? (await this.options.journal.details(id)).items : record.items;
     const form = Object.fromEntries(request.params.map(field => [field.name, projectFormValue(field, values[field.name] ?? request.defaultValues?.[field.name])]));
     record.submittingInput = { requestId, nodeName: request.nodeName, values: resolvedProjectValues(request.params, form),

@@ -16,6 +16,7 @@ export class InputPrompt {
   private readonly form = document.createElement('form');
   private readonly values: ParamValues = {};
   private readonly touched = new Set<string>();
+  private readonly customAnswers = new Map<string, HTMLElement>();
   private readonly steps: number[];
   private index = 0;
   private busy = false;
@@ -44,6 +45,9 @@ export class InputPrompt {
     }
     this.root.append(this.form);
     this.form.addEventListener('submit', (event) => { event.preventDefault(); });
+    if (request.metadata?.type === 'agent-ask') this.form.addEventListener('input', () => {
+      if (this.error) { this.error = ''; this.form.querySelector('[role=alert]')?.remove(); }
+    });
     this.render();
   }
 
@@ -59,6 +63,24 @@ export class InputPrompt {
 
   private submit(values = this.values): void {
     if (this.busy) return;
+    if (this.request.metadata?.type === 'agent-ask') {
+      values = { ...values };
+      for (const field of this.request.params) {
+        const custom = field.name.endsWith('_custom');
+        if (custom && !this.customSelected(field.name.slice(0, -'_custom'.length))) {
+          delete values[field.name]; continue;
+        }
+        if ((custom || field.required) && !String(values[field.name] ?? '').trim()) {
+          this.index = this.steps.indexOf(field.step ?? 1);
+          this.error = t('Please enter {0}.', field.label || field.name); this.render();
+          const id = `prompt-${this.request.requestId}-${field.name}`;
+          const control = Array.from(this.form.elements).find(element => element.id === id);
+          if (control instanceof HTMLElement) control.focus();
+          else this.form.querySelector('input')?.focus();
+          return;
+        }
+      }
+    }
     try { validateProjectValues(this.request.params, values); this.busy = true; this.error = ''; this.render(); this.options.submit(values); }
     catch (error) { this.busy = false; this.error = String(error instanceof Error ? error.message : error); this.render(); }
   }
@@ -99,8 +121,18 @@ export class InputPrompt {
     update(); row.append(instructions, skip, modify); this.form.append(approve, row);
   }
 
+  private customSelected(name: string): boolean {
+    const value = this.values[name];
+    return Array.isArray(value) ? value.includes('custom') : value === 'custom';
+  }
+
   private field(field: Field): HTMLElement {
     const root = document.createElement('div'); root.className = 'prompt-field';
+    if (this.request.metadata?.type === 'agent-ask' && field.name.endsWith('_custom')) {
+      const choice = field.name.slice(0, -'_custom'.length);
+      root.hidden = !this.customSelected(choice);
+      this.customAnswers.set(choice, root);
+    }
     const label = document.createElement('label'); label.textContent = `${field.label || field.name}${field.required ? ' *' : ''}`;
     root.append(label);
     if (field.description && field.description !== this.request.title) {
@@ -127,6 +159,8 @@ export class InputPrompt {
         input.addEventListener('change', () => {
           this.touched.add(field.name);
           this.values[field.name] = multiple ? Array.from(root.querySelectorAll<HTMLInputElement>('input:checked')).map((control) => control.value) : option.value;
+          const custom = this.customAnswers.get(field.name);
+          if (custom) custom.hidden = !this.customSelected(field.name);
           if (!multiple && this.index < this.steps.length - 1 && this.request.params.filter((entry) => (entry.step ?? 1) === this.steps[this.index]).length === 1) { this.index++; this.render(); }
         });
         const text = document.createElement('span'); text.textContent = option.label || option.value;
@@ -159,6 +193,7 @@ export class InputPrompt {
     const active = document.activeElement;
     const focusName = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? active.id : '';
     this.form.replaceChildren();
+    this.customAnswers.clear();
     if (this.request.credential) {
       const { name, kind, replace } = this.request.credential;
       const alias = document.createElement('p');

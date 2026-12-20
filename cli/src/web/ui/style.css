@@ -242,6 +242,8 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .plan-card > header .icon-button .codicon { font-size: 15px; }
 .plan-preview { max-height: 166px; padding: 0 16px; overflow: clip; cursor: pointer; }
 .plan-preview.clipped:not(:has(.current-match)) { mask-image: linear-gradient(black 62%, transparent); }
+.plan-card[aria-busy=true] .plan-preview { overflow-y: auto; cursor: text; mask-image: none; scrollbar-width: thin; }
+.plan-card[aria-busy=true] > header .icon-button { visibility: hidden; }
 .plan-preview:has(.current-match) { max-height: none; }
 .plan-preview > article { display: flow-root; padding-block: 9px 16px; }
 .message-content.plan-markdown { font-size: 14px; line-height: 1.7; }

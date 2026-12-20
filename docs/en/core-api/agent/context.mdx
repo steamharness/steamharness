@@ -102,4 +102,6 @@ Each new plan uses an independent approval `requestId`. A completed revision wai
 
 In CLI Web and Studio, `auto` only approves calls to enabled tools. An Agent Bot still pauses for your answers and waits for you to approve the finished plan. Choose **Execute plan** to switch to Build and run the plan in the same conversation.
 
+When resuming a plan, the host must return the current `requestId` and set `nodeName` to `plan-approval`. Set `values.decision` explicitly to `approve` to execute the plan or `decline` to revise it. Sending instructions alone does not approve the plan.
+
 Question pauses and plan approval are separate stages: `ask_user` itself neither emits a `plan` event nor requests plan approval. The runtime emits `plan` events and calls `host.approvePlan` only when a turn finishes normally with nonempty plan text after the last tool call. Text before tools is excluded from that plan. Failed, cancelled, or question-paused turns do not submit leftover text as a plan.

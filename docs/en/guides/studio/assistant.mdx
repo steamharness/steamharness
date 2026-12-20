@@ -56,7 +56,7 @@ The assistant project contains a default `main` Bot and a `studio-control` Workf
 | Views | Open terminal, files, search, source control, or the assistant |
 | Appearance | Switch to an installed theme |
 
-Opening a terminal does not execute a command. State, diagnostics, and entry queries are approved by default. Other editor operations retain tool permissions and Build/Plan approval rules.
+In Plan mode, Project Assistant can only query Studio Control for state, entries, diagnostics, configurations and Store information. State, entry and diagnostic queries are approved by default. After you approve the plan, it switches to Build and follows tool permissions for actions such as importing a project or editing configurations. Opening a terminal does not run a command.
 
 When you launch the Studio-managed assistant on its own, its terminal and relative file paths start in your account's project ID directory. After `bash` writes `plan.md`, ask the assistant to open `plan.md` by name. Entry queries still read the current build's manifest. An assistant bound to a folder uses that folder instead.
 

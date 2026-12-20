@@ -1170,6 +1170,8 @@ export class DurableAgentSession {
         const partial = submission.status === "placed" ? live?.generation?.message as unknown as AssistantMessage | undefined : undefined;
         const failure = [...visible].reverse().find(entry => entry.kind === "project.failure" &&
           (object(entry.data).requestId === undefined || object(entry.data).requestId === submission.requestId));
+        const planAnswer = data.planMode !== true || failure ? undefined
+          : submission.status === "done" ? submission.answer : partial ? "partial" : undefined;
         const detail = failure ? object(failure.data).message : submission.status === "unanswered" ? submission.detail : undefined;
         // Input timestamps are stamped when placed, independently of when a
         // client first opens the conversation. Task spans also survive reopen.
@@ -1186,8 +1188,7 @@ export class DurableAgentSession {
           epoch: entries.filter(entry => entry.kind === "pi.reset" && entry.id < (submission.entry ?? Infinity)).length,
           ...(submission.entry === undefined ? {} : { entryId: submission.entry }), ...(submission.status === "done" ? { answerId: submission.answer } : {}),
           ...(failure ? { reason: typeof object(failure.data).reason === "string" ? String(object(failure.data).reason) : "model_error" } : submission.status === "unanswered" ? { reason: submission.reason } : {}),
-          ...(typeof detail === "string" ? { detail } : {}), items: mode === "steer" ? [] : projectSessionEntries(visible, partial, submission.requestId, allTasks, live?.tools,
-            data.planMode === true && !failure && submission.status === "done" ? submission.answer : undefined),
+          ...(typeof detail === "string" ? { detail } : {}), items: mode === "steer" ? [] : projectSessionEntries(visible, partial, submission.requestId, allTasks, live?.tools, planAnswer),
           ...(mode === "steer" ? {} : { usage: projectSessionUsage(visible, submission.requestId) }) });
       }
       for (const entry of entries) if (entry.kind.startsWith("project.") || entry.kind === "pi.reset" || entry.kind === "pi.compaction") {
@@ -1255,7 +1256,7 @@ function aggregateUsage(usages: readonly Usage[]): TokenUsageAggregate {
 
 /** Reuse the existing output contract: answers stay flat; reasoning and tools stay details. */
 export function projectSessionEntries(entries: readonly EntryRecord[], partial: AssistantMessage | undefined, scope: string,
-  tasks: readonly TaskRecord<JsonValue, JsonValue, JsonValue>[] = [], liveTools: readonly { taskId?: number; details?: unknown }[] = [], planAnswerId?: number): RunOutputItemInput[] {
+  tasks: readonly TaskRecord<JsonValue, JsonValue, JsonValue>[] = [], liveTools: readonly { taskId?: number; details?: unknown }[] = [], planAnswerId?: number | "partial"): RunOutputItemInput[] {
   const items: RunOutputItemInput[] = [];
   const calls = new Map<string, RunOutputItemInput>();
   const deliveries = new Set<string>();
@@ -1275,8 +1276,10 @@ export function projectSessionEntries(entries: readonly EntryRecord[], partial: 
       title: "Web search", content: { tool: "web_search", input: activity.query ? { query: activity.query } : {},
         output: { sources: activity.sources }, status: activity.status, ...(activity.error ? { error: activity.error } : {}) },
       contentType: "json", collapsed: true, metadata: { kind: "agent-part", partType: "tool", status: activity.status } });
-    // Rebuild the same single card on every snapshot, including after Build takes over.
-    const plan = planAnswerId !== undefined && id === String(planAnswerId) && status === "success"
+    // A live draft is presentation only. A tool call turns its preamble back
+    // into ordinary text; only the committed answer can become a final plan.
+    const plan = planAnswerId !== undefined && id === String(planAnswerId)
+      && message.stopReason !== "error" && message.stopReason !== "aborted"
       && !message.content.some(block => block.type === "toolCall")
       ? message.content.map(block => block.type === "text" ? block.text : "").join("") : "";
     for (const [index, block] of message.content.entries()) {

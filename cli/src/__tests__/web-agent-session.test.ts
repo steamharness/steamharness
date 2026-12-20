@@ -779,6 +779,66 @@ it('keeps per-turn usage authoritative over owner totals, other forks and final 
   expect(answer.content).toBe('First answer');
 });
 
+it('starts a queued Plan when the owner becomes idle after its previous answer was committed', async () => {
+  const f = fixture(); await f.start('placed');
+  f.controller.project.fields.push({ name: 'plan', flag: '--plan', type: 'boolean' });
+  await f.controller.send({ text: 'Plan again', params: { model: 'one', plan: 'true' }, attachments: [] });
+  expect(f.controller.current.queuedInputs).toHaveLength(1);
+  f.emit({ ...f.snapshot(), foreground: true, revision: 2 });
+  await Promise.resolve();
+  expect(f.controller.current.queuedInputs).toHaveLength(1);
+  f.emit({ ...f.snapshot(), foreground: false, revision: 3 });
+  await vi.waitFor(() => expect(f.runs).toHaveLength(2));
+  expect(vi.mocked(f.runtime.run).mock.calls[1][0]).toMatchObject({ resumeAgent: false, args: ['--model', 'one', '--plan', 'true', '--message', 'Plan again'] });
+  expect(f.runtime.agentControl).not.toHaveBeenCalled();
+  await f.finish();
+});
+
+async function submitPlan(confirmed: boolean) {
+  const f = fixture(); await f.start();
+  const answer = f.controller.current.messages[1];
+  const approval = { requestId: 'review', nodeName: 'plan-approval', title: 'Run?', metadata: { type: 'agent-plan-approval' },
+    params: [{ name: 'decision', type: 'string' as const, required: true }] };
+  f.runs[0].finish({ status: 'waiting_for_input', pendingUserInput: approval }); await f.controller.idle();
+  await f.controller.resume(answer.id!, approval.requestId, { decision: 'approve' });
+  await vi.waitFor(() => expect(f.runs).toHaveLength(2));
+  if (confirmed) f.runs[1].emit({ type: 'user_input_resolved', requestId: approval.requestId, nodeName: approval.nodeName,
+    values: { decision: 'approve' }, request: approval, submittedAt: new Date().toISOString() });
+  expect(f.controller.running).toBe(true);
+  f.emit({ ...f.snapshot(), revision: 2 });
+  expect(answer.status).toBe('running');
+  return { f, answer, approval };
+}
+
+it.each([false, true])('stops a plan handoff without running the decision again (confirmed=%s)', async confirmed => {
+  const { f, answer } = await submitPlan(confirmed);
+  await f.controller.stop();
+  expect(f.runtime.agentControl).not.toHaveBeenCalled();
+  expect(answer.status).toBe('aborted');
+  expect(answer.planHandoffId).toBeUndefined();
+  expect(answer.submittingInput).toBeUndefined();
+  expect(answer.pendingInput).toBeUndefined();
+  f.controller.recover();
+  expect(f.controller.running).toBe(false);
+  expect(f.runs).toHaveLength(2);
+});
+
+it.each([false, true])('recovers a submitted decision before its continuation is admitted (confirmed=%s)', async confirmed => {
+  const { f, answer, approval } = await submitPlan(confirmed);
+  const saved = structuredClone({ sessions: f.controller.sessions, activeId: f.controller.activeId });
+  await f.finish();
+  const restored = new ConversationController(f.controller.project, f.runtime, saved, { save: f.save, changed: vi.fn(), log: vi.fn() });
+  controllers.push(restored); restored.recover();
+  await vi.waitFor(() => expect(f.runs).toHaveLength(3));
+  const run = vi.mocked(f.runtime.run).mock.calls[2][0];
+  expect(run).toMatchObject({ runId: answer.runId, resumeAgent: false, resumeAfterRequestId: approval.requestId,
+    resolvedInputs: [{ requestId: approval.requestId, values: { decision: 'approve' } }] });
+  f.runs[2].finish({ status: 'success' }); await restored.idle();
+  expect(restored.current.messages[1].submittingInput).toBeUndefined();
+  expect(restored.current.messages[1].pendingInput).toBeUndefined();
+  expect(restored.current.messages[1].planHandoffId).toBeUndefined();
+});
+
 it('retains plan revisions and execution in one answer through durable snapshots and replay', async () => {
   vi.useFakeTimers({ toFake: ['Date'] }); const startedAt = Date.now();
   const f = fixture(); await f.start('placed');

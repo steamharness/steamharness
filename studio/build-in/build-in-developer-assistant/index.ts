@@ -61,7 +61,7 @@ export const executor = steamharness.defineBot<AgentInput>({
     })).filter((tool) => capabilityToolIdsToOffer.has(tool.name));
     const control = await createStudioControlTools(approve,
       readDeveloperAssistantPermissionPolicy(input.permissionPolicy),
-      toolId => context.toolPermissions?.getTool(toolId)?.enabled !== false);
+      toolId => context.toolPermissions?.getTool(toolId)?.enabled !== false, input.agent === "plan");
 
     const offered = [...capabilities, ...control.tools].filter(
       (tool) => context.toolPermissions?.getTool(tool.name)?.enabled !== false,

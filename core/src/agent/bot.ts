@@ -1,4 +1,4 @@
-import { readRuntimeLocaleSafe } from "./plan";
+import { AGENT_PLAN_REQUEST_ID_PREFIX, readRuntimeLocaleSafe } from "./plan";
 import { agentSessionLease, agentSessionResuming } from "./session-control";
 import { currentBotRequestId, withBotRequest } from "./bot-lifecycle";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -266,16 +266,26 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
   async function completed(snapshot: AgentSessionSnapshot, input: AgentInput, context: NodeContext): Promise<void> {
     if (!options.onCompleted) return;
     const { states } = completions(context);
+    const plans = new Map(snapshot.turns.filter(turn => turn.conversationId === snapshot.conversationId
+      && turn.items.some(item => item.metadata?.plan === true)).map(turn => [turn.requestId, turn]));
     for (const turn of snapshot.turns) {
       if (turn.conversationId !== snapshot.conversationId || turn.status !== "done" || turn.mode === "report" || turn.mode === "steer" || turn.hiddenInput) continue;
-      const requestId = input.requestId && turn.requestId.startsWith(`${input.requestId}:plan:`) ? input.requestId : turn.requestId;
+      // Plans and revisions are intermediate turns. Only the approved Build
+      // may complete the original request, including after a later reconnect.
+      if (plans.has(turn.requestId)) continue;
+      const suffix = turn.requestId.lastIndexOf(`:plan:${AGENT_PLAN_REQUEST_ID_PREFIX}:`);
+      const parent = suffix > 0 ? plans.get(turn.requestId.slice(0, suffix)) : undefined;
+      const approved = input.requestId && input.planResume?.approved && turn.requestId === `${input.requestId}:plan:${input.planResume.requestId}`;
+      const requestId = parent?.requestId ?? (approved ? input.requestId : undefined) ?? turn.requestId;
+      if (input.planResume && requestId === input.requestId && !approved) continue;
       if (states.get(completionKey(requestId, context))?.notified) continue;
       const items = turn.items.map((item, index) => ({ ...item, id: item.id ?? `bot-part-${index}` }));
       const last = [...items].reverse().find(item => (item.contentType === "text" || item.contentType === "markdown") &&
-        (!item.metadata || item.metadata.kind === "agent-answer" || item.metadata.kind === "agent-part" && item.metadata.partType === "text" || item.metadata.plan === true));
+        (!item.metadata || item.metadata.kind === "agent-answer" || item.metadata.kind === "agent-part" && item.metadata.partType === "text"));
       if (last) last.id = AGENT_ANSWER_ITEM_ID;
       const prepared = options.prepareInput && requestId !== input.requestId ? await readPreparedInput(requestId, context) : undefined;
-      const output: AgentOutputPayload = { ...createOutputPayload({ items }), prompt: turn.prompt, workdir: prepared?.workdir ?? input.workdir ?? "",
+      const prompt = parent?.prompt ?? (approved ? input.prompt : turn.prompt);
+      const output: AgentOutputPayload = { ...createOutputPayload({ items }), prompt, workdir: prepared?.workdir ?? input.workdir ?? "",
         provider: snapshot.configuration.provider, model: snapshot.configuration.model,
         effort: snapshot.configuration.effort as AgentOutputPayload["effort"], agent: input.agent ?? "build",
         toolCallCount: items.filter(item => item.metadata?.partType === "tool").length };
@@ -311,6 +321,10 @@ export function defineBot<Input extends AgentInput = AgentInput>(options: BotDef
     } } : {}),
     ...(agent.createSession ? { createSession: context => agent.createSession!(context, current.getStore()!.input) } : {}) };
   const core = createCoreBotProject(coreOptions, { memoryDefaultEnabled, completed,
+    setRunMode(mode) {
+      const owner = current.getStore()!;
+      if (owner.input.agent !== mode) owner.input = { ...owner.input, agent: mode };
+    },
     ...(options.prepareInput && { readPreparedInput }),
     prepare(input, context) {
       const owner = current.getStore()!;

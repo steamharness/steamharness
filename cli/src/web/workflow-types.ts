@@ -296,6 +296,8 @@ export interface ConversationMessage {
   pendingInput?: InputRequest;
   resolvedInputs?: ResolvedInput[];
   submittingInput?: ResolvedInput;
+  /** Keep the submitted decision recoverable until the durable continuation is admitted. */
+  planHandoffId?: string;
   tokenUsage?: Report['tokenUsage'];
   report?: Report;
   /** Private local diagnostics. Strip from browser state and exports. */
@@ -377,9 +379,14 @@ export function compactionAccepted(session: ConversationSession, input: Conversa
     && receipt.status === 'accepted' && receipt.taskId !== undefined && receipt.submissionId === undefined);
 }
 
+export function planHandoffActive(session: ConversationSession): boolean {
+  return !!session.activeRunId && session.messages.some(message => message.runId === session.activeRunId && message.planHandoffId);
+}
+
 export function sessionRunning(session: ConversationSession): boolean {
   if (session.agentInterrupted || session.recoveryPaused) return false;
   if (!session.agent) return !!session.activeRunId;
+  if (planHandoffActive(session)) return true;
   const id = session.agentConversationId ?? session.agent.conversationId;
   const context = session.agent.contexts.find(context => context.conversationId === id);
   if (context?.foreground ?? (id === session.agent.conversationId ? session.agent.foreground
@@ -541,6 +548,14 @@ export function mergeProjectParamStates(states: Record<string, ParamState>, patc
     next[name] = { ...states[name], ...patch, options };
   }
   return next;
+}
+
+/** Older pending plans carried an approval default. Never use it as consent. */
+export function requirePlanDecision(request: InputRequest, values: Record<string, unknown>): void {
+  if (request.metadata?.type !== 'agent-plan-approval' || !request.params.some(field => field.name === 'decision')) return;
+  if (!Object.hasOwn(values, 'decision') || (values.decision !== 'approve' && values.decision !== 'decline')) {
+    throw new Error(t('Choose whether to execute or revise the plan.'));
+  }
 }
 
 export function resolvedProjectValues(fields: Field[], values: ParamValues): Record<string, unknown> {

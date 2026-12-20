@@ -19,6 +19,7 @@ import { createAgentNode } from "../agent/node";
 import { createAgentSessionHost, controlAgentSession } from "../agent/session-control";
 import type { OutputItemStreamChunk } from "../node/output/index";
 import { createAgentPlanApprovalRequest, readAgentPlanDecision } from "../agent/plan";
+import { readAgentAskAnswers } from "../agent/ask";
 import { createProjectConversationContext } from "../conversation/index";
 import type { UserInputRequest } from "../types/index";
 import { createLocalProjectFileStore, type FileReference, type FileStore } from "../files/index";
@@ -656,6 +657,8 @@ test("the plan approval asks for a decision, not a bare yes/no", async () => {
   // without rejecting it.
   assert.deepEqual(request.params.map((param) => param.name), ["decision", "instructions"]);
   assert.equal(request.params[0]?.control, "radio");
+  assert.equal(request.params[0]?.defaultValue, undefined);
+  assert.equal(request.defaultValues?.decision, undefined);
   assert.equal(request.params[1]?.control, "textarea");
   assert.deepEqual(
     (request.params[0] as { options?: Array<{ value: string }> }).options?.map((option) => option.value),
@@ -679,6 +682,20 @@ test("the plan approval asks for a decision, not a bare yes/no", async () => {
   });
   assert.equal(declined.approved, false);
   assert.equal(declined.instructions, undefined);
+});
+
+test('missing decisions and receipts for another request cannot start Build', async () => {
+  const { models, model } = await createFauxModel();
+  const context = createContext('plan-decision-identity');
+  await context.conversation.setValue('agent.pendingPlanApproval', { requestId: 'current', plan: 'Current proposal' });
+  for (const [requestId, nodeName, decision] of [['old', 'plan-approval', 'approve'], ['current', 'ask-user', 'approve'], ['current', 'plan-approval', undefined]] as const) {
+    context.userInput = { getResolvedInput: async () => ({ requestId, nodeName, values: { decision }, submittedAt: new Date() }),
+      requestInput: async () => assert.fail('No new plan should be generated') };
+    const node = createAgentNode({ models, resolvedModel: model });
+    await assert.rejects(async () => {
+      for await (const chunk of node.stream({ prompt: 'Plan', agent: 'plan', errCode: 0, errMessage: '' }, context)) void chunk;
+    }, { type: 'input_validation', nodeName: 'plan-approval' });
+  }
 });
 
 test("an approved plan resumes as a build turn that runs it", async () => {
@@ -1532,6 +1549,14 @@ test("a cancelled turn leaves the conversation where it was", async () => {
   });
 
   assert.deepEqual(requests[0]?.slice(0, 2), ["user:hello", "assistant:first answer"]);
+});
+
+test('a custom Plan answer is included only while selected', () => {
+  const answers = (choice: string | string[]) => readAgentAskAnswers({ requestId: 'q', nodeName: 'ask-user',
+    values: { question_1: choice, question_1_custom: 'Custom' }, submittedAt: new Date() },
+    [{ question: 'Which?', options: [{ label: 'First' }], custom: true }]);
+  assert.deepEqual(answers('option:0'), ['First']);
+  assert.deepEqual(answers(['option:0', 'custom']), ['First, Custom']);
 });
 
 test("a plan turn can ask the user, and the answers carry on into the resumed turn", async () => {

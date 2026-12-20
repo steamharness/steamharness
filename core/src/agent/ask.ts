@@ -220,7 +220,8 @@ export function readAgentAskAnswers(
   return questions.map((question, index) => {
     if (!question.options?.length) return readText(resolved.values[agentAskAnswerParamName(index)]) ?? "";
     const selected = readSelectedValues(resolved.values[agentAskAnswerParamName(index)]);
-    const custom = readText(resolved.values[agentAskCustomParamName(index)]);
+    const custom = question.custom && selected.includes(CUSTOM_OPTION_VALUE)
+      ? readText(resolved.values[agentAskCustomParamName(index)]) : undefined;
     const labels = selected
       .map((value) => {
         const optionIndex = value.startsWith(OPTION_VALUE_PREFIX)

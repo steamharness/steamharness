@@ -57,6 +57,8 @@ LLM Bot 把当前会话已完成的问答和本轮输入交给模型，流式返
 
 `prepareInput(input, context)` 在 Core 解析文本和图片后运行，返回扩展的 `AgentInput`。它可读取 `context.config`、`args`、`paramValues` 和取消信号。`onCompleted({ requestId, output }, context)` 接收成功结果的只读快照，必须返回 `void`。业务回执应按 `requestId` 幂等保存。
 
+在交互式 Plan 对话中，等待确认的计划和修订稿不会触发 `onCompleted`。用户批准后，`createTools` 和 `createSession` 收到的 `input.agent` 为 `build`。执行成功后，回调收到原请求的 `requestId` 和 Build 的结果。
+
 ```ts
 export const executor = steamharness.defineBot({
   engine: "agent",
