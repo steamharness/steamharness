@@ -67,6 +67,50 @@ LLM Bot 不使用项目记忆，发行时无需配置记忆开关。Agent Bot �
 
 在 Bot 对话里问「当前运行环境是什么？」可以查本轮的 Core、CLI 和项目版本。[`runtime_info` 工具](/core-api/agent/context#自带工具)会区分 CLI、CLI Web 和 Studio。Agent 还会返回工作目录；[LLM Bot](/core-api/define-bot) 不返回本机路径。
 
+## 绑定本机项目依赖
+
+在两个项目中安装匹配的 Core 和 CLI，核对调用方的 `imports` 和提供方的 `exports`。下面以[库存查询](/concepts/workflow-model#声明独立项目依赖)为例。从调用方目录运行，先确认 `inventory` 指向的目录和申请的能力，再加 `--yes` 保存授权。
+
+```sh
+pnpm exec steamharness deps bind inventory ../provider
+pnpm exec steamharness deps bind inventory ../provider --yes
+pnpm exec steamharness deps list
+pnpm exec steamharness json . --sku A-17
+```
+
+第一次预览返回 `applied: false`。绑定后，`deps list` 应显示 `bound`，订单示例返回 `stock.available: 24`。只绑定你信任的本机代码。项目在当前系统用户下执行，本机绑定保存在用户目录，不写入项目或发行包。
+
+独立运行的 `run`、`json` 和 `web` 使用这套绑定。它与 Studio 授权分开，不适用于 `--online`。后台宿主不会接收前台的账号令牌或模型密钥。Bot 需要在目标项目中配置可用的模型。
+
+默认只能读取当前绑定创建的记录。若双方为同一入口声明了 `read` 和 `readAllHistory`，可用 `deps history <别名> <入口> on --yes` 单独授权读取其他来源的历史摘要和文本，改为 `off` 可撤销。IM 会话始终排除。
+
+用 `deps unbind inventory` 解除绑定。重新绑定会使原回执失效。更换项目副本或增加调用权限后，先检查 `deps list`，再重新核对并授权。
+
+## 在后台运行任务
+
+在目标项目目录运行 `task start` 提交 Workflow，或用 `task send` 发送 Bot 消息。命令返回 JSON，拿到 `receipt` 后就可以关闭终端。示例中的库存项目只导出了 `call`，所以这里直接在提供方目录提交任务。
+
+```sh
+pnpm exec steamharness task start . --entry stock --entrypoint lookup --params '{"sku":"A-17"}'
+pnpm exec steamharness task send . --entry assistant --text '检查订单' --conversation-id orders
+```
+
+把入口和参数换成项目实际声明的值。要从调用方目录提交，增加 `--project <别名>`。Workflow 需要 `start`，查看结果还需要 `read`；Bot 需要 `send`。跨项目停止任务需要 `stop`。提交时可以用 `--request-id` 标识同一个请求。
+
+在另一个终端把下列 `RECEIPT` 换成返回的回执。`task list` 在调用方目录列出最近的回执，包括 `run` 或 `json` 中通过 SDK 启动的 Workflow 和发送的 Bot 消息。
+
+```sh
+pnpm exec steamharness task list .
+pnpm exec steamharness task snapshot RECEIPT
+pnpm exec steamharness task wait RECEIPT --timeout 30000
+pnpm exec steamharness task result RECEIPT
+pnpm exec steamharness task stop RECEIPT
+```
+
+`wait` 超时只结束等待，不会停止任务或重发请求。返回 `waiting_for_input` 时，在目标项目运行 `pnpm exec steamharness web .`，打开对应的运行或会话，亲自确认后再用原回执查询。`result` 读取原生历史，Workflow 输出可用 `--page 2` 翻页。
+
+`host status` 只查询宿主，不会启动它。默认空闲 60 秒后宿主退出；下次查询会按需启动。可在启动前设置 `STEAMHARNESS_CLI_HOST_IDLE_MS`（1000 到 3600000 毫秒）。`host shutdown` 仅在没有执行中的任务时关闭宿主。顶层 `start` 和 `stop` 仍用于远程项目。
+
 ## 连接远程项目
 
 在项目主机安装项目依赖，再登录支持远程项目的 HTTPS Server。在同一台设备上验收时，也可登录已启用远程项目的本机开发 Server。命令从项目目录执行，也可传入项目目录。

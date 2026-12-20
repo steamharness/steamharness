@@ -67,6 +67,50 @@ See [Use CLI Web](/en/cli/web).
 
 Ask a Bot, “What runtime am I using?” to check the Core, CLI and project versions. The [`runtime_info` tool](/en/core-api/agent/context#your-own-tools) distinguishes direct CLI runs, CLI Web, and Studio. Agents also report the working directory; [LLM Bots](/en/core-api/define-bot) omit local paths.
 
+## Bind a local dependency
+
+Install matching Core and CLI packages in both projects. Compare the consumer's `imports` with the provider's `exports`. For the [inventory example](/en/concepts/workflow-model#declare-a-dependency-on-another-project), run these commands in the consumer directory. Check the path and requested capabilities before adding `--yes` to grant access.
+
+```sh
+pnpm exec steamharness deps bind inventory ../provider
+pnpm exec steamharness deps bind inventory ../provider --yes
+pnpm exec steamharness deps list
+pnpm exec steamharness json . --sku A-17
+```
+
+The preview returns `applied: false`. After you grant access, `deps list` should show `bound` and the order example should return `stock.available: 24`. Bind only trusted local code. Projects run as your operating system user. Bindings stay in your home directory, outside the source and release package.
+
+Standalone `run`, `json` and `web` share these bindings. They are separate from Studio grants and do not apply with `--online`. The background host does not inherit foreground account tokens or model keys. Configure a working model in the target Bot project.
+
+By default, a binding can read only its own records. If both projects declare `read` and `readAllHistory` for an entry, use `deps history <alias> <entry> on --yes` to grant separate access to summaries and text from other sources. Use `off` to revoke it. IM conversations are always excluded.
+
+Run `deps unbind inventory` to remove the binding. Rebinding invalidates previous receipts. After replacing a project copy or requesting more permissions, check `deps list` and review the grant again.
+
+## Run tasks in the background
+
+Run `task start` for a Workflow or `task send` for a Bot in the target directory. You can close the terminal once the JSON response contains a `receipt`. The inventory example exports only `call`, so start this task directly in the provider directory.
+
+```sh
+pnpm exec steamharness task start . --entry stock --entrypoint lookup --params '{"sku":"A-17"}'
+pnpm exec steamharness task send . --entry assistant --text 'Check orders' --conversation-id orders
+```
+
+Use the entries and parameters declared by your project. To submit from the consumer directory, add `--project <alias>`. Workflows require `start` and need `read` to retrieve results. Bots require `send`. Stopping a cross-project task requires `stop`. Use `--request-id` to identify the same submission.
+
+In another terminal, replace `RECEIPT` with the returned value. Run `task list` in the consumer directory to find recent receipts, including Workflow starts and Bot sends issued through the SDK in `run` or `json`.
+
+```sh
+pnpm exec steamharness task list .
+pnpm exec steamharness task snapshot RECEIPT
+pnpm exec steamharness task wait RECEIPT --timeout 30000
+pnpm exec steamharness task result RECEIPT
+pnpm exec steamharness task stop RECEIPT
+```
+
+A `wait` timeout ends only the wait. It does not stop the task or repeat the request. For `waiting_for_input`, run `pnpm exec steamharness web .` in the target directory, open the run or conversation, respond to the prompt, then check the same receipt. `result` reads native history. Use `--page 2` for the next page of Workflow output.
+
+`host status` checks the host without starting it. It exits after 60 idle seconds by default and restarts on demand. Set `STEAMHARNESS_CLI_HOST_IDLE_MS` before startup to change the interval (1000 to 3600000 milliseconds). `host shutdown` closes the host only when no tasks are executing. Top-level `start` and `stop` still manage remote projects.
+
 ## Connect to a remote project
 
 On the project host, install the project's dependencies and sign in to an HTTPS Server with remote projects enabled. To test on one machine, you can also sign in to a local development Server with remote projects enabled. Run these commands from the project directory or pass the directory as an argument.
