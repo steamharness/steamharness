@@ -115,7 +115,7 @@ export class NodeAccountWorkspace implements AccountWorkspace {
       const imported = new Map(next.imported.map(item => [item.uri, item]));
       for (const previous of old.imported) {
         const record = imported.get(previous.uri);
-        if (previous.storeRelease?.entryId !== record?.storeRelease?.entryId || (record && record.id !== previous.id)) {
+        if (!record || previous.storeRelease?.entryId !== record.storeRelease?.entryId || record.id !== previous.id) {
           retained.delete(previous.uri);
         }
       }

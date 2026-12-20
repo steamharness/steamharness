@@ -8,6 +8,21 @@ const setup = t => fixture(fn=>t.after(fn));
 const row = async manager => (await manager.snapshot()).callers[0].dependencies[0];
 const active = () => true;
 
+test('removing an imported source copy revokes its grants even when it stays in recent folders',async t=>{
+  const {workspace,manager,caller,first,edit}=await setup(t);
+  assert.equal(await edit(first),true);
+  workspace.updateHistory(old=>({...old,recent:[...old.recent,{uri:first.uri,label:'Recent source',kind:'folder',lastOpened:9}]}));
+  assert.ok(await manager.resolve(caller,'inventory'));
+  workspace.updateHistory(old=>({...old,imported:old.imported.filter(record=>record.uri!==first.uri)}));
+  assert.equal(await manager.resolve(caller,'inventory'),undefined);
+  first.remember();
+  assert.equal((await row(manager)).status,'unbound');
+  assert.equal(await edit(first),true);
+  caller.remember();
+  workspace.updateHistory(old=>({...old,imported:old.imported.filter(record=>record.uri!==caller.uri)}));
+  assert.equal(workspace.readDependencies().bindings.length,0);
+});
+
 test('readAllHistory is separately granted per binding and never carried across replacement',async t=>{
   const {manager,caller,first,second,edit} = await setup(t);
   const declaration=contract('call','read','readAllHistory');
