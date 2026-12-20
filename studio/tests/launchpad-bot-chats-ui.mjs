@@ -46,6 +46,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return {groups:targets.filter(item=>!blocked.includes(item)).map(({uri,projectId,entryId='main'})=>({key:uri+'#'+entryId,uris:[uri],projectId,entryId,sessions:[]})),blocked};
     }
     if(id==='studio.internalListBotChats'||id==='studio.internalListWorkflowRuns'){
+    if (window.holdCatalogue) await new Promise(resolve => window.releaseCatalogue=resolve);
     const workflow=id==='studio.internalListWorkflowRuns';
     (workflow?workflowRequests:requests).push(targets);
     if(window.failList===id) throw Error('List unavailable');
@@ -137,7 +138,22 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       show(){window.botPick=this;}, hide(){hide.fire();}, dispose(){window.botPick=undefined;accept.dispose();hide.dispose();},
       choose(item){this.selectedItems=[item];accept.fire();}};
   }};
-  const view=new StudioLaunchpadView(document.documentElement.lang,{botChats, contextMenu, hoverService:{setupDelayedHover:()=>({dispose(){}})}}, quickInput, commands, {warn:msg=>events.push(['warn',msg])});
+  const newView=()=>new StudioLaunchpadView(document.documentElement.lang,{botChats, contextMenu, hoverService:{setupDelayedHover:()=>({dispose(){}})}}, quickInput, commands, {warn:msg=>events.push(['warn',msg])});
+  let view=newView();
+  window.startWarm=()=>{
+    const owner='warm';
+    storage.store('studio.launchpad.botChats.joined:'+JSON.stringify(owner),[source,release,folder].map(p=>JSON.stringify([p.uri,p.projectId,'main'])),StorageScope.PROFILE,StorageTarget.MACHINE);
+    const live={...state,account:{workspaceOwner:owner},workbenchScope:'warm-scope'};
+    view.update(live);
+    window.cache=()=>storage.get('studio.launchpad.workbench.preview.v1',StorageScope.PROFILE);
+    window.restart=()=>{
+      view.dispose(); view.element.remove();
+      view=newView();document.body.append(view.element);
+      view.update({...live,account:undefined,libraryPreview:true,recent:[],builtinProjects:[]});
+    };
+    window.live=()=>view.update(live);
+    window.switchScope=()=>view.update({...live,account:undefined,workbenchScope:'another-scope',libraryLoading:true});
+  };
   window.pinFromBot=(id,pinned)=>{groups.flatMap(g=>g.sessions).find(chat=>chat.id===id).pinnedAt=pinned?Date.now():0;view.refreshLibraryActivity();};
   window.runningId=first;
   document.body.append(view.element);
@@ -213,7 +229,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
 ` }, tsconfig: `${kernel}src/tsconfig.json`, bundle: true, write: false, platform: 'browser', format: 'iife', outdir: 'unused', loader: { '.ttf': 'dataurl', '.woff2': 'dataurl' } });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
 try {
-  for (const lang of ['zh-cn', 'en']) {
+  for (const lang of ['zh-cn', 'en', 'warm']) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 780 } });
     page.setDefaultTimeout(4000);
     const errors = [];
@@ -222,7 +238,50 @@ try {
     await page.goto('http://localhost/');
     await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
     await page.addStyleTag({ content: `body{--vscode-foreground:#303030;--vscode-descriptionForeground:#6c7075;--vscode-editor-background:white;--vscode-sideBar-background:#f7f8fb;--vscode-textLink-foreground:#006bca;--vscode-charts-green:#1a914c;--vscode-editorWarning-foreground:#bc7317}` });
+    // Exercise foreground-only navigation on memory-constrained devices.
+    await page.evaluate(memory => Object.defineProperty(navigator, 'deviceMemory', {value:memory, configurable:true}),lang==='warm'?8:2);
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
+    if (lang === 'warm') {
+      await page.evaluate(()=>startWarm());
+      await page.waitForFunction(()=>pages.has('file:///release') && !!cache());
+      await page.waitForFunction(()=>pages.size===3);
+      assert.equal(await page.locator('.lp-chat-surface[inert]').count(),2);
+      assert.equal(await page.evaluate(()=>[...pages.values()].filter(p=>p.visible).length),1);
+      const mounts=()=>page.evaluate(()=>actions.filter(a=>a[0]==='mount').length);
+      const count=await mounts();
+      await page.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Update documents'}).click();
+      assert.equal(await mounts(),count,'a warm entry reuses its webview');
+      assert.ok(await page.locator('.lp-chat-placeholder').isHidden());
+      await page.evaluate(()=>{window.holdCatalogue=true;restart();});
+      assert.equal(await page.evaluate(()=>pages.size),0);
+      const cached=page.locator('.lp-preview-row').filter({hasText:'Review the proposal'});
+      await cached.waitFor();
+      assert.equal(await page.locator('.lp-chat-placeholder').getByText('Recent projects').count(),1);
+      assert.equal(await page.locator('.lp-chat-rail, .lp-chats').getByText(/Loading|Opening conversation/).count(),0);
+      if (process.env.STUDIO_WARM_TEST_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_WARM_TEST_SCREENSHOT});
+      await cached.click();
+      await page.evaluate(()=>live());
+      await page.waitForFunction(()=>!!window.releaseCatalogue);
+      assert.equal(await mounts(),count,'a snapshot never starts a runtime by itself');
+      await cached.waitFor();
+      await page.evaluate(()=>{window.holdCatalogue=false;window.delayPage='file:///source';releaseCatalogue();});
+      await page.waitForFunction(()=>pages.get('file:///release')?.visible);
+      await page.waitForFunction(()=>pages.has('file:///source'));
+      assert.ok(await page.locator('.lp-chat-surface[data-uri="file:///source"]').evaluate(el=>el.inert));
+      const before=await mounts();
+      await page.locator('.lp-index-projects [data-uri="file:///source"]').click();
+      assert.equal(await mounts(),before);
+      await page.locator('.lp-chat-held').waitFor();
+      await page.evaluate(()=>pages.get('file:///source').ready());
+      await page.locator('.lp-chat-held').waitFor({state:'detached'});
+      await page.evaluate(()=>switchScope());
+      assert.equal(await page.locator('.lp-preview-row').count(),0);
+      assert.equal(await page.evaluate(()=>pages.size),0);
+      assert.deepEqual(errors,[]);
+      await page.evaluate(()=>stopChat());await page.close();
+      console.log('Scoped restart preview, queued intent, bounded standby, warm hit, in-flight handoff and scope invalidation passed');
+      continue;
+    }
     assert.deepEqual(await page.locator('.lp-tabs [data-tab]').evaluateAll(nodes => nodes.map(n => n.dataset.tab)), ['store', 'library', 'community']);
     assert.deepEqual(inventory.launchpadWorkbench.types, ['bot', 'workflow', 'kanban', 'folder']);
     const botPanel=page.locator('#lp-page-workbench');
@@ -503,7 +562,8 @@ try {
     await page.evaluate(() => { failPage('file:///source'); addBots(); window.delayPage='file:///bot0'; });
     assert.equal(await botPanel.locator('.lp-chat-placeholder').isVisible(), false, 'a background failure cannot replace the active page');
     await variant('bot0').click();
-    await botPanel.locator('.lp-chat-placeholder').waitFor();
+    await botPanel.locator('.lp-chat-held[inert]').waitFor();
+    assert.equal(await botPanel.locator('.lp-chat-placeholder').isVisible(), false);
     await variant('release').click();
     assert.equal(await botPanel.locator('.lp-chat-placeholder').isVisible(), false);
     await variant('bot0').click();
