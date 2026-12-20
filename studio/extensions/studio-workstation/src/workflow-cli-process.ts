@@ -1,5 +1,5 @@
 import { openWebApp, type WebAppSession } from "./web-app-providers";
-import { projectChannel, projectError, type ProjectInvocation, type ProjectRoute } from '@steamharness/project-manifest';
+import { PROJECT_CALL_PROTOCOL, projectChannel, projectError, type ProjectInvocation, type ProjectRoute } from '@steamharness/project-manifest';
 import { webAppFailureReason, type WebAppFailureReason } from "./web-app-errors";
 import { t, locale as currentLocale } from './localization';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
@@ -284,7 +284,7 @@ export async function startProjectCli(options: {
     // The browser session URL does not grant access to private trace details.
     const pendingTrace = new Map<string, (request?: unknown) => void>();
     const pendingTurns = new Map<string, (value?: unknown, failed?: boolean) => void>();
-    const projectCalls = ready.projectCallProtocolVersion === 1 && options.surface === 'editor' && !options.folderBot && !options.assistant
+    const projectCalls = ready.projectCallProtocolVersion === PROJECT_CALL_PROTOCOL && options.surface === 'editor' && !options.folderBot && !options.assistant
       ? projectChannel<ProjectInvocation,unknown>('project-dispatch',frame=>{
         if (closing || finished || !child.stdin?.writable) throw projectError('PROJECT_HOST_UNAVAILABLE');
         child.stdin.write(JSON.stringify(frame)+'\n');

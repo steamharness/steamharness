@@ -76,7 +76,7 @@ export class SettingsDependencies {
     this.render();
   }
 
-  private send(input: {action: 'refresh' | 'revoke' | 'bind'; alias?: string; target?: string}) {
+  private send(input: {action: 'refresh' | 'revoke' | 'bind'; alias?: string; target?: string} | {action:'history';alias:string;entryId:string;enabled:boolean}) {
     if (this.busy) return;
     this.busy = true;
     this.root.setAttribute('aria-busy', 'true');
@@ -126,10 +126,23 @@ export class SettingsDependencies {
       line.append(node('code','', `${entry.type} · ${id}`));
       const change = row.changes?.find(item => item.entryId === id);
       for (const capability of entry.allow) {
+        if (capability === 'readAllHistory') continue;
         const added = change && (change.reason !== 'missing-capabilities' || change.missing.includes(capability));
         line.append(node('code', added ? 'dependency-added' : '', added ? `+ ${capability}` : capability));
       }
       permissions.append(line);
+      if (entry.allow.some(value=>value==='readAllHistory') || row.history.includes(id)) {
+        const label = node('label','dependency-history');
+        const toggle = node('input','');
+        toggle.type = 'checkbox'; toggle.setAttribute('role','switch');
+        toggle.checked = row.history.includes(id);
+        toggle.disabled = !toggle.checked && row.status !== 'bound';
+        toggle.addEventListener('change',()=>this.send({action:'history',alias:row.alias,entryId:id,enabled:toggle.checked}));
+        const control = node('span','setting-controls');
+        control.append(toggle);
+        label.append(node('span','',t('Read other local history for {0} on this copy (excluding IM)',id)),control);
+        permissions.append(label);
+      }
     }
     if (row.status === 'incompatible') {
       for (const issue of row.candidates.find(candidate => candidate.key === row.target?.key)?.issues ?? []) {

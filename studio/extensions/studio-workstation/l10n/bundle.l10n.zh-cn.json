@@ -1420,6 +1420,7 @@
   "Deny": "拒绝",
   "Project access": "项目授权",
   "Project dependencies": "项目依赖",
+  "Read other local history for {0} on this copy (excluding IM)": "读取此副本中 {0} 的其他本地历史（不含 IM）",
   "Calling project": "调用方项目",
   "No projects in your library declare dependencies.": "项目库中还没有声明依赖的项目。",
   "Authorized": "已授权",

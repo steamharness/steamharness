@@ -13,7 +13,7 @@ const scopeKey = (directory:string,id:string) => createHash('sha256').update(JSO
 /** A window borrows a target aggregate, never its account token, browser capability or model settings. */
 export class ProjectExecutionHost {
   private readonly leases = new Map<string,Lease>();
-  constructor(private readonly dependencies:Pick<ProjectDependencies,'resolve'>,private readonly launcher:Pick<Launcher,'start'|'inspect'>,
+  constructor(private readonly dependencies:Pick<ProjectDependencies,'resolve'|'watch'>,private readonly launcher:Pick<Launcher,'start'|'inspect'>,
     private readonly trusted:(directory:string)=>Promise<boolean>,private readonly lifetime:AbortSignal) {
     lifetime.addEventListener('abort',()=>{
       for (const [key,lease] of this.leases) this.release(key,lease);
@@ -45,8 +45,10 @@ export class ProjectExecutionHost {
     const caller = {directory:source.folderPath,projectId:source.id};
     const scope = scopeKey(source.folderPath,source.id);
     return async (request,signal) => {
-      const active = AbortSignal.any([signal,owner,this.lifetime]);
+      const revoked = new AbortController();
+      const active = AbortSignal.any([signal,owner,this.lifetime,revoked.signal]);
       active.throwIfAborted();
+      request = structuredClone(request);
       const from = source.entries.find(item=>item.entryId === request.sourceEntryId);
       if (!from || from.webApp || !Array.isArray(request.entryChain) || request.entryChain.length >= 16
         || !isProjectEntryId(request.entryId) || typeof request.alias !== 'string') throw projectError('PROJECT_CAPABILITY_DENIED');
@@ -83,20 +85,23 @@ export class ProjectExecutionHost {
         },()=>this.release(key,created));
       }
       clearTimeout(lease.idle); lease.active++;
+      const unwatch = this.dependencies.watch(target.bindingId,target.revision,()=>revoked.abort(projectError('PROJECT_DEPENDENCY_UNBOUND')));
       try {
         const session = await lease.session;
         const check = async () => {
           const current = await resolve();
-          if (current.bindingId !== target.bindingId || current.version !== target.version) throw projectError('PROJECT_BINDING_CHANGED');
+          if (current.bindingId !== target.bindingId || current.version !== target.version || current.revision !== target.revision) throw projectError('PROJECT_BINDING_CHANGED');
         };
         await check();
         if (!session.dispatchProject) throw projectError('PROJECT_HOST_UNAVAILABLE');
         const value = await session.dispatchProject({alias:request.alias,entryId:request.entryId,kind:request.kind,input:request.input,
           sourceEntryId:from.entryId,sourceRunId:request.sourceRunId,sourceConversationId:request.sourceConversationId,
-          entryChain:chain,sourceProjectId:source.id,projectId:target.projectId,bindingId:target.bindingId,grant:target.grant},active);
+          entryChain:chain,sourceProjectId:source.id,projectId:target.projectId,targetCopy:target.targetCopy,bindingId:target.bindingId,
+          grant:{entries:{[request.entryId]:target.grant.entries[request.entryId]}}},active);
         await check();
         return {bindingId:target.bindingId,value};
       } finally {
+        unwatch();
         if (--lease.active === 0 && this.leases.get(key) === lease) {
           lease.idle = setTimeout(()=>this.release(key,lease),60_000);
           lease.idle.unref?.();

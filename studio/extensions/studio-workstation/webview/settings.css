@@ -50,6 +50,8 @@
 .dependency-rows .primary { margin: 0; justify-self: start; }
 .dependency-entry { font-size: 12px; gap: 6px 16px; }
 .dependency-entry code:first-child { font-weight: 600; min-width: min(100%, 160px); }
+.dependency-permissions label.dependency-history { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12px; }
+.dependency-history .setting-controls { flex: 0 0 36px; width: 36px; }
 .dependency-rows .settings-radio-choice:has(input:disabled) { cursor: not-allowed; }
 .dependency-rows .settings-radio-choice:has(input:disabled) strong { color: var(--vscode-descriptionForeground); }
 @media (max-width: 960px) {

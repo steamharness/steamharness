@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { compareProjectCapabilities, type ProjectCapabilities, type ProjectDeclaration } from '@steamharness/project-manifest';
-import { readProjectDeclarationFromDirectory, readProjectDocument } from '@steamharness/project-manifest/node';
+import { compareProjectCapabilities, scopedProjectGrant, type ProjectCapabilities, type ProjectDeclaration } from '@steamharness/project-manifest';
+import { localProjectCopyKey, readProjectDeclarationFromDirectory, readProjectDocument } from '@steamharness/project-manifest/node';
 import { readProjectReleaseSync } from '@steamharness/project-manifest/release-node';
 import type { AccountWorkspace, ProjectHistory } from './account-workspace-data';
 import type { DependencyCopy, DependencyEdit, DependencyManager, DependencyRow, DependencyState, ProjectBinding, ProjectCopy } from './project-dependencies';
@@ -18,6 +18,7 @@ function library(history: ProjectHistory) {
 }
 
 const stored = (ref: ProjectCopy): DependencyCopy => ({ key: ref.key, name: ref.name, directory: fileURLToPath(ref.uri) });
+const historyEntries = (grant:ProjectCapabilities) => Object.keys(grant.entries).filter(id=>grant.entries[id].allow.some(action=>action==='readAllHistory'));
 
 function dependency(alias: string, required: ProjectCapabilities | undefined, binding: ProjectBinding | undefined,
   caller: DependencyCopy, copies: Map<string, Copy>): DependencyRow {
@@ -26,15 +27,17 @@ function dependency(alias: string, required: ProjectCapabilities | undefined, bi
     if (copy.ref.key === caller.key || (!copy.manifest.exports && copy !== target)) return [];
     return [{ key: copy.ref.key, issues: compareProjectCapabilities(required, copy.manifest.exports) }];
   }) : [];
-  const changes = required && binding ? compareProjectCapabilities(required, binding.grant) : undefined;
+  const changes = required && binding ? compareProjectCapabilities(scopedProjectGrant(required), binding.grant) : undefined;
   const status = !required ? 'removed' : !binding ? 'unbound' : !target ? 'unavailable'
     : compareProjectCapabilities(required, target.manifest.exports).length ? 'incompatible'
     : changes?.length ? 'review' : 'bound';
-  return { alias, required, status, changes, candidates, target: binding && (target?.display ?? stored(binding.target)) };
+  return { alias, required, status, changes, candidates, history:binding ? historyEntries(binding.grant) : [],
+    target: binding && (target?.display ?? stored(binding.target)) };
 }
 
 /** Reads declarations only. No project code, CLI, model or account connection is started by discovery. */
 export class ProjectDependencies implements DependencyManager {
+  private readonly listeners = new Set<()=>void>();
   constructor(private readonly current: () => AccountWorkspace | undefined,
     private readonly builtin: (root: string) => boolean, private readonly server: () => string) {}
 
@@ -44,8 +47,6 @@ export class ProjectDependencies implements DependencyManager {
       if (url.protocol !== 'file:' || url.host || url.search || url.hash) return;
       const directory = await realpath(fileURLToPath(url));
       if (this.builtin(directory)) return;
-      const info = await lstat(directory, { bigint: true });
-      if (!info.isDirectory()) return;
       const manifest = await readProjectDeclarationFromDirectory(directory);
       if (record && record.id !== manifest.projectId) return;
       const document = await readProjectDocument(directory);
@@ -55,10 +56,7 @@ export class ProjectDependencies implements DependencyManager {
           || install.entryId !== record.storeRelease.entryId || install.releaseId !== record.storeRelease.releaseId
           || document.id !== record.id || manifest.version !== record.version) return;
       }
-      // Store updates replace the directory atomically, preserving the installation identity.
-      const identity = install ? ['store', install.origin, install.entryId]
-        : ['source', String(info.dev), String(info.ino), String(info.birthtimeNs)];
-      const key = digest([normalize(directory), manifest.projectId, identity]);
+      const key = await localProjectCopyKey(directory,manifest.projectId,install);
       const name = manifest.name;
       return { ref: {key, uri, name}, display: {key, directory, name, version: manifest.version, store: !!install},
         manifest, release: !!document.distribution, receipt: install?.releaseId };
@@ -97,7 +95,7 @@ export class ProjectDependencies implements DependencyManager {
 
   async edit(input: DependencyEdit, active: () => boolean): Promise<boolean> {
     if (!input || !active() || typeof input.revision !== 'string' || typeof input.caller !== 'string'
-      || typeof input.alias !== 'string' || !['bind','revoke'].includes(input.action)) return false;
+      || typeof input.alias !== 'string' || !['bind','revoke','history'].includes(input.action)) return false;
     const { workspace, copies, bindings, revision, bindingRevision, libraryRevision } = await this.scan();
     if (input.revision !== revision || !active()) return false;
     const remaining = bindings.filter(row => row.caller.key !== input.caller || row.alias !== input.alias);
@@ -108,11 +106,45 @@ export class ProjectDependencies implements DependencyManager {
       const grant = imports[input.alias];
       if (compareProjectCapabilities(grant, target.manifest.exports).length) return false;
       for (const copy of [caller, target]) if (copy.release && !readProjectReleaseSync(copy.display.directory)) return false;
-      remaining.push({id: randomUUID(), caller: caller.ref, alias: input.alias, target: target.ref, grant});
+      remaining.push({id: randomUUID(), caller: caller.ref, alias: input.alias, target: target.ref, grant:scopedProjectGrant(grant)});
+    } else if (input.action === 'history') {
+      const saved = bindings.find(row=>row.caller.key===input.caller && row.alias===input.alias);
+      if (!saved || typeof input.enabled!=='boolean' || typeof input.entryId!=='string') return false;
+      const history = new Set(historyEntries(saved.grant));
+      if (input.enabled === history.has(input.entryId)) return false;
+      if (input.enabled) {
+        const required = copies.get(input.caller)?.manifest.imports?.[input.alias];
+        const target = copies.get(saved.target.key);
+        if (!required || !target || !historyEntries(required).includes(input.entryId)
+          || compareProjectCapabilities(required,target.manifest.exports).length
+          || compareProjectCapabilities(scopedProjectGrant(required),saved.grant).length) return false;
+        history.add(input.entryId);
+        remaining.push({...saved,grant:scopedProjectGrant(required,[...history])});
+      } else {
+        history.delete(input.entryId);
+        remaining.push({...saved,grant:scopedProjectGrant(saved.grant,[...history])});
+      }
     }
     // Never hold the SQLite write lock while scanning the filesystem or waiting for the user.
-    return workspace.updateDependencies(bindingRevision, (history, rows) => active() && workspace === this.current()
+    const changed = workspace.updateDependencies(bindingRevision, (history, rows) => active() && workspace === this.current()
       && digest(library(history)) === libraryRevision ? remaining : rows);
+    if (changed) for (const notify of this.listeners) notify();
+    return changed;
+  }
+
+  /** Abort pending RPCs on a local edit and observe changes committed by other Studio windows. */
+  watch(bindingId:string, revision:string, cancel:()=>void) {
+    const owner = this.current();
+    const check = () => {
+      try {
+        const row = owner === this.current() && owner?.readDependencies().bindings.find(item=>item.id===bindingId);
+        if (!row || digest(row)!==revision) cancel();
+      } catch { cancel(); }
+    };
+    this.listeners.add(check);
+    const interval = setInterval(check,300);
+    interval.unref();
+    return () => { clearInterval(interval); this.listeners.delete(check); };
   }
 
   /** Host-only lookup. Never reuse a settings snapshot or pass the stored grant through unchecked. */
@@ -130,15 +162,17 @@ export class ProjectDependencies implements DependencyManager {
       const [caller, target] = await Promise.all([this.inspect(from), this.inspect(to)]);
       if (!caller || caller.ref.key !== row.caller.key || normalize(root) !== normalize(caller.display.directory)
         || caller.manifest.projectId !== source.projectId || target?.ref.key !== row.target.key) continue;
-      const grant = caller.manifest.imports?.[alias];
-      if (!grant || !target.manifest.exports || compareProjectCapabilities(grant, target.manifest.exports).length
+      const requested = caller.manifest.imports?.[alias];
+      if (!requested) return;
+      const grant = scopedProjectGrant(requested,historyEntries(row.grant));
+      if (!target.manifest.exports || compareProjectCapabilities(requested, target.manifest.exports).length
         || compareProjectCapabilities(grant, row.grant).length) return;
       for (const copy of [caller, target]) if (copy.release && !readProjectReleaseSync(copy.display.directory)) return;
       const latest = workspace.readDependencies();
-      if (workspace !== this.current() || !latest.bindings.some(current => current.id === row.id)
+      if (workspace !== this.current() || !latest.bindings.some(current => current.id === row.id && digest(current.grant)===digest(row.grant))
         || digest(library(latest.history)) !== digest(entries)) return;
-      return { bindingId: row.id, directory: target.display.directory, projectId: target.manifest.projectId,
-        version: digest([target.manifest,target.receipt]),
+      return { bindingId: row.id, revision:digest(row), directory: target.display.directory, projectId: target.manifest.projectId,targetCopy:target.ref.key,
+        version: digest([target.manifest,target.receipt,grant]),
         exports: target.manifest.exports, grant };
     }
     return undefined;

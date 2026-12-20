@@ -60,7 +60,7 @@
   },
   "kanbanBoards": ["call", "instances", "invoke", "mount"],
   "projectDependencies": { "manifest": ["imports", "exports"], "selector": "entries.project", "types": ["bot", "workflow", "kanban"] },
-  "projectExecution": { "protocol": 1, "history": "binding", "maxDepth": 16, "targets": ["bot", "workflow", "kanban"] },
+  "projectExecution": { "protocol": 2, "history": "binding", "optionalHistory": "readAllHistory", "maxDepth": 16, "targets": ["bot", "workflow", "kanban"] },
   "botKanban": { "actions": ["call", "instances", "invoke", "tools"], "presentation": "ui.present" },
   "botRuns": { "actions": ["call", "start", "list", "open", "tools"], "presentation": "ui.present" },
   "botBot": { "actions": ["ask", "list", "open", "send", "reconnect", "subscribe", "wait", "stop", "tools"], "presentation": "ui.present" },

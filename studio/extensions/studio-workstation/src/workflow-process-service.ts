@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
+import { PROJECT_CALL_PROTOCOL } from '@steamharness/project-manifest';
 import { isNonce, matches, maxFrame, overlaps, processProtocol, proof, readFrames, send, type ProcessLaunch, type ProjectProcessSources, type ProjectReplacementScope } from './workflow-process-ipc';
 import { startStudioControlBridge, type StudioControlBridge } from './studio-control-bridge';
 import { renameWithRetry, removeWithRetry } from './filesystem-node';
@@ -130,7 +131,7 @@ class ProjectProcess {
           const socket = this.credentials.get(message.id);
           this.credentials.delete(message.id);
           if (socket) send(socket, { type: 'stdout', line: text });
-        } else if (message.type === 'project-call' && this.ready?.projectCallProtocolVersion === 1) {
+        } else if (message.type === 'project-call' && this.ready?.projectCallProtocolVersion === PROJECT_CALL_PROTOCOL) {
           const socket = this.clients.values().next().value;
           if (typeof message.requestId !== 'string' || this.projectCalls.has(message.requestId)) return;
           if (socket && this.projectCalls.size < 64 && send(socket,{type:'stdout',line:text})) this.projectCalls.set(message.requestId,socket);

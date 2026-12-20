@@ -897,12 +897,13 @@ export class AccountController implements vscode.Disposable {
           && view === dependencyView && this.viewState.section === 'project-dependencies' && !this.viewState.query;
         if (!active()) return;
         if (message.action === 'refresh') { await this.publishDependencies(); return; }
-        if (message.action !== 'bind' && message.action !== 'revoke') return;
+        if (!['bind','revoke','history'].includes(message.action)) return;
+        const removing = message.action === 'revoke' || message.action === 'history' && message.enabled === false;
         dependencyBusy = true;
         let failure: string | undefined;
         try {
-          if (message.action === 'bind' && !vscode.workspace.isTrusted) failure = t('Trust the current workspace first.');
-          else if (!await this.dependencies.edit(message, () => active() && (message.action === 'revoke' || vscode.workspace.isTrusted))) {
+          if (!removing && !vscode.workspace.isTrusted) failure = t('Trust the current workspace first.');
+          else if (!await this.dependencies.edit(message, () => active() && (removing || vscode.workspace.isTrusted))) {
             failure = t('Project dependencies changed. Review the current permissions and try again.');
           }
         } catch { failure = t('Could not save project dependencies.'); }

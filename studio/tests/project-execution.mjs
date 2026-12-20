@@ -33,8 +33,13 @@ const launcher = {
     return session;
   },
 };
-const contract = {entries:{stock:{type:'workflow',allow:['call','start','read','stop']},
-  reviewer:{type:'bot',allow:['ask','send','read','stop']}, board:{type:'kanban',allow:['call','instances','invoke']}}};
+const contract = {entries:{stock:{type:'workflow',allow:['call','start','read','stop','readAllHistory']},
+  reviewer:{type:'bot',allow:['ask','send','read','stop','readAllHistory']}, board:{type:'kanban',allow:['call','instances','invoke']}}};
+const minimal = {entries:{reviewer:{type:'bot',allow:['ask']}}};
+const history = async (entryId,enabled) => {
+  const state = await dependencies.snapshot();
+  assert.equal(await dependencies.edit({action:'history',revision:state.revision,caller:state.callers[0].key,alias:'inventory',entryId,enabled},()=>true),true);
+};
 const version = JSON.parse(await readFile(new URL('../../core/package.json',import.meta.url),'utf8')).version;
 const workflow = body => `const approval=steamharness.createUserInputNode({name:'review',title:'Review',params:[{name:'note',type:'string',required:true}]});
   const job=steamharness.defineProject({name:'checkStock',async run(input,context){${body}}});
@@ -45,7 +50,7 @@ const bot = body=>`export const executor=steamharness.defineBot({engine:'llm',ll
 const checks = `const target=context.entries.project('inventory');
   const direct=await target.workflow('stock').call('lookup',{sku:'A-17'});
   const board=await target.kanban('board').call('lookup',{sku:'A-17'});
-  const answer=await target.bot('reviewer').ask('review');
+  const answer=await context.entries.project('limited').bot('reviewer').ask('review');
   if(direct.stock!==24||board.stock!==24||answer.text!=='verified reply')throw new Error('Invalid project response: '+JSON.stringify({direct,board,answer}));`;
 try {
   workspace.prepare();
@@ -61,7 +66,7 @@ try {
     await item.save({defaultEntry:'stock',release:{build:[process.execPath,'-e','process.exit(0)']},entries:[{entryId:'stock',name:'Stock',root:'.',type:'workflow',entry:'index.ts'},
       {entryId:'reviewer',name:'Review',root:'.',type:'bot',entry:'bot.ts'},
       {entryId:'board',name:'Board',root:'.',type:'kanban',businessMethods:{lookup:{entryId:'stock',entrypointId:'lookup'}}}],
-      ...(provider?{exports:contract}:{imports:{inventory:contract}})});
+      ...(provider?{exports:contract}:{imports:{inventory:contract,limited:minimal}})});
     await writeFile(path.join(dir,'index.ts'),workflow(provider?`
       if(context.entries.caller?.projectId!=='${caller.projectId}')throw new Error('Invalid project caller');
       if(input.sku==='review')await steamharness.runNode(approval,input,context);
@@ -77,6 +82,9 @@ try {
     }
   }
   assert.equal(await edit(first),true);
+  const initial = await dependencies.snapshot();
+  assert.equal(await dependencies.edit({action:'bind',alias:'limited',revision:initial.revision,caller:initial.callers[0].key,
+    target:initial.providers.find(item=>item.directory===first.directory).key},()=>true),true);
   host = new ProjectExecutionHost(dependencies,launcher,async()=>true,controller.signal);
   const inspection = await launcher.inspect([caller.directory]);
   const source = inspection.projects.find(project=>project.entryId==='board');
@@ -99,6 +107,12 @@ try {
     return [direct.stock,board.stock,bot.text,await project.kanban('board').instances()];
   });
   assert.deepEqual(values,[24,24,'verified reply',[]]);
+  assert.deepEqual(await api(async()=>{
+    const bot=window.steamHarnessKanban.entries.project('limited').bot('reviewer');
+    const reply=await bot.ask('short question');
+    try {await bot.list();}catch(error){return [reply.text,error.code];}
+  }),['verified reply','PROJECT_CAPABILITY_DENIED']);
+  assert.equal(await api(async()=>(await window.target.bot('reviewer').list()).length),1);
   console.log('PASS Kanban to all three targets with on-demand managed CLIs');
   const receipt = await api(async()=>{
     const flow=window.target.workflow('stock');
@@ -133,6 +147,29 @@ try {
     return [(await target.workflow('stock').list()).total,(await target.bot('reviewer').list()).length];
   }),[0,0]);
   console.log('PASS live revocation, stale handles and isolated history',released?'release':'source');
+  await history('stock',true);
+  assert.deepEqual(await api(async()=>{
+    const project=window.steamHarnessKanban.entries.project('inventory');
+    const flow=project.workflow('stock');
+    const {runs}=await flow.list();
+    const other=await flow.open(runs[0].id);
+    try{await other.stop();}catch(error){return [runs.length,error.code,(await project.bot('reviewer').list()).length];}
+  }),[1,'PROJECT_HISTORY_DENIED',0]);
+  await history('reviewer',true);
+  assert.deepEqual(await api(async()=>{
+    const bot=window.steamHarnessKanban.entries.project('inventory').bot('reviewer');
+    const rows=await bot.list();
+    const chat=await bot.open({conversationId:rows[0].conversationId});
+    try {await chat.send('not allowed');} catch(error) {return [chat.snapshot().readOnly,chat.snapshot().draft,error.code];}
+    finally {chat.dispose();}
+  }),[true,'','PROJECT_HISTORY_DENIED']);
+  await history('reviewer',false);
+  await history('stock',false);
+  assert.deepEqual(await api(async()=>{
+    const target=window.steamHarnessKanban.entries.project('inventory');
+    return [(await target.workflow('stock').list()).total,(await target.bot('reviewer').list()).length];
+  }),[0,0]);
+  console.log('PASS ask-only clients and separately authorized read-only history',released?'release':'source');
 } finally {
   await browser?.close();controller.abort();
   await Promise.all([...clients].map(session=>session.close()));

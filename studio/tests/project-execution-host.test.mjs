@@ -5,6 +5,33 @@ import {fixture} from './helpers/project-dependencies.mjs';
 register();
 const {ProjectExecutionHost} = await import('../extensions/studio-workstation/src/project-execution-host.ts');
 
+for (const separate of [false,true]) test(`revoking a binding aborts an in-flight dispatch (${separate?'other':'same'} window)`,async t=>{
+  const {manager,caller,first,edit,open,create,command} = await fixture(fn=>t.after(fn));
+  const source = {id:caller.projectId,folderPath:caller.directory,entries:caller.document.entries};
+  const target = {id:first.projectId,folderPath:first.directory,entryId:'stock',projectType:'workflow',entries:first.document.entries};
+  const owner = new AbortController(); t.after(()=>owner.abort());
+  const started = Promise.withResolvers();
+  const host=new ProjectExecutionHost(manager,{
+    inspect:async()=>({projects:[target]}),
+    start:async()=>({ready:{project:target},onExit(){},closed:new Promise(()=>{}),close:async()=>{},dispatchProject:async (_,signal)=>{
+      started.resolve();
+      return new Promise((_,reject)=>{
+        const timer=setTimeout(()=>reject(new Error('Cancellation timeout')),4000);
+        signal.addEventListener('abort',()=>{clearTimeout(timer);reject(signal.reason);},{once:true});
+      });
+    }}),
+  },async()=>true,owner.signal);
+  await edit(first);
+  const result=host.route(source,owner.signal)({alias:'inventory',sourceEntryId:'order',entryId:'stock',kind:'workflow',entryChain:[],
+    input:{entryId:'stock',action:'call',entrypointId:'lookup',params:{sku:'A-17'},requestId:'pending'}},owner.signal);
+  const assertion=assert.rejects(result,{code:'PROJECT_DEPENDENCY_UNBOUND'});
+  await started.promise;
+  const other=open();
+  const editor=separate?create(()=>other):manager;
+  assert.equal(await editor.edit(command(await editor.snapshot()),()=>true),true);
+  await assertion;
+});
+
 test('routes from a bound copy only, checks trust before launch and refuses stale replies, spoofing or cycles',async t=>{
   const {manager,caller,first,edit} = await fixture(fn=>t.after(fn));
   const source = {id:caller.projectId,folderPath:caller.directory,entries:caller.document.entries};

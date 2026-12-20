@@ -8,6 +8,31 @@ const setup = t => fixture(fn=>t.after(fn));
 const row = async manager => (await manager.snapshot()).callers[0].dependencies[0];
 const active = () => true;
 
+test('readAllHistory is separately granted per binding and never carried across replacement',async t=>{
+  const {manager,caller,first,second,edit} = await setup(t);
+  const declaration=contract('call','read','readAllHistory');
+  await caller.save({imports:{inventory:declaration}});
+  for (const target of [first,second]) await target.save({exports:declaration});
+  assert.equal(await edit(first),true);
+  const get = () => manager.resolve(caller,'inventory');
+  const change = async (entryId,enabled) => {
+    const state = await manager.snapshot();
+    return manager.edit({revision:state.revision,caller:state.callers[0].key,alias:'inventory',action:'history',entryId,enabled},active);
+  };
+  const bound=await get();
+  assert.deepEqual(bound.grant,contract('call','read'));
+  assert.equal((await row(manager)).status,'bound');
+  assert.equal(await change('other',true),false);
+  assert.equal(await change('stock',true),true);
+  assert.deepEqual((await row(manager)).history,['stock']);
+  assert.deepEqual((await get()).grant,declaration);
+  assert.equal(await change('stock',false),true);
+  assert.equal((await get()).bindingId,bound.bindingId);
+  assert.deepEqual((await get()).grant,contract('call','read'));
+  await change('stock',true);await edit(second);
+  assert.deepEqual((await get()).grant,contract('call','read'));
+});
+
 test('uses the entire library, scopes grants by account and copy, and never writes into a project',async t=>{
   const {manager,workspace,caller,first,second,store,edit,open,create,project} = await setup(t);
   const duplicate = await project('consumer','other order'); duplicate.remember();

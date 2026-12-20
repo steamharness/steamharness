@@ -1420,6 +1420,7 @@
   "Deny": "Deny",
   "Project access": "Project access",
   "Project dependencies": "Project dependencies",
+  "Read other local history for {0} on this copy (excluding IM)": "Read other local history for {0} on this copy (excluding IM)",
   "Calling project": "Calling project",
   "No projects in your library declare dependencies.": "No projects in your library declare dependencies.",
   "Authorized": "Authorized",
