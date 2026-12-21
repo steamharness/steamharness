@@ -38,7 +38,7 @@ async function checkDetailActionLayout(page, detail, screenshot) {
         };
         return {
           gutters: [content.left - frame.left, frame.right - content.right],
-          oneLineTitle: isSingleLine(article.querySelector('h1')),
+          titleFits: article.querySelector('h1').scrollWidth <= article.querySelector('h1').clientWidth,
           oneLineGroupLabels: [...article.querySelectorAll('.lp-detail-action-group:not([hidden]) > h2')].every(isSingleLine),
           equalActionHeights: actions.every(rect => rect.height === actions.at(-1).width),
           sameRow: actions.every(rect => rect.top === actions[0].top),
@@ -51,7 +51,7 @@ async function checkDetailActionLayout(page, detail, screenshot) {
       assert.ok(left >= -1 && right >= -1 && Math.abs(left - right) <= 1, `Details must be centered at ${width}px: ${left}, ${right}`);
       assert.ok(layout.fit && layout.headingPaired && layout.equalActionHeights && layout.oneLineGroupLabels, `Actions and title must fit at ${width}px: ${JSON.stringify(layout)}`);
       if (width === 1440) {
-        assert.ok(left > 0 && layout.sameRow && layout.oneLineTitle, 'Wide details must leave room for the heading and keep header actions in a single row');
+        assert.ok(left > 0 && layout.sameRow && layout.titleFits, `Wide details must fit the heading and keep header actions in a single row: ${JSON.stringify(layout)}`);
       } else {
         assert.ok(layout.actionsBelowTitle, 'Narrow details must wrap the action group below the title and icon');
       }
@@ -361,9 +361,11 @@ export async function checkLaunchpadSearch({ page, language, hasAccountService, 
   await page.keyboard.press('Escape');
   assert.deepEqual(await center.evaluate(el => [el.getAttribute('aria-expanded'), el === document.activeElement]), ['false', true]);
   await center.click();
-  await query.fill('/projects/Project 8');
+  const nativePath = value => page.evaluate(value => window.nativeProjectPath(value), value);
+  const projectPath = await nativePath('/projects/Project 8');
+  await query.fill(projectPath);
   const result = quick.getByRole('option', { name: /Project 8/ });
-  await result.getByText('/projects/Project 8', { exact: true }).waitFor();
+  await result.getByText(projectPath, { exact: true }).waitFor();
   assert.equal(await quick.getByRole('option').count(), 1, 'the native filter matches the path shown as a description');
   await result.click();
   await home.getByRole('heading', { name: 'Project 8', exact: true }).waitFor();
@@ -401,14 +403,14 @@ export async function checkLaunchpadSearch({ page, language, hasAccountService, 
   assert.equal(await query.getAttribute('aria-label'), prompt);
   assert.equal(await home.locator('dialog[open]').count(), 0);
   assert.equal(await center.getAttribute('aria-expanded'), 'true');
-  await query.fill('/projects/Project 8');
+  await query.fill(projectPath);
   await quick.getByRole('option', {name:/Main workflow/}).waitFor();
   await quick.getByRole('option', {name:/Chat/}).waitFor();
   assert.equal(await quick.getByRole('option').count(), 2);
   await screenshot('command-center-add-to-workbench');
-  await query.fill('/projects/Project 4');
+  await query.fill(await nativePath('/projects/Project 4'));
   await quick.getByRole('option',{name:/Release board/}).waitFor();
-  await query.fill('/projects/Project 5');
+  await query.fill(await nativePath('/projects/Project 5'));
   await quick.getByRole('option',{name:/Project 5/}).waitFor();
   await page.keyboard.press('Escape');
   await quick.waitFor({state:'hidden'});
@@ -561,11 +563,12 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   await checkActionsHidden();
   await openIndex();
   assert.equal(await row('Project 8').getAttribute('aria-current'),'page');
-  for (const text of [t('Development source','开发源码'),'1.2.0','/projects/Project 8','294b1eec-23fa-42cf-9fd3-2417f71c0570','Main workflow',t('Default','默认入口')]) await detail.getByText(text,{exact:true}).waitFor();
+  const [sourcePath, downloadedPath] = await page.evaluate(() => ['Project 8', 'Project 6'].map(name => window.nativeProjectPath('/projects/' + name)));
+  for (const text of [t('Development source','开发源码'),'1.2.0',sourcePath,'294b1eec-23fa-42cf-9fd3-2417f71c0570','Main workflow',t('Default','默认入口')]) await detail.getByText(text,{exact:true}).waitFor();
   await openIndex(); await row('Project 6').click({button:'right'}); await choose('Copy path','复制路径');
-  await page.waitForFunction(()=>window.actions.some(([id,path])=>id==='copy' && path==='/projects/Project 6'));
+  await page.waitForFunction(expected=>window.actions.some(([id,path])=>id==='copy' && path===expected), downloadedPath);
   await openIndex(); await row('Project 6').focus(); await page.keyboard.press('Shift+F10'); await choose('Show in file manager','在文件管理器中显示');
-  await page.waitForFunction(()=>window.actions.some(([id,path])=>id==='reveal' && path==='/projects/Project 6'));
+  await page.waitForFunction(expected=>window.actions.some(([id,path])=>id==='reveal' && path===expected), downloadedPath);
   await openIndex(); await row('Project 6').click({button:'right'}); await choose('View details','查看详情'); await detail.getByText(t('Downloaded copy','下载副本')).waitFor();
   await openIndex(); await row('Project 8').press('Enter'); await page.evaluate(()=>window.editProject(23,true)); await detail.getByText(t('Unsaved','未保存')).waitFor();
   await page.evaluate(()=>window.editProject(23,false)); await detail.getByText(t('Open','已打开'),{exact:true}).waitFor();

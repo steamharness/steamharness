@@ -70,6 +70,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { HoverService } from './src/vs/platform/hover/browser/hoverService.ts';
   import { hostedSidebarHtml } from '../../extensions/studio-workstation/src/project-sidebar-html.ts';
   import { applyRecentMetadata, RECENT_PROJECTS_KEY, setProjectPinned } from '../../extensions/studio-workstation/src/projects.ts';
+  window.nativeProjectPath = path => URI.file(path).fsPath;
   const state = { canCreate: true, platform: window.hasAccountService, recent: [] };
   const root = document.querySelector('.monaco-workbench');
   const [outer, inner] = root.querySelectorAll('.sash-container');
@@ -441,7 +442,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   }, realpath: async uri => uri.toString() === workstationStorage.toString() ? canonicalWorkstationStorage : undefined, stat: async uri=>{
     window.projectReads.stats++;
     if (uri.path===window.missingPath) throw new FileOperationError('Missing',FileOperationResult.FILE_NOT_FOUND);
-    const isFile=uri.path===workspace.path||uri.path==='/projects/notes.txt'||uri.path.endsWith('/'+window.coverName);
+    const isFile=uri.path===workspace.path||uri.path===window.droppedPath('notes.txt')||uri.path.endsWith('/'+window.coverName);
     return {isFile,isDirectory:!isFile,size:window.coverBytes.length*3/4};
   } };
   const contextKeys = { createScoped:()=>contextKeys, createKey:()=>({set(){},reset(){},get(){}}), dispose(){} };
@@ -821,7 +822,8 @@ async function checkProjectDrop(page, language, hasAccountService) {
   await browseImportedFolder(page, language, hasAccountService, 'Batch A');
   assert.equal(await home.getAttribute('data-page'),'workbench');
   for (const name of ['Batch A','Batch B']) assert.equal(await home.locator('.lp-chat-tree .lp-index-row',{hasText:name}).count(),1);
-  assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id])=>id==='import').at(-1)),['import','/projects/Batch A','/projects/Batch B']);
+  const dropRoot = process.platform === 'win32' ? '/c:/projects/' : '/projects/';
+  assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id])=>id==='import').at(-1)),['import',dropRoot+'Batch A',dropRoot+'Batch B']);
   for (const name of ['Batch B', 'Batch A']) {
     if (await home.locator('.lp-sidebar').isHidden()) await home.locator('.lp-window-controls .lp-tool').click();
     await home.locator('.lp-chat-tree .lp-index-row',{hasText:name}).click();
@@ -1211,6 +1213,7 @@ const reloadOnly = process.argv.includes('--library-reload-only');
 const storeOnly = process.argv.includes('--store-only');
 const resourcesOnly = process.argv.includes('--resources-only');
 const homeOnly = process.argv.includes('--home-only');
+const projectDropOnly = process.argv.includes('--project-drop-only');
 try {
   await checkLibraryPalette(browser);
   const project = await browser.newPage();
@@ -1271,14 +1274,15 @@ try {
       <div class="part titlebar"><div class="titlebar-container"><div class="titlebar-drag-region"></div><div class="titlebar-left"><button>IDE</button><button class="window-controls-container" style="width:66px">×</button></div><div class="titlebar-right"><div class="action-toolbar-container"><button>Layout</button></div></div></div></div><div class="part editor"><button>Editor</button></div><div class="part statusbar"></div></div></div></div></div>`);
     if (light) await page.addStyleTag({content:':root{--vscode-foreground:#262626;--vscode-editor-background:#fff;--vscode-sideBar-background:#f6f6f6;--vscode-panel-border:#d9d9d9;--vscode-descriptionForeground:#565656;--vscode-input-background:#fafafa;--vscode-input-foreground:#333;--vscode-textLink-foreground:#005fb8;--vscode-list-hoverBackground:#ededed;--vscode-badge-background:#dedede;--vscode-badge-foreground:#333}'});
     await page.addStyleTag({content:'.vs{--vscode-list-warningForeground:#855f00}.vs-dark{--vscode-list-warningForeground:#cca700}.hc-black,.hc-light{--vscode-contrastBorder:currentColor}'});
-    await page.evaluate(({language,hasAccountService,coverBytes,coverName,store,projectCommandLabels})=>{
+    await page.evaluate(({language,hasAccountService,coverBytes,coverName,store,projectCommandLabels,windows})=>{
       window.storeFixture=store; window.projectCommandLabels=projectCommandLabels;
       window.coverBytes=coverBytes; window.coverName=coverName;
       window._VSCODE_NLS_LANGUAGE=language; window.hasAccountService=hasAccountService; window.actions=[]; window.events={};
       window.vscodeWindowId=1; // The UI fixture loads before the bootstrap replaces this with the real window ID.
+      window.droppedPath = name => (windows ? '/c:/projects/' : '/projects/') + name;
       window.vscode={ipcRenderer:{on:(id,fn)=>window.events[id]=fn,removeListener:id=>delete window.events[id]},
-        webUtils:{getPathForFile:file=>'/projects/'+file.name}};
-    },{language,hasAccountService,coverBytes:coverBytes.toString('base64'),coverName,store:storeFixture(language==='zh-cn'),projectCommandLabels:projectCommandLabels[language]});
+        webUtils:{getPathForFile:file=>windows ? 'c:\\projects\\'+file.name : window.droppedPath(file.name)}};
+    },{language,hasAccountService,coverBytes:coverBytes.toString('base64'),coverName,store:storeFixture(language==='zh-cn'),projectCommandLabels:projectCommandLabels[language],windows:process.platform==='win32'});
     {
       const localization = JSON.stringify({locale:language,bundle:language==='zh-cn'?chinese:{}}).replace(/</g,'\\u003c');
       // The webview host injects horizontal padding before the extension's own styles.
@@ -1322,6 +1326,21 @@ try {
     await page.locator('.studio-launchpad').waitFor({timeout:5000}).catch(error=>{throw new Error(errors.join('\n') || error.message);});
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'the splash leaves as soon as the launchpad renders');
     assert.equal(await page.evaluate(() => typeof window.resumeHistory), 'function', 'history has not returned at handoff');
+    if (projectDropOnly) {
+      page.setDefaultTimeout(6000);
+      await page.evaluate(() => { window.activateProjects(); window.resumeHistory(); });
+      const library = page.locator('#lp-tab-library');
+      if (await library.isHidden()) await page.locator('.lp-window-controls .lp-tool').click();
+      await library.click();
+      await page.locator('#lp-page-library .lp-library-heading h1').waitFor();
+      await page.waitForFunction(() => !document.querySelector('#lp-page-library .lp-outline')?.disabled);
+      await checkProjectDrop(page, language, hasAccountService);
+      await page.evaluate(() => window.cleanup());
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(`${stem}: project folder drops and picker imports passed`);
+      continue;
+    }
     if (homeOnly) {
       page.setDefaultTimeout(6000);
       const home = page.locator('#lp-page-home'), brand = page.locator('#lp-tab-home');

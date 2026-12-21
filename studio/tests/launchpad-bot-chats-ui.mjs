@@ -9,7 +9,7 @@ const icons = fileURLToPath(new URL('../node_modules/@vscode/codicons/dist/codic
 const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import './src/vs/workbench/browser/media/studioLaunchpad.css';
   import './src/vs/workbench/browser/media/floatingPanels.css';
-  import '${icons}';
+  import ${JSON.stringify(icons)};
   import { StudioLaunchpadView } from './src/vs/workbench/browser/studioLaunchpadView.ts';
   import { Emitter, Event } from './src/vs/base/common/event.ts';
   import { URI } from './src/vs/base/common/uri.ts';

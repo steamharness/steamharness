@@ -21,8 +21,17 @@ const { createLocalRuntimePersistence } = await import('../../core/dist/runtime-
 const fixture = async t => {
   const storage = await mkdtemp(path.join(tmpdir(),'studio-archive-'));
   const index = new ChatArchive(storage);
-  t.after(async () => { index.close(); await rm(storage,{recursive:true,force:true}); });
-  return {storage,index};
+  const stores = [];
+  t.after(async () => {
+    for (const store of stores) await store.close();
+    index.close();
+    await rm(storage, { recursive: true, force: true });
+  });
+  return { storage, index, openStore(directory) {
+    const store = createLocalRuntimePersistence({ directory });
+    stores.push(store);
+    return store;
+  } };
 };
 
 test('Studio archives per Bot, protects active, pinned, IM and draft records and remembers a restore',async t=>{
@@ -48,12 +57,11 @@ test('Studio archives per Bot, protects active, pinned, IM and draft records and
 });
 
 test('Opt-in cleanup checks the persisted version and ownership and clears only excess archive records',async t=>{
-  const {index,storage}=await fixture(t);
+  const {index,storage,openStore}=await fixture(t);
   const source={projectId:randomUUID(),entryId:'main',directory:'/src',uri:'file:///src'};
   const directory=path.join(localEntryDirectory(storage,source.projectId,'main'),'runtime');
   await mkdir(directory,{recursive:true});
-  const store=createLocalRuntimePersistence({directory});
-  t.after(()=>store.close());
+  const store=openStore(directory);
   const records=[];
   for (let i=0;i<6;i++) {
     const id=randomUUID(), lease=await store.acquire(id);
@@ -94,12 +102,11 @@ test('Opt-in cleanup checks the persisted version and ownership and clears only 
 });
 
 test('workflow archives protect unfinished runs, restore on request and only clean unchanged runs with the workflow lease', async t=>{
-  const {storage,index}=await fixture(t);
+  const {storage,index,openStore}=await fixture(t);
   const source={kind:'workflow',projectId:randomUUID(),entryId:'main',directory:'/src',uri:'file:///src'};
   const directory=path.join(localEntryDirectory(storage,source.projectId,'main'),'runtime');
   await mkdir(directory,{recursive:true});
-  const store=createLocalRuntimePersistence({directory});
-  t.after(()=>store.close());
+  const store=openStore(directory);
   const lease=await store.acquire('workflow');
   const records=[];
   for (const [i,status] of ['failed','success','interrupted','aborted','timed_out','success','running','waiting_for_input','success','success'].entries()) {
