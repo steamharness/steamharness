@@ -1,0 +1,33 @@
+---
+title: "Studio v0.1.17"
+---
+
+# Studio v0.1.17
+
+#### 新特性
+
+- **统一工作台**：空编辑器背景、开始页、Bot、Workflow、Kanban 和普通文件夹共用同一入口；项目切换时会立即显示目标图标、名称和进度，并保留可恢复的开始标签页。 {/* note: studio-unified-workbench */}
+- **Bot 工作台**：Bot 会话直接嵌入启动台，支持账号隔离的历史、固定聊天、重命名、删除、搜索、分页、归档与恢复。文件夹 Bot 可自动归入项目组，并在首次打开时给出绑定说明。 {/* note: studio-bot-workbench */}
+- **Workflow 与 Kanban 工作台**：本地 Workflow 可在启动台直接运行、查看表单和运行历史；受信任的 Kanban 入口可直接打开，恢复布局并显示最近运行和固定记录。 {/* note: studio-workflow-kanban-workbench */}
+- **steamharness 助手**：原“小助手”统一更名。助手可在 Plan 模式查询 Studio、Store 和项目状态，批准后切换到 Build 执行；它可从 Studio 模板创建项目、导入项目库、预览新看板，并直接下载、更新、发布或提交 Store 项目。 {/* note: studio-assistant-store-and-projects */}
+- **Store 工作流**：内嵌 Store 使用 Studio 标题栏返回；资料和代码可并行审核，审核通过后由发布者在控制台确认上架；Studio 会在待确认上架时提醒。 {/* note: studio-store-review-and-listing */}
+- **普通文件夹浏览**：Steam 模式可浏览普通文件夹，支持列表与图标视图、排序、筛选、隐藏点文件、后退前进、面包屑和右侧文件预览，并记住上次打开的模式与目录。 {/* note: studio-steam-folder-browser */}
+- **内置 Studio 分析**：启动台内置分析页面汇总已导入项目、实时运行状态和历史记录，提供图表、趋势、筛选和 CSV 导出。 {/* note: studio-analysis-dashboard */}
+- **统一搜索与历史**：启动台搜索覆盖项目、Bot、会话、消息和运行；Bot 与 Workflow 历史使用同一套可读行标记，支持固定、最近运行和无干扰筛选。 {/* note: studio-unified-search-history */}
+
+#### 变更
+
+- 应用内更新继续按来源提交识别版本、校验并安装，Windows 版本保留用户数据和项目文件；Windows 开发启动器无需管理员权限即可从源码启动 Studio。 {/* note: studio-update-and-windows-dev-launch */}
+- 模型与权限设置改为从工作台可见项目直接打开；菜单、对话框阴影、输入框边框、侧栏左边缘和紧凑标题栏按启动台统一，Steam/IDE 标签与工具区行为保持一致。 {/* note: studio-workbench-polish */}
+- 启动台默认在无任务时进入主页，项目根节点、固定项和内置项目分组展示；旧会话保持可打开，升级不会删除项目或历史。 {/* note: studio-workbench-home-and-groups */}
+- 内置 steamharness 助手、可恢复开始页和 Trace 面板共享持久任务状态；Trace 显示任务、计划、记录、用量、子对话与分叉，并支持按范围停止。 {/* note: studio-durable-agent-trace */}
+- steamharness 助手默认使用 Build，通过 `/plan` 切换并在输入框外显示计划模式；输入区、参数控件和待发消息队列在窄窗口保持可操作。 {/* note: studio-plan-mode-and-controls */}
+- 安装包随附 Core 和 CLI v0.2.21。另见 [Core 更新日志](/guides/releases/core/v0.2.21/)和 [CLI 更新日志](/guides/releases/cli/v0.2.21/)。 {/* note: studio-bundled-runtime-0-2-21 */}
+
+#### 修复
+
+- 修复 Studio 账号历史在重建后丢失、浏览器登录后后台刷新把新会话变为未登录，以及系统 AI 服务短暂不可用时对话没有说明的问题。 {/* note: studio-account-and-ai-recovery */}
+- 修复文件夹 Bot 首次打开或侧栏布局切换后为空、聊天列表选中多行和无关状态标签被显示的问题；聊天头像使用源项目的助手头像。 {/* note: studio-folder-bot-and-sidebar-fixes */}
+- 修复内置 IM 构建阻塞开发启动、网络中断或休眠后不重连、未读检查失效及小尺寸侧栏被裁切的问题；内置 IM 改用当前 Studio Server 的默认服务，并更新头像。 {/* note: studio-builtin-im-connection */}
+- 修复内嵌 Store 返回路径、项目标题栏、双主题背景与启动台不一致的问题，并只在支持的旧宿主中保留页内返回面包屑。 {/* note: studio-embedded-store-navigation */}
+- 修复设置侧栏未贴齐左边缘、窄窗口文本裁切、工具区宽度恢复异常及输入框焦点轮廓遮挡内容的问题。 {/* note: studio-layout-fixes */}

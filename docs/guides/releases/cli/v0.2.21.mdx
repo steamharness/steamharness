@@ -1,0 +1,23 @@
+---
+title: "CLI v0.2.21"
+---
+
+# CLI v0.2.21
+
+#### 新增
+
+- CLI Web 支持将 Bot 参数刷新和重试放到斜杠菜单中，精简后的命令菜单在关闭建议后重新输入时会恢复提示。 {/* note: cli-web-slash-command-menu */}
+- 模型失败时会区分限流、额度、权限和连接问题，连续重试合并显示并带倒计时；技术详情会遮盖常见密钥和令牌。 {/* note: cli-web-model-failure-guidance */}
+- Plan 模式支持展示 Markdown 计划、复制或下载完整计划，并将“按计划执行”“提出修改意见”和“暂不执行”作为独立消息保留在对话中。 {/* note: cli-web-plan-review */}
+- CLI Web 支持在工作台打开时同步置顶项、转发对话导出，并在嵌入 Workflow 中保留运行和草稿状态。 {/* note: cli-web-workbench-sync */}
+- Kanban 内嵌 Bot 可挂载共享会话和账号隔离的本地历史，支持从对话中打开文件、链接和资源卡片。 {/* note: cli-web-kanban-bot-sessions */}
+- 待发消息固定显示在输入框上方，可编辑、撤回、拖拽或上下移动排序，并显示非交互式图片缩略图。 {/* note: cli-web-queue-controls */}
+- Bot 回复和 Markdown 预览支持离线渲染 TeX 公式、跳转标题锚点以及解析本地图片。 {/* note: cli-web-markdown-preview */}
+- 对话历史与 Workflow 运行共享可读的行标记，并支持可恢复的本地归档和按状态筛选。 {/* note: cli-web-history-rows-and-archives */}
+
+#### 修复
+
+- 合并重复的“立即发送”请求，修复队列交接失败后重复投递或已停止任务继续运行的问题；任务回执、模型标签和排队缩略图在切换时保持一致。 {/* note: cli-web-queue-handoff */}
+- Studio 中嵌入的 CLI Web 输入框会保持固定边框；项目信息标签使用中性选中状态，图片预览在可关闭遮罩中居中显示。 {/* note: cli-web-embedded-surfaces */}
+- Studio 账号验证期间仍会读取本地 Bot 历史；Studio 登记的助手子项目也能在对话预览和诊断中正确解析。 {/* note: cli-web-local-history-and-subprojects */}
+- Studio 身份广播前先初始化 CLI 关闭状态，取消或停止会话时不会再触发未处理的广播异常。 {/* note: cli-shutdown-before-auth-broadcast */}
