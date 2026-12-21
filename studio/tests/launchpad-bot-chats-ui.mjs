@@ -35,8 +35,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const workflows=window.workflows=[],workflowRequests=window.workflowRequests=[],workflowPages=window.workflowPages=new Map();
   const boardPages=window.boardPages=new Map(),boardRequests=window.boardRequests=[];
   const commands={async executeCommand(id,owner,targets,ids){
-    if (id==='studio.internalArchiveBotChats' || id==='studio.internalArchiveWorkflowRuns') {
-      const group=(id==='studio.internalArchiveWorkflowRuns'?workflows:groups).find(g=>g.key===targets);
+    if (id==='studio.internalArchiveBotChats' || id==='studio.internalArchiveProjectRuns') {
+      const group=(id==='studio.internalArchiveProjectRuns'?workflows:groups).find(g=>g.key===targets);
       if(!group) throw Error('Invalid history key');
       window.archived=group.sessions.filter(chat=>ids.includes(chat.id));
       group.sessions=group.sessions.filter(chat=>!ids.includes(chat.id));
@@ -52,9 +52,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       const blocked=targets.filter(item=>window.blockedBoards?.includes(item.entryId));
       return {groups:targets.filter(item=>!blocked.includes(item)).map(({uri,projectId,entryId='main'})=>({key:uri+'#'+entryId,uris:[uri],projectId,entryId,sessions:[]})),blocked};
     }
-    if(id==='studio.internalListBotChats'||id==='studio.internalListWorkflowRuns'){
+    if(id==='studio.internalListBotChats'||id==='studio.internalListProjectRuns'){
     if (window.holdCatalogue) await new Promise(resolve => window.releaseCatalogue=resolve);
-    const workflow=id==='studio.internalListWorkflowRuns';
+    const workflow=id==='studio.internalListProjectRuns';
     (workflow?workflowRequests:requests).push(targets);
     if(window.failList===id) throw Error('List unavailable');
     const joined=structuredClone(workflow?workflows:groups).filter(group=>{
@@ -85,7 +85,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     try{return await previewChat(request,'browser');}finally{registration.dispose();}
   };
   window.failPage=uri=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},pages.get(uri).request,'failed');
-  window.failWorkflowPage=uri=>CommandsRegistry.getCommand('studio.internalWorkflowFailed').handler({},workflowPages.get(uri).request,'failed');
+  window.failProjectRunPage=uri=>CommandsRegistry.getCommand('studio.internalProjectRunFailed').handler({},workflowPages.get(uri).request,'failed');
   window.refreshChats=()=>view.refreshLibraryActivity();
   const folderFiles={
     async activateProvider(){}, async realpath(uri){return uri.path.endsWith('/escape') ? URI.file('/unrelated') : uri;},
@@ -112,11 +112,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           postMessage(){throw Error('Unexpected history request to a board');},
           dispose(){emitter.dispose();boardPages.delete(uri);}};
       }
-      if(providedViewType==='studio.launchpadWorkflow'){
-        const report=flushed=>emitter.fire({message:{type:'workflow-workbench',id,flushed,busy:uri===window.busyWorkflow}});
+      if(providedViewType==='studio.launchpadProjectRuns'){
+        const report=flushed=>emitter.fire({message:{type:'workflow-workbench',id,flushed,busy:uri===window.busyProjectRuns}});
         return {setContextKeyService(){},onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
           mountTo(surface){const input=JSON.parse(this.state);uri=input.uri;events.push(['workflowMount',uri,input.entryId,input.conversationId]);
-            workflowPages.set(uri,{request:input.request,surface,ready:report});if(uri!==window.delayWorkflow)queueMicrotask(()=>report());},
+            workflowPages.set(uri,{request:input.request,surface,ready:report});if(uri!==window.delayProjectRuns)queueMicrotask(()=>report());},
           postMessage({workflowRun:r}){events.push(['run',r.action,r.id,r.pinned]);if(r.action==='open')id=r.id;
             if(r.action==='pin')workflows.flatMap(g=>g.sessions).find(run=>run.id===r.id).pinnedAt=r.pinned?Date.now():0;
             queueMicrotask(()=>report(r.requestId));},
@@ -136,7 +136,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           if(b.action==='new')id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId,busy:uri===window.busyBot}}));},
         dispose(){emitter.dispose();pages.delete(uri);events.push(['dispose',uri]);}};}},views:{async resolve(viewType,page,token){
           const input=JSON.parse(page.webview.state);
-          const entry=viewType==='studio.launchpadKanban'?boardPages.get(input.uri+'#'+input.entryId):(viewType==='studio.launchpadWorkflow'?workflowPages:pages).get(input.uri);entry.token=token;entry.visible=true;
+          const entry=viewType==='studio.launchpadKanban'?boardPages.get(input.uri+'#'+input.entryId):(viewType==='studio.launchpadProjectRuns'?workflowPages:pages).get(input.uri);entry.token=token;entry.visible=true;
           page.onDidChangeVisibility(visible=>entry.visible=visible);
         }}};
   const quickInput={createQuickPick(){
@@ -909,7 +909,7 @@ try {
     assert.equal(await workflowAdd.getAttribute('title'),lang==='zh-cn'?'导入到工作台':'Import to Workbench');
     await addFromLibrary();
     assert.deepEqual(await page.evaluate(()=>botPick.items.filter(item=>JSON.parse(item.id)[0]==='workflow').map(item=>item.label)),['Research · Build','Research · Build','Publish reports']);
-    await page.evaluate(()=>{window.delayWorkflow='file:///source';botPick.choose(botPick.items.find(item=>item.label==='Research · Build'));});
+    await page.evaluate(()=>{window.delayProjectRuns='file:///source';botPick.choose(botPick.items.find(item=>item.label==='Research · Build'));});
     await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
     assert.equal(await runList.locator('.lp-chat-row').count(),inventory.launchpadWorkbench.visibleRuns);
     await runList.getByText('Build 1',{exact:true}).click({button:'right'});
@@ -917,7 +917,7 @@ try {
     await page.locator('#lp-tab-library').click();
     await page.evaluate(()=>workflowPages.get('file:///source').ready());
     assert.equal(await page.evaluate(()=>actions.some(a=>a[0]==='run'&&a[1]==='pin')),false,'a delayed menu action cannot run after leaving its workbench');
-    await page.evaluate(()=>failWorkflowPage('file:///source'));
+    await page.evaluate(()=>failProjectRunPage('file:///source'));
     await page.locator('#lp-tab-workbench').click();
     await selectRecord(workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]'),'Build 0');
     const runningRow=runList.locator('.lp-chat-row').filter({hasText:'Build 0'});
@@ -945,7 +945,7 @@ try {
     await selectRecord(workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]'),'Build 0');
     await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
     assert.equal(await page.evaluate(()=>actions.some(a=>a[0]==='run'&&a[1]==='open'&&a[2]===workflows[0].sessions[0].id)),true,'a late first render retains the requested run after switching away');
-    await page.evaluate(()=>{window.failList='studio.internalListWorkflowRuns';refreshChats();});
+    await page.evaluate(()=>{window.failList='studio.internalListProjectRuns';refreshChats();});
     const retryRuns=workflowRail.getByRole('button',{name:lang==='zh-cn'?'重新加载运行记录':'Retry loading runs'});
     await retryRuns.waitFor();
     await page.evaluate(()=>{window.failList=undefined;});
@@ -961,7 +961,7 @@ try {
     await workflowRail.locator('.lp-index-pinned-chats').getByText('Build 5',{exact:true}).waitFor();
     await page.locator('.lp-titlebar .lp-chat-workspace').click();
     assert.deepEqual(await page.evaluate(()=>actions.at(-1)),['workspace','file:///source','build',undefined]);
-    await page.evaluate(()=>previewChat(workflowPages.get('file:///source').request,'file','studio.internalWorkflowPreview'));
+    await page.evaluate(()=>previewChat(workflowPages.get('file:///source').request,'file','studio.internalProjectRunPreview'));
     await tools.waitFor();
     assert.equal(await tools.getAttribute('aria-label'),lang==='zh-cn'?'Workflow 预览':'Workflow preview');
     const botCopy = workflowRail.locator('.lp-index-projects [data-uri="file:///source"][data-kind=bot]');
@@ -1001,10 +1001,10 @@ try {
     await runList.getByText(lang==='zh-cn'?'暂无运行记录':'No runs yet').waitFor();
     await workflows.locator('.lp-chat-placeholder').waitFor({state:'hidden'});
     await workflowRail.locator('[data-uri="file:///flow"]').click({button:'right'});
-    await page.evaluate(()=>{window.busyWorkflow='file:///flow';return chatMenu.find(item=>item.id==='studio.workflow.removeWorkflow').run();});
+    await page.evaluate(()=>{window.busyProjectRuns='file:///flow';return chatMenu.find(item=>item.id==='studio.projectRuns.remove').run();});
     assert.equal(await page.evaluate(()=>workflowPages.has('file:///flow') && actions.at(-1)[0]==='warn'),true,'a run started during flush prevents removal before the catalogue refresh');
     await page.evaluate(()=>{
-      window.busyWorkflow=undefined;
+      window.busyProjectRuns=undefined;
       workflowPages.get('file:///flow').ready();
       workflows.find(g=>g.key==='file:///flow').sessions=[{id:crypto.randomUUID(),title:'Last run',updatedAt:Date.now(),pinnedAt:0,status:'success'}];
       refreshChats();
@@ -1124,7 +1124,7 @@ try {
     const entryRow = kind => list.locator('.lp-index-row[data-kind="'+kind+'"][data-uri="file:///source"]');
     await history.getByText('Live conversation').waitFor();
     assert.deepEqual(await list.locator('.lp-index-row').evaluateAll(rows=>rows.map(r=>r.dataset.kind)),['bot','workflow','kanban']);
-    await page.evaluate(()=>{ window.firstPage=pages.get('file:///source'); window.delayWorkflow=undefined; });
+    await page.evaluate(()=>{ window.firstPage=pages.get('file:///source'); window.delayProjectRuns=undefined; });
     await pinProject(entryRow('workflow'));
     assert.deepEqual(await list.locator('.lp-index-row').evaluateAll(rows=>rows.map(r=>r.dataset.kind)),['bot','kanban']);
     assert.equal(await pinnedProjects.locator('.lp-index-row').getAttribute('data-kind'), 'workflow');

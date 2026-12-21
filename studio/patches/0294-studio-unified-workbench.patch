@@ -588,10 +588,10 @@ index d27c0370bb2ac67635c7ecd0f80b324bda5771a5..248e32f65ef29464d2fbc6057ceca4c1
  
  export const entryWorkbenches = {
 -	bot: { tab: 'chats', name: 'Bot', glyph: 'comment-discussion', view: 'studio.launchpadBotChat', list: 'studio.internalListBotChats', failed: 'studio.internalBotChatFailed', preview: 'studio.internalBotChatPreview' },
--	workflow: { tab: 'workflows', name: 'Workflow', glyph: 'type-hierarchy', view: 'studio.launchpadWorkflow', list: 'studio.internalListWorkflowRuns', failed: 'studio.internalWorkflowFailed', preview: 'studio.internalWorkflowPreview' },
+-	workflow: { tab: 'workflows', name: 'Workflow', glyph: 'type-hierarchy', view: 'studio.launchpadProjectRuns', list: 'studio.internalListProjectRuns', failed: 'studio.internalProjectRunFailed', preview: 'studio.internalProjectRunPreview' },
 -	kanban: { tab: 'kanban', name: 'Kanban', glyph: 'layout', view: 'studio.launchpadKanban', list: 'studio.internalListKanbanBoards', failed: 'studio.internalKanbanFailed', preview: 'studio.internalKanbanPreview' },
 +	bot: { storage: 'botChats', name: 'Bot', glyph: 'comment-discussion', view: 'studio.launchpadBotChat', list: 'studio.internalListBotChats', failed: 'studio.internalBotChatFailed', preview: 'studio.internalBotChatPreview' },
-+	workflow: { storage: 'workflows', name: 'Workflow', glyph: 'type-hierarchy', view: 'studio.launchpadWorkflow', list: 'studio.internalListWorkflowRuns', failed: 'studio.internalWorkflowFailed', preview: 'studio.internalWorkflowPreview' },
++	workflow: { storage: 'workflows', name: 'Workflow', glyph: 'type-hierarchy', view: 'studio.launchpadProjectRuns', list: 'studio.internalListProjectRuns', failed: 'studio.internalProjectRunFailed', preview: 'studio.internalProjectRunPreview' },
 +	kanban: { storage: 'kanban', name: 'Kanban', glyph: 'layout', view: 'studio.launchpadKanban', list: 'studio.internalListKanbanBoards', failed: 'studio.internalKanbanFailed', preview: 'studio.internalKanbanPreview' },
  } as const;
  export type WorkbenchKind = keyof typeof entryWorkbenches;

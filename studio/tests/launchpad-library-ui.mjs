@@ -6,14 +6,14 @@ import { checkLaunchpadBackButton } from './launchpad-back-button-ui.mjs';
 
 export const primaryFolderBotName = 'Folder Bot 1 · Standard agent development';
 
-async function checkProjectActions(detail, t, hasAccountService, mode, hasChat = true, hasWorkflow = false, hasKanban = false) {
+async function checkProjectActions(detail, t, hasAccountService, mode, hasChat = true, hasProjectRuns = false, hasKanban = false) {
   const header = detail.locator('.lp-detail-actions');
   const primary = mode === 'open' ? t('Switch to window', '切换到项目窗口') : t(`Run project (${mode})`, `运行项目（${mode}）`);
   const open = t('Open in Workbench', '在工作台中打开');
   await header.getByRole('button', { name: primary, exact: true }).waitFor();
-  assert.deepEqual(await header.locator(':scope > button').allTextContents(), [...(hasChat || hasWorkflow || hasKanban ? [open] : []), primary, '']);
+  assert.deepEqual(await header.locator(':scope > button').allTextContents(), [...(hasChat || hasProjectRuns || hasKanban ? [open] : []), primary, '']);
   const workbenchButtons = detail.locator('.lp-detail-entries li button[data-key^="workbench:"]');
-  const expected = [hasChat, hasWorkflow, hasKanban].filter(Boolean).map(() => t('Add to Workbench', '加入工作台'));
+  const expected = [hasChat, hasProjectRuns, hasKanban].filter(Boolean).map(() => t('Add to Workbench', '加入工作台'));
   assert.deepEqual(await workbenchButtons.allTextContents(), expected);
   assert.equal(await detail.locator('.lp-detail-secondary [data-detail-action="create-folder-bot"]').count(), 0);
   assert.equal(await detail.locator('.lp-folder-bot-hint').count(), 0);

@@ -80,7 +80,7 @@ async function fixture(workbench = false, initial: ReturnType<typeof state> & { 
   const element = (id: string) => { if (!elements.has(id)) { elements.set(id, new Element()); } return elements.get(id)!; };
   let receive!: (event: { data: unknown; source: null | Window }) => void;
   vi.stubGlobal('document', { querySelectorAll: () => [], querySelector: element, getElementById: element, createElement: () => new Element(), addEventListener() {} });
-  vi.stubGlobal('window', { addEventListener() {}, location: { search: workbench ? '?projectView=view&studioWorkflowWorkbench=1' : '' }, parent: { postMessage: vi.fn() } });
+  vi.stubGlobal('window', { addEventListener() {}, location: { search: workbench ? '?projectView=view&studioProjectWorkbench=1' : '' }, parent: { postMessage: vi.fn() } });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }));
   vi.stubGlobal('addEventListener', (_type: string, callback: typeof receive) => { receive = callback; });
   await import('../web/ui/workflow-main');

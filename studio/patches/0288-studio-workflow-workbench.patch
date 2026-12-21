@@ -27,7 +27,7 @@ index 48f86f66a25..0d24523ddab 100644
 +	constructor(private readonly kind: WorkbenchKind, actions: BotChatActions, body: HTMLElement, title: string, target: BotChatTarget, selected: (id?: string) => void, error: (reason: string) => void) {
  		super();
 -		const viewType = 'studio.launchpadBotChat';
-+		const viewType = kind === 'workflow' ? 'studio.launchpadWorkflow' : 'studio.launchpadBotChat';
++		const viewType = kind === 'workflow' ? 'studio.launchpadProjectRuns' : 'studio.launchpadBotChat';
  		this.surface.className = 'lp-chat-surface';
  		body.prepend(this.surface);
  		const source = new CancellationTokenSource();
@@ -132,14 +132,14 @@ index b4cfeaf1ba9..7a2fbf9b541 100644
  		area.append(this.body);
  		this.element.append(rail, area);
 -		this._register(CommandsRegistry.registerCommand('studio.internalBotChatPreview', (accessor, id: string, target: BotChatPreview) => {
-+		this._register(CommandsRegistry.registerCommand(this.workflow ? 'studio.internalWorkflowPreview' : 'studio.internalBotChatPreview', (accessor, id: string, target: BotChatPreview) => {
++		this._register(CommandsRegistry.registerCommand(this.workflow ? 'studio.internalProjectRunPreview' : 'studio.internalBotChatPreview', (accessor, id: string, target: BotChatPreview) => {
  			const frame = this.visible && this.selected ? this.frames.get(this.selected) : undefined;
 -			if (frame && frame.request === id) { return frame.preview(accessor, target, area, t('Chat preview', '对话预览')); }
 +			if (frame && frame.request === id) { return frame.preview(accessor, target, area, this.workflow ? t('Workflow preview', 'Workflow 预览') : t('Chat preview', '对话预览')); }
  			return undefined;
  		}));
 -		this._register(CommandsRegistry.registerCommand('studio.internalBotChatFailed', (_accessor, id: string, reason: string) => {
-+		this._register(CommandsRegistry.registerCommand(this.workflow ? 'studio.internalWorkflowFailed' : 'studio.internalBotChatFailed', (_accessor, id: string, reason: string) => {
++		this._register(CommandsRegistry.registerCommand(this.workflow ? 'studio.internalProjectRunFailed' : 'studio.internalBotChatFailed', (_accessor, id: string, reason: string) => {
  			for (const [target, frame] of this.frames) {
  				if (frame.request === id) { this.failed(target, reason); break; }
  			}
@@ -182,7 +182,7 @@ index b4cfeaf1ba9..7a2fbf9b541 100644
  				.filter(entry => this.isJoined(p, entry.entryId))
  				.map(entry => ({ uri, projectId: p.projectId, entryId: entry.entryId })));
 -			const result = targets.length ? await this.commands.executeCommand<Catalogue>('studio.internalListBotChats', this.owner, targets).catch(() => undefined) : { groups: [], blocked: [] };
-+			const result = targets.length ? await this.commands.executeCommand<Catalogue>(this.workflow ? 'studio.internalListWorkflowRuns' : 'studio.internalListBotChats', this.owner, targets).catch(() => undefined) : { groups: [], blocked: [] };
++			const result = targets.length ? await this.commands.executeCommand<Catalogue>(this.workflow ? 'studio.internalListProjectRuns' : 'studio.internalListBotChats', this.owner, targets).catch(() => undefined) : { groups: [], blocked: [] };
  			if (this._store.isDisposed || version !== this.version || !this.visible) { return; }
  			if (!result) {
 -				if (!this.loaded) { this.tree.replaceChildren(button(this.t('Retry loading conversations', '重新加载对话'), 'refresh', () => void this.refresh())); }
@@ -274,7 +274,7 @@ index b4cfeaf1ba9..7a2fbf9b541 100644
  		const owner = this.owner;
  		const menu = (point?: { x: number; y: number }) => {
 -			const remove = toAction({ id: 'studio.botChat.removeBot', label: this.t('Remove from Bot Workbench', '从 Bot 工作台移除'), run: async () => {
-+			const remove = toAction({ id: this.workflow ? 'studio.workflow.removeWorkflow' : 'studio.botChat.removeBot', label: this.workflow ? this.t('Remove from Workflow Workbench', '从 Workflow 工作台移除') : this.t('Remove from Bot Workbench', '从 Bot 工作台移除'), run: async () => {
++			const remove = toAction({ id: this.workflow ? 'studio.projectRuns.remove' : 'studio.botChat.removeBot', label: this.workflow ? this.t('Remove from Workflow Workbench', '从 Workflow 工作台移除') : this.t('Remove from Bot Workbench', '从 Bot 工作台移除'), run: async () => {
  				const project = this.projects.get(uri);
  				if (!this.visible || owner !== this.owner || !project || !row.isConnected) { return; }
  				const group = this.groups.find(g => g.uris.includes(uri) && (!entryId || g.entryId === entryId));

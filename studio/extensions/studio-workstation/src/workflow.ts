@@ -345,8 +345,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     try {
       const localAddress = new URL(session.ready.url);
       const botChats = sidebar?.viewType === 'studio.launchpadBotChat';
-      const workflowWorkbench = sidebar?.viewType === 'studio.launchpadWorkflow';
-      const workbenchVersion = workflowWorkbench ? session.ready.studioWorkflowWorkbenchVersion : session.ready.studioBotChatsVersion;
+      const workflowWorkbench = sidebar?.viewType === 'studio.launchpadProjectRuns';
+      const workbenchVersion = workflowWorkbench ? session.ready.studioProjectWorkbenchVersion : session.ready.studioBotChatsVersion;
       if ((botChats || workflowWorkbench) && workbenchVersion !== 1) {
         const ready = session.ready;
         if (!launcher.startLegacyLocalFrame || workbenchVersion !== undefined || ready.studioDetachProtocolVersion !== 1

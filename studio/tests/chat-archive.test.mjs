@@ -156,7 +156,7 @@ test('The archive host separates accounts, restores into the catalogue and requi
     window:{showWarningMessage:async(_,options,button)=>{assert.ok(options.modal);prompts++;return confirm?button:undefined;}},
     commands:{registerCommand:(name,command)=>{
       if (name==='studio.internalArchiveBotChats') archive=command;
-      if (name==='studio.internalArchiveWorkflowRuns') archiveRuns=command;
+      if (name==='studio.internalArchiveProjectRuns') archiveRuns=command;
     },executeCommand:async()=>{}}
   };
   runInNewContext(bundle.text,{module,exports:module.exports,Buffer,process,require:id=>id==='vscode'?vscode:require(id)});

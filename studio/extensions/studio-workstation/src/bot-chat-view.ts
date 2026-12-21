@@ -13,7 +13,7 @@ export class ChatUpgradeRequired extends Error {}
 
 const workbenches = {
   bot: { runtime: 'botChats', view: 'studio.launchpadBotChat', list: 'studio.internalListBotChats', failed: 'studio.internalBotChatFailed', preview: 'studio.internalBotChatPreview' },
-  workflow: { runtime: 'workflowWorkbench', view: 'studio.launchpadWorkflow', list: 'studio.internalListWorkflowRuns', failed: 'studio.internalWorkflowFailed', preview: 'studio.internalWorkflowPreview' },
+  workflow: { runtime: 'workflowWorkbench', view: 'studio.launchpadProjectRuns', list: 'studio.internalListProjectRuns', failed: 'studio.internalProjectRunFailed', preview: 'studio.internalProjectRunPreview' },
   kanban: { runtime: 'kanbanWorkbench', view: 'studio.launchpadKanban', list: 'studio.internalListKanbanBoards', failed: 'studio.internalKanbanFailed', preview: 'studio.internalKanbanPreview' },
 } as const;
 

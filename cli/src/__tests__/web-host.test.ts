@@ -42,7 +42,7 @@ it('processes logout and close while an earlier host authentication is pending',
   try {
     expect(await main(['--host-stdio', '--json', '--no-open'])).toBe(0);
     expect(JSON.parse(output.mock.calls[0][0]).studioDetachProtocolVersion).toBe(1);
-    expect(JSON.parse(output.mock.calls[0][0]).studioWorkflowWorkbenchVersion).toBe(1);
+    expect(JSON.parse(output.mock.calls[0][0]).studioProjectWorkbenchVersion).toBe(1);
     expect(JSON.parse(output.mock.calls[0][0]).projectAuthorizationProtocolVersion).toBe(1);
     expect(JSON.parse(output.mock.calls[0][0])).toMatchObject({ accountProtocolVersion: 1, entriesProtocolVersion: 1, systemAiConnectionProtocolVersion: 2, restrictedConfigurationEntries: ['chat'], userSettingsProtocolVersion: 1, webAppProtocolVersion: 1, studioPreviewProtocolVersion: 1 });
     expect(vi.mocked(startWebServer).mock.calls[0][0].host?.userSettings).toEqual({ agent: { permissionPolicy: 'auto' } });

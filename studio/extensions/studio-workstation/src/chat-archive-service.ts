@@ -63,7 +63,7 @@ export class ChatArchiveService {
     };
     context.subscriptions.push(
       vscode.commands.registerCommand('studio.internalArchiveBotChats', archive('bot')),
-      vscode.commands.registerCommand('studio.internalArchiveWorkflowRuns', archive('workflow')),
+      vscode.commands.registerCommand('studio.internalArchiveProjectRuns', archive('workflow')),
     );
   }
 

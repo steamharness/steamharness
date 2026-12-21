@@ -21,7 +21,7 @@ test('only a Workflow Workbench frame may publish its own run, idle form and flu
     } });
     try {
       const frame = dom.window.document.querySelector('iframe'), url = new URL(frame.src);
-      assert.equal(url.searchParams.has('studioWorkflowWorkbench'), workflowWorkbench);
+      assert.equal(url.searchParams.has('studioProjectWorkbench'), workflowWorkbench);
       assert.equal(url.searchParams.has('studioBotChats'), false);
       const send = (target, from = origin, source = frame.contentWindow) => dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source, origin: from,
         data: { type: 'workflow-workbench', version: 1, id: target, busy: !!target, flushed, logs: 'private' } }));

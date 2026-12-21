@@ -13,7 +13,7 @@ export interface WebReady {
   type: 'ready'; protocolVersion: number; hostProtocolVersion: number; url: string;
   assistantProtocolVersion?: number;
   studioBotChatsVersion?: number;
-  studioWorkflowWorkbenchVersion?: number;
+  studioProjectWorkbenchVersion?: number;
   installedCliVersion?: string;
   studioDetachProtocolVersion?: number;
   localStorageVersion?: number;

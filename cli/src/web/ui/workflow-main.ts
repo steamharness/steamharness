@@ -42,7 +42,7 @@ interface State { parameterRevision?: number;
 const app = document.querySelector<HTMLElement>('#app')!;
 const host = acquireProjectHost();
 const viewQuery = new URLSearchParams(window.location?.search);
-const workbench = window.parent !== window && !!viewQuery.get('projectView') && viewQuery.get('studioWorkflowWorkbench') === '1';
+const workbench = window.parent !== window && !!viewQuery.get('projectView') && viewQuery.get('studioProjectWorkbench') === '1';
 app.classList.add('workflow-app');
 app.innerHTML = `
   <header class="toolbar"><div class="project-title"><button id="menu-toggle" class="icon-button" aria-label="${t("Show runs")}" title="${t("Show runs")}">${iconHtml('layout-sidebar-left')}</button><h1 id="workflow-title">Workflow</h1></div><div class="toolbar-actions"><span id="running-count" class="running-count" hidden></span>${projectToolbarButtons()}</div></header>

@@ -28,7 +28,7 @@ index 0d24523ddab..dc1ef7a7d80 100644
 -export type WorkbenchKind = 'bot' | 'workflow';
 +export const entryWorkbenches = {
 +	bot: { tab: 'chats', name: 'Bot', glyph: 'comment-discussion', view: 'studio.launchpadBotChat', list: 'studio.internalListBotChats', failed: 'studio.internalBotChatFailed', preview: 'studio.internalBotChatPreview' },
-+	workflow: { tab: 'workflows', name: 'Workflow', glyph: 'type-hierarchy', view: 'studio.launchpadWorkflow', list: 'studio.internalListWorkflowRuns', failed: 'studio.internalWorkflowFailed', preview: 'studio.internalWorkflowPreview' },
++	workflow: { tab: 'workflows', name: 'Workflow', glyph: 'type-hierarchy', view: 'studio.launchpadProjectRuns', list: 'studio.internalListProjectRuns', failed: 'studio.internalProjectRunFailed', preview: 'studio.internalProjectRunPreview' },
 +	kanban: { tab: 'kanban', name: 'Kanban', glyph: 'layout', view: 'studio.launchpadKanban', list: 'studio.internalListKanbanBoards', failed: 'studio.internalKanbanFailed', preview: 'studio.internalKanbanPreview' },
 +} as const;
 +export type WorkbenchKind = keyof typeof entryWorkbenches;
@@ -39,7 +39,7 @@ index 0d24523ddab..dc1ef7a7d80 100644
  
  	constructor(private readonly kind: WorkbenchKind, actions: BotChatActions, body: HTMLElement, title: string, target: BotChatTarget, selected: (id?: string) => void, error: (reason: string) => void) {
  		super();
--		const viewType = kind === 'workflow' ? 'studio.launchpadWorkflow' : 'studio.launchpadBotChat';
+-		const viewType = kind === 'workflow' ? 'studio.launchpadProjectRuns' : 'studio.launchpadBotChat';
 +		const viewType = entryWorkbenches[kind].view;
  		this.surface.className = 'lp-chat-surface';
  		body.prepend(this.surface);
@@ -192,14 +192,14 @@ index 5a31c7109f3..cffb088bcff 100644
  		const area = element('div', 'lp-chat-area');
  		area.append(this.body);
  		this.element.append(rail, area);
--		this._register(CommandsRegistry.registerCommand(this.workflow ? 'studio.internalWorkflowPreview' : 'studio.internalBotChatPreview', (accessor, id: string, target: BotChatPreview) => {
+-		this._register(CommandsRegistry.registerCommand(this.workflow ? 'studio.internalProjectRunPreview' : 'studio.internalBotChatPreview', (accessor, id: string, target: BotChatPreview) => {
 +		this._register(CommandsRegistry.registerCommand(this.config.preview, (accessor, id: string, target: BotChatPreview) => {
  			const frame = this.visible && this.selected ? this.frames.get(this.selected) : undefined;
 -			if (frame && frame.request === id) { return frame.preview(accessor, target, area, this.workflow ? t('Workflow preview', 'Workflow 预览') : t('Chat preview', '对话预览')); }
 +			if (frame && frame.request === id) { return frame.preview(accessor, target, area, this.labels.preview); }
  			return undefined;
  		}));
--		this._register(CommandsRegistry.registerCommand(this.workflow ? 'studio.internalWorkflowFailed' : 'studio.internalBotChatFailed', (_accessor, id: string, reason: string) => {
+-		this._register(CommandsRegistry.registerCommand(this.workflow ? 'studio.internalProjectRunFailed' : 'studio.internalBotChatFailed', (_accessor, id: string, reason: string) => {
 +		this._register(CommandsRegistry.registerCommand(this.config.failed, (_accessor, id: string, reason: string) => {
  			for (const [target, frame] of this.frames) {
  				if (frame.request === id) { this.failed(target, reason); break; }
@@ -226,7 +226,7 @@ index 5a31c7109f3..cffb088bcff 100644
  			const targets = [...this.projects].flatMap(([uri, p]) => workbenchEntries(p, this.kind)
  				.filter(entry => this.isJoined(p, entry.entryId))
  				.map(entry => ({ uri, projectId: p.projectId, entryId: entry.entryId })));
--			const result = targets.length ? await this.commands.executeCommand<Catalogue>(this.workflow ? 'studio.internalListWorkflowRuns' : 'studio.internalListBotChats', this.owner, targets).catch(() => undefined) : { groups: [], blocked: [] };
+-			const result = targets.length ? await this.commands.executeCommand<Catalogue>(this.workflow ? 'studio.internalListProjectRuns' : 'studio.internalListBotChats', this.owner, targets).catch(() => undefined) : { groups: [], blocked: [] };
 +			const result = targets.length ? await this.commands.executeCommand<Catalogue>(this.config.list, this.owner, targets).catch(() => undefined) : { groups: [], blocked: [] };
  			if (this._store.isDisposed || version !== this.version || !this.visible) { return; }
  			if (!result) {
@@ -305,7 +305,7 @@ index 5a31c7109f3..cffb088bcff 100644
  	private bindRemoval(row: HTMLButtonElement, uri: string, entryId?: string): void {
  		const owner = this.owner;
  		const menu = (point?: { x: number; y: number }) => {
--			const remove = toAction({ id: this.workflow ? 'studio.workflow.removeWorkflow' : 'studio.botChat.removeBot', label: this.workflow ? this.t('Remove from Workflow Workbench', '从 Workflow 工作台移除') : this.t('Remove from Bot Workbench', '从 Bot 工作台移除'), run: async () => {
+-			const remove = toAction({ id: this.workflow ? 'studio.projectRuns.remove' : 'studio.botChat.removeBot', label: this.workflow ? this.t('Remove from Workflow Workbench', '从 Workflow 工作台移除') : this.t('Remove from Bot Workbench', '从 Bot 工作台移除'), run: async () => {
 +			const remove = toAction({ id: `studio.${this.kind === 'bot' ? 'botChat' : this.kind}.remove${this.config.name}`, label: this.labels.remove, run: async () => {
  				const project = this.projects.get(uri);
  				if (!this.visible || owner !== this.owner || !project || !row.isConnected) { return; }
