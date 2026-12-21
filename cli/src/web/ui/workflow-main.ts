@@ -373,10 +373,12 @@ function applyState(next: State): void {
 }
 element('menu-toggle').onclick = () => menu(true); element('hide-menu').onclick = () => menu(false);
 document.querySelector('main')!.addEventListener('click', narrowMenuDismiss(narrow, () => menuOpen, () => menu(false)));
-element('new').onclick = () => {
+function newRun(): void {
+  if (workbench && (!historyReady || !connected || submitting)) return;
   if (workbench && !state?.run) revealForm();
   post({ type: 'workflow-select' }); fields.close();
-};
+}
+element('new').onclick = newRun;
 element('show-active').onclick = () => post({ type: 'workflow-select', id: state?.occupiedId });
 element('stop-active').onclick = () => post({ type: 'workflow-stop' });
 element('load-more-history').onclick = element('search-more').onclick = () => post({ type: 'workflow-history', query: state?.history.query, more: true });
@@ -427,6 +429,7 @@ function handleWorkbench(request: Record<string, unknown>): void {
   if (!state || !connected || !historyReady) return;
   const { action, id, requestId, pinned, title } = request;
   if (action === 'flush' && validRunId(requestId)) { pendingFlush = requestId; reportWorkbench(); return; }
+  if (action === 'new' && id === undefined) { newRun(); return; }
   if (!validRunId(id)) return;
   switch (action) {
     case 'open': fields.close(); post({ type: 'workflow-select', id }); break;

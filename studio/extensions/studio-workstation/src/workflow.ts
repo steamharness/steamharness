@@ -347,10 +347,13 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const botChats = sidebar?.viewType === 'studio.launchpadBotChat';
       const workflowWorkbench = sidebar?.viewType === 'studio.launchpadProjectRuns';
       const workbenchVersion = workflowWorkbench ? session.ready.studioProjectWorkbenchVersion : session.ready.studioBotChatsVersion;
-      if ((botChats || workflowWorkbench) && workbenchVersion !== 1) {
+      // Early v1 Workflow pages can select runs by ID but cannot return to the form from Studio.
+      const needsRunForm = workflowWorkbench && workbenchVersion === 1 && session.ready.studioProjectWorkbenchNewRun !== true;
+      if ((botChats || workflowWorkbench) && (workbenchVersion !== 1 || needsRunForm)) {
         const ready = session.ready;
-        if (!launcher.startLegacyLocalFrame || workbenchVersion !== undefined || ready.studioDetachProtocolVersion !== 1
-          || ready.projectAppearanceProtocolVersion !== 3 || !['0.2.20', '0.2.21'].includes(ready.installedCliVersion ?? '')) throw new ChatUpgradeRequired();
+        const legacy = workbenchVersion === undefined && ['0.2.20', '0.2.21'].includes(ready.installedCliVersion ?? '');
+        if (!launcher.startLegacyLocalFrame || !(legacy || needsRunForm) || ready.studioDetachProtocolVersion !== 1
+          || ready.projectAppearanceProtocolVersion !== 3) throw new ChatUpgradeRequired();
         const adapter = await launcher.startLegacyLocalFrame(new URL(localAddress), { hideAccount: false, projectAppearance: false, botChat: botChats, workflowWorkbench });
         if (closed) { adapter.dispose(); throw new Error('Workflow workspace has closed.'); }
         listeners.push(adapter);

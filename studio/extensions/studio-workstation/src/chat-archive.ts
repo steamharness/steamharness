@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { sqliteFilename } from '@steamharness/project-manifest/filesystem';
-import type { ChatSummary } from './bot-chat-history';
+import { compareWorkbenchHistory, type ChatSummary } from './bot-chat-history';
 
 export type ArchiveKind = 'bot' | 'workflow';
 export const archiveKind = (group: string): ArchiveKind => group.startsWith('["workflow",') ? 'workflow' : 'bot';
@@ -85,7 +85,7 @@ export class ChatArchive {
       const expired = purge > 0 ? db.prepare('SELECT * FROM chats WHERE groupId=? AND archived>0 ORDER BY archived DESC,updated DESC,id LIMIT -1 OFFSET ?')
         .all(group, purge) as unknown as ArchivedChat[] : [];
       db.exec('COMMIT');
-      return { visible: visible.sort((a,b) => (kind === 'workflow' ? 0 : b.pinnedAt-a.pinnedAt) || b.updatedAt-a.updatedAt), changed: archivedIds.length, archivedIds, expired };
+      return { visible: visible.sort(compareWorkbenchHistory), changed: archivedIds.length, archivedIds, expired };
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
 

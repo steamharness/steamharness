@@ -158,12 +158,19 @@ it('routes run history actions only from the embedded Workflow Workbench and rep
   workbenchAction({ action: 'flush', requestId });
   expect(window.parent.postMessage).toHaveBeenLastCalledWith({ type: 'workflow-workbench', version: 1, id, busy: false, flushed: requestId }, '*');
   expect(JSON.stringify(vi.mocked(window.parent.postMessage).mock.calls)).not.toContain('private result');
-  element('new').click();
+  workbenchAction({ action: 'new' }, null);
+  workbenchAction({ action: 'new', id });
+  expect(request('workflow-select').id).toBe(id);
+  workbenchAction({ action: 'new' });
   expect(request('workflow-select').id).toBeUndefined();
+  emit(state());
+  expect(element('entrypoints').hidden).toBe(false);
+  expect(request('workflow-run')).toBeUndefined();
 });
 
 it('keeps standalone Workflow navigation independent from workbench commands', async () => {
   const { request, workbenchAction } = await fixture();
+  workbenchAction({ action: 'new' });
   workbenchAction({ action: 'delete', id: crypto.randomUUID() });
   workbenchAction({ action: 'open', id: crypto.randomUUID() });
   expect(request('workflow-select')).toBeUndefined();

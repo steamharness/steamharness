@@ -122,7 +122,8 @@ test('workflow archives protect unfinished runs, restore on request and only cle
   assert.ok(first.visible.some(run=>run.id===records[8].key));
   assert.equal((await store.list('run')).length,10);
   assert.equal(index.restore(group.key,records[4].key),true);
-  assert.equal(apply().visible[0].id,records[4].key);
+  assert.deepEqual(apply().visible.slice(0,2).map(row=>row.id), [records[8].key,records[4].key],
+    'restoring a run keeps pinned runs ahead of the recent history');
   index.configure({keep:1,purge:1},'workflow');
   const {expired}=apply();
   assert.equal(expired.length,4);

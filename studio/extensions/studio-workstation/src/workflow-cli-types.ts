@@ -14,6 +14,7 @@ export interface WebReady {
   assistantProtocolVersion?: number;
   studioBotChatsVersion?: number;
   studioProjectWorkbenchVersion?: number;
+  studioProjectWorkbenchNewRun?: boolean;
   installedCliVersion?: string;
   studioDetachProtocolVersion?: number;
   localStorageVersion?: number;

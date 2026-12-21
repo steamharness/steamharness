@@ -15,6 +15,10 @@ export interface ChatSummary {
   status?: 'waiting' | 'running' | 'background' | 'failed' | 'success' | 'aborted' | 'timed_out' | 'interrupted'; executingUri?: string;
 }
 
+export function compareWorkbenchHistory(a: ChatSummary, b: ChatSummary): number {
+  return b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt;
+}
+
 export function chatHistoryKey(source: BotChatSource): string {
   return JSON.stringify([source.kind ?? 'bot', source.projectId, source.entryId, source.instanceId]);
 }
@@ -137,7 +141,7 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
             pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,
             status: active?.waiting || row.pending === 'object' ? 'waiting' : active ? Number(row.background) > 0 ? 'background' : 'running'
               : terminal }];
-        }).sort((a, b) => (workflow ? 0 : b.pinnedAt - a.pinnedAt) || b.updatedAt - a.updatedAt);
+        }).sort(compareWorkbenchHistory);
       });
       return { key, uris, projectId, entryId, sessions, revision };
     } catch { return { key, uris, projectId, entryId, unavailable: true as const }; }

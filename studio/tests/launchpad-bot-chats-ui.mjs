@@ -60,6 +60,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     const joined=structuredClone(workflow?workflows:groups).filter(group=>{
       group.uris=group.uris.filter(uri=>targets.some(target=>uri===target.uri&&(!target.entryId||target.entryId===group.entryId)));
       group.sessions=group.sessions.filter(chat=>!chat.executingUri||group.uris.includes(chat.executingUri));
+      if (workflow) group.sessions.sort((a,b)=>b.pinnedAt-a.pinnedAt || b.updatedAt-a.updatedAt);
       return group.uris.length;
     });
     return {groups:joined,blocked:[]};
@@ -119,6 +120,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           mountTo(surface){const input=JSON.parse(this.state);uri=input.uri;events.push(['workflowMount',uri,input.entryId,input.conversationId]);
             workflowPages.set(uri,{request:input.request,surface,ready:report});if(uri!==window.delayProjectRuns)queueMicrotask(()=>report());},
           postMessage({workflowRun:r}){events.push(['run',r.action,r.id,r.pinned]);if(r.action==='open')id=r.id;
+            if(r.action==='new')id=undefined;
             if(r.action==='pin')workflows.flatMap(g=>g.sessions).find(run=>run.id===r.id).pinnedAt=r.pinned?Date.now():0;
             queueMicrotask(()=>report(r.requestId));},
           dispose(){emitter.dispose();workflowPages.delete(uri);}};
@@ -936,8 +938,10 @@ try {
     await page.locator('#lp-tab-workbench').click();
     await selectRecord(workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]'),'Build 0');
     const runningRow=runList.locator('.lp-chat-row').filter({hasText:'Build 0'});
-    assert.deepEqual(await runList.locator('.lp-chat-link > .codicon').evaluateAll(nodes=>nodes.map(n=>n.title)),
-      lang==='zh-cn'?['正在运行','已完成','已停止','已超时','已中断']:['Running','Completed','Stopped','Timed out','Interrupted']);
+    assert.ok(inventory.launchpadWorkbench.workflowNewRun && inventory.launchpadWorkbench.workflowPinnedRunsFirst);
+    assert.equal(await runList.locator('.lp-chat-text').first().textContent(),'Build 6');
+    assert.deepEqual(await runList.locator('.lp-chat-link > .codicon[title]').evaluateAll(nodes=>nodes.map(n=>n.title)),
+      lang==='zh-cn'?['待处理','正在运行','已完成','已停止','已超时']:['Waiting for input','Running','Completed','Stopped','Timed out']);
     assert.equal(await runList.locator('.lp-chat-link > time:last-child').count(),5);
     await runningRow.hover();
     assert.equal(await runningRow.locator('time').isVisible(),false);
@@ -974,6 +978,54 @@ try {
     assert.deepEqual(await menuLabels(),lang==='zh-cn'?['重命名','置顶','导出运行记录','存档运行记录']:['Rename','Pin to top','Export run','Archive run']);
     await page.evaluate(()=>chatMenu.find(item=>item.id==='studio.workflowRun.pin').run());
     await workflowRail.locator('.lp-index-pinned-chats').getByText('Build 5',{exact:true}).waitFor();
+    await runList.locator('.lp-chat-link').first().getByText('Build 5',{exact:true}).waitFor();
+    const pinnedRun=runList.locator('.lp-chat-row').filter({hasText:'Build 5'});
+    await pinnedRun.hover();
+    await pinnedRun.locator('.lp-row-tools .codicon-pinned').click();
+    await workflowRail.locator('.lp-index-pinned-chats').getByText('Build 5',{exact:true}).waitFor({state:'detached'});
+    assert.equal(await runList.locator('.lp-chat-text').first().textContent(),'Build 6');
+    await pinnedRun.hover();
+    await pinnedRun.locator('.lp-row-tools .codicon-pin').click();
+    await runList.locator('.lp-chat-link').first().getByText('Build 5',{exact:true}).waitFor();
+    const sourceFlow=workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]');
+    const newRun = lang==='zh-cn' ? '新建运行' : 'New run';
+    const newRunCount = () => page.evaluate(()=>actions.filter(([type,action])=>type==='run'&&action==='new').length);
+    const newRunButton = sourceFlow.locator('..').getByRole('button',{name:newRun,exact:true});
+    await pinProject(sourceFlow);
+    await pinnedProjects.locator('[data-kind=workflow]').waitFor();
+    await sourceFlow.hover();
+    assert.equal(await newRunButton.locator('.codicon-new-session').count(),1);
+    if (lang==='zh-cn' && process.env.STUDIO_NEW_RUN_SCREENSHOT) {
+      await page.screenshot({path:process.env.STUDIO_NEW_RUN_SCREENSHOT});
+      const viewport = page.viewportSize();
+      await page.setViewportSize({width:375,height:650});
+      await workflowRail.waitFor({state:'hidden'});
+      await page.locator('.lp-window-controls .lp-tool').click();
+      await sourceFlow.hover();
+      const bounds = await newRunButton.boundingBox();
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 375);
+      await page.screenshot({path:process.env.STUDIO_NEW_RUN_SCREENSHOT.replace(/\.png$/, '-compact.png')});
+      await page.setViewportSize(viewport);
+      await sourceFlow.hover();
+    }
+    await newRunButton.click();
+    await runList.locator('[aria-current=true]').waitFor({state:'detached'});
+    assert.equal(await newRunCount(),1);
+    await selectRecord(sourceFlow,'Build 0');
+    await page.locator('.lp-workbench-new').click();
+    const task = home.locator('.lp-workbench-project').filter({hasText:'Research · Build'});
+    assert.equal(await task.locator('.codicon-new-session').count(),1);
+    assert.match(await task.getAttribute('aria-label'),new RegExp(newRun));
+    await task.click();
+    await runList.locator('[aria-current=true]').waitFor({state:'detached'});
+    assert.equal(await newRunCount(),2);
+    await selectRecord(sourceFlow,'Build 0');
+    await query.click();
+    await page.evaluate(()=>botPick.choose(botPick.items.find(item=>item.id==='new-run')));
+    await runList.locator('[aria-current=true]').waitFor({state:'detached'});
+    assert.equal(await newRunCount(),3);
+    await pinProject(sourceFlow);
+    await selectRecord(sourceFlow,'Build 5');
     await page.locator('.lp-titlebar .lp-chat-workspace').click();
     assert.deepEqual(await page.evaluate(()=>actions.at(-1)),['workspace','file:///source','build',undefined]);
     await page.evaluate(()=>previewChat(workflowPages.get('file:///source').request,'file','studio.internalProjectRunPreview'));
@@ -998,8 +1050,7 @@ try {
     await runList.getByText('Build 2',{exact:true}).click({button:'right'});
     await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.archive').run());
     await runList.getByText('Build 2',{exact:true}).waitFor({state:'detached'});
-    await runningRow.locator('.lp-chat-link[aria-current=true]').waitFor();
-    const sourceFlow=workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]');
+    await runList.locator('.lp-chat-link[aria-current=true]').getByText('Build 5',{exact:true}).waitFor();
     await sourceFlow.click({button:'right'});
     await page.evaluate(()=>{void chatMenu.find(a=>a.id==='studio.workbench.archive').run();});
     await page.locator('.lp-dialog[open] .lp-primary').click();
@@ -1135,11 +1186,22 @@ try {
     await page.evaluate(()=>changeOwner());
     assert.equal(await page.evaluate(()=>boardPages.size),0);
     await page.setViewportSize({width:1280,height:820});
-    await page.evaluate(()=>mixedFixture());
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator,'deviceMemory',{value:8,configurable:true});
+      window.delayProjectRuns=undefined;
+      mixedFixture();
+    });
     const entryRow = kind => list.locator('.lp-index-row[data-kind="'+kind+'"][data-uri="file:///source"]');
     await history.getByText('Live conversation').waitFor();
     assert.deepEqual(await list.locator('.lp-index-row').evaluateAll(rows=>rows.map(r=>r.dataset.kind)),['bot','workflow','kanban']);
     await page.evaluate(()=>{ window.firstPage=pages.get('file:///source'); window.delayProjectRuns=undefined; });
+    await page.waitForFunction(()=>workflowPages.has('file:///source'));
+    await page.evaluate(()=>Object.defineProperty(navigator,'deviceMemory',{value:2,configurable:true}));
+    const parkedPin = workflowRail.locator('.lp-index-pinned-chats .lp-chat-row').filter({hasText:'Build 5'});
+    await parkedPin.hover();
+    await parkedPin.locator('.lp-row-tools .codicon-pinned').click();
+    await parkedPin.waitFor({state:'detached'});
+    assert.equal(await current().getAttribute('data-kind'),'bot','pinning from a standby page keeps the active Bot');
     await pinProject(entryRow('workflow'));
     assert.deepEqual(await list.locator('.lp-index-row').evaluateAll(rows=>rows.map(r=>r.dataset.kind)),['bot','kanban']);
     assert.equal(await pinnedProjects.locator('.lp-index-row').getAttribute('data-kind'), 'workflow');
