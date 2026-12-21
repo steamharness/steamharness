@@ -79,7 +79,7 @@ export async function checkFolderBotStartup({ page, hasAccountService }) {
     const toggle = branch.locator('.lp-index-toggle');
     await toggle.click();
     await bot.waitFor();
-    assert.equal(await bot.locator(':scope > .codicon-steamharness-bot').count(), 1);
+    assert.ok(await bot.locator(':scope > img').evaluate(img=>img.complete && img.naturalWidth>0));
     assert.equal(await bot.locator('.lp-project-name').textContent(), 'Local assistant');
     assert.ok(await bot.locator('.lp-purpose').isVisible());
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');

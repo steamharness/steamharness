@@ -20,6 +20,7 @@ const coverName = process.env.STUDIO_TEST_PROJECT_COVER?.endsWith('.webp') ? 'st
 const workbenchPath = `${origin}/out/vs/code/electron-browser/workbench`;
 const workbenchMain = `${origin}/out/vs/workbench/workbench.desktop.main.js`;
 const bundle = await build({ stdin: { resolveDir: kernel, contents: `
+  import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
   import { StudioLaunchpad } from './src/vs/workbench/electron-browser/studioLaunchpad.ts';
   import { StudioLibrarySnapshot } from './src/vs/workbench/electron-browser/studioLibrarySnapshot.ts';
   import { StudioLaunchpadUnreadPreview } from './src/vs/workbench/electron-browser/studioLaunchpadUnreadPreview.ts';
@@ -169,7 +170,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return { owner: window.previewHint.owner, projects: window.remoteCards };
     }
     if (id === 'studio.internalListBotChats') {
-      return { groups:args[1].map(({uri,projectId,entryId})=>({key:uri,uris:[uri],projectId:projectId || crypto.randomUUID(),entryId:entryId || 'main',sessions:window.testSearch ?? []})), blocked:[] };
+      return { groups:args[1].map(({uri,projectId,entryId})=>({key:uri,uris:[uri],projectId:projectId || crypto.randomUUID(),entryId:entryId || 'main',sessions:window.folderChats?.[uri] ?? window.testSearch ?? []})), blocked:[] };
     }
     if (id === 'studio.internalSearchBotChats') {
       if (args[1]==='stale') await new Promise(resolve=>window.releaseSearch=resolve);
@@ -193,7 +194,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       if (window.cancelFolderBot) return;
       const file = 'Folder Bot ' + (folderBots.length + 1), uri = URI.file('/profile/'+file+'.code-workspace').toString();
       const name = folderBots.length === 0 ? ${JSON.stringify(primaryFolderBotName)} : file;
-      folderBots.push({uri,name,kind:'workspace',managed:true,parentUri:args[0],path:URI.parse(args[0]).fsPath,projectType:'bot'});
+      const avatarUrl=projectAvatarDataUrl({icon:'brain',iconColor:'#eef2ff',iconBackgroundColor:'#4338ca'},'bot');
+      window.folderBotAvatar=avatarUrl;
+      folderBots.push({uri,name,kind:'workspace',managed:true,parentUri:args[0],path:URI.parse(args[0]).fsPath,projectType:'bot',avatarUrl});
       kernelCommand('LibraryProjectCategoryChanged');
       return {workspace:uri};
     }
@@ -455,7 +458,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const webviewViews = new WebviewViewService();
   webviewViews.register('studio.launchpadBotChat', { async resolve({webview}) {
     const id = JSON.parse(webview.state).conversationId ?? crypto.randomUUID();
-    webview.setHtml('<textarea aria-label="Chat"></textarea><script>let id='+JSON.stringify(id)+';const ready=flushed=>parent.postMessage({fixtureHost:{type:"workflow-bot-chat",id,flushed}}, "*");ready();onmessage=({data})=>{if(data.botChat){if(data.botChat.action==="open")id=data.botChat.id;ready(data.botChat.requestId)}};</script>');
+    webview.setHtml('<textarea aria-label="Chat"></textarea><script>let id='+JSON.stringify(id)+';const ready=flushed=>parent.postMessage({fixtureHost:{type:"workflow-bot-chat",id,flushed}}, "*");ready();onmessage=({data})=>{if(data.botChat){if(data.botChat.action==="open")id=data.botChat.id;if(data.botChat.action==="new" && parent.newFolderChat)id=parent.newFolderChat();ready(data.botChat.requestId)}};</script>');
   } });
   webviewViews.register('studio.launchpadStore', { async resolve({webview}) {
     if (!window.hasAccountService) throw new Error('The offline fixture has no Store service');
@@ -1497,6 +1500,70 @@ try {
         await page.evaluate(()=>{window.cancelFolderBot=false;});
         await page.locator('.lp-open-folder-bot').click();
         await page.locator('.lp-current-project',{hasText:primaryFolderBotName}).waitFor();
+        const rail=page.locator('.lp-chat-tree');
+        const branch=rail.locator('.lp-index-branch').filter({hasText:'Research'});
+        const instance=branch.locator('.lp-index-row[data-kind=bot]');
+        await instance.waitFor();
+        assert.ok(await branch.locator('.lp-index-row[data-kind=folder]').isVisible());
+        const instanceUri=await instance.getAttribute('data-uri');
+        await page.locator('.lp-chat-surface:not([inert]) iframe').contentFrame().locator('textarea').waitFor();
+        await page.locator('.lp-chat-surface:not([inert]) iframe').contentFrame().locator('textarea').evaluate((_,uri)=>{
+          const id=crypto.randomUUID();
+          parent.folderChats={[uri]:[{id,title:'你好',updatedAt:Date.now(),pinnedAt:0},{id:crypto.randomUUID(),title:'hello',pinnedAt:1,updatedAt:Date.now()-3600000}]};
+          parent.postMessage({fixtureHost:{type:'workflow-bot-chat',id}},'*');
+        },instanceUri);
+        const inline=branch.locator('.lp-chat-link[aria-current=true]',{hasText:'你好'});
+        await inline.waitFor();
+        assert.equal(await rail.getByText('你好',{exact:true}).count(),1);
+        const avatarSrc=await instance.locator(':scope > img').getAttribute('src');
+        assert.equal(avatarSrc,await page.evaluate(()=>window.folderBotAvatar));
+        assert.equal(avatarSrc,await rail.locator('.lp-index-pinned-chats .lp-chat-link img').getAttribute('src'));
+        await page.mouse.move(700,200);
+        await page.locator('.lp-sidebar').screenshot({path:fileURLToPath(new URL(stem+'-folder-instance.png',proof))});
+        await page.setViewportSize({width:375,height:820});
+        await page.locator('.lp-sidebar #lp-tab-home').waitFor({state:'attached'});
+        await page.locator('.lp-window-controls .lp-tool').click();
+        await inline.waitFor();
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-folder-compact.png',proof))});
+        await page.setViewportSize({...viewport,height:820});
+        await page.locator('.lp-window-controls #lp-tab-home').waitFor();
+        await instance.click();
+        const recent=rail.locator('.lp-index-recent .lp-chat-link',{hasText:'你好'});
+        await recent.waitFor();
+        assert.equal(await recent.locator('img').getAttribute('src'),avatarSrc);
+        await page.mouse.move(700,200);
+        await page.locator('.lp-sidebar').screenshot({path:fileURLToPath(new URL(stem+'-instance-recent.png',proof))});
+        await instance.click();
+        await inline.waitFor();
+        await branch.locator('.lp-variants-toggle').click();
+        await recent.waitFor();
+        await branch.locator('.lp-variants-toggle').click();
+        await inline.waitFor();
+        await projectTitle.click();
+        await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'固定项目':'Pin project',exact:true}).click({delay:150});
+        assert.equal(await rail.locator('.lp-index-pinned .lp-index-row > img').getAttribute('src'),avatarSrc);
+        await projectTitle.click();
+        await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'取消固定项目':'Unpin project',exact:true}).click({delay:150});
+        await inline.waitFor();
+        await page.evaluate(uri=>{
+          window.newFolderChat=()=>{
+            const id=crypto.randomUUID();
+            window.folderChats[uri].unshift({id,title:'Second chat',updatedAt:Date.now(),pinnedAt:0});
+            return id;
+          };
+        },instanceUri);
+        await instance.hover();
+        await instance.locator('..').locator(':scope > .lp-row-tools .codicon-new-session').click();
+        await branch.locator('.lp-chat-link[aria-current=true]',{hasText:'Second chat'}).waitFor();
+        assert.equal(await rail.getByText('Second chat',{exact:true}).count(),1);
+        await branch.locator('.lp-index-row[data-kind=folder]').click();
+        await projectTitle.filter({hasText:'Research'}).waitFor();
+        assert.equal(await prompt.count(),0);
+        await page.locator('.lp-open-folder-bot').click();
+        await page.locator('.quick-input-widget').getByText(primaryFolderBotName,{exact:true}).click();
+        await projectTitle.filter({hasText:primaryFolderBotName}).waitFor();
+        assert.equal(await branch.locator('.lp-index-row').count(),2);
+        assert.equal(await branch.locator('.lp-chat-link').count(),2);
       }
       await page.evaluate(()=>window.cleanup()); assert.deepEqual(errors,[]); await page.close();
       console.log(`${stem}: first launch, home actions, compact layout and return to Workbench passed`);

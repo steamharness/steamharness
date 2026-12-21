@@ -52,7 +52,7 @@ function fixture(t, initial, options = {}) {
   const uri = url => ({ scheme: url.protocol.slice(0, -1), query: url.search, fragment: url.hash, path: url.pathname, fsPath: url.protocol === 'file:' ? fileURLToPath(url) : '', toString: () => url.href });
   const vscode = {
     env: { language: options.language ?? 'en', uiKind: options.uiKind ?? 1 }, UIKind: { Desktop: 1, Web: 2 }, ConfigurationTarget: { Global: 1 }, ProgressLocation: { Notification: 15 }, EventEmitter: class { constructor() { return emitter(); } }, FileType: { Directory: 2, File: 1 },
-    Uri: { file: path => uri(pathToFileURL(path)), parse: value => uri(new URL(value)), joinPath: (value, part) => uri(new URL(part, `${value}/`)) },
+    Uri: { file: path => uri(pathToFileURL(path)), parse: value => uri(new URL(value)), joinPath: (value, ...parts) => uri(new URL(parts.join('/'), `${value}/`)) },
     workspace: {
       workspaceFolders: [], isTrusted: true, onDidChangeConfiguration: configuration.event,
       fs: {
@@ -119,6 +119,26 @@ test('project details offer Bot creation or instance management without template
   assert.deepEqual(await bots.actions({ uri, missing: true }), []);
   const actions = await bots.actions({ uri: pathToFileURL(bots.store.workspace(instance.id)).href, managed: true });
   assert.deepEqual(actions.map(action => action.id), ['edit-folder-bot-profile', 'copy-folder-bot', 'export-folder-bot-template']);
+});
+
+test('assistant instances reuse the packaged assistant avatar without starting the runtime', async t => {
+  const folder = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-instance-avatar-')));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const { vscode } = fixture(t);
+  const context = { extensionUri: vscode.Uri.file(folder) };
+  const avatarUrl = 'data:image/svg+xml,%3Csvg%2F%3E';
+  const calls = [];
+  const bots = new FolderBots({ context, vscode, projects: {
+    localAssistantDirectory() { assert.fail('listing must not prepare a runtime'); },
+    async libraryIdentity(uri) { calls.push(uri); return { avatarUrl, accentColor:'#4935d3' }; },
+  } }, folder);
+  await bots.store.create(folder, 'My assistant', { kind:'assistant' });
+  await bots.store.create(folder, 'Another assistant', { kind:'assistant' });
+  const { projects } = await bots.list([pathToFileURL(folder).href]);
+  assert.deepEqual(calls,[pathToFileURL(path.join(folder,'dist','developer-assistant','project')).href]);
+  assert.deepEqual(projects.map(project=>project.avatarUrl),[avatarUrl,avatarUrl]);
+  assert.equal(projects[0].artwork.accentColor,'#4935d3');
+  assert.equal(projects[0].projectId,undefined,'appearance must not change the membership key');
 });
 
 test('a managed window binds the chosen Bot even when library commands conflict', async t => {

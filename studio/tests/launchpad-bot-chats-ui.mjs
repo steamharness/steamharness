@@ -1411,6 +1411,7 @@ try {
     assert.equal(await folderView.locator('.sf-crumbs').textContent(),'Folder 3','late boards must not replace an explicit folder selection');
     assert.ok(inventory.launchpadWorkbench.autoJoinOnImport && inventory.launchpadWorkbench.libraryWorkbenchActions && inventory.launchpadWorkbench.folderBotChat);
     assert.ok(inventory.launchpadWorkbench.folderBotFirstOpenPrompt);
+    assert.ok(inventory.launchpadWorkbench.folderBotGroupedHistory);
     assert.ok(inventory.launchpadWorkbench.projectSwitchTransition);
     assert.deepEqual(await page.evaluate(()=>importFixture()),[false,true]);
     assert.equal(await rail.getByText('Uninspected',{exact:true}).count(),0);
