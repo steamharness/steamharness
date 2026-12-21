@@ -52,6 +52,7 @@ import './style.css';
 import {
   projectParameters,
   projectParamValue,
+  projectParamOptions,
   projectParamEffectiveValue,
   mergeProjectParamStates,
   messageSettled,
@@ -665,7 +666,7 @@ function initialize(): void {
       const patch = paramStates[name];
       view.root.hidden = patch?.visible === false;
       if (view.field.userSetting?.mode === 'fixed') { continue; }
-      const options = patch?.resolvedOptions ?? view.field.options ?? [];
+      const options = projectParamOptions(view.field, patch);
       const visibleOptions = options.filter((option) => patch?.options?.[option.value]?.visible !== false);
       const signature = JSON.stringify([visibleOptions, patch?.options]);
       const control = view.controls[0];

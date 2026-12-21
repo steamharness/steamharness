@@ -412,6 +412,18 @@ export function projectParameters(project: Project, entrypointId?: string): Para
   return project.entrypoints.find((entry) => entry.id === entrypointId) ?? project;
 }
 
+// Older Bot descriptors include empty and "off" choices. Keep the web picker,
+// restored drafts and submitted arguments on the same reasoning level.
+function isEffortSelector(field: Field): boolean {
+  return field.name === 'effort' && field.flag === '--effort' && field.type === 'string' && field.control === 'select'
+    && !field.multiple && !!field.options?.some(option => option.value === 'high');
+}
+
+export function projectParamOptions(field: Field, state?: ParamState) {
+  const options = state?.resolvedOptions ?? field.options ?? [];
+  return isEffortSelector(field) ? options.filter(option => option.value !== '' && option.value !== 'off') : options;
+}
+
 export function projectWithUserSettings(project: Project, settings: import('steamharness').UserSettings): Project {
   const models = (settings.agent.models ?? []).filter(model => project.agentModelPolicy?.allowThirdParty !== false || model.source === 'system');
   const sources = Object.fromEntries(models.map(model => [model.id, model.source]));
@@ -438,6 +450,7 @@ export function projectParamEffectiveValue(field: Field, value?: ParamValue): Pa
 
 export function projectParamValue(field: Field, value: ParamValue = field.defaultValue ?? ''): ParamValue {
   if (field.userSetting && (field.userSetting.mode === 'fixed' || field.userSetting.key === 'agent.permissionPolicy' && value === 'inherit')) { return ''; }
+  if ((value === '' || value === 'off') && isEffortSelector(field)) return 'high';
   if (field.type === 'file' || field.control === 'audio' || !(field.multiple || field.control === 'checkboxes') || Array.isArray(value)) { return value; }
   if (!value.trim()) { return []; }
   try {

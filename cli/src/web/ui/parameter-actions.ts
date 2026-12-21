@@ -1,6 +1,6 @@
 import { modelIconClass } from '@steamharness/model-icons';
 import { t } from '../localization';
-import { projectParamEffectiveValue } from '../workflow-types';
+import { projectParamEffectiveValue, projectParamOptions } from '../workflow-types';
 import type { Field, ParamLayout, Parameters, ParamState, ParamValues, ParamValue } from '../workflow-types';
 
 type Action = ParamLayout['actions'][number];
@@ -43,7 +43,7 @@ const settingsShortcut = (field: Field): boolean => field.userSetting?.mode === 
 
 export function parameterSelectionLabel(field: Field, value: ParamValue | undefined, state?: ParamState): string {
   value = projectParamEffectiveValue(field, value);
-  const options = state?.resolvedOptions ?? field.options ?? [];
+  const options = projectParamOptions(field, state);
   if (!options.length) { return field.userSetting ? String(value) : t("No options"); }
   if (Array.isArray(value)) {
     if (value.length > 1) { return t("{0} selected", value.length); }
@@ -154,7 +154,7 @@ export class ParameterActions {
   private field(name: string): Field | undefined { return this.parameters.fields.find((field) => field.name === name); }
   private visibleOptions(field: Field) {
     const state = this.options.current().states[field.name];
-    return (state?.resolvedOptions ?? field.options ?? []).filter((option) => state?.options?.[option.value]?.visible !== false);
+    return projectParamOptions(field, state).filter((option) => state?.options?.[option.value]?.visible !== false);
   }
   private groupFields(action: GroupAction): Field[] {
     return action.params.map((name) => this.field(name)).filter((field): field is Field =>

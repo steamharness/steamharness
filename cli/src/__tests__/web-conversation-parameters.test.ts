@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { projectWithUserSettings, type ConversationSession, type ParamState, type Project } from '../web/workflow-types';
+import { projectParamArgs, projectWithUserSettings, type ConversationSession, type ParamState, type Project } from '../web/workflow-types';
 import { AGENT_MODELS_CONFIGURATION_FIELD, AGENT_MODELS_CONFIGURATION_KEY, createConfigurationState, applyConfigurationAction, type ProjectConfigurationState } from '@steamharness/project-configuration';
 
 const host = vi.hoisted(() => ({ postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn() }));
@@ -774,6 +774,47 @@ it('resumes a debounced parameter edit after a user-input prompt hides and resto
   expect(f.requests()).toHaveLength(1);
   f.sessions[0] = { ...f.sessions[0], messages: [] }; f.receive({ sessions: [...f.sessions] });
   expect(f.requests()).toHaveLength(2); expect(f.requests().at(-1)!.params.note).toBe('pending edit');
+});
+
+it.each([['', 'High'], ['off', 'High'], ['low', 'Low']] as const)('restores effort %s and resets and sends High without legacy choices', async (saved, label) => {
+  const f = await fixture({ dynamic: false });
+  const field = { name: 'effort', flag: '--effort', type: 'string', control: 'select', panel: 'quick', defaultValue: 'high',
+    options: ['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(value => ({
+      value, label: value === '' ? 'Model default' : value === 'xhigh' ? 'Extra high' : value[0].toUpperCase() + value.slice(1),
+    })) };
+  f.project.fields.push(field);
+  f.project.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+  f.sessions[0].parameterValues = { '': { effort: saved } };
+  f.receive({ parameterRevision: 2 });
+  expect(f.action('effort').textContent).toContain(label);
+  f.action('effort').click();
+  const options = Array.from(document.querySelectorAll<HTMLButtonElement>('#parameter-popover [role=option]'));
+  expect(options.map(item => item.textContent)).toEqual(['Minimal', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
+  expect(options.find(item => item.getAttribute('aria-selected') === 'true')?.textContent).toBe(label);
+  options[2].click();
+  expect(f.action('effort').textContent).toContain('Medium');
+  f.action('effort').click();
+  document.querySelector<HTMLButtonElement>('.quick-reset')!.click();
+  expect(f.action('effort').textContent).toContain('High');
+  f.type('Check effort');
+  document.querySelector<HTMLButtonElement>('#send')!.click();
+  const sent = host.postMessage.mock.calls.map(([message]) => message).find(message => message.type === 'send');
+  expect(sent.params.effort).toBe('high');
+  expect(projectParamArgs([field], { effort: saved })).toEqual(['--effort', label.toLowerCase()]);
+});
+
+it('opens Studio permissions from Auto approve without changing the current policy', async () => {
+  const f = await fixture({ dynamic: false });
+  f.project.fields.push({ name: 'permissionPolicy', flag: '--permission-policy', type: 'string', control: 'select', panel: 'quick',
+    userSetting: { key: 'agent.permissionPolicy', mode: 'fixed' }, userSettingValue: 'auto',
+    options: [{ value: 'auto', label: 'Auto approve' }] });
+  f.project.paramLayout!.actions.push({ kind: 'quick', id: 'permission', label: 'Permission', params: ['permissionPolicy'], summary: ['permissionPolicy'] });
+  f.receive();
+  const permission = f.action('permission');
+  expect(permission.textContent).toContain('Auto approve');
+  permission.click();
+  expect(host.postMessage).toHaveBeenCalledWith({ type: 'open-user-setting', key: 'agent.permissionPolicy' });
+  expect(host.setState.mock.calls.at(-1)![0].params['file:///parameters:first:'].permissionPolicy).toBe('');
 });
 
 it('persists user-default bindings as empty overrides while showing the current concrete option', async () => {
