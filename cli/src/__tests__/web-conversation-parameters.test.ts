@@ -82,9 +82,15 @@ async function fixture({ dynamic = true, resolveOnInput = false, running = false
   return { project, sessions, emit, receive, requests, reply, input, type, loading, action };
 }
 
+function refreshOption() {
+  return document.querySelector<HTMLButtonElement>('#slash-menu [data-command="refresh"]');
+}
+
 it('renders static parameters without a worker or loading state while typing and receiving run updates', async () => {
   const f = await fixture({ dynamic: false });
   expect(f.requests()).toHaveLength(0); expect(f.loading()).toBe(false);
+  f.input.focus(); f.type('/');
+  expect(refreshOption()).toBeNull();
   f.type('hello'); await vi.advanceTimersByTimeAsync(1000);
   f.receive({ running: true }); f.type('next turn'); await vi.advanceTimersByTimeAsync(1000);
   f.receive({ running: false });
@@ -562,12 +568,15 @@ it.each(['timeout', 'transport', 'host-rejection'])('ends %s failures, retains c
   const alert = document.querySelector<HTMLElement>('#parameter-error')!;
   alert.querySelector('button')!.click(); expect(alert.hidden).toBe(true);
   f.receive({ running: true }); expect(alert.hidden).toBe(true);
-  expect(document.querySelector<HTMLButtonElement>('#refresh-params')!.title).toBe('Retry loading parameters');
+  f.input.focus(); f.type('/refresh');
+  expect(refreshOption()!.textContent).toContain('Retry loading parameters');
+  expect(refreshOption()!.disabled).toBe(true);
   f.receive({ running: false });
   expect(f.action('advanced').disabled).toBe(false);
   const count = f.requests().length;
-  document.querySelector<HTMLButtonElement>('#refresh-params')!.click(); expect(f.requests()).toHaveLength(count + 1);
+  refreshOption()!.click(); expect(f.requests()).toHaveLength(count + 1);
   f.reply(); expect(document.querySelector<HTMLElement>('#parameter-error')!.hidden).toBe(true);
+  f.type('/'); expect(refreshOption()!.textContent).toContain('Refresh parameters');
 });
 
 it('stops obsolete work on send, keeps the next draft and does not reload parameters throughout the run', async () => {
@@ -594,15 +603,61 @@ it('retains a freshly validated model from the server until its options refresh 
   expect(f.action('ai').textContent).toContain('Current model'); expect(f.loading()).toBe(false);
 });
 
-it('offers a compact manual refresh that bypasses a valid cache without blocking parameter controls', async () => {
+it('moves manual refresh into the slash menu and bypasses a valid cache without sending or blocking the draft', async () => {
   const f = await fixture(); f.reply();
-  const refresh = document.querySelector<HTMLButtonElement>('#refresh-params')!;
-  expect(refresh.closest('.run-options')).not.toBeNull(); expect(refresh.hidden).toBe(false);
-  refresh.click(); expect(f.requests()).toHaveLength(2);
-  expect(f.loading()).toBe(false); expect(f.action('advanced').disabled).toBe(false);
-  expect(refresh.classList.contains('refreshing')).toBe(false);
+  expect(document.querySelector('#refresh-params')).toBeNull();
+  f.input.focus(); f.type('Keep this /refresh');
+  expect(refreshOption()!.querySelector('.codicon-refresh')).not.toBeNull();
+  const enter = () => f.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+  enter();
+  expect(f.requests()).toHaveLength(2);
+  expect(f.requests()[1]).toMatchObject({ trigger: { kind: 'init' }, draftText: 'Keep this ', sessionId: 'first' });
+  expect(f.input.value).toBe('Keep this ');
+  expect(f.loading()).toBe(true);
+  expect(f.action('advanced').disabled).toBe(false);
+  f.type('/refresh'); expect(refreshOption()!.disabled).toBe(true);
+  enter(); expect(f.requests()).toHaveLength(2);
+  expect(host.postMessage.mock.calls.some(([message]) => ['command', 'send'].includes(message.type))).toBe(false);
   f.reply({ model: { resolvedOptions: [{ value: 'alpha', label: 'New catalogue' }] } });
+  expect(f.loading()).toBe(false);
   expect(f.action('ai').textContent).toContain('New catalogue');
+});
+
+it('refreshes using the cleaned draft and cancels the input debounce, even when submitted from the send button', async () => {
+  const f = await fixture({ resolveOnInput: true }); f.reply();
+  f.input.focus(); f.type('/refresh');
+  f.input.blur();
+  document.querySelector<HTMLButtonElement>('#send')!.click();
+  expect(f.requests()[1]).toMatchObject({ draftText: '', trigger: { kind: 'init' } });
+  expect(f.input.value).toBe('');
+  f.reply(); await vi.advanceTimersByTimeAsync(500);
+  expect(f.requests()).toHaveLength(2);
+  expect(host.postMessage.mock.calls.some(([message]) => ['command', 'send'].includes(message.type))).toBe(false);
+});
+
+it('keeps a project-defined refresh command and offers local refresh under an unused alias', async () => {
+  const f = await fixture();
+  f.project.conversation!.commands = [{ command: 'refresh', label: 'Project refresh', action: { kind: 'prompt', text: 'reload' } }];
+  f.receive(); f.reply(); f.input.focus(); f.type('/');
+  expect(refreshOption()!.textContent).toContain('Project refresh');
+  const before = f.requests().length;
+  document.querySelector<HTMLButtonElement>('#slash-menu [data-command="refresh-params"]')!.click();
+  expect(f.requests()).toHaveLength(before + 1); f.reply();
+  f.type('/refresh'); refreshOption()!.click();
+  expect(host.postMessage.mock.calls.some(([message]) => message.type === 'command' && message.command === 'refresh')).toBe(true);
+});
+
+it('does not send a longer matching project command on Enter when refresh is available or already running', async () => {
+  const f = await fixture();
+  f.project.conversation!.commands = [{ command: 'refresh-cache', label: 'Reload cache', action: { kind: 'prompt', text: 'reload' } }];
+  f.receive(); f.reply(); f.input.focus();
+  const before = f.requests().length;
+  for (let i = 0; i < 2; i++) {
+    f.type('/refresh');
+    f.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+  }
+  expect(f.requests()).toHaveLength(before + 1);
+  expect(host.postMessage.mock.calls.some(([message]) => ['command', 'send'].includes(message.type))).toBe(false);
 });
 
 it('keeps pending parameter edits when switching conversations and applies newer accepted effects on return', async () => {
@@ -662,7 +717,8 @@ it('releases obsolete background loading immediately when an edit returns to its
   const f = await fixture(); f.reply(); f.action('mode').click();
   const obsolete = f.requests().at(-1)!;
   f.action('mode').click();
-  const refresh = document.querySelector<HTMLButtonElement>('#refresh-params')!;
+  f.input.focus(); f.type('/refresh');
+  const refresh = refreshOption()!;
   expect(f.requests()).toHaveLength(2); expect(refresh.disabled).toBe(false);
   f.reply({ mode: { value: 'plan' } }, obsolete);
   expect(f.action('mode').textContent).toContain('build');

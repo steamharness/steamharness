@@ -585,6 +585,7 @@
   "The server did not confirm the stop request.": "服务端未确认停止请求。",
   "Reconnection will start when the network is available.": "网络恢复后将自动重连。",
   "Refresh parameters": "刷新参数",
+  "Reload the current Bot’s parameter options.": "重新加载当前 Bot 的参数选项。",
   "Refresh usage": "刷新用量",
   "Related projects are unavailable: {0}": "关联项目不可用：{0}",
   "Remove attachment": "移除附件",

@@ -109,7 +109,7 @@ function initialize(): void {
           <div class="parameter-feedback"><div id="parameter-status" class="parameter-status" role="status" hidden>${icon('loading')}<span>${t("Loading parameters...")}</span></div><div id="parameter-error" class="parameter-error" role="alert" hidden></div><button id="parameter-login" class="parameter-login" hidden>${icon('sign-in')}<span>${t("Sign in to SteamHarness")}</span></button></div>
           <div id="slash-menu" class="slash-menu" hidden></div>
           <div id="error" class="error" role="alert" hidden></div>
-          <div class="composer"><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="2" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('add')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div><button id="refresh-params" class="icon-button" title="${t("Refresh parameters")}" aria-label="${t("Refresh parameters")}" hidden>${icon('refresh')}</button></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div>
+          <div class="composer"><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="2" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('add')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div>
           <div id="composer-footer" class="composer-footer" role="status" hidden></div>
         </section>
       </footer>
@@ -160,7 +160,7 @@ function initialize(): void {
   let resolving = false;
   let parametersReady = false;
   let parameterOptionsStale = false;
-  let parameterRequest: { id: number; signature: string; timer: ReturnType<typeof setTimeout> } | undefined;
+  let parameterRequest: { id: number; signature: string; manual: boolean; timer: ReturnType<typeof setTimeout> } | undefined;
   const parameterCache = new Map<string, { signature: string; states: Record<string, ParamState> }>();
   let connectionAvailable = true;
   let connectionStatus: ConnectionState = 'connected';
@@ -420,6 +420,10 @@ function initialize(): void {
   const conversationComposer = new ConversationComposer(textarea, document.querySelector('#slash-menu')!, document.querySelector('#composer-footer')!, {
     current: () => state ? { scope: formKey, enabled: state.project.projectType === 'bot', parameters: currentParameters(),
       values: values(), states: paramStates, footer: state.project.conversation?.footer, commands: state.project.conversation?.commands,
+      refresh: fields.size && currentParameters().paramResolver?.enabled ? {
+        disabled: resolving || state.running || !connectionAvailable || !navigationReady(),
+        retry: parameterError.hasError, run: () => requestParams({ kind: 'init' }, true),
+      } : undefined,
       commandDisabled: !connectionAvailable || !navigationReady() || submitting || pendingSend() || uploading > 0 || draftReferences.length > 0 || !!editingQueueId || state.running || !!currentSession()?.messages.some(message => message.pendingInput),
       disabled: busy(), loading: parametersLoading() } : undefined,
     onChange: (name, value) => setFieldValue(name, value),
@@ -526,7 +530,7 @@ function initialize(): void {
     const fail = (error: string): void => { window.dispatchEvent(new MessageEvent('message', { data: {
       type: 'params', projectUri: state?.project.uri, sessionId: state?.activeId, requestId: id, error,
     } })); };
-    parameterRequest = { id, signature, timer: setTimeout(() => fail(t('Parameter loading timed out. Retry or send the message to validate parameters.')), 40_000) };
+    parameterRequest = { id, signature, manual: force, timer: setTimeout(() => fail(t('Parameter loading timed out. Retry or send the message to validate parameters.')), 40_000) };
     updateControls();
     try {
       void Promise.resolve(vscode.postMessage({ type: 'resolve', projectUri: state.project.uri, sessionId: state.activeId,
@@ -744,13 +748,9 @@ function initialize(): void {
       }
     }
     const dynamic = currentParameters().paramResolver?.enabled;
-    const refresh = document.querySelector<HTMLButtonElement>('#refresh-params')!;
-    refresh.hidden = !dynamic || !fields.size;
-    refresh.disabled = busy() || state.running || resolving;
-    refresh.title = refresh.ariaLabel = parameterError.hasError ? t('Retry loading parameters') : t('Refresh parameters');
-    refresh.classList.toggle('refreshing', parametersLoading());
-    document.querySelector<HTMLElement>('#parameter-status')!.hidden = !parametersLoading() || !dynamic;
-    document.querySelector('#parameters')!.setAttribute('aria-busy', String(parametersLoading()));
+    const showLoading = parametersLoading() || !!parameterRequest?.manual;
+    document.querySelector<HTMLElement>('#parameter-status')!.hidden = !showLoading || !dynamic;
+    document.querySelector('#parameters')!.setAttribute('aria-busy', String(showLoading));
     document.querySelector<HTMLElement>('#parameter-login')!.hidden = document.body.dataset.platform !== 'true' || !authenticationRequired || state.account?.status === 'authenticated';
     parameterActions.update();
     conversationComposer.update();
@@ -1655,7 +1655,7 @@ function initialize(): void {
     if (stopRequests.get(`${state.project.uri}:${state.activeId}`)?.phase === 'pending') { return; }
     if (state.project.projectType === 'bot' && !hasComposerInput()) { return; }
     if (!connectionAvailable || state.project.projectType !== 'bot' && !navigationReady()) { return; }
-    if (!draftReferences.length && conversationComposer.submitCommand()) { return; }
+    if (conversationComposer.submitCommand(!draftReferences.length)) { return; }
     if (busy() || state.project.projectType !== 'bot' && resolving || uploading) { return; }
     const validateOnServer = state.project.projectType === 'bot' && currentParameters().paramResolver?.enabled
       && (!parametersReady || resolving || parameterOptionsStale || paramsNeedInit || inputTimer !== undefined || parameterError.hasError);
@@ -1780,7 +1780,6 @@ function initialize(): void {
   allHistorySearch.addEventListener('input', () => { allHistoryQuery = allHistorySearch.value.trim().toLocaleLowerCase(); renderAllHistory(); });
   moreHistory.addEventListener('click', loadMoreHistory);
   chats.addEventListener('scroll', loadMoreIfNeeded, { passive: true });
-  document.querySelector('#refresh-params')!.addEventListener('click', () => requestParams({ kind: 'init' }, true));
   entrypoint.addEventListener('change', () => { dialogs.close(); cancelParameterRequest(); renderParameters(); });
   transcript.addEventListener('scroll', () => {
     const resized = transcript.scrollHeight !== transcriptScrollHeight || transcript.clientHeight !== transcriptViewportHeight;
