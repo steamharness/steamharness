@@ -149,6 +149,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   let view=newView();
   window.startWarm=()=>{
     const owner='warm';
+    folder.avatarUrl='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#147d70" rx="6"/><path d="M9 16h14M16 9v14" stroke="white" stroke-width="3"/></svg>');
+    folder.entries=[{...folder.entries[0],avatarUrl:folder.avatarUrl}];
+    window.warmIcon=folder.avatarUrl;
     storage.store('studio.launchpad.botChats.joined:'+JSON.stringify(owner),[source,release,folder].map(p=>JSON.stringify([p.uri,p.projectId,'main'])),StorageScope.PROFILE,StorageTarget.MACHINE);
     const live={...state,account:{workspaceOwner:owner},workbenchScope:'warm-scope'};
     view.update(live);
@@ -253,19 +256,23 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
 ` }, tsconfig: `${kernel}src/tsconfig.json`, bundle: true, write: false, platform: 'browser', format: 'iife', outdir: 'unused', loader: { '.ttf': 'dataurl', '.woff2': 'dataurl' } });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
 try {
-  for (const lang of ['zh-cn', 'en', 'warm']) {
+  for (const lang of ['zh-cn', 'en', 'warm', 'warm-zh']) {
+    const warm = lang.startsWith('warm'), zh = lang === 'warm-zh';
     const page = await browser.newPage({ viewport: { width: 1280, height: 780 } });
     page.setDefaultTimeout(4000);
     const errors = [];
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
-    await page.route('http://localhost/**', route => route.fulfill({ contentType: 'text/html', body: `<!DOCTYPE html><html lang="${lang}"><body class="monaco-workbench studio-launchpad-window ${lang === 'en' ? 'floating-panels' : ''}"></body></html>` }));
+    await page.route('http://localhost/**', route => route.fulfill({ contentType: 'text/html', body: `<!DOCTYPE html><html lang="${zh ? 'zh-cn' : lang}"><body class="monaco-workbench studio-launchpad-window ${lang === 'en' ? 'floating-panels' : ''}"></body></html>` }));
     await page.goto('http://localhost/');
     await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
     await page.addStyleTag({ content: `body{--vscode-foreground:#303030;--vscode-descriptionForeground:#6c7075;--vscode-editor-background:white;--vscode-sideBar-background:#f7f8fb;--vscode-textLink-foreground:#006bca;--vscode-charts-green:#1a914c;--vscode-editorWarning-foreground:#bc7317}` });
     // Exercise foreground-only navigation on memory-constrained devices.
-    await page.evaluate(memory => Object.defineProperty(navigator, 'deviceMemory', {value:memory, configurable:true}),lang==='warm'?8:2);
+    await page.evaluate(memory => Object.defineProperty(navigator, 'deviceMemory', {value:memory, configurable:true}),warm?8:2);
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
-    if (lang === 'warm') {
+    if (warm) {
+      if (zh) {
+        await page.addStyleTag({ content: 'body{--vscode-foreground:#ddd;--vscode-descriptionForeground:#aaa;--vscode-editor-background:#181818;--vscode-sideBar-background:#222;--vscode-textLink-foreground:#69ade5}' });
+      }
       await page.evaluate(()=>startWarm());
       await page.waitForFunction(()=>pages.has('file:///release') && !!cache());
       await page.waitForFunction(()=>pages.size===3);
@@ -289,18 +296,44 @@ try {
       assert.equal(await page.evaluate(()=>pages.size),0);
       const cached=page.locator('.lp-preview-row').filter({hasText:'Review the proposal'});
       await cached.waitFor();
-      assert.equal(await page.locator('.lp-preview-row').filter({hasText:'Reviewer'}).count(),1);
-      assert.deepEqual(await page.locator('.lp-preview-caption').allTextContents(), ['Pinned projects','Workbench projects','Recents']);
-      assert.equal(await page.locator('.lp-chat-placeholder').getByText('Recent projects').count(),1);
-      assert.equal(await page.locator('.lp-chat-rail, .lp-chats').getByText(/Loading|Opening conversation/).count(),0);
-      if (process.env.STUDIO_WARM_TEST_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_WARM_TEST_SCREENSHOT});
+      assert.equal(await page.locator('.lp-index-pinned .lp-preview-row').filter({hasText:'Reviewer'}).count(),1);
+      const previewAvatar=page.locator('.lp-index-pinned .lp-preview-row > img');
+      assert.equal(await previewAvatar.getAttribute('src'),await page.evaluate(()=>warmIcon));
+      await previewAvatar.evaluate(el=>el.decode());
+      await cached.locator('img').evaluate(el=>el.decode());
+      assert.deepEqual(await page.locator('.lp-preview-caption').allTextContents(), zh ? ['已固定记录','已固定项目','工作台项目','最近'] : ['Pinned history','Pinned projects','Workbench projects','Recents']);
+      const transition = page.locator('.lp-workbench-transition');
+      await transition.getByText(zh ? '正在打开对话…' : 'Opening conversation…').waitFor();
+      assert.equal(await transition.locator('.lp-transition-mark img').getAttribute('src'),await page.evaluate(()=>warmIcon));
+      assert.equal(await page.locator('.lp-chat-placeholder .lp-chat-choices').count(),0);
+      assert.equal(await page.locator('.lp-chat-placeholder').getByText('Recent projects').count(),0);
+      assert.equal(await page.locator('.lp-library-card').count(),0,'defer hidden shelves');
+      await transition.evaluate(el=>{window.firstTransition=el;});
+      await previewAvatar.evaluate(el=>{window.firstAvatar=el;});
+      if (process.env.STUDIO_WARM_TEST_SCREENSHOT) {
+        const path = zh ? process.env.STUDIO_WARM_TEST_SCREENSHOT.replace(/\.png$/, '-zh-dark.png') : process.env.STUDIO_WARM_TEST_SCREENSHOT;
+        await page.screenshot({path});
+      }
+      if (zh) {
+        await page.setViewportSize({width:360,height:520});
+        await page.emulateMedia({reducedMotion:'reduce'});
+        await page.locator('.lp-sidebar').waitFor({state:'hidden'});
+        assert.ok(await transition.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+        assert.equal(await transition.locator('.lp-transition-track').evaluate(el=>getComputedStyle(el,'::before').animationName),'none');
+        await page.setViewportSize({width:1280,height:780});
+        await page.locator('.lp-sidebar').waitFor();
+      }
       await cached.click();
+      await transition.locator('.lp-transition-name').filter({hasText:'Research'}).waitFor();
       await page.evaluate(()=>live());
       await page.waitForFunction(()=>!!window.releaseCatalogue);
       assert.equal(await mounts(),count,'a snapshot never starts a runtime by itself');
       await cached.waitFor();
+      assert.ok(await transition.evaluate(el=>el===window.firstTransition));
+      assert.ok(await previewAvatar.evaluate(el=>el===window.firstAvatar),'keep loaded icons when validating the same account');
       await page.evaluate(()=>{window.holdCatalogue=false;window.delayPage='file:///source';releaseCatalogue();});
       await page.waitForFunction(()=>pages.get('file:///release')?.visible);
+      await transition.waitFor({state:'hidden'});
       await page.locator('.lp-index-pinned [data-uri="file:///review.code-workspace"]').waitFor();
       assert.equal(await toPin.count(),0);
       await page.waitForFunction(()=>pages.has('file:///source'));
