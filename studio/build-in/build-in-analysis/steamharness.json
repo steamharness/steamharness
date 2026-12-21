@@ -15,8 +15,9 @@
     }
   },
   "projectCard": {
-    "icon": "boxes",
-    "iconBackgroundColor": "#0f766e"
+    "icon": "database",
+    "iconColor": "#ecfdf5",
+    "iconBackgroundColor": "#047857"
   },
   "entries": [
     {

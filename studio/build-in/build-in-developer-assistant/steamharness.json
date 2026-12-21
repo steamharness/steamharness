@@ -21,8 +21,9 @@
     "dependencies": []
   },
   "projectCard": {
-    "icon": "bot",
-    "iconBackgroundColor": "#0f766e"
+    "icon": "brain",
+    "iconColor": "#eef2ff",
+    "iconBackgroundColor": "#4338ca"
   },
   "entries": [
     {

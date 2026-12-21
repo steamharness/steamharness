@@ -9,6 +9,7 @@ import { buildBuiltinProjectRelease, copyBuiltinProjectRelease, stageBuiltinKanb
 const limit = 32 * 1024 * 1024;
 const base = 'https://github.com/steamharness/studio-components/releases/download';
 const project = '0eb4ee58-ca05-40ba-9442-e6cc25afaf71';
+export const IM_PROJECT_CARD = Object.freeze({ icon: 'message-circle', iconColor: '#fff7ed', iconBackgroundColor: '#c2410c' });
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export const componentUrl = version => `${base}/im-v${version}/im-${version}.json.gz`;
 export const signingMessage = ({version, protocol, sha256, size}) => Buffer.from(JSON.stringify(['steamharness.im',protocol,version,sha256,size]));
@@ -109,7 +110,7 @@ export async function stageIm(root, destination, runtime, packaged) {
     await mkdir(web);
     await writeFile(path.join(web,'index.html'),verified.get('index.html'));
     await writeFile(path.join(work,'configuration.json'),JSON.stringify({version:2,fields:[]}));
-    await writeFile(path.join(work,'steamharness.json'),JSON.stringify({id:project,name:'SteamHarness IM',version:lock.version,defaultEntry:'im',
+    await writeFile(path.join(work,'steamharness.json'),JSON.stringify({id:project,name:'SteamHarness IM',version:lock.version,projectCard:IM_PROJECT_CARD,defaultEntry:'im',
       entries:[{entryId:'im',name:'IM',type:'kanban',root:'.',configuration:'configuration.json',webApp:{service:'im.steamharness',permissions:['microphone']}}]}));
     const shell = path.join(work, 'release');
     await buildBuiltinProjectRelease(shell,runtime,stage=>stageBuiltinKanban(stage,work,web,'im'));
