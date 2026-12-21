@@ -23,6 +23,7 @@ button span { overflow-wrap: anywhere; }
 .secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+input:read-write:focus, textarea:focus { outline: none; caret-color: currentColor; }
 .muted, time, small { color: var(--vscode-descriptionForeground); }
 .status { min-height: 1.5em; margin: 8px 0; }
 .days, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

@@ -1460,10 +1460,33 @@ try {
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'revealing the resident launchpad does not replay startup');
     if (resourcesOnly) {
       page.setDefaultTimeout(6000);
+      await page.addStyleTag({path:kernel+'src/vs/workbench/browser/media/style.css'});
+      const checkTyping = async (input, wrapper, value) => {
+        const surface = () => input.evaluate((node, wrapper) => [node, node.closest(wrapper)].map(field => {
+          const style = getComputedStyle(field);
+          return { outline:style.outlineStyle, shadow:style.boxShadow, border:style.border };
+        }),wrapper);
+        await input.evaluate(el=>el.blur());
+        const before = await surface();
+        await input.click();
+        await input.pressSequentially(value);
+        assert.ok(await input.evaluate(el=>el===document.activeElement && el.matches(':focus-visible')));
+        const after = await surface();
+        assert.deepEqual(after,before);
+        assert.ok(after.every(style=>style.outline==='none' && style.shadow==='none'));
+      };
       await page.evaluate(() => window.activateProjects());
       await page.locator('#lp-tab-workbench').click();
       await page.locator('.lp-chat-tree > p').waitFor({state:'hidden'});
       await page.screenshot({path:fileURLToPath(new URL(stem+'-home.png',proof))});
+      const workbenchSearch = page.locator('.lp-chat-rail .lp-query');
+      await checkTyping(workbenchSearch,'.lp-search-field','sdf');
+      await page.locator('.lp-chat-rail .lp-search-field').screenshot({path:fileURLToPath(new URL(stem+'-typing.png',proof))});
+      await workbenchSearch.press('Tab');
+      assert.ok(await page.locator('.lp-chat-rail .lp-quick-filter').evaluate(el=>el===document.activeElement && getComputedStyle(el).outlineStyle==='solid'));
+      await page.keyboard.press('Shift+Tab');
+      assert.equal(await workbenchSearch.evaluate(el=>getComputedStyle(el).outlineStyle),'none');
+      await workbenchSearch.fill('');
       const plain = page.locator('.lp-chat-choices .lp-index-row').filter({hasText:'Project 2'}).first();
       await plain.click();
       const project = page.locator('.lp-chat-rail .lp-index-row').filter({hasText:'Project 2'}).first();
@@ -1509,11 +1532,15 @@ try {
       await page.locator('#lp-tab-library').click();
       await page.locator('.lp-location .lp-current-page').getByText(language === 'zh-cn' ? '仓库' : 'Library').waitFor();
       await page.screenshot({path:fileURLToPath(new URL(stem+'-library.png',proof))});
+      const librarySearch = page.locator('.lp-library .lp-query');
+      await checkTyping(librarySearch,'.lp-search-field','Project');
+      await librarySearch.fill('');
       await page.locator('.lp-library-actions .lp-primary').click();
       const creation = page.locator('.dialog-shadow:has(> .studio-create-dialog)');
       await creation.waitFor();
       await page.screenshot({path:fileURLToPath(new URL(stem+'-create-dialog.png',proof))});
       await checkSurface(creation, '.studio-create-dialog');
+      await checkTyping(creation.locator('input[data-field="projectName"]'),'.monaco-inputbox','Example');
       const viewport = page.viewportSize();
       for (const width of [viewport.width, 375]) {
         await page.setViewportSize({ ...viewport, width });

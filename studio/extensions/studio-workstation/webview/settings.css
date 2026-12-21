@@ -36,7 +36,7 @@
 .archive-controls input[type=checkbox]::before { display: block; content: ''; width: 14px; height: 14px; border-radius: 50%; background: var(--vscode-foreground); }
 .archive-controls input[type=checkbox]:checked { background: var(--vscode-button-background); }
 .archive-controls input[type=checkbox]:checked::before { background: var(--vscode-button-foreground); transform: translateX(14px); }
-.archive-controls input:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.archive-controls input[type=checkbox]:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
 .archive-apply { padding: 6px 0 28px; }
 @media (forced-colors: active) { .archive-controls input[type=checkbox] { appearance: auto; } .archive-controls input[type=checkbox]::before { display: none; } }
 .archive-policy button,.archive-list button { flex: none; margin: 0; min-height: 30px; border-radius: 8px; }

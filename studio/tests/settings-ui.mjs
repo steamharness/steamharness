@@ -287,6 +287,7 @@ try {
           await page.screenshot({ path: path.join(output, name), fullPage: true }); screenshots.push(name);
         }
         await page.locator('#settings-search').fill(permissionKey);
+        assert.equal(await page.locator('#settings-search').evaluate(el=>getComputedStyle(el).outlineStyle),'none');
         assert.equal(await permissions.isVisible(), true); assert.equal(await page.locator('#settings-editor').isVisible(), false);
         await page.locator('#settings-search').fill(state.items.find(item => item.key === permissionKey).options.find(option => option.value === 'read-only').label);
         assert.equal(await permissions.isVisible(), true, 'Permission option labels are searchable');
