@@ -35,8 +35,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const workflows=window.workflows=[],workflowRequests=window.workflowRequests=[],workflowPages=window.workflowPages=new Map();
   const boardPages=window.boardPages=new Map(),boardRequests=window.boardRequests=[];
   const commands={async executeCommand(id,owner,targets,ids){
-    if (id==='studio.internalArchiveBotChats') {
-      const group=groups.find(g=>g.key===targets);
+    if (id==='studio.internalArchiveBotChats' || id==='studio.internalArchiveWorkflowRuns') {
+      const group=(id==='studio.internalArchiveWorkflowRuns'?workflows:groups).find(g=>g.key===targets);
       if(!group) throw Error('Invalid history key');
       window.archived=group.sessions.filter(chat=>ids.includes(chat.id));
       group.sessions=group.sessions.filter(chat=>!ids.includes(chat.id));
@@ -887,11 +887,16 @@ try {
       lang==='zh-cn'?['正在运行','已完成','已停止','已超时','已中断']:['Running','Completed','Stopped','Timed out','Interrupted']);
     assert.equal(await runList.locator('.lp-chat-link > time:last-child').count(),5);
     await runningRow.hover();
-    assert.equal(await runningRow.locator('time').evaluate(n=>getComputedStyle(n).opacity),'0');
+    assert.equal(await runningRow.locator('time').isVisible(),false);
+    assert.ok(await runningRow.locator('.lp-row-tools button:has(.codicon-archive)').isDisabled());
     assert.equal(await runningRow.locator('.lp-chat-running').evaluate(n=>getComputedStyle(n).opacity),'1');
     await runningRow.click({button:'right'});
-    assert.equal(await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.delete').enabled),false);
-    await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.delete').run());
+    assert.equal(await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.archive').enabled),false);
+    assert.equal(await page.evaluate(()=>chatMenu.some(a=>a.id==='studio.workflowRun.delete')),false);
+    await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.archive').run());
+    assert.ok(await runningRow.isVisible());
+    await query.hover();
+    await query.focus();
     await page.clock.setFixedTime(new Date(Date.now()+120000));
     await page.evaluate(()=>refreshChats());
     await runningRow.locator('time').filter({hasText:lang==='zh-cn'?'2分':'2m'}).waitFor();
@@ -912,8 +917,8 @@ try {
     await page.evaluate(()=>botPick.choose(botPick.items.find(i=>i.label==='Build 5')));
     await runList.locator('[aria-current=true]').filter({hasText:'Build 5'}).waitFor();
     await runList.getByText('Build 5',{exact:true}).click({button:'right'});
-    assert.equal(await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.delete').enabled),true);
-    assert.deepEqual(await menuLabels(),lang==='zh-cn'?['重命名','置顶','导出运行记录','删除运行记录']:['Rename','Pin to top','Export run','Delete run']);
+    assert.equal(await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.archive').enabled),true);
+    assert.deepEqual(await menuLabels(),lang==='zh-cn'?['重命名','置顶','导出运行记录','存档运行记录']:['Rename','Pin to top','Export run','Archive run']);
     await page.evaluate(()=>chatMenu.find(item=>item.id==='studio.workflowRun.pin').run());
     await workflowRail.locator('.lp-index-pinned-chats').getByText('Build 5',{exact:true}).waitFor();
     await page.locator('.lp-titlebar .lp-chat-workspace').click();
@@ -929,6 +934,27 @@ try {
     await selectRecord(workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]'),'Build 0');
     await tools.waitFor();
     assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='workflowMount'&&a[1]==='file:///source').length),2,'only an explicit failure caused a remount');
+    const ended=runList.locator('.lp-chat-row').filter({hasText:'Build 1'});
+    await ended.hover();
+    if(lang==='zh-cn' && process.env.STUDIO_RUN_ARCHIVE_SCREENSHOT) await workflowRail.screenshot({path:process.env.STUDIO_RUN_ARCHIVE_SCREENSHOT});
+    await ended.locator('.codicon-archive').click();
+    await ended.waitFor({state:'detached'});
+    assert.deepEqual(await page.evaluate(()=>archived.map(r=>r.title)),['Build 1']);
+    await runList.getByText('Build 2',{exact:true}).click();
+    await runList.locator('[aria-current=true]').filter({hasText:'Build 2'}).waitFor();
+    await runList.getByText('Build 2',{exact:true}).click({button:'right'});
+    await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.archive').run());
+    await runList.getByText('Build 2',{exact:true}).waitFor({state:'detached'});
+    await runningRow.locator('.lp-chat-link[aria-current=true]').waitFor();
+    const sourceFlow=workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]');
+    await sourceFlow.click({button:'right'});
+    await page.evaluate(()=>{void chatMenu.find(a=>a.id==='studio.workbench.archive').run();});
+    await page.locator('.lp-dialog[open] .lp-primary').click();
+    await runList.getByText('Build 3',{exact:true}).waitFor({state:'detached'});
+    assert.deepEqual(await page.evaluate(()=>workflows[0].sessions.map(r=>r.title)),['Build 0','Build 5','Build 6']);
+    assert.deepEqual(await find('Build 1'),[]);
+    await dismiss();
+    assert.equal(await page.evaluate(()=>actions.some(a=>a[0]==='run'&&a[1]==='delete')),false);
     await page.evaluate(()=>libraryDetail('file:///flow'));
     assert.equal(await workbenchAction('file:///flow', 'bot').count(), 0);
     const flow = workbenchAction('file:///flow', 'workflow');
@@ -939,6 +965,27 @@ try {
     await workflowRail.locator('[data-uri="file:///flow"]').click({button:'right'});
     await page.evaluate(()=>{window.busyWorkflow='file:///flow';return chatMenu.find(item=>item.id==='studio.workflow.removeWorkflow').run();});
     assert.equal(await page.evaluate(()=>workflowPages.has('file:///flow') && actions.at(-1)[0]==='warn'),true,'a run started during flush prevents removal before the catalogue refresh');
+    await page.evaluate(()=>{
+      window.busyWorkflow=undefined;
+      workflowPages.get('file:///flow').ready();
+      workflows.find(g=>g.key==='file:///flow').sessions=[{id:crypto.randomUUID(),title:'Last run',updatedAt:Date.now(),pinnedAt:0,status:'success'}];
+      refreshChats();
+    });
+    await runList.getByText('Last run',{exact:true}).click();
+    await runList.locator('[aria-current=true]').filter({hasText:'Last run'}).waitFor();
+    await runList.locator('.lp-chat-row').filter({hasText:'Last run'}).hover();
+    await runList.locator('.codicon-archive').click();
+    await page.waitForFunction(()=>!workflowPages.has('file:///flow'));
+    assert.deepEqual(await find('Last run'),[]);
+    await dismiss();
+    await page.evaluate(()=>{
+      workflows.find(g=>g.key==='file:///flow').sessions=archived;
+      refreshChats();
+    });
+    await workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Last run'}).waitFor();
+    assert.deepEqual(await find('Last run'),['Last run']);
+    await page.evaluate(()=>botPick.choose(botPick.items.find(i=>i.label==='Last run')));
+    await runList.locator('[aria-current=true]').filter({hasText:'Last run'}).waitFor();
     await page.evaluate(()=>changeOwner());
     assert.equal(await page.evaluate(()=>workflowPages.size),0);
     assert.ok(inventory.launchpadWorkbench.manualMembership && inventory.launchpadWorkbench.commandCenterPicker && inventory.launchpadWorkbench.includeBuiltinsByDefault);

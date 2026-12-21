@@ -982,7 +982,7 @@ export class AccountController implements vscode.Disposable {
       }
       if (message.type === 'settings-archive' && this.archiveSettings) {
         const generation = pageGeneration, workspace = this.workspace();
-        const result = await this.archiveSettings(message).catch(() => ({error:t('Unable to update archived chats. Try again.')}));
+        const result = await this.archiveSettings(message).catch(() => ({error:t('Unable to update the archive. Try again.')}));
         if (this.panel === panel && generation === pageGeneration && workspace === this.workspace()) {
           await panel.webview.postMessage({type:'settings-archive-result', requestId:message.requestId, result});
         }

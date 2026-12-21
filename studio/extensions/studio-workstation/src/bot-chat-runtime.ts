@@ -78,7 +78,7 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
           const binding = await readBinding(target, options, kind).catch(() => undefined);
           if (!binding || binding === 'untrusted') { blocked.push(target); return; }
           names.set(JSON.stringify([kind, binding.bot.projectId, binding.bot.entryId, binding.instanceId]), binding.name);
-          sources.push({ uri: target.uri, directory: binding.canonical, ...binding.bot, instanceId: binding.instanceId });
+          sources.push({ uri: target.uri, directory: binding.canonical, ...binding.bot, instanceId: binding.instanceId, kind: kind === 'workflow' ? 'workflow' : 'bot' });
         }));
       }
       sources.sort((a, b) => a.uri.localeCompare(b.uri) || a.entryId.localeCompare(b.entryId));
@@ -93,12 +93,12 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
       const cached = history.get(scope);
       const previous = new Map<string, string>();
       cached?.forEach(group => { if (group.revision && group.sessions) previous.set(group.key, group.revision); });
-      const result = sources.length ? await readHistory<Summary>(worker, scope, { kind: 'bot-chats', sources: sources.map(source => ({ ...source, kind })), previous }) : [];
+      const result = sources.length ? await readHistory<Summary>(worker, scope, { kind: 'bot-chats', sources, previous }) : [];
       if (!current(scope, owner)) return;
       const groups = result.map(group => group.sessions || group.unavailable ? group : { ...group, sessions: cached?.get(group.key)?.sessions });
       history.set(scope, new Map(groups.map(group => [group.key, group])));
       const resultGroups = groups.map(({ revision: _, ...group }) => group);
-      const visible = archive ? archive.filter(scope, resultGroups, sources, names, new Set(Array.isArray(protectedIds) ? protectedIds : [])) : resultGroups;
+      const visible = archive ? archive.filter(scope, resultGroups, sources, names, new Set(Array.isArray(protectedIds) ? protectedIds : []), kind) : resultGroups;
       if (kind === 'bot') {
         const byKey = new Map(sources.map(source => [chatHistoryKey(source), source]));
         const entries = new Map<string, ChatSearchTarget>();

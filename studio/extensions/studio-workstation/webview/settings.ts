@@ -71,7 +71,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
         <section id="settings-sidebar" class="settings-panel" aria-label="${t('Right Sidebar')}" hidden></section>
         <section id="settings-account" class="settings-panel" aria-label="${t('Account')}" hidden></section>
         <section id="settings-provider" class="settings-panel" hidden><div id="settings-sign-in" class="settings-card settings-empty" hidden><p role="status">${t('Loading...')}</p><button type="button" class="secondary" id="settings-provider-sign-in">${t('Sign In')}</button></div><div id="account-sections" hidden></div></section>
-        <section id="settings-archive" class="settings-panel" aria-label="${t('Archived chats')}" hidden></section>
+        <section id="settings-archive" class="settings-panel" aria-label="${t('History archive')}" hidden></section>
         <section id="settings-about" class="settings-panel" aria-label="${t('About')}" hidden><div class="settings-card settings-about">
           <img id="settings-studio-logo" class="settings-product-icon" alt="" hidden><h2>SteamHarness Studio</h2>
           <p class="muted">${t('Your workspace for building and running SteamHarness projects.')}</p>
@@ -174,7 +174,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       ...(snapshot?.remoteAccess ? [{ id: 'remote-access', label: t('Remote Access'), icon: 'remote' }] : []),
       ...(snapshot?.items.some(item => item.section === 'notifications') ? [{ id: 'notifications', label: t('Notifications'), icon: 'bell' }] : []),
       ...(snapshot?.providers ?? []).map(provider => ({ id: `provider:${provider.id}`, label: provider.title, icon: provider.icon ?? 'extensions' })),
-      ...(snapshot?.archiveAvailable ? [{ id: 'archive', label: t('Archived chats'), icon: 'archive' }] : []),
+      ...(snapshot?.archiveAvailable ? [{ id: 'archive', label: t('History archive'), icon: 'archive' }] : []),
       { id: 'about', label: t('About'), icon: 'info' },
     ];
   }

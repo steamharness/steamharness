@@ -26,6 +26,10 @@
   .settings-nav-item:is([data-section="models"], :last-child)::before { content: ''; position: absolute; inset: -12px 0 auto; border-top: 1px solid var(--vscode-panel-border); pointer-events: none; }
 }
 
+.archive-kinds { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--vscode-list-hoverBackground); margin: 0 0 16px; max-width: 100%; }
+.archive-kinds button { border: none; border-radius: 6px; min-height: 30px; padding: 5px 12px; margin: 0; color: var(--vscode-descriptionForeground); background: transparent; }
+.archive-kinds button[aria-pressed=true] { background: var(--vscode-input-background); color: var(--vscode-foreground); font-weight: 600; box-shadow: inset 0 0 0 1px var(--vscode-panel-border); }
+.archive-kinds button:hover:not(:disabled) { color: var(--vscode-foreground); }
 #settings-archive form.archive-policy { max-width: none; width: 100%; margin: 0; display: block; }
 .archive-policy { margin-block: 22px 32px; border-top: 1px solid var(--vscode-panel-border); }
 .archive-setting .muted { margin: 5px 0 0; font-size: 12px; }

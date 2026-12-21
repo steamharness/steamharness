@@ -4,22 +4,45 @@ import { localEntryDirectory } from '@steamharness/project-manifest/node';
 import { createLocalRuntimePersistence } from '../../../../core/dist/runtime-storage';
 import { ChatArchive, type ArchivedChat } from './chat-archive';
 import { readDatabase } from './project-usage-reader';
-import type { BotChatSource } from './bot-chat-history';
+import { chatHistoryKey, type BotChatSource } from './bot-chat-history';
 import { projectConversationId } from './workflow-webview';
 
 export interface CleanupJob { storage: string; source: BotChatSource; expired: ArchivedChat[] }
 
 export async function cleanArchivedChats({ storage, source, expired }: CleanupJob): Promise<string[]> {
   const { projectId, entryId, instanceId } = source;
-  const group = JSON.stringify(['bot', projectId, entryId, instanceId]);
+  const group = chatHistoryKey(source);
   const root = localEntryDirectory(storage, projectId, entryId, instanceId ? { instanceId } : undefined);
   const directory = path.join(root, 'runtime');
   const history = path.join(directory, 'history.sqlite');
   const done: string[] = [];
   if (await realpath(directory) !== path.join(await realpath(storage), path.relative(storage, directory))) return done;
   const index = new ChatArchive(storage);
-  const persistence = createLocalRuntimePersistence({ directory, botScope: { projectId, entryId } });
+  const workflow = source.kind === 'workflow';
+  const persistence = createLocalRuntimePersistence({ directory, ...(!workflow && { botScope: { projectId, entryId } }) });
   try {
+    if (workflow) {
+      // The CLI owns all runs in an entry under one lease. Let an active owner finish first.
+      const lease = await persistence.acquire('workflow').catch(() => undefined);
+      if (!lease) return done;
+      try {
+        for (const row of expired) {
+          if (row.groupId !== group || !projectConversationId(row.id) || !row.revision || !index.stillExpired(row)) continue;
+          const run = await readDatabase(storage, history, undefined, db => db.prepare(`
+            SELECT revision FROM history WHERE kind='run' AND key=$id AND scope='workflow' AND deleted=0
+              AND json_extract(record,'$.state.status') IN ('success','failed','aborted','timed_out','interrupted')
+              AND json_extract(record,'$.state.pendingInput') IS NULL AND json_extract(record,'$.state.submittingInput') IS NULL
+              AND NOT EXISTS (SELECT 1 FROM history WHERE kind='workflow' AND key='workspace' AND deleted=0
+                AND json_extract(record,'$.state.occupiedId')=$id)
+          `).get({'$id':row.id}));
+          if (run?.revision !== row.revision) continue;
+          if (await index.deleteIfExpired(row, () => lease.delete({
+            kind:'run', key:row.id, scope:'workflow', revision:row.revision,
+          }))) done.push(row.id);
+        }
+      } finally { await lease.close(); }
+      return done;
+    }
     for (const row of expired) {
       if (row.groupId !== group || !projectConversationId(row.id) || !row.revision || !index.stillExpired(row)) continue;
       const lease = await persistence.acquire(row.id).catch(() => undefined);

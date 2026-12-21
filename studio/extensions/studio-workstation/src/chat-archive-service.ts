@@ -2,9 +2,9 @@ import * as vscode from 'vscode';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { ChatArchive, validCount, type ArchivedChat } from './chat-archive';
+import { archiveKind, ChatArchive, validCount, type ArchiveKind, type ArchivedChat } from './chat-archive';
 import { t } from './localization';
-import type { BotChatSource, ChatSummary } from './bot-chat-history';
+import { chatHistoryKey, type BotChatSource, type ChatSummary } from './bot-chat-history';
 import type { AccountController } from './workflow-auth';
 
 type Scope = { data: string; lifetime: AbortController; workspace?: { owner: string } };
@@ -23,39 +23,48 @@ export class ChatArchiveService {
     account.archiveSettings = async input => {
       const scope = await capture();
       const { index, key } = this.get(scope);
+      const kind = input.kind ?? 'bot';
+      if (kind !== 'bot' && kind !== 'workflow') throw new Error(t('Invalid archive type.'));
+      const workflow = kind === 'workflow';
       if (input.action !== 'list' && input.scope !== key) throw new Error(t('Account changed. Reopen settings.'));
       if (input.action === 'restore' && typeof input.groupId === 'string' && typeof input.id === 'string') {
         if (this.pending.has(input.groupId)) throw new Error(t('Cleanup in progress. Try again.'));
-        if (!index.restore(input.groupId, input.id)) throw new Error(t('Unable to update archived chats. Try again.'));
+        if (archiveKind(input.groupId) !== kind || !index.restore(input.groupId, input.id)) throw new Error(t('Unable to update the archive. Try again.'));
       } else if (input.action === 'policy') {
         const { keep, purge } = input;
-        if (!validCount(keep) || !validCount(purge)) throw new Error(t('Enter a valid number of chats.'));
-        const previous = index.policy();
+        if (!validCount(keep) || !validCount(purge)) throw new Error(t('Enter a valid retention count.'));
+        const previous = index.policy(kind);
         if (purge && (!previous.purge || purge < previous.purge)) {
           const confirm = t('Enable permanent cleanup');
-          const answer = await vscode.window.showWarningMessage(t('Permanently delete older archived chats?'), {
-            modal: true, detail: t('Each Bot will keep its {0} most recently archived chats. Older archived chats cannot be restored.', String(purge))
+          const answer = await vscode.window.showWarningMessage(workflow ? t('Permanently delete older archived runs?') : t('Permanently delete older archived chats?'), {
+            modal: true, detail: workflow
+              ? t('Each workflow will keep its {0} most recently archived runs. Older runs and their outputs cannot be restored.', String(purge))
+              : t('Each Bot will keep its {0} most recently archived chats. Older archived chats cannot be restored.', String(purge))
           }, confirm);
           if (scope.lifetime.signal.aborted || this.current?.scope !== scope) throw new Error(t('Account changed. Reopen settings.'));
-          if (answer === confirm) index.configure({ keep, purge });
-        } else { index.configure({ keep, purge }); }
+          if (answer === confirm) index.configure({ keep, purge }, kind);
+        } else { index.configure({ keep, purge }, kind); }
       }
       if (input.action !== 'list') {
         this.retryAfter.clear();
         void vscode.commands.executeCommand('studio.internalRefreshArchivedChats').then(undefined, () => undefined);
       }
-      return { scope: key, policy: index.policy(), rows: index.list().map(({ groupId, id, name, title, archived }) => ({ groupId, id, name, title, archived })) };
+      return { scope: key, kind, policy: index.policy(kind), rows: index.list().filter(row => archiveKind(row.groupId) === kind).map(({ groupId, id, name, title, archived }) => ({ groupId, id, name, title, archived })) };
     };
-    context.subscriptions.push(vscode.commands.registerCommand('studio.internalArchiveBotChats', async (owner: unknown, key: unknown, ids: unknown) => {
+    const archive = (kind: ArchiveKind) => async (owner: unknown, key: unknown, ids: unknown) => {
       const scope = await this.capture();
       if (!vscode.workspace.isTrusted || (scope.workspace?.owner ?? null) !== owner || typeof key !== 'string'
         || !Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === 'string')) return false;
       const job = this.jobs.get(key);
-      if (!job || job.scope !== scope) return false;
+      if (!job || job.scope !== scope || archiveKind(key) !== kind) return false;
       const result = this.get(scope).index.apply(key, job.name, job.chats, new Set(ids), job.protectedIds);
       if (result.expired.length) this.queue(scope, job.source, result.expired);
       return result.archivedIds;
-    }));
+    };
+    context.subscriptions.push(
+      vscode.commands.registerCommand('studio.internalArchiveBotChats', archive('bot')),
+      vscode.commands.registerCommand('studio.internalArchiveWorkflowRuns', archive('workflow')),
+    );
   }
 
   private readonly worker: string;
@@ -75,13 +84,14 @@ export class ChatArchiveService {
     return this.current;
   }
 
-  filter(scope: Scope, groups: Group[], sources: BotChatSource[], names: Map<string, string>, protectedIds: Set<string>) {
+  filter(scope: Scope, groups: Group[], sources: BotChatSource[], names: Map<string, string>, protectedIds: Set<string>, kind: ArchiveKind = 'bot') {
     const { index } = this.get(scope);
     const available = new Set(groups.filter(group => !group.unavailable).map(group => group.key));
-    for (const key of this.jobs.keys()) if (!available.has(key)) this.jobs.delete(key);
+    // The two providers refresh independently, including when one has no projects.
+    for (const key of this.jobs.keys()) if (archiveKind(key) === kind && !available.has(key)) this.jobs.delete(key);
     return groups.map(group => {
-      if (!group.sessions || group.unavailable) return group;
-      const source = sources.find(item => group.uris.includes(item.uri) && JSON.stringify(['bot',item.projectId,item.entryId,item.instanceId]) === group.key);
+      if (!group.sessions || group.unavailable || archiveKind(group.key) !== kind) return group;
+      const source = sources.find(item => group.uris.includes(item.uri) && chatHistoryKey(item) === group.key);
       if (!source) return group;
       const name = names.get(group.key) || source.entryId;
       this.jobs.set(group.key, {scope, source, name, chats:group.sessions, protectedIds});

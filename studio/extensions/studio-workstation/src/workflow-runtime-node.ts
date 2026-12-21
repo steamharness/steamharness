@@ -388,10 +388,11 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       installedProject: { uri: vscode.Uri.file(project.directory).toString(), imported: [], verifiedDownload: project },
       env: createProjectCliEnvironment(process.env, undefined, runtime, authRoot) });
   };
+  const archive = localProjectHost ? new ChatArchiveService(context, account, captureScope) : undefined;
   return {
     available: true,
-    botChats: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'bot', new ChatArchiveService(context, account, captureScope)) : undefined,
-    workflowWorkbench: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'workflow') : undefined,
+    botChats: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'bot', archive) : undefined,
+    workflowWorkbench: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'workflow', archive) : undefined,
     kanbanWorkbench: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'kanban') : undefined,
     runtimeDependencies: !localProjectHost ? undefined : {
       bundleDirectory: runtimePackageDirectory && path.isAbsolute(runtimePackageDirectory) ? runtimePackageDirectory : undefined,

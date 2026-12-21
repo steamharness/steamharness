@@ -109,6 +109,7 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
       // Only scalar presentation fields leave this read-only worker.
       const sessions = await readDatabase<ChatSummary[]>(storage, file, [], db => {
         const rows = workflow ? db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
+          json_extract(record,'$.revision') AS revision, json_type(record,'$.state.submittingInput') AS submitting,
           json_extract(record,'$.state.pinnedAt') AS pinned, json_extract(record,'$.state.createdAt') AS created,
           json_extract(record,'$.state.status') AS status, json_type(record,'$.state.pendingInput') AS pending
           FROM history WHERE kind='run' AND deleted=0 AND json_valid(record)`).all()
@@ -131,7 +132,8 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           // Stored 'running' alone can be left over from a closed process. Only a live lease proves activity.
           const terminal = row.status === 'failed' || workflow && (row.status === 'success' || row.status === 'aborted'
             || row.status === 'timed_out' || row.status === 'interrupted') ? row.status : undefined;
-          return [{ ...(!workflow && row.revision ? { revision: Number(row.revision) } : {}), ...(row.protected ? { protected: true } : {}), id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
+          return [{ ...(row.revision ? { revision: Number(row.revision) } : {}),
+            ...(row.protected || workflow && (!terminal || row.submitting === 'object') ? { protected: true } : {}), id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
             pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,
             status: active?.waiting || row.pending === 'object' ? 'waiting' : active ? Number(row.background) > 0 ? 'background' : 'running'
               : terminal }];

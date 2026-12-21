@@ -93,6 +93,56 @@ test('Opt-in cleanup checks the persisted version and ownership and clears only 
   } finally { concurrent.close(); }
 });
 
+test('workflow archives protect unfinished runs, restore on request and only clean unchanged runs with the workflow lease', async t=>{
+  const {storage,index}=await fixture(t);
+  const source={kind:'workflow',projectId:randomUUID(),entryId:'main',directory:'/src',uri:'file:///src'};
+  const directory=path.join(localEntryDirectory(storage,source.projectId,'main'),'runtime');
+  await mkdir(directory,{recursive:true});
+  const store=createLocalRuntimePersistence({directory});
+  t.after(()=>store.close());
+  const lease=await store.acquire('workflow');
+  const records=[];
+  for (const [i,status] of ['failed','success','interrupted','aborted','timed_out','success','running','waiting_for_input','success','success'].entries()) {
+    const key=randomUUID();
+    records.push(await lease.write({kind:'run',key,scope:'workflow',revision:0,
+      state:{id:key,title:'Build '+i,createdAt:i+1,status,...(i===8?{pinnedAt:12}:{}),...(i===9?{pendingInput:{id:'pending'}}:{})},
+      messages:[{id:'log',value:{text:'output'}}],queue:[],events:[],values:[]}));
+  }
+  const [group]=await readBotChats({storage,sources:[source]});
+  const apply=ids=>index.apply(group.key,'Build',group.sessions,ids);
+  const protectedIds=[6,7,9].map(i=>records[i].key);
+  assert.equal(apply(new Set(protectedIds)).changed,0);
+  index.configure({keep:1,purge:1});
+  assert.deepEqual(index.policy('workflow'),{keep:30,purge:0});
+  assert.equal(apply().visible.length,10);
+  index.configure({keep:1,purge:0},'workflow');
+  const first=apply();
+  assert.equal(first.expired.length,0);
+  assert.equal(first.visible.length,5);
+  assert.ok(first.visible.some(run=>run.id===records[8].key));
+  assert.equal((await store.list('run')).length,10);
+  assert.equal(index.restore(group.key,records[4].key),true);
+  assert.equal(apply().visible[0].id,records[4].key);
+  index.configure({keep:1,purge:1},'workflow');
+  const {expired}=apply();
+  assert.equal(expired.length,4);
+  const job={storage,source,expired};
+  assert.deepEqual(await cleanArchivedChats(job),[],'the writer still holds the workflow lease');
+  await lease.write(records[0]);
+  await lease.close();
+  assert.ok(index.restore(group.key,records[1].key));
+  const done=process.env.STUDIO_TEST_ARCHIVE_WORKER ? await new Promise((resolve,reject)=>{
+    const worker=new Worker(new URL('../extensions/studio-workstation/dist/bot-management-worker.mjs',import.meta.url),
+      {execArgv:[],workerData:{archive:job}});
+    worker.once('message',resolve);worker.once('error',reject);
+  }) : await cleanArchivedChats(job);
+  assert.deepEqual(new Set(done),new Set([records[2].key,records[3].key]));
+  const remaining=await store.list('run');
+  assert.equal(remaining.length,8);
+  assert.ok(remaining.every(run=>run.messages[0].value.text==='output'));
+  assert.ok(protectedIds.every(id=>remaining.some(run=>run.key===id)));
+});
+
 test('The archive host separates accounts, restores into the catalogue and requires cleanup confirmation', async t => {
   const {storage}=await fixture(t);
   const {outputFiles:[bundle]}=await build({
@@ -100,11 +150,14 @@ test('The archive host separates accounts, restores into the catalogue and requi
     platform:'node',format:'cjs',bundle:true,write:false,external:['vscode'],
   });
   const require=createRequire(import.meta.url), module={exports:{}};
-  let archive, confirm=false, prompts=0;
+  let archive, archiveRuns, confirm=false, prompts=0;
   const vscode={
     workspace:{isTrusted:true},env:{language:'en'},
     window:{showWarningMessage:async(_,options,button)=>{assert.ok(options.modal);prompts++;return confirm?button:undefined;}},
-    commands:{registerCommand:(_,command)=>{archive=command;},executeCommand:async()=>{}}
+    commands:{registerCommand:(name,command)=>{
+      if (name==='studio.internalArchiveBotChats') archive=command;
+      if (name==='studio.internalArchiveWorkflowRuns') archiveRuns=command;
+    },executeCommand:async()=>{}}
   };
   runInNewContext(bundle.text,{module,exports:module.exports,Buffer,process,require:id=>id==='vscode'?vscode:require(id)});
   const account={}, scope={workspace:{owner:'first'},data:storage,lifetime:new AbortController()};
@@ -127,6 +180,35 @@ test('The archive host separates accounts, restores into the catalogue and requi
   confirm=true;
   assert.equal((await account.archiveSettings(policy)).policy.purge,50);
   assert.equal(prompts,2);
+  const flow={...source,kind:'workflow'}, runKey=JSON.stringify(['workflow',source.projectId,source.entryId,null]);
+  const runs=sessions.map(s=>({...s,status:'success',title:'Run '+s.updatedAt}));
+  const loadRuns=()=>service.filter(active,[{key:runKey,sessions:runs,uris:[flow.uri]}],[flow],new Map([[runKey,'Build']]),new Set(),'workflow')[0].sessions;
+  assert.equal(loadRuns().length,30);
+  assert.equal(list().length,30);
+  assert.equal(await archive('first',runKey,[runs[9].id]),false);
+  assert.equal(await archiveRuns('first',key,[runs[9].id]),false);
+  assert.equal((await archiveRuns('first',runKey,[runs[9].id]))[0],runs[9].id);
+  assert.equal((await archive('first',key,[sessions[12].id]))[0],sessions[12].id);
+  const flowSettings=()=>account.archiveSettings({action:'list',kind:'workflow'});
+  const archived=await flowSettings();
+  assert.equal(archived.policy.keep,30);
+  assert.equal(archived.policy.purge,0,'a previous Bot cleanup opt-in does not cover workflow runs');
+  assert.ok(archived.rows.every(row=>row.groupId===runKey));
+  assert.ok((await account.archiveSettings({action:'list'})).rows.every(row=>row.groupId===key));
+  await assert.rejects(account.archiveSettings({action:'restore',scope:first.scope,groupId:runKey,id:runs[9].id}));
+  await account.archiveSettings({action:'restore',kind:'workflow',scope:first.scope,groupId:runKey,id:runs[9].id});
+  assert.equal(loadRuns()[0].id,runs[9].id);
+  const runPolicy={...policy,kind:'workflow',keep:12,purge:60};
+  confirm=false;
+  assert.equal((await account.archiveSettings(runPolicy)).policy.purge,0);
+  confirm=true;
+  assert.equal((await account.archiveSettings(runPolicy)).policy.purge,60);
+  assert.equal(prompts,4);
+  assert.equal((await account.archiveSettings({action:'list'})).policy.purge,50);
+  assert.equal(loadRuns().length,12);
+  service.filter(active,[],[],new Map(),new Set(),'workflow');
+  assert.equal(await archiveRuns('first',runKey,[runs[11].id]),false);
+  assert.equal((await archive('first',key,[sessions[11].id]))[0],sessions[11].id);
   scope.lifetime.abort();
   active={workspace:{owner:'next'},data:(await fixture(t)).storage,lifetime:new AbortController()};
   assert.equal((await account.archiveSettings({action:'list'})).rows.length,0);

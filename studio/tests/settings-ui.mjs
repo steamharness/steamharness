@@ -434,6 +434,28 @@ try {
         assert.equal((await last('settings-archive')).id,'chat');
         await answer({scope,rows:[],policy:{keep:30,purge:50}});
         assert.equal(await archive.locator('li button').count(),0);
+        await archive.locator('[data-kind=workflow]').click();
+        assert.equal((await last('settings-archive')).kind,'workflow');
+        const runs=[{groupId:'workflow',id:'run-id',title:language==='zh-cn'?'每周报告':'Weekly report',name:'Build',archived:Date.now()}];
+        await answer({scope,kind:'workflow',rows:runs,policy:{keep:30,purge:0}});
+        assert.equal(await archive.locator('#archive-keep-count').inputValue(),'30');
+        assert.equal(await archive.locator('#archive-purge').isChecked(),false);
+        assert.equal(await archive.locator('li button').textContent(),language==='zh-cn'?'恢复运行记录':'Restore run');
+        await fits();
+        if (language==='zh-cn') await page.screenshot({path:path.join(output,'archived-runs-'+theme+'-'+width+'.png')});
+        await archive.locator('#archive-keep-count').fill('15');
+        await archive.locator('button[type=submit]').click();
+        const edit=await last('settings-archive');
+        assert.deepEqual([edit.kind,edit.keep,edit.purge],['workflow',15,0]);
+        await answer({scope,kind:'workflow',rows:runs,policy:{keep:15,purge:0}});
+        await archive.locator('input[type=search]').fill('run-id');
+        await archive.locator('li button').click();
+        const restore=await last('settings-archive');
+        assert.deepEqual([restore.kind,restore.action,restore.groupId,restore.id],['workflow','restore','workflow','run-id']);
+        await answer({scope,kind:'workflow',rows:[],policy:{keep:15,purge:0}});
+        await archive.locator('[data-kind=bot]').click();
+        await answer({scope,kind:'bot',rows:[],policy:{keep:30,purge:50}});
+        assert.ok(await archive.locator('#archive-purge').isChecked());
         checks.push(`${language}/${theme}/${width}: navigation, scopes, saves, reset, search, account, providers, expiry, archive policy, restore, layout`);
       }
     }
