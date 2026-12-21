@@ -100,8 +100,11 @@ describe('Immediate conversation submission', () => {
 
   it('reconciles edited queue submissions even though their queue row retains its original identity', () => {
     const pending = new ConversationSubmissions(); const entry = pending.add({ ...submission(true), replacesId: 'old-queue-id' });
-    const stored = { ...session(), queuedInputs: [{ ...entry.input, id: 'old-queue-id', text: 'Original text' }] };
-    expect(pending.project('project', stored, true).queuedInputs).toEqual([entry.input]);
+    const next = submission(true, 'next').input;
+    const stored = { ...session(), queuedInputs: [{ ...entry.input, id: 'old-queue-id', text: 'Original text' }, next] };
+    const preview = pending.project('project', stored, true);
+    expect(preview.queuedInputs).toEqual([entry.input, next]);
+    expect(pending.project('project', preview, false).queuedInputs).toEqual([entry.input, next]);
     stored.queuedInputs[0] = { ...entry.input, id: 'old-queue-id', requestId: 'request' };
     expect(pending.project('project', stored, true).queuedInputs).toEqual(stored.queuedInputs);
     expect(pending.list()).toEqual([]);

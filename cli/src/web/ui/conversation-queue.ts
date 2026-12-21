@@ -2,7 +2,8 @@ import { t } from '../localization';
 import { attachmentImageUrl } from './attachment-state';
 import { diagnosticText } from './model-notice';
 import { compactionAccepted, conversationMessageRequestId, sessionRunning, type ConversationQueuedInput, type ConversationSession } from '../workflow-types';
-import { iconButton } from './ui';
+import { botRowMenu } from './bot-management-controls';
+import { iconButton, iconHtml } from './ui';
 
 interface QueueState {
   projectUri: string;
@@ -33,9 +34,8 @@ interface QueueRow {
   images: HTMLSpanElement;
   imageSignature: string;
   label: HTMLSpanElement;
-  status: HTMLSpanElement;
-  edit: HTMLButtonElement;
-  up: HTMLButtonElement;
+  handle: HTMLSpanElement;
+  more: HTMLButtonElement;
   send: HTMLButtonElement;
   remove: HTMLButtonElement;
   error: HTMLDivElement;
@@ -70,7 +70,11 @@ export class ConversationQueue {
     changed?(): void;
   }) {
     this.heading.className = 'queue-heading';
+    this.root.setAttribute('role', 'group');
+    this.list.className = 'queue-list';
+    this.list.setAttribute('role', 'list');
     this.resume = iconButton('play', t('Resume queue'), options.resume);
+    this.resume.append(t('Resume queue'));
     this.heading.append(this.title, this.resume);
     this.root.replaceChildren(this.heading, this.list);
   }
@@ -200,22 +204,35 @@ export class ConversationQueue {
     this.options.changed?.();
   }
 
+  private move(id: string, offset: number): void {
+    const ids = this.state?.session.queuedInputs?.map(input => input.id) ?? [];
+    const index = ids.indexOf(id);
+    if (index < 0 || !this.rows.get(id)?.handle.draggable || !this.rows.get(ids[index + offset])?.handle.draggable) return;
+    ids.splice(index, 1);
+    ids.splice(index + offset, 0, id);
+    this.options.reorder(ids);
+  }
+
   private createRow(id: string): QueueRow {
     const root = document.createElement('div'); root.className = 'queued-input'; root.dataset.id = id;
+    root.setAttribute('role', 'listitem');
+    const handle = document.createElement('span'); handle.className = 'queued-input-handle';
+    handle.innerHTML = iconHtml('gripper') + iconHtml('list-tree');
     const summary = document.createElement('span'); summary.className = 'queued-input-summary';
     const images = document.createElement('span'); images.className = 'queued-input-images'; images.hidden = true;
     const label = document.createElement('span'); label.className = 'queued-input-label';
     summary.append(images, label);
-    const status = document.createElement('span'); status.className = 'queued-input-status'; status.setAttribute('role', 'status');
     const controls = document.createElement('div'); controls.className = 'queued-input-actions';
-    const edit = iconButton('edit', t('Edit'), () => this.options.edit(id));
-    const up = iconButton('arrow-up', t('Move up'), () => {
-      const ids = this.state!.session.queuedInputs!.map(input => input.id), index = ids.indexOf(id);
-      if (index <= 0) return;
-      [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]]; this.options.reorder(ids);
-    });
-    const send = iconButton('send', t('Send now'), () => this.act(id, 'queue-promote'));
-    const remove = iconButton('close', t('Withdraw input'), () => this.act(id, 'queue-remove'));
+    const send = iconButton('newline', t('Send now'), () => this.act(id, 'queue-promote'));
+    send.classList.add('queue-send');
+    const caption = document.createElement('span'); caption.textContent = t('Send now'); send.append(caption);
+    const remove = iconButton('trash', t('Withdraw input'), () => this.act(id, 'queue-remove'));
+    remove.classList.add('queue-remove');
+    const more = botRowMenu(root, t('Queued message'), [
+      { label: t('Edit queued message'), icon: 'edit', run: () => this.options.edit(id) },
+      { label: t('Move up'), icon: 'arrow-up', available: () => handle.draggable && !!root.previousElementSibling, run: () => this.move(id, -1) },
+      { label: t('Move down'), icon: 'arrow-down', available: () => handle.draggable && !!root.nextElementSibling, run: () => this.move(id, 1) },
+    ]);
     const error = document.createElement('div'); error.className = 'queued-input-error'; error.setAttribute('role', 'alert');
     const errorText = document.createElement('span');
     const retry = iconButton('refresh', t('Retry'), () => {
@@ -224,18 +241,39 @@ export class ConversationQueue {
       if (action?.phase === 'failed') this.act(id, action.type);
     });
     error.append(errorText, retry);
-    controls.append(edit, up, send, remove); root.append(summary, status, controls, error);
-    root.addEventListener('dragstart', event => { if (root.draggable) event.dataTransfer?.setData('application/x-studio-queue', id); });
-    root.addEventListener('dragover', event => { if (root.draggable && event.dataTransfer?.types.includes('application/x-studio-queue')) event.preventDefault(); });
+    controls.append(send, remove, more); root.append(handle, summary, controls, error);
+    const dropAfter = (event: DragEvent) => {
+      const rect = root.getBoundingClientRect();
+      return event.clientY >= rect.top + rect.height / 2;
+    };
+    handle.addEventListener('dragstart', event => {
+      if (!handle.draggable || !event.dataTransfer) return;
+      event.dataTransfer.setData('application/x-studio-queue', id);
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setDragImage?.(root, 12, root.offsetHeight / 2);
+    });
+    handle.addEventListener('dragend', () => {
+      for (const row of this.rows.values()) delete row.root.dataset.drop;
+    });
+    root.addEventListener('dragover', event => {
+      if (!handle.draggable || !event.dataTransfer?.types.includes('application/x-studio-queue')) return;
+      event.preventDefault();
+      root.dataset.drop = dropAfter(event) ? 'after' : 'before';
+    });
+    root.addEventListener('dragleave', event => {
+      if (!(event.relatedTarget instanceof Node) || !root.contains(event.relatedTarget)) delete root.dataset.drop;
+    });
     root.addEventListener('drop', event => {
+      delete root.dataset.drop;
       const source = event.dataTransfer?.getData('application/x-studio-queue');
       const queue = this.state!.session.queuedInputs ?? [];
-      if (!root.draggable || !source || !this.rows.get(source)?.root.draggable) return;
+      if (!handle.draggable || !source || !this.rows.get(source)?.handle.draggable || source === id) return;
       event.preventDefault();
-      const ids = queue.filter(input => input.id !== source).map(input => input.id); ids.splice(ids.indexOf(id), 0, source);
-      this.options.reorder(ids);
+      const from = queue.findIndex(item => item.id === source), to = queue.findIndex(item => item.id === id);
+      const offset = to - from + Number(dropAfter(event)) - Number(from < to);
+      if (offset) this.move(source, offset);
     });
-    return { root, images, imageSignature: '[]', label, status, edit, up, send, remove, error, errorText, retry };
+    return { root, images, imageSignature: '[]', label, handle, more, send, remove, error, errorText, retry };
   }
 
   private renderImages(row: QueueRow, input: ConversationQueuedInput): void {
@@ -284,10 +322,19 @@ export class ConversationQueue {
       return action?.phase === 'failed' || !action && !(steering && executing);
     });
     this.root.hidden = !visible.length;
-    this.title.textContent = t('Queued messages ({0})', visible.length);
+    const title = t('Queued messages ({0})', visible.length);
+    this.root.ariaLabel = this.title.textContent = title;
     this.resume.hidden = state.durable && !state.session.queuePaused || sessionRunning(state.session) || this.promoting(state.projectUri, state.session)
       || state.session.messages.some(message => message.pendingInput);
-    this.resume.disabled = !state.ready || state.canExecute === false || queue.some(input => state.pendingIds.has(input.requestId ?? input.id));
+    this.heading.hidden = this.resume.hidden;
+    const pending = queue.some(input => state.pendingIds.has(input.requestId ?? input.id));
+    this.resume.disabled = !state.ready || state.canExecute === false || pending || !!state.session.draft?.editingQueueId;
+    // Only the host queue can be reordered. An Agent-owned submission already
+    // has its own position, and optimistic rows don't yet have a stable row ID.
+    const hostInput = (input: ConversationQueuedInput) => !state.durable || input.hostQueued === true
+      && !agent?.turns.some(turn => turn.conversationId === conversationId && turn.requestId === (input.requestId ?? input.id));
+    const reorderable = state.ready && !pending && visible.length > 1 && visible.length === state.session.queuedInputs?.length
+      && visible.every((input, index) => hostInput(input) && state.session.queuedInputs?.[index] === input);
     for (const [id, row] of this.rows) if (!visible.some(input => input.id === id)) { row.root.remove(); this.rows.delete(id); }
     for (const [index, input] of visible.entries()) {
       let row = this.rows.get(input.id);
@@ -299,15 +346,16 @@ export class ConversationQueue {
       const text = input.text || [...input.attachments, ...(input.references ?? [])].map(file => file.name).join(', ');
       if (row.label.textContent !== text) row.label.textContent = text;
       row.label.title = text;
-      row.status.hidden = true;
+      row.more.hidden = !hostInput(input);
       row.root.setAttribute('aria-busy', 'false');
-      row.edit.hidden = row.up.hidden = state.durable;
-      row.edit.disabled = row.up.disabled = !state.ready || state.pendingIds.has(input.requestId ?? input.id);
-      row.up.disabled ||= index === 0;
-      row.send.disabled = !state.ready || state.canExecute === false;
+      row.more.disabled = !state.ready || !!state.session.draft?.editingQueueId || state.pendingIds.has(input.requestId ?? input.id)
+        || !!action && !state.session.queuedInputs?.includes(input);
+      row.handle.draggable = reorderable;
+      row.handle.title = reorderable ? t('Drag to reorder') : '';
+      if (!reorderable) delete row.root.dataset.drop;
+      row.send.disabled = !state.ready || state.canExecute === false || !!state.session.draft?.editingQueueId;
       row.remove.disabled = !state.ready;
       row.retry.disabled = !state.ready || action?.type === 'queue-promote' && state.canExecute === false;
-      row.root.draggable = !state.durable && state.ready && !state.pendingIds.has(input.requestId ?? input.id);
       row.error.hidden = !action?.error;
       const errorText = action?.error ? diagnosticText(action.error) : '';
       if (row.errorText.textContent !== errorText) row.errorText.textContent = errorText;
