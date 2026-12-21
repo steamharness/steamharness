@@ -70,6 +70,11 @@ export async function checkStoreExperience({ page, t, hasAccountService }) {
     await panel.locator('.lp-filter-btn[data-id=""]').click();
     await first.click();
     await panel.getByRole('button', { name: t('Create from example', '从示例创建') }).waitFor();
+    await page.locator('.lp-location .lp-path-current').getByText(t('Project details', '项目详情')).waitFor();
+    assert.equal(await panel.locator('.lp-listing-trail').count(), 0);
+    await page.locator('.lp-titlebar .lp-back-home').click();
+    await first.waitFor();
+    assert.ok(await first.evaluate(card => card === document.activeElement));
     assert.equal(await page.locator(`iframe[title="${title}"]`).count(), 0);
     return;
   }
@@ -93,6 +98,16 @@ export async function checkStoreExperience({ page, t, hasAccountService }) {
   await search.click({ timeout: 4500 });
   assert.equal(await search.evaluate(input => input.ownerDocument.activeElement === input), true);
   await search.fill('retained search');
+  await frame.locator('body').evaluate(() => {
+    window.addEventListener('message', ({data}) => {
+      if (data.type==='store-back') window.parent.postMessage({fixtureHost:{type:'store-navigation',page:'catalog'}},'*');
+    });
+    window.parent.postMessage({fixtureHost:{type:'store-navigation',page:'extension'}},'*');
+  });
+  await page.locator('.lp-path-current').filter({hasText:t('Extension details','插件详情')}).waitFor();
+  await page.locator('.lp-back-home').click();
+  await page.locator('.lp-path-current').waitFor({state:'detached'});
+  assert.ok(await panel.isVisible());
   await page.locator('#lp-tab-library').click();
   await page.locator(selector).waitFor({ state: 'hidden' });
   await tab.click();

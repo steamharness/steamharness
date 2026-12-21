@@ -877,7 +877,7 @@ async function checkProjectStatusGuide(page, language) {
 }
 
 async function showLibraryIndex(page) {
-  if (await page.locator('.lp-library-index').isHidden()) await page.locator('.lp-library-name .lp-tool').click();
+  if (await page.locator('.lp-library-index').isHidden()) await page.locator('.lp-library-name .lp-tool, .lp-index-host .lp-tool').click();
 }
 
 async function checkIndexPinOverlay(page, row) {

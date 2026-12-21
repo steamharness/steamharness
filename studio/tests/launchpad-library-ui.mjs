@@ -120,7 +120,7 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   const withBot = detail.locator('.lp-detail-secondary').getByRole('button', { name: t('Open with Bot…', '用 Bot 打开…'), exact: true });
   const libraryTab = home.locator('#lp-tab-library');
   const showIndex = async () => {
-    if (!await index.isVisible()) await library.locator('.lp-library-name .lp-tool').click();
+    if (!await index.isVisible()) await page.locator('.lp-library-name .lp-tool, .lp-index-host .lp-tool').click();
   };
   const choose = (en, zh) => page.getByRole('menuitem', { name: t(en, zh), exact: true }).click({ delay: 150 });
   await showIndex(); await row('Project 8').click();
@@ -218,6 +218,13 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
   await library.locator('.lp-group').getByRole('heading', { name: 'Project 2', exact: true }).waitFor();
   assert.deepEqual(await library.locator('.lp-group .lp-library-card .lp-project-name').allTextContents(), ['Project 2', botName(1), botName(2)]);
   await screenshot('project-group');
+  await library.locator('.lp-group .lp-library-card').first().click();
+  await detail.waitFor();
+  assert.equal(await page.locator('.lp-titlebar .lp-path-group').innerText(), 'Project 2');
+  assert.equal(await library.locator('.lp-library-title:visible,.lp-group-back,.lp-back-library').count(),0);
+  await page.locator('.lp-titlebar .lp-back-home').click();
+  await library.locator('.lp-group').waitFor();
+  assert.ok(await library.locator('.lp-group .lp-library-card').first().evaluate(card=>card===document.activeElement));
   await showIndex();
   await toggle.click();
 
@@ -541,7 +548,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   await screenshot('library');
   const detail = library.locator('.lp-project-details'), row = name => library.locator('.lp-index').getByRole('button',{name,exact:true});
   const openIndex = async () => {
-    if (await library.locator('.lp-library-index').isHidden()) await library.locator('.lp-library-name .lp-tool').click();
+    if (await library.locator('.lp-library-index').isHidden()) await page.locator('.lp-library-name .lp-tool, .lp-index-host .lp-tool').click();
   };
   const openCount = () => page.evaluate(()=>window.actions.filter(([id])=>id==='focus'||id==='open').length);
   // The workbench menu intentionally ignores mouseup for 100 ms after it first appears.

@@ -67,7 +67,8 @@ try {
     if(!previous){assert.ok(metrics.open<metrics.done,JSON.stringify(metrics));assert.deepEqual(metrics.inspected,[['file:///unknown']]);
       await page.evaluate(()=>{otherState();otherState();});await page.waitForTimeout(180);
       assert.equal(await page.evaluate(()=>calls.filter(([id])=>id==='studio.internalDetectProjectTypes').length),1);
-      await page.locator('.lp-library-name .lp-tool').click();
+      assert.equal(await page.locator('.lp-library-title:visible,.lp-back-library').count(),0);
+      await page.locator('.lp-titlebar .lp-index-host .lp-tool').click();
       await page.locator('[data-key="index:vscode-remote://fixture/known"]').hover();
       await page.locator('[data-key="pin:vscode-remote://fixture/known"]').click();
       const pins=page.locator('.lp-index-pinned'); await pins.getByRole('button',{name:'Known Bot',exact:true}).waitFor();

@@ -122,7 +122,8 @@ for (const language of ['en', 'zh-cn']) {
     assert.equal(toggle().getAttribute('aria-expanded'), 'true');
     assert.equal(f.row(release).getAttribute('aria-current'), 'page');
     assert.equal(f.library.element.querySelector('.lp-detail-title').dataset.key, 'detail:' + release.uri);
-    f.library.element.querySelector('[data-key="back:group"]').click();
+    assert.equal(f.library.element.querySelector('[data-key="back:group"]'), null);
+    f.library.back();
     assert.equal(groupCards().length, 4);
     toggle().click();
     assert.equal(f.library.element.querySelector('[data-key="back:library"]'), null);
@@ -216,7 +217,7 @@ for (const language of ['en', 'zh-cn']) {
     choose(release); assert.deepEqual(cards(), [installed.uri, pinned.uri]);
     el.querySelector('.lp-group .lp-library-card').click();
     assert.equal(el.querySelector('.lp-detail-title').dataset.key, 'detail:' + installed.uri);
-    el.querySelector('[data-key="back:group"]').click(); assert.equal(active(), release);
+    f.library.back(); assert.equal(active(), release);
     assert.equal(el.querySelector('.lp-group .lp-shelf-head small').textContent, '2');
     choose(store); assert.deepEqual(cards(), [listed.uri]);
     update({ ...listed, published: false }); assert.equal(active(), all); assert.equal(cards().length, 5);

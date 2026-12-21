@@ -45,6 +45,7 @@ async function checkPublishedIdentity(page) {
     const row = { uri:'file:///demo', path:'/demo', kind:'folder', name:'Scanned bot', projectId:'demo', projectType:'bot', lastOpened:1 };
     const library = new window.cards.LaunchpadLibrary(en => en, {inWorkbench:p=>!p.builtin,hoverService:{setupDelayedHover:()=>({dispose(){}})},
       readPublished: async ids => Object.fromEntries(ids.filter(id => id === 'demo').map(id => [id,{ name:'Published bot',avatarUrl:avatar,accentColor:'#336699',backgroundColor:'#f1e7dd' }])) });
+    window.backToGroup = () => library.back();
     main.querySelector('.lp-panels').append(library.element);
     library.update([
       { ...row, distribution: 'source' },
@@ -115,7 +116,7 @@ async function checkPublishedIdentity(page) {
   assert.equal(await page.locator('.lp-detail-title').evaluate(el => getComputedStyle(el).fontWeight), '400');
   assert.equal(await page.locator('.lp-detail-head .lp-published-badge').count(), 0);
   assert.equal(await page.locator('.lp-detail-listing').innerText(), 'Listed in Store');
-  await page.locator('[data-key="back:group"]').click();
+  await page.evaluate(() => window.backToGroup());
   assert.equal(await imported.getAttribute('aria-pressed'), 'true');
   await filters.getByRole('button', { name: 'All', exact: true }).click();
   assert.equal(await page.locator('.lp-group .lp-library-card').count(), 2);

@@ -832,6 +832,34 @@ try {
     await pins.getByText('Review the proposal', {exact:true}).waitFor({state:'detached'});
     await page.locator('.lp-titlebar .lp-chat-workspace').click();
     assert.equal(await page.evaluate(() => actions.at(-1)[1]), 'file:///release');
+    const path = page.locator('.lp-location');
+    assert.ok(inventory.launchpadWorkbench.titlebarDetailNavigation);
+    const back = path.locator('.lp-back-home');
+    const selectedBeforeDetails = await rail.locator('.lp-chat-link[aria-current=true]').innerText();
+    await page.locator('.lp-current-project').click();
+    await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workbench.details').run());
+    await library.locator('.lp-project-details').waitFor();
+    assert.equal(await path.locator('.lp-current-page').textContent(),lang==='zh-cn'?'工作台':'Workbench');
+    assert.equal(await path.locator('.lp-path-current').textContent(),lang==='zh-cn'?'项目详情':'Project details');
+    assert.equal(await back.getAttribute('aria-label'),lang==='zh-cn'?'返回工作台':'Back to Workbench');
+    assert.equal(await library.locator('.lp-library-title:visible,.lp-back-library,.lp-group-back').count(),0);
+    assert.equal(await page.locator('#lp-tab-library').getAttribute('aria-current'),null);
+    for (const width of [1280,375]) {
+      await page.setViewportSize({width,height:780});
+      await back.waitFor();
+      assert.equal(await path.locator('.codicon-arrow-left:visible').count(),1);
+      assert.ok(await path.evaluate(node=>node.scrollWidth<=node.clientWidth));
+      if (process.env.STUDIO_DETAIL_NAV_SCREENSHOT) {
+        await page.mouse.move(10,400);
+        await page.screenshot({path:process.env.STUDIO_DETAIL_NAV_SCREENSHOT.replace('.png','-'+lang+'-'+width+'.png')});
+      }
+    }
+    await back.click();
+    await page.setViewportSize({width:1280,height:780});
+    await botPanel.waitFor();
+    await page.locator('.lp-current-project').waitFor();
+    assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').innerText(),selectedBeforeDetails);
+    assert.equal(await current().getAttribute('data-uri'),'file:///release');
     await page.locator('#lp-tab-library').click();
     assert.equal(await tools.count(),0);
     await page.setViewportSize({width: 900, height: 680});
@@ -1486,7 +1514,7 @@ try {
     await page.evaluate(()=>libraryDetail('file:///waiting-for-import'));
     await library.locator('.studio-loading').getByText(lang==='zh-cn'?'正在打开项目…':'Opening project…').waitFor();
     assert.ok(await shelf.isHidden());
-    await library.locator('.lp-back-library').click();
+    await page.locator('.lp-titlebar .lp-back-home').click();
     assert.ok(await library.locator('.studio-loading').isHidden());
     await page.evaluate(()=>queueLate());
     await page.locator('#lp-tab-workbench').click();
