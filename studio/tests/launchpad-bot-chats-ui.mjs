@@ -1284,7 +1284,11 @@ try {
       mixedFixture();
     });
     const entryRow = kind => list.locator('.lp-index-row[data-kind="'+kind+'"][data-uri="file:///source"]');
+    assert.ok(inventory.launchpadWorkbench.workbenchBreadcrumbs);
+    const titleButton=page.locator('.lp-titlebar button.lp-current-project');
     await pins.getByText('Live conversation').waitFor();
+    await titleButton.click();
+    assert.ok((await menuLabels()).includes(lang==='zh-cn'?'存档对话':'Archive chats'));
     assert.equal(await history.count(),0,'a project with only pinned records has no duplicate history');
     assert.deepEqual(await list.locator('.lp-index-row').evaluateAll(rows=>rows.map(r=>r.dataset.kind)),['bot','workflow','kanban']);
     await page.evaluate(()=>{ window.firstPage=pages.get('file:///source'); window.delayProjectRuns=undefined; });
@@ -1318,10 +1322,20 @@ try {
     assert.equal(await pinnedProjects.locator('.lp-index-row').getAttribute('data-kind'),'workflow');
     await pinnedHome.click();
     await pinnedProjects.locator('.lp-chat-history').getByText('Build 0').waitFor();
+    await titleButton.click();
+    assert.equal((await menuLabels())[0],unpinLabel);
+    assert.ok((await menuLabels()).includes(lang==='zh-cn'?'存档运行记录':'Archive runs'));
     await pinProject(pinnedProjects.locator('.lp-index-row'));
     await history.getByText('Build 0').waitFor();
+    await titleButton.click();
+    await page.evaluate(()=>{window.previousPin=chatMenu.find(a=>a.id==='studio.workbench.togglePin');});
     await entryRow('kanban').click();
     await boards.locator('[data-board="file:///source#tasks"]:not([inert])').waitFor();
+    await page.evaluate(()=>previousPin.run());
+    assert.equal(await pinnedProjects.count(),0,'a stale title menu cannot change the previous project');
+    await titleButton.click();
+    assert.equal(await page.evaluate(()=>chatMenu.some(a=>a.id==='studio.workbench.archive')),false);
+    assert.equal(await page.evaluate(()=>chatMenu.some(a=>a.id==='studio.kanban.removeKanban')),true);
     assert.equal(await history.count(),0);
     await addFromLibrary();
     assert.deepEqual(await page.evaluate(()=>botPick.items.map(i=>i.label)), ['Documents','Web files']);
@@ -1342,7 +1356,10 @@ try {
     }
     await pinProject(pinnedProjects.locator('.lp-index-row'));
     await variant('docs').waitFor();
-    assert.deepEqual(await page.evaluate(()=>[requests.length,workflowRequests.length,boardRequests.length]), beforeFolder, 'folders are not sent to a project runtime');
+    // A delayed activity refresh may re-read the current Bot and Workflow while the folder is visible.
+    const folderRequests=await page.evaluate(before=>[requests,workflowRequests,boardRequests].flatMap((calls,i)=>
+      calls.slice(before[i]).flat().filter(target=>target.uri==='file:///docs')),beforeFolder);
+    assert.deepEqual(folderRequests,[],'folders are not sent to a project runtime');
     assert.equal(await folderView.locator('header').count(),0);
     assert.deepEqual(await folderView.locator('.sf-label').allTextContents(),['Notes','.hidden','plans.txt']);
     if (lang==='zh-cn' && process.env.STUDIO_WORKBENCH_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_WORKBENCH_SCREENSHOT});

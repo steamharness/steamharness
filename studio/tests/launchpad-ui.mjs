@@ -1322,8 +1322,17 @@ try {
       page.setDefaultTimeout(6000);
       const home = page.locator('#lp-page-home'), brand = page.locator('#lp-tab-home');
       const workbench = page.locator('#lp-page-workbench');
+      const breadcrumb = page.locator('.lp-location .lp-current-page');
+      const projectTitle = page.locator('.lp-location .lp-current-project');
+      const titleMenu = page.locator('.studio-workbench-menu.monaco-menu-container');
+      const checkStudioHome = async () => {
+        assert.equal(await breadcrumb.textContent(),language==='zh-cn'?'首页':'Home');
+        assert.equal(await page.locator('.lp-location button:visible').count(),1);
+        assert.equal(await page.locator('.lp-location > .codicon:visible').count(),0);
+      };
       const ask = home.locator('.lp-home-assistant button');
       assert.ok(await home.isVisible());
+      await checkStudioHome();
       await checkLaunchpadChrome(page, language);
       assert.equal(await brand.getAttribute('aria-current'),'page');
       assert.ok(await ask.isDisabled());
@@ -1352,7 +1361,31 @@ try {
       await page.waitForFunction(()=>window.actions.some(([id,owner,targets])=>id==='studio.internalListBotChats' && targets.some(target=>target.uri.endsWith('/project'))));
       await page.locator('.lp-current-project',{hasText:language==='zh-cn'?'steamharness 助手':'steamharness assistant'}).waitFor();
       assert.equal(await page.evaluate(()=>window.openRequests.length),0);
+      assert.equal(await breadcrumb.textContent(),language==='zh-cn'?'工作台':'Workbench');
+      assert.equal(await projectTitle.getAttribute('aria-haspopup'),'menu');
+      for (const width of [viewport.width,375]) {
+        await page.setViewportSize({...viewport,width});
+        await page.mouse.move(0,200);
+        assert.ok(await breadcrumb.isVisible());
+        assert.ok(await projectTitle.locator('.codicon-chevron-down').isVisible());
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-project-title-'+width+'.png',proof))});
+        await projectTitle.click();
+        await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'存档对话':'Archive chats'}).waitFor();
+        assert.equal(await projectTitle.getAttribute('aria-expanded'),'true');
+        const box=await titleMenu.boundingBox(), anchor=await projectTitle.boundingBox();
+        assert.ok(box.y>=anchor.y+anchor.height-1 && box.x>=0 && box.x+box.width<=width+1);
+        assert.ok(anchor.x+anchor.width<=(await page.locator('.lp-window-actions').boundingBox()).x);
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-project-title-menu-'+width+'.png',proof))});
+        await page.keyboard.press('Escape');
+        await titleMenu.waitFor({state:'hidden'});
+        assert.equal(await projectTitle.getAttribute('aria-expanded'),'false');
+      }
+      await breadcrumb.click();
+      await page.locator('.lp-workbench-home').waitFor();
+      assert.ok(await projectTitle.isHidden());
+      await page.setViewportSize(viewport);
       await brand.click();
+      await checkStudioHome();
       await home.locator('.lp-home-store button').click();
       await page.locator('#lp-page-store').waitFor();
       await brand.press('Enter');
@@ -1375,6 +1408,18 @@ try {
         await page.keyboard.press('Escape');
       }
       assert.equal(await prompt.count(), 0);
+      await projectTitle.press('ArrowDown');
+      await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'固定项目':'Pin project',exact:true}).click({delay:150});
+      await page.locator('.lp-index-pinned .lp-index-row',{hasText:'Notes'}).waitFor();
+      assert.equal(await projectTitle.getAttribute('aria-expanded'),'false');
+      assert.ok(await projectTitle.evaluate(el=>el===document.activeElement));
+      await projectTitle.press('Enter');
+      assert.equal(await titleMenu.getByRole('menuitem',{name:/存档|Archive/}).count(),0);
+      await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'取消固定项目':'Unpin project',exact:true}).click({delay:150});
+      await page.locator('.lp-index-projects .lp-index-row',{hasText:'Notes'}).waitFor();
+      await breadcrumb.click();
+      await page.locator('.lp-workbench-home').waitFor();
+      assert.ok(await projectTitle.isHidden());
       await brand.click();
       await home.locator('.lp-home-workbench').click();
       const landing = page.locator('.lp-workbench-home');
