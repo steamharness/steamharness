@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -12,9 +12,14 @@ const { inspectProjectCli, resolveProjectCli, startProjectCli } = await import('
 const { RecoverableWebSession } = await import('../extensions/studio-workstation/src/workflow-session.ts');
 import { projectFrameHtml } from '../extensions/studio-workstation/src/workflow-webview.ts';
 
-async function fixture(t, version = '1.0.0', protocol = 1, fail = false, startupDelay = 0, assistantProtocol = 1, accountProtocol = 1, relatedProtocol = 1, systemAiProtocol = 2, userSettingsProtocol = 1, modelRequestProtocol = 0) {
+const directories = [];
+after(async () => {
+  for (const directory of directories) await fs.rm(directory, { recursive: true, force: true });
+});
+
+async function fixture(_t, version = '1.0.0', protocol = 1, fail = false, startupDelay = 0, assistantProtocol = 1, accountProtocol = 1, relatedProtocol = 1, systemAiProtocol = 2, userSettingsProtocol = 1, modelRequestProtocol = 0) {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'studio-project-cli-'));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  directories.push(directory);
   await fs.writeFile(path.join(directory, 'package.json'), '{"name":"user-project"}');
   const cli = path.join(directory, 'node_modules/@steamharness/cli');
   await fs.mkdir(path.join(cli, 'dist'), { recursive: true });
