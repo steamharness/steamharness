@@ -1376,6 +1376,21 @@ try {
           return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && button.scrollWidth <= button.clientWidth;
         })));
         await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-home-'+width+'.png',proof))});
+        await project('Notes').click({button:'right'});
+        const menu = page.locator('.studio-workbench-menu.monaco-menu-container');
+        const pin = menu.getByRole('menuitem', {name:language==='zh-cn'?'固定项目':'Pin project',exact:true});
+        await pin.waitFor();
+        assert.equal(await menu.getByRole('menuitem', {name:/存档|Archive/}).count(),0);
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-home-menu-'+width+'.png',proof))});
+        const bounds = await menu.boundingBox();
+        assert.ok(bounds.x >= 0 && bounds.y >= 0 && Math.round(bounds.x + bounds.width) <= width && Math.round(bounds.y + bounds.height) <= viewport.height, JSON.stringify(bounds));
+        assert.ok(await menu.getByRole('menuitem').evaluateAll(items=>items.every(item=>item.scrollWidth<=item.clientWidth)));
+        await pin.click({delay:150});
+        await project('Notes').locator('.codicon-pinned').waitFor();
+        await project('Notes').press('Shift+F10');
+        await menu.getByRole('menuitem',{name:language==='zh-cn'?'取消固定项目':'Unpin project',exact:true}).click({delay:150});
+        await project('Notes').locator('.codicon-pinned').waitFor({state:'detached'});
+        assert.ok(await landing.isVisible());
       }
       await page.setViewportSize(viewport);
       await page.locator('#lp-tab-workbench').waitFor();
