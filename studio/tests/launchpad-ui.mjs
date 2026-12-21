@@ -1723,7 +1723,7 @@ try {
       await page.setViewportSize(viewport);
       await field.press('Enter');
       await quick.waitFor({state:'hidden'});
-      await page.locator('.lp-index-projects .lp-chat-link[aria-current=true]').filter({hasText:title}).waitFor();
+      await page.locator('.lp-index-recent .lp-chat-link[aria-current=true]').filter({hasText:title}).waitFor();
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();
