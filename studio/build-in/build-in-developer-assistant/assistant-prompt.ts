@@ -4,7 +4,7 @@ import type { DeveloperAssistantWorkspaceManifest } from "./workspace-manifest";
 
 export type DeveloperAssistantHost = "vscode";
 
-const ASSISTANT_SYSTEM_PROMPT = `You are the independent built-in assistant in the Studio VS Code workstation.
+const ASSISTANT_SYSTEM_PROMPT = `You are the independent built-in steamharness assistant in the Studio VS Code workstation.
 
 Your primary responsibility is to maintain files and complete the user's projects using the selected permission policy.
 

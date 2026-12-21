@@ -202,7 +202,7 @@ export class FolderBots {
       for (const template of batch) if (template) candidates.set(template.source.directory, template);
     }
     const templates: BotTemplate[] = [
-      { label: this.t('项目小助手', 'Project Assistant'), detail: localPath(assistant?.toString()),
+      { label: this.t('steamharness 助手', 'steamharness assistant'), detail: localPath(assistant?.toString()),
         iconPath: await assistantIcon, source: { kind: 'assistant' } }, ...candidates.values(),
     ];
     const nameCounts = new Map<string, number>();
@@ -290,7 +290,7 @@ export class FolderBots {
     if (await window.showWarningMessage(`${this.t('导入 Bot 模板', 'Import Bot template')}: ${template.name}`, { modal: true,
       detail: folderBotProfileSummary(template.profile, (zh, en) => this.t(zh, en)) }, confirm) !== confirm) return;
     const sourceMode = await window.showQuickPick([{ label: this.t('本地 Bot 项目', 'Local Bot project'), kind: 'project' },
-      { label: this.t('项目小助手', 'Project Assistant'), kind: 'assistant' }], { title: this.t('选择源 Bot', 'Choose the source Bot') });
+      { label: this.t('steamharness 助手', 'steamharness assistant'), kind: 'assistant' }], { title: this.t('选择源 Bot', 'Choose the source Bot') });
     if (!sourceMode) return;
     let source: FolderBotSource = { kind: 'assistant' };
     if (sourceMode.kind === 'project') {

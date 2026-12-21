@@ -118,7 +118,7 @@ The current run resumes with its original arguments without replaying completed 
 
 If an Agent Bot has a switchable `plan` parameter and omits `conversation.userInput.effects`, approving a plan turns off Plan mode in the composer. Subsequent messages use Build. A custom `effects` array replaces this default. Include the `agent-plan-approval` rule from the example above to keep the automatic switch.
 
-Project Assistant defaults to Build and uses a single `/plan` toggle. Its `createInput` maps `paramValues.plan === "true"` to `agent: "plan"` and the footer displays "Plan mode"; executing it again restores Build and hides the notice. `/export` exports every message and execution record in the current session. `/compact` immediately runs Core Agent's real context summarization, displays running and completed or failed states, and persists the summary as the context for subsequent turns while retaining the original conversation body.
+steamharness assistant defaults to Build and uses a single `/plan` toggle. Its `createInput` maps `paramValues.plan === "true"` to `agent: "plan"` and the footer displays "Plan mode"; executing it again restores Build and hides the notice. `/export` exports every message and execution record in the current session. `/compact` immediately runs Core Agent's real context summarization, displays running and completed or failed states, and persists the summary as the context for subsequent turns while retaining the original conversation body.
 
 ## `ParamStatePatch`
 

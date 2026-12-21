@@ -378,7 +378,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const assertAssistantWorkspace = (assistant: NonNullable<Project['assistant']>): void => {
     const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file')
       .map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name }));
-    if (!assistantWorkspaceAvailable(assistant, folders)) { throw new Error(t("Assistant workspace is no longer available.")); }
+    if (!assistantWorkspaceAvailable(assistant, folders)) { throw new Error(t("steamharness assistant workspace is no longer available.")); }
   };
   const prepareRuntime = createImportRuntimePreparer();
   const prepareDownloadedProject: NonNullable<Launcher['prepareDownloadedProject']> = async (project, signal, log) => {

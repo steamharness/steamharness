@@ -53,9 +53,9 @@ Use a matching host and rebuild older releases from source. Corrupt payloads and
 
 In Studio, click **Run (Release Mode)** beside the Run button. Studio saves the project files, builds the release, and opens a new window rooted at the release run directory with the selected entry. That entry must be included in the release configuration.
 
-Release windows start in the Steam layout and show project loading progress without passing through IDE mode or opening Assistant. The main project stays in the primary area. Restoring a tools tab for the same project does not make startup or retries use that tab.
+Release windows start in the Steam layout and show project loading progress without passing through IDE mode or opening steamharness assistant. The main project stays in the primary area. Restoring a tools tab for the same project does not make startup or retries use that tab.
 
-The release window shows the aggregate project's logo and name in the upper left, stays in Steam mode, and omits Editor and Assistant from the tools area. Tools start collapsed when entering Steam mode or reopening a window. Click **Show Tools** in the upper right to expand the area with its saved tabs and width.
+The release window shows the aggregate project's logo and name in the upper left, stays in Steam mode, and omits Editor and steamharness assistant from the tools area. Tools start collapsed when entering Steam mode or reopening a window. Click **Show Tools** in the upper right to expand the area with its saved tabs and width.
 
 Source windows show the version declared in source. Opening a release project shows its installed version and checks for upgrades.
 
@@ -91,7 +91,7 @@ CLI Web and Studio can display inline images in run results. Click an image to e
 
 Use [workspace commands](/en/cli/server-workspace) to package locally, manage the account connection, and transfer runtime files.
 
-Kanban cards in assistant replies preview their saved project, entry and configuration, keeping the owning host's entry prefix in resource URLs. Studio's `get_kanban_diagnostics` covers both open workspace boards and assistant cards, returning page instances, configuration identity and the latest 50 requests; `previews` identifies card sources. Use the current `instanceId` and `configurationId` to call page methods explicitly declared `readOnly: true` and verify actual state such as image readiness.
+Kanban cards in steamharness assistant replies preview their saved project, entry and configuration, keeping the owning host's entry prefix in resource URLs. Studio's `get_kanban_diagnostics` covers both open workspace boards and steamharness assistant cards, returning page instances, configuration identity and the latest 50 requests; `previews` identifies card sources. Use the current `instanceId` and `configurationId` to call page methods explicitly declared `readOnly: true` and verify actual state such as image readiness.
 
 Closing or refreshing a card invalidates its old instance; missing live instances do not prove successful rendering. File bridge reads allow up to 120 seconds without an earlier transport timeout; reads exceeding that limit still require investigation of the file path.
 

@@ -301,7 +301,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const builtinBuilds = URI.joinPath(userHome, '.steamharness', 'accounts', 'local', 'projects', builtinProjectId, 'builds');
   const builtinUri = URI.joinPath(builtinBuilds, 'a'.repeat(24), 'project');
   const builtin = { uri: builtinUri.toString(), path: builtinUri.fsPath, kind: 'folder', distribution: 'release', projectType: 'bot',
-    projectId: builtinProjectId, name: zh ? '小助手' : 'Project Assistant' };
+    projectId: builtinProjectId, name: zh ? 'steamharness 助手' : 'steamharness assistant' };
   window.seedBuiltinHistory = () => {
     window.builtinErrors = [];
     recent.workspaces.unshift({ folderUri: builtinUri }, { folderUri: URI.joinPath(builtinBuilds, 'b'.repeat(24)) });
@@ -878,7 +878,7 @@ async function checkIndexPinOverlay(page, row) {
 
 async function checkBuiltinProjects(page, language, screenshot) {
   const t = (en, zh) => language === 'zh-cn' ? zh : en;
-  const name = t('Project Assistant', '小助手');
+  const name = t('steamharness assistant', 'steamharness 助手');
   const library = page.locator('#lp-page-library');
   const path = await page.evaluate(() => { const value = window.seedBuiltinHistory(); window.activateProjects(); return value; });
   const index = library.getByRole('region', { name: t('Built-in projects', '内置项目'), exact: true });
@@ -1298,7 +1298,7 @@ try {
       await ask.click();
       await workbench.waitFor();
       await page.waitForFunction(()=>window.actions.some(([id,owner,targets])=>id==='studio.internalListBotChats' && targets.some(target=>target.uri.endsWith('/project'))));
-      await page.locator('.lp-current-project',{hasText:language==='zh-cn'?'小助手':'Project Assistant'}).waitFor();
+      await page.locator('.lp-current-project',{hasText:language==='zh-cn'?'steamharness 助手':'steamharness assistant'}).waitFor();
       assert.equal(await page.evaluate(()=>window.openRequests.length),0);
       await brand.click();
       await home.locator('.lp-home-store button').click();

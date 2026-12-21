@@ -488,7 +488,7 @@ test('entries opened from Assistant activate distinct project tabs while retaini
   await f.workspace.openTool('assistant');
   const assistant = f.parts.get('assistant').activeGroup.activeEditor;
   const entries = [];
-  for (const name of ['Project Assistant', 'Studio Control', 'Project Assistant']) {
+  for (const name of ['steamharness assistant', 'Studio Control', 'steamharness assistant']) {
     const entry = new WebviewInput(name, 'studio-assistant:%2Fworkspace');
     entry.webview.providedViewType = 'studio.projectTool';
     entries.push(entry);

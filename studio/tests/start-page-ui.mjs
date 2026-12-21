@@ -276,7 +276,7 @@ for (const language of ['en', 'zh-cn']) {
         elements.every(element => getComputedStyle(element).animationName === 'none')), true);
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       await page.setViewportSize({ width: 1440, height: 1000 });
-      const samples = language === 'en' ? ['Project Assistant', 'Data API', 'Map 2D'] : ['项目助手', '数据接口', '地图看板'];
+      const samples = language === 'en' ? ['steamharness assistant', 'Data API', 'Map 2D'] : ['steamharness 助手', '数据接口', '地图看板'];
       await page.evaluate(state => {
         const fixture = globalThis.studioStartLoadingTest;
         fixture.service.state = state; fixture.change.fire();

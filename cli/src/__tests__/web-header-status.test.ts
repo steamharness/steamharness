@@ -78,7 +78,7 @@ async function renderConversation() {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
   vi.stubGlobal('cancelAnimationFrame', () => {});
   document.body.innerHTML = '<div id="app"></div>'; await import('../web/ui/main');
-  const project: Project = { id: 'header', uri: 'studio-assistant:workspace', folderPath: '/assistant', name: 'Project Assistant', projectType: 'bot', fields: [], entrypoints: [],
+  const project: Project = { id: 'header', uri: 'studio-assistant:workspace', folderPath: '/assistant', name: 'steamharness assistant', projectType: 'bot', fields: [], entrypoints: [],
     entryId: 'main', aggregateName: 'Test', defaultEntry: 'main', entryRoot: '/assistant', entries: [],
     assistant: { workdir: '/workspace', roots: [{ uri: 'file:///workspace', folderPath: '/workspace', name: 'steamharness-lol' }] } };
   const sessions: ConversationSession[] = [
@@ -96,18 +96,18 @@ async function renderConversation() {
 it('groups the assistant name and running count beside the workspace while preserving the conversation title', async () => {
   const { project, sessions, emit } = await renderConversation();
   const identity = document.querySelector<HTMLElement>('#project-identity')!, counter = document.querySelector<HTMLElement>('#running-count')!;
-  expect(identity.textContent).toBe('steamharness-lol(Project Assistant)');
+  expect(identity.textContent).toBe('steamharness-lol(steamharness assistant)');
   expect(identity.title).toBe(identity.textContent); expect(identity.hidden).toBe(false);
   expect(identity.nextElementSibling).toBe(counter); expect(counter.textContent).toBe('2');
   expect(document.querySelector('#conversation-title')!.textContent).toBe('Find game information');
   expect(document.querySelector('.toolbar-actions')!.contains(counter)).toBe(false);
   const glyph = counter.firstElementChild;
   project.assistant!.roots[0].name = 'Another workspace'; sessions[1].activeRunId = undefined; emit();
-  expect(identity.textContent).toBe('Another workspace(Project Assistant)');
+  expect(identity.textContent).toBe('Another workspace(steamharness assistant)');
   expect(counter.textContent).toBe('1'); expect(counter.firstElementChild).toBe(glyph);
   sessions[0].activeRunId = undefined; emit(); expect(counter.hidden).toBe(true);
   sessions[0].messages = []; emit();
-  expect(identity.hidden).toBe(false); expect(identity.textContent).toBe('Another workspace(Project Assistant)');
+  expect(identity.hidden).toBe(false); expect(identity.textContent).toBe('Another workspace(steamharness assistant)');
   project.assistant = undefined; project.name = 'Regular Bot'; emit();
   expect(identity.hidden).toBe(true); expect(document.querySelector('#conversation-title')!.textContent).toBe('Regular Bot');
   sessions[0].messages = [{ id: 'new', role: 'user', content: 'New message' }]; emit();

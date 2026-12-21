@@ -201,7 +201,7 @@
                     "items": []
                   },
                   {
-                    "label": "开发者小助手",
+                    "label": "steamharness 助手",
                     "path": "guides/releases/builtin-developer-assistant",
                     "items": []
                   },
@@ -408,7 +408,7 @@
                     "items": []
                   },
                   {
-                    "label": "Developer Assistant",
+                    "label": "steamharness assistant",
                     "path": "en/guides/releases/builtin-developer-assistant",
                     "items": []
                   },

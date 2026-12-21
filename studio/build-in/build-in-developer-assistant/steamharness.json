@@ -1,11 +1,11 @@
 {
   "id": "a3aca697-b086-459b-84e4-d357ad2d9fb2",
-  "name": "Project Assistant",
+  "name": "steamharness assistant",
   "version": "0.1.9",
   "projectInfo": {
     "localizedNames": {
-      "zh-CN": "小助手",
-      "en": "Project Assistant"
+      "zh-CN": "steamharness 助手",
+      "en": "steamharness assistant"
     },
     "declarations": [
       "multilingual"
@@ -29,7 +29,7 @@
       "entryId": "main",
       "type": "bot",
       "folderContext": true,
-      "name": "Project Assistant",
+      "name": "steamharness assistant",
       "root": ".",
       "entry": "index.ts",
       "configuration": "configuration.json"

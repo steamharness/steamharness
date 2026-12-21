@@ -15,7 +15,7 @@ for (const language of ['en', 'zh-cn']) {
     const button = document.querySelector('button');
     button.textContent = bundle['Retry'];
     button.dataset.busyLabel = bundle['Retrying...'];
-    button.dataset.busyStatus = bundle['Retrying Assistant...'];
+    button.dataset.busyStatus = bundle['Retrying steamharness assistant...'];
     window.acquireVsCodeApi = () => ({ postMessage: message => posted.push(message) });
     window.eval(compiled.outputFiles[0].text);
     button.click();
@@ -23,7 +23,7 @@ for (const language of ['en', 'zh-cn']) {
     assert.equal(button.textContent, bundle['Retrying...']);
     assert.equal(button.getAttribute('aria-busy'), 'true');
     assert.equal(document.querySelector('[role="status"]').getAttribute('aria-busy'), 'true');
-    assert.equal(document.getElementById('assistant-status').textContent, bundle['Retrying Assistant...']);
+    assert.equal(document.getElementById('assistant-status').textContent, bundle['Retrying steamharness assistant...']);
     assert.deepEqual(posted.map(message => message.type), ['assistant-retry']);
     button.click(); button.onclick();
     assert.equal(posted.length, 1);

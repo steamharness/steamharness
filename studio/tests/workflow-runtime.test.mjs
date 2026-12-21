@@ -41,7 +41,7 @@ async function fixture(t, version = '1.0.0', protocol = 1, fail = false, startup
         const message=JSON.parse(line);
         if(message.type==='configure') {
           configuration=message;
-          if(args.includes('--inspect')) { console.log(JSON.stringify({assistantProtocolVersion:${assistantProtocol},projects:[{id:assistantId,name:'Project Assistant',folderPath:message.assistantProjectDir,projectType:'bot',entryId:'main',defaultEntry:'main',entries:[{entryId:'main',name:'Main',type:'bot',root:'.',entry:'index.ts'}],fields:[],entrypoints:[],tools:[{name:'skill'}]}],errors:[]}));input.close();process.stdin.pause();return; }
+          if(args.includes('--inspect')) { console.log(JSON.stringify({assistantProtocolVersion:${assistantProtocol},projects:[{id:assistantId,name:'steamharness assistant',folderPath:message.assistantProjectDir,projectType:'bot',entryId:'main',defaultEntry:'main',entries:[{entryId:'main',name:'Main',type:'bot',root:'.',entry:'index.ts'}],fields:[],entrypoints:[],tools:[{name:'skill'}]}],errors:[]}));input.close();process.stdin.pause();return; }
           authenticate(message);
           if(${fail}) {console.error(process.env.STEAMHARNESS_STUDIO_CONTROL_BRIDGE_TOKEN);process.exit(1);}
           const studioControl={hasUrl:!!process.env.STEAMHARNESS_STUDIO_CONTROL_BRIDGE_URL,hasToken:!!process.env.STEAMHARNESS_STUDIO_CONTROL_BRIDGE_TOKEN,mcpServer:process.env.STEAMHARNESS_STUDIO_CONTROL_MCP_SERVER??null,permissionPolicy:process.env.STEAMHARNESS_STUDIO_CONTROL_PERMISSION_POLICY??null};
@@ -58,7 +58,7 @@ async function fixture(t, version = '1.0.0', protocol = 1, fail = false, startup
             }
             response.end(JSON.stringify({configuration,effectiveConnection,args,pid:process.pid,authMessages,userSettingsMessages,studioControl,credentialReplies,runtimeHost:process.env.STEAMHARNESS_WEB_HOST}));
           });
-          setTimeout(()=>server.listen(Number(args[args.indexOf('--port')+1]??0),'127.0.0.1',()=>console.log(JSON.stringify({type:'ready',protocolVersion:1,localStorageVersion:2,hostProtocolVersion:${protocol},accountProtocolVersion:${accountProtocol},systemAiConnectionProtocolVersion:${systemAiProtocol},entriesProtocolVersion:${relatedProtocol},userSettingsProtocolVersion:${userSettingsProtocol},traceModelRequestProtocolVersion:${modelRequestProtocol},assistantProtocolVersion:${assistantProtocol},botCredentialProtocolVersion:configuration.backgroundBotCredentials?1:undefined,url:'http://127.0.0.1:'+server.address().port+'/entries/main/#session='+'a'.repeat(64),project:{id:message.assistantProjectDir?assistantId:'user',name:message.assistantProjectDir?'Project Assistant':version,projectType:'bot',entryId:'main',defaultEntry:'main',entries:[{entryId:'main',name:'Main',type:'bot',root:'.',entry:'index.ts'}]},runtime:{harnessVersion:version,harnessPath:process.cwd()+'/node_modules/steamharness/dist/index.js'}}))),${startupDelay});
+          setTimeout(()=>server.listen(Number(args[args.indexOf('--port')+1]??0),'127.0.0.1',()=>console.log(JSON.stringify({type:'ready',protocolVersion:1,localStorageVersion:2,hostProtocolVersion:${protocol},accountProtocolVersion:${accountProtocol},systemAiConnectionProtocolVersion:${systemAiProtocol},entriesProtocolVersion:${relatedProtocol},userSettingsProtocolVersion:${userSettingsProtocol},traceModelRequestProtocolVersion:${modelRequestProtocol},assistantProtocolVersion:${assistantProtocol},botCredentialProtocolVersion:configuration.backgroundBotCredentials?1:undefined,url:'http://127.0.0.1:'+server.address().port+'/entries/main/#session='+'a'.repeat(64),project:{id:message.assistantProjectDir?assistantId:'user',name:message.assistantProjectDir?'steamharness assistant':version,projectType:'bot',entryId:'main',defaultEntry:'main',entries:[{entryId:'main',name:'Main',type:'bot',root:'.',entry:'index.ts'}]},runtime:{harnessVersion:version,harnessPath:process.cwd()+'/node_modules/steamharness/dist/index.js'}}))),${startupDelay});
         } else if(message.type==='auth') {authMessages++;authenticate(message);configuration.connection=message.connection;configuration.systemAiConnection=message.systemAiConnection;}
         else if(message.type==='resource-projects') {configuration.resourceProjects=message.resourceProjects;}
         else if(message.type==='user-settings') {if(${userSettingsProtocol}!==1) process.exit(31);userSettingsMessages++;configuration.userSettings=message.userSettings;}
@@ -212,14 +212,14 @@ test('the independent assistant launches its own CLI and Core in its own workspa
   const assistantProjectDir = first.directory;
   const assistant = { standalone: true, workdir, roots: [{ uri: `file://${workdir}`, folderPath: workdir, name: 'Assistant' }] };
   const inspected = await inspectProjectCli(assistantProjectDir, process.execPath, undefined, assistantProjectDir, assistant);
-  assert.equal(inspected.projects[0].name, 'Project Assistant');
+  assert.equal(inspected.projects[0].name, 'steamharness assistant');
   assert.equal(inspected.projects[0].folderPath, assistantProjectDir);
   assert.ok(inspected.projects[0].tools.some(tool => tool.name === 'skill'));
   const session = await startProjectCli({ ...first.options, surface: 'assistant', assistantProjectDir, assistant,
     expectedProjectId: 'a3aca697-b086-459b-84e4-d357ad2d9fb2' });
   t.after(() => session.close());
   const result = await fetch(new URL(session.ready.url).origin).then(response => response.json());
-  assert.equal(session.ready.project.name, 'Project Assistant');
+  assert.equal(session.ready.project.name, 'steamharness assistant');
   assert.equal(path.normalize(session.ready.runtime.harnessPath), path.join(await fs.realpath(first.directory), 'node_modules/steamharness/dist/index.js'));
   assert.notEqual(session.ready.runtime.harnessVersion, (await inspectProjectCli(second.directory, process.execPath)).projects[0].name);
   assert.equal(result.args[result.args.indexOf('web') + 1], assistantProjectDir);

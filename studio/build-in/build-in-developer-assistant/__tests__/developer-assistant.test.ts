@@ -21,7 +21,7 @@ const CONTROL_TOOL_NAMES = ["workflow-studio_get_configurations", "workflow-stud
 const SESSION_TOOL_NAMES = ["tool_search", "codemode", "update_plan", "subagent"];
 const EXPECTED_TOOL_NAMES = [...SESSION_TOOL_NAMES, ...CONTROL_TOOL_NAMES, ...CORE_TOOL_NAMES, ...CODING_TOOL_NAMES];
 
-describe("developer assistant workflow", () => {
+describe("steamharness assistant workflow", () => {
   it("keeps its distributed identity", async () => {
     const manifest = JSON.parse(await readFile(path.join(projectDir, "steamharness.json"), "utf8"));
     expect(manifest.id).toBe("a3aca697-b086-459b-84e4-d357ad2d9fb2");

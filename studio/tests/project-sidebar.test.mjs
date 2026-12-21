@@ -195,7 +195,7 @@ test('an ordinary workspace named like a Bot keeps its default assistant', async
   f.vscode.workspace.workspaceFile = f.vscode.Uri.file(path.join(tmpdir(), 'folder-bots', `${projectId}.code-workspace`));
   await activateServices({ context: { subscriptions }, vscode: f.vscode, sidebar: f.sidebar, output: f.output });
   await f.start();
-  assert.deepEqual(f.tabs.at(-1).map(tab => tab.title), ['Project Assistant', 'Chat']);
+  assert.deepEqual(f.tabs.at(-1).map(tab => tab.title), ['steamharness assistant', 'Chat']);
 });
 
 test('an exclusive workspace shows only its project and stops its mount on invalidation', async t => {

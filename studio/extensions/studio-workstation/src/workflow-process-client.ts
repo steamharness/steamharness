@@ -143,7 +143,7 @@ export class ProjectProcessManager {
     const connection = await this.connect(signal, value => { if (value.type === 'ok') { reply?.(value); done(); } }, start);
     if (!connection) return;
     const { socket, runtimeHold } = connection;
-    // An older manager may outlive the Studio window. Its broad hold would stop the Assistant.
+    // An older manager may outlive the Studio window. Its broad hold would stop the steamharness assistant.
     if ((frame.type === 'hold-runtime' && !runtimeHold) || (frame.type === 'hold-store' && !connection.storeHold)) {
       socket.end();
       throw new Error(t('An older Studio project manager is still running. Reopen Studio after it exits.'));

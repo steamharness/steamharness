@@ -346,8 +346,8 @@ it('renders current reference labels while preserving raw history, code, links a
   expect(document.querySelector('.message.assistant code')?.textContent).toBe('@bot:executor');
   expect(document.querySelector('.message.assistant a')?.getAttribute('href')).toBe('https://example.com/@bot:executor');
   f.input.value = '未发送草稿'; f.input.dispatchEvent(new Event('input', { bubbles: true })); f.input.setSelectionRange(1, 3);
-  f.receive([entry], entry.id, { readOnly: false }, ui('执行小助手'));
-  expect(question.textContent).toBe('@执行小助手 你好，@bot:missing');
+  f.receive([entry], entry.id, { readOnly: false }, ui('执行助手'));
+  expect(question.textContent).toBe('@执行助手 你好，@bot:missing');
   expect(f.input.value).toBe('未发送草稿'); expect(f.input.selectionStart).toBe(1); expect(f.input.selectionEnd).toBe(3);
   expect(entry.messages[0]!.content).toBe('@bot:executor 你好，@bot:missing');
 });

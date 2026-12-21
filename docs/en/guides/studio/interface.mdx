@@ -55,7 +55,7 @@ Right-click an item to copy its path. For local files in the desktop app, you ca
 
 | Action | Result |
 | --- | --- |
-| Upper tabs | Switch terminal, browser, information, assistant, version, or trace tools |
+| Upper tabs | Switch terminal, browser, information, steamharness assistant, version, or trace tools |
 | Lower **+** | Create another instance of the current tool |
 | Close a terminal instance | End that terminal session |
 | Close the terminal tool tab | Hide the tool; existing sessions remain available, including in IDE |
@@ -69,7 +69,7 @@ Switching or hiding tools preserves unsaved files. Closing files or the editor t
 
 Project pages handle keys first; unhandled keys use Studio's bindings, including custom chords. Editing, copy/paste, and composition input stay inside project fields. A Kanban shortcut can call `event.preventDefault()` to prevent the host binding from also firing.
 
-Local paths in Agent replies are clickable, including spaces, Chinese characters, Windows paths, and `file://` links. Add `:line:column` or `#LlineCcolumn` to locate source. Relative project paths resolve from the aggregate root; assistant paths resolve from its bound working directory.
+Local paths in Agent replies are clickable, including spaces, Chinese characters, Windows paths, and `file://` links. Add `:line:column` or `#LlineCcolumn` to locate source. Relative project paths resolve from the aggregate root; steamharness assistant paths resolve from its bound working directory.
 
 Web links open in the browser; document files use document previews. Missing files report an error. A file tab can copy its path or reveal it in the system file manager.
 

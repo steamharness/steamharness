@@ -32,7 +32,7 @@ export function verifyAssistantStoreTools(inventory, main, control) {
     const tools = main?.tools?.filter(tool => tool.name === `workflow-studio_${name}`);
     if (tools?.length !== 1 || !tools[0].enabled || tools[0].autoApprove !== autoApprove
       || control?.entrypoints?.filter(entry => entry.id === name).length !== 1) {
-      throw new Error(`Missing or misconfigured Assistant Store tool: ${name}`);
+      throw new Error(`Missing or misconfigured steamharness assistant Store tool: ${name}`);
     }
   }
 }

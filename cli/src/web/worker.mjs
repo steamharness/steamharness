@@ -232,7 +232,7 @@ try {
     if (request.project.assistant) {
       const assistant = request.project.assistant;
       const primary = assistant.roots.find(root => root.folderPath === assistant.workdir);
-      if (!primary) { throw new Error('Assistant working directory is not an opened workspace folder.'); }
+      if (!primary) { throw new Error('steamharness assistant working directory is not an opened workspace folder.'); }
       await mkdir(dataDir, { recursive: true });
       assistantScopeDirectory = await createTempDirectory(dataDir, 'scope-');
       const manifestPath = path.join(assistantScopeDirectory, 'workspace.json');

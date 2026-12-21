@@ -45,7 +45,7 @@ Slash 的单选每个选项产生一条命令，`command` 默认取 `value`；bo
 
 Conversation 的 `commands` 是 `conversation.commands` 中的静态执行命令数组，与参数共用 `/` 菜单。每项声明 `command`、`label`、可选 `description` / `localizedLabel` / `localizedDescription` 和 `action`。`action.kind: "prompt"` 把 `text` 作为独立回合交给项目执行；`action.kind: "export"` 下载当前会话全部记录并在正文保存结果。命令名与所有参数命令唯一，不能带 `/`。单独输入 `/` 显示全部命令，其他草稿与附件保留。
 
-标准输入框外底部的纯文字通过静态 `conversation.footer` 数组声明，每项二选一 `{ text, localizedText? }` 或 `{ param }`，可设置 `when: { param, value }`。参数项显示当前选项标签或原值；隐藏的引用参数和不匹配条件不展示，翻译缺失回退到 `text`，内容不解析 HTML/Markdown。小助手默认 Build，使用 boolean `/plan` 开关控制 Plan，并通过 `when: { param: "plan", value: "true" }` 显示“Plan 模式”；再次执行同一命令恢复默认。`/export` 导出完整会话，`/compact` 立即总结真实上下文并展示执行中、完成或失败，摘要供后续回合使用，原正文保留。
+标准输入框外底部的纯文字通过静态 `conversation.footer` 数组声明，每项二选一 `{ text, localizedText? }` 或 `{ param }`，可设置 `when: { param, value }`。参数项显示当前选项标签或原值；隐藏的引用参数和不匹配条件不展示，翻译缺失回退到 `text`，内容不解析 HTML/Markdown。steamharness 助手默认 Build，使用 boolean `/plan` 开关控制 Plan，并通过 `when: { param: "plan", value: "true" }` 显示“Plan 模式”；再次执行同一命令恢复默认。`/export` 导出完整会话，`/compact` 立即总结真实上下文并展示执行中、完成或失败，摘要供后续回合使用，原正文保留。
 
 `resolveParams` 按展平字段名联动。初始化以及主表单或任一动作入口的 Form 字段变化都会触发；若主输入内容也影响选项，才给相关字段加 `resolveOnInput: true`。隐藏字段不自动清值，需要同时返回 `{ visible: false, value: null }`。Conversation 的动作值按会话恢复；Mode 不依赖参数名特例。
 

@@ -403,7 +403,7 @@ Local CLI `debug-node` uses the selected entrypoint registry to debug one node. 
 
 Each entry can configure `projectCard.icon`, `iconColor` and `iconBackgroundColor`, using `#RRGGBB` colors. Omitted properties use entry type defaults and do not inherit the root avatar. Entry lists carry these icons to window panels, tabs, Server and Store. The root `steamharness.json.projectCard` identifies the aggregate. Only root `steamharness.json.version` owns a version; entry declarations reject `version`.
 
-When you ask the Studio assistant to create a project, it chooses an icon and colors to match the project's purpose. A single entry shares the project avatar. Multiple entries get distinct avatars based on their roles. You can also specify an icon and colors in your request.
+When you ask the steamharness assistant to create a project, it chooses an icon and colors to match the project's purpose. A single entry shares the project avatar. Multiple entries get distinct avatars based on their roles. You can also specify an icon and colors in your request.
 
 Paths must stay inside the aggregate directory and cannot contain `..`, absolute paths or host data directories. Static analysis scans each registered entry independently, allowing different executors in one aggregate. Each Workflow or Bot executor must match its registered type; Kanban points to built HTML. Only the root owns the SteamHarness identity. Child directories retain ordinary npm packages and dependencies.
 

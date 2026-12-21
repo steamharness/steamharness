@@ -721,7 +721,7 @@ export default executor;`);
       await shot('sidebar-open');
       if (sidebarTabsOnly) {
         const labels = language === 'en' ? ['Preview', 'Output', 'Changes', 'History', 'Activity', 'Diagnostics'] : ['文档预览', '输出', '更改', '历史记录', '动态', '诊断'];
-        await call({ action: 'sidebarTabs', assistant: language === 'en' ? 'Project Assistant' : '项目助手', labels });
+        await call({ action: 'sidebarTabs', assistant: language === 'en' ? 'steamharness assistant' : 'steamharness 助手', labels });
         const row = aux.locator(':scope > .title.has-composite-bar');
         const bar = row.locator('.composite-bar-container');
         const active = bar.locator('.action-item.checked');

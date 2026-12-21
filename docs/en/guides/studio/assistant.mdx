@@ -1,15 +1,15 @@
 ---
-title: "Assistant and durable tasks"
+title: "steamharness assistant and durable tasks"
 description: "Use project skills, Studio tools, child tasks, and conversation recovery."
 ---
 
-# Assistant and durable tasks
+# steamharness assistant and durable tasks
 
-The Studio assistant works on code and project tasks in a dedicated working directory. It ships as a built-in project with a fixed identity. Server-provided models still require account authorization.
+The steamharness assistant works on code and project tasks in a dedicated working directory. It ships as a built-in project with a fixed identity. Server-provided models still require account authorization.
 
 ## Start a task
 
-1. Open the assistant and check its working directory and model.
+1. Open the steamharness assistant and check its working directory and model.
 2. Inspect **Permission** and enter a concrete task.
 3. Review the tool and arguments when an action requires approval.
 4. Use Trace to inspect tasks, plans, records, and usage.
@@ -31,7 +31,7 @@ Local file and folder references continue to open as file paths. To make the dis
 
 Open **Project information → Skills** to inspect names, counts, and sources. Select a skill to preview its `SKILL.md` and Markdown source without editing.
 
-The assistant reads guides through the `skill` tool rather than installing them globally:
+The steamharness assistant reads guides through the `skill` tool rather than installing them globally:
 
 ```json
 {"action":"list"}
@@ -47,51 +47,51 @@ Type `@skill:` in a Bot's composer to choose a project skill. Select `@skill:pro
 
 ## Control Studio
 
-The assistant project contains a default `main` Bot and a `studio-control` Workflow, installed together with shared dependencies. It connects through `mcp --entry studio-control` on demand. You can also open the assistant project root and run that entry directly.
+The steamharness assistant project contains a default `main` Bot and a `studio-control` Workflow, installed together with shared dependencies. It connects through `mcp --entry studio-control` on demand. You can also open the steamharness assistant project root and run that entry directly.
 
 | Tool area | Capabilities |
 | --- | --- |
 | Workspace and diagnostics | Read editor state, entries, errors, and warnings |
 | Files | Open a file at a line and column |
-| Views | Open terminal, files, search, source control, or the assistant |
+| Views | Open terminal, files, search, source control, or the steamharness assistant |
 | Appearance | Switch to an installed theme |
 
-In Plan mode, Project Assistant can only query Studio Control for state, entries, diagnostics, configurations and Store information. State, entry and diagnostic queries are approved by default. After you approve the plan, it switches to Build and follows tool permissions for actions such as importing a project or editing configurations. Opening a terminal does not run a command.
+In Plan mode, steamharness assistant can only query Studio Control for state, entries, diagnostics, configurations and Store information. State, entry and diagnostic queries are approved by default. After you approve the plan, it switches to Build and follows tool permissions for actions such as importing a project or editing configurations. Opening a terminal does not run a command.
 
-When you launch the Studio-managed assistant on its own, its terminal and relative file paths start in your account's project ID directory. After `bash` writes `plan.md`, ask the assistant to open `plan.md` by name. Entry queries still read the current build's manifest. An assistant bound to a folder uses that folder instead.
+When you launch the Studio-managed steamharness assistant on its own, its terminal and relative file paths start in your account's project ID directory. After `bash` writes `plan.md`, ask the steamharness assistant to open `plan.md` by name. Entry queries still read the current build's manifest. A steamharness assistant bound to a folder uses that folder instead.
 
 Control requires a Node extension host. Closing the conversation, removing the workspace, or revoking trust invalidates the connection. The `studio-control` subdirectory is not a standalone project. It does not provide the old Desktop Dock, updater, or login-start controls.
 
 ## Preview and import local projects
 
-When you ask the assistant to create a project, it starts from a Studio starter template and then makes your requested changes. Projects go in `~/Documents/steamharness-projects/<project-name>` by default, outside the assistant's account data. You can specify another existing parent folder. The assistant won't overwrite an existing folder.
+When you ask the steamharness assistant to create a project, it starts from a Studio starter template and then makes your requested changes. Projects go in `~/Documents/steamharness-projects/<project-name>` by default, outside the steamharness assistant's account data. You can specify another existing parent folder. The steamharness assistant won't overwrite an existing folder.
 
 With workspace permissions, choose a destination inside an authorized workspace. Read-only and Plan modes do not allow project creation. You can preview a new Kanban project in the current conversation without adding it to your library.
 
-To keep the project in your library, say “Import the Kanban project you just created into Studio.” The assistant verifies the directory and project ID before adding the source project to your current library. Importing does not install dependencies or run the project. Read-only mode does not allow imports.
+To keep the project in your library, say “Import the Kanban project you just created into Studio.” The steamharness assistant verifies the directory and project ID before adding the source project to your current library. Importing does not install dependencies or run the project. Read-only mode does not allow imports.
 
 In Steam mode, select **Open Other Project**, then choose the project and entry to open in a tab in the current window. The list includes new imports and local Store installations. If the picker was already open, reopen it to see the latest list.
 
 ## Find, download, and update Store projects
 
-Ask the assistant, “Find a meeting notes Bot in the Store and show me the available versions.” You can browse public listings without signing in. Sign in to Studio to see releases, download a project, or update an installation. Read-only mode allows queries only.
+Ask the steamharness assistant, “Find a meeting notes Bot in the Store and show me the available versions.” You can browse public listings without signing in. Sign in to Studio to see releases, download a project, or update an installation. Read-only mode allows queries only.
 
 - **Download**: Name the project and version, for example, “Download version 1.2.0 of this Bot.” The default is the currently listed version. Once you confirm the destination, Studio creates a new instance and adds it to your library.
 - **Update**: Specify the installation directory, for example, “Check `./meeting-notes` for updates and install the newer version.” Studio asks before closing and replacing the selected installation. It keeps the project ID and run history and leaves other copies alone.
 
 ## Submit a project for Store review
 
-Sign in with an account that can publish to the Store. Save the source project's `steamharness.json`, then tell the assistant which project to submit. For example, “Submit this project for Store review.”
+Sign in with an account that can publish to the Store. Save the source project's `steamharness.json`, then tell the steamharness assistant which project to submit. For example, “Submit this project for Store review.”
 
-With **Auto approve**, the assistant proceeds directly. If approval is required, you approve the tool call in the conversation without a separate Store dialog. To review the description first, say “Prepare a draft, but don't submit it yet.”
+With **Auto approve**, the steamharness assistant proceeds directly. If approval is required, you approve the tool call in the conversation without a separate Store dialog. To review the description first, say “Prepare a draft, but don't submit it yet.”
 
 1. On the first application, Studio writes the Store entry ID to the project manifest.
-2. The assistant saves the listing information and uploads the code using the version in the manifest. Both reviews can run in parallel. If a reviewer requests changes, revise and resubmit just that part.
-3. When both reviews pass, the assistant notifies you in Studio. Select **Go to Console**, check the name and version, then select **Confirm listing**. You take this step even with Auto approve enabled.
+2. The steamharness assistant saves the listing information and uploads the code using the version in the manifest. Both reviews can run in parallel. If a reviewer requests changes, revise and resubmit just that part.
+3. When both reviews pass, the steamharness assistant notifies you in Studio. Select **Go to Console**, check the name and version, then select **Confirm listing**. You take this step even with Auto approve enabled.
 
 Ask “What's the review status of this project?” to check progress. Until you confirm, a new project stays private and an existing listing keeps its previous information and version. If Studio was closed during review, reopen it and sign in with the same account to receive the reminder.
 
-After unlisting, submit the code for review again even if the previous review still shows “Approved.” To reuse a published version number, you need the exact original archive. If the archive has changed, update the version in the manifest before asking the assistant to submit it.
+After unlisting, submit the code for review again even if the previous review still shows “Approved.” To reuse a published version number, you need the exact original archive. If the archive has changed, update the version in the manifest before asking the steamharness assistant to submit it.
 
 ## Diagnose a Kanban page
 

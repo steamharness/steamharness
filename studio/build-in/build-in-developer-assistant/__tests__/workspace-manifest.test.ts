@@ -16,7 +16,7 @@ afterEach(async () => {
   )));
 });
 
-describe("developer assistant workspace manifest", () => {
+describe("steamharness assistant workspace manifest", () => {
   it("loads project and folder roots and renders trusted scope data into the prompt", async () => {
     const root = await createTemporaryDirectory();
     const primary = path.join(root, "primary");

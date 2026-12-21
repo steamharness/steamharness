@@ -96,7 +96,7 @@ export async function inspectProjectCli(projectDir: string, nodePath: string, si
         const result = JSON.parse(stdout);
         if (!Array.isArray(result.projects) || !Array.isArray(result.errors)) { throw new Error('Invalid project CLI inspection response.'); }
         if (assistantProjectDir && result.assistantProtocolVersion !== 1) {
-          throw new Error(t("The standalone Assistant CLI is incompatible. Update its @steamharness/cli."));
+          throw new Error(t("The standalone steamharness assistant CLI is incompatible. Update its @steamharness/cli."));
         }
         if (validationDetails && result.errors.some((error: unknown) => typeof error === 'string' && /script validation failed/.test(error))) {
           // Older published CLIs omit Core's structured violations from web inspection.

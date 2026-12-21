@@ -297,7 +297,7 @@ async function serve(directory: string) {
             finally { stopping--; }
             send(socket, { type: 'ok' });
           } else if ((value.type === 'hold' || value.type === 'hold-runtime' || value.type === 'hold-store') && typeof value.directory === 'string' && path.isAbsolute(value.directory)) {
-            if (value.type === 'hold-store' && (typeof value.keepAssistant !== 'string' || !path.isAbsolute(value.keepAssistant))) throw new Error('Invalid Assistant directory.');
+            if (value.type === 'hold-store' && (typeof value.keepAssistant !== 'string' || !path.isAbsolute(value.keepAssistant))) throw new Error('Invalid steamharness assistant directory.');
             const scope: ProjectReplacementScope = value.type === 'hold-store' ? { keepAssistant: value.keepAssistant }
               : value.type === 'hold-runtime' ? 'runtime' : 'project';
             const hold = { directory: value.directory, scope } as const;

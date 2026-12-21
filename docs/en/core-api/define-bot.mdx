@@ -19,7 +19,7 @@ Both engines accept `name`, `params`, `resolveParams`, `conversation`, `tools`, 
 ```ts
 export const executor = steamharness.defineBot({
   engine: "llm",
-  llm: { systemPrompt: "You are a project assistant." },
+  llm: { systemPrompt: "You are a helpful assistant." },
 });
 export default executor;
 ```
@@ -63,9 +63,9 @@ In an interactive Plan conversation, proposals and revisions awaiting approval d
 export const executor = steamharness.defineBot({
   engine: "agent",
   name: "assistant",
-  agent: { systemPrompt: "You are a project assistant." },
+  agent: { systemPrompt: "You are a helpful assistant." },
   async prepareInput(input, context) {
-    return { ...input, systemPrompt: String(context.config.instructions ?? "You are a project assistant.") };
+    return { ...input, systemPrompt: String(context.config.instructions ?? "You are a helpful assistant.") };
   },
 });
 export default executor;
@@ -91,7 +91,7 @@ Open the active configuration under **Project configurations**, toggle **Bot mem
 export const executor = steamharness.defineBot({
   engine: "agent",
   memory: { enabled: false },
-  agent: { systemPrompt: "You are a project assistant." },
+  agent: { systemPrompt: "You are a helpful assistant." },
 });
 ```
 
@@ -116,7 +116,7 @@ Give objects that change independently their own entries. For example, store the
 
 In `memory_get`, `outgoing` lists the entries this memory references, and `incoming` lists the entries that reference it. Results include the latest saved properties but not the bodies of linked entries, and expand only one level. The default is 5 links with a maximum of 10 per page. Use `nextOffset` when another page is available. Before deleting a referenced entry, inspect incoming links and remove the links that should no longer exist.
 
-At the start of each turn, Core extracts keywords from the current input and retrieves relevant memories before calling the model. Later model requests refresh the results so edited or deleted excerpts do not remain in context. Follow-up messages, steering inputs and resumed execution also use the current input. Background retrieval runs only when the search tool is enabled and auto-approved; it never opens a confirmation dialog. In a multi-root Assistant workspace or a folder Bot that can select subdirectories, the Bot searches the chosen project directory instead of receiving automatic excerpts from its default store.
+At the start of each turn, Core extracts keywords from the current input and retrieves relevant memories before calling the model. Later model requests refresh the results so edited or deleted excerpts do not remain in context. Follow-up messages, steering inputs and resumed execution also use the current input. Background retrieval runs only when the search tool is enabled and auto-approved; it never opens a confirmation dialog. In a multi-root steamharness assistant workspace or a folder Bot that can select subdirectories, the Bot searches the chosen project directory instead of receiving automatic excerpts from its default store.
 
 `memory_search` returns up to 5 entries by default, with a maximum `limit` of 10. Each excerpt contains at most 240 characters around a matching passage, and the complete search result stays within 6,000 characters. Pass up to 12 keywords, each at most 80 characters and at most 500 characters combined. `any` (the default) matches one or more keywords; `all` requires every keyword. Matching is literal and supports Chinese.
 
@@ -140,7 +140,7 @@ Restarting or deleting a conversation does not erase project memories. Conversat
 
 ### Use memory by project directory
 
-Studio's Assistant can use multiple opened workspace roots in one conversation. Selecting folder B from folder A uses the same memory store as opening the Assistant directly in B.
+Studio's steamharness assistant can use multiple opened workspace roots in one conversation. Selecting folder B from folder A uses the same memory store as opening the steamharness assistant directly in B.
 
 A folder Bot keeps its memory separate from the original Bot and other instances. It can also keep separate stores for subprojects within its bound folder.
 
@@ -150,7 +150,7 @@ Supported local runtimes offer an optional `projectPath` on every `memory_*` too
 
 In local Studio, open an Agent Bot's **Project details → Bot management → Memory management**. Check that the panel shows the original Bot or the intended instance. Filter by keyword, category, or exact properties such as `{"status":"live"}`. Open an entry to read its body, properties, and incoming and outgoing links, or to edit it and remove links.
 
-In the Assistant's conversation tools, open **Memory management** and select one of the workspace roots. In a folder Bot's panel, enter the absolute path of a subproject inside the bound folder and select **Switch memory directory**. This changes which store the panel reads and writes, not the active conversation or the Bot's working directory.
+In the steamharness assistant's conversation tools, open **Memory management** and select one of the workspace roots. In a folder Bot's panel, enter the absolute path of a subproject inside the bound folder and select **Switch memory directory**. This changes which store the panel reads and writes, not the active conversation or the Bot's working directory.
 
 On supported runtimes, edits by the user and by the Bot record the actor, changes, and revision. Bot edits also record available run and conversation references. Existing memories remain available, but the panel does not invent history from before the upgrade.
 
@@ -180,7 +180,7 @@ Studio desktop and Studio Web offer the same credential tools for Agent Bots. St
 
 ### Use a saved credential
 
-`saved` means Studio stored the credential; it does not mean a query succeeded. After updating Studio and the project runtime, use the saved alias in the same Bot, instance, or assistant working directory. You do not need to enter the secret again.
+`saved` means Studio stored the credential; it does not mean a query succeeded. After updating Studio and the project runtime, use the saved alias in the same Bot, instance, or steamharness assistant working directory. You do not need to enter the secret again.
 
 Give the Bot a task and the saved alias, for example, “List the storage buckets using my saved credential.” In Workspace mode, confirm in the current Studio window. Auto approve runs without a prompt. Listing aliases, using a credential, and receiving results do not add credential cards to the chat. Only entering a credential uses a secure input card.
 

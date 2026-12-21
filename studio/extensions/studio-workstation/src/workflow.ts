@@ -286,7 +286,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       sources = [project.folderPath, ...resourceProjects];
       assertNotUpgrading(sources);
       startingSources.set(controller, sources);
-      // Assistant protocol and host sharing follow the project scope, including editor tabs.
+      // steamharness assistant protocol and host sharing follow the project scope, including editor tabs.
       const start = () => launcher.start(project, project.assistant ? 'assistant' : 'editor', controller.signal, { resourceProjects, embedded: true });
       session = await (sidebar && !sidebar.viewType.startsWith('studio.launchpad') ? vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: t("Starting SteamHarness Web") }, start) : start());
       if (controller.signal.aborted || !projectAvailable(project)) {
@@ -969,7 +969,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     vscode.window.registerWebviewPanelSerializer('studio.project', projectSerializer),
     vscode.window.registerWebviewPanelSerializer('studio.projectTool', projectSerializer),
     register('studio.internalHoldProjectReplacement', async (directory: string, signal: AbortSignal, fromAssistant?: boolean) => {
-      // The Assistant references the installation as a resource, but runs from its own built-in directory.
+      // The steamharness assistant references the installation as a resource, but runs from its own built-in directory.
       const keepAssistant = fromAssistant === true ? await launcher.localAssistantDirectory?.() : undefined;
       return prepareProjectReplacement(vscode.Uri.file(directory).toString(), signal, keepAssistant ? { keepAssistant } : 'project');
     }),

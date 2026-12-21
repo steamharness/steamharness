@@ -349,7 +349,7 @@ test('restarting a stopped project shows loading in the same tab while the old s
   panel.dispose();
 });
 
-test('website links use a browser adapter for project entries and Assistant workspaces', async () => {
+test('website links use a browser adapter for project entries and steamharness assistant workspaces', async () => {
   for (const assistant of [false, true]) {
     const f = workspaceFixture({ assistant });
     for (const project of f.projects) await f.createWorkspace(project);

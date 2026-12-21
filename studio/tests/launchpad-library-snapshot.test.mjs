@@ -124,10 +124,10 @@ test('the remote index preview retains only scoped labels and known entry types,
 
 test('the locally restored toolbar avatar contains only its mark and a display-safe image', () => {
   const avatar = url => libraryPreviewScope('dev', true, server, encoded('A', {
-    user: { userId:'A', displayName:'小助手', email:'private@example.test', avatarUrl:url },
+    user: { userId:'A', displayName:'测试助手', email:'private@example.test', avatarUrl:url },
   })).avatar;
   const webp = 'data:image/webp;base64,' + 'A'.repeat(74_000);
-  assert.deepEqual(avatar(webp), {name:'小', avatarUrl:webp});
+  assert.deepEqual(avatar(webp), {name:'测', avatarUrl:webp});
   assert.equal(avatar('https://images.example/avatar.png').avatarUrl, 'https://images.example/avatar.png');
   for (const value of ['https://images.example/avatar?key=secret', 'https://me:secret@images.example/a', 'file:///private/a', 'data:text/html,secret']) {
     assert.match(avatar(value).avatarUrl, /^data:image\/svg\+xml,/);
