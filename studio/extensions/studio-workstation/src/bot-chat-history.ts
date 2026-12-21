@@ -15,11 +15,60 @@ export interface ChatSummary {
   status?: 'waiting' | 'running' | 'background' | 'failed' | 'success' | 'aborted' | 'timed_out' | 'interrupted'; executingUri?: string;
 }
 
+export function chatHistoryKey(source: BotChatSource): string {
+  return JSON.stringify([source.kind ?? 'bot', source.projectId, source.entryId, source.instanceId]);
+}
+
+export interface ChatSearchTarget { source: BotChatSource; sessions: { id: string; updatedAt: number }[] }
+export interface ChatSearchHit { key: string; id: string; excerpt: string }
+
+/** Run only for an explicit query. Never search raw records, drafts, tool events or model diagnostics. */
+export async function searchBotChats({ storage, targets, query }: { storage: string; targets: ChatSearchTarget[]; query: string }) {
+  const needle = query.trim();
+  const hits: (ChatSearchHit & { updatedAt: number })[] = [];
+  if (!needle || needle.length > 256) return [];
+  for (const { source, sessions } of targets) {
+    if (!sessions.length || source.kind === 'workflow') continue;
+    const { projectId, entryId, instanceId } = source;
+    const root = localEntryDirectory(storage, projectId, entryId, instanceId ? { instanceId } : undefined);
+    const key = chatHistoryKey(source);
+    try {
+      const matches = await readDatabase(storage, path.join(root, 'runtime', 'history.sqlite'), [], db => {
+        const find = db.prepare(`SELECT json_extract(m.value, '$.value.content') AS body
+          FROM history AS h, json_each(h.record, '$.messages') AS m
+          WHERE h.kind='conversation' AND h.key=? AND h.deleted=0 AND json_valid(h.record) AND m.type='object'
+            AND json_extract(m.value,'$.value.role') IN ('user','assistant')
+            AND json_type(m.value,'$.value.content')='text' ORDER BY m.key DESC`);
+        const result: typeof hits = [];
+        const text = needle.toLowerCase();
+        for (const { id, updatedAt } of sessions) {
+          if (!projectConversationId(id)) continue;
+          for (const { body } of find.iterate(id)) {
+            if (typeof body !== 'string') continue;
+            const offset = body.toLowerCase().indexOf(text);
+            if (offset < 0) continue;
+            const start = Math.max(0, offset - 42), end = offset + needle.length + 70;
+            const excerpt = (start ? '…' : '') + body.slice(start, end).replace(/\s+/gu, ' ').trim() + (end < body.length ? '…' : '');
+            result.push({ key, id, excerpt, updatedAt });
+            break;
+          }
+          if (result.length >= 50) break;
+        }
+        return result;
+      });
+      hits.push(...matches);
+      hits.sort((a, b) => b.updatedAt - a.updatedAt);
+      hits.splice(50);
+    } catch { /* One unavailable history must not hide matches in other projects. */ }
+  }
+  return hits.map(({ key, id, excerpt }) => ({ key, id, excerpt }));
+}
+
 /** Read each account/entry/instance once, including when several releases share it. */
 export async function readBotChats({ storage, sources, previous }: { storage: string; sources: BotChatSource[]; previous?: Map<string, string> }) {
   const groups = new Map<string, BotChatSource[]>();
   for (const source of sources) {
-    const key = JSON.stringify([source.kind ?? 'bot', source.projectId, source.entryId, source.instanceId]);
+    const key = chatHistoryKey(source);
     const group = groups.get(key) ?? [];
     group.push(source);
     groups.set(key, group);

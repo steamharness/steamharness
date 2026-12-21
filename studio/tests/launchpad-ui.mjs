@@ -160,7 +160,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return { owner: window.previewHint.owner, projects: window.remoteCards };
     }
     if (id === 'studio.internalListBotChats') {
-      return { groups:args[1].map(({uri,projectId,entryId})=>({key:uri,uris:[uri],projectId:projectId || crypto.randomUUID(),entryId:entryId || 'main',sessions:[]})), blocked:[] };
+      return { groups:args[1].map(({uri,projectId,entryId})=>({key:uri,uris:[uri],projectId:projectId || crypto.randomUUID(),entryId:entryId || 'main',sessions:window.testSearch ?? []})), blocked:[] };
+    }
+    if (id === 'studio.internalSearchBotChats') {
+      if (args[1]==='stale') await new Promise(resolve=>window.releaseSearch=resolve);
+      return args[1] && window.testSearch ? [{key:history[4].uri,id:window.testSearch[1].id,excerpt:args[1]+' · '+(zh?'会议记录已整理':'Meeting notes')}]:[];
     }
     if (id === 'studio.internalDetectProjectTypes') return args[0].map(uri=>({uri,artwork:{},...detected.get(uri)}));
     if (id === 'studio.listLibraryExtraProjects') {
@@ -439,7 +443,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   } };
   const webviewViews = new WebviewViewService();
   webviewViews.register('studio.launchpadBotChat', { async resolve({webview}) {
-    webview.setHtml('<textarea aria-label="Chat"></textarea><script>const id=crypto.randomUUID();const ready=flushed=>parent.postMessage({fixtureHost:{type:"workflow-bot-chat",id,flushed}}, "*");ready();onmessage=({data})=>{if(data.botChat)ready(data.botChat.requestId)};</script>');
+    const id = JSON.parse(webview.state).conversationId ?? crypto.randomUUID();
+    webview.setHtml('<textarea aria-label="Chat"></textarea><script>let id='+JSON.stringify(id)+';const ready=flushed=>parent.postMessage({fixtureHost:{type:"workflow-bot-chat",id,flushed}}, "*");ready();onmessage=({data})=>{if(data.botChat){if(data.botChat.action==="open")id=data.botChat.id;ready(data.botChat.requestId)}};</script>');
   } });
   webviewViews.register('studio.launchpadStore', { async resolve({webview}) {
     if (!window.hasAccountService) throw new Error('The offline fixture has no Store service');
@@ -601,6 +606,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       window.actions.push(['forget',uri.path]); recent.workspaces=recent.workspaces.filter(row=>(row.folderUri??row.workspace.configPath).path!==uri.path); historyChange.fire();
     }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,webviews,contextKeys,trust,files,storage,webviewViews,auxiliary,menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
     {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),layout(){},dispose(){}})});
+    window.addSearchProject=()=>{
+      window.testSearch=[{id:crypto.randomUUID(),title:zh?'开发计划':'Development plan',updatedAt:Date.now()-90000},
+        {id:crypto.randomUUID(),title:zh?'每周报告':'Weekly report',updatedAt:Date.now()-300000}];
+      kernelCommand('AddToWorkbench',null,history[4].uri,true);
+    };
     window.clearHistory=()=>{recent.workspaces=[];historyChange.fire();};
     window.refreshInbox=()=>CommandsRegistry.getCommand('studio.internalLaunchpadInboxChanged').handler(undefined,true);
     window.refreshSocial=()=>window.events['vscode:studioSocialChanged']({});
@@ -1479,14 +1489,8 @@ try {
       await page.locator('#lp-tab-workbench').click();
       await page.locator('.lp-chat-tree > p').waitFor({state:'hidden'});
       await page.screenshot({path:fileURLToPath(new URL(stem+'-home.png',proof))});
-      const workbenchSearch = page.locator('.lp-chat-rail .lp-query');
-      await checkTyping(workbenchSearch,'.lp-search-field','sdf');
-      await page.locator('.lp-chat-rail .lp-search-field').screenshot({path:fileURLToPath(new URL(stem+'-typing.png',proof))});
-      await workbenchSearch.press('Tab');
-      assert.ok(await page.locator('.lp-chat-rail .lp-quick-filter').evaluate(el=>el===document.activeElement && getComputedStyle(el).outlineStyle==='solid'));
-      await page.keyboard.press('Shift+Tab');
-      assert.equal(await workbenchSearch.evaluate(el=>getComputedStyle(el).outlineStyle),'none');
-      await workbenchSearch.fill('');
+      assert.equal(await page.locator('.lp-chat-rail :is(.lp-search-field,.lp-quick-filter,input)').count(),0);
+      assert.equal(await page.locator('.lp-sidebar .lp-command-center').count(),1);
       const plain = page.locator('.lp-chat-choices .lp-index-row').filter({hasText:'Project 2'}).first();
       await plain.click();
       const project = page.locator('.lp-chat-rail .lp-index-row').filter({hasText:'Project 2'}).first();
@@ -1558,6 +1562,31 @@ try {
       await page.screenshot({path:fileURLToPath(new URL(stem+'-import.png',proof))});
       await page.keyboard.press('Escape');
       await checkLaunchpadResources({ page, language, hasAccountService });
+      await page.evaluate(()=>window.addSearchProject());
+      const zh=language==='zh-cn', title=zh?'每周报告':'Weekly report';
+      await page.locator('.lp-chat-tree .lp-chat-link').filter({hasText:title}).first().waitFor();
+      const quick=page.locator('.quick-input-widget'), field=quick.locator('.quick-input-box input');
+      await page.locator('.lp-command-center').click();
+      await quick.getByText(zh?'快捷操作':'Quick actions',{exact:true}).waitFor();
+      await quick.getByText(zh?'新对话':'New conversation',{exact:true}).waitFor();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-search.png',proof))});
+      await field.fill('stale');
+      await page.waitForFunction(()=>typeof window.releaseSearch==='function');
+      await field.fill(zh?'你好':'hello');
+      await page.evaluate(()=>window.releaseSearch());
+      const record=quick.getByRole('option').filter({hasText:title});
+      await record.getByText(zh?'你好 · 会议记录已整理':'hello · Meeting notes',{exact:true}).waitFor();
+      assert.equal(await quick.getByText(/stale/).count(),0);
+      assert.equal(await field.evaluate(el=>getComputedStyle(el.closest('.monaco-inputbox')).outlineStyle),'none');
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-message-match.png',proof))});
+      await page.setViewportSize({...viewport,width:375});
+      await record.waitFor();
+      assert.ok(await quick.evaluate(node => node.getBoundingClientRect().right <= innerWidth && node.getBoundingClientRect().left >= 0));
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-message-compact.png',proof))});
+      await page.setViewportSize(viewport);
+      await field.press('Enter');
+      await quick.waitFor({state:'hidden'});
+      await page.locator('.lp-index-projects .lp-chat-link[aria-current=true]').filter({hasText:title}).waitFor();
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();

@@ -300,7 +300,7 @@ export async function checkFolderBotBranches({ page, language, hasAccountService
 export async function checkLaunchpadSearch({ page, language, hasAccountService, screenshot }) {
   const t = (en, cn) => language === 'zh-cn' ? cn : en;
   const home = page.locator('.studio-launchpad'), quick = page.locator('.monaco-workbench > .quick-input-widget');
-  const center = home.getByRole('button', { name: t('Search projects or commands', '搜索项目或命令'), exact: true });
+  const center = home.getByRole('button', { name: t('Search projects, history and commands', '搜索项目、历史记录和命令'), exact: true });
   const query = quick.locator('.quick-input-box input');
   const labels = quick.getByRole('option').locator('.label-name');
   const openCount = () => page.evaluate(() => window.openRequests.length);
@@ -445,7 +445,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
     for (const name of [createLabel,importLabel]) assert.equal(await home.getByRole('button',{name,exact:true}).count(),0);
   };
   const header=home.locator('.lp-sidebar');
-  const searchLabel=t('Search projects or commands','搜索项目或命令');
+  const searchLabel=t('Search projects, history and commands', '搜索项目、历史记录和命令');
   const center=header.getByRole('button',{name:searchLabel,exact:true});
   const settingsLabel=t('Account and settings','账号与设置'), settingsButton=header.getByRole('button',{name:settingsLabel,exact:true});
   page.setDefaultTimeout(6000);

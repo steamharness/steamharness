@@ -140,9 +140,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           page.onDidChangeVisibility(visible=>entry.visible=visible);
         }}};
   const quickInput={createQuickPick(){
-    const accept=new Emitter(), hide=new Emitter();
-    return {items:[],selectedItems:[],onDidChangeValue:Event.None,onDidAccept:accept.event,onDidHide:hide.event,
-      show(){window.botPick=this;}, hide(){hide.fire();}, dispose(){window.botPick=undefined;accept.dispose();hide.dispose();},
+    const accept=new Emitter(), hide=new Emitter(), change=new Emitter();
+    return {items:[],selectedItems:[],onDidChangeValue:change.event,onDidAccept:accept.event,onDidHide:hide.event,
+      type(value){this.value=value;change.fire(value);},
+      show(){window.botPick=this;}, hide(){hide.fire();}, dispose(){window.botPick=undefined;accept.dispose();hide.dispose();change.dispose();},
       choose(item){this.selectedItems=[item];accept.fire();}};
   }};
   const newView=()=>new StudioLaunchpadView(document.documentElement.lang,{botChats, contextMenu, hoverService:{setupDelayedHover:()=>({dispose(){}})}}, quickInput, commands, {warn:msg=>events.push(['warn',msg])});
@@ -381,7 +382,7 @@ try {
     const railLayout = () => page.locator('.lp-sidebar .lp-chat-rail').evaluate(rail => {
       const style = getComputedStyle(rail);
       const bounds = node => { const {x,y,width,height} = node.getBoundingClientRect(); return [x,y,width,height]; };
-      return { rail:bounds(rail), field:bounds(rail.querySelector('.lp-search-field')), border:style.borderInlineEnd, background:style.backgroundColor };
+      return { rail:bounds(rail), heading:bounds(rail.querySelector('.lp-chat-actions')), border:style.borderInlineEnd, background:style.backgroundColor };
     });
     await page.locator('#lp-tab-library').click();
     await checkNavigation();
@@ -400,7 +401,17 @@ try {
     const menuLabels = () => page.evaluate(() => window.chatMenu.map(item => item.label));
     const variant = uri => list.locator('.lp-index-row[data-uri="file:///' + uri + '"]');
     const current = () => rail.locator('.lp-index-line > .lp-index-row[data-selected=true]');
-    const query = rail.locator('input');
+    const query = page.locator('.lp-command-center');
+    assert.equal(await rail.locator('input,.lp-quick-filter').count(),0);
+    assert.equal(await query.count(),1);
+    const find = async value => {
+      await query.click();
+      return page.evaluate(value=>{
+        botPick.type(value);
+        return botPick.items.filter(i=>i.type!=='separator' && (i.alwaysShow || [i.label,i.description].some(v=>v?.includes(value)))).map(i=>i.label);
+      },value);
+    };
+    const dismiss = () => page.evaluate(()=>botPick.hide());
     assert.equal(inventory.launchpadWorkbench.manualMembership,true);
     assert.ok(inventory.launchpadWorkbench.inlinePicker && inventory.launchpadWorkbench.includeBuiltinsByDefault);
     await page.evaluate(() => refreshChats());
@@ -464,9 +475,9 @@ try {
     assert.equal(await expand.getAttribute('aria-expanded'),'true');
     await expand.click();
     assert.equal(await history.locator('.lp-chat-row').count(),5);
-    await query.fill('Older 7');
-    assert.equal(await history.locator('.lp-chat-row').count(),1,'search covers all conversations');
-    await query.fill('');
+    assert.deepEqual(await find('Older 7'),['Older 7'],'search covers conversations beyond Show more');
+    assert.equal(await history.locator('.lp-chat-row').count(),5);
+    await dismiss();
     await page.evaluate(() => extraChats(false));
     await expand.waitFor({state:'detached'});
     await page.evaluate(() => joinCopies(['file:///source','file:///assistant','file:///review.code-workspace','file:///release']));
@@ -483,10 +494,9 @@ try {
     await pinProject(variant('review.code-workspace'));
     assert.equal(await variant('review.code-workspace').count(),0);
     assert.equal(await pinnedProjects.locator('.lp-index-row').count(),1);
-    await query.fill('Reviewer');
-    assert.equal(await rail.locator('.lp-index-row').count(),1);
+    assert.ok((await find('Reviewer')).includes('Reviewer'));
     assert.ok(await pinnedProjects.isVisible());
-    await query.fill('');
+    await dismiss();
     assert.equal(await list.locator('.lp-variants-toggle .lp-project-name').textContent(), 'Research');
     const timed = history.locator('.lp-chat-row').filter({hasText:'Compare the proposal'});
     const link = timed.locator('.lp-chat-link'), more = timed.locator('.lp-row-tools > button').first();
@@ -538,10 +548,10 @@ try {
     await shortcut.waitFor({state:'detached'});
     assert.equal(await link.locator('.codicon-pinned').count(), 0);
     assert.equal(await page.evaluate(() => actions.at(-1)[2]), false);
-    await query.fill('Update documents');
-    assert.equal(await history.locator('.lp-chat-link').count(), 0, 'project history stays scoped');
-    assert.equal(await rail.locator('.lp-index-recent .lp-chat-link').count(), 1, 'matching history appears once in cross-project recents');
-    await query.fill('');
+    assert.deepEqual(await find('Update documents'),['Update documents']);
+    await dismiss();
+    assert.deepEqual(await find('Review the proposal'),['Review the proposal'],'shared conversation appears only once');
+    await dismiss();
     await list.locator('.lp-variants-toggle').click();
     await list.locator('.lp-variants-toggle').click();
     assert.deepEqual(await list.locator('.lp-index-children .lp-index-row').evaluateAll(rows => rows.map(r => r.dataset.uri)), ['file:///source','file:///release']);
@@ -622,10 +632,8 @@ try {
     await page.setViewportSize({width: 1280, height: 780});
     assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 2, 'each copy mounts only once across Bot and tab switches');
     assert.equal(await page.evaluate(() => actions.filter(a=>a[0]==='dispose').length), 0);
-    await query.fill('IM discussion');
-    assert.equal(await history.locator('.lp-chat-link').count(), 1);
-    assert.equal(await page.locator('.lp-chat-history .lp-chat-link + button').count(), 0);
-    await query.fill('');
+    assert.deepEqual(await find('IM discussion'),['IM discussion']);
+    await dismiss();
     await selectRecord(rail.locator('.lp-index-pinned .lp-index-row'),'Update documents');
     assert.equal(await history.locator('.lp-chat-link').count(), 1);
     assert.equal(await current().getAttribute('data-uri'), 'file:///review.code-workspace');
@@ -791,8 +799,8 @@ try {
     await page.evaluate(()=>{window.failList=undefined;});
     await retryRuns.click();
     await retryRuns.waitFor({state:'hidden'});
-    await runList.locator('.lp-chat-more').click();
-    await runList.getByText('Build 5',{exact:true}).click();
+    assert.deepEqual(await find('Build 5'),['Build 5']);
+    await page.evaluate(()=>botPick.choose(botPick.items.find(i=>i.label==='Build 5')));
     await runList.locator('[aria-current=true]').filter({hasText:'Build 5'}).waitFor();
     await runList.getByText('Build 5',{exact:true}).click({button:'right'});
     assert.equal(await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.delete').enabled),true);
@@ -832,9 +840,8 @@ try {
     await boards.locator('.lp-chat-placeholder').waitFor({state:'hidden'});
     assert.equal(await boardRail.locator('.lp-index-row[data-kind=kanban]').count(),1);
     assert.equal(await boardRail.locator('[data-kind=kanban] .lp-project-name').textContent(),'Builtin board');
-    await boardRail.locator('input').fill('Dashboard');
-    assert.equal(await boardRail.locator('.lp-index-row').count(),1,'the original entry name stays searchable');
-    await boardRail.locator('input').fill('');
+    assert.deepEqual(await find('Dashboard'),['Builtin board'],'the original entry name stays searchable');
+    await dismiss();
     assert.equal(await boards.locator('.lp-chat-history,.lp-chat-more').count(),0);
     await boardRail.locator('.lp-chat-add').click();
     assert.deepEqual(await page.evaluate(()=>botPick.items.filter(item=>JSON.parse(item.id)[0]==='kanban').map(item=>item.label)),['Research · overview','Research · tasks','Standalone']);
@@ -867,18 +874,15 @@ try {
     const locked=boardRail.locator('.lp-chat-blocked');
     await locked.first().waitFor();
     assert.deepEqual(await locked.allTextContents(),['Research · overview','Research · tasks']);
-    await boardRail.locator('input').fill('tasks');
-    assert.deepEqual(await locked.allTextContents(),['Research · tasks']);
-    await boardRail.locator('input').fill('');
+    assert.deepEqual(await find('tasks'),['Research · tasks']);
+    await dismiss();
     await page.evaluate(()=>{window.blockedBoards=[];});
     await page.locator('#lp-tab-library').click();
     await page.locator('#lp-tab-workbench').click();
     await boardRail.locator('[data-entry=overview]').click();
     await boards.locator('[data-board="file:///source#overview"]').waitFor();
-    await boardRail.locator('input').fill('tasks');
-    assert.equal(await boardRail.locator('.lp-index-row').count(),1);
-    await boardRail.locator('.lp-index-row').click();
-    await boardRail.locator('input').fill('');
+    assert.deepEqual(await find('tasks'),['Research · tasks']);
+    await page.evaluate(()=>botPick.choose(botPick.items.find(i=>i.label==='Research · tasks')));
     await page.locator('#lp-tab-library').click();
     await page.locator('#lp-tab-workbench').click();
     assert.equal(await activeBoard.getAttribute('data-board'),'file:///source#tasks');
@@ -984,9 +988,8 @@ try {
     assert.equal(await page.locator('.studio-folder,.lp-chat-editors').count(),0,'switching accounts clears folders and preview editors');
     await page.evaluate(()=>slowFixture());
     await page.waitForFunction(()=>!!window.pauseNextBoards===false);
-    const choiceSearch=empty.locator('input');
-    await choiceSearch.fill('Folder 3');
-    await empty.locator('.lp-index-row').click();
+    assert.equal(await empty.locator('input').count(),0);
+    await empty.locator('.lp-index-row').filter({hasText:'Folder 3'}).click();
     await folderView.locator('.sf-crumbs').getByText('Folder 3').waitFor();
     await page.evaluate(()=>resumeBoards());
     await rail.getByText('Delayed board').waitFor();

@@ -9,7 +9,38 @@ import { register } from 'tsx/esm/api';
 
 register();
 const { localEntryDirectory } = await import('@steamharness/project-manifest/node');
-const { readBotChats } = await import('../extensions/studio-workstation/src/bot-chat-history.ts');
+const { readBotChats, searchBotChats } = await import('../extensions/studio-workstation/src/bot-chat-history.ts');
+
+test('search returns only visible user and assistant message excerpts, isolated by instance', async t => {
+  const storage = await mkdtemp(path.join(tmpdir(), 'studio-chat-search-'));
+  t.after(() => rm(storage, { recursive:true, force:true }));
+  const projectId = randomUUID(), id = randomUUID(), hidden = randomUUID(), deleted = randomUUID();
+  const source = {projectId, entryId:'main', directory:'/project', uri:'file:///project'};
+  const directory = localEntryDirectory(storage, projectId, 'main');
+  await mkdir(path.join(directory,'runtime'),{recursive:true});
+  const db = new DatabaseSync(path.join(directory,'runtime','history.sqlite'));
+  db.exec('CREATE TABLE history(kind TEXT,key TEXT,deleted INTEGER,record TEXT)');
+  const insert = (key, messages, removed=0) => db.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation',key,removed,
+    JSON.stringify({state:{draft:{text:'secret'}},queue:[{text:'secret'}],messages:messages.map(value=>({value}))}));
+  insert(id,[{role:'user',content:'Hello 你好 100%_ok',modelRequest:{key:'secret'}},
+    {role:'assistant',content:'x'.repeat(2000)+'你好，已完成'+'y'.repeat(2000),events:[{text:'secret'}]},
+    {role:'tool',content:'secret'}]);
+  insert(hidden,[{role:'user',content:'secret 你好'}]);
+  insert(deleted,[{role:'user',content:'secret 你好'}],1);
+  db.close();
+  const sessions = [{id,updatedAt:30},{id:deleted,updatedAt:40}];
+  const search = query => searchBotChats({storage,query,targets:[{source,sessions},
+    {source:{...source,instanceId:randomUUID()},sessions}]});
+  assert.deepEqual(await search('secret'),[]);
+  assert.deepEqual(await search(''),[]);
+  assert.deepEqual(await search('hello'),[{id,key:JSON.stringify(['bot',projectId,'main',null]),excerpt:'Hello 你好 100%_ok'}]);
+  assert.equal((await search('%_ok')).length,1);
+  const matches=await search('你好');
+  assert.equal(matches.length,1);
+  assert.match(matches[0].excerpt,/你好，已完成/);
+  assert.ok(matches[0].excerpt.length<120);
+  assert.deepEqual(await readdir(path.join(directory,'runtime')),['history.sqlite']);
+});
 
 test('Workflow Workbench reads only run metadata, routes live runs by directory and keeps Bot history separate', async t => {
   const storage = await mkdtemp(path.join(tmpdir(), 'studio-workflow-list-'));

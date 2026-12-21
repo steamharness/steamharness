@@ -21,6 +21,7 @@ export function registerBotChatView(launcher: Launcher, mount: Mount, kind: Proj
   const config = workbenches[kind];
   const runtime = launcher[config.runtime]!;
   return vscode.Disposable.from(vscode.commands.registerCommand(config.list, runtime.list),
+    ...(kind === 'bot' && runtime.search ? [vscode.commands.registerCommand('studio.internalSearchBotChats', runtime.search)] : []),
     vscode.window.registerWebviewViewProvider(config.view, {
       async resolveWebviewView(view, context, token) {
         const input = context.state as Parameters<typeof runtime.resolve>[0] & { request: string; conversationId?: string; create?: boolean };

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { Worker } from 'node:worker_threads';
 import { readBinding, type TargetInput, type TargetOptions } from './bot-management-target';
-import type { BotChatSource, readBotChats } from './bot-chat-history';
+import { chatHistoryKey, type BotChatSource, type ChatSearchHit, type ChatSearchTarget, type readBotChats } from './bot-chat-history';
 import type { ChatArchiveService } from './chat-archive-service';
 import type { Launcher } from './workflow-cli-types';
 import type { Project, ProjectKind } from './workflow-types';
@@ -9,11 +9,12 @@ import type { Project, ProjectKind } from './workflow-types';
 interface Scope { data: string; lifetime: AbortController; workspace?: { owner: string } }
 type Summary = Awaited<ReturnType<typeof readBotChats>>;
 
-function readHistory(file: string, scope: Scope, sources: BotChatSource[], previous: Map<string, string>): Promise<Summary> {
-  const signal = AbortSignal.any([scope.lifetime.signal, AbortSignal.timeout(15_000)]);
+function readHistory<T>(file: string, scope: Scope, job: { kind: 'bot-chats'; sources: BotChatSource[]; previous: Map<string, string> }
+  | { kind: 'search-bot-chats'; query: string; targets: ChatSearchTarget[] }, cancel?: AbortSignal): Promise<T> {
+  const signal = AbortSignal.any([scope.lifetime.signal, AbortSignal.timeout(15_000), ...(cancel ? [cancel] : [])]);
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const worker = new Worker(file, { execArgv: [], workerData: { kind: 'bot-chats', storage: scope.data, sources, previous } });
+    const worker = new Worker(file, { execArgv: [], workerData: { storage: scope.data, ...job } });
     const abort = () => { void worker.terminate(); reject(signal.reason); };
     signal.addEventListener('abort', abort, { once: true });
     worker.once('message', resolve);
@@ -28,7 +29,42 @@ const valid = (target: TargetInput) => typeof target?.uri === 'string' && (targe
 export function createBotChatRuntime(worker: string, captureScope: () => Promise<Scope>, options: TargetOptions, kind: ProjectKind = 'bot', archive?: ChatArchiveService): NonNullable<Launcher['botChats']> {
   const current = (scope: Scope, owner: unknown) => !scope.lifetime.signal.aborted && vscode.workspace.isTrusted && (scope.workspace?.owner ?? null) === owner;
   const history = new WeakMap<Scope, Map<string, Summary[number]>>();
+  // Only entries returned by the most recent trusted, archive-filtered catalogue may be searched.
+  const searchable = new WeakMap<Scope, Map<string, ChatSearchTarget>>();
+  const stillBound = async (source: BotChatSource) => {
+    const binding = await readBinding(source, options, 'bot').catch(() => undefined);
+    return !!binding && binding !== 'untrusted' && binding.canonical === source.directory &&
+      binding.instanceId === source.instanceId && binding.bot.projectId === source.projectId && binding.bot.entryId === source.entryId;
+  };
+  let pending: AbortController | undefined;
   return {
+    async search(owner, value) {
+      if (kind !== 'bot' || typeof value !== 'string') return [];
+      pending?.abort();
+      const query = value.trim();
+      if (!query || query.length > 256) return [];
+      const request = pending = new AbortController();
+      try {
+        const scope = await captureScope();
+        const validRequest = () => !request.signal.aborted && current(scope, owner);
+        const targets: ChatSearchTarget[] = [];
+        for (const { source, sessions } of searchable.get(scope)?.values() ?? []) {
+          if (!validRequest()) return [];
+          if (!sessions.length || !await stillBound(source)) continue;
+          targets.push({ source, sessions: sessions.map(({ id, updatedAt }) => ({ id, updatedAt })).sort((a, b) => b.updatedAt - a.updatedAt) });
+        }
+        if (!validRequest() || !targets.length) return [];
+        const hits = await readHistory<ChatSearchHit[]>(worker, scope, { kind: 'search-bot-chats', query, targets }, request.signal);
+        const allowed = new Set<string>();
+        for (const key of new Set(hits.map(hit => hit.key))) {
+          if (!validRequest()) return [];
+          const target = searchable.get(scope)?.get(key);
+          if (target && await stillBound(target.source)) allowed.add(key);
+        }
+        return validRequest() ? hits.filter(hit => allowed.has(hit.key) && searchable.get(scope)?.get(hit.key)?.sessions.some(chat => chat.id === hit.id)) : [];
+      } catch { return []; }
+      finally { if (pending === request) pending = undefined; }
+    },
     async list(owner, targets, protectedIds) {
       const scope = await captureScope();
       if (!current(scope, owner) || !Array.isArray(targets)) return;
@@ -57,12 +93,22 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
       const cached = history.get(scope);
       const previous = new Map<string, string>();
       cached?.forEach(group => { if (group.revision && group.sessions) previous.set(group.key, group.revision); });
-      const result = sources.length ? await readHistory(worker, scope, sources.map(source => ({ ...source, kind })), previous) : [];
+      const result = sources.length ? await readHistory<Summary>(worker, scope, { kind: 'bot-chats', sources: sources.map(source => ({ ...source, kind })), previous }) : [];
       if (!current(scope, owner)) return;
       const groups = result.map(group => group.sessions || group.unavailable ? group : { ...group, sessions: cached?.get(group.key)?.sessions });
       history.set(scope, new Map(groups.map(group => [group.key, group])));
       const resultGroups = groups.map(({ revision: _, ...group }) => group);
-      return { groups: archive ? archive.filter(scope, resultGroups, sources, names, new Set(Array.isArray(protectedIds) ? protectedIds : [])) : resultGroups, blocked };
+      const visible = archive ? archive.filter(scope, resultGroups, sources, names, new Set(Array.isArray(protectedIds) ? protectedIds : [])) : resultGroups;
+      if (kind === 'bot') {
+        const byKey = new Map(sources.map(source => [chatHistoryKey(source), source]));
+        const entries = new Map<string, ChatSearchTarget>();
+        for (const group of visible) {
+          const source = byKey.get(group.key);
+          if (source && group.sessions?.length && !group.unavailable) entries.set(group.key, { source, sessions: group.sessions });
+        }
+        searchable.set(scope, entries);
+      }
+      return { groups: visible, blocked };
     },
     async resolve(input, inspect, signal) {
       const scope = await captureScope();
