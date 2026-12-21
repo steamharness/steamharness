@@ -245,7 +245,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     signal?.throwIfAborted();
     if (!projectAvailable(project)) { restored?.dispose(); throw new Error('Workflow workspace is unavailable.'); }
     const panel = sidebar ?? restored ?? createProjectPanel(project, viewColumn, toolTab);
-    const loadingLabel = sidebar ? undefined : t('Loading project...');
+    const folderSidebar = !!project.folderBot && !!sidebar && !sidebar.viewType.startsWith('studio.launchpad');
+    const loadingLabel = !sidebar || folderSidebar ? t('Loading project...') : undefined;
     const controller = new AbortController();
     const abort = (): void => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
@@ -673,6 +674,26 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
             if (exit?.stderr) output.appendLine(exit.stderr);
           }
         }));
+      if (folderSidebar) {
+        // Keep the sidebar's pending selection queued until the webview actually replaces its status page.
+        const loaded = Promise.race([ready.then(() => true), session.closed.then(() => false)]);
+        signal?.throwIfAborted();
+        signal?.addEventListener('abort', abort, { once: true });
+        const waitForFrame = async (ms: number) => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), ms); });
+          try { return await waitForStartup(Promise.race([loaded, timeout])); }
+          finally { clearTimeout(timer); }
+        };
+        try {
+          if (!await waitForFrame(5_000) && !closed) {
+            // A missed webview handoff only needs a fresh document, not another project process.
+            renderFrame();
+            await waitForFrame(15_000);
+          }
+          if (closed || !frameLoaded) throw new Error(t('The project entry could not be opened.'));
+        } finally { signal?.removeEventListener('abort', abort); }
+      }
       output.appendLine(`SteamHarness Web: ${projectDisplayName(project)}${session.ready.runtime ? `; Core ${session.ready.runtime.harnessVersion}; ${session.ready.runtime.harnessPath}` : ''}`);
       updateEntry(); return { dispose: close, closed: session.closed, openConversation, openBotPanel };
     } catch (error) {

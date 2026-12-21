@@ -41,7 +41,7 @@ function emitter() {
 
 function createView(visible = true) {
   const visibility = emitter(), disposed = emitter(), messages = emitter();
-  return { visible, webview: { html: '', onDidReceiveMessage: messages.event }, onDidDispose: disposed.event, onDidChangeVisibility: visibility.event,
+  return { visible, webview: { html: '', onDidReceiveMessage: messages.event }, receive: messages.fire, onDidDispose: disposed.event, onDidChangeVisibility: visibility.event,
     setVisible(value) { this.visible = value; visibility.fire(); }, dispose: disposed.fire };
 }
 
@@ -119,6 +119,40 @@ test('project details offer Bot creation or instance management without template
   assert.deepEqual(await bots.actions({ uri, missing: true }), []);
   const actions = await bots.actions({ uri: pathToFileURL(bots.store.workspace(instance.id)).href, managed: true });
   assert.deepEqual(actions.map(action => action.id), ['edit-folder-bot-profile', 'copy-folder-bot', 'export-folder-bot-template']);
+});
+
+test('a managed sidebar retains the latest workbench selection through startup and Retry', async t => {
+  const { sidebar, views } = fixture(t);
+  const project = { folderBot: { id: crypto.randomUUID() }, uri: 'file:///instance.code-workspace' };
+  sidebar.overrideAssistant({ title: 'Files', load: async () => project, check: async () => {} }, { exclusive: true });
+  const attempts = [], selected = [], end = deferred();
+  await sidebar.start({}, () => [], async (loaded, view, signal, id) => {
+    assert.equal(loaded, project);
+    const pending = deferred();
+    attempts.push({ id, pending });
+    await pending.promise;
+    return { closed: end.promise, dispose: async () => end.resolve(), openConversation: value => selected.push(value) };
+  });
+  const first = crypto.randomUUID(), second = crypto.randomUUID(), last = crypto.randomUUID();
+  await sidebar.openAssistantConversation(first);
+  const view = createView();
+  views.get('studio.developerAssistant').resolveWebviewView(view);
+  await flush();
+  assert.equal(attempts[0].id, first);
+  attempts[0].pending.reject(new Error('Frame unavailable'));
+  await flush();
+  assert.match(view.webview.html, /Retry/);
+  view.receive({type:'studio-sidebar-action'});
+  await flush();
+  assert.equal(attempts[1].id, first);
+  await sidebar.openAssistantConversation(second);
+  await sidebar.openAssistantConversation(last);
+  assert.deepEqual(selected, []);
+  attempts[1].pending.resolve();
+  await flush();
+  assert.deepEqual(selected, [last]);
+  assert.equal(attempts.length, 2);
+  view.dispose();
 });
 
 test('assistant instances reuse the packaged assistant avatar without starting the runtime', async t => {
