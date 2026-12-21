@@ -43,12 +43,15 @@ import { ComposerOutput, composerOutputItems } from './output-display';
 import { requestConversationImage, type ConnectionState } from './connection';
 import { StateRevisions } from './state-revisions';
 import { iconHtml as icon, escapeHtml as escape, iconButton, updateIcon } from './ui';
-import { conversationHistoryStatus, updateHistoryStatus, updateConversationRunningCount } from './history-status';
+import { conversationHistoryStatus, updateConversationRunningCount } from './history-status';
 import { compareHistoryPins, historyItemPinned } from '../history-pins';
-import { HistoryMenu, historyMenuItems, placeHistoryRow } from './history-menu';
+import { historyMenuItems } from './history-menu';
+import { HistoryList } from './history-list';
+import { historyBusy } from './history-row';
 import { bindProjectReload, bindStoreUpdate, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
 import { updateProjectAvatar, updateConversationAvatar } from './avatar';
 import './style.css';
+import './history-row.css';
 import {
   projectParameters,
   projectParamValue,
@@ -100,7 +103,7 @@ function initialize(): void {
     </header>
     <aside id="project-menu" class="project-menu" aria-label="${t("Conversations")}">
       <div class="menu-heading"><span id="menu-label">${t("Conversations")}</span><div class="menu-actions"><button id="history-toggle" class="icon-button" title="${t("Search conversations")}" aria-label="${t("Search conversations")}" aria-haspopup="dialog" aria-controls="history-popover" aria-expanded="false" popovertarget="history-popover">${icon('search')}</button><button id="hide-menu" class="icon-button" title="${t("Hide conversations")}" aria-label="${t("Hide conversations")}">${icon('chevron-left')}</button></div></div>
-      <section id="chats"><nav id="session-list" aria-label="${t("Conversation history")}"></nav><button id="load-more-history" class="all-history" hidden>${icon('chevron-down')}<span>${t("Load more")}</span></button><button id="all-history" class="all-history" aria-haspopup="dialog" aria-controls="history-popover" aria-expanded="false" popovertarget="history-popover" hidden></button><div id="no-history" class="no-history" hidden>${t("No conversations")}</div></section>
+      <section id="chats"><nav id="session-list" aria-label="${t("Conversation history")}"></nav><div id="history-paging"></div><button id="all-history" class="all-history" aria-haspopup="dialog" aria-controls="history-popover" aria-expanded="false" popovertarget="history-popover" hidden></button><div id="no-history" class="no-history" hidden>${t("No conversations")}</div></section>
     </aside>
     <main><div class="transcript-area"><div id="transcript" class="transcript" role="log" aria-label="${t("Conversation messages")}" aria-live="polite" aria-relevant="additions"><div id="transcript-content" class="transcript-content"></div></div><button id="latest" class="icon-button latest-button" title="${t("Go to latest message")}" aria-label="${t("Go to latest message")}" hidden>${icon('arrow-down')}</button></div>
       <div class="prompt-dock" hidden></div>
@@ -197,8 +200,6 @@ function initialize(): void {
   let draftTimer: ReturnType<typeof setTimeout> | undefined;
   let uploading = 0;
   let editingQueueId: string | undefined;
-  const historyPageSize = 30;
-  let historyLimit = historyPageSize;
   let allHistoryQuery = '';
   let historyTrigger: HTMLButtonElement | undefined;
   const textarea = document.querySelector<HTMLTextAreaElement>('#message')!;
@@ -236,8 +237,6 @@ function initialize(): void {
   const operationError = new RequestErrorAlert(document.querySelector<HTMLElement>('#error')!);
   const forkDialog = new ConversationForkDialog();
   window.addEventListener('pagehide', () => forkDialog.dispose());
-  const chats = document.querySelector<HTMLElement>('#chats')!;
-  const moreHistory = document.querySelector<HTMLButtonElement>('#load-more-history')!;
   const allHistorySearch = document.querySelector<HTMLInputElement>('#search-all-history')!;
   const historyPopover = document.querySelector<HTMLDivElement>('#history-popover')!;
   const historyAction = (action: string, id: string, session: ConversationSession, pinned = !historyItemPinned(session)) => {
@@ -253,8 +252,29 @@ function initialize(): void {
     if (action === 'pin') post({ type: 'session-action', id, action, pinned });
     else post({ type: 'session-action', id, action, currentTitle: session.title });
   };
-  const sessionMenu = new HistoryMenu(document.querySelector<HTMLElement>('#session-menu')!,
-    id => state?.sessions.find(session => session.id === id), historyAction, (action, session) => embeddedConversation ? action !== 'export' : session.origin !== 'host' || action === 'export');
+  const histories = new HistoryList<ConversationSession>({
+    kind: 'bot', action: historyAction, embedded: !!embeddedConversation,
+    readOnly: entry => entry.origin === 'host',
+    select: id => { navigate(id); closeHistory(); dismissNarrowMenu(); },
+    status: conversationHistoryStatus,
+    protectedReason: entry => {
+      const draft = draftUpdates.get(entry.id)?.draft ?? entry.draft;
+      return historyBusy(conversationHistoryStatus(entry)) || entry.queuedInputs?.length || draft?.text ||
+        draft?.attachments.length || draft?.references?.length || (entry.id === state?.activeId && (uploading || pendingSend()))
+        ? t('Finish pending work and clear drafts before archiving.') : undefined;
+    },
+    extra: (button, entry) => {
+      let marker = button.querySelector<HTMLElement>('.bot-invocation');
+      if (entry.origin === 'host' && !marker) {
+        marker = document.createElement('span');
+        marker.className = 'bot-invocation';
+        marker.textContent = t('Bot invocation');
+        button.firstElementChild!.after(marker);
+      } else if (entry.origin !== 'host') marker?.remove();
+    },
+    refresh: () => renderHistory(),
+  });
+  const sessionMenu = histories.menu;
   const fields = new Map<string, FieldView>();
   const messages = new Map<string, MessageView>();
   let subagentOutput: ConversationOutput | undefined;
@@ -811,89 +831,32 @@ function initialize(): void {
     return Math.max(session.updatedAt ?? 0, session.createdAt ?? 0, session.messages.at(-1)?.createdAt ?? 0);
   }
 
-  function relativeTime(session: ConversationSession): string {
-    const timestamp = sessionTime(session);
-    if (!timestamp) { return ''; }
-    const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
-    return minutes < 1 ? t("Just now") : minutes < 60 ? t("{0} min", minutes) : minutes < 1440 ? t("{0} hours", Math.floor(minutes / 60)) : t("{0} days", Math.floor(minutes / 1440));
-  }
 
   function matchingSessions(query: string): ConversationSession[] {
     return [...(state?.sessions ?? [])].reverse().sort((a, b) => compareHistoryPins(a, b) || sessionTime(b) - sessionTime(a))
       .filter((entry) => !query || entry.title.toLocaleLowerCase().includes(query) || entry.messages.some((message) => message.content.toLocaleLowerCase().includes(query)));
   }
 
-  function renderSessionList(list: HTMLElement, sessions: ConversationSession[]): void {
-    if (!state) { return; }
-    const existing = new Map(Array.from(list.querySelectorAll<HTMLButtonElement>('.session')).map((button) => [button.dataset.sessionId!, button]));
-    for (const [index, entry] of sessions.entries()) {
-      let button = existing.get(entry.id);
-      if (!button) {
-        button = document.createElement('button'); button.type = 'button'; button.dataset.sessionId = entry.id;
-        button.className = 'session';
-        button.innerHTML = `<span class="session-title"></span><span class="bot-invocation" hidden>${icon('robot')}<span>${t('Bot invocation')}</span></span><span class="history-status" hidden></span><time></time>`;
-        button.addEventListener('click', () => { navigate(entry.id); closeHistory(); dismissNarrowMenu(); });
-        sessionMenu.bind(button, entry.id);
-      }
-      existing.delete(entry.id);
-      button.classList.toggle('active', entry.id === state.activeId);
-      const [label, bot, indicator, time] = Array.from(button.children) as HTMLElement[];
-      bot.hidden = entry.origin !== 'host';
-      sessionMenu.renderRow(button, label, entry);
-      const status = conversationHistoryStatus(entry);
-      updateHistoryStatus(indicator, status);
-      time.hidden = !!status;
-      if (!status) { time.textContent = relativeTime(entry); }
-      button.title = entry.title;
-      button.setAttribute('aria-current', String(entry.id === state.activeId));
-      placeHistoryRow(list, button, index);
-    }
-    for (const button of existing.values()) { button.parentElement!.remove(); }
-  }
-
   function renderAllHistory(): void {
-    const sessions = matchingSessions(allHistoryQuery);
-    renderSessionList(document.querySelector('#all-session-list')!, sessions);
-    document.querySelector<HTMLElement>('#history-empty')!.hidden = sessions.length !== 0;
+    const sessions = histories.visible(matchingSessions(allHistoryQuery), true);
+    histories.render(document.querySelector('#all-session-list')!, sessions, state?.activeId);
   }
 
   function renderHistory(revealActive = false): void {
-    if (!state) { return; }
+    if (!state) return;
     const sessions = matchingSessions('');
     updateConversationRunningCount(document.querySelector('#running-count')!, sessions);
-    const activeIndex = sessions.findIndex((entry) => entry.id === state!.activeId);
-    let visible: ConversationSession[];
-    if (narrow.matches) {
-      visible = sessions.slice(0, 3);
-      if (activeIndex >= 3) {
-        if (historyItemPinned(visible[2])) visible.push(sessions[activeIndex]);
-        else visible.splice(2, 1, sessions[activeIndex]);
-      }
-    } else {
-      if (revealActive && activeIndex >= historyLimit) { historyLimit = Math.ceil((activeIndex + 1) / historyPageSize) * historyPageSize; }
-      visible = sessions.slice(0, historyLimit);
-    }
-    renderSessionList(document.querySelector('#session-list')!, visible);
-    moreHistory.hidden = narrow.matches || visible.length >= sessions.length;
+    histories.update(state.project, state.account, sessions);
+    const visible = histories.visible(sessions);
+    histories.sidebar(document.querySelector('#session-list')!, visible, state.activeId, revealActive);
     const all = document.querySelector<HTMLButtonElement>('#all-history')!;
-    all.hidden = !narrow.matches || !sessions.length;
-    all.textContent = t("View all ({0})", state.sessions.length);
-    document.querySelector<HTMLElement>('#no-history')!.hidden = sessions.length !== 0;
-    if (historyPopover.matches(':popover-open')) { renderAllHistory(); }
-    requestAnimationFrame(() => {
-      if (revealActive && panelOpen) { document.querySelector('#session-list .session.active')?.scrollIntoView({ block: 'nearest' }); }
-      loadMoreIfNeeded();
+    all.hidden = !narrow.matches || !visible.length;
+    all.textContent = t("View all ({0})", visible.length);
+    document.querySelector<HTMLElement>('#no-history')!.hidden = visible.length !== 0;
+    if (historyPopover.matches(':popover-open')) renderAllHistory();
+    if (revealActive && panelOpen) requestAnimationFrame(() => {
+      document.querySelector('#session-list .session.active')?.scrollIntoView({ block: 'nearest' });
     });
-  }
-
-  function loadMoreHistory(): void {
-    if (!state || narrow.matches || historyLimit >= state.sessions.length) { return; }
-    historyLimit += historyPageSize;
-    renderHistory();
-  }
-
-  function loadMoreIfNeeded(): void {
-    if (panelOpen && !narrow.matches && !moreHistory.hidden && chats.clientHeight > 0 && chats.scrollHeight - chats.scrollTop - chats.clientHeight <= 80) { loadMoreHistory(); }
   }
 
   function positionHistory(): void {
@@ -965,8 +928,8 @@ function initialize(): void {
     if (!session) return;
     const flushed = flushId && !draftUpdates.size && !uploading && !submitting && !pendingSend() ? flushId : undefined;
     // A draft receipt does not mean the turn has finished. The activity lease can lag this page.
-    const status = conversationHistoryStatus(session)?.status;
-    const busy = status === 'running' || status === 'waiting_for_input' || status === 'background';
+    const status = conversationHistoryStatus(session);
+    const busy = historyBusy(status);
     // A launchpad menu may pin a different conversation without selecting it.
     const pins = state.sessions.filter(historyItemPinned).map(item => [item.id, item.pinnedAt]);
     const signature = JSON.stringify([session.id, session.title, pins, session.origin, state.sessions.length, status]);
@@ -1491,7 +1454,6 @@ function initialize(): void {
     sourceButton.title = sourceButton.ariaLabel = t('Open source conversation');
     updateChildWorkStatus(session);
     if (projectChanged || JSON.stringify(previous?.project.entrypoints) !== JSON.stringify(next.project.entrypoints)) {
-      historyLimit = historyPageSize;
       const selected = projectChanged ? undefined : entrypoint.value;
       entrypoint.replaceChildren(...next.project.entrypoints.map((entry) => new Option(entry.title || entry.id, entry.id)));
       entrypoint.value = next.project.entrypoints.some(entry => entry.id === selected) ? selected! : next.project.defaultEntrypoint || next.project.entrypoints[0]?.id || '';
@@ -1779,8 +1741,6 @@ function initialize(): void {
   });
   document.querySelector('#close-history')!.addEventListener('click', () => closeHistory(true));
   allHistorySearch.addEventListener('input', () => { allHistoryQuery = allHistorySearch.value.trim().toLocaleLowerCase(); renderAllHistory(); });
-  moreHistory.addEventListener('click', loadMoreHistory);
-  chats.addEventListener('scroll', loadMoreIfNeeded, { passive: true });
   entrypoint.addEventListener('change', () => { dialogs.close(); cancelParameterRequest(); renderParameters(); });
   transcript.addEventListener('scroll', () => {
     const resized = transcript.scrollHeight !== transcriptScrollHeight || transcript.clientHeight !== transcriptViewportHeight;

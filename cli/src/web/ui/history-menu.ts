@@ -1,6 +1,11 @@
 import { historyItemPinned, type HistoryPin } from '../history-pins';
-import { t } from '../localization';
+import { locale, t } from '../localization';
+import { bindHistoryMenu, createHistoryRow, renderHistoryResult } from './history-row';
 import { escapeHtml, iconButton, iconHtml, updateIcon } from './ui';
+
+export function translateHistory(english: string, chinese: string): string {
+  return locale() === 'zh-CN' ? chinese : english;
+}
 
 export function historyMenuItems(labels: { export: string; delete: string }): string {
   const item = (action: string, icon: string, label: string) =>
@@ -9,6 +14,8 @@ export function historyMenuItems(labels: { export: string; delete: string }): st
     ${item('pin', 'pin', t('Pin to top'))}
     ${item('export', 'export', labels.export)}
     <div class="session-menu-separator" role="separator"></div>
+    ${item('archive', 'archive', t('Archive'))}
+    ${item('restore', 'discard', t('Restore'))}
     ${item('delete', 'trash', labels.delete)}`;
 }
 
@@ -49,7 +56,7 @@ export class HistoryMenu<Row extends HistoryPin & { title: string }> {
   private trigger?: HTMLButtonElement;
   private readonly parent: HTMLElement;
   private readonly actions: HTMLButtonElement[];
-  private readonly shortcuts = new WeakMap<HTMLButtonElement, HTMLButtonElement>();
+  private readonly shortcuts = new WeakMap<HTMLButtonElement, { pin: HTMLButtonElement; archive: HTMLButtonElement }>();
 
   constructor(readonly element: HTMLElement, private readonly find: (id: string) => Row | undefined,
     private readonly activate: (action: string, id: string, row: Row) => void, private readonly visible = (_action: string, _row: Row) => true,
@@ -61,7 +68,7 @@ export class HistoryMenu<Row extends HistoryPin & { title: string }> {
         const id = this.id;
         this.close(true);
         const item = id && this.find(id);
-        if (id && item && !button.hidden && !button.disabled) this.activate(button.dataset.action!, id, item);
+        if (id && item && !button.hidden && !button.disabled) this.invoke(button.dataset.action!, id);
       });
     }
     element.addEventListener('keydown', event => this.keydown(event));
@@ -79,41 +86,50 @@ export class HistoryMenu<Row extends HistoryPin & { title: string }> {
 
   get open(): boolean { return this.element.matches(':popover-open'); }
 
+  private invoke(action: string, id: string): void {
+    const item = this.find(id);
+    if (item && this.visible(action, item) && !this.disabledReason(action, item)) this.activate(action, id, item);
+  }
+
   bind(button: HTMLButtonElement, id: string): void {
-    const row = document.createElement('div');
-    row.className = 'history-row';
-    const shortcut = iconButton('pin', t('Pin to top'), () => {
-      const item = this.find(id);
-      if (item && this.visible('pin', item)) this.activate('pin', id, item);
-    });
-    shortcut.classList.add('history-pin-action');
-    row.append(button, shortcut);
-    this.shortcuts.set(button, shortcut);
+    const tools = document.createElement('div');
+    const pin = iconButton('pin', t('Pin to top'), () => this.invoke('pin', id));
+    pin.classList.add('history-pin-action');
+    const archive = iconButton('archive', t('Archive'), () => this.invoke(archive.dataset.action!, id));
+    archive.classList.add('history-archive-action');
+    tools.append(pin, archive);
+    const row = createHistoryRow(button, button.firstElementChild as HTMLElement, tools);
+    row.classList.add('history-row');
+    this.shortcuts.set(button, { pin, archive });
     button.setAttribute('aria-haspopup', 'menu');
     button.setAttribute('aria-controls', this.element.id);
     button.setAttribute('aria-expanded', 'false');
-    row.addEventListener('contextmenu', event => {
-      event.preventDefault();
-      this.show(id, button, event);
-    });
-    row.addEventListener('keydown', event => {
-      if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') {
-        event.preventDefault();
-        this.show(id, button);
-      }
-    });
+    bindHistoryMenu(row, event => this.show(id, button, event));
   }
 
-  renderRow(button: HTMLButtonElement, label: HTMLElement, item: Row): void {
-    renderHistoryTitle(label, item);
-    const shortcut = this.shortcuts.get(button)!;
-    shortcut.hidden = !this.visible('pin', item);
-    const pin = pinPresentation(historyItemPinned(item));
-    if (shortcut.title !== pin.label) {
-      updateIcon(shortcut, pin.icon);
-      shortcut.title = pin.label;
-      shortcut.setAttribute('aria-label', pin.label);
+  renderRow(button: HTMLButtonElement, item: Row, status?: string): void {
+    renderHistoryTitle(button.firstElementChild as HTMLElement, item);
+    button.title = item.title;
+    renderHistoryResult(button, status, translateHistory);
+    const { pin, archive } = this.shortcuts.get(button)!;
+    pin.hidden = !this.visible('pin', item);
+    const presentation = pinPresentation(historyItemPinned(item));
+    if (pin.title !== presentation.label) {
+      updateIcon(pin, presentation.icon);
+      pin.title = pin.ariaLabel = presentation.label;
     }
+    const restore = this.visible('restore', item);
+    const action = restore ? 'restore' : 'archive';
+    archive.hidden = !this.visible(action, item);
+    if (archive.dataset.action !== action) {
+      archive.dataset.action = action;
+      updateIcon(archive, restore ? 'discard' : 'archive');
+    }
+    const reason = this.disabledReason(action, item);
+    archive.disabled = !!reason;
+    archive.ariaLabel = restore ? t('Restore') : t('Archive');
+    archive.title = reason ?? archive.ariaLabel;
+    pin.parentElement!.hidden = pin.hidden && archive.hidden;
   }
 
   refresh(): void {
@@ -134,7 +150,7 @@ export class HistoryMenu<Row extends HistoryPin & { title: string }> {
       }
     }
     const separator = this.element.querySelector<HTMLElement>('.session-menu-separator');
-    if (separator) separator.hidden = !this.actions.some(button => button.dataset.action === 'delete' && !button.hidden);
+    if (separator) separator.hidden = !this.actions.some(button => ['archive', 'restore', 'delete'].includes(button.dataset.action!) && !button.hidden);
   }
 
   close(restoreFocus = false): void {

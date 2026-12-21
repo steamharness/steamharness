@@ -89,32 +89,26 @@ h1 { font-size: 14px; font-weight: 600; margin: 0; min-width: 0; overflow: hidde
 .running-count { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; height: 28px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .project-context .running-count { height: 16px; }
 .running-count > span:last-child { min-width: 1ch; text-align: center; }
-.history-status { display: inline-flex; flex: 0 0 16px; align-items: center; justify-content: center; width: 16px; height: 16px; }
-.running-count > .codicon, .history-status > .codicon { display: inline-block; width: 16px; height: 16px; font-size: 14px; line-height: 16px; }
-.running-count > .codicon-loading, .history-status > .codicon-loading { animation: spin 1.2s linear infinite; }
-.history-status[data-status=success] { color: var(--vscode-testing-iconPassed); }
-.history-status[data-status=failed], .history-status[data-status=timed_out] { color: var(--vscode-errorForeground); }
+.running-count > .codicon { display: inline-block; width: 16px; height: 16px; font-size: 14px; line-height: 16px; }
+.running-count > .codicon-loading { animation: spin 1.2s linear infinite; }
 .menu-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .history-search { display: flex; align-items: center; gap: 7px; border-bottom: 1px solid var(--border); margin: 12px 16px 8px; padding: 0 0 8px; color: var(--muted); }
 .history-search input { flex: 1; width: 100%; border: none; background: transparent; min-height: 26px; padding: 0; font-size: 12px; }
 .history-search input::placeholder { color: var(--muted); }
 #chats { min-height: 0; overflow: auto; overflow-anchor: none; }
-#session-list { padding: 0 8px; }
-.session { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: none; background: transparent; border-radius: var(--control-radius); width: 100%; min-width: 0; height: 38px; padding: 0 10px; text-align: left; }
-.session > .session-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#app {
+  --sh-history-hover: var(--hover);
+  --sh-history-selection: var(--selection);
+  --sh-history-muted: var(--muted);
+}
+#session-list, #chats > #history-paging { padding: 0 8px; }
+:is(#session-list,#run-list,#search-results,#all-session-list) { display: flex; flex-direction: column; gap: 2px; }
+.history-archive-toggle[aria-pressed=true] { color: var(--vscode-foreground); background: var(--selection); }
 .history-pin { display: inline-block; margin-inline-end: 6px; color: var(--muted); }
 .history-pin .codicon { font-size: 12px; }
-.history-row { position: relative; }
-.history-row > .history-pin-action { position: absolute; inset-inline-end: 5px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; opacity: 0; pointer-events: none; }
-.history-row:is(:hover, :has(:focus-visible)) > .history-pin-action:not([hidden]) { opacity: 1; pointer-events: auto; }
-.history-row:is(:hover, :has(:focus-visible)) > .session:has(+ .history-pin-action:not([hidden])) { padding-inline-end: 36px; }
-.session time { flex-shrink: 0; color: var(--muted); font-size: 10px; }
-.session:hover, .session.context-active { background: var(--hover); }
-.session.active { background: var(--selection); font-weight: 500; }
 .session.context-active { outline: 1px solid var(--control-border); outline-offset: -1px; }
 .all-history { background: transparent; border: none; color: var(--muted); font-size: 11px; padding: 10px 18px; text-align: left; }
 .all-history:hover { color: var(--vscode-editor-foreground); }
-#load-more-history { display: flex; align-items: center; gap: 6px; }
 .history-popover { position: fixed; inset: auto; margin: 0; width: min(520px, calc(100vw - 24px)); padding: 0; }
 .history-popover:popover-open { display: flex; flex-direction: column; }
 .history-popover-toolbar { display: flex; align-items: center; gap: 8px; margin: 12px 12px 0; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
@@ -816,7 +810,6 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
   .toolbar-actions { gap: 1px; }
   .project-menu { max-height: min(220px, 36vh); padding-bottom: 6px; border-right: none; border-bottom: 1px solid var(--border); }
   .menu-heading { min-height: 40px; padding: 6px 12px; font-size: 13px; }
-  .project-menu .session { height: 34px; }
   .project-menu .all-history { padding: 6px 18px; }
   #hide-menu .codicon { transform: rotate(90deg); }
   .conversation-message-index, .message-index-preview { display: none; }

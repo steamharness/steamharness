@@ -5,6 +5,7 @@ import { t, locale } from '../localization';
 import './style.css';
 import './range-field.css';
 import './workflow-style.css';
+import './history-row.css';
 import { acquireProjectHost } from './host';
 import { requestAction } from './action-dialog';
 import { fileSelectionOptions } from './image-cropper';
@@ -16,9 +17,11 @@ import { InputPrompt } from './input-prompt';
 import { ConversationTools } from './conversation-tools';
 import { updateProjectAvatar } from './avatar';
 import { iconHtml, iconButton, escapeHtml } from './ui';
-import { runStatusLabels as statusLabels, workflowHistoryStatus, updateHistoryStatus, updateRunningCount } from './history-status';
+import { runStatusLabels as statusLabels, updateRunningCount } from './history-status';
 import { historyItemPinned } from '../history-pins';
-import { HistoryMenu, historyMenuItems, placeHistoryRow } from './history-menu';
+import { historyMenuItems } from './history-menu';
+import { HistoryList } from './history-list';
+import { historyBusy } from './history-row';
 import { bindProjectReload, bindStoreUpdate, narrowMenuDismiss, projectToolbarButtons } from './toolbar';
 import { projectParameters, projectParamValue, type Project, type ParamState, type ParamValues, type Attachment } from '../workflow-types';
 import type { Draft, RunRecord } from '../workflow-workspace';
@@ -46,7 +49,7 @@ const workbench = window.parent !== window && !!viewQuery.get('projectView') && 
 app.classList.add('workflow-app');
 app.innerHTML = `
   <header class="toolbar"><div class="project-title"><button id="menu-toggle" class="icon-button" aria-label="${t("Show runs")}" title="${t("Show runs")}">${iconHtml('layout-sidebar-left')}</button><h1 id="workflow-title">Workflow</h1></div><div class="toolbar-actions"><span id="running-count" class="running-count" hidden></span>${projectToolbarButtons()}</div></header>
-  <aside id="project-menu" class="project-menu" aria-label="${t("Runs")}"><div class="menu-heading"><span>${t("Runs")}</span><div class="menu-actions"><button id="history-toggle" class="icon-button" aria-label="${t("Search runs")}" title="${t("Search runs")}">${iconHtml('search')}</button><button id="new" class="icon-button" aria-label="${t("New run")}" title="${t("New run")}">${iconHtml('add')}</button><button id="hide-menu" class="icon-button" aria-label="${t("Hide runs")}" title="${t("Hide runs")}">${iconHtml('chevron-left')}</button></div></div><section id="run-history"><nav id="run-list"></nav><div id="empty-history" class="no-history">${t("No runs")}</div><button id="load-more-history" class="all-history" hidden>${iconHtml('chevron-down')}<span>${t("Load more")}</span></button></section></aside>
+  <aside id="project-menu" class="project-menu" aria-label="${t("Runs")}"><div class="menu-heading"><span>${t("Runs")}</span><div class="menu-actions"><button id="history-toggle" class="icon-button" aria-label="${t("Search runs")}" title="${t("Search runs")}">${iconHtml('search')}</button><button id="new" class="icon-button" aria-label="${t("New run")}" title="${t("New run")}">${iconHtml('add')}</button><button id="hide-menu" class="icon-button" aria-label="${t("Hide runs")}" title="${t("Hide runs")}">${iconHtml('chevron-left')}</button></div></div><section id="run-history"><nav id="run-list"></nav><div id="empty-history" class="no-history">${t("No runs")}</div><div id="history-paging"></div></section></aside>
   <main><div id="error" class="error" role="alert" hidden></div><div id="active-run" class="workflow-active" hidden><button id="show-active" class="workflow-active-link"></button><button id="stop-active" class="icon-button" title="${t("Stop run")}" aria-label="${t("Stop run")}">${iconHtml('debug-stop')}</button></div>
     <div id="workspace-scroll" class="workspace-scroll"><section id="entrypoints" class="workflow-entrypoints" aria-label="${t("Workflow entrypoint")}"></section>
       <section id="run-detail" class="workflow-run" hidden><header class="run-heading"><div><h2 id="run-title"></h2><div id="run-meta"></div></div><div class="run-heading-actions"><button id="rerun" class="icon-button" title="${t("Rerun")}" aria-label="${t("Rerun")}">${iconHtml('debug-restart')}</button><button id="export-run" class="icon-button" title="${t("Export record")}" aria-label="${t("Export record")}">${iconHtml('export')}</button><button id="delete-run" class="icon-button" title="${t("Delete record")}" aria-label="${t("Delete record")}">${iconHtml('trash')}</button></div></header>
@@ -56,7 +59,7 @@ app.innerHTML = `
       <pre id="logs-view" role="tabpanel" aria-labelledby="tab-logs" hidden></pre></section>
     </div>
     <button id="follow-output" class="workflow-latest-output" hidden>${t("Scroll to latest")}</button><section id="workflow-form" class="workflow-form" aria-label="${t("Entrypoint parameters")}"><div class="workflow-form-top"><div id="input-mode" class="input-mode" role="group" aria-label="${t("Parameter mode")}"><button data-mode="form" aria-pressed="true">${t("Form")}</button><button data-mode="raw" aria-pressed="false">JSON</button></div><button id="refresh-params" class="icon-button" title="${t("Refresh parameters")}" aria-label="${t("Refresh parameters")}">${iconHtml('refresh')}</button></div><div id="main-fields" class="workflow-main-fields"></div><textarea id="raw-args" aria-label="${t("JSON argument array")}" spellcheck="false" rows="4" hidden></textarea><div id="parameter-error" class="error" role="alert" hidden></div><div class="workflow-form-bottom"><div id="parameter-actions" class="parameter-actions"></div><span id="parameter-status" class="parameter-status" hidden>${iconHtml('loading')}</span><button id="run" class="workflow-run-button">${iconHtml('play')}<span>${t("Run")}</span></button></div></section>
-  </main><dialog id="history-dialog" class="conversation-dialog"><header><label class="history-search">${iconHtml('search')}<input id="search-history" type="search" placeholder="${t("Search runs")}" aria-label="${t("Search runs")}"></label><button id="close-history" class="icon-button" title="${t("Close")}" aria-label="${t("Close")}">${iconHtml('close')}</button></header><div id="search-results" class="dialog-body"></div><button id="search-more" class="all-history" hidden>${t("Load more")}</button></dialog>
+  </main><dialog id="history-dialog" class="conversation-dialog"><header><label class="history-search">${iconHtml('search')}<input id="search-history" type="search" placeholder="${t("Search runs")}" aria-label="${t("Search runs")}"></label><button id="close-history" class="icon-button" title="${t("Close")}" aria-label="${t("Close")}">${iconHtml('close')}</button></header><div id="search-results" class="dialog-body"></div><div id="history-empty" class="no-history" hidden></div><button id="search-more" class="all-history" hidden>${t("Load more")}</button></dialog>
   <div id="run-menu" class="session-menu" popover="manual" role="menu" aria-label="${t('Run actions')}">
     ${historyMenuItems({ export: t('Export record'), delete: t('Delete record') })}
   </div>
@@ -70,15 +73,22 @@ const element = <T extends HTMLElement = HTMLElement>(id: string) => document.ge
 const traceButton = iconButton('history', t("Trace"), () => post({ type: 'trace', runId: state?.run?.id }));
 traceButton.id = 'open-trace'; document.querySelector('.run-heading-actions')!.prepend(traceButton);
 let state: State | undefined, entrypointId: string | undefined, entrySignature = '', renderedRun = '';
-const runMenu = new HistoryMenu(element('run-menu'), id => state?.runs.find(run => run.id === id),
-  (action, id, run) => {
+const histories = new HistoryList<State['runs'][number]>({
+  kind: 'workflow',
+  select: id => { fields.close(); post({ type: 'workflow-select', id }); element<HTMLDialogElement>('history-dialog').close(); },
+  status: run => run.status,
+  protectedReason: run => run.id === state?.occupiedId || historyBusy(run.status) ? t('Only finished runs can be archived.') : undefined,
+  refresh: () => renderHistory(false),
+  action: (action, id, run) => {
     switch (action) {
       case 'rename': void renameRun(id, run.title); break;
       case 'pin': post({ type: 'workflow-pin', id, pinned: !historyItemPinned(run) }); break;
       case 'export': post({ type: 'workflow-export', id }); break;
       case 'delete': void deleteRun(id); break;
     }
-  }, undefined, (action, run) => action === 'delete' && run.id === state?.occupiedId ? t('Stop the workflow before deleting its record.') : undefined);
+  },
+});
+const runMenu = histories.menu;
 let connected = false, resolving = false, submitting = false, draftsLoaded = false, requestId = 0, revision = -1;
 let historyReady = true;
 let errorScope = 0;
@@ -237,34 +247,18 @@ function controls(): void {
   prompt?.setBusy(!connected || state?.run?.status === 'running' || submitting);
   app.dataset.connection = connected ? 'connected' : 'disconnected';
 }
-function historyRows(root: HTMLElement): void {
-  const existing = new Map(Array.from(root.children, row => {
-    const button = row.firstElementChild as HTMLButtonElement;
-    return [button.dataset.runId!, button];
-  }));
-  for (const [index, run] of (state?.runs ?? []).entries()) {
-    let row = existing.get(run.id);
-    if (!row) {
-      row = document.createElement('button'); row.type = 'button'; row.dataset.runId = run.id;
-      row.className = 'session workflow-history-row';
-      const label = document.createElement('span'); label.className = 'session-title';
-      const meta = document.createElement('small'); meta.className = 'run-list-meta';
-      const status = document.createElement('span'); status.className = 'history-status';
-      meta.append(status, document.createElement('time')); row.append(label, meta);
-      row.onclick = () => { fields.close(); post({ type: 'workflow-select', id: run.id }); element<HTMLDialogElement>('history-dialog').close(); };
-      runMenu.bind(row, run.id);
-    }
-    existing.delete(run.id);
-    row.classList.toggle('active', state?.run?.id === run.id);
-    row.title = run.title;
-    row.setAttribute('aria-current', String(state?.run?.id === run.id));
-    runMenu.renderRow(row, row.children[0] as HTMLElement, run);
-    const [status, time] = Array.from(row.children[1].children) as HTMLElement[];
-    updateHistoryStatus(status, workflowHistoryStatus(run.status));
-    time.textContent = new Date(run.createdAt).toLocaleString(locale(), { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-    placeHistoryRow(root, row, index);
+function renderHistory(reveal: boolean): void {
+  if (!state || workbench) return;
+  const { project, account, runs, run, history } = state;
+  histories.update(project, account, runs);
+  const visible = histories.visible(runs);
+  if (!history.query) {
+    histories.sidebar(element('run-list'), visible, run?.id, reveal,
+      history.hasMore ? () => post({ type: 'workflow-history', query: '', more: true }) : undefined);
+    element('empty-history').hidden = !!visible.length || history.hasMore;
   }
-  for (const row of existing.values()) { row.parentElement!.remove(); }
+  histories.render(element('search-results'), histories.visible(runs, true), run?.id);
+  element('search-more').hidden = !history.hasMore;
 }
 function changeTab(value: string): void {
   tab = value;
@@ -354,11 +348,7 @@ function applyState(next: State): void {
   element('workflow-title').textContent = next.project.name;
   const runningCount = next.runningCount ?? Number(next.occupiedRun?.status === 'running');
   updateRunningCount(element('running-count'), runningCount, t('Running workflows: {0}', runningCount));
-  if (!workbench) {
-    historyRows(element('run-list')); historyRows(element('search-results'));
-    runMenu.refresh();
-    element('empty-history').hidden = next.runs.length > 0; element('load-more-history').hidden = element('search-more').hidden = !next.history.hasMore;
-  }
+  renderHistory(previous?.run?.id !== next.run?.id || (!!previous?.history.query && !next.history.query));
   element('active-run').hidden = !next.occupiedRun;
   if (next.occupiedRun) { element('show-active').textContent = `${next.occupiedRun.title} \u00b7 ${statusLabels[next.occupiedRun.status] ?? next.occupiedRun.status}`; }
   // Draft writes can broadcast state before the submitted run even exists.
@@ -381,7 +371,7 @@ function newRun(): void {
 element('new').onclick = newRun;
 element('show-active').onclick = () => post({ type: 'workflow-select', id: state?.occupiedId });
 element('stop-active').onclick = () => post({ type: 'workflow-stop' });
-element('load-more-history').onclick = element('search-more').onclick = () => post({ type: 'workflow-history', query: state?.history.query, more: true });
+element('search-more').onclick = () => post({ type: 'workflow-history', query: state?.history.query, more: true });
 element('history-toggle').onclick = () => { element<HTMLDialogElement>('history-dialog').showModal(); element<HTMLInputElement>('search-history').focus(); };
 element('close-history').onclick = () => element<HTMLDialogElement>('history-dialog').close();
 element('history-dialog').addEventListener('close', () => {

@@ -42,8 +42,8 @@ async function fixture(query = '', saved?: object, surface: 'bot' | 'workflow' =
   if (surface === 'workflow') await import('../web/ui/workflow-main');
   else await import('../web/ui/main');
   const emit = (message: object) => window.dispatchEvent(new MessageEvent('message', { data: message }));
-  const receive = (sessions: ConversationSession[], activeId = 'running', conversationAccess: ConversationAccess = { readOnly: activeId === 'running' }, conversationUi?: KanbanConversationUi, running = activeId === 'running') => {
-    emit({ type: 'state', project: definition, sessions, activeId, running, conversationAccess, conversationUi });
+  const receive = (sessions: ConversationSession[], activeId = 'running', conversationAccess: ConversationAccess = { readOnly: activeId === 'running' }, conversationUi?: KanbanConversationUi, running = activeId === 'running', account?: object) => {
+    emit({ type: 'state', project: definition, sessions, activeId, running, conversationAccess, conversationUi, account });
     const callbacks = [...frames.values()]; frames.clear(); for (const callback of callbacks) callback(0);
   };
   const requests = () => host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === 'navigate');
@@ -118,7 +118,7 @@ it('shows the current conversation actions and renders unpinned titles as text',
   f.receive([named], named.id);
 
   const actions = document.querySelectorAll('#session-menu [role="menuitem"]');
-  expect(Array.from(actions, button => button.textContent)).toEqual(['重命名', '置顶', '导出对话', '删除对话']);
+  expect(Array.from(actions, button => button.textContent)).toEqual(['重命名', '置顶', '导出对话', '存档', '恢复', '删除对话']);
   const label = document.querySelector('[data-session-id="named"] .session-title');
   expect(label?.textContent).toBe(named.title);
   expect(label?.childElementCount).toBe(0);
@@ -172,7 +172,8 @@ it.each([
   expect(isOpen()).toBe(true);
   expect(pin.textContent).toBe('取消置顶');
   menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
-  expect(document.activeElement).toBe(menu.querySelector('[data-action=delete]'));
+  expect(document.activeElement).toBe(menu.querySelector('[data-action=archive]'));
+  expect(menu.querySelector<HTMLButtonElement>('[data-action=delete]')!.hidden).toBe(true);
   menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
   expect(document.activeElement).toBe(menu.querySelector('[data-action=rename]'));
   menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
@@ -192,6 +193,58 @@ it.each([
     expect.objectContaining({ ...request, id: old.id, pinned: true }),
     expect.objectContaining({ ...request, id: old.id, pinned: false }),
   ]);
+});
+
+it.each(['bot', 'workflow'] as const)('pages unpinned %s rows, protects busy work and restores local archives without a delete', async surface => {
+  const f = await fixture('?projectLocale=zh-CN', undefined, surface);
+  const bot = surface === 'bot';
+  const list = bot ? '#session-list' : '#run-list';
+  const render = (owner: string, resumed = false) => {
+    const entries = Array.from({ length: 13 }, (_, i) => ({
+      ...session('entry-' + i), updatedAt: 50 - i, pinnedAt: i === 0 ? 51 : undefined,
+      status: i === 1 || (resumed && i === 2) ? 'running' : i === 2 ? 'failed' : 'success',
+      activeRunId: i === 1 || (resumed && i === 2) ? 'busy' : undefined, draft: { text: i === 3 ? 'unfinished' : '', attachments: [] },
+      messages: i === 2 ? [{ role: 'assistant' as const, content: '', status: 'failed' }] : [],
+    }));
+    if (bot) return f.receive(entries, 'entry-1', { readOnly: false }, undefined, true, { user: { userId: owner } });
+    f.emit({ type: 'state', project: { ...project, projectType: surface }, account: { user: { userId: owner } },
+      sessions: entries, activeId: 'entry-1', runs: entries, occupiedId: 'entry-1', drafts: {}, authenticationRevision: 0,
+      history: { total: entries.length, hasMore: false, query: '' } });
+  };
+  const rows = () => document.querySelectorAll(list + ' .sh-history-row');
+  const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
+  render('one');
+  expect(rows()).toHaveLength(6);
+  expect(document.querySelector(list + ' time')).toBeNull();
+  expect(rows()[1].querySelector('.sh-history-result')).toBeNull();
+  expect(rows()[2].querySelector('.sh-history-result')?.textContent).toBe('失败');
+  expect(rows()[1].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
+  if (bot) expect(rows()[3].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
+  button('.sh-history-more').click();
+  expect(rows()).toHaveLength(11);
+  button('.sh-history-less').click();
+  expect(rows()).toHaveLength(6);
+  const findTarget = () => document.querySelector(list + ' [data-' + (bot ? 'session' : 'run') + '-id="entry-2"]');
+  rows()[2].querySelector<HTMLButtonElement>('.history-archive-action')!.click();
+  expect(findTarget()).toBeNull();
+  render('two');
+  expect(findTarget()).not.toBeNull();
+  render('one');
+  expect(findTarget()).toBeNull();
+  if (bot) Object.defineProperty(document.getElementById('history-popover')!, 'matches', {
+    value: (selector: string) => selector === ':popover-open',
+  });
+  button('.history-archive-toggle').click();
+  button('.history-archive-action[data-action=restore]').click();
+  expect(findTarget()).not.toBeNull();
+  expect(document.getElementById('history-empty')!.hidden).toBe(false);
+  rows()[2].querySelector<HTMLButtonElement>('.history-archive-action')!.click();
+  expect(findTarget()).toBeNull();
+  render('one', true);
+  expect(findTarget()).not.toBeNull();
+  expect(rows()[2].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
+  expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'delete' }));
+  expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-delete' }));
 });
 
 it('renames, exports and confirms deletion for the right-clicked Workflow record', async () => {
@@ -229,7 +282,7 @@ it('renames, exports and confirms deletion for the right-clicked Workflow record
   };
 
   const row = showMenu('run-list');
-  expect(Array.from(menu.querySelectorAll('[role="menuitem"]'), item => item.textContent)).toEqual(['重命名', '置顶', '导出记录', '删除记录']);
+  expect(Array.from(menu.querySelectorAll('[role="menuitem"]:not([hidden])'), item => item.textContent)).toEqual(['重命名', '置顶', '导出记录', '存档']);
   action('rename').click();
   expect(dialog().querySelector('h2')?.textContent).toBe('重命名运行记录');
   const input = dialog().querySelector('input')!;
@@ -250,6 +303,11 @@ it('renames, exports and confirms deletion for the right-clicked Workflow record
   expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-export', id: 'target' }));
 
   showMenu('search-results');
+  action('archive').click();
+  expect(document.querySelector('#run-list [data-run-id="target"]')).toBeNull();
+  expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-delete' }));
+  document.querySelector<HTMLButtonElement>('.history-archive-toggle')!.click();
+  showMenu('search-results');
   action('delete').click();
   expect(dialog().querySelector('h2')?.textContent).toBe('删除这条运行记录？');
   dialog().querySelector<HTMLButtonElement>('.prompt-navigation button[type="button"]')!.click();
@@ -261,10 +319,12 @@ it('renames, exports and confirms deletion for the right-clicked Workflow record
   expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-delete', id: 'target' }));
   expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-select' }));
 
+  showMenu('search-results');
+  action('restore').click();
   publish('Running target', 'target');
   showMenu('run-list');
-  expect(action('delete').disabled).toBe(true);
-  expect(action('delete').title).toContain('请先停止 Workflow');
+  expect(action('archive').disabled).toBe(true);
+  expect(action('archive').title).toContain('只能存档已结束的运行记录');
 });
 
 it('keeps an early Studio link on the exact read-only Bot conversation until history arrives', async () => {

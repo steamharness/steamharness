@@ -45,12 +45,22 @@ class Element {
     element.remove(); this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, element); element.parentElement = this;
   }
   prepend() {}
+  before(element: Element) { this.parentElement?.insertBefore(element, this); }
+  matches() { return false; }
+  contains(element: Element): boolean { return !!element && (element === this || this.children.some(child => child.contains(element))); }
   remove() { if (this.parentElement) { this.parentElement.children = this.parentElement.children.filter(child => child !== this); this.parentElement = undefined; } }
   replaceChildren(...elements: Element[]) { for (const child of [...this.children]) { child.remove(); } this.append(...elements); }
   setAttribute(name: string, value: string) { this.attributes.set(name, value); }
+  getAttribute(name: string) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name: string) { this.attributes.delete(name); }
   addEventListener(type: string, callback: (event: { preventDefault(): void }) => void) { this.events.set(type, callback); }
-  querySelector() { return undefined; }
-  querySelectorAll(selector: string) { return selector === '.workflow-entry' ? this.children.filter(child => child.className === 'workflow-entry') : []; }
+  querySelector(selector: string) {
+    return selector === ':scope > .sh-history-result' ? this.children.find(child => child.className === 'sh-history-result') : undefined;
+  }
+  querySelectorAll(selector: string) {
+    if (selector === '.session') return this.children.map(child => child.firstElementChild);
+    return selector === '.workflow-entry' ? this.children.filter(child => child.className === 'workflow-entry') : [];
+  }
   close() { this.open = false; }
   click() { this.onclick?.(); this.events.get('click')?.({ preventDefault() {} }); }
 }
@@ -289,25 +299,24 @@ describe('Workflow request alerts', () => {
 });
 
 describe('Workflow history indicators', () => {
-  it('keeps rows and spinning glyphs stable across streamed updates, selection changes and reordering', async () => {
+  it('keeps rows stable during streaming and reordering and only adds a result on failure', async () => {
     const { element, emit, request } = await fixture();
     const running = record('running'), completed = record('success');
     emit({ ...state(running), runs: [running, completed] });
     const wrapper = element('run-list').children[0];
-    const row = wrapper.firstElementChild, status = row.children[1].children[0], glyph = status.firstElementChild;
-    expect(status.textContent).toBe(''); expect(status.title).toBe('Running');
-    expect(status.ariaLabel).toBe('Running'); expect(glyph.className).toContain('codicon-loading');
+    const row = wrapper.firstElementChild;
+    expect(row.children).toHaveLength(1);
     for (let index = 0; index < 4; index++) {
       emit({ ...state(completed), runningCount: 1, runs: [running, completed] });
-      expect(element('run-list').children[0]).toBe(wrapper); expect(status.firstElementChild).toBe(glyph);
+      expect(element('run-list').children[0]).toBe(wrapper); expect(row.children).toHaveLength(1);
     }
     emit({ ...state(completed), runningCount: 1, runs: [completed, { ...running, title: 'Renamed running workflow' }] });
-    expect(element('run-list').children[1]).toBe(wrapper); expect(status.firstElementChild).toBe(glyph);
+    expect(element('run-list').children[1]).toBe(wrapper); expect(row.children).toHaveLength(1);
     expect(row.children[0].textContent).toBe('Renamed running workflow'); row.click();
     expect(request('workflow-select').id).toBe(running.id);
     emit({ ...state(completed), runs: [completed, { ...running, status: 'failed' }] });
-    expect(status.firstElementChild).toBe(glyph); expect(glyph.className).toContain('codicon-error');
-    expect(status.title).toBe('Failed'); expect(status.textContent).toBe('');
+    expect(row.children[1].textContent).toBe('Failed');
+    expect(row.ariaLabel).toContain('Failed');
     emit(state(completed)); expect(element('run-list').children).toHaveLength(1);
   });
 
