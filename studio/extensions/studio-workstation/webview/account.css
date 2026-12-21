@@ -4,7 +4,7 @@
 * { box-sizing: border-box; }
 body, button, summary { -webkit-user-select: text; user-select: text; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); font: 13px/1.6 var(--vscode-font-family, sans-serif); }
+body { margin: 0; padding: 0; background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); font: 13px/1.6 var(--vscode-font-family, sans-serif); }
 #account-app { width: min(100%, 980px); margin: 0 auto; padding: 28px 32px 40px; }
 h1, h2, h3, p { margin: 0; overflow-wrap: anywhere; }
 h1 { font-size: 18px; font-weight: 500; }

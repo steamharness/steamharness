@@ -443,7 +443,22 @@ export async function checkLaunchpadResources({ page, language, hasAccountServic
   const links = settings.locator('.settings-resources');
   await links.waitFor();
   assert.deepEqual(await links.locator('button').allTextContents(), [zh ? '文档' : 'Documentation', 'GitHub', ...(hasAccountService ? [zh ? 'Web 控制台' : 'Web console'] : [])]);
-  assert.equal((await settings.locator('.settings-sidebar').boundingBox()).width, 308);
+  const settingsSidebar = settings.locator('.settings-sidebar');
+  const bounds = await settingsSidebar.boundingBox();
+  assert.equal(bounds.width, 308);
+  assert.equal(bounds.x, 0, 'Settings sidebar starts at the left window edge');
+  await settings.locator('[data-section=general]').click();
+  if (process.env.STUDIO_SETTINGS_EDGE_SCREENSHOT) {
+    await page.screenshot({path:process.env.STUDIO_SETTINGS_EDGE_SCREENSHOT.replace('.png', `-${language}.png`)});
+  }
+  await page.setViewportSize({width:375,height:700});
+  const compact = await settingsSidebar.boundingBox();
+  assert.equal(compact.x, 0);
+  assert.equal(compact.width, 375, 'Compact navigation fills the window');
+  if (process.env.STUDIO_SETTINGS_EDGE_SCREENSHOT) {
+    await page.screenshot({path:process.env.STUDIO_SETTINGS_EDGE_SCREENSHOT.replace('.png', `-${language}-compact.png`)});
+  }
+  await page.setViewportSize(initial);
   await page.locator('.studio-launchpad-app-close').click();
   await sidebar.locator('[role=separator]').press('ArrowLeft');
   await toggle.click();

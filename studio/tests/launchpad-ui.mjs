@@ -1281,7 +1281,8 @@ try {
     },{language,hasAccountService,coverBytes:coverBytes.toString('base64'),coverName,store:storeFixture(language==='zh-cn'),projectCommandLabels:projectCommandLabels[language]});
     {
       const localization = JSON.stringify({locale:language,bundle:language==='zh-cn'?chinese:{}}).replace(/</g,'\\u003c');
-      const html = `<!doctype html><html lang="${language}"><head><style>${settingsThemeCss(light?'light':'dark')}\n${settingsCss}\n${iconCss}</style></head>
+      // The webview host injects horizontal padding before the extension's own styles.
+      const html = `<!doctype html><html lang="${language}"><head><style>body { padding: 0 20px; }\n${settingsThemeCss(light?'light':'dark')}\n${settingsCss}\n${iconCss}</style></head>
         <body data-platform="${hasAccountService}" data-launchpad="true"><main id="account-app"></main><script id="studio-localization" type="application/json">${localization}</script><script src="/settings-fixture.js"></script></body></html>`;
       const snapshot = {...settingsFixture(language),workspaceAvailable:false};
       await page.evaluate(({html,snapshot})=>{window.settingsHtml=html;window.settingsSnapshot=snapshot;},{html,snapshot});
