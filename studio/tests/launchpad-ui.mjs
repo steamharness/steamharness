@@ -278,8 +278,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return ok;
     }
     if (id === 'studio.createProject') {
-      const dialog = new StudioProjectCreateDialog({ labels:{create:'Create',cancel:'Cancel',confirmCreate:'Create project'},
-        templates:[{id:'starter',name:'Starter',projectType:'workflow',kind:'starter'}],parentDirectory:'/projects' }, commands,
+      const labels = zh ? { create:'新建项目', cancel:'取消', confirmCreate:'创建', projectType:'项目类型', template:'项目模板',
+        starter:'最小项目', projectName:'项目名称', parentDirectory:'项目父目录', browse:'选择文件夹', 'type.workflow':'工作流', 'type.kanban':'看板' }
+        : { create:'New Project', cancel:'Cancel', confirmCreate:'Create', projectType:'Project Type', template:'Project Template',
+          starter:'Minimal Project', projectName:'Project Name', parentDirectory:'Project Parent Folder', browse:'Choose Folder', 'type.workflow':'Workflow', 'type.kanban':'Kanban' };
+      const dialog = new StudioProjectCreateDialog({ labels:{...labels,'type.bot':'Bot'},
+        templates:[{id:'starter',name:zh?'基础工作流':'Starter workflow',description:'',projectType:'workflow',kind:'starter'}],parentDirectory:'/projects' }, commands,
         {softDispatch:()=>({kind:0})}, layout, {setWindowDimmed(){}});
       try { await dialog.show(); } finally { dialog.dispose(); }
     }
@@ -1463,6 +1467,17 @@ try {
       const plain = page.locator('.lp-chat-choices .lp-index-row').filter({hasText:'Project 2'}).first();
       await plain.click();
       const project = page.locator('.lp-chat-rail .lp-index-row').filter({hasText:'Project 2'}).first();
+      for (const sheet of ['roundedCorners', 'frostedGlass']) {
+        await page.addStyleTag({path:kernel+'src/vs/workbench/contrib/modernUI/browser/media/'+sheet+'.css'});
+      }
+      await page.addStyleTag({content:`:root {
+        --vscode-editorWidget-background:var(--vscode-sideBar-background);
+        --vscode-menu-background:var(--vscode-sideBar-background);
+        --vscode-widget-shadow:#0003; --vscode-shadow-lg:0 6px 20px #0003;
+        --vscode-cornerRadius-small:4px; --vscode-cornerRadius-large:8px; --vscode-strokeThickness:1px;
+        --vscode-editor-foreground:var(--vscode-foreground); --vscode-input-border:var(--vscode-panel-border);
+      }`});
+      await page.locator('.monaco-workbench').evaluate(root=>root.classList.add('modern-ui-frosted-glass'));
       await project.hover();
       await page.locator('.lp-workbench-tip:popover-open').waitFor();
       await page.screenshot({path:fileURLToPath(new URL(stem+'-project-hover.png',proof))});
@@ -1470,10 +1485,48 @@ try {
       await page.getByRole('menu').waitFor();
       await page.locator('.studio-workbench-menu .codicon-pin').first().waitFor();
       await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-menu.png',proof))});
+      const menu = page.locator('.studio-workbench-menu.monaco-menu-container');
+      const checkSurface = async (surface, inner) => {
+        for (const glass of [true, false]) {
+          const geometry = await surface.evaluate((outer, {inner, glass}) => {
+            outer.closest('.monaco-workbench').classList.toggle('modern-ui-frosted-glass',glass);
+            const face = outer.querySelector(inner);
+            const layers = [outer, outer.querySelector(':scope > .monaco-scrollable-element'), face].filter(Boolean);
+            return {
+              extraWidth: outer.offsetWidth - face.offsetWidth,
+              extraHeight: outer.offsetHeight - face.offsetHeight,
+              radii: new Set(layers.map(el=>getComputedStyle(el).borderTopLeftRadius)).size,
+              shadows: layers.filter(el=>getComputedStyle(el).boxShadow!=='none').length,
+              glassBehindDialog: outer.matches('.dialog-shadow') && getComputedStyle(outer,'::before').content!=='none',
+            };
+          },{inner,glass});
+          assert.deepEqual(geometry,{extraWidth:0,extraHeight:0,radii:1,shadows:1,glassBehindDialog:false});
+        }
+        await page.locator('.monaco-workbench').evaluate(root=>root.classList.add('modern-ui-frosted-glass'));
+      };
+      await checkSurface(menu, '.monaco-menu');
       await page.keyboard.press('Escape');
       await page.locator('#lp-tab-library').click();
       await page.locator('.lp-location .lp-current-page').getByText(language === 'zh-cn' ? '仓库' : 'Library').waitFor();
       await page.screenshot({path:fileURLToPath(new URL(stem+'-library.png',proof))});
+      await page.locator('.lp-library-actions .lp-primary').click();
+      const creation = page.locator('.dialog-shadow:has(> .studio-create-dialog)');
+      await creation.waitFor();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-create-dialog.png',proof))});
+      await checkSurface(creation, '.studio-create-dialog');
+      const viewport = page.viewportSize();
+      for (const width of [viewport.width, 375]) {
+        await page.setViewportSize({ ...viewport, width });
+        const [name, directory] = await creation.locator('.studio-create-field').evaluateAll(items => items.map(field => ({
+          label: field.querySelector('label').getBoundingClientRect(), input: field.querySelector('input').getBoundingClientRect(),
+        })));
+        assert.ok(directory.label.top >= name.input.bottom, 'the name input must not cover the parent folder label');
+        assert.equal(directory.input.height, name.input.height);
+        if (width === 375) await page.screenshot({path:fileURLToPath(new URL(stem+'-create-compact.png',proof))});
+      }
+      await page.setViewportSize(viewport);
+      await page.keyboard.press('Escape');
+      await creation.waitFor({state:'detached'});
       await page.locator('.lp-library-actions .lp-outline').click();
       await page.screenshot({path:fileURLToPath(new URL(stem+'-import.png',proof))});
       await page.keyboard.press('Escape');
