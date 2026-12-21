@@ -64,7 +64,7 @@ export interface WebSession {
   readModelRequest?(entryId: string, target: TraceModelRequestTarget): Promise<unknown>;
   hostTurn?(entryId: string, input: Record<string, unknown>): Promise<unknown>;
   retryWebApps?(): Promise<void>;
-  onWebAppError?(callback: (reason: WebAppFailureReason) => void): { dispose(): void };
+  onWebAppError?(callback: (reason: WebAppFailureReason, isCurrent: () => boolean) => void): { dispose(): void };
   reconnect?(): Promise<boolean>;
   onReconnect?(callback: () => void): { dispose(): void };
   onExit(callback: (exit?: WebSessionExit) => void): { dispose(): void };

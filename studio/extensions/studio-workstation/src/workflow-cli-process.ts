@@ -166,7 +166,7 @@ export async function startProjectCli(options: {
   let closing = false, finished = false, buffer = '', stderr = '';
   const credentialRequests = new Map<string, AbortController>();
   const cancelCredentials = () => { for (const request of credentialRequests.values()) request.abort(); credentialRequests.clear(); };
-  let webAppFailure: WebAppFailureReason | undefined;
+  let webAppFailure: { reason: WebAppFailureReason; isCurrent(): boolean } | undefined;
   let activeWebApp: { entryId: string; connection?: Connection; serverUrl?: string } | undefined;
   let webAppLoginBinding: WebAppSession['binding'] | undefined;
   let webAppConfigurations: NonNullable<WebReady['webAppConfigurations']> = {};
@@ -199,7 +199,8 @@ export async function startProjectCli(options: {
         if (retryBinding) {
           webAppLoginBinding = retryBinding;
         }
-        webAppFailure = webAppFailureReason(error); events.emit('web-app-error', webAppFailure);
+        webAppFailure = { reason: webAppFailureReason(error), isCurrent: () => webAppEpoch === epoch };
+        events.emit('web-app-error', webAppFailure.reason, webAppFailure.isCurrent);
       }
     }
   };
@@ -406,7 +407,14 @@ export async function startProjectCli(options: {
         return refreshWebApps(entryId, connection, request?.interactive ?? true, activeWebApp?.serverUrl);
       },
       onWebAppLogin: callback => { events.on('web-app-login', callback); return { dispose: () => events.off('web-app-login', callback) }; },
-      onWebAppError: callback => { events.on('web-app-error', callback); if (webAppFailure) { const reason = webAppFailure, epoch = webAppEpoch; queueMicrotask(() => { if (webAppEpoch === epoch && webAppFailure === reason && events.listeners('web-app-error').includes(callback)) callback(reason); }); } return { dispose: () => events.off('web-app-error', callback) }; },
+      onWebAppError: callback => {
+        events.on('web-app-error', callback);
+        const failure = webAppFailure;
+        if (failure) queueMicrotask(() => {
+          if (failure.isCurrent() && events.listeners('web-app-error').includes(callback)) callback(failure.reason, failure.isCurrent);
+        });
+        return { dispose: () => events.off('web-app-error', callback) };
+      },
       onExit: callback => { events.on('exit', callback); if (finished) { queueMicrotask(() => { if (events.listeners('exit').includes(callback)) callback(exit); }); } return { dispose: () => events.off('exit', callback) }; },
     };
   } catch (error) { await close(); throw error; }

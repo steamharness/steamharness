@@ -721,8 +721,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         const inheritEmbeddedAccount = embeddedAccount && !entries.some(entry => entry.webApp);
         const inheritProjectAccount = !!access && account.platform && (restrictedConfigurations || inheritEmbeddedAccount);
         const inheritSystemAi = inheritEmbeddedAccount && !project.folderBot?.background && session.ready.systemAiConnectionProtocolVersion === 2;
-        let projectConnection: Connection | undefined, explicitAiConnection: Connection | undefined, webAppConnection: Connection | undefined;
-        let hostedEntry: string | undefined, connectedWebAppEntry: string | undefined, webAppServerUrl: string | undefined;
+        let projectConnection: Connection | undefined, explicitAiConnection: Connection | undefined;
+        let hostedEntry: string | undefined;
+        let webAppRequest: { entryId: string; connection?: Connection; serverUrl?: string } | undefined;
         let checkingWebAppAccount = 0;
         let checkingWebAppConnection: Connection | undefined;
         const same = (left?: Connection, right?: Connection) => left?.serverUrl === right?.serverUrl && left?.accessToken === right?.accessToken;
@@ -742,23 +743,19 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         };
         const syncWebApp = async (connection?: Connection, interactive = false) => {
           const serverUrl = account.getState?.().serverUrl ?? connection?.serverUrl;
-          if (runSignal.aborted || !hostedEntry || !interactive && connectedWebAppEntry === hostedEntry && same(webAppConnection, connection) && webAppServerUrl === serverUrl) return;
+          if (runSignal.aborted || !hostedEntry) return;
+          // Account verification republishes the same account even when the provider is offline.
+          if (!interactive && webAppRequest?.entryId === hostedEntry && same(webAppRequest.connection, connection) && webAppRequest.serverUrl === serverUrl) return;
           const entryId = hostedEntry;
-          connectedWebAppEntry = entryId; webAppConnection = connection; webAppServerUrl = serverUrl;
-          try { await session.connectWebApp?.(entryId, connection, { interactive, serverUrl }); }
-          catch (error) {
-            if (connectedWebAppEntry === entryId && same(webAppConnection, connection)) {
-              connectedWebAppEntry = undefined; webAppConnection = undefined;
-            }
-            throw error;
-          }
+          webAppRequest = { entryId, connection, serverUrl };
+          await session.connectWebApp?.(entryId, connection, { interactive, serverUrl });
         };
         const webAppFailed = () => {
           if (!runSignal.aborted) void vscode.window.showErrorMessage(t('Could not connect the Web application to your account. Check the Server configuration and retry.'));
         };
         disconnectWebApp = () => {
           if (!hostedEntry) return;
-          connectedWebAppEntry = undefined;
+          webAppRequest = undefined;
           // This also aborts a provider exchange still in flight and disposes its old session.
           void syncWebApp(undefined).catch(webAppFailed);
         };
@@ -813,9 +810,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         const webAppLogin = session.onWebAppLogin?.((entryId, isCurrent) => {
           if (account.platform && !runSignal.aborted) void connectPlatform('web-app', entryId, true, isCurrent).catch(webAppFailed);
         });
-        const webAppErrors = session.onWebAppError?.(reason => {
-          connectedWebAppEntry = undefined; webAppConnection = undefined;
-          if (reason === 'login-cancelled') return;
+        const webAppErrors = session.onWebAppError?.((reason, isCurrent) => {
+          const entryId = hostedEntry;
+          if (!entryId || reason === 'login-cancelled' || runSignal.aborted) return;
           const retry = t('Retry');
           const messages = {
             'server-not-configured': t('The selected Server has not configured account integration for this Web application. Configure and restart the Server, then retry.'),
@@ -823,13 +820,14 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
             'account-unavailable': t('Your Server session is no longer valid. Sign in again from the Studio account menu, then retry.'),
             'server-unavailable': t('The account Server could not be reached. Check its address and connection, then retry.'),
             'service-unavailable': t('The Web application service could not be reached. Start the service and check its address in the Server configuration, then retry.'),
+            'environment-unavailable': t('The Web application address in the selected project configuration could not be reached. Check that address and retry.'),
             'invalid-response': t('Account integration returned an invalid response. Check the Server and Web application service versions and configuration.'),
             'provider-unavailable': t('This Studio installation has no account provider for the Web application. Check the Studio extension configuration.'),
             'unknown': t('Could not connect the Web application to your account. Check the Server configuration and retry.'),
           };
           void vscode.window.showErrorMessage(messages[reason], retry).then(action => {
-            if (action === retry && !runSignal.aborted && hostedEntry) void session.connectPlatform?.('web-app', hostedEntry);
-          });
+            if (action === retry && !runSignal.aborted) return connectPlatform('web-app', entryId, true, isCurrent);
+          }).then(undefined, webAppFailed);
         });
         void session.closed.then(() => { accountChanged.dispose(); webAppErrors?.dispose(); webAppLogin?.dispose(); });
         const sessionBridge = bridge;

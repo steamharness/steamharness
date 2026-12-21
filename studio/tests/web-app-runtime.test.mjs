@@ -28,7 +28,7 @@ async function until(read, accept = Boolean) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
 }
-async function fixture(t, connection = first, beforeOpen = async () => {}) {
+async function fixture(t, connection = first, beforeOpen = async () => {}, beforeCheck = async () => {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'studio-web-app-runtime-'));
   let registration, runtime;
   const sessions = [];
@@ -63,7 +63,7 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
       })));
     });
   `);
-  const listeners = new Set(), errors = [], commands = [], opened = [], disposed = [];
+  const listeners = new Set(), errors = [], commands = [], opened = [], disposed = [], checks = [], retry = [], accountChecks = [];
   let rotate;
   const account = {
     platform: true,
@@ -74,6 +74,7 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
     getAiConnection: () => undefined,
     onDidChange: callback => { listeners.add(callback); return { dispose: () => listeners.delete(callback) }; },
     async connect() {
+      accountChecks.push(connection);
       for (const callback of listeners) callback({ status: 'checking' });
       await Promise.resolve();
       for (const callback of listeners) callback({ status: connection ? 'authenticated' : 'signed-out' });
@@ -83,7 +84,10 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
   const vscode = { env: { language: 'en' }, ColorThemeKind: { Light: 1, HighContrastLight: 4 },
     workspace: { isTrusted: true, onDidChangeConfiguration: () => ({ dispose() {} }),
       getConfiguration: () => ({ get: () => '', inspect: () => ({ defaultValue: 'auto' }) }) },
-    window: { activeColorTheme: { kind: 1 }, showErrorMessage: async message => { errors.push(message); } },
+    window: { activeColorTheme: { kind: 1 }, showErrorMessage: (message, action) => {
+      errors.push(message);
+      return new Promise(resolve => retry.push(() => resolve(action)));
+    } },
     commands: { executeCommand: async command => { commands.push(command); } },
   };
   const module = { exports: {} };
@@ -91,7 +95,11 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
     require: name => name === 'vscode' ? vscode : require(name), process, structuredClone, fetch, AbortController, AbortSignal, URL, setTimeout, clearTimeout, queueMicrotask });
   registration = module.exports.registerWebAppProvider({ matches: input => input.projectId === projectId,
     open: async input => {
-      if (!input.connection || input.interactive === false) return { binding: { service: 'sample.app', apiBaseUrl: 'https://im.invalid/api', bootstrap: null, login: { kind: 'studio', serverUrl: input.serverUrl } }, dispose() {} };
+      if (!input.connection || input.interactive === false) {
+        checks.push(input);
+        await beforeCheck(input);
+        return { binding: { service: 'sample.app', apiBaseUrl: 'https://im.invalid/api', bootstrap: null, login: { kind: 'studio', serverUrl: input.serverUrl } }, dispose() {} };
+      }
       opened.push(input);
       const scope = `scope-${opened.length}`;
       await beforeOpen(input);
@@ -103,7 +111,7 @@ async function fixture(t, connection = first, beforeOpen = async () => {}) {
     sessions.push(session);
     return session;
   };
-  return { start, opened, disposed, errors, commands, listeners, revoke: () => rotate('account'),
+  return { start, opened, disposed, errors, commands, listeners, checks, retry, accountChecks, revoke: () => rotate('account'),
     read: session => fetch(session.ready.url).then(response => response.json()),
     change(value, status = value ? 'authenticated' : 'signed-out') {
       connection = value; for (const callback of listeners) callback({ status });
@@ -216,7 +224,37 @@ test('a failed authorization can be retried with the same Studio account', async
   await until(() => f.errors.length);
   assert.equal(binding(await f.read(session))?.bootstrap ?? null, null);
   assert.ok(!f.errors[0].includes('private-provider-detail'));
-  await session.connectPlatform('web-app', 'main');
+  f.retry[0]();
   await until(() => f.read(session), value => binding(value)?.bootstrap?.token === 'scope-2');
   assert.equal(attempts, 2);
+});
+
+test('account settings verification does not retry a failed Web App check for the same account', async t => {
+  const f = await fixture(t, first, undefined, async () => { throw { reason: 'service-unavailable' }; });
+  const session = await f.start();
+  await until(() => f.errors.length);
+  for (let i = 0; i < 2; i++) {
+    f.change(first, 'checking');
+    f.change({ ...first });
+    await session.connectPlatform('web-app', 'main', false);
+  }
+  assert.equal(f.checks.length, 1);
+  assert.equal(f.errors.length, 1);
+  f.retry[0]();
+  await until(() => f.read(session), value => binding(value)?.bootstrap?.token === 'scope-1');
+});
+
+test('a notification from the previous account cannot authorize a Web App after switching accounts', async t => {
+  const f = await fixture(t, first, undefined, async input => {
+    if (input.connection === first) throw { reason: 'service-unavailable' };
+  });
+  const session = await f.start();
+  await until(() => f.errors.length);
+  f.change(second);
+  await until(() => f.read(session), value => binding(value)?.login);
+  assert.equal(f.checks.at(-1).connection, second);
+  f.retry[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.accountChecks, []);
+  assert.deepEqual(f.opened, []);
 });
