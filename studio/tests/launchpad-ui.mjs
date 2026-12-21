@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsFixture, settingsThemeCss } from './settings-ui-fixture.mjs';
 import { checkLibraryPalette } from './launchpad-artwork-ui.mjs';
-import { checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadResources, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
+import { browseImportedFolder, checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadResources, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
 import { checkProfileAccountConnection, checkProfileRowInteractions, checkStudioNoticeAcknowledgement, checkTrayClearRead } from './launchpad-profile-ui.mjs';
 import { checkStoreExperience, storeFixture } from './launchpad-store-ui.mjs';
 
@@ -181,6 +181,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return [{id:'create-folder-bot',label:zh?'用 Bot 打开…':'Open with Bot…',icon:'beaker'}];
     }
     if (id === 'studio.runFolderBotAction' && args[1] === 'create-folder-bot') {
+      if (window.cancelFolderBot) return;
       const file = 'Folder Bot ' + (folderBots.length + 1), uri = URI.file('/profile/'+file+'.code-workspace').toString();
       const name = folderBots.length === 0 ? ${JSON.stringify(primaryFolderBotName)} : file;
       folderBots.push({uri,name,kind:'workspace',managed:true,parentUri:args[0],path:URI.parse(args[0]).fsPath,projectType:'bot'});
@@ -759,7 +760,7 @@ async function checkEditorSashes(page, visible) {
     return false;
   }), 'the native titlebar still has reachable drag space outside its action buttons');
 }
-async function checkProjectDrop(page, language) {
+async function checkProjectDrop(page, language, hasAccountService) {
   const home=page.locator('.studio-launchpad'), title=home.locator('.lp-library-heading h1'), hint=page.locator('.lp-project-drop');
   const warning=page.locator('.lp-dialog');
   const count=await page.evaluate(()=>window.openRequests.length);
@@ -786,6 +787,7 @@ async function checkProjectDrop(page, language) {
   await title.dispatchEvent('dragover',{dataTransfer});
   await title.dispatchEvent('drop',{dataTransfer});
   await home.locator('.lp-current-project',{hasText:'拖入 project'}).waitFor();
+  await browseImportedFolder(page, language, hasAccountService, '拖入 project');
   assert.equal(await hint.isVisible(),false);
   assert.ok(await home.isVisible(),'importing a dropped folder leaves the launchpad resident');
 
@@ -793,9 +795,17 @@ async function checkProjectDrop(page, language) {
   await home.locator('#lp-tab-community').click();
   const batch=await fileTransfer(['Batch A','notes.txt','Batch B','Batch A']); await home.dispatchEvent('drop',{dataTransfer:batch});
   await home.locator('.lp-current-project',{hasText:'Batch A'}).waitFor();
+  await browseImportedFolder(page, language, hasAccountService, 'Batch A');
   assert.equal(await home.getAttribute('data-page'),'workbench');
   for (const name of ['Batch A','Batch B']) assert.equal(await home.locator('.lp-chat-tree .lp-index-row',{hasText:name}).count(),1);
   assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id])=>id==='import').at(-1)),['import','/projects/Batch A','/projects/Batch B']);
+  for (const name of ['Batch B', 'Batch A']) {
+    if (await home.locator('.lp-sidebar').isHidden()) await home.locator('.lp-window-controls .lp-tool').click();
+    await home.locator('.lp-chat-tree .lp-index-row',{hasText:name}).click();
+    await home.locator('.lp-current-project',{hasText:name}).waitFor();
+    if (name === 'Batch B') await browseImportedFolder(page, language, hasAccountService, name);
+    else assert.ok(await warning.isHidden(), 'returning to the first folder does not prompt again');
+  }
 
   const link=await page.evaluateHandle(()=>{const transfer=new DataTransfer(); transfer.setData('text/uri-list','file:///projects/untrusted-link'); return transfer;});
   await home.dispatchEvent('dragover',{dataTransfer:link});
@@ -811,6 +821,7 @@ async function checkProjectDrop(page, language) {
   await home.locator('.lp-status-open').click();
   await home.getByRole('button',{name:language==='zh-cn'?'打开文件夹…':'Open folder…',exact:true}).click();
   await home.locator('.lp-current-project',{hasText:'From picker'}).waitFor();
+  await browseImportedFolder(page, language, hasAccountService, 'From picker');
   assert.equal(await home.getAttribute('data-page'),'workbench');
   assert.equal(await page.evaluate(()=>window.openRequests.length),count);
   await page.evaluate(()=>{window.selectedPaths=undefined;});
@@ -1321,15 +1332,55 @@ try {
       await home.locator('.lp-home-folder button').click();
       await page.locator('.lp-current-project',{hasText:'Notes'}).waitFor();
       assert.equal(await page.locator('.lp-open-folder-bot').isVisible(),hasAccountService);
+      const prompt = page.locator('.lp-dialog[open]');
+      if (hasAccountService) {
+        await prompt.getByRole('heading', {name:/Notes/}).waitFor();
+        for (const width of [viewport.width, 375]) {
+          await page.setViewportSize({...viewport, width});
+          assert.ok(await prompt.evaluate(node => node.scrollWidth <= node.clientWidth && [...node.querySelectorAll('button')].every(button => {
+            const box = button.getBoundingClientRect();
+            return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && button.scrollWidth <= button.clientWidth;
+          })));
+          await page.screenshot({path:fileURLToPath(new URL(stem+'-folder-prompt-'+width+'.png',proof))});
+        }
+        await page.setViewportSize(viewport);
+        await page.keyboard.press('Escape');
+      }
+      assert.equal(await prompt.count(), 0);
       await brand.click();
       await home.locator('.lp-home-workbench').click();
       await page.locator('.lp-current-project',{hasText:'Notes'}).waitFor();
+      const folderRow = name => page.locator('.lp-chat-tree .lp-index-row', { hasText: name });
+      if (hasAccountService) {
+        await page.evaluate(()=>{window.selectedPaths=['/projects/Notes','/projects/Research'];});
+        await page.locator('#lp-tab-library').click();
+        await page.getByRole('button', {name:language==='zh-cn'?'导入项目':'Import project',exact:true}).click();
+        await prompt.getByRole('button', {name:language==='zh-cn'?'添加文件夹':'Add folder'}).click();
+        await prompt.locator('.lp-primary').click();
+        await folderRow('Research').waitFor();
+        assert.equal(await prompt.count(), 0, 'reimporting an existing folder does not prompt again');
+      }
       await brand.click();
       await page.evaluate(()=>{window.stopLaunchpad();window.startLaunchpad();});
       await workbench.waitFor();
       assert.ok(await home.isHidden());
+      await page.locator('.lp-current-project',{hasText:'Notes'}).waitFor();
+      assert.equal(await prompt.count(), 0, 'a restart does not prompt again after Escape');
       await brand.click(); await home.waitFor();
       await page.locator('#lp-tab-workbench').click(); await workbench.waitFor();
+      if (hasAccountService) {
+        await page.evaluate(()=>{window.cancelFolderBot=true;});
+        await folderRow('Research').click();
+        await prompt.getByRole('heading', {name:/Research/}).waitFor();
+        await prompt.getByRole('button',{name:language==='zh-cn'?'用 Bot 打开':'Open with Bot',exact:true}).click();
+        assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id,,action])=>id==='studio.runFolderBotAction' && action==='create-folder-bot').map(([,uri])=>uri)), ['file:///projects/Research']);
+        await folderRow('Notes').click();
+        await folderRow('Research').click();
+        assert.equal(await prompt.count(), 0, 'canceling Bot selection keeps the ordinary folder');
+        await page.evaluate(()=>{window.cancelFolderBot=false;});
+        await page.locator('.lp-open-folder-bot').click();
+        await page.locator('.lp-current-project',{hasText:primaryFolderBotName}).waitFor();
+      }
       await page.evaluate(()=>window.cleanup()); assert.deepEqual(errors,[]); await page.close();
       console.log(`${stem}: first launch, home actions, compact layout and return to Workbench passed`);
       continue;
@@ -1439,6 +1490,7 @@ try {
       await page.locator('.lp-dialog').getByRole('button',{name:label('Add folder','添加文件夹')}).click();
       await page.locator('.lp-dialog .lp-primary').click();
       await page.locator('.lp-current-project',{hasText:'Imported folder'}).waitFor();
+      await browseImportedFolder(page, language, hasAccountService, 'Imported folder');
       await page.locator('#lp-tab-library').click();
       assert.equal(await page.evaluate(()=>window.actions.findLast(([id])=>id==='studio.internalEditWorkspaceHistory')[1] === window.previewHint.owner),true);
       await showLibraryIndex(page);

@@ -98,6 +98,16 @@ export async function checkFolderBotStartup({ page, hasAccountService }) {
   await index.getByRole('button', { name: 'Project 2 · Local assistant', exact: true }).waitFor({ state: 'detached' });
 }
 
+export async function browseImportedFolder(page, language, hasAccountService, name) {
+  const dialog = page.locator('.lp-dialog[open]');
+  if (hasAccountService) {
+    const zh = language === 'zh-cn';
+    await dialog.getByRole('heading', { name: zh ? `要用 Bot 打开「${name}」吗？` : `Open “${name}” with a Bot?`, exact: true }).waitFor();
+    await dialog.getByRole('button', { name: zh ? '直接浏览' : 'Browse folder', exact: true }).click();
+  }
+  assert.equal(await dialog.count(), 0);
+}
+
 export async function checkFolderBotBranches({ page, language, hasAccountService, screenshot }) {
   const t = (en, zh) => language === 'zh-cn' ? zh : en;
   const home = page.locator('.studio-launchpad'), library = home.locator('#lp-page-library');
@@ -620,6 +630,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   const showImported = async () => {
     await home.locator('.lp-current-project',{hasText:'Imported folder'}).waitFor();
     assert.equal(await home.getAttribute('data-page'),'workbench');
+    await browseImportedFolder(page, language, hasAccountService, 'Imported folder');
     await tab('library').click();
     await library.locator('.lp-recent .lp-library-card',{hasText:'Imported folder'}).click();
     await detail.getByRole('heading',{name:'Imported folder',exact:true}).waitFor();
@@ -725,6 +736,6 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   assert.ok(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
   await detail.getByText(t('Default','默认入口')).scrollIntoViewIfNeeded(); await home.locator('.lp-window-controls .lp-tool').click(); await tab('library').click();
   await page.evaluate(()=>{window.closeProject();window.clearHistory();}); await cards.first().waitFor({state:'detached'});
-  await library.locator('.lp-empty').waitFor(); await checkProjectDrop(page,language);
+  await library.locator('.lp-empty').waitFor(); await checkProjectDrop(page, language, hasAccountService);
   assert.ok(!await page.evaluate(()=>window.actions.some(([id])=>id==='studio.internalEnterIdeMode'||id==='studio.builtinIm.focus')));
 }
