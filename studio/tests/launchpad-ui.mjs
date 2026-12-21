@@ -1514,7 +1514,10 @@ try {
         },instanceUri);
         const inline=branch.locator('.lp-chat-link[aria-current=true]',{hasText:'你好'});
         await inline.waitFor();
-        assert.equal(await rail.getByText('你好',{exact:true}).count(),1);
+        const recent=rail.locator('.lp-index-recent .lp-chat-link',{hasText:'你好'});
+        await recent.waitFor();
+        assert.equal(await recent.getAttribute('aria-current'),'false');
+        assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(),1);
         const avatarSrc=await instance.locator(':scope > img').getAttribute('src');
         assert.equal(avatarSrc,await page.evaluate(()=>window.folderBotAvatar));
         assert.equal(avatarSrc,await rail.locator('.lp-index-pinned-chats .lp-chat-link img').getAttribute('src'));
@@ -1528,7 +1531,7 @@ try {
         await page.setViewportSize({...viewport,height:820});
         await page.locator('.lp-window-controls #lp-tab-home').waitFor();
         await instance.click();
-        const recent=rail.locator('.lp-index-recent .lp-chat-link',{hasText:'你好'});
+        await inline.waitFor({state:'hidden'});
         await recent.waitFor();
         assert.equal(await recent.locator('img').getAttribute('src'),avatarSrc);
         await page.mouse.move(700,200);
@@ -1555,7 +1558,15 @@ try {
         await instance.hover();
         await instance.locator('..').locator(':scope > .lp-row-tools .codicon-new-session').click();
         await branch.locator('.lp-chat-link[aria-current=true]',{hasText:'Second chat'}).waitFor();
-        assert.equal(await rail.getByText('Second chat',{exact:true}).count(),1);
+        const secondRecent=rail.locator('.lp-index-recent .lp-chat-link',{hasText:'Second chat'});
+        assert.equal(await secondRecent.getAttribute('aria-current'),'false');
+        await secondRecent.click();
+        const secondInline=branch.locator('.lp-chat-link',{hasText:'Second chat'});
+        assert.equal(await secondInline.getAttribute('aria-current'),'false');
+        assert.equal(await secondRecent.getAttribute('aria-current'),'true');
+        await secondInline.click();
+        assert.equal(await secondInline.getAttribute('aria-current'),'true');
+        assert.equal(await secondRecent.getAttribute('aria-current'),'false');
         await branch.locator('.lp-index-row[data-kind=folder]').click();
         await projectTitle.filter({hasText:'Research'}).waitFor();
         assert.equal(await prompt.count(),0);
@@ -1835,7 +1846,8 @@ try {
       await page.setViewportSize(viewport);
       await field.press('Enter');
       await quick.waitFor({state:'hidden'});
-      await page.locator('.lp-index-recent .lp-chat-link[aria-current=true]').filter({hasText:title}).waitFor();
+      await page.locator('.lp-index-projects .lp-chat-link[aria-current=true]').filter({hasText:title}).waitFor();
+      assert.equal(await page.locator('.lp-index-recent .lp-chat-link').filter({hasText:title}).getAttribute('aria-current'),'false');
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();

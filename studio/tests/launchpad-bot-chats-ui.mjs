@@ -298,6 +298,14 @@ async function setRecents(page, open) {
   if (await toggle.getAttribute('aria-expanded') !== String(open)) await toggle.click();
 }
 
+async function checkHistorySelection(rail, selected, other) {
+  await selected.waitFor();
+  await other.waitFor();
+  assert.equal(await selected.getAttribute('aria-current'),'true');
+  assert.equal(await other.getAttribute('aria-current'),'false');
+  assert.equal(await rail.locator('.lp-chat-link[aria-current=true], .lp-index-row[aria-current=page]').count(),1);
+}
+
 async function checkProjectAlignment(page) {
   const positions = await page.locator('.lp-chat-tree').evaluate(tree => {
     const left = tree.getBoundingClientRect().left;
@@ -409,13 +417,30 @@ try {
       assert.equal(await mounts(),count,'moving a project keeps the current webview');
       await checkProjectAlignment(page);
       if (process.env.STUDIO_PROJECT_PIN_SCREENSHOT) await page.locator('.lp-sidebar').screenshot({path:process.env.STUDIO_PROJECT_PIN_SCREENSHOT});
+      // Exercise restore from each origin while the catalogue is still loading.
+      if (zh) {
+        await page.locator('.lp-index-pinned .lp-index-row').click();
+        await page.locator('.lp-index-pinned .lp-chat-link').filter({hasText:'Update documents'}).click();
+      }
       await page.evaluate(()=>{window.holdCatalogue=true;restart();});
       assert.equal(await page.evaluate(()=>pages.size),0);
       const cached=page.locator('.lp-preview-row').filter({hasText:'Review the proposal'});
       await cached.waitFor();
       assert.equal(await page.locator('.lp-chat-tree .lp-chat-link[aria-current=true]').count(),1);
       assert.equal(await page.locator('.lp-chat-tree [aria-current=page]').count(),0);
-      assert.equal(await page.locator('.lp-chat-tree .lp-chat-link').filter({hasText:'Update documents'}).count(),1);
+      const previewRail=page.locator('.lp-chat-tree');
+      const previewRecent=previewRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Update documents'});
+      const previewProject=previewRail.locator('.lp-index-pinned .lp-chat-link').filter({hasText:'Update documents'});
+      if (zh) {
+        await checkHistorySelection(previewRail,previewProject,previewRecent);
+        await previewRecent.click();
+        await checkHistorySelection(previewRail,previewRecent,previewProject);
+        await previewProject.click();
+        await checkHistorySelection(previewRail,previewProject,previewRecent);
+      } else {
+        assert.equal(await previewRecent.getAttribute('aria-current'),'true');
+        assert.equal(await previewProject.count(),0);
+      }
       assert.equal(await page.locator('.lp-index-pinned .lp-preview-row').filter({hasText:'Reviewer'}).count(),1);
       const previewAvatar=page.locator('.lp-index-pinned .lp-preview-row > img');
       assert.equal(await previewAvatar.getAttribute('src'),await page.evaluate(()=>warmIcon));
@@ -625,17 +650,17 @@ try {
     assert.equal(await addBot.getAttribute('aria-expanded'),'false');
     assert.equal(await page.evaluate(() => actions.length),1,'cancelling the picker does not reload the live chat');
     await page.evaluate(() => extraChats(true));
-    await history.getByText('Older 8',{exact:true}).waitFor();
+    await history.getByText('Older 2',{exact:true}).waitFor();
     const recentSection = rail.locator('.lp-index-recent');
     assert.equal(await recentSection.locator('.lp-chat-link').count(),inventory.launchpadWorkbench.recentHistory);
     assert.equal(await recentSection.getByText('Older 8',{exact:true}).count(),0);
-    assert.equal(await history.locator('.lp-chat-link').count(),1);
+    const firstFive=await history.locator('.lp-chat-text').allTextContents();
+    assert.equal(firstFive.length,inventory.launchpadWorkbench.visibleConversations);
     await recentSection.locator('.lp-chat-more').click();
     await recentSection.getByText('Older 8',{exact:true}).waitFor();
-    assert.equal(await rail.locator('.lp-chat-link').filter({hasText:'Older 8'}).count(),1);
+    assert.deepEqual(await history.locator('.lp-chat-text').allTextContents(),firstFive);
     await recentSection.locator('.lp-chat-more').click();
-    await history.getByText('Older 8',{exact:true}).waitFor();
-    await setRecents(page,false);
+    assert.deepEqual(await history.locator('.lp-chat-text').allTextContents(),firstFive);
     const expand = history.locator('.lp-chat-more');
     await expand.waitFor();
     assert.equal(await history.locator('.lp-chat-row').count(),inventory.launchpadWorkbench.visibleConversations);
@@ -644,10 +669,12 @@ try {
     assert.ok(Math.abs((await expand.boundingBox()).x - (await history.locator('.lp-chat-link').first().boundingBox()).x)<2);
     await expand.click();
     assert.equal(await history.locator('.lp-chat-row').count(),11,'pinned records do not consume a history slot');
-    assert.equal(await rail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Older 7'}).count(),0);
+    assert.equal(await recentSection.locator('.lp-chat-link').filter({hasText:'Older 7'}).count(),1);
+    assert.equal(await history.getByText('Older 7',{exact:true}).count(),1);
     assert.equal(await expand.getAttribute('aria-expanded'),'true');
     await expand.click();
     assert.equal(await history.locator('.lp-chat-row').count(),5);
+    await setRecents(page,false);
     assert.deepEqual(await find('Older 7'),['Older 7'],'search covers conversations beyond Show more');
     assert.equal(await history.locator('.lp-chat-row').count(),5);
     await dismiss();
@@ -906,15 +933,19 @@ try {
     await selectRecord(variant('release'),'Review the proposal');
     assert.equal(await page.evaluate(() => pages.get('file:///release')===original), true);
     const recentUpdate=rail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Update documents'});
-    assert.equal(await recentUpdate.count(),0);
-    await variant('review.code-workspace').click();
+    assert.ok(await recentUpdate.isHidden());
+    const reviewerRow=variant('review.code-workspace');
+    if (await reviewerRow.getAttribute('aria-expanded')==='false') await reviewerRow.click();
+    const projectUpdate=reviewerRow.locator('..').locator('.lp-chat-link').filter({hasText:'Update documents'});
     await setRecents(page,true);
     await recentUpdate.waitFor();
     await page.locator('#lp-tab-library').click();
     await recentUpdate.click();
-    assert.equal(await recentUpdate.getAttribute('aria-current'),'true');
-    assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(),1);
-    assert.equal(await variant('review.code-workspace').locator('..').locator('.lp-chat-history').count(),0);
+    await checkHistorySelection(rail,recentUpdate,projectUpdate);
+    await projectUpdate.click();
+    await checkHistorySelection(rail,projectUpdate,recentUpdate);
+    await recentUpdate.click();
+    await checkHistorySelection(rail,recentUpdate,projectUpdate);
     assert.ok(await botPanel.isVisible());
     await recentUpdate.click({button:'right'});
     await page.evaluate(() => changeOwner());
@@ -971,7 +1002,8 @@ try {
     assert.deepEqual(await page.evaluate(()=>botPick.items.filter(item=>JSON.parse(item.id)[0]==='workflow').map(item=>item.label)),['Research · Build','Research · Build','Publish reports']);
     await page.evaluate(()=>{window.delayProjectRuns='file:///source';botPick.choose(botPick.items.find(item=>item.label==='Research · Build'));});
     await workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Build 0'}).waitFor();
-    assert.equal(await workflowRail.locator('.lp-chat-history').getByText('Build 0',{exact:true}).count(),0);
+    await checkHistorySelection(workflowRail,runList.locator('.lp-chat-link').filter({hasText:'Build 0'}),
+      workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Build 0'}));
     await setRecents(page,false);
     await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
     assert.equal(await runList.locator('.lp-chat-row').count(),inventory.launchpadWorkbench.visibleRuns);
@@ -984,10 +1016,9 @@ try {
     await page.locator('#lp-tab-workbench').click();
     await selectRecord(workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]'),'Build 0');
     const runningRow=runList.locator('.lp-chat-row').filter({hasText:'Build 0'});
-    assert.ok(inventory.launchpadWorkbench.workflowNewRun && inventory.launchpadWorkbench.exclusivePinnedHistory && inventory.launchpadWorkbench.deduplicateRecents);
+    assert.ok(inventory.launchpadWorkbench.workflowNewRun && inventory.launchpadWorkbench.exclusivePinnedHistory && inventory.launchpadWorkbench.singleHistorySelection);
     assert.deepEqual(await runList.locator('.lp-chat-text').allTextContents(),['Build 0','Build 1','Build 2','Build 3','Build 4']);
-    assert.equal(await workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Build 0'}).count(),0);
-    assert.equal(await workflowRail.locator('.lp-index-recent .lp-chat-link').count(),0);
+    assert.equal(await workflowRail.locator('.lp-index-recent .lp-chat-link:visible').count(),0);
     assert.deepEqual(await runList.locator('.lp-chat-link > .codicon[title]').evaluateAll(nodes=>nodes.map(n=>n.title)),
       lang==='zh-cn'?['正在运行','已完成','已停止','已超时','已中断']:['Running','Completed','Stopped','Timed out','Interrupted']);
     assert.equal(await runList.locator('.lp-chat-link > time:last-child').count(),5);
@@ -1022,14 +1053,15 @@ try {
     await setRecents(page,true);
     await sixth.click();
     await workflowRail.locator('.lp-index-recent .lp-chat-link[aria-current=true]').filter({hasText:'Build 5'}).waitFor();
-    assert.equal(await runList.locator('.lp-chat-row').count(),0);
-    assert.equal(await workflowRail.locator('.lp-chat-link[aria-current=true]').count(),1);
-    await setRecents(page,false);
+    assert.equal(await runList.locator('.lp-chat-row').count(),inventory.launchpadWorkbench.visibleRuns);
     await runList.locator('.lp-chat-more').click();
-    assert.equal(await sixth.count(),0);
-    assert.equal(await runList.locator('.lp-chat-link[aria-current=true] .lp-chat-text').textContent(),'Build 5');
+    const projectSixth=runList.locator('.lp-chat-link').filter({hasText:'Build 5'});
+    await checkHistorySelection(workflowRail,sixth,projectSixth);
+    await projectSixth.click();
+    await checkHistorySelection(workflowRail,projectSixth,sixth);
+    await sixth.click();
+    await checkHistorySelection(workflowRail,sixth,projectSixth);
     await runList.locator('.lp-chat-more').click();
-    await setRecents(page,true);
     assert.equal(await sixth.getAttribute('aria-current'),'true');
     await setRecents(page,false);
     assert.deepEqual(await find('Build 5'),['Build 5']);
@@ -1146,17 +1178,25 @@ try {
     });
     const newest = workflowRail.locator('.lp-index-recent .lp-chat-link').first();
     await newest.getByText('Hello',{exact:true}).waitFor();
-    assert.equal(await newest.getAttribute('aria-current'),'true');
-    assert.equal(await rail.locator('.lp-chat-link').filter({hasText:'Hello'}).count(),1);
-    assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(),1);
-    assert.ok(await newest.evaluate(row=>{
+    const projectRun=runList.locator('.lp-chat-link').filter({hasText:'Hello'});
+    await checkHistorySelection(rail,projectRun,newest);
+    assert.ok(await projectRun.evaluate(row=>{
       const bounds=row.getBoundingClientRect(), rail=row.closest('.lp-chat-tree').getBoundingClientRect();
       return bounds.top>=rail.top-1 && bounds.bottom<=rail.bottom+1;
-    }),'the active new run is visible without manually scrolling to Recents');
+    }),'the new run is visible in the project without manually scrolling');
     if (lang==='zh-cn' && process.env.STUDIO_RECENT_RUN_SCREENSHOT) {
       await page.mouse.move(700,300);
+      await newest.scrollIntoViewIfNeeded();
       await workflowRail.screenshot({path:process.env.STUDIO_RECENT_RUN_SCREENSHOT});
     }
+    await newest.click();
+    await checkHistorySelection(rail,newest,projectRun);
+    if (lang==='zh-cn' && process.env.STUDIO_RECENT_RUN_SCREENSHOT) {
+      await page.mouse.move(700,300);
+      await workflowRail.screenshot({path:process.env.STUDIO_RECENT_RUN_SCREENSHOT.replace(/\.png$/, '-recent.png')});
+    }
+    await projectRun.click();
+    await checkHistorySelection(rail,projectRun,newest);
     await workflowTree.evaluate(tree=>{tree.scrollTop=0;});
     await page.evaluate(()=>{
       workflows.find(g=>g.key==='file:///flow').sessions[0].title='Last run';
@@ -1178,10 +1218,10 @@ try {
     });
     await setRecents(page,true);
     await workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Last run'}).waitFor();
-    assert.equal(await workflowRail.locator('.lp-chat-history').getByText('Last run',{exact:true}).count(),0);
     assert.deepEqual(await find('Last run'),['Last run']);
     await page.evaluate(()=>botPick.choose(botPick.items.find(i=>i.label==='Last run')));
-    await workflowRail.locator('.lp-index-recent .lp-chat-link[aria-current=true]').filter({hasText:'Last run'}).waitFor();
+    await checkHistorySelection(workflowRail,runList.locator('.lp-chat-link').filter({hasText:'Last run'}),
+      workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Last run'}));
     await page.evaluate(()=>changeOwner());
     assert.equal(await page.evaluate(()=>workflowPages.size),0);
     assert.ok(inventory.launchpadWorkbench.manualMembership && inventory.launchpadWorkbench.commandCenterPicker && inventory.launchpadWorkbench.includeBuiltinsByDefault);
