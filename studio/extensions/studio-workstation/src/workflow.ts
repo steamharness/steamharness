@@ -585,7 +585,9 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           }, () => undefined);
         }
 
-        if (!sidebar && message?.type === 'workflow-user-settings' && message.version === 1) {
+        if (message?.type === 'workflow-user-settings' && message.version === 1) {
+          // AssistantViewProvider handles its own sidebar. Workbench projects share the panel route.
+          if (closed || !panel.visible || (sidebar && project.assistant && !chatPreview)) return;
           if (message.key === 'agent.model' && session.ready.projectAuthorizationProtocolVersion !== 1) {
             void vscode.window.showWarningMessage(t('Update the project CLI to use Studio account or model access.'));
           }

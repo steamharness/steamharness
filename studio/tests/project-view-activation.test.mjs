@@ -279,6 +279,31 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
   return { projects, workspaces, leases, panels, frames, deliveries, launches, errors, logs, pathBases, browserRequests, makePanel, bindings, createWorkspace, openProject: load('openProject', bindings) };
 }
 
+for (const [index, viewType] of ['studio.launchpadBotChat', 'studio.launchpadProjectRuns', 'studio.launchpadKanban'].entries()) {
+  test(`${viewType} sends user settings requests only from the visible workbench project`, async () => {
+    const f = workspaceFixture(), view = f.makePanel(viewType), opened = [];
+    delete view.reveal;
+    const start = f.bindings.launcher.start;
+    f.bindings.launcher.start = async (...args) => {
+      const lease = await start(...args);
+      Object.assign(lease.ready, { studioProjectWorkbenchVersion: 1, studioProjectWorkbenchNewRun: true,
+        studioBotChatsVersion: 1, projectAuthorizationProtocolVersion: 1 });
+      return lease;
+    };
+    const mount = load('createWorkspace', { ...f.bindings, openProjectUserSettings: async message => opened.push(message.key) });
+    await mount(f.projects[index], undefined, view);
+    const request = key => view.receive({ type: 'workflow-user-settings', version: 1, key });
+    view.visible = false;
+    request('agent.permissionPolicy');
+    view.visible = true;
+    request('agent.permissionPolicy');
+    request('agent.model');
+    view.dispose();
+    request('agent.model');
+    assert.deepEqual(opened, ['agent.permissionPolicy', 'agent.model']);
+  });
+}
+
 function folderSidebarFixture(language = 'en') {
   const f = workspaceFixture({ language });
   const view = f.makePanel('studio.developerAssistant');
