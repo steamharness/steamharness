@@ -35,6 +35,31 @@ afterEach(() => {
   document.body.replaceChildren(); document.head.replaceChildren();
 });
 
+it('keeps text input focus quiet only inside Studio and its Bot panels', () => {
+  renderPage('main');
+  const field = document.createElement('input');
+  field.type = 'search';
+  document.body.append(field);
+  field.focus();
+  const outline = () => getComputedStyle(field).outline;
+  const standalone = outline();
+  expect(standalone).not.toBe('none');
+  try {
+    document.body.dataset.accountHost = 'true';
+    expect(outline()).toBe('none');
+    document.body.dataset.remoteViewer = 'true';
+    expect(outline()).toBe(standalone);
+    delete document.body.dataset.accountHost;
+    delete document.body.dataset.remoteViewer;
+    document.body.classList.add('studio-embedded-bot-panel');
+    expect(outline()).toBe('none');
+  } finally {
+    delete document.body.dataset.accountHost;
+    delete document.body.dataset.remoteViewer;
+    document.body.classList.remove('studio-embedded-bot-panel');
+  }
+});
+
 it('keeps the composer disabled until its first conversation state can preserve a draft', () => {
   const app = renderPage('main');
   expect(app.querySelector<HTMLTextAreaElement>('#message')!.disabled).toBe(true);

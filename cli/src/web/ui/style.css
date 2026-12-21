@@ -593,6 +593,14 @@ main.file-drop-active .composer { outline: 2px solid var(--vscode-focusBorder); 
 .plan-revision:focus-within { background: var(--subtle); }
 .plan-revision:has(textarea:focus-visible) { outline: 1px solid var(--vscode-focusBorder, var(--focus)); }
 .plan-revision textarea:focus-visible { outline: none; }
+
+/* The Studio project frame and Bot panels keep the same input border while typing. */
+body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot-panel) :is(input:read-write, textarea, [contenteditable=true], [contenteditable=plaintext-only]):focus,
+body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot-panel) .plan-revision:has(textarea:focus) {
+  outline: none;
+}
+body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot-panel) .composer:focus-within { border-color: var(--control-border); }
+body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot-panel) .skill-search:focus-within { border-color: var(--border); }
 .plan-prompt:has(.plan-revision textarea:focus) .plan-approve:not(:hover) { background: transparent; }
 .resolved-inputs { margin: 16px 0; }
 .resolved-input { margin: 8px 0; padding: 2px 12px; border-left: 2px solid var(--control-border); overflow-wrap: anywhere; }
