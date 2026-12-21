@@ -470,7 +470,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   };
   const header=home.locator('.lp-sidebar');
   const searchLabel=t('Search projects, history and commands', '搜索项目、历史记录和命令');
-  const center=header.getByRole('button',{name:searchLabel,exact:true});
+  const center=home.getByRole('button',{name:searchLabel,exact:true});
   const settingsLabel=t('Account and settings','账号与设置'), settingsButton=header.getByRole('button',{name:settingsLabel,exact:true});
   page.setDefaultTimeout(6000);
   await cards.first().waitFor();
@@ -495,10 +495,34 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   await downloaded.getByText(t('Downloaded copy','下载副本')).waitFor();
   await page.evaluate(()=>window.activateProjects());
   await checkLaunchpadResources({ page, language, hasAccountService });
-  const logo=await header.locator('.lp-brand img').boundingBox(), avatar=await header.locator('.lp-avatar').boundingBox();
-  assert.deepEqual([logo.width,logo.height,avatar.width,avatar.height],[23,23,26,26]);
+  const logo=await home.locator('.lp-titlebar .lp-brand img').boundingBox(), avatar=await header.locator('.lp-avatar').boundingBox();
+  assert.deepEqual([logo.width,logo.height,avatar.width,avatar.height],[21,21,26,26]);
   await checkEditorSashes(page,false);
   await library.locator('.lp-all .lp-cover').first().evaluate(img => img.decode());
+  await tab('library').click();
+  await page.mouse.move(670,270);
+  for (const side of ['right','left']) {
+    await page.evaluate(side=>window.placeWindowControls(side),side);
+    const chrome = await page.evaluate(()=>{
+      const bar = document.querySelector('.lp-titlebar');
+      const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+      const native = bounds('.window-controls-container');
+      const tools = bounds('.lp-titlebar .lp-utilities');
+      const brand = bounds('.lp-titlebar .lp-brand');
+      const path = bounds('.lp-location .lp-back-home');
+      const start = bounds('.lp-window-controls .lp-tool');
+      return {
+        height:bar.offsetHeight, controlsClear:native.left ? tools.right <= native.left-8 : start.left >= native.right+8,
+        aligned:[start,brand,path,tools].every(b=>Math.abs(b.y+b.height/2-native.height/2)<1),
+        gap:path.left-brand.right, color:getComputedStyle(bar).backgroundColor,
+        nativeBackground:getComputedStyle(document.querySelector('.part.titlebar')).backgroundColor,
+      };
+    });
+    assert.equal(chrome.height,38);
+    assert.ok(chrome.controlsClear && chrome.aligned && chrome.gap>=8 && chrome.gap<=32,JSON.stringify(chrome));
+    assert.equal(chrome.color,chrome.nativeBackground);
+    await screenshot(side==='right'?'library-windows':'library-mac');
+  }
   await screenshot('library');
   const detail = library.locator('.lp-project-details'), row = name => library.locator('.lp-index').getByRole('button',{name,exact:true});
   const openIndex = async () => {
@@ -745,6 +769,10 @@ export async function checkLibraryExperience({ page, language, hasAccountService
       assert.ok(side==='left'?edge.x>=nativeBox.x+nativeBox.width:edge.x+edge.width<=nativeBox.x,`header must clear ${side} window controls at ${width}px`);
       await controls.click({trial:true});
       await home.locator('.lp-window-controls .lp-tool').click({trial:true});
+      if (width===360) {
+        await page.mouse.move(240,310);
+        await screenshot(side==='right'?'compact-windows':'compact-mac');
+      }
     }
   }
   await create.hover(); assert.notEqual(await create.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)'); await page.mouse.move(0,0);

@@ -87,7 +87,16 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.addEventListener('resize', resize);
   window.placeWindowControls = side => {
     const controls=root.querySelector('.window-controls-container'); root.querySelector('.titlebar-'+side).append(controls);
-    controls.style.width=side==='right'?'138px':'66px'; layoutChange.fire();
+    const windows = side==='right';
+    root.classList.toggle('windows',windows);
+    root.classList.toggle('mac',!windows);
+    controls.style.width=windows?'138px':'76px';
+    controls.replaceChildren(...(windows ? ['minimize','restore','close'] : ['close','minimize','zoom']).map(action=>{
+      const mark=document.createElement('span');
+      if(windows) mark.className='codicon codicon-chrome-'+action;
+      return mark;
+    }));
+    layoutChange.fire();
   };
   const chatAvatar = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#3063af"/></svg>');
   const chats = { connection:'connected', items:[{id:'group-team',group:true,time:Date.now(),name:'Team',preview:'Review',unread:2,avatarUrl:chatAvatar},{id:'solo',name:'Solo',preview:'Hi',unread:0,avatarUrl:'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><path fill="#345" d="M0 0h32v32H0z"/></svg>')}] };
@@ -1245,9 +1254,16 @@ try {
     await page.setContent(`<style>
       :root{--vscode-foreground:#d4d4d4;--vscode-editor-background:#1f1f1f;--vscode-sideBar-background:#252526;--vscode-panel-border:#3a3a3a;--vscode-textLink-foreground:#68b6ed;--vscode-button-background:#007acc;--vscode-button-foreground:white;--vscode-descriptionForeground:#aaa;--vscode-focusBorder:#007acc;--vscode-badge-background:#38383c;--vscode-badge-foreground:#eee;--vscode-list-hoverBackground:#303030;--vscode-input-background:#272727;--vscode-input-foreground:#ddd;--vscode-charts-yellow:#dcbd85;}
       :root{--vscode-quickInput-background:var(--vscode-sideBar-background);--vscode-quickInput-foreground:var(--vscode-foreground);--vscode-quickInputList-focusBackground:#0069c2;--vscode-quickInputList-focusForeground:#fff;--vscode-pickerGroup-foreground:var(--vscode-descriptionForeground);--vscode-pickerGroup-border:var(--vscode-panel-border);--vscode-cornerRadius-xLarge:9px;--vscode-shadow-xl:0 6px 25px #0003;}
-      main,body{margin:0}.monaco-workbench{position:fixed;inset:0;background:var(--vscode-editor-background);color:var(--vscode-foreground);font:13px system-ui}.part.statusbar{height:22px}.part.titlebar{height:44px}.titlebar-container{display:flex;align-items:center;justify-content:space-between;height:100%}.titlebar-right{display:flex}.monaco-workbench .part.titlebar>.titlebar-container>.titlebar-right>.action-toolbar-container:not(.has-no-actions){display:flex}
+      main,body{margin:0}.monaco-workbench{position:fixed;inset:0;background:var(--vscode-editor-background);color:var(--vscode-foreground);font:13px system-ui}.part.statusbar{height:22px}.part.titlebar{height:38px}.titlebar-container{display:flex;align-items:center;justify-content:space-between;height:100%}.titlebar-right{display:flex}.monaco-workbench .part.titlebar>.titlebar-container>.titlebar-right>.action-toolbar-container:not(.has-no-actions){display:flex}
       .monaco-grid-view {position:absolute;inset:0}
       .part.titlebar {position:relative}.titlebar-drag-region {position:absolute;inset:0;-webkit-app-region:drag}.window-controls-container {position:relative}
+      .titlebar-left,.titlebar-right {height:100%}
+      .window-controls-container {height:100%;display:flex;align-items:center;justify-content:space-around;border:none;padding:0;background:transparent;color:var(--vscode-foreground)}
+      .mac .window-controls-container {padding-left:7px;box-sizing:border-box}
+      .mac .window-controls-container span {width:12px;height:12px;border-radius:50%;background:#ff5f57}
+      .mac .window-controls-container span:nth-child(2) {background:#ffbd2e}
+      .mac .window-controls-container span:nth-child(3) {background:#28c840}
+      .windows .window-controls-container .codicon {font-size:12px}
       </style><div class="monaco-workbench modern-ui ${light?'vs':'vs-dark'}"><div class="monaco-grid-view"><div class="monaco-split-view2 vertical"><div class="sash-container"></div><div class="monaco-split-view2 horizontal"><div class="sash-container"></div>
       <div class="part titlebar"><div class="titlebar-container"><div class="titlebar-drag-region"></div><div class="titlebar-left"><button>IDE</button><button class="window-controls-container" style="width:66px">×</button></div><div class="titlebar-right"><div class="action-toolbar-container"><button>Layout</button></div></div></div></div><div class="part editor"><button>Editor</button></div><div class="part statusbar"></div></div></div></div></div>`);
     if (light) await page.addStyleTag({content:':root{--vscode-foreground:#262626;--vscode-editor-background:#fff;--vscode-sideBar-background:#f6f6f6;--vscode-panel-border:#d9d9d9;--vscode-descriptionForeground:#565656;--vscode-input-background:#fafafa;--vscode-input-foreground:#333;--vscode-textLink-foreground:#005fb8;--vscode-list-hoverBackground:#ededed;--vscode-badge-background:#dedede;--vscode-badge-foreground:#333}'});
@@ -1493,7 +1509,7 @@ try {
       const title = hasAccountService ? 'Cached Store title' : 'Cached account-project';
       await row(title).waitFor();
       const header = page.locator('.lp-sidebar');
-      const dot = header.locator('.lp-has-unread');
+      const dot = page.locator('.lp-titlebar .lp-has-unread');
       if (hasAccountService) {
         await page.waitForFunction(() => document.querySelector('.lp-account img')?.naturalWidth > 0);
         await page.evaluate(() => { window.firstToolbarAvatar = document.querySelector('.lp-account img'); });
@@ -1609,7 +1625,7 @@ try {
       await page.locator('.lp-chat-tree > p').waitFor({state:'hidden'});
       await page.screenshot({path:fileURLToPath(new URL(stem+'-home.png',proof))});
       assert.equal(await page.locator('.lp-chat-rail :is(.lp-search-field,.lp-quick-filter,input)').count(),0);
-      assert.equal(await page.locator('.lp-sidebar .lp-command-center').count(),1);
+      assert.equal(await page.locator('.lp-titlebar .lp-command-center').count(),1);
       await page.locator('.lp-workbench-home .lp-outline').click();
       await page.locator('.quick-input-widget input').fill('/projects/Project 2');
       await page.getByRole('option', {name:/Project 2/}).click();
@@ -1700,6 +1716,7 @@ try {
       assert.equal(await field.evaluate(el=>getComputedStyle(el.closest('.monaco-inputbox')).outlineStyle),'none');
       await page.screenshot({path:fileURLToPath(new URL(stem+'-message-match.png',proof))});
       await page.setViewportSize({...viewport,width:375});
+      await page.locator('.lp-sidebar .lp-command-center').waitFor({state:'attached'});
       await record.waitFor();
       assert.ok(await quick.evaluate(node => node.getBoundingClientRect().right <= innerWidth && node.getBoundingClientRect().left >= 0));
       await page.screenshot({path:fileURLToPath(new URL(stem+'-message-compact.png',proof))});
