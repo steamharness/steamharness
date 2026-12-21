@@ -1258,11 +1258,14 @@ try {
     assert.equal(await page.evaluate(()=>new Set(window.sashDrags).size),2,'both resize directions still work in a project window');
     await page.mouse.move(0,0);
     const workbench = Promise.withResolvers();
+    let startupMark, startupProgress;
     try {
       await startWorkbench(page, { isStudioLaunchpad: true, language, light, reduceMotion: hasAccountService ? undefined : true, cached: hasAccountService }, workbench.promise);
       const splash = page.locator('#studio-launchpad-splash');
       await splash.waitFor();
       await splash.locator('img').evaluate(img => img.decode());
+      startupMark = await splash.locator('img').boundingBox();
+      startupProgress = await splash.locator('.studio-splash-progress').boundingBox();
       assert.equal(await splash.getByRole('status').textContent(), language==='zh-cn'?'正在打开启动台…':'Opening Launchpad…');
       assert.deepEqual(await splash.boundingBox(), { x:0, y:0, width:1120, height:680 });
       assert.equal(await splash.evaluate(el => getComputedStyle(el).backgroundColor), light ? (hasAccountService ? 'rgb(250, 250, 250)' : 'rgb(255, 255, 255)') : 'rgb(25, 27, 30)');
@@ -1332,6 +1335,13 @@ try {
       continue;
     }
     assert.ok(await page.locator('#lp-page-workbench').isVisible());
+    const transition = page.locator('.lp-workbench-transition');
+    if (await transition.isVisible()) {
+      for (const [selector, expected] of [['.lp-transition-mark', startupMark], ['.lp-transition-track', startupProgress]]) {
+        const actual = await transition.locator(selector).boundingBox();
+        assert.ok(['x','y','width','height'].every(key => Math.abs(actual[key]-expected[key]) <= 1), JSON.stringify({selector,expected,actual}));
+      }
+    }
     await page.locator('#lp-tab-library').click();
     if (reloadOnly) {
       await page.locator('.lp-library-name .lp-tool').click();
@@ -1342,7 +1352,7 @@ try {
         await document.fonts.ready;
         window.railFrames = new Set();
         const capture = () => {
-          const visible = [...document.querySelectorAll('.lp-index .lp-project-name,.lp-index .lp-index-section-title')].filter(node=>node.getClientRects().length);
+          const visible = [...document.querySelectorAll('.lp-library-index :is(.lp-project-name,.lp-index-section-title)')].filter(node=>node.getClientRects().length);
           window.railFrames.add(JSON.stringify(visible.map(node=>[node.textContent,node.getBoundingClientRect().top])));
           window.frameId = requestAnimationFrame(capture);
         };

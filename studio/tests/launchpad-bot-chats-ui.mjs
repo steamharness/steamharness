@@ -148,6 +148,37 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   }};
   const newView=()=>new StudioLaunchpadView(document.documentElement.lang,{botChats, contextMenu, hoverService:{setupDelayedHover:()=>({dispose(){}})}}, quickInput, commands, {warn:msg=>events.push(['warn',msg])});
   let view=newView();
+  window.folderReloadFixture=()=>{
+    window.folderReads=[];
+    const owner='folder-restore', scope='folder-snapshot';
+    const make=name=>({kind:'folder',uri:'file:///'+name,path:'/'+name,name,artwork:{}});
+    const files=make('files'), other=make('word');
+    const board={...make('board'),projectType:'kanban',projectId:crypto.randomUUID(),builtin:true};
+    const save=(name,value)=>storage.store('studio.launchpad.'+name+':'+JSON.stringify(owner),value,StorageScope.PROFILE,StorageTarget.MACHINE);
+    const bots=[source,folder].map(p=>JSON.stringify([p.uri,p.projectId,'main']));
+    save('folders.joined',[other,files].map(p=>JSON.stringify([p.uri,'',''])));
+    save('botChats.joined',bots);
+    storage.store('studio.launchpad.botChats.joined:'+JSON.stringify(owner)+'.pins',{[bots[1]]:12},StorageScope.PROFILE,StorageTarget.MACHINE);
+    save('selection',{kind:'folder',uri:files.uri,entryId:'',projectId:''});
+    const live={...state,workbenchScope:scope,account:{workspaceOwner:owner},recent:[other,source,files,folder],builtinProjects:[board]};
+    view.update(live);
+    const key='studio.launchpad.workbench.preview.v1';
+    window.snapshot=()=>storage.getObject(key,StorageScope.PROFILE);
+    window.beginRestart=legacy=>{
+      view.dispose();view.element.remove();
+      if(legacy){
+        const data=snapshot();
+        data.rows.sort((a,b)=>Number(b.selected)-Number(a.selected));
+        for(const row of data.rows){delete row.selected;delete row.id;delete row.managed;}
+        storage.store(key,data,StorageScope.PROFILE,StorageTarget.MACHINE);
+      }
+      window.holdCatalogue=true;window.pauseNextBoards=true;
+      window.releaseCatalogue=window.resumeBoards=undefined;
+      view=newView();document.body.append(view.element);
+      view.update({...live,account:undefined,libraryPreview:true});
+    };
+    window.finishRestart=pending=>view.update({...live,workbenchPending:pending});
+  };
   window.startWarm=()=>{
     const owner='warm';
     folder.avatarUrl='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#147d70" rx="6"/><path d="M9 16h14M16 9v14" stroke="white" stroke-width="3"/></svg>');
@@ -270,7 +301,7 @@ async function checkProjectAlignment(page) {
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
 try {
-  for (const lang of ['zh-cn', 'en', 'warm', 'warm-zh']) {
+  for (const lang of ['zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
     const warm = lang.startsWith('warm'), zh = lang === 'warm-zh';
     const page = await browser.newPage({ viewport: { width: 1280, height: 780 } });
     page.setDefaultTimeout(4000);
@@ -283,6 +314,62 @@ try {
     // Exercise foreground-only navigation on memory-constrained devices.
     await page.evaluate(memory => Object.defineProperty(navigator, 'deviceMemory', {value:memory, configurable:true}),warm?8:2);
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
+    if (lang==='folder-reload') {
+      await page.evaluate(()=>folderReloadFixture());
+      await page.waitForFunction(()=>snapshot()?.rows.some(p=>p.selected && p.name==='files'));
+      const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+      const selected=page.locator('.lp-index-projects .lp-index-row[aria-current=page]').filter({hasText:'files'});
+      await selected.waitFor();
+      const baseline=(await selected.boundingBox()).y;
+      for(const legacy of [false,true]){
+        await page.evaluate(legacy=>beginRestart(legacy),legacy);
+        await page.locator('.lp-transition-name').getByText('files',{exact:true}).waitFor();
+        await page.evaluate(()=>{
+          window.positions=new Set();
+          const sample=()=>{
+            const sections=[...document.querySelectorAll('.lp-chat-tree .lp-section-toggle')].map(node=>node.textContent);
+            const rows=[...document.querySelectorAll('.lp-index-projects .lp-index-row')].map(row=>[row.querySelector('.lp-project-name')?.textContent,row.getBoundingClientRect().y]);
+            window.positions.add(JSON.stringify({sections,rows,top:document.querySelector('.lp-index-recent')?.getBoundingClientRect().top}));
+            window.sampleId=requestAnimationFrame(sample);
+          };
+          sample();
+        });
+        await page.evaluate(()=>finishRestart(true));
+        await page.waitForFunction(()=>!!window.releaseCatalogue && !!window.resumeBoards);
+        await page.locator('.studio-folder .sf-crumbs').getByText('files').waitFor();
+        await settle();
+        assert.equal((await selected.boundingBox()).y,baseline);
+        await page.evaluate(()=>{window.holdCatalogue=false;releaseCatalogue();});
+        await settle();
+        await page.evaluate(()=>resumeBoards());
+        await settle();
+        await page.locator('.lp-preview-row').first().waitFor();
+        await page.evaluate(()=>finishRestart(false));
+        await page.locator('.lp-preview-row').first().waitFor({state:'detached'});
+        await settle();
+        const positions=await page.evaluate(()=>{cancelAnimationFrame(sampleId);return [...window.positions];});
+        assert.equal(positions.length,1,'sidebar moved during staged restore: '+positions.join(' → '));
+        assert.equal((await selected.boundingBox()).y,baseline);
+        console.log('Stable folder reload',legacy?'legacy':'current',positions[0]);
+      }
+      // A queued click on a cold Bot cannot replace a newer, already usable folder choice.
+      await page.evaluate(()=>beginRestart(false));
+      await page.evaluate(()=>finishRestart(true));
+      await page.waitForFunction(()=>!!window.releaseCatalogue && !!window.resumeBoards);
+      const crumbs=page.locator('.studio-folder:not([inert]) .sf-crumbs');
+      await crumbs.getByText('files').waitFor();
+      await page.locator('.lp-index-recent .lp-preview-row').first().click();
+      assert.ok(await crumbs.getByText('files').isVisible());
+      assert.ok(await page.locator('.lp-chat-placeholder').isHidden());
+      await page.locator('.lp-index-projects .lp-preview-row').filter({hasText:'word'}).click();
+      await page.locator('.lp-chat-surface:not([inert]) .sf-crumbs').getByText('word').waitFor();
+      await page.evaluate(()=>{window.holdCatalogue=false;releaseCatalogue();resumeBoards();finishRestart(false);});
+      await page.locator('.lp-preview-row').first().waitFor({state:'detached'});
+      await settle();
+      assert.ok(await page.locator('.lp-chat-surface:not([inert]) .sf-crumbs').getByText('word').isVisible());
+      assert.deepEqual(errors,[]);
+      await page.evaluate(()=>stopChat());await page.close();continue;
+    }
     if (warm) {
       if (zh) {
         await page.addStyleTag({ content: 'body{--vscode-foreground:#ddd;--vscode-descriptionForeground:#aaa;--vscode-editor-background:#181818;--vscode-sideBar-background:#222;--vscode-textLink-foreground:#69ade5}' });
