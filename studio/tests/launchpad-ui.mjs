@@ -760,6 +760,15 @@ async function checkEditorSashes(page, visible) {
     return false;
   }), 'the native titlebar still has reachable drag space outside its action buttons');
 }
+async function checkLaunchpadChrome(page, language) {
+  const home=page.locator('.studio-launchpad'), collaboration=home.locator('#lp-tab-profile');
+  assert.equal(await collaboration.textContent(), language==='zh-cn'?'协作':'Collaboration');
+  assert.equal(await collaboration.locator('.codicon-comment-discussion').count(),1,'Collaboration uses the discussion icon');
+  assert.equal(await collaboration.locator('.codicon-account').count(),0,'Collaboration no longer uses the account icon');
+  assert.equal(await home.locator('.lp-titlebar .lp-status-open').count(),0,'the fixed Open project header action is removed');
+  assert.equal(await home.locator('.lp-titlebar').getByText(language==='zh-cn'?'打开项目…':'Open project…',{exact:true}).count(),0);
+}
+
 async function checkProjectDrop(page, language, hasAccountService) {
   const home=page.locator('.studio-launchpad'), title=home.locator('.lp-library-heading h1'), hint=page.locator('.lp-project-drop');
   const warning=page.locator('.lp-dialog');
@@ -818,7 +827,7 @@ async function checkProjectDrop(page, language, hasAccountService) {
   await warning.locator('.lp-primary').click();
   assert.equal(await page.evaluate(()=>window.openRequests.length),count,'dropping folders, links or regular files never opens an editor');
   await page.evaluate(()=>{window.selectedPaths=['/projects/From picker'];});
-  await home.locator('.lp-status-open').click();
+  await home.press('Control+o');
   await home.getByRole('button',{name:language==='zh-cn'?'打开文件夹…':'Open folder…',exact:true}).click();
   await home.locator('.lp-current-project',{hasText:'From picker'}).waitFor();
   await browseImportedFolder(page, language, hasAccountService, 'From picker');
@@ -1297,6 +1306,7 @@ try {
       const workbench = page.locator('#lp-page-workbench');
       const ask = home.locator('.lp-home-assistant button');
       assert.ok(await home.isVisible());
+      await checkLaunchpadChrome(page, language);
       assert.equal(await brand.getAttribute('aria-current'),'page');
       assert.ok(await ask.isDisabled());
       assert.match(await home.locator('h1').textContent(), /SteamHarness Studio/);
@@ -1415,6 +1425,7 @@ try {
       continue;
     }
     assert.ok(await page.locator('#lp-page-workbench').isVisible());
+    await checkLaunchpadChrome(page, language);
     const transition = page.locator('.lp-workbench-transition');
     if (await transition.isVisible()) {
       for (const [selector, expected] of [['.lp-transition-mark', startupMark], ['.lp-transition-track', startupProgress]]) {

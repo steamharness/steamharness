@@ -582,8 +582,11 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   await tab('profile').click(); await checkActionsHidden();
   assert.ok(await center.isVisible());
   await checkLaunchpadSearch({ page, language, hasAccountService, screenshot });
-  await tab('library').click(); await home.getByRole('button',{name:t('Open project…','打开项目…'),exact:true}).click();
-  await home.getByRole('button',{name:t('Open folder…','打开文件夹…')}).click();
+  await tab('library').click();
+  await home.locator('.lp-command-center').click();
+  const commandCenter = page.locator('.monaco-workbench > .quick-input-widget');
+  await commandCenter.getByText(t('Open folder…','打开文件夹…'),{exact:true}).click();
+  await commandCenter.waitFor({state:'hidden'});
   assert.equal(await page.evaluate(()=>window.actions.findLast(([id])=>id==='pickPaths')[1].canSelectMany), false);
   await home.press('Control+o'); await home.getByRole('button',{name:t('Open workspace…','打开工作区…')}).click();
   assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),['pickWorkspace',true]);
