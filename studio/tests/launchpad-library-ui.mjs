@@ -389,6 +389,7 @@ export async function checkLaunchpadSearch({ page, language, hasAccountService, 
   const add = home.locator('.lp-sidebar .lp-chat-actions .lp-chat-add');
   const prompt = t('Add a project or folder by name or path', '按名称或路径添加项目或文件夹');
   await add.click();
+  await home.locator('.lp-dialog .lp-import-library').click();
   await query.waitFor();
   assert.equal(await query.getAttribute('aria-label'), prompt);
   assert.equal(await home.locator('dialog[open]').count(), 0);

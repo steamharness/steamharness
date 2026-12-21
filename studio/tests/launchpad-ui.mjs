@@ -1349,12 +1349,38 @@ try {
       assert.equal(await prompt.count(), 0);
       await brand.click();
       await home.locator('.lp-home-workbench').click();
+      const landing = page.locator('.lp-workbench-home');
+      const project = name => landing.locator('.lp-workbench-project', {hasText:name});
+      await project('Notes').waitFor();
+      assert.equal(await page.locator('#lp-tab-workbench').getAttribute('aria-current'),'page');
+      assert.ok(await page.locator('.lp-open-folder-bot').isHidden());
+      assert.ok(await page.locator('.lp-current-project').isHidden());
+      assert.equal(await landing.locator('.lp-workbench-project').count(), 3, 'both installed assistants and the imported folder');
+      assert.equal(await project('Project 2').count(), 0, 'history alone does not join a project');
+      for (const width of [viewport.width, 375]) {
+        await page.setViewportSize({...viewport, width});
+        assert.ok(await landing.evaluate(node => node.scrollWidth <= node.clientWidth && [...node.querySelectorAll('button')].every(button => {
+          const box = button.getBoundingClientRect();
+          return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && button.scrollWidth <= button.clientWidth;
+        })));
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-home-'+width+'.png',proof))});
+      }
+      await page.setViewportSize(viewport);
+      await page.locator('#lp-tab-workbench').waitFor();
+      await page.locator('#lp-tab-workbench').press('ArrowUp');
+      assert.equal(await page.locator('#lp-tab-profile').getAttribute('aria-current'),'page');
+      await page.locator('#lp-tab-profile').press('ArrowDown');
+      await landing.waitFor();
+      await landing.locator('.lp-primary').click();
+      await prompt.locator('.lp-import-library').waitFor();
+      await page.keyboard.press('Escape');
+      await project('Notes').click();
       await page.locator('.lp-current-project',{hasText:'Notes'}).waitFor();
       const folderRow = name => page.locator('.lp-chat-tree .lp-index-row', { hasText: name });
       if (hasAccountService) {
         await page.evaluate(()=>{window.selectedPaths=['/projects/Notes','/projects/Research'];});
-        await page.locator('#lp-tab-library').click();
-        await page.getByRole('button', {name:language==='zh-cn'?'导入项目':'Import project',exact:true}).click();
+        await page.locator('.lp-chat-add').click();
+        await prompt.getByRole('heading', {name:language==='zh-cn'?'导入到工作台':'Import to Workbench'}).waitFor();
         await prompt.getByRole('button', {name:language==='zh-cn'?'添加文件夹':'Add folder'}).click();
         await prompt.locator('.lp-primary').click();
         await folderRow('Research').waitFor();
@@ -1370,7 +1396,10 @@ try {
       await page.locator('#lp-tab-workbench').click(); await workbench.waitFor();
       if (hasAccountService) {
         await page.evaluate(()=>{window.cancelFolderBot=true;});
-        await folderRow('Research').click();
+        await page.locator('.lp-workbench-new').click();
+        await landing.getByRole('heading', {name:language==='zh-cn'?'新建任务':'New task'}).waitFor();
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-new-task.png',proof))});
+        await project('Research').click();
         await prompt.getByRole('heading', {name:/Research/}).waitFor();
         await prompt.getByRole('button',{name:language==='zh-cn'?'用 Bot 打开':'Open with Bot',exact:true}).click();
         assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id,,action])=>id==='studio.runFolderBotAction' && action==='create-folder-bot').map(([,uri])=>uri)), ['file:///projects/Research']);
@@ -1553,8 +1582,9 @@ try {
       await page.screenshot({path:fileURLToPath(new URL(stem+'-home.png',proof))});
       assert.equal(await page.locator('.lp-chat-rail :is(.lp-search-field,.lp-quick-filter,input)').count(),0);
       assert.equal(await page.locator('.lp-sidebar .lp-command-center').count(),1);
-      const plain = page.locator('.lp-chat-choices .lp-index-row').filter({hasText:'Project 2'}).first();
-      await plain.click();
+      await page.locator('.lp-workbench-home .lp-outline').click();
+      await page.locator('.quick-input-widget input').fill('/projects/Project 2');
+      await page.getByRole('option', {name:/Project 2/}).click();
       const project = page.locator('.lp-chat-rail .lp-index-row').filter({hasText:'Project 2'}).first();
       for (const sheet of ['roundedCorners', 'frostedGlass']) {
         await page.addStyleTag({path:kernel+'src/vs/workbench/contrib/modernUI/browser/media/'+sheet+'.css'});
