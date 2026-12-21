@@ -216,6 +216,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     }
     if (id === 'studio.internalGetAccountMenuState') return account;
     if (id === 'studio.getLocalCatalog') {
+      if (window.pauseCatalog) await new Promise(resolve => { window.resumeCatalog = resolve; });
       const {page,query,type}=args[0], pageSize=2, rows=window.storeFixture.items.filter(p=>p.name.toLowerCase().includes(query.toLowerCase()) && (!type || type===p.projectType));
       return {items:rows.slice((page-1)*pageSize,page*pageSize),total:rows.length,pageSize};
     }
@@ -455,6 +456,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   } });
   const settingsResolver = webviewViews.register('studio.launchpadSettings', { async resolve({webview}) {
     if (window.settingsError) throw new Error('Settings fixture failure');
+    if (window.pauseSettings) await new Promise(resolve => { window.resumeSettings = resolve; });
     const ready = webview.onMessage(({message}) => {
       if (message?.type !== 'ready') return;
       const { name:displayName, email, avatarUrl, status, hasAccount } = account;

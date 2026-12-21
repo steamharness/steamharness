@@ -57,7 +57,18 @@ export async function checkStoreExperience({ page, t, hasAccountService }) {
   const panel = home.locator('#lp-page-store');
   if (!hasAccountService) {
     await panel.getByRole('heading', { name: t('Built-in catalog', '内置目录') }).waitFor();
-    await panel.locator('.lp-store-grid .lp-library-card').first().click();
+    const first = panel.locator('.lp-store-grid .lp-library-card').first();
+    await first.waitFor();
+    await page.evaluate(() => { window.pauseCatalog = true; });
+    await panel.locator('.lp-filter-btn[data-id="bot"]').click();
+    await panel.locator('.studio-loading').getByText(t('Loading catalog…', '正在读取目录…')).waitFor();
+    assert.equal(await panel.getByRole('status').filter({hasText:t('Loading catalog…', '正在读取目录…')}).count(), 1);
+    assert.ok(await first.isHidden(), 'a new filter never shows stale results');
+    await page.waitForFunction(() => !!window.resumeCatalog);
+    await page.evaluate(() => { window.pauseCatalog = false; window.resumeCatalog(); });
+    await panel.locator('.studio-loading').waitFor({state:'hidden'});
+    await panel.locator('.lp-filter-btn[data-id=""]').click();
+    await first.click();
     await panel.getByRole('button', { name: t('Create from example', '从示例创建') }).waitFor();
     assert.equal(await page.locator(`iframe[title="${title}"]`).count(), 0);
     return;
@@ -70,7 +81,7 @@ export async function checkStoreExperience({ page, t, hasAccountService }) {
   await retry.click();
   const selector = `iframe[title="${title}"]`;
   const frame = page.frameLocator(selector);
-  await panel.getByText(t('Loading Store…', '正在加载商店…')).waitFor();
+  await panel.locator('.studio-loading').getByText(t('Loading Store…', '正在加载商店…')).waitFor();
   assert.deepEqual(await page.locator(selector).evaluate(iframe => ({
     inert: iframe.parentElement.inert,
     opacity: getComputedStyle(iframe.parentElement).opacity,

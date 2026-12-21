@@ -91,6 +91,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     async activateProvider(){}, async realpath(uri){return uri.path.endsWith('/escape') ? URI.file('/unrelated') : uri;},
     getProvider:()=>({async readdir(uri){
       window.folderReads.push(uri.toString());
+      if (window.pauseFolder && uri.path.endsWith('/Notes')) await new Promise(resolve => {window.resumeFolder = resolve;});
       return uri.path.endsWith('/Notes') ? [['readme.md',1],['escape',65]] : [['Notes',2],['plans.txt',1],['.hidden',1]];
     }}),
     createWatcher:()=>({onDidChange:Event.None,dispose(){}}),onDidFilesChange:Event.None,
@@ -1165,7 +1166,16 @@ try {
     assert.deepEqual(await folderView.locator('.sf-label').allTextContents(),['Notes','.hidden','plans.txt']);
     if (lang==='zh-cn' && process.env.STUDIO_WORKBENCH_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_WORKBENCH_SCREENSHOT});
     await folderView.locator('.sf-grid').click();
+    await page.evaluate(()=>{window.pauseFolder=true;});
     await folderView.getByText('Notes',{exact:true}).dblclick();
+    const reading = folderView.locator('.studio-loading');
+    await reading.getByText('Notes',{exact:true}).waitFor();
+    assert.ok(await folderView.getByText('plans.txt',{exact:true}).isHidden());
+    assert.equal(await folderView.locator('.sf-viewport').getAttribute('aria-busy'),'true');
+    await page.waitForFunction(()=>!!window.resumeFolder);
+    await page.evaluate(()=>{window.pauseFolder=false;window.resumeFolder();});
+    await reading.waitFor({state:'hidden'});
+    assert.equal(await folderView.locator('.sf-viewport').getAttribute('aria-busy'),'false');
     await folderView.getByText('escape',{exact:true}).dblclick();
     await page.waitForFunction(()=>actions.at(-1)[0]==='folderError');
     assert.equal(await tools.count(),0,'a link outside the chosen folder cannot open a preview');
@@ -1234,6 +1244,11 @@ try {
     await page.evaluate(()=>refreshImports());
     await page.locator('#lp-tab-library').click();
     assert.equal(await shelf.count(),0);
+    await page.evaluate(()=>libraryDetail('file:///waiting-for-import'));
+    await library.locator('.studio-loading').getByText(lang==='zh-cn'?'正在打开项目…':'Opening project…').waitFor();
+    assert.ok(await shelf.isHidden());
+    await library.locator('.lp-back-library').click();
+    assert.ok(await library.locator('.studio-loading').isHidden());
     await page.evaluate(()=>queueLate());
     await page.locator('#lp-tab-workbench').click();
     await rail.locator('.lp-index-row').waitFor({state:'detached'});

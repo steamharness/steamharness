@@ -424,7 +424,20 @@ export async function checkLaunchpadResources({ page, language, hasAccountServic
   assert.equal((await sidebar.boundingBox()).width, 296);
   await sidebar.locator('[role=separator]').press('ArrowRight');
   assert.equal((await sidebar.boundingBox()).width, 308);
+  await page.evaluate(() => { window.pauseSettings = true; });
   await sidebar.locator('.lp-account').click();
+  const loading = page.locator('.studio-launchpad-settings .studio-loading');
+  await loading.getByText(zh ? '正在打开设置…' : 'Opening settings…').waitFor();
+  assert.ok(await page.locator('.studio-launchpad-app-close').isEnabled());
+  await page.waitForFunction(() => !!window.resumeSettings);
+  if (zh && process.env.STUDIO_SETTINGS_LOADING_SCREENSHOT) {
+    await page.screenshot({path:process.env.STUDIO_SETTINGS_LOADING_SCREENSHOT});
+    await page.setViewportSize({width:375,height:600});
+    await page.screenshot({path:process.env.STUDIO_SETTINGS_LOADING_SCREENSHOT.replace(/\.png$/, '-compact.png')});
+    await page.setViewportSize(initial);
+  }
+  await page.evaluate(() => { window.pauseSettings = false; window.resumeSettings(); });
+  await loading.waitFor({state:'detached'});
   const settings = page.frameLocator('.studio-launchpad-settings iframe, .webview-overlay-content iframe').first();
   await settings.locator('[data-section=about]').click();
   const links = settings.locator('.settings-resources');
