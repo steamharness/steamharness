@@ -255,6 +255,19 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   };
   window.stopChat=()=>{view.dispose();storage.dispose();};
 ` }, tsconfig: `${kernel}src/tsconfig.json`, bundle: true, write: false, platform: 'browser', format: 'iife', outdir: 'unused', loader: { '.ttf': 'dataurl', '.woff2': 'dataurl' } });
+async function checkProjectAlignment(page) {
+  const positions = await page.locator('.lp-chat-tree').evaluate(tree => {
+    const left = tree.getBoundingClientRect().left;
+    return ['pinned-chats', 'pinned', 'projects', 'recent'].map(section => {
+      const list = tree.querySelector('.lp-index-' + section + ' > .lp-index-list');
+      const rows = list.querySelectorAll(':scope > .lp-index-line > .lp-index-row, :scope > .lp-chat-row > .lp-chat-link, :scope > .lp-index-branch > .lp-index-header > .lp-variants-toggle');
+      return [...rows].map(row => row.firstElementChild.getBoundingClientRect().left - left);
+    });
+  });
+  assert.ok(positions.every(group => group.length > 0), 'all four sections contain top-level rows');
+  assert.ok(positions.flat().every(left => left === 6), 'project and history icons must share the same left edge: ' + JSON.stringify(positions));
+}
+
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
 try {
   for (const lang of ['zh-cn', 'en', 'warm', 'warm-zh']) {
@@ -292,6 +305,7 @@ try {
       await pin.click(); await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workbench.togglePin').run());
       await page.locator('.lp-index-pinned .lp-chat-history').waitFor();
       assert.equal(await mounts(),count,'moving a project keeps the current webview');
+      await checkProjectAlignment(page);
       if (process.env.STUDIO_PROJECT_PIN_SCREENSHOT) await page.locator('.lp-sidebar').screenshot({path:process.env.STUDIO_PROJECT_PIN_SCREENSHOT});
       await page.evaluate(()=>{window.holdCatalogue=true;restart();});
       assert.equal(await page.evaluate(()=>pages.size),0);
@@ -301,6 +315,7 @@ try {
       const previewAvatar=page.locator('.lp-index-pinned .lp-preview-row > img');
       assert.equal(await previewAvatar.getAttribute('src'),await page.evaluate(()=>warmIcon));
       await previewAvatar.evaluate(el=>el.decode());
+      await checkProjectAlignment(page);
       await cached.locator('img').evaluate(el=>el.decode());
       assert.deepEqual(await page.locator('.lp-preview-caption').allTextContents(), zh ? ['已固定记录','已固定项目','工作台项目','最近'] : ['Pinned history','Pinned projects','Workbench projects','Recents']);
       const transition = page.locator('.lp-workbench-transition');
@@ -319,6 +334,13 @@ try {
         await page.setViewportSize({width:360,height:520});
         await page.emulateMedia({reducedMotion:'reduce'});
         await page.locator('.lp-sidebar').waitFor({state:'hidden'});
+        const toggle = page.locator('.lp-window-controls .lp-tool');
+        await toggle.click();
+        await page.locator('.lp-sidebar').waitFor();
+        assert.equal(await page.locator('.lp-panels[inert]').evaluate(el => getComputedStyle(el).isolation), 'isolate', 'the loading layer stays behind the drawer');
+        await checkProjectAlignment(page);
+        if (process.env.STUDIO_WARM_TEST_SCREENSHOT) await page.locator('.lp-sidebar').screenshot({path:process.env.STUDIO_WARM_TEST_SCREENSHOT.replace(/\.png$/, '-compact.png')});
+        await toggle.click();
         assert.ok(await transition.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
         assert.equal(await transition.locator('.lp-transition-track').evaluate(el=>getComputedStyle(el,'::before').animationName),'none');
         await page.setViewportSize({width:1280,height:780});
