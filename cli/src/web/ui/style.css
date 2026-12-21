@@ -53,7 +53,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .bot-invocation { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .bot-invocation > .codicon { font-size: 12px; }
 .assistant-welcome { padding: 20px 16px; color: var(--muted); }
-body[data-surface=assistant] { background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
 h1 { font-size: 14px; font-weight: 600; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toolbar-actions { display: flex; gap: 4px; align-items: center; min-width: 0; flex-shrink: 0; }
 .project-toolbar-buttons { display: flex; flex: none; align-items: center; gap: inherit; }
@@ -801,7 +800,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
   .toolbar { padding: 8px 12px; gap: 6px; }
   .project-title { flex: 1; }
   .toolbar-actions { gap: 1px; }
-  .project-menu { max-height: min(220px, 36vh); padding-bottom: 6px; border-right: none; border-bottom: 1px solid var(--border); background: var(--vscode-editor-background); }
+  .project-menu { max-height: min(220px, 36vh); padding-bottom: 6px; border-right: none; border-bottom: 1px solid var(--border); }
   .menu-heading { min-height: 40px; padding: 6px 12px; font-size: 13px; }
   .project-menu .session { height: 34px; }
   .project-menu .all-history { padding: 6px 18px; }

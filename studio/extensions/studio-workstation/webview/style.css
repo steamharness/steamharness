@@ -17,7 +17,6 @@ button:focus-visible, input[type=checkbox]:focus-visible, input[type=radio]:focu
 .project-heading { min-width: 0; }
 #assistant-folder { display: block; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
 .assistant-welcome { padding: 20px 16px; color: var(--muted); }
-body[data-surface=assistant] { background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
 .project-icon { width: 24px; height: 24px; display: grid; place-items: center; flex-shrink: 0; color: var(--muted); }
 h1 { font-size: 14px; font-weight: 500; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-name { color: var(--muted); font-size: 10px; white-space: nowrap; }
@@ -289,7 +288,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
   .project-title { flex: 1; }
   .project-name { display: none; }
   .toolbar-actions { gap: 1px; }
-  .project-menu { max-height: min(220px, 36vh); padding-bottom: 6px; border-right: none; border-bottom: 1px solid var(--border); background: var(--vscode-editor-background); }
+  .project-menu { max-height: min(220px, 36vh); padding-bottom: 6px; border-right: none; border-bottom: 1px solid var(--border); }
   .menu-heading { min-height: 40px; padding: 6px 12px; font-size: 13px; }
   .project-menu .session { height: 34px; }
   .project-menu .all-history { padding: 6px 18px; }

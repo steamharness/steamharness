@@ -35,6 +35,35 @@ afterEach(() => {
   document.body.replaceChildren(); document.head.replaceChildren();
 });
 
+it('keeps the assistant on the project background with a distinct history menu in both themes', () => {
+  const app = renderPage('main');
+  const theme = document.createElement('style');
+  theme.textContent = readFileSync(path.join(import.meta.dirname, '../web/theme.css'), 'utf8');
+  document.head.append(theme);
+  const root = document.documentElement;
+  const menu = app.querySelector<HTMLElement>('#project-menu')!;
+  app.classList.add('menu-open');
+  menu.hidden = false;
+  try {
+    for (const mode of ['light', 'dark']) {
+      root.dataset.theme = mode;
+      const colors = getComputedStyle(root);
+      const main = colors.getPropertyValue('--vscode-editor-background').trim();
+      const side = colors.getPropertyValue('--vscode-sideBar-background').trim();
+      expect(main).toBe(mode === 'light' ? '#ffffff' : '#121314');
+      expect(side).toBe(mode === 'light' ? '#f8f8f8' : '#171819');
+      delete document.body.dataset.surface;
+      const project = getComputedStyle(document.body).background;
+      document.body.dataset.surface = 'assistant';
+      expect(getComputedStyle(document.body).background).toBe(project);
+      expect(getComputedStyle(menu).background).not.toBe(project);
+    }
+  } finally {
+    delete root.dataset.theme;
+    delete document.body.dataset.surface;
+  }
+});
+
 it('keeps text input focus quiet only inside Studio and its Bot panels', () => {
   renderPage('main');
   const field = document.createElement('input');
