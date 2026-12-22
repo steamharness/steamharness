@@ -30,20 +30,29 @@ When no model is available, steamharness assistant shows the configuration entry
 | Save configuration | Changes apply after current and background work ends and the conversation is idle |
 | Resolve a concurrent edit | Reopen the editor and edit the latest data |
 
-The table contains model, provider, and action columns. On narrow windows only the table scrolls horizontally. Model selection and reasoning effort remain separate.
+The custom model table lists models, providers, and actions. On narrow screens, scroll the table horizontally. You can adjust reasoning effort separately after choosing a model.
 
 ## System models
 
-1. Sign in to SteamHarness, open **Settings → Models → Built-in models**, and select **Refresh built-in models**.
-2. Review the model parameters and choose an available model as the default. You don't need a provider key for built-in models.
-3. Open **Settings → System AI** for usage and subscription summaries. Select **Browse AI plans**, or open **AI plans** in the Store, to filter monthly plans and credit packs by model.
-4. Select **Buy plan** on the plan page. The Console opens in your browser and may ask you to sign in again. Check the account, models, limits, and price before placing the order. Confirm the simulated payment, then refresh the built-in models in Studio once the plan is active.
+Sign in and open **Settings → Models**. You can see which built-in models the Server offers even before you buy a plan. Input, output, cache reads, and cache writes each have a price per million tokens. The prices already include the multiplier.
 
-In **System AI**, open **My orders** to pay or cancel an unpaid order. **Payment history** lists payments and refunds separately. If you’ve paid but the plan isn’t active, retry fulfillment on the original order instead of placing a new one.
+![Effective prices, billing source, and links to matching plans for built-in models](../../../images/studio/en/model-prices.png)
 
-Select a model once, even if several plans cover it. In the Console, open **Settings → AI configuration**, find the model, and open **Billing settings**. Set the order and save. Switching plans keeps the same conversation model.
+In this example, the first model is available. You can check the second model’s prices, but you don’t have credit to use it yet.
 
-Balance billing is off by default for each model. Enabling it lets that model spend your account balance if you have no plan, a plan expires, or you run out of quota. Other models keep their own settings. Open **System AI** to check the expected billing source and credit pack expiration dates.
+1. Select **Find plans** next to a model. The Store shows only plans that cover it. Compare daily, weekly, and monthly limits for a monthly plan, or total credit and validity for a credit pack.
+2. Select **Buy plan** on the plan page. The Console opens in your browser and may ask you to sign in again. Check the account, models, limits, and price before placing the order and confirming the simulated payment.
+3. Return to Studio and select **Refresh models and prices**. Once a model is available, you can set it as your default. You don’t need a provider key.
+
+Select **Balance and plans** on the Models page or open **Settings → Account**. You can check your balance, remaining credit, plan expiration dates, three most recent orders, and usage over the last 30 days.
+
+![Balance, plan usage, recent orders, and usage totals in Account settings](../../../images/studio/en/account-plans.png)
+
+The example shows credit used and remaining for each period. Open **My orders** or **Payment history** for the full records in the Console.
+
+- **Set priority**: Open **Billing settings**, find the model in the Console, reorder the plans, and save. Changing which plan pays doesn’t change the conversation model.
+- **Use your balance**: Topping up doesn’t enable balance billing. To use your balance when no plan is available, turn on **Use balance when out of quota** for that model. Other models keep their own settings.
+- **Manage orders**: In **My orders**, pay or cancel an unpaid order. If you’ve paid but the plan isn’t active, retry the original order instead of placing another. **Payment history** lists payments and refunds.
 
 ## Project permissions
 
@@ -59,6 +68,7 @@ Older CLI versions still support local development. To use protected features, u
 
 - Signed out: sign in and refresh built-in models. Local development does not require sign-in.
 - No models available to your account: check plans and model billing settings in the Console. Refresh in Studio after subscribing.
+- A model shows **Temporarily unavailable**: refresh models and prices, then check the plan in Account settings. Don’t buy the plan again.
 - Refresh failed: check your connection and service address, then retry. A failed refresh doesn't mean the subscription expired.
 - Older servers may lack usage summaries. You can still check models and plans, or open the Console for usage details.
 - A setting did not affect the current reply: wait for current and background tasks to finish before sending again.
