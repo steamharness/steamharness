@@ -458,6 +458,34 @@ it('opens user model settings directly for an empty list and keeps the draft whe
   expect(f.input.value).toBe('Keep my model setup draft');
 });
 
+it('keeps an open model picker mounted across unrelated conversation updates', async () => {
+  const f = await fixture({ dynamic: false });
+  const project: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model'
+    ? { ...field, userSetting: { key: 'agent.model', mode: 'default' }, userSettingValue: 'alpha',
+      userModelSources: { alpha: 'system', beta: 'third-party' } } : field) };
+  const refresh = () => f.receive({ project: structuredClone(project), sessions: structuredClone(f.sessions) });
+  refresh(); f.action('ai').click();
+  const popup = document.querySelector<HTMLElement>('#parameter-popover')!;
+  const list = popup.querySelector<HTMLElement>('.quick-options-list')!;
+  const option = list.querySelector<HTMLButtonElement>('[data-focus-key="option:beta"]')!;
+  const icon = option.firstElementChild;
+  option.focus(); list.scrollTop = 24;
+  const focus = vi.fn(); popup.addEventListener('focusin', focus);
+  for (let i = 0; i < 5; i++) {
+    f.sessions[1].updatedAt = 100 + i;
+    refresh();
+  }
+  expect(popup.querySelector('.quick-options-list')).toBe(list);
+  expect(popup.querySelector('[data-focus-key="option:beta"]')).toBe(option);
+  expect(option.firstElementChild).toBe(icon);
+  expect(list.scrollTop).toBe(24);
+  expect(document.activeElement).toBe(option);
+  expect(focus).not.toHaveBeenCalled();
+  option.click();
+  expect(popup.hidden).toBe(true);
+  expect(f.action('ai').textContent).toContain('Beta');
+});
+
 it('keeps the selected user model when a settings update rebuilds the composer during a run', async () => {
   const f = await fixture({ requiredModel: true });
   const descriptor: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model'

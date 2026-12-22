@@ -58,6 +58,7 @@ export class ParameterActions {
   private readonly popup: HTMLDivElement;
   private active?: ActionView & { action: GroupAction };
   private activeParam?: string;
+  private quickSignature?: string;
   private layoutFrame?: number;
 
   constructor(private readonly container: HTMLElement, private readonly options: ParameterActionOptions) {
@@ -301,6 +302,7 @@ export class ParameterActions {
     button?.setAttribute('aria-expanded', 'false');
     this.active = undefined;
     this.activeParam = undefined;
+    this.quickSignature = undefined;
     this.popup.hidden = true;
     if (restoreFocus) { button?.focus(); }
   }
@@ -311,6 +313,18 @@ export class ParameterActions {
     const fields = this.groupFields(action);
     const single = fields.length === 1;
     const { values, states, disabled, loading } = this.options.current();
+    const field = single ? fields[0] : fields.find((field) => field.name === this.activeParam && states[field.name]?.disabled !== true);
+    this.activeParam = single ? undefined : field?.name;
+    // Conversation snapshots arrive even while the pointer is over an option.
+    // Keep the live list (hover, focus and scroll) until its own inputs change.
+    const signature = JSON.stringify([this.activeParam, disabled, loading, fields.map(field => {
+      const state = states[field.name];
+      return [field.name, projectParamEffectiveValue(field, values[field.name]), !!state?.disabled,
+        projectParamOptions(field, state).map(option => [option.value, option.label, option.description,
+          field.userModelSources?.[option.value], state?.options?.[option.value]?.visible !== false, !!state?.options?.[option.value]?.disabled])];
+    })]);
+    if (signature === this.quickSignature) return;
+    this.quickSignature = signature;
     const focused = this.popup.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;
     const previousScroll = this.popup.querySelector<HTMLElement>('.quick-options-list')?.scrollTop ?? 0;
     const menu = document.createElement('div');
@@ -345,8 +359,6 @@ export class ParameterActions {
     reset.dataset.focusKey = 'reset'; reset.disabled = disabled || loading || fields.every(field => field.userSetting?.mode === 'fixed');
     reset.textContent = single && fields[0].userSetting ? t('Reset to user settings') : t("Reset options"); reset.append(icon('discard'));
     reset.addEventListener('click', () => { this.activeParam = undefined; this.options.onReset(fields.filter(field => field.userSetting?.mode !== 'fixed').map((field) => field.name)); });
-    const field = single ? fields[0] : fields.find((field) => field.name === this.activeParam && states[field.name]?.disabled !== true);
-    this.activeParam = single ? undefined : field?.name;
     const panels: HTMLElement[] = [menu];
     if (field) {
       const detail = single ? menu : document.createElement('div');
