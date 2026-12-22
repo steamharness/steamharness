@@ -9,12 +9,34 @@ function session(port = 8123) {
     ready: { url: `http://127.0.0.1:${port}/entries/agent/#session=secret`, project: { id: 'aggregate', entries: [{ entryId: 'agent' }, { entryId: 'worker' }] } },
     closed: new Promise(resolve => { finish = resolve; }),
     async close() { closes++; finish(); },
-    crash() { finish(); for (const callback of exits) callback({ code: 1 }); },
+    crash(code = 1) { finish(); for (const callback of exits) callback({ code }); },
     onExit(callback) { exits.add(callback); return { dispose: () => exits.delete(callback) }; },
     updateAuth() {}, updateUserSettings() {}, updateResourceProjects() {},
     get closes() { return closes; },
   };
 }
+test('a Studio runtime handoff reopens the shared host once and preserves both entry URLs', { timeout: 5000 }, async () => {
+  const pool = new AggregateWebHostPool(), previous = session();
+  previous.ready.studioRuntimeRefreshVersion = 1;
+  let starts = 0;
+  const start = async port => {
+    if (++starts === 1) return previous;
+    assert.equal(port, 8123);
+    const next = session(port);
+    next.ready.runtime = { harnessVersion: '1.1.0' };
+    return next;
+  };
+  const entries = await Promise.all(['agent','worker'].map(entryId => pool.acquire('one', { entryId }, start)));
+  const urls = entries.map(entry => entry.ready.url);
+  const resumed = entries.map(entry => new Promise(resolve => entry.onReconnect(resolve)));
+  previous.crash(75);
+  await Promise.all(resumed);
+  assert.equal(starts, 2);
+  assert.deepEqual(entries.map(entry => entry.ready.url), urls);
+  assert.ok(entries.every(entry => entry.ready.runtime.harnessVersion === '1.1.0'));
+  await pool.close();
+});
+
 test('entry tabs share one host, independent URLs and cancellation; last close releases the process', async () => {
   const pool = new AggregateWebHostPool(); const host = session(); let starts = 0;
   const start = async () => { starts++; return host; };

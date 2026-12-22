@@ -24,7 +24,9 @@ Create a project from the start page or open existing source. You can run it loc
 
 With **Follow Studio**, source and compiled releases keep `"steamharnessRuntimeSource": "studio"` in `package.json`. Anyone opening the project uses their own Studio runtime. Check **Runtime dependencies** in project details for the active versions. Studio skips installing Core and CLI and uses pnpm or npm for other dependencies.
 
-Existing projects keep their dependency mode. Repair Studio if its bundled packages are damaged. If the npm lookup fails, check your connection and retry.
+After you update and restart Studio, the project uses the new runtime automatically. If you rebuild the bundled packages while the project is open, Studio checks that the new runtime can load every entry. Running tasks, queued requests, and tasks waiting for input stay on the current process. Studio reconnects when all entries are idle. You do not need to edit the project.
+
+Fixed version and npm projects keep their pinned versions. Repair Studio if its bundled packages are damaged. If the npm lookup fails, check your connection and retry.
 
 ## Example templates
 

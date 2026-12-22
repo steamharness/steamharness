@@ -5,11 +5,40 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { register } from 'tsx/esm/api';
+import { setTimeout as delay } from 'node:timers/promises';
 
 register();
 const { resolveProjectCli } = await import('../extensions/studio-workstation/src/workflow-cli-process.ts');
 const { hasImportedRuntime } = await import('../extensions/studio-workstation/src/project-import-runtime-node.ts');
 const { installProjectDependencies } = await import('../extensions/studio-workstation/src/project-create-node.ts');
+const { watchStudioRuntime, studioProjectRuntime } = await import('../extensions/studio-workstation/src/studio-project-runtime-node.ts');
+
+test('Studio waits out partial installs and rechecks the runtime after probing', { timeout: 5000 }, async t => {
+  const probes = [], updates = [];
+  let revision = 'initial';
+  const read = async () => {
+    if (!revision) throw new Error('update in progress');
+    return { revision };
+  };
+  const stop = watchStudioRuntime(revision, async () => {
+    probes.push(revision);
+    if (revision === 'rebuilding') revision = 'broken';
+    return probes.at(-1) !== 'broken';
+  }, () => updates.push(revision), read, 10);
+  t.after(stop);
+  await delay(35);
+  revision = '';
+  await delay(35);
+  assert.deepEqual(probes, []);
+  revision = 'rebuilding';
+  while (!probes.includes('broken')) await delay(10);
+  assert.deepEqual(updates, []);
+  revision = 'ready';
+  while (updates.length < 2) await delay(10);
+  stop();
+  assert.deepEqual([...new Set(updates)], ['ready']);
+  assert.equal(probes.filter(item => item === 'ready').length, 1);
+});
 
 test('reopening a Studio project changes the host pair without installing packages or accepting ancestor packages', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'studio follow '));
@@ -32,7 +61,7 @@ test('reopening a Studio project changes the host pair without installing packag
       await mkdir(dest, { recursive: true });
       await writeFile(path.join(dest, 'package.json'), JSON.stringify({ name, version, bin: './index.js',
         exports: { '.': { types: './index.d.ts', import: './index.js' }, './agent': { types: './agent.d.ts', import: './index.js' } } }));
-      await writeFile(path.join(dest, 'index.js'), '');
+      await writeFile(path.join(dest, 'index.js'), 'export {};');
       await writeFile(path.join(dest, 'index.d.ts'), 'export declare const sdk: string;');
       await writeFile(path.join(dest, 'agent.d.ts'), 'export declare const bot: string;');
     }
@@ -42,7 +71,23 @@ test('reopening a Studio project changes the host pair without installing packag
   for (const version of ['1.0.0', '1.1.0']) {
     const modules = await pair(path.join(root, version), version);
     process.env.STEAMHARNESS_STUDIO_PROJECT_MODULES = modules;
-    assert.equal((await resolveProjectCli(directory)).version, version);
+    const initial = await resolveProjectCli(directory);
+    assert.equal(initial.version, version);
+    await writeFile(path.join(modules, 'steamharness/index.js'), 'export const revision = 2;');
+    assert.notEqual((await resolveProjectCli(directory)).revision, initial.revision);
+    const core = path.join(modules, 'steamharness/package.json');
+    const sdkManifest = await readFile(core, 'utf8');
+    await writeFile(core, JSON.stringify({ ...JSON.parse(sdkManifest), version: '2.0.0' }));
+    await assert.rejects(studioProjectRuntime(), { code: 'runtime-packages-unavailable' });
+    const cancelled = new AbortController();
+    const interrupted = resolveProjectCli(directory, cancelled.signal);
+    await delay(20);
+    cancelled.abort();
+    await assert.rejects(interrupted, { name: 'AbortError' });
+    const opening = resolveProjectCli(directory);
+    await delay(80);
+    await writeFile(core, sdkManifest);
+    assert.equal((await opening).version, version);
     assert.equal(await hasImportedRuntime(directory), true);
     await installProjectDependencies({ directory, env: { PATH: '' }, signal: AbortSignal.timeout(3000), log: assert.fail });
     assert.equal(await readFile(manifest, 'utf8'), contents);

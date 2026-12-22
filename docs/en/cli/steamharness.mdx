@@ -41,7 +41,7 @@ pnpm exec steamharness web . --release --entry agent
 
 The release project is written to `dist/steamharness/release/project/`, with its archive under `dist/steamharness/release/`. The `--release` option on `run`, `json`, and `web` runs only entries included in the release configuration. A failed build reports an error and preserves the previous complete output.
 
-Run and build [Follow Studio](/en/guides/studio/create-import) projects in Studio. Both source and compiled releases use the Core and CLI bundled with the current Studio.
+Run and build [Follow Studio](/en/guides/studio/create-import) projects in Studio. Both source and compiled releases use the Core and CLI bundled with the current Studio. Open projects reconnect automatically once the new runtime passes inspection and all entries are idle.
 
 When a project uses `file:` references to bundled Core and CLI tarballs, the CLI reads the versions from those tarballs. No separate `steamharnessRuntime` field is needed. If the bundled CLI still requires that field, update both packages before building a new release.
 

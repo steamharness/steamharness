@@ -35,7 +35,19 @@ export class RecoverableWebSession implements WebSession {
       this.exited = true;
       this.exit = exit;
       for (const listener of this.listeners) listener(exit);
+      if (exit?.code === 75 && session.ready.studioRuntimeRefreshVersion === 1) {
+        void this.resumeAfterUpdate(session);
+      }
     });
+  }
+  private async resumeAfterUpdate(previous: WebSession): Promise<void> {
+    // The updater can replace another file between probing and binding the port.
+    for (const wait of [0, 500, 1500, 3000]) {
+      if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+      if (this.closing || this.current !== previous || !this.exited) return;
+      try { await this.reconnect(); return; }
+      catch { /* Keep the existing page available for manual reconnect after the last retry. */ }
+    }
   }
   reconnect(): Promise<boolean> {
     if (this.closing) return Promise.reject(new Error(t('Workflow workspace has closed.')));

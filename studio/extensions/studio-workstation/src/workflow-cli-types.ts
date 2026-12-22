@@ -38,6 +38,7 @@ export interface WebReady {
   botCredentialCaptureReceiptVersion?: number;
   botCredentialPreviewVersion?: number;
   workflowScheduleProtocolVersion?: number;
+  studioRuntimeRefreshVersion?: number;
   folderBotProfileVersion?: number;
   userSettingsProtocolVersion?: number;
   projectAuthorizationProtocolVersion?: number;

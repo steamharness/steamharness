@@ -416,11 +416,18 @@ it('keeps the existing host on invalid declarations and can retry after they are
   expect(await f.call('agent', { type: 'project-reload' })).toEqual({ type: 'project-reloaded' });
 });
 
+it('allows exactly one Studio runtime handoff when every entry is idle', async () => {
+  const f = await fixture();
+  expect(f.app.beginRuntimeRefresh()).toBe(true);
+  expect(f.app.beginRuntimeRefresh()).toBe(false);
+});
+
 it('does not reload any entry while another entry is running or waiting for approval', async () => {
   const f = await fixture(), before = await f.state('board');
   await f.call('workflow', { type: 'workflow-run', entrypointId: 'operation', params: {} });
   await vi.waitFor(() => expect(f.active.has('workflow')).toBe(true));
   const rejectReload = async () => {
+    expect(f.app.beginRuntimeRefresh()).toBe(false);
     const reply = await f.post('board', { type: 'project-reload' });
     expect(reply.status).toBe(400);
     expect((await reply.json()).message).toContain('busy or waiting for input');
@@ -448,6 +455,7 @@ it('reloads a durable Bot with a completed reply while its worker is still avail
   const publish = (snapshot: AgentSessionSnapshot) => worker.emit({ type: 'node_chunk', chunk: { type: 'output_item_start',
     item: { id: 'agent-session', content: snapshot, metadata: { kind: 'agent-session' } } } });
   const rejectReload = async () => {
+    expect(f.app.beginRuntimeRefresh()).toBe(false);
     const reply = await f.post('board', { type: 'project-reload' });
     expect(reply.status).toBe(400);
     expect((await reply.json()).message).toContain('busy or waiting for input');

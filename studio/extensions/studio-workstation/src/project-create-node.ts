@@ -19,7 +19,7 @@ import { projectRuntimeDirectory, projectRuntimeSpec, readProjectRuntimeArchives
 import type { RuntimeDependencyManager } from './project-runtime-dependencies-node';
 import { commonNpmRuntimeVersion } from './project-runtime-npm-node';
 
-import { studioProjectRuntime } from './studio-project-runtime-node';
+import { waitForStudioRuntime } from './studio-project-runtime-node';
 import { removeWithRetry, renameWithRetry } from './filesystem-node';
 
 interface TemplateModule {
@@ -180,7 +180,7 @@ export async function installProjectDependencies(options: { directory: string; s
     throw error;
   }));
   if ((await import('@steamharness/runtime-compatibility')).projectUsesStudioRuntime(manifest)) {
-    await studioProjectRuntime();
+    await waitForStudioRuntime(options.signal);
     if (!['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].some(group => Object.keys(manifest[group] ?? {}).length)) return;
   }
   if (!manifest.packageManager || installed) {

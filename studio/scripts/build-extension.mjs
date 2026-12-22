@@ -47,7 +47,7 @@ export async function buildExtension({ watch = false } = {}) {
       __STEAMHARNESS_STUDIO_RUNTIME_VERSIONS__: JSON.stringify({ coreVersion: harness.version, cliVersion: cli.version }) },
   };
   const options = [
-    { ...shared, plugins: [sshCapabilityProbe], external: [...shared.external, ...optionalNativeExternals], entryPoints: ['src/extension-node.ts'], platform: 'node', target: 'node22', outfile: 'dist/extension.js' },
+    { ...shared, define: { ...shared.define, 'import.meta.dirname': '__dirname' }, plugins: [sshCapabilityProbe], external: [...shared.external, ...optionalNativeExternals], entryPoints: ['src/extension-node.ts'], platform: 'node', target: 'node22', outfile: 'dist/extension.js' },
     { ...shared, platform: 'browser', target: 'es2022', outfile: 'dist/extension-web.js' },
   ];
   const worker = { absWorkingDir: directory, bundle: true, platform: 'node', target: 'node22' };

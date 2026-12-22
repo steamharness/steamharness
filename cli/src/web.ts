@@ -85,8 +85,10 @@ export async function main(argv: string[]): Promise<number> {
   const hostConversationProtocolVersion = input && host?.surface === 'editor' && host.folderBot?.background !== false ? 1 : undefined;
   const workflowScheduleProtocolVersion = input && host?.workflowScheduleKey && process.env.STEAMHARNESS_WEB_HOST === 'studio' ? 1 : undefined;
   const studioDetachProtocolVersion = input && process.env.STEAMHARNESS_WEB_HOST === 'studio' ? 1 : undefined;
+  const studioRuntimeRefresh = studioDetachProtocolVersion && process.env.STEAMHARNESS_STUDIO_RUNTIME === '1';
   console.log(options.json ? JSON.stringify({ type: 'ready', protocolVersion: 1, hostProtocolVersion: 1, studioPreviewProtocolVersion: host ? 1 : undefined,
     projectAuthorizationProtocolVersion: host ? 1 : undefined,
+    studioRuntimeRefreshVersion: studioRuntimeRefresh ? 1 : undefined,
     localStorageVersion: 2, studioDetachProtocolVersion, studioBotChatsVersion: studioDetachProtocolVersion,
     studioProjectWorkbenchVersion: studioDetachProtocolVersion,
     studioProjectWorkbenchNewRun: studioDetachProtocolVersion ? true : undefined,
@@ -107,6 +109,13 @@ export async function main(argv: string[]): Promise<number> {
             });
           }
           else if (message.type === 'studio-detached' && studioDetachProtocolVersion) { app.hostDetached(); }
+          else if (message.type === 'studio-runtime-refresh' && studioRuntimeRefresh) {
+            if (app.beginRuntimeRefresh()) {
+              // EX_TEMPFAIL asks attached Studio windows to reopen on the same port.
+              process.exitCode = 75;
+              break;
+            }
+          }
           else if (message.type === 'web-apps') { await app.setHostWebApps(parseWebAppBindings(message.webApps)); }
           else if (message.type === 'resource-projects') { app.setHostResourceProjects(parseHostResourceProjects(message.resourceProjects)); }
           else if (message.type === 'user-settings') { await app.setHostUserSettings(parseUserSettings(message.userSettings)); }

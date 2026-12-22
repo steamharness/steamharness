@@ -98,6 +98,7 @@ export async function startEntryWebServer(options: WebOptions, sharedCredentials
     handle: (request: IncomingMessage, response: ServerResponse) => current.handle(request, response),
     get running() { return current.running; },
     get reloadBusy() { return current.reloadBusy; },
+    get hasQueuedInput() { return current.hasQueuedInput; },
     get pendingMessages() { return current.pendingMessages; },
     hostDetached: () => current.hostDetached(),
     get origin() { return current.origin; }, get url() { return current.url; }, get project() { return current.project; },
@@ -1794,6 +1795,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       return browserLogin.busy || !!projectController?.running || !!conversationController?.reloadBusy;
     },
     get pendingMessages() { return [...pendingMessages]; },
+    get hasQueuedInput() { return !!conversationController?.sessions.some(session => session.queuedInputs?.length); },
     hostDetached: () => { if (hostKind === 'studio' && ownership) conversationPages?.hostDetached(); },
     origin, url: `${origin}${options.mount?.basePath ?? ""}/#session=${capability}`, project, configurations, controller, projectController, kanbanController,
     setHostUserSettings: async (value: UserSettings) => {

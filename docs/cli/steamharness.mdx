@@ -41,7 +41,7 @@ pnpm exec steamharness web . --release --entry agent
 
 发行项目保存在 `dist/steamharness/release/project/`，压缩包保存在 `dist/steamharness/release/`。`run`、`json` 和 `web` 的 `--release` 只运行发行配置中包含的入口；构建失败会报告错误，保留上一次完整产物。
 
-如果项目选择了[跟随 Studio](/guides/studio/create-import)，请在 Studio 中运行和编译。源码和发行包都使用当前 Studio 自带的 Core 和 CLI。
+如果项目选择了[跟随 Studio](/guides/studio/create-import)，请在 Studio 中运行和编译。源码和发行包都使用当前 Studio 自带的 Core 和 CLI。Studio 中打开的项目会在新运行包通过检查且所有入口空闲后自动重连。
 
 如果项目通过 `file:` 引用随附的 Core 和 CLI，新版 CLI 会直接从两个 `.tgz` 读取版本，无需单独填写 `steamharnessRuntime`。如果随附的 CLI 仍要求这个字段，请先更新这两个依赖，再构建新的发行包。
 

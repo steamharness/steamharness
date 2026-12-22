@@ -71,7 +71,20 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const controller = new AbortController();
   const authRoot = path.join(localDataHome(), 'hosts', randomUUID(), 'isolated-auth');
   const browser = usingStudioWeb();
-  const hosts = new AggregateWebHostPool(() => {});
+  let runtimeRefresh: ReturnType<typeof setTimeout> | undefined;
+  const hosts = new AggregateWebHostPool(session => {
+    if (session.ready.studioRuntimeRefreshVersion !== 1) return;
+    session.onReconnect?.(() => {
+      clearTimeout(runtimeRefresh);
+      runtimeRefresh = setTimeout(() => {
+        if (controller.signal.aborted) return;
+        void vscode.commands.executeCommand('studio.refreshProjectView').then(undefined, () => undefined);
+        if (vscode.extensions.getExtension('vscode.typescript-language-features')?.isActive) {
+          void vscode.commands.executeCommand('typescript.reloadProjects').then(undefined, () => undefined);
+        }
+      }, 250);
+    });
+  });
   let settingsTimer: ReturnType<typeof setTimeout> | undefined;
   const settingsSnapshot = () => readUserSettings(account.getUserAgentModels?.(), account.getUserAgentModelAttributes?.());
   const syncUserSettings = () => {
@@ -678,7 +691,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         // Prewarming hosted Web apps in the launchpad does not use local model keys.
         if (project.entries.some(entry => !entry.webApp)) await account.loadUserModels?.();
         runSignal.throwIfAborted();
-        const session = await startProjectCli({ projectDir: projectDirectory, nodePath: runtime.nodePath, runtime,
+        const session = await startProjectCli({ projectDir: projectDirectory, nodePath: runtime.nodePath, runtime, followRuntimeChanges: true,
           assistantProjectDir: assistant ? project.folderPath : undefined,
           folderBot: project.folderBot,
           localBotArtifactLabel: localArtifacts ? project.folderBot ? project.name : project.aggregateName || project.name : undefined,
@@ -854,6 +867,6 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return lease;
     },
     cliEntry: async folder => { assertAvailable(); return (await resolveProjectCli(folder)).entry; },
-    dispose: () => { controller.abort(); retireScope(); accountScopeChanged?.dispose(); userSettingsChanged.dispose(); userModelsChanged?.dispose(); clearTimeout(settingsTimer); },
+    dispose: () => { controller.abort(); retireScope(); accountScopeChanged?.dispose(); userSettingsChanged.dispose(); userModelsChanged?.dispose(); clearTimeout(settingsTimer); clearTimeout(runtimeRefresh); },
   };
 }

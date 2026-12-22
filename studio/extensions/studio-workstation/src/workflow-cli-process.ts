@@ -5,7 +5,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { childProcessWorkingDirectory, runtimeDataDirectory } from '../../../../cli/src/web/project-data-directory';
 import { createRequire } from 'node:module';
-import { followsStudio, studioProjectRuntime } from './studio-project-runtime-node';
+import { followsStudio, waitForStudioRuntime, watchStudioRuntime } from './studio-project-runtime-node';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -29,9 +29,9 @@ function hostAuthentication(connection: Connection | undefined, ai: Connection |
     ...(ai ? { systemAiConnection: { serverUrl: ai.serverUrl, accessToken: ai.accessToken } } : {}) };
 }
 
-export async function resolveProjectCli(projectDir: string): Promise<{ entry: string; version: string; studio?: true }> {
+export async function resolveProjectCli(projectDir: string, signal?: AbortSignal): Promise<{ entry: string; version: string; studio?: true; revision?: string }> {
   const directory = await realpath(projectDir);
-  if (await followsStudio(directory)) return studioProjectRuntime();
+  if (await followsStudio(directory)) return waitForStudioRuntime(signal);
   let manifestPath: string | undefined;
   // Node caches resolved package symlinks across pnpm reinstalls in a long-lived host.
   for (const modules of createRequire(path.join(directory, 'package.json')).resolve.paths('@steamharness/cli') ?? []) {
@@ -79,7 +79,7 @@ function environment(studio: boolean | undefined, studioControl?: StudioControlC
 }
 
 export async function inspectProjectCli(projectDir: string, nodePath: string, signal?: AbortSignal, assistantProjectDir?: string, assistant?: Project['assistant'], locale = 'en', validationDetails = false, runtime?: NodeRuntime, authRoot?: string): Promise<{ projects: Omit<Project, 'uri'>[]; errors: string[] }> {
-  const { entry, studio } = await resolveProjectCli(projectDir);
+  const { entry, studio } = await resolveProjectCli(projectDir, signal);
   signal?.throwIfAborted();
   const cwd = assistantProjectDir ? childProcessWorkingDirectory(projectDir) : projectDir;
   return new Promise((resolve, reject) => {
@@ -123,6 +123,7 @@ export async function inspectProjectCli(projectDir: string, nodePath: string, si
 }
 
 export async function startProjectCli(options: {
+  followRuntimeChanges?: boolean;
   projectDir: string; dataDir: string; nodePath: string; theme: 'dark' | 'light'; locale?: string; port?: number;
   surface: 'editor' | 'assistant'; platform?: boolean; assistant?: Project['assistant']; signal?: AbortSignal;
   authRoot?: string;
@@ -142,7 +143,7 @@ export async function startProjectCli(options: {
   runtime?: NodeRuntime;
   managed?: { manager: ProjectProcessManager; key: string; sources: ProjectProcessSources; release: boolean; entries: readonly { entryId: string }[] };
 }): Promise<WebSession> {
-  const { entry, version, studio } = await resolveProjectCli(options.projectDir);
+  const { entry, version, studio, revision } = await resolveProjectCli(options.projectDir, options.signal);
   options.signal?.throwIfAborted();
   const authentication = hostAuthentication(undefined, undefined);
   const args = [entry, '--locale', options.locale?.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en', 'web', options.projectDir, '--entry', options.entryId, '--port', String(options.port ?? 0), '--no-open', '--json', '--theme', options.theme, '--host-stdio', '--host-account', path.basename(options.dataDir), ...(options.folderBot ? ['--folder-context'] : [])];
@@ -152,7 +153,7 @@ export async function startProjectCli(options: {
   const digest = (value: string) => createHash('sha256').update(value).digest('hex');
   const activityRoots = !managed ? [] : managed.entries.map(({ entryId }) => path.join(runtimeDataDirectory(options.dataDir,
     { id: options.expectedProjectId!, entryId, assistant: options.assistant }, options.folderBot?.id), 'activity'));
-  const transport = managed && await managed.manager.launch({ key: digest(JSON.stringify([managed.key, entry, version])), command: options.nodePath,
+  const transport = managed && await managed.manager.launch({ key: digest(JSON.stringify([managed.key, entry, version, ...(revision ? [revision] : [])])), command: options.nodePath,
     args, env, directory: cwd, entryId: options.entryId, projectId: options.expectedProjectId, sources: managed.sources, activityRoots,
     controlUnavailable: options.studioControl && t('Open the project in Studio to use Studio Control.') },
     options.signal ?? new AbortController().signal);
@@ -282,6 +283,20 @@ export async function startProjectCli(options: {
           botCredentialScopedOperations: options.backgroundBotCredentials ? botCredentialScopedOperations.filter(operation => !operation.requiresTool) : botCredentialScopedOperations }), workflowScheduleKey: options.workflowScheduleKey })}\n`);
     });
     webAppConfigurations = ready.webAppConfigurations ?? {};
+    if (revision && options.followRuntimeChanges && ready.studioRuntimeRefreshVersion === 1) {
+      const stop = watchStudioRuntime(revision, async signal => {
+        if (!await followsStudio(options.projectDir)) return false;
+        const check = await inspectProjectCli(options.projectDir, options.nodePath, signal, undefined, undefined,
+          options.locale, false, options.runtime, options.authRoot);
+        return !check.errors.length && ready.project.entries.every(entry =>
+          check.projects.some(item => item.id === ready.project.id && item.entryId === entry.entryId));
+      }, () => {
+        if (!finished && !closing && !credentialRequests.size && child.stdin?.writable) {
+          child.stdin.write(JSON.stringify({ type: 'studio-runtime-refresh' }) + '\n');
+        }
+      });
+      void closed.then(stop);
+    }
     readyWebAppLoginVersion = ready.webAppLoginProtocolVersion;
     child.stdout?.resume();
     child.on('error', () => void close());
@@ -427,7 +442,7 @@ export async function startProjectCli(options: {
 
 /** Configuration RPC uses the project's installed CLI, without a running Web session. */
 export async function requestProjectCliConfiguration(projectDir: string, nodePath: string, call: Record<string, unknown>, signal: AbortSignal, connection?: Connection, entryId?: string, runtime?: NodeRuntime, authRoot?: string, accountKey = 'local'): Promise<unknown> {
-  const { entry, studio } = await resolveProjectCli(projectDir);
+  const { entry, studio } = await resolveProjectCli(projectDir, signal);
   return new Promise((resolve,reject)=>{
     const child=spawn(nodePath,[entry,'configuration',projectDir,...(entryId?['--entry',entryId]:[])],{cwd:projectDir,env:{ ...environment(studio,undefined,runtime,authRoot), STEAMHARNESS_LOCAL_ACCOUNT_KEY: accountKey },shell:false,stdio:['pipe','pipe','pipe'],signal});
     let stdout='',stderr='';
@@ -443,7 +458,7 @@ export async function requestProjectCliConfiguration(projectDir: string, nodePat
 
 /** Build through the project CLI so desktop and command-line distribution use one contract. */
 export async function prepareProjectDistributionCli(directory: string, nodePath: string, snapshot: boolean, signal: AbortSignal, progress: (message: string) => void, runtime?: NodeRuntime, entryId?: string, authRoot?: string): Promise<{ directory: string; mode: 'source' | 'release'; buildId?: string; entries?: string[] }> {
-  const cli = await resolveProjectCli(directory);
+  const cli = await resolveProjectCli(directory, signal);
   return new Promise((resolve, reject) => {
     const child = spawn(nodePath, [cli.entry, '--locale', currentLocale(), 'release', directory, '--json', snapshot ? '--snapshot' : '--inspect', ...(snapshot && entryId ? ['--entry', entryId] : [])], { cwd: directory, env: environment(cli.studio, undefined, runtime, authRoot), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal });
     let output = '', error = '';

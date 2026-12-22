@@ -191,6 +191,11 @@ class ProjectProcess {
       }
       case 'web-apps': this.webAppOwner = socket; this.write(message); break;
       case 'user-settings': this.write(message); break;
+      case 'studio-runtime-refresh':
+        if (this.ready?.studioRuntimeRefreshVersion === 1 && !this.requests.size && !this.credentials.size) {
+          this.write({ type: 'studio-runtime-refresh' });
+        }
+        break;
       case 'resource-projects': {
         if (Array.isArray(message.resourceProjects)) this.sources = [...this.launch.sources, ...message.resourceProjects.filter(item => typeof item === 'string' && path.isAbsolute(item))];
         this.write(message); break;
