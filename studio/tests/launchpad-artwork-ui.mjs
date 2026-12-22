@@ -12,7 +12,7 @@ async function checkFolderCoverSize(page) {
     const main = document.querySelector('main');
     main.className = 'monaco-workbench studio-launchpad-window';
     main.innerHTML = '<div class="studio-launchpad"><div class="lp-panels" style="grid-row:3"></div></div>';
-    const library = new window.cards.LaunchpadLibrary(en => en, { hoverService: { setupDelayedHover: () => ({ dispose() {} }) } });
+    const library = new window.cards.LaunchpadLibrary(en => en, { inWorkbench: () => true, hoverService: { setupDelayedHover: () => ({ dispose() {} }) } });
     main.querySelector('.lp-panels').append(library.element);
     const folder = { uri: 'file:///image', path: '/image', name: 'image', kind: 'folder', artwork: { files: [] } };
     library.update([folder, { ...folder, name: 'Bot', uri: 'file:///bot', projectType: 'bot' },
@@ -43,8 +43,9 @@ async function checkPublishedIdentity(page) {
     main.innerHTML = '<div class="studio-launchpad"><div class="lp-panels" style="grid-row:3"></div></div>';
     const avatar = window.cards.projectAvatarDataUrl({ icon: 'database', iconBackgroundColor: '#336699' }, 'bot');
     const row = { uri:'file:///demo', path:'/demo', kind:'folder', name:'Scanned bot', projectId:'demo', projectType:'bot', lastOpened:1 };
-    const library = new window.cards.LaunchpadLibrary(en => en, {hoverService:{setupDelayedHover:()=>({dispose(){}})},
+    const library = new window.cards.LaunchpadLibrary(en => en, {inWorkbench:p=>!p.builtin,hoverService:{setupDelayedHover:()=>({dispose(){}})},
       readPublished: async ids => Object.fromEntries(ids.filter(id => id === 'demo').map(id => [id,{ name:'Published bot',avatarUrl:avatar,accentColor:'#336699',backgroundColor:'#f1e7dd' }])) });
+    window.backToGroup = () => library.back();
     main.querySelector('.lp-panels').append(library.element);
     library.update([
       { ...row, distribution: 'source' },
@@ -84,8 +85,10 @@ async function checkPublishedIdentity(page) {
   assert.ok(scrolledToLast, 'the last same-width recent card is reachable by scrolling');
   await page.setViewportSize({ width: 1040, height: 700 });
   const standardWidth = (await card.boundingBox()).width;
+  await page.locator('.lp-library-name .lp-tool').click();
   const toggle = page.locator('.lp-variants-toggle');
   await toggle.click();
+  await page.locator('.lp-library-name .lp-tool').click();
   assert.equal((await toggle.boundingBox()).height, 29);
   assert.equal(await toggle.locator('.lp-project-name').evaluate(el => getComputedStyle(el).fontWeight), '400');
   const children = page.locator('.lp-index-children .lp-index-row');
@@ -96,6 +99,7 @@ async function checkPublishedIdentity(page) {
   assert.equal(await page.locator('.lp-group .lp-library-card').first().locator('.lp-art-stack img').count(), 1);
   assert.equal(await toggle.locator('.lp-project-name').innerText(), 'Published bot');
   assert.equal(await page.locator('.lp-group .lp-library-card').count(), 2);
+  await page.keyboard.press('Escape');
   const filters = page.getByRole('group', { name: 'Filter this group' });
   assert.equal(await page.getByRole('button', { name: 'Folders', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Back to library' }).count(), 0);
@@ -112,7 +116,7 @@ async function checkPublishedIdentity(page) {
   assert.equal(await page.locator('.lp-detail-title').evaluate(el => getComputedStyle(el).fontWeight), '400');
   assert.equal(await page.locator('.lp-detail-head .lp-published-badge').count(), 0);
   assert.equal(await page.locator('.lp-detail-listing').innerText(), 'Listed in Store');
-  await page.locator('[data-key="back:group"]').click();
+  await page.evaluate(() => window.backToGroup());
   assert.equal(await imported.getAttribute('aria-pressed'), 'true');
   await filters.getByRole('button', { name: 'All', exact: true }).click();
   assert.equal(await page.locator('.lp-group .lp-library-card').count(), 2);

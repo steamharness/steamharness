@@ -3,6 +3,19 @@ import semver from "semver";
 export const STEAMHARNESS_HARNESS_PACKAGE_NAME = "steamharness";
 export const STEAMHARNESS_CLI_PACKAGE_NAME = "@steamharness/cli";
 
+/** Missing dependencies alone never opt an old project into the Studio runtime. */
+export function projectUsesStudioRuntime(manifest: unknown): boolean {
+  if (!isRecord(manifest) || manifest.steamharnessRuntimeSource === undefined) return false;
+  if (manifest.steamharnessRuntimeSource !== "studio") throw new Error("Unknown steamharnessRuntimeSource.");
+  for (const key of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+    const group = manifest[key];
+    if (isRecord(group) && (Object.hasOwn(group, STEAMHARNESS_HARNESS_PACKAGE_NAME) || Object.hasOwn(group, STEAMHARNESS_CLI_PACKAGE_NAME))) {
+      throw new Error("Projects that follow Studio cannot also declare steamharness or @steamharness/cli dependencies.");
+    }
+  }
+  return true;
+}
+
 export type PackageManifest = Record<string, unknown>;
 
 /** `dev`/功能分支用本地相对路径引用同级仓库；`main` 必须写精确的已发布版本。 */

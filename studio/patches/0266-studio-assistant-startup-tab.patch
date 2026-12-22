@@ -54,7 +54,7 @@ index eedd3a0b41f8c8c52876d059bb451d94756fd6cb..c6ffc510a5d50e99b39ed7be3432ac9a
 +	views.registerViews([view], container);
 +}
 +
-+// Make the bundled Assistant reachable while the extension host starts.
++// Make the bundled steamharness assistant reachable while the extension host starts.
 +if (product.studioVersion) {
 +	registerSidebarTab({ id: assistantTabId, viewId: 'studio.developerAssistant', title: studioLocaleStrings.projectAssistant, icon: studioBotIcon });
 +	setStudioSidebarOrder([assistantTabId]);
@@ -114,7 +114,7 @@ index 92304e2eb9247d0c3f3876ea7a7dae6d82f347a9..44c8de637ea21cc58d149efff13ca48e
  	extensions: localize('studio.extensions', "Extensions"),
  	project: localize('studio.project', "Project"),
  	projectDetails: localize('studio.projectDetails', "Project Details"),
-+	projectAssistant: localize('studio.projectAssistant', "Project Assistant"),
++	projectAssistant: localize('studio.projectAssistant', "steamharness assistant"),
  	runProject: localize('studio.runProject', "Run Project"),
  	runSteam: localize('studio.runSteam', "Run in Steam Mode"),
  	hideSecondary: localize('studio.hideSecondary', "Hide Secondary Side Bar"),
@@ -122,7 +122,7 @@ index 92304e2eb9247d0c3f3876ea7a7dae6d82f347a9..44c8de637ea21cc58d149efff13ca48e
  	extensions: '扩展',
  	project: '项目',
  	projectDetails: '项目详情',
-+	projectAssistant: '小助手',
++	projectAssistant: 'steamharness 助手',
  	runProject: '运行项目',
  	runSteam: '以 Steam 运行',
  	hideSecondary: '隐藏辅助侧栏',

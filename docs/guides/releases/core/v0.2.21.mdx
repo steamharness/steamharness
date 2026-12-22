@@ -1,0 +1,15 @@
+---
+title: "Core v0.2.21"
+---
+
+# Core v0.2.21
+
+#### 新增
+
+- 新增 Kanban Bot 共享客户端，可直接打开本地 Bot 会话、订阅快照并管理会话与队列；审批和敏感输入仍保留在原生界面。 {/* note: core-kanban-bot-client */}
+
+#### 修复
+
+- 模型限流响应会同时识别秒数或 HTTP 时间格式的 `Retry-After`，并在等待期间保留最早重试时间。额度已用完或明确要求等待超过 120 秒时，不再继续自动重试。 {/* note: core-model-rate-limit-and-quota-retry */}
+- 模型请求只在同一轮任务内共享重试预算。上一代遗留的错误不会占用新一轮，授权取消、拒绝和明确额度错误也不会被误当成网络抖动重试。 {/* note: core-isolated-generation-retries */}
+- 恢复持久 CLI Web 会话时，Plan 提问、计划审批和 Build 切换继续按原流程等待和处理。打断后的新输入会排在旧的待发消息之前。 {/* note: core-bot-plan-and-queue-recovery */}

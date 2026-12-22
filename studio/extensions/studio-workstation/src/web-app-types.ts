@@ -1,6 +1,6 @@
 export type WebAppFailureReason =
   | 'server-not-configured' | 'server-unsupported' | 'account-unavailable' | 'server-unavailable'
-  | 'service-unavailable' | 'invalid-response' | 'provider-unavailable' | 'login-cancelled' | 'unknown';
+  | 'service-unavailable' | 'environment-unavailable' | 'invalid-response' | 'provider-unavailable' | 'login-cancelled' | 'unknown';
 
 export interface WebAppBinding {
   service: string;

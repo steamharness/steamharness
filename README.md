@@ -26,7 +26,7 @@ If you work in the terminal, install the SDK and CLI in a project and run `pnpm 
 | [`cli/`](cli/) | The `steamharness` command, published as `@steamharness/cli` |
 | [`studio/`](studio/) | Studio workbench built on VS Code OSS |
 | [`shared/`](shared/) | Packages shared across the SDK, CLI, and Studio |
-| [`studio/build-in/`](studio/build-in/) | The developer assistant and analysis projects bundled with Studio |
+| [`studio/build-in/`](studio/build-in/) | The steamharness assistant and analysis projects bundled with Studio |
 | [`docs/`](docs/) | English and Simplified Chinese documentation and the documentation site |
 
 ## Develop from source

@@ -279,6 +279,95 @@ function workspaceFixture({ assistant = false, language = 'en' } = {}) {
   return { projects, workspaces, leases, panels, frames, deliveries, launches, errors, logs, pathBases, browserRequests, makePanel, bindings, createWorkspace, openProject: load('openProject', bindings) };
 }
 
+for (const [index, viewType] of ['studio.launchpadBotChat', 'studio.launchpadProjectRuns', 'studio.launchpadKanban'].entries()) {
+  test(`${viewType} sends user settings requests only from the visible workbench project`, async () => {
+    const f = workspaceFixture(), view = f.makePanel(viewType), opened = [];
+    delete view.reveal;
+    const start = f.bindings.launcher.start;
+    f.bindings.launcher.start = async (...args) => {
+      const lease = await start(...args);
+      Object.assign(lease.ready, { studioProjectWorkbenchVersion: 1, studioProjectWorkbenchNewRun: true,
+        studioBotChatsVersion: 1, projectAuthorizationProtocolVersion: 1 });
+      return lease;
+    };
+    const mount = load('createWorkspace', { ...f.bindings, openProjectUserSettings: async message => opened.push(message.key) });
+    await mount(f.projects[index], undefined, view);
+    const request = key => view.receive({ type: 'workflow-user-settings', version: 1, key });
+    view.visible = false;
+    request('agent.permissionPolicy');
+    view.visible = true;
+    request('agent.permissionPolicy');
+    request('agent.model');
+    view.dispose();
+    request('agent.model');
+    assert.deepEqual(opened, ['agent.permissionPolicy', 'agent.model']);
+  });
+}
+
+function folderSidebarFixture(language = 'en') {
+  const f = workspaceFixture({ language });
+  const view = f.makePanel('studio.developerAssistant');
+  delete view.reveal;
+  const project = { ...f.projects[0], uri: 'file:///instances/assistant.code-workspace',
+    folderBot: { id: crypto.randomUUID(), directory: '/documents', background: false } };
+  const timers = new Set();
+  const mount = load('createWorkspace', { ...f.bindings,
+    setTimeout(callback) { timers.add(callback); return callback; },
+    clearTimeout(callback) { timers.delete(callback); },
+  });
+  const id = crypto.randomUUID();
+  const controller = new AbortController();
+  const opening = mount(project, undefined, view, undefined, controller.signal, false, 'restore', id);
+  return { ...f, view, controller, id, opening, timers, timeout() {
+    const [callback] = timers;
+    assert.ok(callback, 'the pending folder Bot has a bounded wait');
+    callback();
+  } };
+}
+
+test('opening a folder Bot workspace waits for its actual sidebar frame, recovering a lost first render without starting a second CLI', async () => {
+  const f = folderSidebarFixture();
+  let mounted = false;
+  f.opening.then(() => { mounted = true; }, () => {});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.frames.length, 1);
+  assert.equal(mounted, false, 'starting the CLI does not mean the sidebar is ready');
+  f.timeout();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.frames.length, 2);
+  assert.equal(f.launches.length, 1);
+  assert.notEqual(f.frames[0][4], f.frames[1][4], 'the webview must receive a new document');
+  assert.deepEqual(f.frames.map(args => args[11].id), [f.id, f.id]);
+  await f.view.receive({type:'workflow-frame-ready'});
+  const running = await f.opening;
+  assert.equal(f.timers.size, 0);
+  await running.dispose();
+  assert.equal(f.leases[0].closes, 1);
+});
+
+test('a folder Bot with no frame receipt stops waiting and releases the runtime for Retry', async () => {
+  const f = folderSidebarFixture('zh-cn');
+  const failed = assert.rejects(f.opening, /无法打开此项目入口/);
+  for (let i = 0; i < 2; i++) {
+    await new Promise(resolve => setImmediate(resolve));
+    f.timeout();
+  }
+  await failed;
+  assert.equal(f.frames.length, 2);
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.leases[0].closes, 1);
+});
+
+test('disposing a pending folder Bot sidebar cancels recovery immediately', async () => {
+  const f = folderSidebarFixture();
+  await new Promise(resolve => setImmediate(resolve));
+  f.view.dispose();
+  await assert.rejects(f.opening, { name: 'AbortError' });
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.frames.length, 1);
+  assert.equal(f.leases[0].closes, 1);
+});
+
 test('Run Project creates one loading tab before account or CLI startup and mounts the frame in place', async () => {
   const f = workspaceFixture();
   const account = Promise.withResolvers(), cli = Promise.withResolvers();
@@ -349,7 +438,7 @@ test('restarting a stopped project shows loading in the same tab while the old s
   panel.dispose();
 });
 
-test('website links use a browser adapter for project entries and Assistant workspaces', async () => {
+test('website links use a browser adapter for project entries and steamharness assistant workspaces', async () => {
   for (const assistant of [false, true]) {
     const f = workspaceFixture({ assistant });
     for (const project of f.projects) await f.createWorkspace(project);

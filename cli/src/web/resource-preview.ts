@@ -4,6 +4,8 @@ import { createLocalProjectConfigurationStore } from 'steamharness';
 import { applyConfigurationAction,configurationSnapshot, type ProjectConfigurationState } from '@steamharness/project-configuration';
 import { readProjectDeclarationFromDirectory } from '@steamharness/project-manifest/node';
 import { randomUUID } from 'node:crypto';
+import { marked } from 'marked';
+import { decodeHTMLStrict } from 'entities';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -24,13 +26,14 @@ export interface ResourcePreviewData {
   card: ResourceCard;
   project?: Project;
   content?: unknown;
+  markdownImages?: { href: string; url: string }[];
   format?: 'markdown' | 'text' | 'json' | 'image' | 'browser' | 'kanban' | 'project';
   kanban?: { url: string; nonce: string; configuration: KanbanInjectedConfiguration };
 }
 interface PreviewEntry {
   controller?: AbortController;
   data: ResourcePreviewData;
-  file?: { root: string; filename: string; mimeType: string };
+  images?: Map<string, { root: string; filename: string; mimeType: string }>;
   local?: KanbanPreview;
   remote?: { url: URL; prefix: string; connection: WebConnection };
   methods?: KanbanMethodHub;
@@ -168,10 +171,31 @@ export class ResourcePreviews {
       if (!(await stat(filename)).isFile()) { throw new Error(t('The preview target is not a file.')); }
       const mimeType = imageMimeTypes[path.extname(filename).toLowerCase()];
       if (mimeType) {
-        entry.file = { root, filename, mimeType };
+        entry.images = new Map([['image', { root, filename, mimeType }]]);
         data.content = `${this.basePath}/resource-assets/${id}/image`; data.format = 'image';
       } else {
-        data.content = await readFile(filename, 'utf8'); data.format = /\.mdx?$/i.test(filename) ? 'markdown' : 'text';
+        const text = await readFile(filename, 'utf8');
+        data.content = text; data.format = /\.mdx?$/i.test(filename) ? 'markdown' : 'text';
+        if (data.format === 'markdown' && text.includes('![')) {
+          const images = new Map<string, string>();
+          // Keep large inline data out of the Markdown lexer. Only file references need asset URLs.
+          const source = text.replace(/data:image\/[\w.+-]+;base64,[a-z\d+/=]+/gi, 'data:');
+          marked.walkTokens(marked.lexer(source, { breaks: true }), token => {
+            if (token.type !== 'image') return;
+            const href = decodeHTMLStrict(token.href);
+            if (images.has(href)) return;
+            let relative: string;
+            try { relative = decodeURIComponent(href.split(/[?#]/, 1)[0]); } catch { return; }
+            if (!relative || /^[\\/]|[:\\\0]/.test(relative)) return;
+            const file = path.resolve(path.dirname(filename), relative);
+            const type = imageMimeTypes[path.extname(file).toLowerCase()];
+            if (!type || !insideProject(root, file)) return;
+            const key = `image-${images.size}`;
+            (entry.images ??= new Map()).set(key, { root, filename: file, mimeType: type });
+            images.set(href, `${this.basePath}/resource-assets/${id}/${key}`);
+          });
+          if (images.size) data.markdownImages = Array.from(images, ([href, url]) => ({ href, url }));
+        }
       }
     } else if (card.kind === 'browser') {
       data.format = 'browser'; data.content = target.url;
@@ -290,15 +314,17 @@ export class ResourcePreviews {
     }
     const match = /^\/resource-assets\/([^/]+)\/(.+)$/.exec(url.pathname);
     const entry = match ? this.entries.get(match[1]) : undefined;
-    if (entry?.file) {
-      if (match![2] !== 'image') { return; }
+    if (entry?.images) {
+      const file = entry.images.get(match![2]);
+      if (!file) return;
       try {
         // Resolve again so replacing a file or parent directory with a symlink cannot escape its project.
-        const filename = await realpath(entry.file.filename);
-        if (!insideProject(entry.file.root, filename) || !(await stat(filename)).isFile()) { return; }
+        const filename = await realpath(file.filename);
+        if (!insideProject(file.root, filename) || imageMimeTypes[path.extname(filename).toLowerCase()] !== file.mimeType
+          || !(await stat(filename)).isFile()) { return; }
         const content = await readFile(filename);
         if (generation !== this.generation || this.entries.get(match![1]) !== entry) { return; }
-        return { content, headers: { 'Content-Type': entry.file.mimeType, 'Content-Length': String(content.length),
+        return { content, headers: { 'Content-Type': file.mimeType, 'Content-Length': String(content.length),
           'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'no-store',
           'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff' } };
       } catch { return; }

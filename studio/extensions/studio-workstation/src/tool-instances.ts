@@ -3,7 +3,7 @@ import { t } from './localization';
 import type { Project } from './workflow-types';
 
 const toolTitles = {
-  assistant: 'Assistant', versions: 'Versions', trace: 'Run Trace',
+  assistant: 'steamharness assistant', versions: 'Versions', trace: 'Run Trace',
 } as const;
 export type InstanceTool = keyof typeof toolTitles;
 export interface ToolInstance {

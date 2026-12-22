@@ -1,9 +1,9 @@
 ---
-title: "开发者小助手 0.1.5"
-description: "Release notes for 开发者小助手 0.1.5."
+title: "steamharness 助手 0.1.5"
+description: "Release notes for steamharness 助手 0.1.5."
 ---
 
-# 开发者小助手 0.1.5
+# steamharness 助手 0.1.5
 
 2026-09-01 · Tag `builtin-developer-assistant/v0.1.5` · 内置项目更新
 
@@ -20,7 +20,7 @@ description: "Release notes for 开发者小助手 0.1.5."
 
 - The generator stops emitting global KV, `.workflow` storage scopes, and Kanban `dataSources` in favor of current-project, conversation, and related-project APIs. {/* note: entry-4 */}
   Migration: rewrite existing `context.kv`, `persistentValue`, and `dataSources` calls to the current-project, conversation, or `projectInfo.relatedProjects` APIs.
-- Assistant workspace manifests accept only schema v2 and general related-resource types; legacy manifests and older Desktops without one are dropped. {/* note: entry-5 */}
+- steamharness assistant workspace manifests accept only schema v2 and general related-resource types; legacy manifests and older Desktops without one are dropped. {/* note: entry-5 */}
   Migration: convert legacy project manifests to schema v2 and upgrade the host to a Desktop declaring `minDesktopVersion`.
 
 #### Added

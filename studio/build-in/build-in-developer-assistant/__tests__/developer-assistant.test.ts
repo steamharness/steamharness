@@ -14,14 +14,14 @@ const CORE_TOOL_NAMES = [
 ];
 const RUN_SCOPED_CORE_TOOL_NAMES = ["workflow-kv_kv_store"];
 const CODING_TOOL_NAMES = ["read", "write", "edit", "bash", "grep", "find", "ls", "sleep", "runtime_info"];
-const CONTROL_TOOL_NAMES = ["workflow-studio_get_configurations", "workflow-studio_manage_configurations", "workflow-studio_open_configurations", "workflow-studio_studio_state", "workflow-studio_get_entries", "workflow-studio_import_local_project", "workflow-studio_get_diagnostics", "workflow-studio_get_kanban_diagnostics", "workflow-studio_open_file",
+const CONTROL_TOOL_NAMES = ["workflow-studio_get_configurations", "workflow-studio_manage_configurations", "workflow-studio_open_configurations", "workflow-studio_studio_state", "workflow-studio_get_entries", "workflow-studio_create_local_project", "workflow-studio_import_local_project", "workflow-studio_get_diagnostics", "workflow-studio_get_kanban_diagnostics", "workflow-studio_open_file",
   "workflow-studio_set_theme", "workflow-studio_open_terminal", "workflow-studio_show_view",
   "workflow-studio_search_store_projects", "workflow-studio_get_store_project", "workflow-studio_get_store_status",
   "workflow-studio_download_store_project", "workflow-studio_update_store_project", "workflow-studio_publish_store_project"];
 const SESSION_TOOL_NAMES = ["tool_search", "codemode", "update_plan", "subagent"];
 const EXPECTED_TOOL_NAMES = [...SESSION_TOOL_NAMES, ...CONTROL_TOOL_NAMES, ...CORE_TOOL_NAMES, ...CODING_TOOL_NAMES];
 
-describe("developer assistant workflow", () => {
+describe("steamharness assistant workflow", () => {
   it("keeps its distributed identity", async () => {
     const manifest = JSON.parse(await readFile(path.join(projectDir, "steamharness.json"), "utf8"));
     expect(manifest.id).toBe("a3aca697-b086-459b-84e4-d357ad2d9fb2");

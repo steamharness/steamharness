@@ -1,7 +1,6 @@
 .workflow-app .workspace-scroll { flex: 1; overflow: auto; min-height: 0; padding: 12px 28px 28px; }
 .workflow-app .workflow-entrypoints, .workflow-app .workflow-run { width: 100%; max-width: 960px; margin: 0 auto; }
 .workflow-app #run-history { flex: 1; min-height: 0; overflow: auto; padding: 0 8px; }
-.workflow-app .run-list-meta { display: flex; align-items: center; flex-shrink: 0; gap: 8px; color: var(--muted); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .workflow-group { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
 .workflow-group > summary { list-style: none; cursor: pointer; padding: 16px 0 8px; font-size: 12px; color: var(--muted); }
 .workflow-group > summary::before { content: "+"; display: inline-block; width: 16px; }

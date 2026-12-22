@@ -4,7 +4,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 /**
  * A stdio MCP server the agent should connect to.
  *
- * The shape is the one Desktop already emits for the Project Assistant's
+ * The shape is the one Desktop already emits for the steamharness assistant's
  * control server, so a host can hand its configuration straight through.
  */
 export interface McpServerDefinition {

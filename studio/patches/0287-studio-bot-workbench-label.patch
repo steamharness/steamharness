@@ -1,0 +1,54 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpad.css b/src/vs/workbench/browser/media/studioLaunchpad.css
+index 25c7ac6f941..3dc0b4ef36a 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpad.css
++++ b/src/vs/workbench/browser/media/studioLaunchpad.css
+@@ -83,6 +83,7 @@
+ .lp-scroll { overflow: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+ .lp-scroll:hover,.lp-scroll:focus-within { scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
+ .lp-library,.lp-chats { display: grid; grid-template-columns: clamp(168px,21%,270px) minmax(0,1fr); }
++.lp-library .lp-project-details { max-width: 920px; }
+ .lp-rail { display: flex; flex-direction: column; gap: 14px; min-height: 0; min-width: 0; padding: 20px 12px; background: var(--lp-side); border-inline-end: 1px solid var(--lp-line); }
+ .lp-rail .lp-search-field { padding-inline-end: 2px; gap: 3px; }
+ .lp-rail .lp-search-field > .codicon { color: var(--lp-icon); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 606e40c9ac8..b4cfeaf1ba9 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -367,7 +367,7 @@ export class LaunchpadBotChats extends Disposable {
+ 	private bindRemoval(row: HTMLButtonElement, uri: string, entryId?: string): void {
+ 		const owner = this.owner;
+ 		const menu = (point?: { x: number; y: number }) => {
+-			const remove = toAction({ id: 'studio.botChat.removeBot', label: this.t('Remove from Bot chats', '从 Bot 对话移除'), run: async () => {
++			const remove = toAction({ id: 'studio.botChat.removeBot', label: this.t('Remove from Bot Workbench', '从 Bot 工作台移除'), run: async () => {
+ 				const project = this.projects.get(uri);
+ 				if (!this.visible || owner !== this.owner || !project || !row.isConnected) { return; }
+ 				const group = this.groups.find(g => g.uris.includes(uri) && (!entryId || g.entryId === entryId));
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index efe14b70775..03149d74a9d 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -131,7 +131,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		const navigation = element('div', 'lp-navigation'); this.tabs.setAttribute('role', 'tablist'); this.tabs.setAttribute('aria-label', t('Launchpad navigation', '启动台导航'));
+ 		let storeTab: HTMLButtonElement | undefined;
+ 		if (actions.botChats) { this.chats = this._register(new LaunchpadBotChats(t, commands, this.picker, this.search, actions.contextMenu, actions.botChats, notifications)); }
+-		for (const [id, name] of [['store', t('Store', '商店')], ['library', t('Library', '仓库')], ['community', t('Community', '社区')], ['profile', t('My Studio', '我的')], ['chats', t('Bot chats', 'Bot 对话')]] as const) {
++		for (const [id, name] of [['store', t('Store', '商店')], ['library', t('Library', '仓库')], ['community', t('Community', '社区')], ['profile', t('My Studio', '我的')], ['chats', t('Bot Workbench', 'Bot 工作台')]] as const) {
+ 			if (id === 'chats' && !this.chats) { continue; }
+ 			if (id === 'profile' && !actions.profile) { continue; }
+ 			const b = button(name, '', () => this.select(id)); b.id = `lp-tab-${id}`; b.dataset.tab = id; b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', `lp-page-${id}`); this.tabs.append(b);
+@@ -143,13 +143,13 @@ export class StudioLaunchpadView extends Disposable {
+ 			e.preventDefault(); const next = buttons[e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (i + (e.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length]; next.focus(); this.select(next.dataset.tab as Tab);
+ 		});
+ 		navigation.append(this.tabs);
+-		const chatAction = (joined: boolean) => joined ? t('Open chat', '打开对话') : t('Add to Bot chats', '加入 Bot 对话');
++		const chatAction = (joined: boolean) => joined ? t('Open chat', '打开对话') : t('Add to Bot Workbench', '加入 Bot 工作台');
+ 		this.library = this._register(new LaunchpadLibrary(t, {
+ 			...actions,
+ 			chatLabel: this.chats ? project => {
+ 				const entries = botEntries(project);
+ 				if (!entries.length) { return undefined; }
+-				return entries.length === 1 ? chatAction(!!this.chats?.isJoined(project, entries[0].entryId)) : t('Bot chats…', 'Bot 对话…');
++				return entries.length === 1 ? chatAction(!!this.chats?.isJoined(project, entries[0].entryId)) : t('Bot Workbench…', 'Bot 工作台…');
+ 			} : undefined,
+ 			openChat: this.chats ? (project, origin) => {
+ 				const entries = botEntries(project);

@@ -29,7 +29,7 @@ export class BotListPager {
   }
 }
 
-export type BotRowAction = { label: string; icon: string; run(): void; danger?: boolean };
+export type BotRowAction = { label: string; icon: string; run(): void; danger?: boolean; available?(): boolean };
 
 /** Keep the menu inside its row so removing or replacing a page also dismisses it. */
 export function botRowMenu(row: HTMLElement, name: string, actions: BotRowAction[]) {
@@ -42,21 +42,26 @@ export function botRowMenu(row: HTMLElement, name: string, actions: BotRowAction
     const item = document.createElement('button'); item.type = 'button'; item.tabIndex = -1; item.role = 'menuitem'; item.className = 'session-action';
     if (action.danger) item.dataset.action = 'delete';
     item.innerHTML = iconHtml(action.icon); item.append(action.label);
-    item.onclick = () => { close(); action.run(); };
+    item.onclick = () => { close(); if (!trigger.disabled && !trigger.hidden && action.available?.() !== false) action.run(); };
     return item;
   });
   function open(point?: MouseEvent) {
+    if (trigger.disabled || trigger.hidden) return;
+    items.forEach((item, index) => { item.hidden = actions[index].available?.() === false; });
+    const first = items.find(item => !item.hidden);
+    if (!first) return;
     menu.showPopover();
     const rect = trigger.getBoundingClientRect();
     menu.style.left = `${Math.max(4, Math.min(point?.clientX ?? rect.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 4))}px`;
     menu.style.top = `${Math.max(4, Math.min(point?.clientY ?? rect.bottom, innerHeight - menu.offsetHeight - 4))}px`;
-    items[0].focus();
+    first.focus();
   }
   menu.addEventListener('beforetoggle', event => { trigger.ariaExpanded = String((event as ToggleEvent).newState === 'open'); });
   menu.addEventListener('keydown', event => {
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    const visible = items.filter(item => !item.hidden);
+    const index = visible.indexOf(document.activeElement as HTMLButtonElement);
     if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
-      event.preventDefault(); items[event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length].focus();
+      event.preventDefault(); visible[event.key === 'Home' ? 0 : event.key === 'End' ? visible.length - 1 : (index + (event.key === 'ArrowUp' ? -1 : 1) + visible.length) % visible.length].focus();
     } else if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); close(); }
   });
   row.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); open(event.button === 2 ? event : undefined); });

@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os';
 import { mkdtemp, mkdir, readFile, rename, writeFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { assertLocalCliCoreCompatible } from '../local';
+import { assertLocalCliCoreCompatible, readInstalledProjectCoreVersion } from '../local';
 import { readProjectRuntimeDependencies } from '@steamharness/runtime-compatibility/node';
 import { readOnlineConnection } from '../online';
 import type { PlatformConnections } from 'steamharness';
@@ -98,6 +98,7 @@ export async function startEntryWebServer(options: WebOptions, sharedCredentials
     handle: (request: IncomingMessage, response: ServerResponse) => current.handle(request, response),
     get running() { return current.running; },
     get reloadBusy() { return current.reloadBusy; },
+    get hasQueuedInput() { return current.hasQueuedInput; },
     get pendingMessages() { return current.pendingMessages; },
     hostDetached: () => current.hostDetached(),
     get origin() { return current.origin; }, get url() { return current.url; }, get project() { return current.project; },
@@ -1315,7 +1316,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         }
         if (url.pathname === '/api/project-runtime-dependencies' && request.method === 'GET') {
           // Read the current project's metadata only. Reopening the details checks the files again.
-          const pending = runtimeDependencies ??= readProjectRuntimeDependencies(projectDir).finally(() => { runtimeDependencies = undefined; });
+          const pending = runtimeDependencies ??= readProjectRuntimeDependencies(projectDir, undefined, async () => readInstalledProjectCoreVersion()).finally(() => { runtimeDependencies = undefined; });
           const dependencies = await pending;
           json(response, 200, publicState({ dependencies })); return;
         }
@@ -1794,6 +1795,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       return browserLogin.busy || !!projectController?.running || !!conversationController?.reloadBusy;
     },
     get pendingMessages() { return [...pendingMessages]; },
+    get hasQueuedInput() { return !!conversationController?.sessions.some(session => session.queuedInputs?.length); },
     hostDetached: () => { if (hostKind === 'studio' && ownership) conversationPages?.hostDetached(); },
     origin, url: `${origin}${options.mount?.basePath ?? ""}/#session=${capability}`, project, configurations, controller, projectController, kanbanController,
     setHostUserSettings: async (value: UserSettings) => {

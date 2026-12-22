@@ -19,7 +19,7 @@ const bundled = await build({ entryPoints: [path.join(cli, 'src/web/ui/parameter
   platform: 'browser', format: 'esm', write: false });
 const script = bundled.outputFiles[0].text + `
   const parameters = ${JSON.stringify({ fields: report.params, paramLayout: report.paramLayout })};
-  const state = { values: { model: 'long', provider: 'fixture', effort: 'high', permissionPolicy: '' }, states: {
+  const state = { values: { model: 'long', provider: 'fixture', effort: parameters.fields.find(field => field.name === 'effort').defaultValue, permissionPolicy: '' }, states: {
     model: { resolvedOptions: [{ value: 'long', label: 'MiniMax-M3.1-Flash-Preview' }, { value: 'short', label: 'Short' }] },
     provider: { visible: false, resolvedOptions: [{ value: 'fixture', label: 'Fixture' }] }
   }, disabled: false, loading: false };
@@ -187,7 +187,21 @@ try {
   proof.push('Collapsed icons still select values, preserve tooltips, and restore text at desktop width.');
   await page.locator('[data-action-id=effort]').click();
   assert.equal(await page.locator('.quick-model-group').count(), 0);
+  assert.deepEqual(await page.locator('#parameter-popover [role=option]').evaluateAll(rows => rows.map(row => row.innerText.split('\n')[0])),
+    ['Minimal', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
+  assert.equal(await page.locator('#parameter-popover [aria-selected=true]').innerText(), 'High');
+  await page.locator('#parameter-popover').screenshot({ path: path.join(proofDir, 'effort.png') });
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.locator('[data-action-id=effort]').click();
+  assert.ok(await page.locator('#parameter-popover').evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+  }));
+  await page.screenshot({ path: path.join(proofDir, 'effort-compact.png') });
   await page.getByRole('option', { name: 'Low', exact: true }).click();
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await page.waitForFunction(() => document.querySelector('[data-action-id=model]').dataset.iconOnly === 'false');
   assert.equal(await page.evaluate(() => window.quick.state.values.model), 'short');
   assert.equal(await page.evaluate(() => window.quick.state.values.effort), 'low');
   assert.match(await page.locator('[data-action-id=model]').innerText(), /Short/);

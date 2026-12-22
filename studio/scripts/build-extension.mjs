@@ -17,11 +17,21 @@ import { stageIm } from './im-component.mjs';
 
 export async function buildExtension({ watch = false } = {}) {
   const directory = path.join(ROOT, 'extensions/studio-workstation');
+  const plugin = path.join(directory, 'node_modules/@steamharness/studio-types');
+  await fs.mkdir(plugin, { recursive: true });
+  await fs.copyFile(path.join(directory, 'runtime/studio-types.cjs'), path.join(plugin, 'index.js'));
   await buildProjectTemplateBundle(path.join(ROOT, 'vendor/project-templates'), path.join(directory, 'dist/project-templates.mjs'));
   const monorepo = await resolveMonorepoRoot();
   const [harness, cli] = await Promise.all(['core', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
   await fs.writeFile(path.join(directory, 'dist/project-template-versions.json'), JSON.stringify({ harness: harness.version, cli: cli.version }));
   const packaged = process.env.STEAMHARNESS_STUDIO_PACKAGED === '1';
+  if (!packaged && !process.env.STEAMHARNESS_PROJECT_PACKAGE_DIR) {
+    const { packProjectRuntime } = await import('../../scripts/pack-project-runtime.mjs');
+    const npmCli = process.env.npm_execpath?.endsWith('npm-cli.js') ? process.env.npm_execpath
+      : process.platform === 'win32' ? path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js') : undefined;
+    await packProjectRuntime({ sourceRoot: monorepo, destination: path.join(ROOT, '.runtime/project-packages'), useExistingBuild: true,
+      npm: (args, cwd) => promisify(execFile)(npmCli ? process.execPath : 'npm', npmCli ? [npmCli, ...args] : args, { cwd, windowsHide: true }) });
+  }
   const channel = packaged ? 'main' : normalizeServiceChannel(process.env.STEAMHARNESS_SERVICE_CHANNEL) ?? 'main';
   const shared = {
     absWorkingDir: directory,
@@ -37,7 +47,7 @@ export async function buildExtension({ watch = false } = {}) {
       __STEAMHARNESS_STUDIO_RUNTIME_VERSIONS__: JSON.stringify({ coreVersion: harness.version, cliVersion: cli.version }) },
   };
   const options = [
-    { ...shared, plugins: [sshCapabilityProbe], external: [...shared.external, ...optionalNativeExternals], entryPoints: ['src/extension-node.ts'], platform: 'node', target: 'node22', outfile: 'dist/extension.js' },
+    { ...shared, define: { ...shared.define, 'import.meta.dirname': '__dirname' }, plugins: [sshCapabilityProbe], external: [...shared.external, ...optionalNativeExternals], entryPoints: ['src/extension-node.ts'], platform: 'node', target: 'node22', outfile: 'dist/extension.js' },
     { ...shared, platform: 'browser', target: 'es2022', outfile: 'dist/extension-web.js' },
   ];
   const worker = { absWorkingDir: directory, bundle: true, platform: 'node', target: 'node22' };
@@ -63,6 +73,7 @@ export async function buildExtension({ watch = false } = {}) {
   // A compatible project may predate launchpad navigation. Ship the same UI,
   // not a second project runtime or any of its account data.
   webviews['bot-chat'] = path.join(directory, 'webview/bot-chat.js');
+  webviews['workflow-workbench'] = path.join(directory, 'webview/workflow-workbench.js');
   const modelIconDirectory = path.join(monorepo, 'shared/model-icons/resources/model-icons');
   for (const [name, entry] of Object.entries(webviews)) {
     const ui = {

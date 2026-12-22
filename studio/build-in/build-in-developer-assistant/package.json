@@ -1,5 +1,5 @@
 {
-  "name": "Project Assistant",
+  "name": "steamharness assistant",
   "version": "0.1.9",
   "private": true,
   "packageManager": "pnpm@10.15.1",

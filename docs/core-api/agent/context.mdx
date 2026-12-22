@@ -102,4 +102,6 @@ prompt 恰好是 `/compact` 或 `/summarize`，或显式传 `compact: true` 时�
 
 在 CLI Web 和 Studio 的 Agent Bot 对话中，`auto` 只自动批准已启用的工具。Bot 仍会暂停等你回答问题，计划完成后也会等你确认。选择 **按计划执行** 后，Bot 会在同一会话中切换到 Build 并执行计划。
 
+宿主恢复计划时，回执的 `requestId` 必须匹配当前请求，`nodeName` 必须是 `plan-approval`。请显式传入 `values.decision`：`approve` 表示执行，`decline` 表示修订。只传补充要求不会批准计划。
+
 提问暂停与计划审批是两个独立阶段：`ask_user` 本身不会产出 `plan` 事件或请求计划审批。只有本轮正常结束、最后一次工具调用之后产出了非空的计划正文时，才发送 `plan` 事件并交给 `host.approvePlan`；工具前的说明不属于这份计划。失败、取消或仍在等待用户回答时不会把残留文字提交为计划。

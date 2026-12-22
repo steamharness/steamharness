@@ -106,7 +106,7 @@ export function parseHostConfiguration(value: unknown): WebHostConfiguration {
   if (configuration.surface === 'assistant' && (!assistant || typeof assistantProjectDir !== 'string' || !path.isAbsolute(assistantProjectDir))) {
     throw new Error('A dedicated assistant project and its workspace are required.');
   }
-  if (configuration.surface !== 'assistant' && (assistant || assistantProjectDir !== undefined)) { throw new Error('Assistant configuration requires the assistant surface.'); }
+  if (configuration.surface !== 'assistant' && (assistant || assistantProjectDir !== undefined)) { throw new Error('steamharness assistant configuration requires the assistant surface.'); }
   if (assistant?.storageScope !== undefined && (assistant.storageScope !== 'managed-project'
     || assistant.standalone !== true || assistant.roots.length !== 1 || !PROJECT_UUID_PATTERN.test(path.basename(assistant.workdir))
     || !/^[a-f0-9]{24}(?:[\\/]project)?$/.test(path.relative(path.join(assistant.workdir, 'builds'), String(assistantProjectDir))))) {

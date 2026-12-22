@@ -56,6 +56,7 @@ function fixture(t, options = {}) {
       getCommands: async () => [...commands.keys()],
       executeCommand: async (name, ...args) => {
         if (name === 'studio.internalImportStoreVersion') f.storeTarget = args;
+        if (name === 'studio.internalAddToWorkbench') { (f.workbench ??= []).push(args); return true; }
         if (name === 'studio.internalProjectTransfer' && f.libraryRows) { f.libraryRows.push(args[0]); return true; }
         if (name === 'vscode.openFolder') { f.opens.push(args); }
         if (name === 'vscode.open') { f.openedManifests.push(args[0].toString()); }
@@ -608,11 +609,17 @@ test('a Server share stays in the library transfer until preparation succeeds an
   f.download = async (_signal, progress) => { progress({stage:'preparing',message:'Preparing runtime'}); if (fail) throw new Error('Manager unavailable'); };
   await f.command('studio.importProjectFromLink', `https://steamharness.test/share/projects/${id}/0.9.0`);
   assert.deepEqual(f.libraryRows.map(row => row.stage), ['downloading','preparing','failed']);
+  assert.equal(f.workbench, undefined);
   assert.equal(f.remembered, undefined); assert.deepEqual(f.infos, []);
   fail = false;
   const transferId = f.libraryRows[0].id;
   await f.command('studio.internalControlSourceDownload',transferId,'test-owner','retry');
   assert.equal(f.libraryRows.at(-1).stage,'complete'); assert.equal(f.libraryRows.at(-1).id,transferId);
+  assert.equal(f.workbench.length, 1);
+  const [[owner, uri, reveal]] = f.workbench;
+  assert.equal(owner, null); assert.ok(uri.startsWith('file:')); assert.equal(reveal, false);
+  await f.command('studio.internalControlSourceDownload',transferId,'test-owner','open');
+  assert.deepEqual(f.workbench.at(-1), [owner, uri, true]);
   assert.equal(f.downloads.at(-1).version,'0.9.0'); assert.equal(f.remembered[0].version,'0.9.0'); assert.deepEqual(f.infos, []);
 });
 

@@ -1,4 +1,5 @@
 import { resolvePrincipalAvatarUrl } from '../../../../shared/avatar-fallback/index';
+import { createArchiveSettings } from './settings-archive';
 import { SettingsModels } from './settings-models';
 import { SettingsSidebar } from './settings-sidebar';
 import { SettingsPreviews } from './settings-previews';
@@ -70,6 +71,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
         <section id="settings-sidebar" class="settings-panel" aria-label="${t('Right Sidebar')}" hidden></section>
         <section id="settings-account" class="settings-panel" aria-label="${t('Account')}" hidden></section>
         <section id="settings-provider" class="settings-panel" hidden><div id="settings-sign-in" class="settings-card settings-empty" hidden><p role="status">${t('Loading...')}</p><button type="button" class="secondary" id="settings-provider-sign-in">${t('Sign In')}</button></div><div id="account-sections" hidden></div></section>
+        <section id="settings-archive" class="settings-panel" aria-label="${t('History archive')}" hidden></section>
         <section id="settings-about" class="settings-panel" aria-label="${t('About')}" hidden><div class="settings-card settings-about">
           <img id="settings-studio-logo" class="settings-product-icon" alt="" hidden><h2>SteamHarness Studio</h2>
           <p class="muted">${t('Your workspace for building and running SteamHarness projects.')}</p>
@@ -87,7 +89,11 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
               </div>
             </div>
           </section>
-          <button type="button" class="secondary" data-settings-action="documentation">${t('Documentation')}</button>
+          <div class="settings-resources">
+            <button type="button" class="secondary" data-settings-action="documentation"><span class="codicon codicon-book"></span>${t('Documentation')}</button>
+            <button type="button" class="secondary" data-settings-action="github"><span class="codicon codicon-github"></span>GitHub</button>
+            ${platform ? `<button type="button" class="secondary" data-settings-action="server"><span class="codicon codicon-link-external"></span>${t('Web console')}</button>` : ''}
+          </div>
         </div></section>
         <div id="settings-no-results" class="settings-empty" hidden><p>${t('No matching settings')}</p>${launchpad ? '' : `<p class="muted">${t('Other editor and extension settings are available in settings JSON.')}</p><button type="button" class="secondary" data-settings-action="json-current">${t('Open settings JSON')}</button>`}</div>
       </section>
@@ -111,6 +117,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     vscode.postMessage({ type: 'settings-update-action', action: updateState.action.id });
   });
   const navigation = find<HTMLElement>('settings-navigation');
+  const archive = createArchiveSettings(find('settings-archive'), message => vscode.postMessage(message));
   const remoteAccess = new SettingsRemoteAccess(find('settings-remote-access'), message => vscode.postMessage(message));
   const search = find<HTMLInputElement>('settings-search');
   const target = find<HTMLButtonElement>('settings-target');
@@ -167,6 +174,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       ...(snapshot?.remoteAccess ? [{ id: 'remote-access', label: t('Remote Access'), icon: 'remote' }] : []),
       ...(snapshot?.items.some(item => item.section === 'notifications') ? [{ id: 'notifications', label: t('Notifications'), icon: 'bell' }] : []),
       ...(snapshot?.providers ?? []).map(provider => ({ id: `provider:${provider.id}`, label: provider.title, icon: provider.icon ?? 'extensions' })),
+      ...(snapshot?.archiveAvailable ? [{ id: 'archive', label: t('History archive'), icon: 'archive' }] : []),
       { id: 'about', label: t('About'), icon: 'info' },
     ];
   }
@@ -424,7 +432,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     const selected = categories().find(category => category.id === view.section) ?? categories().find(category => category.id === 'general')!;
     const activeSection = selected.id;
     let matches = 0;
-    for (const section of ['general', 'editor', 'permissions', 'notifications', 'models', 'sidebar', 'remote-access', 'account', 'provider', 'about']) {
+    for (const section of ['general', 'editor', 'permissions', 'notifications', 'models', 'sidebar', 'remote-access', 'account', 'provider', 'archive', 'about']) {
       const pane = find<HTMLElement>(`settings-${section}`);
       let visible = searching ? false : section === (activeSection.startsWith('provider:') ? 'provider' : activeSection);
       if (section === 'general' || section === 'editor' || section === 'permissions' || section === 'notifications') {
@@ -470,6 +478,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       }
       pane.hidden = !visible;
       if (section === 'remote-access') remoteAccess.setActive(visible);
+      if (section === 'archive') archive.setActive(!!snapshot?.archiveAvailable && visible);
       if (section === 'about' && updateActive !== visible) {
         updateActive = visible;
         updatePanel.hidden = true;
@@ -536,6 +545,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   find('settings-provider-sign-in').addEventListener('click', () => vscode.postMessage({ type: account?.aiRestoreFailed || account?.status === 'error' ? 'retry-system-ai' : 'connect-system-ai' }));
   window.addEventListener('message', event => {
     const message = event.data;
+    if (message.type === 'settings-archive-result') { archive.receive(message.requestId, message.result); return; }
     if (models.handle(message)) { return; }
     if (remoteAccess.handle(message)) { return; }
     if (message.type === 'settings-previews-result') { previews?.receive(message.requestId, message.result); return; }
@@ -567,6 +577,8 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       view.target = snapshot?.target;
       sidebar.update(snapshot?.sidebar);
       renderSettings(); renderNavigation();
+    } else if (message.type === 'settings-sidebar-width' && launchpad && Number.isFinite(message.width)) {
+      root.style.setProperty('--studio-sidebar-width', Math.max(252, Math.min(420, message.width)) + 'px');
     } else if (message.type === 'settings-sidebar-state') {
       if (snapshot) snapshot.sidebar = message.state;
       sidebar.update(message.state, message.done, message.error);
@@ -619,6 +631,9 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   return {
     accountRoot: find('settings-account'),
     setAccount(state) {
+      if (account?.user?.userId !== state.user?.userId || account?.serverUrl !== state.serverUrl) {
+        archive.setActive(!!snapshot?.archiveAvailable && !find('settings-archive').hidden, true);
+      }
       account = state;
       const name = find('settings-account-name'), label = find('settings-account-label');
       name.textContent = state.user?.displayName || state.user?.email || 'SteamHarness'; name.title = name.textContent;

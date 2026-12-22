@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import { readFileSync } from 'node:fs';
 import { mkdir, cp, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
@@ -27,13 +28,22 @@ const sharedStyles = await build({
   minify: true,
   loader: { '.svg': 'dataurl' },
 });
-const workflowStyles = path.join(output, 'workflow-ui.css');
-// Extend the emitted bundle, which also contains styles imported by the UI components.
-await writeFile(workflowStyles, `${sharedStyles.outputFiles[0].text}\n${await readFile(workflowStyles, 'utf8')}`);
+// Embedded conversations have no asset origin. Inline just the WOFF2 faces for offline math.
+const katexCss = require.resolve('katex/dist/katex.min.css');
+const mathStyles = (await readFile(katexCss, 'utf8')).replace(/src:url\((fonts\/[\w-]+\.woff2)\)[^}]+/g, (_, font) => {
+  const bytes = readFileSync(path.resolve(path.dirname(katexCss), font));
+  return `src:url(data:font/woff2;base64,${bytes.toString('base64')}) format("woff2")`;
+});
+const webApps = ['workflow-ui', 'workflow-workspace', 'kanban-workspace', 'resource-preview'];
+for (const ui of webApps) {
+  const file = path.join(output, `${ui}.css`);
+  const icons = ui === 'workflow-ui' ? sharedStyles.outputFiles[0].text : '';
+  await writeFile(file, `${mathStyles}\n${icons}\n${await readFile(file, 'utf8')}`);
+}
 const compressBrotli = promisify(brotliCompress), compressGzip = promisify(gzip);
 // Project previews have their own assets. Precompress them once at build time
 // so a remote project open doesn't spend CPU or network bandwidth on raw bundles.
-for (const file of ['workflow-ui', 'workflow-workspace', 'kanban-workspace', 'resource-preview'].flatMap(ui => [`${ui}.js`, `${ui}.css`]).concat('theme.css')) {
+for (const file of webApps.flatMap(ui => [`${ui}.js`, `${ui}.css`]).concat('theme.css')) {
   const asset = path.join(output, file);
   const content = await readFile(asset);
   const [br, gz] = await Promise.all([compressBrotli(content, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }), compressGzip(content)]);

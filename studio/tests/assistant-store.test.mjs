@@ -52,10 +52,11 @@ async function fixture(t, policy = 'workspace') {
     await rm(root, { recursive: true, force: true });
   });
   const f = { root, workdir, projectDir, filename, manifest, controller, connection: { serverUrl: origin, accessToken: 'fixture-only' },
-    registered: [], confirmations: [], commands: new Map(), packs: 0, confirm: async button => button };
+    registered: [], workbench: [], confirmations: [], commands: new Map(), packs: 0, confirm: async button => button };
   const vscode = { env: { language: 'en' }, Uri: { file }, workspace: { isTrusted: true, workspaceFolders: [{ uri: file(workdir) }] },
     commands: { registerCommand(id, handler) { f.commands.set(id, handler); return { dispose() {} }; }, async executeCommand(id, ...args) {
       if (id === 'studio.internalHoldProjectReplacement') { assert.equal(args[2], true); return { dispose() {} }; }
+      if (id === 'studio.internalAddToWorkbench') { f.workbench.push(args); return true; }
       if (id === 'studio.internalEditWorkspaceHistory') { f.registered.push(args[3]); return true; }
     } },
     window: { async showWarningMessage(message, options, button) {
@@ -260,6 +261,7 @@ test('Store catalog supports signed-out browsing, then imports and updates only 
   f.confirm = () => undefined;
   assert.equal((await f.call('download', { entryId })).status, 'cancelled');
   assert.equal(downloads, 0);
+  assert.deepEqual(f.workbench, []);
   f.confirm = button => button;
   const first = await f.call('download', { entryId, version: '1.0.0', parentDir: '.' });
   const second = await f.call('download', { entryId });
@@ -298,6 +300,9 @@ test('Store catalog supports signed-out browsing, then imports and updates only 
   assert.equal((await status(first)).version, '1.1.0');
   assert.equal((await status(second)).version, '1.0.0');
   assert.equal(f.registered.length, 3);
+  assert.equal(f.workbench.length, 2, 'updating a project does not silently rejoin it');
+  assert.ok(f.workbench.every(([owner, uri, reveal]) => owner === null && uri.startsWith('file:') && !reveal));
+  assert.notEqual(f.workbench[0][1], f.workbench[1][1]);
   assert.equal(f.registered.at(-1).releaseId, releases[1].id);
 });
 

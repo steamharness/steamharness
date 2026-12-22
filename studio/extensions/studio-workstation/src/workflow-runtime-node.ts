@@ -15,7 +15,7 @@ import { startLegacyLocalFrame } from './workflow-legacy-frame';
 import { readUserSettings, USER_PERMISSION_SETTING } from './user-settings';
 import type { AccountController } from './workflow-auth';
 import { assistantDependencySources, prepareAssistantApplication, prepareAnalysisApplication, prepareBuiltinApplication, ANALYSIS_PROJECT_ID } from './assistant-application';
-import { assistantWorkspaceAvailable, createAssistantProject, DEVELOPER_ASSISTANT_PROJECT_ID } from './assistant-workspace';
+import { assistantResourceProjects, assistantWorkspaceAvailable, createAssistantProject, DEVELOPER_ASSISTANT_PROJECT_ID } from './assistant-workspace';
 import type { Project } from './workflow-types';
 import { createStudioControlHandler, STUDIO_CONTROL_ENTRY_ID, studioControlWorkspaceAvailable } from './studio-control';
 import type { StoreControlServices } from './services/store-control';
@@ -25,6 +25,7 @@ import { createImportRuntimePreparer, hasImportedRuntime } from './project-impor
 import { projectTemplatesRuntime, reidentifyInstalledProject, installProjectDependencies, installBundledProjectDependencies, defaultProjectParentDirectory } from './project-create-node';
 import { inspectRuntimeDependencies, replaceRuntimeDependencies } from './project-runtime-dependencies-node';
 import { createRuntimeNpmLatest } from './project-runtime-npm-node';
+import { studioProjectRuntime, studioRuntimeArchives } from './studio-project-runtime-node';
 import { configuredNodeRuntime } from './node-runtime-configuration';
 import { nodeRuntimeEnvironment } from './node-runtime';
 import type { ProjectType } from './projects';
@@ -45,6 +46,7 @@ import { canAccessBotCredentialStorage } from './bot-credential-metadata';
 import { createBotCredentialTargetResolver } from './bot-credential-list';
 import { registerWebBotCredentialManagement } from './bot-credential-management';
 import { registerBotManagementView } from './bot-management-view';
+import { ChatArchiveService } from './chat-archive-service';
 import { createBotChatRuntime } from './bot-chat-runtime';
 import { localAccountDirectory, localDataHome, localProjectDirectory, prepareLocalDirectory, readProjectDeclarationFromDirectory } from '@steamharness/project-manifest/node';
 import { PROJECT_UUID_PATTERN } from '@steamharness/project-manifest';
@@ -69,7 +71,20 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const controller = new AbortController();
   const authRoot = path.join(localDataHome(), 'hosts', randomUUID(), 'isolated-auth');
   const browser = usingStudioWeb();
-  const hosts = new AggregateWebHostPool(() => {});
+  let runtimeRefresh: ReturnType<typeof setTimeout> | undefined;
+  const hosts = new AggregateWebHostPool(session => {
+    if (session.ready.studioRuntimeRefreshVersion !== 1) return;
+    session.onReconnect?.(() => {
+      clearTimeout(runtimeRefresh);
+      runtimeRefresh = setTimeout(() => {
+        if (controller.signal.aborted) return;
+        void vscode.commands.executeCommand('studio.refreshProjectView').then(undefined, () => undefined);
+        if (vscode.extensions.getExtension('vscode.typescript-language-features')?.isActive) {
+          void vscode.commands.executeCommand('typescript.reloadProjects').then(undefined, () => undefined);
+        }
+      }, 250);
+    });
+  });
   let settingsTimer: ReturnType<typeof setTimeout> | undefined;
   const settingsSnapshot = () => readUserSettings(account.getUserAgentModels?.(), account.getUserAgentModelAttributes?.());
   const syncUserSettings = () => {
@@ -232,7 +247,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return new ProjectServerClient(connection).configurations(String(input.projectId), String(input.entryId), String(input.target ?? 'draft'), signal, input.call as Record<string, unknown>);
     },
   };
-  const runtimePackageDirectory = process.env.STEAMHARNESS_PROJECT_PACKAGE_DIR;
+  const runtimePackageDirectory = studioRuntimeArchives(context.extensionUri.fsPath);
   const runtimeNpmLatest = localProjectHost ? createRuntimeNpmLatest(controller.signal) : undefined;
   const templates = projectTemplatesRuntime(context.extensionUri.fsPath, vscode.env.language, runtimePackageDirectory);
   const runtimeModulesDirectory = process.env.STEAMHARNESS_STUDIO_PROJECT_MODULES;
@@ -377,7 +392,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
   const assertAssistantWorkspace = (assistant: NonNullable<Project['assistant']>): void => {
     const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file')
       .map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name }));
-    if (!assistantWorkspaceAvailable(assistant, folders)) { throw new Error(t("Assistant workspace is no longer available.")); }
+    if (!assistantWorkspaceAvailable(assistant, folders)) { throw new Error(t("steamharness assistant workspace is no longer available.")); }
   };
   const prepareRuntime = createImportRuntimePreparer();
   const prepareDownloadedProject: NonNullable<Launcher['prepareDownloadedProject']> = async (project, signal, log) => {
@@ -387,9 +402,12 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       installedProject: { uri: vscode.Uri.file(project.directory).toString(), imported: [], verifiedDownload: project },
       env: createProjectCliEnvironment(process.env, undefined, runtime, authRoot) });
   };
+  const archive = localProjectHost ? new ChatArchiveService(context, account, captureScope) : undefined;
   return {
     available: true,
-    botChats: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget) : undefined,
+    botChats: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'bot', archive) : undefined,
+    workflowWorkbench: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'workflow', archive) : undefined,
+    kanbanWorkbench: localProjectHost ? createBotChatRuntime(path.join(context.extensionUri.fsPath, 'dist', 'project-usage-worker.cjs'), captureScope, chatTarget, 'kanban') : undefined,
     runtimeDependencies: !localProjectHost ? undefined : {
       bundleDirectory: runtimePackageDirectory && path.isAbsolute(runtimePackageDirectory) ? runtimePackageDirectory : undefined,
       inspect: (candidate, signal) => inspectRuntimeDependencies(candidate, runtimePackageDirectory, AbortSignal.any([signal, controller.signal]), runtimeNpmLatest),
@@ -406,7 +424,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     startLegacyLocalFrame: async (origin, options) => {
       const asset = (name: string) => readFile(path.join(context.extensionUri.fsPath, 'dist', name));
       return startLegacyLocalFrame(origin, options.hideAccount, options.projectAppearance ? await asset('project-appearance-ui.js') : undefined,
-        options.botChat ? { script: await asset('bot-chat-ui.js'), style: await asset('bot-chat-ui.css') } : undefined);
+        options.workflowWorkbench ? { workflow: true, script: await asset('workflow-workbench-ui.js'), style: await asset('workflow-workbench-ui.css') }
+          : options.botChat ? { script: await asset('bot-chat-ui.js'), style: await asset('bot-chat-ui.css') } : undefined);
     },
     downloadDirectory: path.join(userHomeDirectory(), 'Downloads'),
     nodeRuntime: async () => {
@@ -521,7 +540,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         const expected = target?.projectId ?? projectId;
         if (typeof expected === 'string' && PROJECT_UUID_PATTERN.test(expected) && declaration.projectId !== expected.toLowerCase()) return;
         const { readProjectRuntimeDependencies } = await import('@steamharness/runtime-compatibility/node');
-        return await readProjectRuntimeDependencies(root, AbortSignal.any([scope.lifetime.signal, AbortSignal.timeout(12_000)]));
+        return await readProjectRuntimeDependencies(root, AbortSignal.any([scope.lifetime.signal, AbortSignal.timeout(12_000)]),
+          async () => (await studioProjectRuntime()).version);
       } catch { return undefined; }
     } : undefined,
     previewWeb: browser ? studioPreview : undefined,
@@ -642,14 +662,23 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         const trustedAnalysis = builtin && project.id === ANALYSIS_PROJECT_ID &&
           projectDirectory === await realpath(await analysisDirectory(scope.data));
         const assistantAggregate = project.entries.some(entry => entry.entryId === STUDIO_CONTROL_ENTRY_ID && entry.type === 'workflow');
+        const resources = trustedAssistant ? assistantResourceProjects(options?.resourceProjects) : undefined;
         if (trustedAssistant && (project.assistant || assistantAggregate)) {
           const directory = project.assistant ? await assistantDirectory() : project.folderPath;
           const assistantScope = (managedWorkspace ? workspaceAssistant : assistant) ?? { workdir: directory, roots };
-          // The launchpad shares the standalone assistant's managed home. Its control
-          // handler still checks real workspace roots on every editor operation.
-          if (!(managedWorkspace && !roots.length) && !studioControlWorkspaceAvailable(assistantScope, roots)) { throw new Error(t('Studio Control workspace is no longer available.')); }
-          bridge = await startStudioControlBridge(createStudioControlHandler(assistantScope, runSignal, context, configurationService,
-            projectHome && await realpath(projectHome)), runSignal);
+          const launchpad = managedWorkspace && !!options?.embedded && !vscode.workspace.workspaceFolders?.length;
+          if (!launchpad && !studioControlWorkspaceAvailable(assistantScope, roots)) { throw new Error(t('Studio Control workspace is no longer available.')); }
+          bridge = await startStudioControlBridge(createStudioControlHandler(assistantScope, runSignal, context, {
+            ...configurationService, projectCreation: {
+              parentDirectory: defaultProjectParentDirectory(), templates: templates.templates,
+              create: async (input, signal) => {
+                const created = await templates.create(input, signal);
+                signal.throwIfAborted();
+                resources!.created(created.directory);
+                return created;
+              },
+            },
+          }, projectHome && await realpath(projectHome), launchpad), runSignal);
           studioControl = { url: bridge.url, token: bridge.token, mcpServer: JSON.stringify({
             id: 'workflow-studio', command: [runtime.nodePath, (await resolveProjectCli(directory)).entry, 'mcp', directory, '--entry', STUDIO_CONTROL_ENTRY_ID],
             environment: { PATH: nodeRuntimeEnvironment(runtime).PATH!, ...createProjectCliEnvironment({}, undefined, runtime, authRoot), STEAMHARNESS_LOCAL_ACCOUNT_KEY: scope.workspace?.owner ?? 'local', ...(runtime.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
@@ -662,7 +691,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         // Prewarming hosted Web apps in the launchpad does not use local model keys.
         if (project.entries.some(entry => !entry.webApp)) await account.loadUserModels?.();
         runSignal.throwIfAborted();
-        const session = await startProjectCli({ projectDir: projectDirectory, nodePath: runtime.nodePath, runtime,
+        const session = await startProjectCli({ projectDir: projectDirectory, nodePath: runtime.nodePath, runtime, followRuntimeChanges: true,
           assistantProjectDir: assistant ? project.folderPath : undefined,
           folderBot: project.folderBot,
           localBotArtifactLabel: localArtifacts ? project.folderBot ? project.name : project.aggregateName || project.name : undefined,
@@ -707,8 +736,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         const inheritEmbeddedAccount = embeddedAccount && !entries.some(entry => entry.webApp);
         const inheritProjectAccount = !!access && account.platform && (restrictedConfigurations || inheritEmbeddedAccount);
         const inheritSystemAi = inheritEmbeddedAccount && !project.folderBot?.background && session.ready.systemAiConnectionProtocolVersion === 2;
-        let projectConnection: Connection | undefined, explicitAiConnection: Connection | undefined, webAppConnection: Connection | undefined;
-        let hostedEntry: string | undefined, connectedWebAppEntry: string | undefined, webAppServerUrl: string | undefined;
+        let projectConnection: Connection | undefined, explicitAiConnection: Connection | undefined;
+        let hostedEntry: string | undefined;
+        let webAppRequest: { entryId: string; connection?: Connection; serverUrl?: string } | undefined;
         let checkingWebAppAccount = 0;
         let checkingWebAppConnection: Connection | undefined;
         const same = (left?: Connection, right?: Connection) => left?.serverUrl === right?.serverUrl && left?.accessToken === right?.accessToken;
@@ -728,23 +758,19 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         };
         const syncWebApp = async (connection?: Connection, interactive = false) => {
           const serverUrl = account.getState?.().serverUrl ?? connection?.serverUrl;
-          if (runSignal.aborted || !hostedEntry || !interactive && connectedWebAppEntry === hostedEntry && same(webAppConnection, connection) && webAppServerUrl === serverUrl) return;
+          if (runSignal.aborted || !hostedEntry) return;
+          // Account verification republishes the same account even when the provider is offline.
+          if (!interactive && webAppRequest?.entryId === hostedEntry && same(webAppRequest.connection, connection) && webAppRequest.serverUrl === serverUrl) return;
           const entryId = hostedEntry;
-          connectedWebAppEntry = entryId; webAppConnection = connection; webAppServerUrl = serverUrl;
-          try { await session.connectWebApp?.(entryId, connection, { interactive, serverUrl }); }
-          catch (error) {
-            if (connectedWebAppEntry === entryId && same(webAppConnection, connection)) {
-              connectedWebAppEntry = undefined; webAppConnection = undefined;
-            }
-            throw error;
-          }
+          webAppRequest = { entryId, connection, serverUrl };
+          await session.connectWebApp?.(entryId, connection, { interactive, serverUrl });
         };
         const webAppFailed = () => {
           if (!runSignal.aborted) void vscode.window.showErrorMessage(t('Could not connect the Web application to your account. Check the Server configuration and retry.'));
         };
         disconnectWebApp = () => {
           if (!hostedEntry) return;
-          connectedWebAppEntry = undefined;
+          webAppRequest = undefined;
           // This also aborts a provider exchange still in flight and disposes its old session.
           void syncWebApp(undefined).catch(webAppFailed);
         };
@@ -799,9 +825,9 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         const webAppLogin = session.onWebAppLogin?.((entryId, isCurrent) => {
           if (account.platform && !runSignal.aborted) void connectPlatform('web-app', entryId, true, isCurrent).catch(webAppFailed);
         });
-        const webAppErrors = session.onWebAppError?.(reason => {
-          connectedWebAppEntry = undefined; webAppConnection = undefined;
-          if (reason === 'login-cancelled') return;
+        const webAppErrors = session.onWebAppError?.((reason, isCurrent) => {
+          const entryId = hostedEntry;
+          if (!entryId || reason === 'login-cancelled' || runSignal.aborted) return;
           const retry = t('Retry');
           const messages = {
             'server-not-configured': t('The selected Server has not configured account integration for this Web application. Configure and restart the Server, then retry.'),
@@ -809,17 +835,19 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
             'account-unavailable': t('Your Server session is no longer valid. Sign in again from the Studio account menu, then retry.'),
             'server-unavailable': t('The account Server could not be reached. Check its address and connection, then retry.'),
             'service-unavailable': t('The Web application service could not be reached. Start the service and check its address in the Server configuration, then retry.'),
+            'environment-unavailable': t('The Web application address in the selected project configuration could not be reached. Check that address and retry.'),
             'invalid-response': t('Account integration returned an invalid response. Check the Server and Web application service versions and configuration.'),
             'provider-unavailable': t('This Studio installation has no account provider for the Web application. Check the Studio extension configuration.'),
             'unknown': t('Could not connect the Web application to your account. Check the Server configuration and retry.'),
           };
           void vscode.window.showErrorMessage(messages[reason], retry).then(action => {
-            if (action === retry && !runSignal.aborted && hostedEntry) void session.connectPlatform?.('web-app', hostedEntry);
-          });
+            if (action === retry && !runSignal.aborted) return connectPlatform('web-app', entryId, true, isCurrent);
+          }).then(undefined, webAppFailed);
         });
         void session.closed.then(() => { accountChanged.dispose(); webAppErrors?.dispose(); webAppLogin?.dispose(); });
         const sessionBridge = bridge;
         void session.closed.then(() => sessionBridge?.close());
+        if (resources) session.updateResourceProjects = resources.bind(session.updateResourceProjects);
         try { if (options?.resourceProjects) session.updateResourceProjects(options.resourceProjects); }
         catch (error) { await session.close(); throw error; }
         if (assistant || session.ready.project.entries.some(entry => entry.type === 'kanban')) {
@@ -839,6 +867,6 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return lease;
     },
     cliEntry: async folder => { assertAvailable(); return (await resolveProjectCli(folder)).entry; },
-    dispose: () => { controller.abort(); retireScope(); accountScopeChanged?.dispose(); userSettingsChanged.dispose(); userModelsChanged?.dispose(); clearTimeout(settingsTimer); },
+    dispose: () => { controller.abort(); retireScope(); accountScopeChanged?.dispose(); userSettingsChanged.dispose(); userModelsChanged?.dispose(); clearTimeout(settingsTimer); clearTimeout(runtimeRefresh); },
   };
 }

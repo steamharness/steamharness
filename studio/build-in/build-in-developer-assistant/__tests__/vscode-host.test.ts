@@ -34,6 +34,7 @@ async function loadHost(environment: Record<string, string> = {}, connection?: M
       definition = value;
       options = { ...value?.agent,
         createTools: value?.agent?.createTools ? context => value.agent!.createTools!(context, { prompt: "", errCode: 0, errMessage: "",
+          agent: context.metadata?.agent,
           permissionPolicy: context.metadata?.studioControlPermissionPolicy as "workspace" | undefined } as never) : undefined,
         createSession: undefined,
       };
@@ -144,6 +145,27 @@ describe("VS Code assistant host", () => {
     expect(host.connect).not.toHaveBeenCalled();
   });
 
+  it("only offers Studio queries while planning, even under Auto approve", async () => {
+    const names = ['studio_state', 'get_entries', 'manage_configurations', 'import_local_project', 'publish_store_project', 'set_theme', 'open_terminal'];
+    const host = await loadHost({ STEAMHARNESS_STUDIO_CONTROL_MCP_SERVER: JSON.stringify(definition) }, {
+      id: 'workflow-studio', tools: names.map(name => ({ name, inputSchema: { type: 'object', properties: {} } })),
+      callTool: vi.fn(), close: async () => {},
+    });
+    for (const agent of ['plan', 'build']) {
+      const ctx = { metadata: { studioControlPermissionPolicy: 'auto', agent } } as unknown as NodeContext;
+      const set = await host.options.createTools!(ctx) as AgentToolSet;
+      const catalog = set.catalogs![0]!;
+      const tools = await catalog.open();
+      try {
+        const expected = (agent === 'plan' ? ['studio_state', 'get_entries'] : names).map(name => `workflow-studio_${name}`);
+        expect(tools.tools.map(tool => tool.name)).toEqual(expected);
+        expect(catalog.allowedTools).toEqual(expect.arrayContaining(expected));
+        if (agent === 'plan') expect(catalog.allowedTools).not.toContain('workflow-studio_manage_configurations');
+        expect(host.connect.mock.calls.at(-1)![0].environment?.STEAMHARNESS_STUDIO_CONTROL_PERMISSION_POLICY).toBe(agent === 'plan' ? 'read-only' : 'auto');
+      } finally { await tools.close?.(); }
+    }
+  });
+
   it("keeps Store queries discoverable and hides Store mutations in read-only sessions", async () => {
     const host = await loadHost({ STEAMHARNESS_STUDIO_CONTROL_MCP_SERVER: JSON.stringify(definition) });
     for (const policy of ["read-only", "workspace", "auto"]) {
@@ -151,12 +173,17 @@ describe("VS Code assistant host", () => {
       const set = await host.options.createTools!(context) as AgentToolSet;
       const names = set.catalogs![0]!.allowedTools;
       for (const name of ["search_store_projects", "get_store_project", "get_store_status"]) expect(names).toContain(`workflow-studio_${name}`);
-      for (const name of ["download_store_project", "update_store_project", "publish_store_project", "import_local_project"]) {
+      for (const name of ["download_store_project", "update_store_project", "publish_store_project", "create_local_project", "import_local_project"]) {
         expect(names?.includes(`workflow-studio_${name}`)).toBe(policy !== "read-only");
       }
     }
     const prompt = createDeveloperAssistantSystemPrompt({ schemaVersion: 2, primaryTarget: { kind: "folder", folderId: "file:///project" }, roots: [], warnings: [] });
     expect(prompt).toContain("workflow-studio_publish_store_project");
+    expect(prompt).toContain("workflow-studio_create_local_project");
+    expect(prompt).toContain("create the minimal Studio starter FIRST");
+    expect(prompt).toContain("~/Documents/steamharness-projects");
+    expect(prompt).toContain("Never put new projects in .steamharness");
+    expect(host.module.executor.tools!.find(tool => tool.name === "workflow-studio_create_local_project")).toMatchObject({ enabled: true, autoApprove: false });
     expect(prompt).toContain("workflow-studio_import_local_project");
     expect(host.module.executor.tools!.find(tool => tool.name === "workflow-studio_import_local_project")).toMatchObject({ enabled: true, autoApprove: false, approvalMode: "always" });
     expect(prompt).toContain("without waiting for profile approval");

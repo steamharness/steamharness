@@ -68,7 +68,7 @@ async function stagePackage(source, target, manifest) {
 }
 
 /** Build one pair from an installed checkout; neither packaging command publishes. */
-export async function packProjectRuntime({ sourceRoot, destination, pnpm, npm }) {
+export async function packProjectRuntime({ sourceRoot, destination, pnpm, npm, useExistingBuild = false }) {
   const sources = await Promise.all(packageEntries.map(async entry => {
     const directory = path.join(sourceRoot, entry.directory);
     const manifest = await json(path.join(directory, 'package.json'));
@@ -82,11 +82,13 @@ export async function packProjectRuntime({ sourceRoot, destination, pnpm, npm })
   await mkdir(path.dirname(target), { recursive: true });
   const stage = await mkdtemp(`${target}.stage-`);
   try {
-    const sdkBuilder = path.join(workspace, 'scripts/build-bundled-sdk.mjs');
-    const coreDir = sources[0].directory;
-    await run(process.execPath, [sdkBuilder, 'javascript', coreDir], sourceRoot);
-    await run(process.execPath, [sdkBuilder, 'declarations', coreDir, stage], sourceRoot);
-    await pnpm(['-C', 'cli', 'build'], sourceRoot);
+    if (!useExistingBuild) {
+      const sdkBuilder = path.join(workspace, 'scripts/build-bundled-sdk.mjs');
+      const coreDir = sources[0].directory;
+      await run(process.execPath, [sdkBuilder, 'javascript', coreDir], sourceRoot);
+      await run(process.execPath, [sdkBuilder, 'declarations', coreDir, stage], sourceRoot);
+      await pnpm(['-C', 'cli', 'build'], sourceRoot);
+    }
 
     const bundle = path.join(stage, 'bundle');
     const schemaVersion = sources.find(source => source.key === 'cli').manifest.steamharnessProjectRuntime === 'archive-manifest' ? projectRuntimeBundleSchema : 1;

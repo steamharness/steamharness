@@ -27,7 +27,7 @@ function createSkillTools(options: {
 | `directories` | `readonly string[]` | Skill roots in priority order. Each immediate child directory containing `SKILL.md` becomes a skill. When names overlap, the first root's copy wins. Prefer absolute paths. |
 | `approve` | `(toolId, args) => Promise<void>` | Optional hook before every `list` and `read` call; `toolId` is always `skill`. Connect it to project tool approvals. Throwing blocks the call; `user_input_required` pauses the turn for approval. |
 
-Discovery uses the roots passed through `directories`. Project Assistant passes its bundled skills directory; other projects can supply their own roots.
+Discovery uses the roots passed through `directories`. steamharness assistant passes its bundled skills directory; other projects can supply their own roots.
 
 ## What a skill is
 

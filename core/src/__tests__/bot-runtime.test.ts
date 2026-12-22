@@ -231,6 +231,50 @@ for (const agent of ["build", "plan"] as const) test(`Auto Approve runs all enab
   assert.equal(run.toolPermissions.getTool("restricted")?.enabled, false);
 });
 
+test('a durable Bot reports only the approved Build result and initializes its hooks in Build mode', { timeout: 10_000 }, async () => {
+  const ai = await import('@earendil-works/pi-ai');
+  const faux = ai.fauxProvider({ models: [{ id: 'planner', contextWindow: 100_000, maxTokens: 100 }] });
+  const models = ai.createModels(); models.setProvider(faux.provider);
+  faux.setResponses([ai.fauxAssistantMessage('First plan'), ai.fauxAssistantMessage('Revised plan'), ai.fauxAssistantMessage('Work completed')]);
+  const run = context(), scope = run.conversation.conversationId!;
+  const requests: UserInputRequest[] = [], modes: string[] = [], receipts: unknown[] = [];
+  const decisions = new Map<string, string>();
+  run.userInput = {
+    getResolvedInput: async (requestId, request) => decisions.has(requestId) ? { requestId, nodeName: 'plan-approval',
+      values: { decision: decisions.get(requestId)! }, request, submittedAt: new Date() } : undefined,
+    requestInput: request => { requests.push(request); },
+  };
+  let built!: () => void;
+  const done = new Promise<void>(resolve => { built = resolve; });
+  run.nodeHooks = { onNodeChunk({ chunk }) {
+    const item = (chunk as { item?: { metadata?: { kind?: string }; content?: import('../agent/session-types').AgentSessionSnapshot } }).item;
+    if (item?.metadata?.kind === 'agent-session' && item.content?.turns.some(turn => turn.items.some(row => row.content === 'Work completed'))) built();
+  } };
+  const bot = defineBot({ engine: 'agent', agent: { models, resolvedModel: models.getModel('faux', 'planner')!, tools: [],
+    createTools(_context, input) { modes.push(`tools:${input.agent}`); return []; },
+    createSession(_context, input) { modes.push(`session:${input.agent}`); return {}; } },
+    onCompleted({ requestId, output }) { receipts.push([requestId, output.agent, output.prompt, output.items.find(item => item.id === 'agent-answer')?.content]); },
+  });
+  const input: AgentInput = { errCode: 0, errMessage: '', prompt: 'Plan changes', requestId: 'task', agent: 'plan' };
+  for (const decision of ['decline', 'approve']) {
+    await assert.rejects(Promise.resolve(bot.workflow.run(input, run)), { type: 'user_input_required', nodeName: 'plan-approval' });
+    decisions.set(requests.at(-1)!.requestId, decision);
+    assert.deepEqual(receipts, []);
+  }
+  const host = createAgentSessionHost(scope);
+  const running = Promise.resolve(bot.workflow.run(input, run));
+  try { await Promise.race([done, running]); } finally { host.close(); await running; }
+  assert.deepEqual(receipts, [['task', 'build', 'Plan changes', 'Work completed']]);
+  assert.deepEqual(modes, ['session:plan', 'tools:plan', 'session:plan', 'tools:plan', 'session:build', 'tools:build']);
+
+  // A fresh owner sees the entire transcript without the original planResume.
+  const reopened = createAgentSessionHost(scope, { resume: true });
+  const replayed = new Promise<void>(resolve => { built = resolve; });
+  const resumed = Promise.resolve(bot.workflow.run({ ...input, agent: 'build' }, run));
+  try { await Promise.race([replayed, resumed]); } finally { reopened.close(); await resumed; }
+  assert.deepEqual(receipts, [['task', 'build', 'Plan changes', 'Work completed']]);
+});
+
 test("switching off Plan re-prepares a legacy durable owner on the same model without replaying its prompt", { timeout: 10_000 }, async () => {
   const fake = await model();
   const run = context();
@@ -238,6 +282,10 @@ test("switching off Plan re-prepares a legacy durable owner on the same model wi
   await run.conversation.setValue("steamharness.bot.input:owner", {
     ...input, agent: "plan", "steamharness.bot.model-selection": JSON.stringify([null, null]),
   });
+  // A previously answered question must not switch a reattached Build owner back to Plan.
+  await run.conversation.setValue('agent.pendingAskUser', { requestId: 'old-question', questions: [{ question: 'Where?' }] });
+  run.userInput = { getResolvedInput: async requestId => ({ requestId, nodeName: 'ask-user', values: { question_1: 'Here' }, submittedAt: new Date() }),
+    requestInput: async () => assert.fail('The old question must stay settled') };
   const prepared: string[] = [];
   const bot = defineBot({ engine: "agent", agent: { models: fake.models, resolvedModel: fake.resolvedModel },
     prepareInput(value) { prepared.push(`${value.agent}:${value.prompt}`); return value; } });

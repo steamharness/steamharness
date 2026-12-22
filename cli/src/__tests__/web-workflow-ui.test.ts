@@ -39,17 +39,28 @@ class Element {
   onclick?: () => void;
   events = new Map<string, (event: { preventDefault(): void }) => void>();
   classList = { add: vi.fn(), toggle: vi.fn(), contains: (value: string) => this.className.split(' ').includes(value) };
+  scrollIntoView = vi.fn();
   append(...elements: Element[]) { for (const element of elements) { this.insertBefore(element, null); } }
   insertBefore(element: Element, before: Element | null) {
     element.remove(); this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, element); element.parentElement = this;
   }
   prepend() {}
+  before(element: Element) { this.parentElement?.insertBefore(element, this); }
+  matches() { return false; }
+  contains(element: Element): boolean { return !!element && (element === this || this.children.some(child => child.contains(element))); }
   remove() { if (this.parentElement) { this.parentElement.children = this.parentElement.children.filter(child => child !== this); this.parentElement = undefined; } }
   replaceChildren(...elements: Element[]) { for (const child of [...this.children]) { child.remove(); } this.append(...elements); }
   setAttribute(name: string, value: string) { this.attributes.set(name, value); }
+  getAttribute(name: string) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name: string) { this.attributes.delete(name); }
   addEventListener(type: string, callback: (event: { preventDefault(): void }) => void) { this.events.set(type, callback); }
-  querySelector() { return undefined; }
-  querySelectorAll(selector: string) { return selector === '.workflow-entry' ? this.children.filter(child => child.className === 'workflow-entry') : []; }
+  querySelector(selector: string) {
+    return selector === ':scope > .sh-history-result' ? this.children.find(child => child.className === 'sh-history-result') : undefined;
+  }
+  querySelectorAll(selector: string) {
+    if (selector === '.session') return this.children.map(child => child.firstElementChild);
+    return selector === '.workflow-entry' ? this.children.filter(child => child.className === 'workflow-entry') : [];
+  }
   close() { this.open = false; }
   click() { this.onclick?.(); this.events.get('click')?.({ preventDefault() {} }); }
 }
@@ -74,24 +85,125 @@ function record(status: RunRecord['status']): RunRecord {
 beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
-async function fixture() {
+async function fixture(workbench = false, initial: ReturnType<typeof state> & { runtimeStorage?: { ready: boolean } } = state()) {
   const elements = new Map<string, Element>();
   const element = (id: string) => { if (!elements.has(id)) { elements.set(id, new Element()); } return elements.get(id)!; };
-  let receive!: (event: { data: unknown; source: null }) => void;
+  let receive!: (event: { data: unknown; source: null | Window }) => void;
   vi.stubGlobal('document', { querySelectorAll: () => [], querySelector: element, getElementById: element, createElement: () => new Element(), addEventListener() {} });
-  vi.stubGlobal('window', { addEventListener() {}, parent: { postMessage: vi.fn() } });
+  vi.stubGlobal('window', { addEventListener() {}, location: { search: workbench ? '?projectView=view&studioProjectWorkbench=1' : '' }, parent: { postMessage: vi.fn() } });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }));
   vi.stubGlobal('addEventListener', (_type: string, callback: typeof receive) => { receive = callback; });
   await import('../web/ui/workflow-main');
   const emit = (data: unknown) => receive({ data, source: null });
-  emit(state()); emit({ type: 'connection', status: 'connected' });
+  emit(initial); emit({ type: 'connection', status: 'connected' });
   const request = (type: string) => host.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === type).at(-1)!;
   const resolved = () => { const message = request('resolve'); emit({ type: 'params', entrypointId: message.entrypointId, requestId: message.requestId, params: {} }); };
   const fail = (message: Record<string, unknown>, text = 'Please enter Theme.') => emit({ type: 'error', requestType: message.type, errorScope: message.errorScope, message: text });
-  resolved();
+  if (request('resolve')) resolved();
   const select = (id: string) => { element('entrypoints').children.find(child => child.dataset.entrypoint === id)!.children[0].click(); resolved(); };
-  return { element, emit, request, fail, select };
+  const workbenchAction = (workflowRun: object, source: Window | null = window.parent) => receive({ data: { type: 'workflow-host', workflowRun }, source });
+  return { element, emit, request, fail, select, workbenchAction };
 }
+
+it('reveals the active form on first open and reopens its collapsed group on New run without resetting the draft', async () => {
+  const { element, emit } = await fixture(true);
+  const detail = element('workflow-form').parentElement!;
+  expect(detail.scrollIntoView).toHaveBeenCalledTimes(1);
+  const group = new Element(); group.className = 'workflow-group'; group.append(detail);
+  detail.open = false;
+  element('raw-args').value = '["draft"]';
+  emit(state());
+  expect(detail.open).toBe(false);
+  element('new').click(); emit(state());
+  expect([group.open, detail.open]).toEqual([true, true]);
+  expect(detail.scrollIntoView).toHaveBeenCalledTimes(2);
+  expect(element('raw-args').value).toBe('["draft"]');
+});
+
+it('waits for Workflow storage before opening a run and never resolves a hidden or occupied form', async () => {
+  const { emit, request, element } = await fixture(true, { ...state(), runtimeStorage: { ready: false } });
+  expect(window.parent.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-workbench' }), '*');
+  const run = { ...record('running'), id: crypto.randomUUID() };
+  emit({ ...state(run), occupiedId: run.id, running: true });
+  expect(window.parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ id: run.id, busy: true }), '*');
+  emit({ ...state(), occupiedId: run.id, running: true });
+  expect(element('run').disabled).toBe(true);
+  emit(state({ ...run, status: 'success' }));
+  emit({ type: 'connection', status: 'disconnected' }); emit({ type: 'connection', status: 'connected' });
+  expect(request('resolve')).toBeUndefined();
+  element('new').click(); emit(state());
+  expect(request('resolve')).toMatchObject({ entrypointId: 'theme' });
+});
+
+it('does not release a Workbench submission on an intermediate draft update and settles a failed submission', async () => {
+  const { element, emit, request, fail, workbenchAction } = await fixture(true);
+  const requestId = crypto.randomUUID();
+  element('run').click();
+  expect(window.parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ busy: true }), '*');
+  emit(state());
+  expect(element('run').disabled).toBe(true);
+  workbenchAction({ action: 'flush', requestId });
+  emit({ type: 'error', requestType: 'open-url', message: 'Preview failed' });
+  expect(element('run').disabled).toBe(true);
+  expect(window.parent.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ flushed: requestId }), '*');
+  fail(request('workflow-run'));
+  expect(element('run').disabled).toBe(false);
+  expect(window.parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ busy: false, flushed: requestId }), '*');
+});
+
+it('routes run history actions only from the embedded Workflow Workbench and reports scalar selection receipts', async () => {
+  const { element, emit, request, workbenchAction } = await fixture(true);
+  const id = crypto.randomUUID(), requestId = crypto.randomUUID();
+  expect(element('menu-toggle').hidden).toBe(true);
+  workbenchAction({ action: 'open', id }, null);
+  workbenchAction({ action: 'open', id: 'invalid' });
+  expect(request('workflow-select')).toBeUndefined();
+  workbenchAction({ action: 'open', id });
+  expect(request('workflow-select')).toMatchObject({ id });
+  emit(state({ ...record('success'), id, logs: 'private result' }));
+  workbenchAction({ action: 'pin', id, pinned: true });
+  expect(request('workflow-pin')).toMatchObject({ id, pinned: true });
+  workbenchAction({ action: 'export', id });
+  expect(request('workflow-export')).toMatchObject({ id });
+  workbenchAction({ action: 'flush', requestId });
+  expect(window.parent.postMessage).toHaveBeenLastCalledWith({ type: 'workflow-workbench', version: 1, id, busy: false, flushed: requestId }, '*');
+  expect(JSON.stringify(vi.mocked(window.parent.postMessage).mock.calls)).not.toContain('private result');
+  workbenchAction({ action: 'new' }, null);
+  workbenchAction({ action: 'new', id });
+  expect(request('workflow-select').id).toBe(id);
+  workbenchAction({ action: 'new' });
+  expect(request('workflow-select').id).toBeUndefined();
+  emit(state());
+  expect(element('entrypoints').hidden).toBe(false);
+  expect(request('workflow-run')).toBeUndefined();
+});
+
+it('keeps standalone Workflow navigation independent from workbench commands', async () => {
+  const { request, workbenchAction } = await fixture();
+  workbenchAction({ action: 'new' });
+  workbenchAction({ action: 'delete', id: crypto.randomUUID() });
+  workbenchAction({ action: 'open', id: crypto.randomUUID() });
+  expect(request('workflow-select')).toBeUndefined();
+  expect(window.parent.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-workbench' }), '*');
+});
+
+it('does not acknowledge a parked Workflow form before its pending parameters settle', async () => {
+  const { element, request, emit, workbenchAction } = await fixture(true);
+  const requestId = crypto.randomUUID(), previous = request('resolve');
+  const raw = element('raw-args'); raw.value = '["edited"]'; raw.events.get('input')!({ preventDefault() {} });
+  workbenchAction({ action: 'flush', requestId });
+  const receipt = expect.objectContaining({ type: 'workflow-workbench', flushed: requestId });
+  expect(window.parent.postMessage).not.toHaveBeenCalledWith(receipt, '*');
+  await vi.waitFor(() => expect(request('resolve')).not.toBe(previous));
+  const current = request('resolve');
+  expect(current.rawArgs).toBe(raw.value);
+  emit({ type: 'error', requestType: 'resolve', requestId: previous.requestId, message: 'Old request' });
+  emit({ type: 'error', requestType: 'open-path', message: 'Preview failed' });
+  expect(window.parent.postMessage).not.toHaveBeenCalledWith(receipt, '*');
+  expect(element('workflow-form').attributes.get('aria-busy')).toBe('true');
+  emit({ type: 'params', entrypointId: current.entrypointId, requestId: current.requestId, params: {} });
+  expect(window.parent.postMessage).toHaveBeenCalledWith(receipt, '*');
+});
 
 describe('Workflow request alerts', () => {
   it('places project reload directly before the avatar and saves the current form before reloading', async () => {
@@ -187,25 +299,24 @@ describe('Workflow request alerts', () => {
 });
 
 describe('Workflow history indicators', () => {
-  it('keeps rows and spinning glyphs stable across streamed updates, selection changes and reordering', async () => {
+  it('keeps rows stable during streaming and reordering and only adds a result on failure', async () => {
     const { element, emit, request } = await fixture();
     const running = record('running'), completed = record('success');
     emit({ ...state(running), runs: [running, completed] });
     const wrapper = element('run-list').children[0];
-    const row = wrapper.firstElementChild, status = row.children[1].children[0], glyph = status.firstElementChild;
-    expect(status.textContent).toBe(''); expect(status.title).toBe('Running');
-    expect(status.ariaLabel).toBe('Running'); expect(glyph.className).toContain('codicon-loading');
+    const row = wrapper.firstElementChild;
+    expect(row.children).toHaveLength(1);
     for (let index = 0; index < 4; index++) {
       emit({ ...state(completed), runningCount: 1, runs: [running, completed] });
-      expect(element('run-list').children[0]).toBe(wrapper); expect(status.firstElementChild).toBe(glyph);
+      expect(element('run-list').children[0]).toBe(wrapper); expect(row.children).toHaveLength(1);
     }
     emit({ ...state(completed), runningCount: 1, runs: [completed, { ...running, title: 'Renamed running workflow' }] });
-    expect(element('run-list').children[1]).toBe(wrapper); expect(status.firstElementChild).toBe(glyph);
+    expect(element('run-list').children[1]).toBe(wrapper); expect(row.children).toHaveLength(1);
     expect(row.children[0].textContent).toBe('Renamed running workflow'); row.click();
     expect(request('workflow-select').id).toBe(running.id);
     emit({ ...state(completed), runs: [completed, { ...running, status: 'failed' }] });
-    expect(status.firstElementChild).toBe(glyph); expect(glyph.className).toContain('codicon-error');
-    expect(status.title).toBe('Failed'); expect(status.textContent).toBe('');
+    expect(row.children[1].textContent).toBe('Failed');
+    expect(row.ariaLabel).toContain('Failed');
     emit(state(completed)); expect(element('run-list').children).toHaveLength(1);
   });
 

@@ -110,7 +110,7 @@ export const executor = steamharness.defineExecutor<StudioControlInput, StudioCo
     steamharness.defineEntrypoint({
       id: "studio_state",
       title: "Get Studio state",
-      description: "Read this run's permission policy and path access, the assistant's workspace folders, active editor, installed themes and available Studio views. Auto approve allows paths outside the workspace. Reuse returned paths and theme names in later calls.",
+      description: "Read this run's permission policy, path access, workspace folders, active editor, installed themes, views and projectCreation (default parentDirectory and starter templates). Auto approve allows paths outside the workspace. Reuse returned paths and theme names in later calls.",
       workflow: studioControlProject,
       createInput: () => createInput("studio.state.get"),
     }),
@@ -121,6 +121,20 @@ export const executor = steamharness.defineExecutor<StudioControlInput, StudioCo
       workflow: studioControlProject,
       params: [{ name: "projectDir", flag: "--project-dir", type: "string", required: false, label: "Project directory" }],
       createInput: ({ paramValues }) => createInput("studio.entries.get", optionalString(paramValues, "projectDir")),
+    }),
+    steamharness.defineEntrypoint({
+      id: "create_local_project", title: "Create a local project from a Studio starter",
+      description: "Start a new SteamHarness project with a starter templateId from studio_state.projectCreation.templates and a single folder name. Omit parentDirectory to use Studio's Documents/steamharness-projects directory. Returns projectDir and projectId. Never overwrites, imports, installs dependencies or runs the project.",
+      workflow: studioControlProject,
+      params: [
+        { name: "templateId", flag: "--template-id", type: "string", required: true, label: "Studio starter template ID" },
+        { name: "name", flag: "--name", type: "string", required: true, label: "Project name" },
+        { name: "parentDirectory", flag: "--parent-directory", type: "string", required: false, label: "Existing absolute parent directory" },
+      ],
+      createInput: ({ paramValues }) => createInput("studio.project.create", {
+        templateId: readRequiredString(paramValues, "templateId"), name: readRequiredString(paramValues, "name"),
+        ...optionalString(paramValues, "parentDirectory"),
+      }),
     }),
     steamharness.defineEntrypoint({
       id: "import_local_project", title: "Import a local project into Studio",
@@ -189,7 +203,7 @@ export const executor = steamharness.defineExecutor<StudioControlInput, StudioCo
       params: [{ name: "view", flag: "--view", type: "string", required: true, label: "View", control: "select", options: [
         { value: "explorer", label: "Explorer" }, { value: "search", label: "Search" },
         { value: "source-control", label: "Source control" }, { value: "terminal", label: "Terminal" },
-        { value: "assistant", label: "Assistant" },
+        { value: "assistant", label: "steamharness assistant" },
       ] }],
       createInput: ({ paramValues }) => createInput("studio.view.show", { view: readRequiredString(paramValues, "view") }),
     }),

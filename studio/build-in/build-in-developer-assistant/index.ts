@@ -61,7 +61,7 @@ export const executor = steamharness.defineBot<AgentInput>({
     })).filter((tool) => capabilityToolIdsToOffer.has(tool.name));
     const control = await createStudioControlTools(approve,
       readDeveloperAssistantPermissionPolicy(input.permissionPolicy),
-      toolId => context.toolPermissions?.getTool(toolId)?.enabled !== false);
+      toolId => context.toolPermissions?.getTool(toolId)?.enabled !== false, input.agent === "plan");
 
     const offered = [...capabilities, ...control.tools].filter(
       (tool) => context.toolPermissions?.getTool(tool.name)?.enabled !== false,
@@ -91,13 +91,14 @@ export const executor = steamharness.defineBot<AgentInput>({
     { name: "workflow-studio_open_configurations", label: "Open project configurations", description: "Display the configuration panel for a specific project and storage.", enabled: true, autoApprove: false },
     { name: "workflow-studio_studio_state", label: "Studio state", description: "Read the current Studio workspace, editor and supported capabilities.", enabled: true, autoApprove: true },
     { name: "workflow-studio_get_entries", label: "Project entries", description: "Read the permitted aggregate project identity and registered entry IDs, names and types.", enabled: true, autoApprove: true },
+    { name: "workflow-studio_create_local_project", label: "Create local project", description: "Create a new local source project using a Studio starter template, by default in Documents/steamharness-projects. Does not import, install or run it.", enabled: true, autoApprove: false },
     { name: "workflow-studio_import_local_project", label: "Import local project", description: "Add a verified local source project to the current Studio library without running it.", enabled: true, autoApprove: false, approvalMode: "always" },
     { name: "workflow-studio_get_diagnostics", label: "Studio diagnostics", description: "Read errors and warnings within the selected permission policy's file scope.", enabled: true, autoApprove: true },
     { name: "workflow-studio_get_kanban_diagnostics", label: "Kanban runtime diagnostics", description: "Read the open Kanban preview's configuration, bridge failures and registered readOnly page methods; query actual image readiness without changing project data.", enabled: true, autoApprove: true },
     { name: "workflow-studio_open_file", label: "Open file in Studio", description: "Open a permitted file and reveal a line and column.", enabled: true, autoApprove: false },
     { name: "workflow-studio_set_theme", label: "Studio theme", description: "Change the installed VS Code color theme.", enabled: true, autoApprove: false },
     { name: "workflow-studio_open_terminal", label: "Studio terminal", description: "Open a terminal in a permitted directory without executing commands.", enabled: true, autoApprove: false },
-    { name: "workflow-studio_show_view", label: "Studio view", description: "Show Explorer, Search, Source Control, Terminal or Assistant.", enabled: true, autoApprove: false },
+    { name: "workflow-studio_show_view", label: "Studio view", description: "Show Explorer, Search, Source Control, Terminal or steamharness assistant.", enabled: true, autoApprove: false },
     { name: "workflow-studio_search_store_projects", label: "Search Store projects", description: "Browse or search the Studio Store catalog by keyword and project type.", enabled: true, autoApprove: true },
     { name: "workflow-studio_get_store_project", label: "Store project details", description: "Read a Store listing, versions, download availability and permitted local installations.", enabled: true, autoApprove: true },
     { name: "workflow-studio_get_store_status", label: "Store project status", description: "Check a local project's Store binding, profile and code reviews or available updates.", enabled: true, autoApprove: true },
@@ -114,7 +115,7 @@ export const executor = steamharness.defineBot<AgentInput>({
     {
       name: "skill",
       label: "List and read skill guides",
-      description: "Browse the task guides bundled with this assistant.\nlist: list skill names, descriptions and files.\nread: set skill to a listed name; omit path for SKILL.md, or supply a relative reference path such as references/task-map.md. Continue truncated pages with offset=nextOffset until truncated=false.\nRead the guide before following its steps. The bundled steamharness-generator covers SteamHarness project development. File edits and commands use the corresponding tools and permissions.",
+      description: "Browse the task guides bundled with steamharness assistant.\nlist: list skill names, descriptions and files.\nread: set skill to a listed name; omit path for SKILL.md, or supply a relative reference path such as references/task-map.md. Continue truncated pages with offset=nextOffset until truncated=false.\nRead the guide before following its steps. The bundled steamharness-generator covers SteamHarness project development. File edits and commands use the corresponding tools and permissions.",
       enabled: true,
       autoApprove: true,
     },
@@ -174,7 +175,7 @@ export const executor = steamharness.defineBot<AgentInput>({
     const manifestPath = readHostEnvironment(ASSISTANT_WORKSPACE_MANIFEST_ENV)?.trim();
     const workdir = context.folderContext?.directory ?? (hostWorkdir || input.workdir);
     if (!workdir || !path.isAbsolute(workdir) || (manifestPath && !hostWorkdir && !context.folderContext)) {
-      throw new steamharness.HarnessError({ type: "input_validation", message: "小助手缺少有效的工作目录。请更新项目运行时或重新选择工作区。" });
+      throw new steamharness.HarnessError({ type: "input_validation", message: "steamharness 助手缺少有效的工作目录。请更新项目运行时或重新选择工作区。" });
     }
     const target = { kind: "folder", folderId: pathToFileURL(workdir).href };
     const singleRoot = context.folderContext || (!manifestPath && !hostWorkdir);

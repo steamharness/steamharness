@@ -55,7 +55,7 @@ export async function resolveBotCredentialNamespace(profile: string, scope: BotC
     scope.instanceId, scope.workdir && await realpath(scope.workdir));
 }
 
-/** Built-in Assistant code moves between immutable release directories. Its credential scope does not. */
+/** Built-in steamharness assistant code moves between immutable release directories. Its credential scope does not. */
 export async function resolveBotCredentialNamespaces(profile: string, scope: BotCredentialScope): Promise<readonly [string, ...string[]]> {
   const [projectDirectory, workdir] = await Promise.all([realpath(scope.projectDirectory), scope.workdir && realpath(scope.workdir)]);
   const legacy = (directory: string, folder: string | undefined) => botCredentialNamespace(profile, scope.projectId, scope.entryId, directory, scope.instanceId, folder);

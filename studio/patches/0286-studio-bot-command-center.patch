@@ -1,0 +1,325 @@
+diff --git a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+index 78b12b7802e..04db9936ed8 100644
+--- a/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
++++ b/src/vs/workbench/browser/media/studioLaunchpadBotChats.css
+@@ -45,9 +45,9 @@
+ .lp-chat-surface[inert] { visibility: hidden; pointer-events: none; }
+ .lp-chat-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; gap: 16px; background: var(--lp-bg); text-align: center; }
+ .lp-chat-placeholder > span { color: var(--lp-muted); }
+-.studio-launchpad .lp-chat-add { margin-block-start: auto; flex: none; justify-content: start; height: 32px; gap: 8px; }
++.studio-launchpad .lp-chat-actions h2 { margin-inline-end: auto; }
++.studio-launchpad .lp-chat-add { flex: none; width: 24px; height: 24px; padding: 0; }
+ .lp-chat-choices { display: flex; flex-direction: column; gap: 10px; width: min(440px, 100%); min-height: 0; max-height: min(80%, 460px); text-align: start; }
+-.lp-dialog .lp-chat-choices { margin-block: 12px; max-height: min(55vh, 420px); }
+ .lp-chat-choices .lp-search-field { flex: none; }
+ .lp-chat-options { min-height: 0; }
+ .lp-chat-options .lp-chat-none { margin: 12px auto; color: var(--lp-muted); }
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index c10f8b8cfe0..606e40c9ac8 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -17,7 +17,8 @@ import { edition, LaunchpadProject, projectMark } from './studioLaunchpadCards.j
+ import { LaunchpadLibrary } from './studioLaunchpadLibrary.js';
+ import { compareLibraryRows, displayVersion, libraryGroups, libraryVariants, type LibraryGroup, type LibraryVariant } from './studioLaunchpadVariants.js';
+ import { projectPurpose } from './studioProjectDetailsView.js';
+-import { button, element, icon, LaunchpadLabel, LaunchpadPicker } from './studioLaunchpadPicker.js';
++import { button, element, icon, LaunchpadLabel, LaunchpadPicker, type LaunchpadSearch } from './studioLaunchpadPicker.js';
++import { projectAvatarSource } from './studioProjectDetails.js';
+ import type { LaunchpadState } from './studioLaunchpadView.js';
+ 
+ interface Chat {
+@@ -90,7 +91,7 @@ export class LaunchpadBotChats extends Disposable {
+ 	private pending?: { uri: string; entryId?: string };
+ 	private lastResult = '';
+ 
+-	constructor(private readonly t: LaunchpadLabel, private readonly commands: ICommandService, private readonly picker: LaunchpadPicker, private readonly contextMenu: IContextMenuService,
++	constructor(private readonly t: LaunchpadLabel, private readonly commands: ICommandService, private readonly picker: LaunchpadPicker, private readonly commandCenter: LaunchpadSearch, private readonly contextMenu: IContextMenuService,
+ 		private readonly actions: BotChatActions, private readonly notifications: INotificationService) {
+ 		super();
+ 		const rail = element('aside', 'lp-rail lp-chat-rail');
+@@ -103,7 +104,11 @@ export class LaunchpadBotChats extends Disposable {
+ 		});
+ 		this.workspace.classList.add('lp-chat-workspace');
+ 		this.workspace.hidden = true;
+-		tools.append(element('h2', '', t('Bots', 'Bot')), this.workspace);
++		this.addBot = this.tool(t('Add Bot', '添加 Bot'), 'add', () => this.showAddBot());
++		this.addBot.classList.add('lp-chat-add');
++		this.addBot.setAttribute('aria-haspopup', 'listbox');
++		this.addBot.setAttribute('aria-expanded', 'false');
++		tools.append(element('h2', '', t('Bots', 'Bot')), this.workspace, this.addBot);
+ 		const search = element('div', 'lp-search-field');
+ 		this.search.type = 'search'; this.search.placeholder = t('Search Bots or chats', '搜索 Bot 或对话');
+ 		this.search.setAttribute('aria-label', this.search.placeholder);
+@@ -116,15 +121,7 @@ export class LaunchpadBotChats extends Disposable {
+ 		});
+ 		this.filterButton.classList.add('lp-quick-filter');
+ 		search.append(icon('search'), this.search, this.filterButton);
+-		const addLabel = t('Add Bot', '添加 Bot');
+-		this.addBot = button(addLabel, 'add', () => {
+-			const choices = this.botChoices(true);
+-			this.picker.choices(addLabel, [], this.addBot, choices);
+-			choices.querySelector('input')?.focus();
+-		}, 'lp-chat-add');
+-		this.addBot.setAttribute('aria-haspopup', 'dialog');
+-		this.addBot.hidden = true;
+-		rail.append(tools, search, this.tree, this.addBot);
++		rail.append(tools, search, this.tree);
+ 		this.body.append(this.placeholder);
+ 		const area = element('div', 'lp-chat-area');
+ 		area.append(this.body);
+@@ -159,7 +156,7 @@ export class LaunchpadBotChats extends Disposable {
+ 			this.joined = read(this.storageKey);
+ 			this.excludedBuiltins = read(this.storageKey + '.excludedBuiltins');
+ 		}
+-		if (this.addBot.getAttribute('aria-expanded') === 'true' && (!visible || owner !== this.owner || state.libraryPreview || state.libraryLoading)) { this.picker.close(); }
++		if (this.addBot.getAttribute('aria-expanded') === 'true' && (!visible || owner !== this.owner || state.libraryPreview || state.libraryLoading)) { this.commandCenter.close(); }
+ 		if (owner !== this.owner || state.libraryPreview || state.libraryLoading) {
+ 			this.owner = owner; this.version++; this.navigation++; this.frames.clearAndDisposeAll(); this.selected = this.pending = undefined;
+ 			this.groups = []; this.blocked = []; this.loaded = false; this.projects.clear(); this.linked.clear(); this.expandedHistory = false;
+@@ -271,11 +268,37 @@ export class LaunchpadBotChats extends Disposable {
+ 		const t = this.t;
+ 		this.placeholder.hidden = false;
+ 		if (!this.loaded) { this.placeholder.replaceChildren(); return; }
+-		this.placeholder.replaceChildren(element('h2', '', t('Choose a Bot', '选择 Bot')), this.botChoices(false));
++		this.placeholder.replaceChildren(element('h2', '', t('Choose a Bot', '选择 Bot')), this.botChoices());
+ 	}
+ 
+ 	/** Candidates come from project metadata only. History is requested after joining. */
+-	private botChoices(addOnly: boolean): HTMLElement {
++	private candidates() {
++		return [...this.projects.values()].flatMap(project => botEntries(project).flatMap(entry => {
++			if (this.isJoined(project, entry.entryId)) { return []; }
++			const duplicate = project.entries?.some(e => e.type === 'bot' && e.entryId !== entry.entryId && e.name === entry.name);
++			const name = !project.managed && entry.name && entry.name !== project.name ? `${project.name} · ${entry.name}` : project.name;
++			return [{ ...project, name: duplicate ? `${name} · ${entry.entryId}` : name, entryId: entry.entryId,
++				avatarUrl: project.entries?.find(e => e.entryId === entry.entryId)?.avatarUrl ?? project.avatarUrl }];
++		}));
++	}
++
++	showAddBot(): void {
++		if (!this.visible || this._store.isDisposed) { return; }
++		const membership = this.joined, t = this.t;
++		this.commandCenter.show(false, {
++			origin: this.addBot,
++			placeholder: t('Add Bot: search by name or path', '添加 Bot：按名称或路径搜索'),
++			empty: t('No Bots available to add', '暂无可加入的 Bot'),
++			options: () => this.candidates().map(project => ({
++				id: membershipKey(project.uri, project, project.entryId), label: project.name,
++				description: [project.builtin ? t('Built-in', '内置项目') : edition(project, t), displayVersion(project.version), project.path].filter(Boolean).join(' · '),
++				glyph: 'comment-discussion', avatarUrl: projectAvatarSource(project.avatarUrl, 'bot'),
++				run: () => { if (this.joined === membership && !this.isJoined(project, project.entryId)) { this.joinAndReveal(project, project.entryId); } },
++			})),
++		});
++	}
++
++	private botChoices(): HTMLElement {
+ 		const t = this.t, membership = this.joined;
+ 		const choices = element('div', 'lp-chat-choices');
+ 		const field = element('div', 'lp-search-field');
+@@ -284,13 +307,7 @@ export class LaunchpadBotChats extends Disposable {
+ 		field.append(icon('search'), search);
+ 		const list = element('div', 'lp-chat-options lp-index lp-scroll');
+ 		const joined = this.copies().filter(copy => !copy.group.unavailable);
+-		const candidates = [...this.projects.values()].flatMap(project => botEntries(project).flatMap(entry => {
+-			if (this.isJoined(project, entry.entryId)) { return []; }
+-			const duplicate = project.entries?.some(e => e.type === 'bot' && e.entryId !== entry.entryId && e.name === entry.name);
+-			const name = !project.managed && entry.name && entry.name !== project.name ? `${project.name} · ${entry.name}` : project.name;
+-			return [{ ...project, name: duplicate ? `${name} · ${entry.entryId}` : name, entryId: entry.entryId,
+-				avatarUrl: project.entries?.find(e => e.entryId === entry.entryId)?.avatarUrl ?? project.avatarUrl }];
+-		}));
++		const candidates = this.candidates();
+ 		const variants = libraryVariants([...joined, ...candidates], t);
+ 		const render = () => {
+ 			const query = search.value.trim().toLocaleLowerCase();
+@@ -301,11 +318,10 @@ export class LaunchpadBotChats extends Disposable {
+ 					const location = variants.get(project.uri)?.location;
+ 					const detail = project.builtin ? t('Built-in', '内置项目') : project.managed ? project.path : [edition(project, t), displayVersion(project.version), location].filter(Boolean).join(' · ');
+ 					if (![project.name, project.path, detail].join(' ').toLocaleLowerCase().includes(query)) { continue; }
+-					if (first && !addOnly) { list.append(element('small', 'lp-chat-option-heading', label)); }
++					if (first) { list.append(element('small', 'lp-chat-option-heading', label)); }
+ 					first = false;
+ 					const row = button('', '', () => {
+ 						if (this.joined !== membership || !this.visible || !row.isConnected) { return; }
+-						if (addOnly) { this.picker.close(); }
+ 						select(project);
+ 					}, 'lp-index-row');
+ 					const caption = element('span', 'lp-chat-option-caption');
+@@ -315,17 +331,12 @@ export class LaunchpadBotChats extends Disposable {
+ 					list.append(row);
+ 				}
+ 			};
+-			if (!addOnly) { section(t('Added', '已加入'), joined, false, copy => this.selectBot(copy.group, copy.hostUri)); }
++			section(t('Added', '已加入'), joined, false, copy => this.selectBot(copy.group, copy.hostUri));
+ 			section(t('Available', '可加入'), candidates, true, project => this.joinAndReveal(project, project.entryId));
+ 			if (!list.childElementCount) { list.append(element('p', 'lp-chat-none', query ? t('No results', '没有匹配的结果') : t('No available Bots', '暂无可用的 Bot'))); }
+ 		};
+ 		search.addEventListener('input', render);
+-		if (addOnly) {
+-			search.addEventListener('keydown', e => {
+-				if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); this.picker.close(); }
+-			});
+-		}
+-		if (addOnly || candidates.length + joined.length > 5) { choices.append(field); }
++		if (candidates.length + joined.length > 5) { choices.append(field); }
+ 		choices.append(list); render();
+ 		return choices;
+ 	}
+@@ -469,7 +480,6 @@ export class LaunchpadBotChats extends Disposable {
+ 		const copies = this.copies();
+ 		const selection = copies.find(p => this.isSelected(p));
+ 		this.workspace.hidden = !selection;
+-		this.addBot.hidden = !selection || ![...this.projects.values()].some(p => botEntries(p).some(entry => !this.isJoined(p, entry.entryId)));
+ 		const matches = new Map<BotCopy, Chat[]>();
+ 		for (const copy of copies) {
+ 			const match = [copy.name, copy.path, copy.group.entryId, edition(copy, t), displayVersion(copy.version)].join(' ').toLocaleLowerCase().includes(query);
+diff --git a/src/vs/workbench/browser/studioLaunchpadPicker.ts b/src/vs/workbench/browser/studioLaunchpadPicker.ts
+index 57d726b422e..71d700b7975 100644
+--- a/src/vs/workbench/browser/studioLaunchpadPicker.ts
++++ b/src/vs/workbench/browser/studioLaunchpadPicker.ts
+@@ -75,12 +75,19 @@ export class LaunchpadPicker {
+ }
+ 
+ interface LaunchpadSearchOption extends LaunchpadOption { id?: string; description?: string; avatarUrl?: string }
++interface SearchScope {
++	origin: HTMLElement;
++	placeholder: string;
++	empty: string;
++	options(): LaunchpadSearchOption[];
++}
+ type SearchItem = IQuickPickItem & ({ run(): void } | { nextMode: boolean });
+ 
+ /** Reuse the workbench Quick Pick without exposing project-window commands on the launchpad. */
+ export class LaunchpadSearch extends Disposable {
+ 	private readonly session = this._register(new MutableDisposable<{
+ 		pick: IQuickPick<SearchItem, { useSeparators: true }>;
++		scope?: SearchScope;
+ 		update(): void;
+ 		dispose(): void;
+ 	}>());
+@@ -96,13 +103,14 @@ export class LaunchpadSearch extends Disposable {
+ 	close(): void { this.session.value?.pick.hide(); }
+ 	update(): void { this.session.value?.update(); }
+ 
+-	show(commands: boolean): void {
++	show(commands: boolean, scope?: SearchScope): void {
+ 		const open = this.session.value;
+-		if (open) {
++		if (open && !open.scope && !scope) {
+ 			open.pick.value = commands ? '>' : '';
+ 			this.quickInput.focus();
+ 			return;
+ 		}
++		if (open) { this.close(); }
+ 		const t = this.t;
+ 		const disposables = new DisposableStore();
+ 		const pick = disposables.add(this.quickInput.createQuickPick<SearchItem>({ useSeparators: true }));
+@@ -112,26 +120,26 @@ export class LaunchpadSearch extends Disposable {
+ 		pick.valueSelection = [pick.value.length, pick.value.length];
+ 		pick.filterValue = value => {
+ 			const query = value.trimStart();
+-			return query.startsWith('>') ? query.slice(1).trimStart() : query;
++			return !scope && query.startsWith('>') ? query.slice(1).trimStart() : query;
+ 		};
+ 		let hasQuery = false;
+ 		const update = () => {
+-			const options = this.options(commands);
++			const options = scope ? scope.options() : this.options(commands);
+ 			const items: QuickPickInput<SearchItem>[] = [];
+-			if (!commands && !hasQuery) {
++			if (!scope && !commands && !hasQuery) {
+ 				items.push({ label: t('Show and Run Commands', '显示并运行命令'), description: '>', iconClass: 'codicon codicon-terminal', nextMode: true });
+ 			}
+-			if (options.length && !hasQuery) {
++			if (!scope && options.length && !hasQuery) {
+ 				items.push({ type: 'separator', label: commands ? t('Commands', '命令') : t('Recently opened projects', '最近打开的项目') });
+ 			}
+ 			items.push(...options.map(({ id, label, description, glyph, avatarUrl, run }) => ({ id, label, description,
+ 				iconClass: `codicon codicon-${glyph}`, iconPath: avatarUrl ? { dark: URI.parse(avatarUrl) } : undefined, run })));
+-			if (commands && !hasQuery) {
++			if (!scope && commands && !hasQuery) {
+ 				items.push({ type: 'separator' }, { label: t('Search projects', '搜索项目'), iconClass: 'codicon codicon-search', nextMode: false });
+ 			}
+-			const placeholder = commands ? t('Find a command', '查找命令') : t('Search by project name or path', '按名称或路径搜索项目');
++			const placeholder = scope?.placeholder ?? (commands ? t('Find a command', '查找命令') : t('Search by project name or path', '按名称或路径搜索项目'));
+ 			if (pick.placeholder !== placeholder) { pick.placeholder = placeholder; }
+-			const prompt = !commands && !options.length ? t('No open history yet.', '还没有打开记录。') : undefined;
++			const prompt = !commands && !options.length ? scope?.empty ?? t('No open history yet.', '还没有打开记录。') : undefined;
+ 			if (pick.prompt !== prompt) { pick.prompt = prompt; }
+ 			// Launchpad refreshes also include unrelated account, window and notification updates.
+ 			if (!equals(pick.items, items, (a, b) => {
+@@ -145,6 +153,7 @@ export class LaunchpadSearch extends Disposable {
+ 			}
+ 		};
+ 		disposables.add(pick.onDidChangeValue(value => {
++			if (scope) { return; }
+ 			const nextCommands = value.trimStart().startsWith('>');
+ 			const nextHasQuery = !!pick.filterValue(value).trim();
+ 			if (commands !== nextCommands || hasQuery !== nextHasQuery) {
+@@ -165,9 +174,13 @@ export class LaunchpadSearch extends Disposable {
+ 			}
+ 		}));
+ 		disposables.add(pick.onDidHide(() => this.session.clear()));
+-		disposables.add(toDisposable(() => this.origin.setAttribute('aria-expanded', 'false')));
+-		this.session.value = { pick, update, dispose: () => disposables.dispose() };
++		disposables.add(toDisposable(() => {
++			this.origin.setAttribute('aria-expanded', 'false');
++			scope?.origin.setAttribute('aria-expanded', 'false');
++		}));
++		this.session.value = { pick, scope, update, dispose: () => disposables.dispose() };
+ 		this.origin.setAttribute('aria-expanded', 'true');
++		scope?.origin.setAttribute('aria-expanded', 'true');
+ 		update();
+ 		pick.show();
+ 	}
+diff --git a/src/vs/workbench/browser/studioLaunchpadView.ts b/src/vs/workbench/browser/studioLaunchpadView.ts
+index 03506dee66b..efe14b70775 100644
+--- a/src/vs/workbench/browser/studioLaunchpadView.ts
++++ b/src/vs/workbench/browser/studioLaunchpadView.ts
+@@ -107,7 +107,8 @@ export class StudioLaunchpadView extends Disposable {
+ 		this.commandCenter.setAttribute('aria-haspopup', 'listbox');
+ 		this.commandCenter.setAttribute('aria-expanded', 'false');
+ 		this.search = this._register(new LaunchpadSearch(t, quickInput, this.commandCenter, commands => commands
+-			? [...this.fileOptions(), ...(this.state?.platform && this.profile ? [{ label: t('View recent chats', '查看最近会话'), glyph: 'comment', run: () => this.showSocial('activity') }] : [])]
++			? [...this.fileOptions(), ...(this.active === 'chats' && this.chats ? [{ label: t('Add Bot', '添加 Bot'), glyph: 'add', run: () => this.chats?.showAddBot() }] : []),
++				...(this.state?.platform && this.profile ? [{ label: t('View recent chats', '查看最近会话'), glyph: 'comment', run: () => this.showSocial('activity') }] : [])]
+ 			: [...(this.state?.recent ?? []), ...this.remoteProjects].map(p => ({ id: p.uri, label: p.name, glyph: glyph(p), avatarUrl: projectAvatarSource(p.avatarUrl, p.projectType),
+ 				description: p.path, run: () => this.select('library', p.uri) }))));
+ 		this.bell = tool(t('Studio notifications', 'Studio 通知'), 'bell', () => { this.select('profile'); this.profile?.select('notifications'); });
+@@ -129,7 +130,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		this._register(addDisposableListener(chrome.ownerDocument.fonts, 'loadingdone', () => fitResourceLabels.schedule()));
+ 		const navigation = element('div', 'lp-navigation'); this.tabs.setAttribute('role', 'tablist'); this.tabs.setAttribute('aria-label', t('Launchpad navigation', '启动台导航'));
+ 		let storeTab: HTMLButtonElement | undefined;
+-		if (actions.botChats) { this.chats = this._register(new LaunchpadBotChats(t, commands, this.picker, actions.contextMenu, actions.botChats, notifications)); }
++		if (actions.botChats) { this.chats = this._register(new LaunchpadBotChats(t, commands, this.picker, this.search, actions.contextMenu, actions.botChats, notifications)); }
+ 		for (const [id, name] of [['store', t('Store', '商店')], ['library', t('Library', '仓库')], ['community', t('Community', '社区')], ['profile', t('My Studio', '我的')], ['chats', t('Bot chats', 'Bot 对话')]] as const) {
+ 			if (id === 'chats' && !this.chats) { continue; }
+ 			if (id === 'profile' && !actions.profile) { continue; }
+@@ -158,11 +159,14 @@ export class StudioLaunchpadView extends Disposable {
+ 					this.select('chats'); this.chats?.joinAndReveal(project, entryId);
+ 				};
+ 				if (entries.length > 1) {
+-					this.picker.choices(t('Choose a Bot', '选择 Bot'), entries.map(entry => {
+-						const joined = !!this.chats?.isJoined(project, entry.entryId);
+-						const name = entries.some(other => other !== entry && other.name === entry.name) ? `${entry.name} (${entry.entryId})` : entry.name;
+-						return { label: `${name} · ${chatAction(joined)}`, glyph: joined ? 'comment-discussion' : 'add', run: () => show(entry.entryId) };
+-					}), origin);
++					this.search.show(false, {
++						origin, placeholder: t('Choose a Bot', '选择 Bot'), empty: t('No available Bots', '暂无可用的 Bot'),
++						options: () => entries.map(entry => {
++							const joined = !!this.chats?.isJoined(project, entry.entryId);
++							const name = entries.some(other => other !== entry && other.name === entry.name) ? `${entry.name} (${entry.entryId})` : entry.name;
++							return { id: entry.entryId, label: name, description: chatAction(joined), glyph: joined ? 'comment-discussion' : 'add', run: () => show(entry.entryId) };
++						}),
++					});
+ 				} else if (entries.length) { show(entries[0].entryId); }
+ 			} : undefined,
+ 			openStore: () => { this.select('store'); storeTab?.focus({ preventScroll: true }); },
+@@ -332,7 +336,7 @@ export class StudioLaunchpadView extends Disposable {
+ 		if (state.libraryLoading || state.libraryPreview) { this.setProjectDropActive(false); }
+ 		this.consoleButton.hidden = !state.platform;
+ 		this.accountButton.hidden = !this.profile && !(this.actions.account && state.platform);
+-		if (previous?.account?.scopeKey !== state.account?.scopeKey || previous?.account?.signedIn !== state.account?.signedIn) { this.closePicker(); }
++		if (previous?.account?.scopeKey !== state.account?.scopeKey || previous?.account?.workspaceOwner !== state.account?.workspaceOwner || previous?.account?.signedIn !== state.account?.signedIn) { this.closePicker(); }
+ 		const toolbar = state.toolbar ?? { key: state.account?.scopeKey, avatar: state.account, unread: state.notificationUnread };
+ 		const initial = Array.from(toolbar.avatar?.name ?? '')[0] ?? '';
+ 		const src = toolbar.avatar?.avatarUrl;

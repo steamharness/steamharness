@@ -51,6 +51,7 @@ export class AccountController implements vscode.Disposable {
   private previousSession?: vscode.AuthenticationSession;
   private panel?: SettingsSurface;
   private launchpad = false;
+  archiveSettings?: (input: Record<string, unknown>) => Promise<unknown>;
   private loginPanel?: vscode.WebviewPanel;
   private loginAction?: { message: string; finish(connection?: Connection): void };
   private loginBusy = false;
@@ -196,6 +197,8 @@ export class AccountController implements vscode.Disposable {
         if (resource === 'docs') {
           const { docs } = publicServiceUrls(this.platform ? serviceChannelFromServerUrl(server) ?? studioAuthChannel : studioAuthChannel);
           await vscode.env.openExternal(vscode.Uri.parse(docs));
+        } else if (resource === 'github') {
+          await vscode.env.openExternal(vscode.Uri.parse('https://github.com/steamharness/steamharness'));
         } else if (resource === 'server' && this.platform) {
           await vscode.env.openExternal(vscode.Uri.parse(normalizeProjectServerUrl(server)));
         }
@@ -744,6 +747,7 @@ export class AccountController implements vscode.Disposable {
     this.viewState.target = state.target;
     state.nodeRuntime = this.runtimeStatus;
     state.remoteAccess = !!this.remoteAccess;
+    state.archiveAvailable = !!this.archiveSettings;
     state.desktopNotificationStatus = this.desktopNotificationStatus;
     state.sidebar = this.sidebarSnapshot();
     return state;
@@ -976,6 +980,14 @@ export class AccountController implements vscode.Disposable {
         await panel.webview.postMessage({ type: 'settings-language-result', value: this.languagePreference, message: failure });
         return;
       }
+      if (message.type === 'settings-archive' && this.archiveSettings) {
+        const generation = pageGeneration, workspace = this.workspace();
+        const result = await this.archiveSettings(message).catch(() => ({error:t('Unable to update the archive. Try again.')}));
+        if (this.panel === panel && generation === pageGeneration && workspace === this.workspace()) {
+          await panel.webview.postMessage({type:'settings-archive-result', requestId:message.requestId, result});
+        }
+        return;
+      }
       if (message.type === 'settings-action') {
         const commands: Record<string, string> = {
           keybindings: 'workbench.action.openGlobalKeybindings',
@@ -985,8 +997,8 @@ export class AccountController implements vscode.Disposable {
           if (!this.launchpad && Object.hasOwn(commands, message.action)) { await vscode.commands.executeCommand(commands[message.action]); }
           else if (message.action === 'notification-settings' && this.hasDesktopNotifications) {
             if (!await vscode.commands.executeCommand<boolean>('studio.internalOpenNotificationSettings')) throw new Error('Notification settings unavailable');
-          } else if (message.action === 'documentation') {
-            await vscode.env.openExternal(vscode.Uri.parse(publicServiceUrls(serviceChannelFromServerUrl(this.getState().serverUrl) ?? 'main').docs));
+          } else if (message.action === 'documentation' || message.action === 'github' || message.action === 'server') {
+            await vscode.commands.executeCommand('studio.openLaunchpadResource', message.action === 'documentation' ? 'docs' : message.action);
           }
         } catch { await panel.webview.postMessage({ type: 'settings-error', message: t('Unable to complete settings action.') }); }
         return;

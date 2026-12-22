@@ -1,7 +1,31 @@
-import { gtr, lt, prerelease, satisfies, valid, validRange } from 'semver';
+import { gtr, lt, prerelease, rcompare, satisfies, valid, validRange } from 'semver';
 import type { projectRuntimePackages } from '../../../vendor/project-templates/project-runtime-packages';
 
 type RuntimePackageName = typeof projectRuntimePackages[number]['name'];
+
+export async function commonNpmRuntimeVersion(signal?: AbortSignal, request: typeof fetch = fetch): Promise<string> {
+  const timeout = AbortSignal.timeout(15_000);
+  const versions = async (name: RuntimePackageName) => {
+    const response = await request(`https://registry.npmjs.org/${encodeURIComponent(name)}`, {
+      headers: { Accept: 'application/vnd.npm.install-v1+json' }, credentials: 'omit', redirect: 'error',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    if (!response.ok) throw new Error(`npm HTTP ${response.status}`);
+    const data = await response.json();
+    if (data?.name !== name || !data.versions) throw new Error('Invalid npm metadata.');
+    return new Set(Object.keys(data.versions).filter(version => valid(version) === version && !prerelease(version)
+      && data.versions[version]?.version === version));
+  };
+  try {
+    const [core, cli] = await Promise.all([versions('steamharness'), versions('@steamharness/cli')]);
+    const latest = [...core].filter(version => cli.has(version)).sort(rcompare)[0];
+    if (!latest) throw new Error('No shared stable version.');
+    return latest;
+  } catch (cause) {
+    signal?.throwIfAborted();
+    throw Object.assign(new Error('Could not find a common stable Core and CLI version on npm. Check your connection and retry.', { cause }), { code: 'npm-runtime-unavailable' });
+  }
+}
 export type RuntimeNpmLatest = (name: RuntimePackageName) => Promise<string | undefined>;
 
 export interface RuntimeNpmUpdate {

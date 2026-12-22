@@ -42,8 +42,8 @@
 :root[data-theme=dark] {
   color-scheme: dark;
   --vscode-editor-foreground: #cccccc;
-  --vscode-editor-background: #1f1f1f;
-  --vscode-sideBar-background: #181818;
+  --vscode-editor-background: #121314;
+  --vscode-sideBar-background: #171819;
   --vscode-panel-border: #303030;
   --vscode-descriptionForeground: #999999;
   --vscode-toolbar-hoverBackground: #333333;

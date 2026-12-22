@@ -20,7 +20,7 @@ export function projectOpeningHtml(label: string, language: string, nonce: strin
     <body>${openingLabel(label)}</body></html>`;
 }
 
-export function projectFrameHtml(url: string, title: string, projectUri: string, theme: 'light' | 'dark', nonce: string, language = 'en', windowChrome?: ProjectWindowChrome, conversationView?: 'new' | 'restore', projectSetup = false, platform = false, nativeDownload = true, selection?: ConversationSelection, features?: { botChats?: boolean; showScheduledRun?: string; projectDetails?: ProjectFrameDetails; projectAppearance?: WindowAppearance; isolateLegacyAppearance?: boolean; localFilePaths?: boolean; attachmentPreview?: boolean; loadingLabel?: string }): string {
+export function projectFrameHtml(url: string, title: string, projectUri: string, theme: 'light' | 'dark', nonce: string, language = 'en', windowChrome?: ProjectWindowChrome, conversationView?: 'new' | 'restore', projectSetup = false, platform = false, nativeDownload = true, selection?: ConversationSelection, features?: { botChats?: boolean; workflowWorkbench?: boolean; showScheduledRun?: string; projectDetails?: ProjectFrameDetails; projectAppearance?: WindowAppearance; isolateLegacyAppearance?: boolean; localFilePaths?: boolean; attachmentPreview?: boolean; loadingLabel?: string }): string {
   const address = new URL(url);
   if (address.protocol !== 'http:' && address.protocol !== 'https:') { throw new Error('Invalid SteamHarness Web URL.'); }
   const locale = language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
@@ -126,6 +126,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       state.viewId=viewId;
       const address=new URL(${literal(address.href)});address.searchParams.set('projectView',viewId);
       ${features?.botChats ? "address.searchParams.set('studioBotChats','1');" : ''}
+      ${features?.workflowWorkbench ? "address.searchParams.set('studioProjectWorkbench','1');" : ''}
       ${tracksConversation ? `
       const previous=select?{id:selection.id,linked:true}:state.conversationView?.conversation;
       state.conversationView={id:viewId,conversation:validId(previous?.id)?previous:${conversationView === 'new' ? '{id:viewId,create:true}' : 'undefined'}};
@@ -150,8 +151,11 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         if(event.source===frame.contentWindow){
           if(event.origin!==origin)return;
           const message=event.data;
+          if(${!!features?.workflowWorkbench}&&message?.type==='workflow-workbench'&&message.version===1&&(message.id===undefined||validId(message.id))){
+            vscode.postMessage({type:'workflow-workbench',id:message.id,busy:message.busy===true,flushed:validId(message.flushed)?message.flushed:undefined});return;
+          }
           if(${!!features?.botChats}&&message?.type==='workflow-bot-chat'&&message.version===1&&validId(message.id)){
-            vscode.postMessage({type:'workflow-bot-chat',id:message.id,flushed:validId(message.flushed)?message.flushed:undefined});return;
+            vscode.postMessage({type:'workflow-bot-chat',id:message.id,busy:message.busy===true,flushed:validId(message.flushed)?message.flushed:undefined});return;
           }
           if(message?.type==='workflow-store-update'&&message.version===1){
             supportsStoreUpdate=true;supportsStoreProgress=message.progress===true;drawLegacyStoreUpdate();

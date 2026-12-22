@@ -67,7 +67,7 @@ async function run(context) {
     connection = await connect('auto');
     assert.deepEqual(connection.tools.map(tool => tool.name).sort(),
       ['search_store_projects', 'get_store_project', 'get_store_status', 'download_store_project', 'update_store_project', 'publish_store_project',
-        'get_configurations', 'manage_configurations', 'open_configurations', 'studio_state', 'get_entries', 'import_local_project', 'open_file', 'get_diagnostics', 'get_kanban_diagnostics', 'set_theme', 'open_terminal', 'show_view'].sort());
+        'get_configurations', 'manage_configurations', 'open_configurations', 'studio_state', 'get_entries', 'create_local_project', 'import_local_project', 'open_file', 'get_diagnostics', 'get_kanban_diagnostics', 'set_theme', 'open_terminal', 'show_view'].sort());
     const opened = await call('open_file', { filePath: 'control.txt', line: 2, column: 4 });
     assert.equal(opened.line, 2); assert.equal(opened.column, 4);
     assert.equal(vscode.window.activeTextEditor.document.uri.fsPath, await realpath(path.join(workdir, 'control.txt')));

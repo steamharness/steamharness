@@ -12,6 +12,7 @@ test('opens the user permissions section and rejects unsupported keys and protoc
     require: () => ({ commands: { executeCommand: async (...args) => commands.push(JSON.parse(JSON.stringify(args))) } }) });
   const open = module.exports.openProjectUserSettings;
   for (const message of [undefined, {}, { type: 'workflow-user-settings', version: 2, key: 'agent.permissionPolicy' },
+    { type: 'workflow-user-settings', version: 1, key: ['agent.permissionPolicy'] },
     { type: 'workflow-user-settings', version: 1, key: 'arbitrary.command' }]) assert.equal(await open(message), false);
   assert.equal(commands.length, 0);
   assert.equal(await open({ type: 'workflow-user-settings', version: 1, key: 'agent.permissionPolicy' }), true);

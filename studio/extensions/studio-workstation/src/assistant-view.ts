@@ -123,9 +123,9 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
       renderWelcome(this.context, view, t("Node extension host is unavailable"));
     } else if (!target || !trusted) {
       renderWelcome(this.context, view,
-        target ? t("Trust the current workspace first.") : t("Open a folder to use Assistant."), target ? undefined : 'assistant-open-folder');
+        target ? t("Trust the current workspace first.") : t("Open a folder to use steamharness assistant."), target ? undefined : 'assistant-open-folder');
     } else {
-      renderWelcome(this.context, view, retry ? t("Retrying Assistant...") : t("Starting Assistant..."),
+      renderWelcome(this.context, view, retry ? t("Retrying steamharness assistant...") : t("Starting steamharness assistant..."),
         retry ? 'assistant-retry' : undefined, undefined, true);
     }
 
@@ -140,7 +140,7 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
       const result = await this.runtime.inspectAssistant(target, folders, controller.signal);
       if (!current()) return;
       const project = result.projects.find((project) => project.id === DEVELOPER_ASSISTANT_PROJECT_ID && project.projectType === 'bot' && project.assistant?.standalone);
-      if (!project) { throw new Error(result.errors.join('\n') || t("The standalone Assistant project did not load correctly. Update its @steamharness/cli.")); }
+      if (!project) { throw new Error(result.errors.join('\n') || t("The standalone steamharness assistant project did not load correctly. Update its @steamharness/cli.")); }
       const conversation = await this.openConversation(createAssistantProject({ ...project, uri: '' }, target, folders), view, controller.signal);
       if (!current()) { await conversation.dispose(); return; }
       this.conversation = conversation;
@@ -149,14 +149,14 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
         if (this.disposed || this.view !== view || this.conversation !== conversation || this.boundKey !== key) return;
         this.conversation = undefined;
         this.needsRetry = true;
-        renderWelcome(this.context, view, t('The Assistant stopped.'), 'assistant-retry');
+        renderWelcome(this.context, view, t('The steamharness assistant stopped.'), 'assistant-retry');
       });
     }).catch((error) => {
       if (!current()) return;
-      this.output.appendLine(`Project Assistant: ${String(error)}`);
+      this.output.appendLine(`steamharness assistant: ${String(error)}`);
       this.boundKey = key;
       this.needsRetry = true;
-      renderWelcome(this.context, view, retry ? t("Assistant retry failed") : t("Failed to load Assistant"), 'assistant-retry', error instanceof Error ? error.message : String(error));
+      renderWelcome(this.context, view, retry ? t("steamharness assistant retry failed") : t("Failed to load steamharness assistant"), 'assistant-retry', error instanceof Error ? error.message : String(error));
     }).finally(() => {
       if (this.opening === opening) this.opening = undefined;
     });
@@ -184,6 +184,6 @@ function renderWelcome(context: vscode.ExtensionContext, view: vscode.WebviewVie
   webview.html = `<!doctype html><html lang="${vscode.env.language}"><head>${webviewContextMenu(context, view)}<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
     <link rel="stylesheet" href="${escape(webview.asWebviewUri(vscode.Uri.joinPath(extension, 'dist/scrollbars.css')).toString())}">
-    <style nonce="${nonce}">body{padding:20px 16px;color:var(--vscode-descriptionForeground);font:var(--vscode-font-size) var(--vscode-font-family)}p{white-space:pre-wrap;overflow-wrap:anywhere}button{color:var(--vscode-button-foreground);background:var(--vscode-button-background);border:0;padding:6px 10px;cursor:pointer}button:disabled{cursor:wait;opacity:.7}button[aria-busy="true"]::before{content:'';display:inline-block;width:10px;height:10px;margin-right:6px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-2px;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><div role="status" aria-live="polite" aria-busy="${busy}"><p id="assistant-status">${escape(label)}</p>${detail ? `<p>${escape(detail)}</p>` : ''}${action ? `<button id="assistant-action" data-action="${escape(action)}" data-busy-label="${escape(t("Retrying..."))}" data-busy-status="${escape(t("Retrying Assistant..."))}" aria-busy="${busy}"${busy ? ' disabled' : ''}>${escape(action === 'assistant-open-folder' ? t("Open Folder") : busy ? t("Retrying...") : t("Retry"))}</button>` : ''}</div>
+    <style nonce="${nonce}">body{padding:20px 16px;color:var(--vscode-descriptionForeground);font:var(--vscode-font-size) var(--vscode-font-family)}p{white-space:pre-wrap;overflow-wrap:anywhere}button{color:var(--vscode-button-foreground);background:var(--vscode-button-background);border:0;padding:6px 10px;cursor:pointer}button:disabled{cursor:wait;opacity:.7}button[aria-busy="true"]::before{content:'';display:inline-block;width:10px;height:10px;margin-right:6px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-2px;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><div role="status" aria-live="polite" aria-busy="${busy}"><p id="assistant-status">${escape(label)}</p>${detail ? `<p>${escape(detail)}</p>` : ''}${action ? `<button id="assistant-action" data-action="${escape(action)}" data-busy-label="${escape(t("Retrying..."))}" data-busy-status="${escape(t("Retrying steamharness assistant..."))}" aria-busy="${busy}"${busy ? ' disabled' : ''}>${escape(action === 'assistant-open-folder' ? t("Open Folder") : busy ? t("Retrying...") : t("Retry"))}</button>` : ''}</div>
     <script nonce="${nonce}" src="${escape(webview.asWebviewUri(vscode.Uri.joinPath(extension, 'dist/welcome-ui.js')).toString())}"></script></body></html>`;
 }

@@ -11,7 +11,7 @@ const repo = path.resolve(import.meta.dirname, '../..');
 const workspace = await mkdtemp(path.join(tmpdir(), 'project-details-ui-'));
 const project = path.join(workspace, 'project-with-a-long-location-'.repeat(4));
 const id = 'ea017a70-447f-409e-8016-090f66352a06';
-const names = { en: 'Project assistant', 'zh-CN': '项目助理' };
+const names = { en: 'Example project', 'zh-CN': '示例项目' };
 let browser, cli;
 async function stopCli() {
   if (cli?.pid && cli.exitCode === null && cli.signalCode === null) {

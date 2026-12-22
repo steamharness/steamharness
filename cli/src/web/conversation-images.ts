@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { marked } from 'marked';
+import { decodeHTMLStrict } from 'entities';
 import { OPENAI_IMAGE_MAX_BYTES, validateOpenAIImage } from '@steamharness/openai-responses/node-images';
 import type { BotFileWorkspace } from 'steamharness/runtime-storage';
 import { localImagePath } from './conversation-paths';
@@ -14,7 +15,7 @@ function mentionsImage(message: ConversationMessage, target: string): boolean {
     if (text.length > 512 * 1024 || !text.includes('![')) return false;
     let found = false;
     marked.walkTokens(marked.lexer(text, { breaks: true }), token => {
-      if (token.type === 'image' && localImagePath(token.href) === target) found = true;
+      if (token.type === 'image' && localImagePath(decodeHTMLStrict(token.href)) === target) found = true;
     });
     return found;
   });

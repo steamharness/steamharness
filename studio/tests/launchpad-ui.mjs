@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
 import { settingsFixture, settingsThemeCss } from './settings-ui-fixture.mjs';
 import { checkLibraryPalette } from './launchpad-artwork-ui.mjs';
-import { checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadResources, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
+import { browseImportedFolder, checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadResources, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
 import { checkProfileAccountConnection, checkProfileRowInteractions, checkStudioNoticeAcknowledgement, checkTrayClearRead } from './launchpad-profile-ui.mjs';
 import { checkStoreExperience, storeFixture } from './launchpad-store-ui.mjs';
 
@@ -20,6 +20,7 @@ const coverName = process.env.STUDIO_TEST_PROJECT_COVER?.endsWith('.webp') ? 'st
 const workbenchPath = `${origin}/out/vs/code/electron-browser/workbench`;
 const workbenchMain = `${origin}/out/vs/workbench/workbench.desktop.main.js`;
 const bundle = await build({ stdin: { resolveDir: kernel, contents: `
+  import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
   import { StudioLaunchpad } from './src/vs/workbench/electron-browser/studioLaunchpad.ts';
   import { StudioLibrarySnapshot } from './src/vs/workbench/electron-browser/studioLibrarySnapshot.ts';
   import { StudioLaunchpadUnreadPreview } from './src/vs/workbench/electron-browser/studioLaunchpadUnreadPreview.ts';
@@ -29,7 +30,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { StudioNotificationInbox } from './src/vs/workbench/browser/studioNotificationInbox.ts';
   import { NotificationService } from './src/vs/workbench/services/notification/common/notificationService.ts';
   import { Severity } from './src/vs/platform/notification/common/notification.ts';
-  import { InMemoryStorageService, StorageScope, StorageTarget } from './src/vs/platform/storage/common/storage.ts';
+  import { InMemoryStorageService, IS_NEW_KEY, StorageScope, StorageTarget } from './src/vs/platform/storage/common/storage.ts';
   import { Emitter, Event } from './src/vs/base/common/event.ts';
   import { observableValue } from './src/vs/base/common/observable.ts';
   import { IAccessibilityService } from './src/vs/platform/accessibility/common/accessibility.ts';
@@ -69,6 +70,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { HoverService } from './src/vs/platform/hover/browser/hoverService.ts';
   import { hostedSidebarHtml } from '../../extensions/studio-workstation/src/project-sidebar-html.ts';
   import { applyRecentMetadata, RECENT_PROJECTS_KEY, setProjectPinned } from '../../extensions/studio-workstation/src/projects.ts';
+  window.nativeProjectPath = path => URI.file(path).fsPath;
   const state = { canCreate: true, platform: window.hasAccountService, recent: [] };
   const root = document.querySelector('.monaco-workbench');
   const [outer, inner] = root.querySelectorAll('.sash-container');
@@ -87,7 +89,16 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.addEventListener('resize', resize);
   window.placeWindowControls = side => {
     const controls=root.querySelector('.window-controls-container'); root.querySelector('.titlebar-'+side).append(controls);
-    controls.style.width=side==='right'?'138px':'66px'; layoutChange.fire();
+    const windows = side==='right';
+    root.classList.toggle('windows',windows);
+    root.classList.toggle('mac',!windows);
+    controls.style.width=windows?'138px':'76px';
+    controls.replaceChildren(...(windows ? ['minimize','restore','close'] : ['close','minimize','zoom']).map(action=>{
+      const mark=document.createElement('span');
+      if(windows) mark.className='codicon codicon-chrome-'+action;
+      return mark;
+    }));
+    layoutChange.fire();
   };
   const chatAvatar = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#3063af"/></svg>');
   const chats = { connection:'connected', items:[{id:'group-team',group:true,time:Date.now(),name:'Team',preview:'Review',unread:2,avatarUrl:chatAvatar},{id:'solo',name:'Solo',preview:'Hi',unread:0,avatarUrl:'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><path fill="#345" d="M0 0h32v32H0z"/></svg>')}] };
@@ -140,7 +151,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     if (id === 'studio.internalEditWorkspaceHistory' && window.testLibraryPreview) {
       const [owner, action, uris] = args;
       if (owner !== start.state.workspaceOwner || action !== 'import') return false;
-      const recent = uris.map(raw => ({ uri:raw, kind:'folder', label:URI.parse(raw).path.split('/').pop(), lastOpened:Date.now() }));
+      const recent = uris.map(raw => ({ uri:raw, kind:'folder', artwork:{}, label:URI.parse(raw).path.split('/').pop(), lastOpened:Date.now() }));
       start.state = { ...start.state, recent:[...recent, ...start.state.recent] }; startEvent.fire(); return true;
     }
     if (id === 'studio.internalResolveLibraryPreviewProject') {
@@ -148,11 +159,25 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       if (args[1].endsWith('/removed')) return null;
       return { uri:args[1], kind:'folder', path:URI.parse(args[1]).fsPath, name:'Verified folder', artwork:{} };
     }
-    if (id === 'studio.internalListBuiltinProjects') return { projects: window.builtinErrors || window.testReload ? [builtin] : [] };
+    if (id === 'studio.internalListBuiltinProjects') {
+      if (window.testHome) {
+        await window.homeCatalogue;
+        return { projects: [{...builtin, uri:builtin.uri+'-copy', projectId:crypto.randomUUID()}, builtin] };
+      }
+      return { projects: window.builtinErrors || window.testReload ? [builtin] : [] };
+    }
     if (id === 'studio.internalListRemoteLibraryProjects' && window.testReload) {
       await window.remoteScan;
       return { owner: window.previewHint.owner, projects: window.remoteCards };
     }
+    if (id === 'studio.internalListBotChats') {
+      return { groups:args[1].map(({uri,projectId,entryId})=>({key:uri,uris:[uri],projectId:projectId || crypto.randomUUID(),entryId:entryId || 'main',sessions:window.folderChats?.[uri] ?? window.testSearch ?? []})), blocked:[] };
+    }
+    if (id === 'studio.internalSearchBotChats') {
+      if (args[1]==='stale') await new Promise(resolve=>window.releaseSearch=resolve);
+      return args[1] && window.testSearch ? [{key:history[4].uri,id:window.testSearch[1].id,excerpt:args[1]+' · '+(zh?'会议记录已整理':'Meeting notes')}]:[];
+    }
+    if (id === 'studio.internalDetectProjectTypes') return args[0].map(uri=>({uri,artwork:{},...detected.get(uri)}));
     if (id === 'studio.listLibraryExtraProjects') {
       if (window.testReload) { window.readingInstances = true; await window.instanceScan; }
       if (startupBot && window.holdFolderBotStartup) {
@@ -167,9 +192,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return [{id:'create-folder-bot',label:zh?'用 Bot 打开…':'Open with Bot…',icon:'beaker'}];
     }
     if (id === 'studio.runFolderBotAction' && args[1] === 'create-folder-bot') {
+      if (window.cancelFolderBot) return;
       const file = 'Folder Bot ' + (folderBots.length + 1), uri = URI.file('/profile/'+file+'.code-workspace').toString();
       const name = folderBots.length === 0 ? ${JSON.stringify(primaryFolderBotName)} : file;
-      folderBots.push({uri,name,kind:'workspace',managed:true,parentUri:args[0],path:URI.parse(args[0]).fsPath,projectType:'bot'});
+      const avatarUrl=projectAvatarDataUrl({icon:'brain',iconColor:'#eef2ff',iconBackgroundColor:'#4338ca'},'bot');
+      window.folderBotAvatar=avatarUrl;
+      folderBots.push({uri,name,kind:'workspace',managed:true,parentUri:args[0],path:URI.parse(args[0]).fsPath,projectType:'bot',avatarUrl});
       kernelCommand('LibraryProjectCategoryChanged');
       return {workspace:uri};
     }
@@ -201,6 +229,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     }
     if (id === 'studio.internalGetAccountMenuState') return account;
     if (id === 'studio.getLocalCatalog') {
+      if (window.pauseCatalog) await new Promise(resolve => { window.resumeCatalog = resolve; });
       const {page,query,type}=args[0], pageSize=2, rows=window.storeFixture.items.filter(p=>p.name.toLowerCase().includes(query.toLowerCase()) && (!type || type===p.projectType));
       return {items:rows.slice((page-1)*pageSize,page*pageSize),total:rows.length,pageSize};
     }
@@ -268,8 +297,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return ok;
     }
     if (id === 'studio.createProject') {
-      const dialog = new StudioProjectCreateDialog({ labels:{create:'Create',cancel:'Cancel',confirmCreate:'Create project'},
-        templates:[{id:'starter',name:'Starter',projectType:'workflow',kind:'starter'}],parentDirectory:'/projects' }, commands,
+      const labels = zh ? { create:'新建项目', cancel:'取消', confirmCreate:'创建', projectType:'项目类型', template:'项目模板',
+        starter:'最小项目', projectName:'项目名称', parentDirectory:'项目父目录', browse:'选择文件夹', 'type.workflow':'工作流', 'type.kanban':'看板' }
+        : { create:'New Project', cancel:'Cancel', confirmCreate:'Create', projectType:'Project Type', template:'Project Template',
+          starter:'Minimal Project', projectName:'Project Name', parentDirectory:'Project Parent Folder', browse:'Choose Folder', 'type.workflow':'Workflow', 'type.kanban':'Kanban' };
+      const dialog = new StudioProjectCreateDialog({ labels:{...labels,'type.bot':'Bot'},
+        templates:[{id:'starter',name:zh?'基础工作流':'Starter workflow',description:'',projectType:'workflow',kind:'starter'}],parentDirectory:'/projects' }, commands,
         {softDispatch:()=>({kind:0})}, layout, {setWindowDimmed(){}});
       try { await dialog.show(); } finally { dialog.dispose(); }
     }
@@ -287,7 +320,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const builtinBuilds = URI.joinPath(userHome, '.steamharness', 'accounts', 'local', 'projects', builtinProjectId, 'builds');
   const builtinUri = URI.joinPath(builtinBuilds, 'a'.repeat(24), 'project');
   const builtin = { uri: builtinUri.toString(), path: builtinUri.fsPath, kind: 'folder', distribution: 'release', projectType: 'bot',
-    projectId: builtinProjectId, name: zh ? '小助手' : 'Project Assistant' };
+    projectId: builtinProjectId, name: zh ? 'steamharness 助手' : 'steamharness assistant' };
   window.seedBuiltinHistory = () => {
     window.builtinErrors = [];
     recent.workspaces.unshift({ folderUri: builtinUri }, { folderUri: URI.joinPath(builtinBuilds, 'b'.repeat(24)) });
@@ -409,7 +442,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   }, realpath: async uri => uri.toString() === workstationStorage.toString() ? canonicalWorkstationStorage : undefined, stat: async uri=>{
     window.projectReads.stats++;
     if (uri.path===window.missingPath) throw new FileOperationError('Missing',FileOperationResult.FILE_NOT_FOUND);
-    const isFile=uri.path===workspace.path||uri.path==='/projects/notes.txt'||uri.path.endsWith('/'+window.coverName);
+    const isFile=uri.path===workspace.path||uri.path===window.droppedPath('notes.txt')||uri.path.endsWith('/'+window.coverName);
     return {isFile,isDirectory:!isFile,size:window.coverBytes.length*3/4};
   } };
   const contextKeys = { createScoped:()=>contextKeys, createKey:()=>({set(){},reset(){},get(){}}), dispose(){} };
@@ -424,6 +457,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       async postMessage(msg){frame.contentWindow.postMessage(msg,window.origin);return true;}, focus:()=>frame.focus(), dispose:()=>{owner.removeEventListener('message',receive);messages.dispose();frame.remove();} };
   } };
   const webviewViews = new WebviewViewService();
+  webviewViews.register('studio.launchpadBotChat', { async resolve({webview}) {
+    const id = JSON.parse(webview.state).conversationId ?? crypto.randomUUID();
+    webview.setHtml('<textarea aria-label="Chat"></textarea><script>let id='+JSON.stringify(id)+';const ready=flushed=>parent.postMessage({fixtureHost:{type:"workflow-bot-chat",id,flushed}}, "*");ready();onmessage=({data})=>{if(data.botChat){if(data.botChat.action==="open")id=data.botChat.id;if(data.botChat.action==="new" && parent.newFolderChat)id=parent.newFolderChat();ready(data.botChat.requestId)}};</script>');
+  } });
   webviewViews.register('studio.launchpadStore', { async resolve({webview}) {
     if (!window.hasAccountService) throw new Error('The offline fixture has no Store service');
     if (window.storeFailure) throw new Error('Store fixture unavailable');
@@ -432,6 +469,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   } });
   const settingsResolver = webviewViews.register('studio.launchpadSettings', { async resolve({webview}) {
     if (window.settingsError) throw new Error('Settings fixture failure');
+    if (window.pauseSettings) await new Promise(resolve => { window.resumeSettings = resolve; });
     const ready = webview.onMessage(({message}) => {
       if (message?.type !== 'ready') return;
       const { name:displayName, email, avatarUrl, status, hasAccount } = account;
@@ -446,7 +484,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.startLaunchpad = () => {
     root.classList.add('studio-launchpad-window');
     const auxiliary = new BrowserAuxiliaryWindowService(layout, dialogs, {getValue:()=>undefined}, {publicLog2(){}}, {onDidChangeFullScreen:Event.None,focus(){}}, {}, {});
-    const noticeStorage = new InMemoryStorageService();
+    const noticeStorage = window.homeStorage ?? new InMemoryStorageService();
+    if (window.testHome && !window.homeStorage) {
+      window.homeStorage = noticeStorage;
+      noticeStorage.store(IS_NEW_KEY, true, StorageScope.PROFILE, StorageTarget.MACHINE);
+    }
     if (window.testLibraryPreview) {
       const owner = window.hasAccountService ? 'a'.repeat(64) : 'local';
       window.previewHint = { key:'c'.repeat(64), owner };
@@ -547,7 +589,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       const header = root.querySelector('.titlebar-container');
       projectCenter = instantiation.createInstance(CommandCenterControl, {
         workspaceName:'Project 8', value:'Project 8', onDidChange:Event.None,
-        getTitleDecorations:()=>({}), isCustomTitleFormat:()=>false,
+        getCommandCenterLabel:()=> 'Project 8', getTitleDecorations:()=>({}), isCustomTitleFormat:()=>false,
       }, undefined);
       header.insertBefore(projectCenter.element, header.querySelector('.titlebar-right'));
     };
@@ -579,7 +621,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     },removeRecentlyOpened:async ([uri])=>{
       window.actions.push(['forget',uri.path]); recent.workspaces=recent.workspaces.filter(row=>(row.folderUri??row.workspace.configPath).path!==uri.path); historyChange.fire();
     }},layout,commands,dialogs,{error:e=>{if(window.builtinErrors && /built-in project release|内置项目的发行文件/.test(e.message)) window.builtinErrors.push(e.message); else throw e;}},opener,webviews,contextKeys,trust,files,storage,webviewViews,auxiliary,menus,hover,{writeText:async text=>window.actions.push(['copy',text])},
-    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput);
+    {profiles: [{ globalStorageHome: profileStorage.with({ scheme: 'vscode-userdata' }) }]}, noticeStorage, {}, undefined, quickInput, {createInstance:()=>({ready:Promise.resolve(),layout(){},dispose(){}})});
+    window.addSearchProject=()=>{
+      window.testSearch=[{id:crypto.randomUUID(),title:zh?'开发计划':'Development plan',updatedAt:Date.now()-90000},
+        {id:crypto.randomUUID(),title:zh?'每周报告':'Weekly report',updatedAt:Date.now()-300000}];
+      kernelCommand('AddToWorkbench',null,history[4].uri,true);
+    };
     window.clearHistory=()=>{recent.workspaces=[];historyChange.fire();};
     window.refreshInbox=()=>CommandsRegistry.getCommand('studio.internalLaunchpadInboxChanged').handler(undefined,true);
     window.refreshSocial=()=>window.events['vscode:studioSocialChanged']({});
@@ -596,9 +643,9 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
         for (const item of [...notifications.model.notifications]) item.close();
         notifications.dispose();
       }
-      noticeStorage.dispose();
+      if (!window.homeStorage) noticeStorage.dispose();
     };
-    window.cleanup=()=>{ window.stopLaunchpad(); settingsResolver.dispose(); webviewViews.dispose(); sashes.forEach(sash=>sash.dispose()); commandEvent.dispose(); startEvent.dispose(); edits.dispose(); historyChange.dispose(); layoutChange.dispose(); window.removeEventListener('resize',resize); };
+    window.cleanup=()=>{ window.stopLaunchpad(); window.homeStorage?.dispose(); settingsResolver.dispose(); webviewViews.dispose(); sashes.forEach(sash=>sash.dispose()); commandEvent.dispose(); startEvent.dispose(); edits.dispose(); historyChange.dispose(); layoutChange.dispose(); window.removeEventListener('resize',resize); };
   };
 ` }, tsconfig: `${kernel}/src/tsconfig.json`, bundle: true, write: false, outdir: 'out', target: 'es2022',
   loader: { '.svg':'dataurl', '.ttf':'dataurl', '.png':'dataurl' } });
@@ -728,9 +775,18 @@ async function checkEditorSashes(page, visible) {
     return false;
   }), 'the native titlebar still has reachable drag space outside its action buttons');
 }
-async function checkProjectDrop(page, language) {
+async function checkLaunchpadChrome(page, language) {
+  const home=page.locator('.studio-launchpad'), collaboration=home.locator('#lp-tab-profile');
+  assert.equal(await collaboration.textContent(), language==='zh-cn'?'协作':'Collaboration');
+  assert.equal(await collaboration.locator('.codicon-comment-discussion').count(),1,'Collaboration uses the discussion icon');
+  assert.equal(await collaboration.locator('.codicon-account').count(),0,'Collaboration no longer uses the account icon');
+  assert.equal(await home.locator('.lp-titlebar .lp-status-open').count(),0,'the fixed Open project header action is removed');
+  assert.equal(await home.locator('.lp-titlebar').getByText(language==='zh-cn'?'打开项目…':'Open project…',{exact:true}).count(),0);
+}
+
+async function checkProjectDrop(page, language, hasAccountService) {
   const home=page.locator('.studio-launchpad'), title=home.locator('.lp-library-heading h1'), hint=page.locator('.lp-project-drop');
-  const warning=page.locator('.native-message');
+  const warning=page.locator('.lp-dialog');
   const count=await page.evaluate(()=>window.openRequests.length);
   const fileTransfer=names=>page.evaluateHandle(names=>{
     const transfer=new DataTransfer();
@@ -754,15 +810,27 @@ async function checkProjectDrop(page, language) {
   await title.dispatchEvent('dragenter',{dataTransfer});
   await title.dispatchEvent('dragover',{dataTransfer});
   await title.dispatchEvent('drop',{dataTransfer});
-  await home.locator('.lp-project-details').getByRole('heading',{name:'拖入 project'}).waitFor();
+  await home.locator('.lp-current-project',{hasText:'拖入 project'}).waitFor();
+  await browseImportedFolder(page, language, hasAccountService, '拖入 project');
   assert.equal(await hint.isVisible(),false);
   assert.ok(await home.isVisible(),'importing a dropped folder leaves the launchpad resident');
 
+  if (await home.locator('.lp-sidebar').isHidden()) await home.locator('.lp-window-controls .lp-tool').click();
   await home.locator('#lp-tab-community').click();
   const batch=await fileTransfer(['Batch A','notes.txt','Batch B','Batch A']); await home.dispatchEvent('drop',{dataTransfer:batch});
-  await home.locator('.lp-all .lp-library-card').filter({hasText:'Batch B'}).waitFor();
-  assert.equal(await home.locator('.lp-project-details').count(),0,'a batch returns to the library without picking a project');
-  assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id])=>id==='import').at(-1)),['import','/projects/Batch A','/projects/Batch B']);
+  await home.locator('.lp-current-project',{hasText:'Batch A'}).waitFor();
+  await browseImportedFolder(page, language, hasAccountService, 'Batch A');
+  assert.equal(await home.getAttribute('data-page'),'workbench');
+  for (const name of ['Batch A','Batch B']) assert.equal(await home.locator('.lp-chat-tree .lp-index-row',{hasText:name}).count(),1);
+  const dropRoot = process.platform === 'win32' ? '/c:/projects/' : '/projects/';
+  assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id])=>id==='import').at(-1)),['import',dropRoot+'Batch A',dropRoot+'Batch B']);
+  for (const name of ['Batch B', 'Batch A']) {
+    if (await home.locator('.lp-sidebar').isHidden()) await home.locator('.lp-window-controls .lp-tool').click();
+    await home.locator('.lp-chat-tree .lp-index-row',{hasText:name}).click();
+    await home.locator('.lp-current-project',{hasText:name}).waitFor();
+    if (name === 'Batch B') await browseImportedFolder(page, language, hasAccountService, name);
+    else assert.ok(await warning.isHidden(), 'returning to the first folder does not prompt again');
+  }
 
   const link=await page.evaluateHandle(()=>{const transfer=new DataTransfer(); transfer.setData('text/uri-list','file:///projects/untrusted-link'); return transfer;});
   await home.dispatchEvent('dragover',{dataTransfer:link});
@@ -772,12 +840,21 @@ async function checkProjectDrop(page, language) {
   await home.dispatchEvent('drop',{dataTransfer:file});
   await warning.waitFor();
   assert.ok((await warning.textContent()).includes(language==='zh-cn'?'没有可导入的项目文件夹':'No project folders could be imported'));
-  await warning.getByRole('button').click();
+  await warning.locator('.lp-primary').click();
   assert.equal(await page.evaluate(()=>window.openRequests.length),count,'dropping folders, links or regular files never opens an editor');
+  await page.evaluate(()=>{window.selectedPaths=['/projects/From picker'];});
+  await home.press('Control+o');
+  await home.getByRole('button',{name:language==='zh-cn'?'打开文件夹…':'Open folder…',exact:true}).click();
+  await home.locator('.lp-current-project',{hasText:'From picker'}).waitFor();
+  await browseImportedFolder(page, language, hasAccountService, 'From picker');
+  assert.equal(await home.getAttribute('data-page'),'workbench');
+  assert.equal(await page.evaluate(()=>window.openRequests.length),count);
+  await page.evaluate(()=>{window.selectedPaths=undefined;});
 }
 
 async function checkProjectStatusGuide(page, language) {
   const zh = language === 'zh-cn';
+  await page.locator('.lp-library-name .lp-tool').click();
   const heading = page.locator('#lp-page-library .lp-rail-heading');
   const help = heading.getByRole('button', { name: zh ? '项目状态说明' : 'Project status guide' });
   const guide = page.locator('.monaco-hover .lp-status-guide');
@@ -794,10 +871,15 @@ async function checkProjectStatusGuide(page, language) {
   await guide.waitFor();
   await page.keyboard.press('Escape');
   await guide.waitFor({ state: 'hidden' });
+  await page.locator('.lp-library-name .lp-tool').click();
   const viewport = page.viewportSize();
   await page.setViewportSize({ ...viewport, width: 680 });
   assert.equal(await help.isVisible(), false, 'do not show the legend when the project index is hidden');
   await page.setViewportSize(viewport);
+}
+
+async function showLibraryIndex(page) {
+  if (await page.locator('.lp-library-index').isHidden()) await page.locator('.lp-library-name .lp-tool, .lp-index-host .lp-tool').click();
 }
 
 async function checkIndexPinOverlay(page, row) {
@@ -842,13 +924,14 @@ async function checkIndexPinOverlay(page, row) {
 
 async function checkBuiltinProjects(page, language, screenshot) {
   const t = (en, zh) => language === 'zh-cn' ? zh : en;
-  const name = t('Project Assistant', '小助手');
+  const name = t('steamharness assistant', 'steamharness 助手');
   const library = page.locator('#lp-page-library');
   const path = await page.evaluate(() => { const value = window.seedBuiltinHistory(); window.activateProjects(); return value; });
   const index = library.getByRole('region', { name: t('Built-in projects', '内置项目'), exact: true });
   const row = index.getByRole('button', { name, exact: true });
   const cards = library.locator('.lp-builtins');
   const builtinToggle = index.locator('.lp-section-toggle');
+  await showLibraryIndex(page);
   await builtinToggle.waitFor();
   assert.equal(await builtinToggle.getAttribute('aria-expanded'), 'false');
   await builtinToggle.click();
@@ -857,7 +940,8 @@ async function checkBuiltinProjects(page, language, screenshot) {
   assert.ok(await index.evaluate(section => section === section.parentElement.lastElementChild));
   assert.equal(await library.locator('.lp-rail .lp-index-row', { hasText: name }).count(), 1);
   assert.equal(await library.locator('.lp-index-row', { hasText: 'b'.repeat(24) }).count(), 0, 'Old built-in versions are not workspace history.');
-  assert.equal(await library.locator('.lp-recent, .lp-all').getByText(name, { exact: true }).count(), 0);
+  assert.equal(await library.locator('.lp-all').getByText(name, { exact: true }).count(), 0);
+  assert.equal(await library.locator('.lp-recent').getByText(name, { exact: true }).count(), 1);
   const projectRow = name => library.locator('.lp-index-projects .lp-index-row').filter({ has: page.getByText(name, { exact: true }) });
   const folder = projectRow('Project 5'), idle = projectRow('Project 1');
   assert.equal(await idle.locator('.lp-index-dot').count(), 0);
@@ -871,6 +955,8 @@ async function checkBuiltinProjects(page, language, screenshot) {
     await checkIndexPinOverlay(page, linked);
   }
   await folder.click();
+  await showLibraryIndex(page);
+  await folder.hover();
   await library.getByRole('button', {name:t('Pin: Project 5','固定: Project 5'),exact:true}).click();
   const pins = library.getByRole('region', {name:t('Pinned','已固定'),exact:true});
   await pins.getByRole('button', {name:'Project 5',exact:true}).waitFor();
@@ -883,6 +969,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
   await page.getByRole('menuitem', {name:t('Unpin','取消固定'),exact:true}).click({delay:150});
   await pins.waitFor({state:'detached'});
   await page.locator('#lp-tab-library').click();
+  await showLibraryIndex(page);
   await folder.waitFor();
   await screenshot();
 
@@ -898,13 +985,15 @@ async function checkBuiltinProjects(page, language, screenshot) {
   await library.getByRole('button', { name: t('Installed', '已安装'), exact: true }).click();
   await cards.getByText(name, { exact: true }).waitFor();
 
+  await showLibraryIndex(page);
   await row.click({ button: 'right' });
   const menu = page.getByRole('menu');
   const reveal = t('Show in file manager', '在文件管理器中显示');
   const copy = t('Copy path', '复制路径');
   const steam = t('Open in Steam mode', '在 Steam 模式打开');
   await menu.getByRole('menuitem', { name: steam, exact: true }).waitFor();
-  assert.equal(await menu.getByRole('menuitem', { name: /Remove|移除|\bIDE\b/ }).count(), 0);
+  assert.equal(await menu.getByRole('menuitem', { name: /Remove|移除|\bIDE\b/ }).count(), 1);
+  await menu.getByRole('menuitem',{name:t('Remove from Workbench','从工作台移除'),exact:true}).waitFor();
   await menu.getByRole('menuitem', { name: reveal, exact: true }).click({ delay: 150 });
   await page.waitForFunction(() => window.actions.some(([id]) => id === 'reveal'));
   assert.deepEqual(await page.evaluate(() => window.actions.findLast(([id]) => id === 'reveal')), ['reveal', path]);
@@ -944,6 +1033,7 @@ async function checkBuiltinProjects(page, language, screenshot) {
 
   await page.setViewportSize(viewport);
   await page.evaluate(() => window.clearHistory());
+  await showLibraryIndex(page);
   await row.waitFor();
   assert.ok(await row.isVisible());
   assert.equal(await page.evaluate(() => window.actions.some(([id]) => id === 'forget')), false);
@@ -983,7 +1073,9 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
     const more = page.locator('.lp-detail-actions').getByRole('button', { name: t('Project actions', '项目操作'), exact: true });
     const switched = page.getByRole('menuitem', { name: t('Switch to window', '切换到项目窗口'), exact: true });
     const switchWindow = () => page.locator('.lp-detail-actions').getByRole('button', { name: t('Switch to window', '切换到项目窗口'), exact: true }).click();
+    await showLibraryIndex(page);
     await row.click();
+    await showLibraryIndex(page);
     await page.evaluate(() => {
       window.publishProjectScope(false, 'a'.repeat(64), ['/projects/account-project', '/projects/another/account-project']);
       window.setScopedProjectWindow(70, 'b'.repeat(64), true);
@@ -999,6 +1091,7 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
     assert.ok(await row.isHidden());
     await page.locator('.lp-detail-facts').getByText(t('Open', '已打开'), { exact: true }).waitFor();
     await variants.press('Enter');
+    await showLibraryIndex(page);
     await dot.waitFor();
     assert.equal(await row.getAttribute('aria-description'), t('Open', '已打开'));
     assert.notEqual(await sameName.getAttribute('aria-label'), await row.getAttribute('aria-label'));
@@ -1038,7 +1131,9 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
       window.updateAccount({ scopeKey: 'b'.repeat(64), workspaceOwner: 'b'.repeat(64) });
       window.publishProjectScope(false, 'b'.repeat(64));
     });
+    await showLibraryIndex(page);
     await dot.waitFor();
+    await page.keyboard.press('Escape');
     await switchWindow();
     await page.waitForFunction(() => window.actions.some(([action, id]) => action === 'focus' && id === 70));
     await page.evaluate(() => {
@@ -1047,7 +1142,8 @@ async function checkAccountProjectLoading(page, language, hasAccountService) {
       window.setScopedProjectWindow(74, 'a'.repeat(64), true, path);
       window.setScopedProjectWindow(75, 'b'.repeat(64), true, path);
     });
-    const bot = page.getByRole('button', { name: 'Scoped Folder Bot', exact: true });
+    await showLibraryIndex(page);
+    const bot = page.locator('.lp-library-index').getByRole('button', { name: 'Scoped Folder Bot', exact: true });
     const botDot = bot.locator('.lp-index-dot-open');
     await botDot.waitFor();
     await bot.click();
@@ -1116,6 +1212,8 @@ const previewOnly = process.argv.includes('--library-preview-only');
 const reloadOnly = process.argv.includes('--library-reload-only');
 const storeOnly = process.argv.includes('--store-only');
 const resourcesOnly = process.argv.includes('--resources-only');
+const homeOnly = process.argv.includes('--home-only');
+const projectDropOnly = process.argv.includes('--project-drop-only');
 try {
   await checkLibraryPalette(browser);
   const project = await browser.newPage();
@@ -1162,29 +1260,42 @@ try {
     await page.setContent(`<style>
       :root{--vscode-foreground:#d4d4d4;--vscode-editor-background:#1f1f1f;--vscode-sideBar-background:#252526;--vscode-panel-border:#3a3a3a;--vscode-textLink-foreground:#68b6ed;--vscode-button-background:#007acc;--vscode-button-foreground:white;--vscode-descriptionForeground:#aaa;--vscode-focusBorder:#007acc;--vscode-badge-background:#38383c;--vscode-badge-foreground:#eee;--vscode-list-hoverBackground:#303030;--vscode-input-background:#272727;--vscode-input-foreground:#ddd;--vscode-charts-yellow:#dcbd85;}
       :root{--vscode-quickInput-background:var(--vscode-sideBar-background);--vscode-quickInput-foreground:var(--vscode-foreground);--vscode-quickInputList-focusBackground:#0069c2;--vscode-quickInputList-focusForeground:#fff;--vscode-pickerGroup-foreground:var(--vscode-descriptionForeground);--vscode-pickerGroup-border:var(--vscode-panel-border);--vscode-cornerRadius-xLarge:9px;--vscode-shadow-xl:0 6px 25px #0003;}
-      main,body{margin:0}.monaco-workbench{position:fixed;inset:0;background:var(--vscode-editor-background);color:var(--vscode-foreground);font:13px system-ui}.part.statusbar{height:22px}.part.titlebar{height:44px}.titlebar-container{display:flex;align-items:center;justify-content:space-between;height:100%}.titlebar-right{display:flex}.monaco-workbench .part.titlebar>.titlebar-container>.titlebar-right>.action-toolbar-container:not(.has-no-actions){display:flex}
+      main,body{margin:0}.monaco-workbench{position:fixed;inset:0;background:var(--vscode-editor-background);color:var(--vscode-foreground);font:13px system-ui}.part.statusbar{height:22px}.part.titlebar{height:38px}.titlebar-container{display:flex;align-items:center;justify-content:space-between;height:100%}.titlebar-right{display:flex}.monaco-workbench .part.titlebar>.titlebar-container>.titlebar-right>.action-toolbar-container:not(.has-no-actions){display:flex}
       .monaco-grid-view {position:absolute;inset:0}
       .part.titlebar {position:relative}.titlebar-drag-region {position:absolute;inset:0;-webkit-app-region:drag}.window-controls-container {position:relative}
+      .titlebar-left,.titlebar-right {height:100%}
+      .window-controls-container {height:100%;display:flex;align-items:center;justify-content:space-around;border:none;padding:0;background:transparent;color:var(--vscode-foreground)}
+      .mac .window-controls-container {padding-left:7px;box-sizing:border-box}
+      .mac .window-controls-container span {width:12px;height:12px;border-radius:50%;background:#ff5f57}
+      .mac .window-controls-container span:nth-child(2) {background:#ffbd2e}
+      .mac .window-controls-container span:nth-child(3) {background:#28c840}
+      .windows .window-controls-container .codicon {font-size:12px}
       </style><div class="monaco-workbench modern-ui ${light?'vs':'vs-dark'}"><div class="monaco-grid-view"><div class="monaco-split-view2 vertical"><div class="sash-container"></div><div class="monaco-split-view2 horizontal"><div class="sash-container"></div>
       <div class="part titlebar"><div class="titlebar-container"><div class="titlebar-drag-region"></div><div class="titlebar-left"><button>IDE</button><button class="window-controls-container" style="width:66px">×</button></div><div class="titlebar-right"><div class="action-toolbar-container"><button>Layout</button></div></div></div></div><div class="part editor"><button>Editor</button></div><div class="part statusbar"></div></div></div></div></div>`);
     if (light) await page.addStyleTag({content:':root{--vscode-foreground:#262626;--vscode-editor-background:#fff;--vscode-sideBar-background:#f6f6f6;--vscode-panel-border:#d9d9d9;--vscode-descriptionForeground:#565656;--vscode-input-background:#fafafa;--vscode-input-foreground:#333;--vscode-textLink-foreground:#005fb8;--vscode-list-hoverBackground:#ededed;--vscode-badge-background:#dedede;--vscode-badge-foreground:#333}'});
     await page.addStyleTag({content:'.vs{--vscode-list-warningForeground:#855f00}.vs-dark{--vscode-list-warningForeground:#cca700}.hc-black,.hc-light{--vscode-contrastBorder:currentColor}'});
-    await page.evaluate(({language,hasAccountService,coverBytes,coverName,store,projectCommandLabels})=>{
+    await page.evaluate(({language,hasAccountService,coverBytes,coverName,store,projectCommandLabels,windows})=>{
       window.storeFixture=store; window.projectCommandLabels=projectCommandLabels;
       window.coverBytes=coverBytes; window.coverName=coverName;
       window._VSCODE_NLS_LANGUAGE=language; window.hasAccountService=hasAccountService; window.actions=[]; window.events={};
       window.vscodeWindowId=1; // The UI fixture loads before the bootstrap replaces this with the real window ID.
+      window.droppedPath = name => (windows ? '/c:/projects/' : '/projects/') + name;
       window.vscode={ipcRenderer:{on:(id,fn)=>window.events[id]=fn,removeListener:id=>delete window.events[id]},
-        webUtils:{getPathForFile:file=>'/projects/'+file.name}};
-    },{language,hasAccountService,coverBytes:coverBytes.toString('base64'),coverName,store:storeFixture(language==='zh-cn'),projectCommandLabels:projectCommandLabels[language]});
-    if (hasAccountService) {
+        webUtils:{getPathForFile:file=>windows ? 'c:\\projects\\'+file.name : window.droppedPath(file.name)}};
+    },{language,hasAccountService,coverBytes:coverBytes.toString('base64'),coverName,store:storeFixture(language==='zh-cn'),projectCommandLabels:projectCommandLabels[language],windows:process.platform==='win32'});
+    {
       const localization = JSON.stringify({locale:language,bundle:language==='zh-cn'?chinese:{}}).replace(/</g,'\\u003c');
-      const html = `<!doctype html><html lang="${language}"><head><style>${settingsThemeCss(light?'light':'dark')}\n${settingsCss}\n${iconCss}</style></head>
-        <body data-platform="true" data-launchpad="true"><main id="account-app"></main><script id="studio-localization" type="application/json">${localization}</script><script src="/settings-fixture.js"></script></body></html>`;
+      // The webview host injects horizontal padding before the extension's own styles.
+      const html = `<!doctype html><html lang="${language}"><head><style>body { padding: 0 20px; }\n${settingsThemeCss(light?'light':'dark')}\n${settingsCss}\n${iconCss}</style></head>
+        <body data-platform="${hasAccountService}" data-launchpad="true"><main id="account-app"></main><script id="studio-localization" type="application/json">${localization}</script><script src="/settings-fixture.js"></script></body></html>`;
       const snapshot = {...settingsFixture(language),workspaceAvailable:false};
       await page.evaluate(({html,snapshot})=>{window.settingsHtml=html;window.settingsSnapshot=snapshot;},{html,snapshot});
     }
     await page.addStyleTag({content:hostFocusCss}); await page.addStyleTag({content:css+'\n'+iconCss}); await page.addScriptTag({content:js});
+    if (homeOnly) await page.evaluate(()=>{
+      window.testHome=true;
+      window.homeCatalogue=new Promise(resolve=>{window.resolveHome=resolve;});
+    });
     if (accountProjectLoadingOnly || previewOnly || reloadOnly) {
       await page.evaluate(([preview,reload])=>{window.holdStartVisibility=true;window.testLibraryPreview=preview;window.testReload=reload;},[previewOnly || reloadOnly,reloadOnly]);
     }
@@ -1193,11 +1304,14 @@ try {
     assert.equal(await page.evaluate(()=>new Set(window.sashDrags).size),2,'both resize directions still work in a project window');
     await page.mouse.move(0,0);
     const workbench = Promise.withResolvers();
+    let startupMark, startupProgress;
     try {
       await startWorkbench(page, { isStudioLaunchpad: true, language, light, reduceMotion: hasAccountService ? undefined : true, cached: hasAccountService }, workbench.promise);
       const splash = page.locator('#studio-launchpad-splash');
       await splash.waitFor();
       await splash.locator('img').evaluate(img => img.decode());
+      startupMark = await splash.locator('img').boundingBox();
+      startupProgress = await splash.locator('.studio-splash-progress').boundingBox();
       assert.equal(await splash.getByRole('status').textContent(), language==='zh-cn'?'正在打开启动台…':'Opening Launchpad…');
       assert.deepEqual(await splash.boundingBox(), { x:0, y:0, width:1120, height:680 });
       assert.equal(await splash.evaluate(el => getComputedStyle(el).backgroundColor), light ? (hasAccountService ? 'rgb(250, 250, 250)' : 'rgb(255, 255, 255)') : 'rgb(25, 27, 30)');
@@ -1212,15 +1326,300 @@ try {
     await page.locator('.studio-launchpad').waitFor({timeout:5000}).catch(error=>{throw new Error(errors.join('\n') || error.message);});
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'the splash leaves as soon as the launchpad renders');
     assert.equal(await page.evaluate(() => typeof window.resumeHistory), 'function', 'history has not returned at handoff');
-    if (reloadOnly) {
+    if (projectDropOnly) {
       page.setDefaultTimeout(6000);
-      const index=page.locator('.lp-index');
+      await page.evaluate(() => { window.activateProjects(); window.resumeHistory(); });
+      const library = page.locator('#lp-tab-library');
+      if (await library.isHidden()) await page.locator('.lp-window-controls .lp-tool').click();
+      await library.click();
+      await page.locator('#lp-page-library .lp-library-heading h1').waitFor();
+      await page.waitForFunction(() => !document.querySelector('#lp-page-library .lp-outline')?.disabled);
+      await checkProjectDrop(page, language, hasAccountService);
+      await page.evaluate(() => window.cleanup());
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(`${stem}: project folder drops and picker imports passed`);
+      continue;
+    }
+    if (homeOnly) {
+      page.setDefaultTimeout(6000);
+      const home = page.locator('#lp-page-home'), brand = page.locator('#lp-tab-home');
+      const workbench = page.locator('#lp-page-workbench');
+      const breadcrumb = page.locator('.lp-location .lp-current-page');
+      const projectTitle = page.locator('.lp-location .lp-current-project');
+      const titleMenu = page.locator('.studio-workbench-menu.monaco-menu-container');
+      const checkStudioHome = async () => {
+        assert.equal(await breadcrumb.textContent(),language==='zh-cn'?'首页':'Home');
+        assert.equal(await page.locator('.lp-location button:visible').count(),1);
+        assert.equal(await page.locator('.lp-location > .codicon:visible').count(),0);
+      };
+      const ask = home.locator('.lp-home-assistant button');
+      assert.ok(await home.isVisible());
+      await checkStudioHome();
+      await checkLaunchpadChrome(page, language);
+      assert.equal(await brand.getAttribute('aria-current'),'page');
+      assert.ok(await ask.isDisabled());
+      assert.match(await home.locator('h1').textContent(), /SteamHarness Studio/);
+      assert.match(await home.locator('.lp-home-assistant p').textContent(), /AI (助手|assistant)/);
+      assert.match(await home.locator('.lp-home-folder p').textContent(), /Bot/);
+      assert.match(await home.locator('.lp-home-store p').textContent(), /Kanban/);
+      await page.evaluate(()=>{window.activateProjects();window.resumeHistory();window.resolveHome();});
+      await page.waitForFunction(()=>!document.querySelector('.lp-home-assistant button').disabled);
+      const viewport=page.viewportSize();
+      for(const width of [viewport.width,375]) {
+        await page.setViewportSize({...viewport,width});
+        assert.ok(await home.evaluate(node=>{
+          const bounds=node.getBoundingClientRect();
+          return node.scrollWidth<=node.clientWidth && node.querySelector('header img').naturalWidth>0 &&
+            [...node.querySelectorAll('section')].every(item=>{
+              const description=item.querySelector('p').getBoundingClientRect(), button=item.querySelector('button').getBoundingClientRect();
+              return button.right<=bounds.right && (button.left>=description.right || button.top>=description.bottom);
+            });
+        }));
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-welcome-'+width+'.png',proof))});
+      }
+      await page.setViewportSize(viewport);
+      await ask.click();
+      await workbench.waitFor();
+      await page.waitForFunction(()=>window.actions.some(([id,owner,targets])=>id==='studio.internalListBotChats' && targets.some(target=>target.uri.endsWith('/project'))));
+      await page.locator('.lp-current-project',{hasText:language==='zh-cn'?'steamharness 助手':'steamharness assistant'}).waitFor();
+      assert.equal(await page.evaluate(()=>window.openRequests.length),0);
+      assert.equal(await breadcrumb.textContent(),language==='zh-cn'?'工作台':'Workbench');
+      assert.equal(await projectTitle.getAttribute('aria-haspopup'),'menu');
+      for (const width of [viewport.width,375]) {
+        await page.setViewportSize({...viewport,width});
+        await page.mouse.move(0,200);
+        assert.ok(await breadcrumb.isVisible());
+        assert.ok(await projectTitle.locator('.codicon-chevron-down').isVisible());
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-project-title-'+width+'.png',proof))});
+        await projectTitle.click();
+        await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'存档对话':'Archive chats'}).waitFor();
+        assert.equal(await projectTitle.getAttribute('aria-expanded'),'true');
+        const box=await titleMenu.boundingBox(), anchor=await projectTitle.boundingBox();
+        assert.ok(box.y>=anchor.y+anchor.height-1 && box.x>=0 && box.x+box.width<=width+1);
+        assert.ok(anchor.x+anchor.width<=(await page.locator('.lp-window-actions').boundingBox()).x);
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-project-title-menu-'+width+'.png',proof))});
+        await page.keyboard.press('Escape');
+        await titleMenu.waitFor({state:'hidden'});
+        assert.equal(await projectTitle.getAttribute('aria-expanded'),'false');
+      }
+      await breadcrumb.click();
+      await page.locator('.lp-workbench-home').waitFor();
+      assert.ok(await projectTitle.isHidden());
+      await page.setViewportSize(viewport);
+      await brand.click();
+      await checkStudioHome();
+      await home.locator('.lp-home-store button').click();
+      await page.locator('#lp-page-store').waitFor();
+      await brand.press('Enter');
+      await page.evaluate(()=>{window.selectedPaths=['/projects/Notes'];});
+      await home.locator('.lp-home-folder button').click();
+      await page.locator('.lp-current-project',{hasText:'Notes'}).waitFor();
+      assert.equal(await page.locator('.lp-open-folder-bot').isVisible(),hasAccountService);
+      const prompt = page.locator('.lp-dialog[open]');
+      if (hasAccountService) {
+        await prompt.getByRole('heading', {name:/Notes/}).waitFor();
+        for (const width of [viewport.width, 375]) {
+          await page.setViewportSize({...viewport, width});
+          assert.ok(await prompt.evaluate(node => node.scrollWidth <= node.clientWidth && [...node.querySelectorAll('button')].every(button => {
+            const box = button.getBoundingClientRect();
+            return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && button.scrollWidth <= button.clientWidth;
+          })));
+          await page.screenshot({path:fileURLToPath(new URL(stem+'-folder-prompt-'+width+'.png',proof))});
+        }
+        await page.setViewportSize(viewport);
+        await page.keyboard.press('Escape');
+      }
+      assert.equal(await prompt.count(), 0);
+      await projectTitle.press('ArrowDown');
+      await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'固定项目':'Pin project',exact:true}).click({delay:150});
+      await page.locator('.lp-index-pinned .lp-index-row',{hasText:'Notes'}).waitFor();
+      assert.equal(await projectTitle.getAttribute('aria-expanded'),'false');
+      assert.ok(await projectTitle.evaluate(el=>el===document.activeElement));
+      await projectTitle.press('Enter');
+      assert.equal(await titleMenu.getByRole('menuitem',{name:/存档|Archive/}).count(),0);
+      await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'取消固定项目':'Unpin project',exact:true}).click({delay:150});
+      await page.locator('.lp-index-projects .lp-index-row',{hasText:'Notes'}).waitFor();
+      await breadcrumb.click();
+      await page.locator('.lp-workbench-home').waitFor();
+      assert.ok(await projectTitle.isHidden());
+      await brand.click();
+      await home.locator('.lp-home-workbench').click();
+      const landing = page.locator('.lp-workbench-home');
+      const project = name => landing.locator('.lp-workbench-project', {hasText:name});
+      await project('Notes').waitFor();
+      assert.equal(await page.locator('#lp-tab-workbench').getAttribute('aria-current'),'page');
+      assert.ok(await page.locator('.lp-open-folder-bot').isHidden());
+      assert.ok(await page.locator('.lp-current-project').isHidden());
+      assert.equal(await landing.locator('.lp-workbench-project').count(), 3, 'both installed assistants and the imported folder');
+      assert.equal(await project('Project 2').count(), 0, 'history alone does not join a project');
+      for (const width of [viewport.width, 375]) {
+        await page.setViewportSize({...viewport, width});
+        assert.ok(await landing.evaluate(node => node.scrollWidth <= node.clientWidth && [...node.querySelectorAll('button')].every(button => {
+          const box = button.getBoundingClientRect();
+          return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && button.scrollWidth <= button.clientWidth;
+        })));
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-home-'+width+'.png',proof))});
+        await project('Notes').click({button:'right'});
+        const menu = page.locator('.studio-workbench-menu.monaco-menu-container');
+        const pin = menu.getByRole('menuitem', {name:language==='zh-cn'?'固定项目':'Pin project',exact:true});
+        await pin.waitFor();
+        assert.equal(await menu.getByRole('menuitem', {name:/存档|Archive/}).count(),0);
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-home-menu-'+width+'.png',proof))});
+        const bounds = await menu.boundingBox();
+        assert.ok(bounds.x >= 0 && bounds.y >= 0 && Math.round(bounds.x + bounds.width) <= width && Math.round(bounds.y + bounds.height) <= viewport.height, JSON.stringify(bounds));
+        assert.ok(await menu.getByRole('menuitem').evaluateAll(items=>items.every(item=>item.scrollWidth<=item.clientWidth)));
+        await pin.click({delay:150});
+        await project('Notes').locator('.codicon-pinned').waitFor();
+        await project('Notes').press('Shift+F10');
+        await menu.getByRole('menuitem',{name:language==='zh-cn'?'取消固定项目':'Unpin project',exact:true}).click({delay:150});
+        await project('Notes').locator('.codicon-pinned').waitFor({state:'detached'});
+        assert.ok(await landing.isVisible());
+      }
+      await page.setViewportSize(viewport);
+      await page.locator('#lp-tab-workbench').waitFor();
+      await page.locator('#lp-tab-workbench').press('ArrowUp');
+      assert.equal(await page.locator('#lp-tab-profile').getAttribute('aria-current'),'page');
+      await page.locator('#lp-tab-profile').press('ArrowDown');
+      await landing.waitFor();
+      await landing.locator('.lp-primary').click();
+      await prompt.locator('.lp-import-library').waitFor();
+      await page.keyboard.press('Escape');
+      await project('Notes').click();
+      await page.locator('.lp-current-project',{hasText:'Notes'}).waitFor();
+      const folderRow = name => page.locator('.lp-chat-tree .lp-index-row', { hasText: name });
+      if (hasAccountService) {
+        await page.evaluate(()=>{window.selectedPaths=['/projects/Notes','/projects/Research'];});
+        await page.locator('.lp-chat-add').click();
+        await prompt.getByRole('heading', {name:language==='zh-cn'?'导入到工作台':'Import to Workbench'}).waitFor();
+        await prompt.getByRole('button', {name:language==='zh-cn'?'添加文件夹':'Add folder'}).click();
+        await prompt.locator('.lp-primary').click();
+        await folderRow('Research').waitFor();
+        assert.equal(await prompt.count(), 0, 'reimporting an existing folder does not prompt again');
+      }
+      await brand.click();
+      await page.evaluate(()=>{window.stopLaunchpad();window.startLaunchpad();});
+      await workbench.waitFor();
+      assert.ok(await home.isHidden());
+      await page.locator('.lp-current-project',{hasText:'Notes'}).waitFor();
+      assert.equal(await prompt.count(), 0, 'a restart does not prompt again after Escape');
+      await brand.click(); await home.waitFor();
+      await page.locator('#lp-tab-workbench').click(); await workbench.waitFor();
+      if (hasAccountService) {
+        await page.evaluate(()=>{window.cancelFolderBot=true;});
+        await page.locator('.lp-workbench-new').click();
+        await landing.getByRole('heading', {name:language==='zh-cn'?'新建任务':'New task'}).waitFor();
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-new-task.png',proof))});
+        await project('Research').click();
+        await prompt.getByRole('heading', {name:/Research/}).waitFor();
+        await prompt.getByRole('button',{name:language==='zh-cn'?'用 Bot 打开':'Open with Bot',exact:true}).click();
+        assert.deepEqual(await page.evaluate(()=>window.actions.filter(([id,,action])=>id==='studio.runFolderBotAction' && action==='create-folder-bot').map(([,uri])=>uri)), ['file:///projects/Research']);
+        await folderRow('Notes').click();
+        await folderRow('Research').click();
+        assert.equal(await prompt.count(), 0, 'canceling Bot selection keeps the ordinary folder');
+        await page.evaluate(()=>{window.cancelFolderBot=false;});
+        await page.locator('.lp-open-folder-bot').click();
+        await page.locator('.lp-current-project',{hasText:primaryFolderBotName}).waitFor();
+        const rail=page.locator('.lp-chat-tree');
+        const branch=rail.locator('.lp-index-branch').filter({hasText:'Research'});
+        const instance=branch.locator('.lp-index-row[data-kind=bot]');
+        await instance.waitFor();
+        assert.ok(await branch.locator('.lp-index-row[data-kind=folder]').isVisible());
+        const instanceUri=await instance.getAttribute('data-uri');
+        await page.locator('.lp-chat-surface:not([inert]) iframe').contentFrame().locator('textarea').waitFor();
+        await page.locator('.lp-chat-surface:not([inert]) iframe').contentFrame().locator('textarea').evaluate((_,uri)=>{
+          const id=crypto.randomUUID();
+          parent.folderChats={[uri]:[{id,title:'你好',updatedAt:Date.now(),pinnedAt:0},{id:crypto.randomUUID(),title:'hello',pinnedAt:1,updatedAt:Date.now()-3600000}]};
+          parent.postMessage({fixtureHost:{type:'workflow-bot-chat',id}},'*');
+        },instanceUri);
+        const inline=branch.locator('.lp-chat-link[aria-current=true]',{hasText:'你好'});
+        await inline.waitFor();
+        const recent=rail.locator('.lp-index-recent .lp-chat-link',{hasText:'你好'});
+        await recent.waitFor();
+        assert.equal(await recent.getAttribute('aria-current'),'false');
+        assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(),1);
+        const avatarSrc=await instance.locator(':scope > img').getAttribute('src');
+        assert.equal(avatarSrc,await page.evaluate(()=>window.folderBotAvatar));
+        assert.equal(avatarSrc,await rail.locator('.lp-index-pinned-chats .lp-chat-link img').getAttribute('src'));
+        await page.mouse.move(700,200);
+        await page.locator('.lp-sidebar').screenshot({path:fileURLToPath(new URL(stem+'-folder-instance.png',proof))});
+        await page.setViewportSize({width:375,height:820});
+        await page.locator('.lp-sidebar #lp-tab-home').waitFor({state:'attached'});
+        await page.locator('.lp-window-controls .lp-tool').click();
+        await inline.waitFor();
+        await page.screenshot({path:fileURLToPath(new URL(stem+'-folder-compact.png',proof))});
+        await page.setViewportSize({...viewport,height:820});
+        await page.locator('.lp-window-controls #lp-tab-home').waitFor();
+        await instance.click();
+        await inline.waitFor({state:'hidden'});
+        await recent.waitFor();
+        assert.equal(await recent.locator('img').getAttribute('src'),avatarSrc);
+        await page.mouse.move(700,200);
+        await page.locator('.lp-sidebar').screenshot({path:fileURLToPath(new URL(stem+'-instance-recent.png',proof))});
+        await instance.click();
+        await inline.waitFor();
+        await branch.locator('.lp-variants-toggle').click();
+        await recent.waitFor();
+        await branch.locator('.lp-variants-toggle').click();
+        await inline.waitFor();
+        await projectTitle.click();
+        await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'固定项目':'Pin project',exact:true}).click({delay:150});
+        assert.equal(await rail.locator('.lp-index-pinned .lp-index-row > img').getAttribute('src'),avatarSrc);
+        await projectTitle.click();
+        await titleMenu.getByRole('menuitem',{name:language==='zh-cn'?'取消固定项目':'Unpin project',exact:true}).click({delay:150});
+        await inline.waitFor();
+        await page.evaluate(uri=>{
+          window.newFolderChat=()=>{
+            const id=crypto.randomUUID();
+            window.folderChats[uri].unshift({id,title:'Second chat',updatedAt:Date.now(),pinnedAt:0});
+            return id;
+          };
+        },instanceUri);
+        await instance.hover();
+        await instance.locator('..').locator(':scope > .lp-row-tools .codicon-new-session').click();
+        await branch.locator('.lp-chat-link[aria-current=true]',{hasText:'Second chat'}).waitFor();
+        const secondRecent=rail.locator('.lp-index-recent .lp-chat-link',{hasText:'Second chat'});
+        assert.equal(await secondRecent.getAttribute('aria-current'),'false');
+        await secondRecent.click();
+        const secondInline=branch.locator('.lp-chat-link',{hasText:'Second chat'});
+        assert.equal(await secondInline.getAttribute('aria-current'),'false');
+        assert.equal(await secondRecent.getAttribute('aria-current'),'true');
+        await secondInline.click();
+        assert.equal(await secondInline.getAttribute('aria-current'),'true');
+        assert.equal(await secondRecent.getAttribute('aria-current'),'false');
+        await branch.locator('.lp-index-row[data-kind=folder]').click();
+        await projectTitle.filter({hasText:'Research'}).waitFor();
+        assert.equal(await prompt.count(),0);
+        await page.locator('.lp-open-folder-bot').click();
+        await page.locator('.quick-input-widget').getByText(primaryFolderBotName,{exact:true}).click();
+        await projectTitle.filter({hasText:primaryFolderBotName}).waitFor();
+        assert.equal(await branch.locator('.lp-index-row').count(),2);
+        assert.equal(await branch.locator('.lp-chat-link').count(),2);
+      }
+      await page.evaluate(()=>window.cleanup()); assert.deepEqual(errors,[]); await page.close();
+      console.log(`${stem}: first launch, home actions, compact layout and return to Workbench passed`);
+      continue;
+    }
+    assert.ok(await page.locator('#lp-page-workbench').isVisible());
+    await checkLaunchpadChrome(page, language);
+    const transition = page.locator('.lp-workbench-transition');
+    if (await transition.isVisible()) {
+      for (const [selector, expected] of [['.lp-transition-mark', startupMark], ['.lp-transition-track', startupProgress]]) {
+        const actual = await transition.locator(selector).boundingBox();
+        assert.ok(['x','y','width','height'].every(key => Math.abs(actual[key]-expected[key]) <= 1), JSON.stringify({selector,expected,actual}));
+      }
+    }
+    await page.locator('#lp-tab-library').click();
+    if (reloadOnly) {
+      await page.locator('.lp-library-name .lp-tool').click();
+      page.setDefaultTimeout(6000);
+      const index=page.locator('.lp-library-index .lp-index');
       await index.locator('.lp-remote-preview').waitFor();
       await page.evaluate(async () => {
         await document.fonts.ready;
         window.railFrames = new Set();
         const capture = () => {
-          const visible = [...document.querySelectorAll('.lp-index .lp-project-name,.lp-index .lp-index-section-title')].filter(node=>node.getClientRects().length);
+          const visible = [...document.querySelectorAll('.lp-library-index :is(.lp-project-name,.lp-index-section-title)')].filter(node=>node.getClientRects().length);
           window.railFrames.add(JSON.stringify(visible.map(node=>[node.textContent,node.getBoundingClientRect().top])));
           window.frameId = requestAnimationFrame(capture);
         };
@@ -1248,11 +1647,12 @@ try {
       console.log(stem+': stable sidebar throughout cached preview, account history, native windows, remote projects and Bot catalogue'); continue;
     }
     if (previewOnly) {
-      const row = name => page.locator('.lp-index-row').getByText(name,{exact:true});
+      await showLibraryIndex(page);
+      const row = name => page.locator('.lp-library-index .lp-index-row').getByText(name,{exact:true});
       const title = hasAccountService ? 'Cached Store title' : 'Cached account-project';
       await row(title).waitFor();
-      const header = page.locator('.lp-utilities');
-      const dot = header.locator('.lp-has-unread');
+      const header = page.locator('.lp-sidebar');
+      const dot = page.locator('.lp-titlebar .lp-has-unread');
       if (hasAccountService) {
         await page.waitForFunction(() => document.querySelector('.lp-account img')?.naturalWidth > 0);
         await page.evaluate(() => { window.firstToolbarAvatar = document.querySelector('.lp-account img'); });
@@ -1261,7 +1661,7 @@ try {
       } else { assert.equal(await header.locator('.lp-account img').count(), 0); assert.equal(await dot.count(), 0); }
       assert.equal(await page.locator('.lp-builtins .lp-art-stack > img').count(),2);
       if (hasAccountService) {
-        const card = page.locator('[data-key="recent:file:///projects/account-project"]');
+        const card = page.locator('[data-key="all:file:///projects/account-project"]');
         assert.equal(await card.locator('.lp-published-badge').count(),1);
         assert.equal(await card.locator('.lp-art-stack img').getAttribute('src'),await page.evaluate(()=>window.previewAvatar));
         const filter=page.locator('.lp-filter-btn[data-id="product"]');
@@ -1270,12 +1670,13 @@ try {
       assert.equal(await page.locator('.lp-library-loading').isVisible(),false);
       assert.equal(await page.locator('.lp-index-dot-open, .lp-index-dot-running').count(),0);
       await page.locator('.lp-library .lp-query').fill('Cached');
+      await showLibraryIndex(page);
       await row(title).click();
       const open = page.locator('.lp-project-details button[data-key^="open:"]');
       await open.evaluate(b => { b.click(); b.click(); });
-      await row('Cached removed').click(); await open.click();
+      await showLibraryIndex(page); await row('Cached removed').click(); await open.click();
       await page.evaluate(() => { window.holdPreviewOpen = true; });
-      await row('Cached switch').click(); await open.click();
+      await showLibraryIndex(page); await row('Cached switch').click(); await open.click();
       assert.equal(await page.evaluate(() => window.openRequests.length),0);
       await page.evaluate(() => {
         const { owner } = window.previewHint;
@@ -1292,6 +1693,7 @@ try {
       await row('Cached removed').waitFor({state:'detached'});
       assert.equal(await page.evaluate(() => window.readLibraryCache().recent.some(p=>p.name==='Cached removed')),false);
       const library = page.locator('.lp-library');
+      await page.locator('#lp-tab-library').click();
       await library.locator('.lp-query').fill('');
       const label = (en, zh) => language === 'zh-cn' ? zh : en;
       const create = library.getByRole('button',{name:label('New project','新建项目'),exact:true});
@@ -1301,9 +1703,13 @@ try {
       await create.click(); await page.getByRole('dialog').waitFor(); await page.keyboard.press('Escape');
       await page.evaluate(()=>{window.selectedPaths=['/projects/Imported folder'];});
       await importProject.click();
-      if (hasAccountService) { await page.getByRole('option',{name:new RegExp(label('Local import','本地导入'))}).click(); }
-      await library.getByRole('heading',{name:'Imported folder',exact:true}).waitFor();
+      await page.locator('.lp-dialog').getByRole('button',{name:label('Add folder','添加文件夹')}).click();
+      await page.locator('.lp-dialog .lp-primary').click();
+      await page.locator('.lp-current-project',{hasText:'Imported folder'}).waitFor();
+      await browseImportedFolder(page, language, hasAccountService, 'Imported folder');
+      await page.locator('#lp-tab-library').click();
       assert.equal(await page.evaluate(()=>window.actions.findLast(([id])=>id==='studio.internalEditWorkspaceHistory')[1] === window.previewHint.owner),true);
+      await showLibraryIndex(page);
       await row(hasAccountService ? title : 'Account project').click();
       await library.getByRole('button',{name:label('Run project (IDE)','运行项目（IDE）'),exact:true}).click();
       await page.waitForFunction(()=>window.openRequests.length===2 && window.openRequests[1].studioProjectEntry);
@@ -1342,12 +1748,130 @@ try {
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'revealing the resident launchpad does not replay startup');
     if (resourcesOnly) {
       page.setDefaultTimeout(6000);
+      await page.addStyleTag({path:kernel+'src/vs/workbench/browser/media/style.css'});
+      const checkTyping = async (input, wrapper, value) => {
+        const surface = () => input.evaluate((node, wrapper) => [node, node.closest(wrapper)].map(field => {
+          const style = getComputedStyle(field);
+          return { outline:style.outlineStyle, shadow:style.boxShadow, border:style.border };
+        }),wrapper);
+        await input.evaluate(el=>el.blur());
+        const before = await surface();
+        await input.click();
+        await input.pressSequentially(value);
+        assert.ok(await input.evaluate(el=>el===document.activeElement && el.matches(':focus-visible')));
+        const after = await surface();
+        assert.deepEqual(after,before);
+        assert.ok(after.every(style=>style.outline==='none' && style.shadow==='none'));
+      };
       await page.evaluate(() => window.activateProjects());
+      await page.locator('#lp-tab-workbench').click();
+      await page.locator('.lp-chat-tree > p').waitFor({state:'hidden'});
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-home.png',proof))});
+      assert.equal(await page.locator('.lp-chat-rail :is(.lp-search-field,.lp-quick-filter,input)').count(),0);
+      assert.equal(await page.locator('.lp-titlebar .lp-command-center').count(),1);
+      await page.locator('.lp-workbench-home .lp-outline').click();
+      await page.locator('.quick-input-widget input').fill('/projects/Project 2');
+      await page.getByRole('option', {name:/Project 2/}).click();
+      const project = page.locator('.lp-chat-rail .lp-index-row').filter({hasText:'Project 2'}).first();
+      for (const sheet of ['roundedCorners', 'frostedGlass']) {
+        await page.addStyleTag({path:kernel+'src/vs/workbench/contrib/modernUI/browser/media/'+sheet+'.css'});
+      }
+      await page.addStyleTag({content:`:root {
+        --vscode-editorWidget-background:var(--vscode-sideBar-background);
+        --vscode-menu-background:var(--vscode-sideBar-background);
+        --vscode-widget-shadow:#0003; --vscode-shadow-lg:0 6px 20px #0003;
+        --vscode-cornerRadius-small:4px; --vscode-cornerRadius-large:8px; --vscode-strokeThickness:1px;
+        --vscode-editor-foreground:var(--vscode-foreground); --vscode-input-border:var(--vscode-panel-border);
+      }`});
+      await page.locator('.monaco-workbench').evaluate(root=>root.classList.add('modern-ui-frosted-glass'));
+      await project.hover();
+      await page.locator('.lp-workbench-tip:popover-open').waitFor();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-project-hover.png',proof))});
+      await project.click({button:'right'});
+      await page.getByRole('menu').waitFor();
+      await page.locator('.studio-workbench-menu .codicon-pin').first().waitFor();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-menu.png',proof))});
+      const menu = page.locator('.studio-workbench-menu.monaco-menu-container');
+      const checkSurface = async (surface, inner) => {
+        for (const glass of [true, false]) {
+          const geometry = await surface.evaluate((outer, {inner, glass}) => {
+            outer.closest('.monaco-workbench').classList.toggle('modern-ui-frosted-glass',glass);
+            const face = outer.querySelector(inner);
+            const layers = [outer, outer.querySelector(':scope > .monaco-scrollable-element'), face].filter(Boolean);
+            return {
+              extraWidth: outer.offsetWidth - face.offsetWidth,
+              extraHeight: outer.offsetHeight - face.offsetHeight,
+              radii: new Set(layers.map(el=>getComputedStyle(el).borderTopLeftRadius)).size,
+              shadows: layers.filter(el=>getComputedStyle(el).boxShadow!=='none').length,
+              glassBehindDialog: outer.matches('.dialog-shadow') && getComputedStyle(outer,'::before').content!=='none',
+            };
+          },{inner,glass});
+          assert.deepEqual(geometry,{extraWidth:0,extraHeight:0,radii:1,shadows:1,glassBehindDialog:false});
+        }
+        await page.locator('.monaco-workbench').evaluate(root=>root.classList.add('modern-ui-frosted-glass'));
+      };
+      await checkSurface(menu, '.monaco-menu');
+      await page.keyboard.press('Escape');
+      await page.locator('#lp-tab-library').click();
+      await page.locator('.lp-location .lp-current-page').getByText(language === 'zh-cn' ? '仓库' : 'Library').waitFor();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-library.png',proof))});
+      const librarySearch = page.locator('.lp-library .lp-query');
+      await checkTyping(librarySearch,'.lp-search-field','Project');
+      await librarySearch.fill('');
+      await page.locator('.lp-library-actions .lp-primary').click();
+      const creation = page.locator('.dialog-shadow:has(> .studio-create-dialog)');
+      await creation.waitFor();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-create-dialog.png',proof))});
+      await checkSurface(creation, '.studio-create-dialog');
+      await checkTyping(creation.locator('input[data-field="projectName"]'),'.monaco-inputbox','Example');
+      const viewport = page.viewportSize();
+      for (const width of [viewport.width, 375]) {
+        await page.setViewportSize({ ...viewport, width });
+        const [name, directory] = await creation.locator('.studio-create-field').evaluateAll(items => items.map(field => ({
+          label: field.querySelector('label').getBoundingClientRect(), input: field.querySelector('input').getBoundingClientRect(),
+        })));
+        assert.ok(directory.label.top >= name.input.bottom, 'the name input must not cover the parent folder label');
+        assert.equal(directory.input.height, name.input.height);
+        if (width === 375) await page.screenshot({path:fileURLToPath(new URL(stem+'-create-compact.png',proof))});
+      }
+      await page.setViewportSize(viewport);
+      await page.keyboard.press('Escape');
+      await creation.waitFor({state:'detached'});
+      await page.locator('.lp-library-actions .lp-outline').click();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-import.png',proof))});
+      await page.keyboard.press('Escape');
       await checkLaunchpadResources({ page, language, hasAccountService });
+      await page.evaluate(()=>window.addSearchProject());
+      const zh=language==='zh-cn', title=zh?'每周报告':'Weekly report';
+      await page.locator('.lp-chat-tree .lp-chat-link').filter({hasText:title}).first().waitFor();
+      const quick=page.locator('.quick-input-widget'), field=quick.locator('.quick-input-box input');
+      await page.locator('.lp-command-center').click();
+      await quick.getByText(zh?'快捷操作':'Quick actions',{exact:true}).waitFor();
+      await quick.getByText(zh?'新对话':'New conversation',{exact:true}).waitFor();
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-search.png',proof))});
+      await field.fill('stale');
+      await page.waitForFunction(()=>typeof window.releaseSearch==='function');
+      await field.fill(zh?'你好':'hello');
+      await page.evaluate(()=>window.releaseSearch());
+      const record=quick.getByRole('option').filter({hasText:title});
+      await record.getByText(zh?'你好 · 会议记录已整理':'hello · Meeting notes',{exact:true}).waitFor();
+      assert.equal(await quick.getByText(/stale/).count(),0);
+      assert.equal(await field.evaluate(el=>getComputedStyle(el.closest('.monaco-inputbox')).outlineStyle),'none');
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-message-match.png',proof))});
+      await page.setViewportSize({...viewport,width:375});
+      await page.locator('.lp-sidebar .lp-command-center').waitFor({state:'attached'});
+      await record.waitFor();
+      assert.ok(await quick.evaluate(node => node.getBoundingClientRect().right <= innerWidth && node.getBoundingClientRect().left >= 0));
+      await page.screenshot({path:fileURLToPath(new URL(stem+'-message-compact.png',proof))});
+      await page.setViewportSize(viewport);
+      await field.press('Enter');
+      await quick.waitFor({state:'hidden'});
+      await page.locator('.lp-index-projects .lp-chat-link[aria-current=true]').filter({hasText:title}).waitFor();
+      assert.equal(await page.locator('.lp-index-recent .lp-chat-link').filter({hasText:title}).getAttribute('aria-current'),'false');
       await page.evaluate(() => window.cleanup());
       assert.deepEqual(errors, []);
       await page.close();
-      console.log(`${stem}: resource labels, compact layout, keyboard focus and actions passed`);
+      console.log(`${stem}: persistent sidebar, drawer and About resources passed`);
       continue;
     }
     if (storeOnly) {
@@ -1363,7 +1887,7 @@ try {
     if (searchOnly) {
       page.setDefaultTimeout(6000);
       await page.evaluate(() => window.activateProjects());
-      await page.locator('.lp-index-row').getByText('Project 8', { exact: true }).waitFor();
+      await page.locator('.lp-library-index .lp-index-row').getByText('Project 8', { exact: true }).waitFor({state:'attached'});
       const screenshot = name => page.screenshot({ path: fileURLToPath(new URL(`${stem}-${name}.png`, proof)) });
       await checkLaunchpadSearch({ page, language, hasAccountService, screenshot });
       await checkProjectWindowActions(page, language, hasAccountService, screenshot);

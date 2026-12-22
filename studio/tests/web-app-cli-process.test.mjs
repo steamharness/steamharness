@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,9 +10,14 @@ const { registerWebAppProvider } = await import('../extensions/studio-workstatio
 const { WebAppConnectionError } = await import('../extensions/studio-workstation/src/web-app-errors.ts');
 const projectId = '00000000-0000-4000-8000-000000000001';
 const entries = [{ entryId: 'main', type: 'kanban', root: '.', name: 'Application', entry: 'dist/steamharness/build/main/index.html', webApp: { service: 'sample.app' } }];
-async function fixture(t, supported = true) {
+const roots = [];
+after(async () => {
+  // Windows keeps the working directory locked until the test's CLI has closed.
+  for (const root of roots) await rm(root, { recursive: true, force: true });
+});
+async function fixture(_t, supported = true) {
   const root = await mkdtemp(path.join(tmpdir(), 'studio-web-app-cli-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  roots.push(root);
   const cli = path.join(root, 'node_modules/@steamharness/cli'); await mkdir(cli, { recursive: true });
   await writeFile(path.join(root, 'package.json'), '{}');
   await writeFile(path.join(cli, 'package.json'), JSON.stringify({ name: '@steamharness/cli', version: '1.0.0', bin: { steamharness: 'cli.cjs' } }));

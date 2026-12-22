@@ -163,7 +163,7 @@ export class ProjectSidebar implements vscode.Disposable {
     this.getProjects = getProjects;
     this.mountProject = mount;
     const override = this.assistantOverride?.project;
-    this.builtin.set('assistant', { item: { id: 'assistant', title: override?.title ?? t('Project Assistant'), type: 'bot', builtin: true, visible: true }, viewId: 'studio.developerAssistant', provider: override ? {
+    this.builtin.set('assistant', { item: { id: 'assistant', title: override?.title ?? t('steamharness assistant'), type: 'bot', builtin: true, visible: true }, viewId: 'studio.developerAssistant', provider: override ? {
       resolveWebviewView: view => { view.title = override.title; this.bindSidebarProject(view, 'assistant', override); },
     } : assistant });
     this.started = true;

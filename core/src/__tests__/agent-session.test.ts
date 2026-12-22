@@ -175,6 +175,26 @@ test("restored failed responses never display unexecuted tool calls as running",
   assert.equal(items.filter(item => item.metadata?.partType === "tool").length, 0);
 });
 
+test("only live Plan prose streams as a single card, separate from reasoning, tools and failed output", () => {
+  const draft = ai.fauxAssistantMessage([ai.fauxThinking("Check"), ai.fauxText("# Scope"), ai.fauxText("\n\n1. Inspect")], { stopReason: "pending" });
+  const preview = (message: typeof draft) => projectSessionEntries([], message, "planning", [], [], "partial");
+  const items = preview(draft);
+  assert.equal(items.length, 2);
+  assert.equal(items[0]?.metadata?.partType, "reasoning");
+  assert.equal(items[1]?.content, "# Scope\n\n1. Inspect");
+  assert.equal(items[1]?.metadata?.plan, true);
+  assert.equal(items[1]?.metadata?.status, "running");
+  assert.ok(!projectSessionEntries([], draft, "build").some(item => item.metadata?.plan));
+  for (const message of [
+    ai.fauxAssistantMessage([ai.fauxThinking("Check")]),
+    ai.fauxAssistantMessage("  "),
+    ai.fauxAssistantMessage([ai.fauxText("Checking"), ai.fauxToolCall("ls", {})]),
+    ai.fauxAssistantMessage([ai.fauxText("Question"), ai.fauxToolCall("ask_user", {})]),
+    ai.fauxAssistantMessage("Incomplete", { stopReason: "error" }),
+    ai.fauxAssistantMessage("Stopped", { stopReason: "aborted" }),
+  ]) assert.ok(!preview(message).some(item => item.metadata?.plan));
+});
+
 test("durable turns restore one artifact card for each successful delivery receipt", () => {
   const artifact = { id: "ba_0123456789abcdef0123456789abcdef", name: "report.md", title: "Report", size: 6 };
   const result = (id: number, toolName: string, isError = false) => ({ id, kind: "pi.toolResult", model: [{

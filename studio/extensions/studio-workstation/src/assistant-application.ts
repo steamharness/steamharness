@@ -59,7 +59,7 @@ export async function prepareBuiltinApplication(options: BuiltinApplicationOptio
       }
     } catch { /* Only the independent assistant's installations are eligible. */ }
   }
-  if (!dependencies) { throw new Error(t("Standalone Assistant dependencies are missing. Install build-in-developer-assistant dependencies and build its CLI.")); }
+  if (!dependencies) { throw new Error(t("Standalone steamharness assistant dependencies are missing. Install build-in-developer-assistant dependencies and build its CLI.")); }
   const digest = createHash('sha256').update(JSON.stringify({ formatVersion: 1, ...dependencies }));
   const fingerprint = async (directory: string): Promise<void> => {
     for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {

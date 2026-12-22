@@ -104,7 +104,7 @@ description: "Release notes for CLI 0.2.0."
 - Changed long history titles to truncate automatically. {/* note: entry-71 */}
 - Changed screenshot activity cards to place text left and images right, stack on narrow screens and retain full-image previews. {/* note: entry-72 */}
 - Changed existing Workflow run views to show only results; entry and parameter forms appear when creating a run. {/* note: entry-73 */}
-- Changed CLI Web to place Project Assistant next to the workspace name with the running count on its right. {/* note: entry-74 */}
+- Changed CLI Web to place steamharness assistant next to the workspace name with the running count on its right. {/* note: entry-74 */}
 - Changed toolbar ordering to New conversation, project entry windows, then other actions. {/* note: entry-75 */}
 - Changed SteamHarness project artifact paths to use dist/steamharness/. {/* note: entry-76 */}
 - Changed release, lock, snapshot, staging and template ignore paths to match; uploads exclude tool caches and reports. {/* note: entry-77 */}
@@ -119,7 +119,7 @@ description: "Release notes for CLI 0.2.0."
 - Changed subagent row summaries to show elapsed time and tokens on the right, with status retained in icons/details. {/* note: entry-86 */}
 - Changed the latest response usage to include owned subagents in conversation totals. {/* note: entry-87 */}
 - Changed background timing/usage to update live, freeze timing on settlement or disconnection and avoid double-counting after reopening. {/* note: entry-88 */}
-- Changed Conversation, Workflow and assistant history to default to project/entry-isolated local SQLite. {/* note: entry-89 */}
+- Changed Conversation, Workflow and steamharness assistant history to default to project/entry-isolated local SQLite. {/* note: entry-89 */}
 - Changed window/crash coordination to use local file locks, with opt-in Server storage and no automatic migration or overwrite of old cloud/local records. {/* note: entry-90 */}
 - Changed startup checks to run silently, hiding the check area while checking or ready. {/* note: entry-91 */}
 - Changed Studio and standalone Conversation/Workflow/Kanban views to show guidance and rechecking only on failure. {/* note: entry-92 */}
@@ -259,7 +259,7 @@ description: "Release notes for CLI 0.2.0."
 - Fixed conversation error classification by origin: execution diagnostics go to Studio Trace and operation failures remain separate. {/* note: entry-223 */}
 - Fixed parameter, attachment and resource-opening errors to stay above the composer with dismissal that does not bypass validation. {/* note: entry-224 */}
 - Fixed resource cards to retain explicit project and entry targets. {/* note: entry-225 */}
-- Fixed previews to check the target entry, avoiding false project-unavailable errors for maps opened from the Assistant or another entry. {/* note: entry-226 */}
+- Fixed previews to check the target entry, avoiding false project-unavailable errors for maps opened from the steamharness assistant or another entry. {/* note: entry-226 */}
 - Fixed forced-exit shutdown to bound worker cleanup and release conversation locks. {/* note: entry-227 */}
 - Fixed queues to advance only after success; failure, Stop and timeouts retain input, and successful new explicit input can release the paused queue. {/* note: entry-228 */}
 - Fixed embedded configuration styles leaking into nested dialogs, restoring content/footer spacing for adding and editing models. {/* note: entry-229 */}

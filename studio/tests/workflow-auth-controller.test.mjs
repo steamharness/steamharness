@@ -262,6 +262,7 @@ test('launchpad settings reuse the account page without creating an editor or lo
   let current, opens = 0;
   f.vscode.commands.executeCommand = async (id, ...args) => {
     if (id === 'studio.internalCloseLaunchpadSettings') { current?.dispose(); current = undefined; return; }
+    if (id === 'studio.openSettings') return f.commands.get(id)(...args);
     if (id !== 'studio.internalShowLaunchpadSettings') return execute(id, ...args);
     assert.deepEqual(args, ['Settings']);
     if (current) return;
@@ -284,9 +285,16 @@ test('launchpad settings reuse the account page without creating an editor or lo
   assert.equal(current, first);
   assert.equal(section(first), 'general');
   await f.vscode.commands.executeCommand('studio.internalCloseLaunchpadSettings');
-  await f.commands.get('studio.openSettings')({ section: 'account' });
+  const module = { exports: {} };
+  runInNewContext(compiledUserSettings.outputFiles[0].text, { module, exports: module.exports, require: () => f.vscode });
+  const shortcut = key => module.exports.openProjectUserSettings({ type: 'workflow-user-settings', version: 1, key });
+  await shortcut('agent.permissionPolicy');
   await current.send({ type: 'ready' });
   assert.notEqual(current, first);
+  assert.equal(section(current), 'permissions');
+  await shortcut('agent.model');
+  assert.equal(section(current), 'models');
+  await f.commands.get('studio.openSettings')({ section: 'account' });
   assert.equal(section(current), 'account');
   await f.commands.get('studio.openSettings')({ section: 'about', target: 'user' });
   assert.equal(section(current), 'about');

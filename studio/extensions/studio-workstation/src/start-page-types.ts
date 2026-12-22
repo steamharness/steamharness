@@ -15,6 +15,7 @@ export interface CreatedProject {
 }
 export interface ProjectCreationInput {
   templateId: string; name: string; parentDirectory: string;
+  dependencyMode?: 'studio' | 'fixed' | 'npm';
 }
 export type ProjectCreationDialogResult = ProjectCreationInput;
 export interface ProjectCreationDialog {

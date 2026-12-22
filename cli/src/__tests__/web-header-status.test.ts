@@ -35,6 +35,60 @@ afterEach(() => {
   document.body.replaceChildren(); document.head.replaceChildren();
 });
 
+it('keeps the assistant on the project background with a distinct history menu in both themes', () => {
+  const app = renderPage('main');
+  const theme = document.createElement('style');
+  theme.textContent = readFileSync(path.join(import.meta.dirname, '../web/theme.css'), 'utf8');
+  document.head.append(theme);
+  const root = document.documentElement;
+  const menu = app.querySelector<HTMLElement>('#project-menu')!;
+  app.classList.add('menu-open');
+  menu.hidden = false;
+  try {
+    for (const mode of ['light', 'dark']) {
+      root.dataset.theme = mode;
+      const colors = getComputedStyle(root);
+      const main = colors.getPropertyValue('--vscode-editor-background').trim();
+      const side = colors.getPropertyValue('--vscode-sideBar-background').trim();
+      expect(main).toBe(mode === 'light' ? '#ffffff' : '#121314');
+      expect(side).toBe(mode === 'light' ? '#f8f8f8' : '#171819');
+      delete document.body.dataset.surface;
+      const project = getComputedStyle(document.body).background;
+      document.body.dataset.surface = 'assistant';
+      expect(getComputedStyle(document.body).background).toBe(project);
+      expect(getComputedStyle(menu).background).not.toBe(project);
+    }
+  } finally {
+    delete root.dataset.theme;
+    delete document.body.dataset.surface;
+  }
+});
+
+it('keeps text input focus quiet only inside Studio and its Bot panels', () => {
+  renderPage('main');
+  const field = document.createElement('input');
+  field.type = 'search';
+  document.body.append(field);
+  field.focus();
+  const outline = () => getComputedStyle(field).outline;
+  const standalone = outline();
+  expect(standalone).not.toBe('none');
+  try {
+    document.body.dataset.accountHost = 'true';
+    expect(outline()).toBe('none');
+    document.body.dataset.remoteViewer = 'true';
+    expect(outline()).toBe(standalone);
+    delete document.body.dataset.accountHost;
+    delete document.body.dataset.remoteViewer;
+    document.body.classList.add('studio-embedded-bot-panel');
+    expect(outline()).toBe('none');
+  } finally {
+    delete document.body.dataset.accountHost;
+    delete document.body.dataset.remoteViewer;
+    document.body.classList.remove('studio-embedded-bot-panel');
+  }
+});
+
 it('keeps the composer disabled until its first conversation state can preserve a draft', () => {
   const app = renderPage('main');
   expect(app.querySelector<HTMLTextAreaElement>('#message')!.disabled).toBe(true);
@@ -78,7 +132,7 @@ async function renderConversation() {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
   vi.stubGlobal('cancelAnimationFrame', () => {});
   document.body.innerHTML = '<div id="app"></div>'; await import('../web/ui/main');
-  const project: Project = { id: 'header', uri: 'studio-assistant:workspace', folderPath: '/assistant', name: 'Project Assistant', projectType: 'bot', fields: [], entrypoints: [],
+  const project: Project = { id: 'header', uri: 'studio-assistant:workspace', folderPath: '/assistant', name: 'steamharness assistant', projectType: 'bot', fields: [], entrypoints: [],
     entryId: 'main', aggregateName: 'Test', defaultEntry: 'main', entryRoot: '/assistant', entries: [],
     assistant: { workdir: '/workspace', roots: [{ uri: 'file:///workspace', folderPath: '/workspace', name: 'steamharness-lol' }] } };
   const sessions: ConversationSession[] = [
@@ -96,18 +150,18 @@ async function renderConversation() {
 it('groups the assistant name and running count beside the workspace while preserving the conversation title', async () => {
   const { project, sessions, emit } = await renderConversation();
   const identity = document.querySelector<HTMLElement>('#project-identity')!, counter = document.querySelector<HTMLElement>('#running-count')!;
-  expect(identity.textContent).toBe('steamharness-lol(Project Assistant)');
+  expect(identity.textContent).toBe('steamharness-lol(steamharness assistant)');
   expect(identity.title).toBe(identity.textContent); expect(identity.hidden).toBe(false);
   expect(identity.nextElementSibling).toBe(counter); expect(counter.textContent).toBe('2');
   expect(document.querySelector('#conversation-title')!.textContent).toBe('Find game information');
   expect(document.querySelector('.toolbar-actions')!.contains(counter)).toBe(false);
   const glyph = counter.firstElementChild;
   project.assistant!.roots[0].name = 'Another workspace'; sessions[1].activeRunId = undefined; emit();
-  expect(identity.textContent).toBe('Another workspace(Project Assistant)');
+  expect(identity.textContent).toBe('Another workspace(steamharness assistant)');
   expect(counter.textContent).toBe('1'); expect(counter.firstElementChild).toBe(glyph);
   sessions[0].activeRunId = undefined; emit(); expect(counter.hidden).toBe(true);
   sessions[0].messages = []; emit();
-  expect(identity.hidden).toBe(false); expect(identity.textContent).toBe('Another workspace(Project Assistant)');
+  expect(identity.hidden).toBe(false); expect(identity.textContent).toBe('Another workspace(steamharness assistant)');
   project.assistant = undefined; project.name = 'Regular Bot'; emit();
   expect(identity.hidden).toBe(true); expect(document.querySelector('#conversation-title')!.textContent).toBe('Regular Bot');
   sessions[0].messages = [{ id: 'new', role: 'user', content: 'New message' }]; emit();

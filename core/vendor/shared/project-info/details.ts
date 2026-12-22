@@ -49,7 +49,7 @@ export interface ProjectDetailSection {
 
 export interface ProjectRuntimeDependency {
 	name: 'steamharness' | '@steamharness/cli';
-	source: 'npm' | 'vendor' | 'archive' | 'local' | 'other' | 'undeclared';
+	source: 'studio' | 'npm' | 'vendor' | 'archive' | 'local' | 'other' | 'undeclared';
 	installed?: string;
 	linked?: true;
 	requested?: string;
@@ -93,9 +93,11 @@ interface EntryListOptions {
 	heading?: 'h2' | 'h4';
 	uri?: string;
 	openEntry?(entryId: string): void;
+	entryAction?(entry: ProjectDetailsEntry): HTMLElement | undefined;
 }
 
-interface ProjectDetailsOptions extends Pick<EntryListOptions, 'openEntry'> {
+interface ProjectDetailsOptions extends Pick<EntryListOptions, 'openEntry' | 'entryAction'> {
+	defaultEntry?: ProjectDetailsEntry;
 	title?: 'h1' | 'h3';
 	fallbackIcon?: string;
 	formatLabel?: string;
@@ -210,6 +212,7 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
 		const archive = dep.archive && 'version' in dep.archive ? dep.archive : undefined;
 		if (archive || dep.installed) { value.append(element(doc, 'code', '', archive?.version ?? dep.installed)); }
 		const state: string[] = [];
+		if (dep.source === 'studio') { state.push(t('Follow Studio', '跟随 Studio')); }
 		if (dep.source === 'vendor') { state.push(t('Studio bundle', 'Studio 自带')); }
 		if (dep.source === 'archive') { state.push(t('Local archive', '本地归档')); }
 		if (dep.source === 'local') { state.push(t('Local dependency', '本地依赖')); }
@@ -220,7 +223,7 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
 			state.push(dep.archive.error === 'missing' ? t('Archive missing', '归档缺失') : t('Archive unreadable', '归档无法读取'));
 		}
 		if (dep.requested && (!dep.installed || dep.matches === false)) { state.push(`${t('Declared', '声明版本')}: ${dep.requested}`); }
-		if (!dep.installed && dep.source !== 'undeclared') { state.push(t('Not installed in project', '项目内未安装')); }
+		if (!dep.installed && dep.source !== 'undeclared' && dep.source !== 'studio') { state.push(t('Not installed in project', '项目内未安装')); }
 		if (dep.installed && dep.archive) {
 			if (dep.matches === false) { state.push(`${t('Installed version differs', '已安装版本不一致')}: ${dep.installed}`); }
 			else if (!dep.linked) { state.push(t('Installed', '已安装')); }
@@ -289,8 +292,11 @@ export function renderProjectDetails(doc: Document, project: ProjectDetailsData,
 	if (options.runtimeDependencies) { page.append(options.runtimeDependencies); }
 	if (options.secondaryActions) { page.append(options.secondaryActions); }
 	if (options.usage) { page.append(options.usage); }
-	if (project.entries?.length) {
-		page.append(renderProjectEntryList(doc, project.entries, t, { uri: project.uri, openEntry: options.openEntry, heading: options.title === 'h3' ? 'h4' : 'h2' }));
+	const entries = project.entries?.length ? project.entries : options.defaultEntry && [options.defaultEntry];
+	if (entries) {
+		page.append(renderProjectEntryList(doc, entries, t, {
+			uri: project.uri, openEntry: options.openEntry, entryAction: options.entryAction, heading: options.title === 'h3' ? 'h4' : 'h2',
+		}));
 	}
 	for (const section of options.sections ?? []) {
 		if (!section.rows.length) { continue; }
@@ -311,17 +317,23 @@ export function renderProjectEntryList(doc: Document, entries: readonly ProjectD
 		identity.append(element(doc, 'strong', 'lp-entry-name', entry.name));
 		if (entry.primary) { identity.append(element(doc, 'small', 'lp-entry-default', t('Default', '默认入口'))); }
 		if (entry.avatarUrl?.startsWith('data:image/')) { row.append(projectDetailMark(doc, entry.avatarUrl, 'extensions')); }
-		row.append(identity, element(doc, 'small', 'lp-entry-type', typeLabel(entry.type, t)));
+		const controls = element(doc, 'span', 'lp-entry-controls');
+		controls.append(element(doc, 'small', 'lp-entry-type', typeLabel(entry.type, t)));
 		const openEntry = options.openEntry;
 		if (entry.available === false) {
-			row.append(element(doc, 'small', 'lp-entry-unavailable', t('Unavailable', '不可用')));
-		} else if (entryId && openEntry) {
-			const label = t('Open entry', '打开入口');
-			const button = projectDetailButton(doc, label, 'play', () => openEntry(entryId));
-			button.setAttribute('aria-label', `${label}: ${entry.name}`);
-			button.dataset.key = `entry:${options.uri}:${entryId}`;
-			row.append(button);
+			controls.append(element(doc, 'small', 'lp-entry-unavailable', t('Unavailable', '不可用')));
+		} else {
+			const action = options.entryAction?.(entry);
+			if (action) { controls.append(action); }
+			if (entryId && openEntry) {
+				const label = t('Open entry', '打开入口');
+				const button = projectDetailButton(doc, label, 'play', () => openEntry(entryId));
+				button.setAttribute('aria-label', `${label}: ${entry.name}`);
+				button.dataset.key = `entry:${options.uri}:${entryId}`;
+				controls.append(button);
+			}
 		}
+		row.append(identity, controls);
 		list.append(row);
 	}
 	section.append(element(doc, options.heading ?? 'h2', 'lp-entry-title', t('Project entries', '项目入口')), list);

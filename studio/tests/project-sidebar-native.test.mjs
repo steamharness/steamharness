@@ -11,7 +11,7 @@ const compile = async file => ts.transpileModule(await readFile(new URL(file, ro
 const [model, registration] = await Promise.all([compile('common/studioSidebar.ts'), compile('browser/parts/auxiliarybar/studioSidebarTabs.ts')]);
 const ids = values => Array.from(values, value => value.id);
 const tab = (id, icon = 'layout') => ({ id, viewId: `studio.${id}`, title: id, icon });
-const assistant = { ...tab('studio-assistant', 'steamharness-bot'), viewId: 'studio.developerAssistant', title: 'Project Assistant' };
+const assistant = { ...tab('studio-assistant', 'steamharness-bot'), viewId: 'studio.developerAssistant', title: 'steamharness assistant' };
 const board = tab('studio-sidebar.board'), bot = tab('studio-sidebar.bot', 'steamharness-bot');
 
 function fixture({ visible = true, saved, active, emptyContainer, whenRestored = Promise.resolve(), studio = true, assistantTitle = assistant.title } = {}) {
@@ -80,7 +80,7 @@ function fixture({ visible = true, saved, active, emptyContainer, whenRestored =
 test('Studio exposes the bundled Assistant before its extension registers a provider', async () => {
   const manifest = JSON.parse(await readFile(new URL('../extensions/studio-workstation/package.json', import.meta.url), 'utf8'));
   assert.ok(manifest.activationEvents.includes(`onView:${assistant.viewId}`));
-  for (const assistantTitle of ['Project Assistant', '小助手']) {
+  for (const assistantTitle of ['steamharness assistant', 'steamharness 助手']) {
     const f = fixture({ visible: false, assistantTitle });
     const container = f.containers.get(assistant.id);
     const [view] = f.views.get(assistant.id);

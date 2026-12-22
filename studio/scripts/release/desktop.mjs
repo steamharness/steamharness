@@ -8,7 +8,7 @@ import { hashFile, toolchainLock, verifyToolchain } from './toolchain.mjs';
 const repo = path.dirname(ROOT);
 const save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
 
-const workbenchFiles = ['dist', 'l10n', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json'];
+const workbenchFiles = ['dist', 'l10n', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json', 'node_modules/@steamharness/studio-types/index.js'];
 
 export function containsCredential(content) {
   // A parser's regex or a generator's empty PEM header is not key material.
@@ -32,7 +32,7 @@ export function verifyAssistantStoreTools(inventory, main, control) {
     const tools = main?.tools?.filter(tool => tool.name === `workflow-studio_${name}`);
     if (tools?.length !== 1 || !tools[0].enabled || tools[0].autoApprove !== autoApprove
       || control?.entrypoints?.filter(entry => entry.id === name).length !== 1) {
-      throw new Error(`Missing or misconfigured Assistant Store tool: ${name}`);
+      throw new Error(`Missing or misconfigured steamharness assistant Store tool: ${name}`);
     }
   }
 }

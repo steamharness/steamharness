@@ -70,6 +70,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     const secrets = [runtimeAuth?.accessToken ?? '', runtimeAuth?.aiAccessToken ?? '', ...(userSettings?.agent.models ?? []).flatMap(model => model.source === 'third-party' ? [model.apiKey] : [])];
     // Workers use the verified page identity, including after logout.
     const env: NodeJS.ProcessEnv = sanitizeWebWorkerEnvironment(process.env);
+    if (process.env.STEAMHARNESS_STUDIO_RUNTIME === '1') env.STEAMHARNESS_STUDIO_RUNTIME = '1';
     Object.assign(env, { STEAMHARNESS_RUNTIME_PLATFORM: 'cli',
       [STEAMHARNESS_RUNTIME_LOCALE_ENV]: locale(), STEAMHARNESS_LOCALE: locale(),
       STEAMHARNESS_SERVER_URL: runtimeAuth?.serverUrl ?? '', STEAMHARNESS_SERVER_ADMIN_KEY: runtimeAuth?.accessToken ?? '', STEAMHARNESS_SERVER_TOKEN: '',

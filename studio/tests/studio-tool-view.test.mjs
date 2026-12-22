@@ -28,6 +28,9 @@ function fixture(t) {
   }
   const node = () => ({ children: [], classList: { add() {} },
     appendChild(child) { this.insertBefore(child, null); },
+    append(...items) { for (const child of items) this.appendChild(child); },
+    replaceChildren(...items) { for (const child of [...this.children]) child.remove(); this.append(...items); },
+    remove() { if (this.parentNode) { this.parentNode.children.splice(this.parentNode.children.indexOf(this),1); this.parentNode = undefined; } },
     insertBefore(child, next) {
       if (child.parentNode) { child.parentNode.children.splice(child.parentNode.children.indexOf(child), 1); }
       const index = next ? this.children.indexOf(next) : this.children.length;
@@ -42,6 +45,8 @@ function fixture(t) {
     layout(size) { dimensions.push([this.orthogonalSize, size]); }, focus() {} };
   let Editor, Serializer;
   const common = { EditorInput, EditorPane, Dimension: { None: { width: 0, height: 0 } }, CancellationToken: { None: { isCancellationRequested: false } },
+    element: node, button: (text, glyph, run) => ({...node(), text, run}),
+    StudioLoading: class { update(title, status) { return {...node(), title, status}; } },
     Orientation: { VERTICAL: 1 }, EditorInputCapabilities: { Readonly: 1, Singleton: 2 },
     studioModeState: { state: { labels: { info: 'Project Information' } }, onDidChangeState: () => ({ dispose() {} }) },
     studioSteamToolDefinitions: [{ id: 'info', view: 'studio.projectInfo', icon: 'package' }, { id: 'terminal', view: 'terminal' }],
@@ -77,10 +82,26 @@ test('a delayed view resolution cannot attach after its native tab is hidden or 
   const f = fixture(t); let resolve;
   f.views.openView = () => new Promise(done => { resolve = done; });
   const opening = f.editor.setInput(f.input, {}, {}, f.token);
-  await new Promise(resolve => setImmediate(resolve)); f.editor.setVisible(false); resolve(f.view); await opening;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.host.children[0].children[0].title, f.input.getName());
+  f.editor.setVisible(false);
+  assert.equal(f.host.children.length, 0);
+  resolve(f.view); await opening;
   assert.equal(f.element.parentNode, f.parent);
   f.editor.setVisible(true); f.editor.clearInput(); resolve(f.view); await new Promise(resolve => setImmediate(resolve));
   assert.equal(f.element.parentNode, f.parent); assert.equal(f.view.headerVisible, true);
+});
+
+test('a tool that fails to attach offers retry and replaces the transition with its live view', async t => {
+  const f = fixture(t);
+  f.views.openView = async () => { throw Error('Not ready'); };
+  await f.editor.setInput(f.input, {}, {}, f.token);
+  const retry = f.host.children[0].children.at(-1);
+  assert.equal(retry.text, 'Retry');
+  f.views.openView = async () => f.view;
+  retry.run();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.host.children, [f.element]);
 });
 
 test('native tab serialization restores the retained view and rejects unknown or malformed tools', t => {

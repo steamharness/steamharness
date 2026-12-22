@@ -39,10 +39,10 @@ it('loads the dedicated assistant declaration instead of the workspace executor'
   const host = parseHostConfiguration({ type: 'configure', surface: 'assistant', assistant, assistantProjectDir });
   const storeTools = ['search_store_projects', 'get_store_project', 'get_store_status', 'download_store_project', 'update_store_project', 'publish_store_project']
     .map(name => ({ name: `workflow-studio_${name}` }));
-  const descriptor: Project = {entryId:"main",aggregateName:"Test aggregate",defaultEntry:"main",entryRoot:assistantProjectDir,entries:[{entryId:"main",name:"Main",type:'bot',root:".",entry:"index.ts"}], id: '364764e9-ef0e-4e86-9e56-77d0410e1723', uri: '', folderPath: assistantProjectDir, name: 'Project Assistant', projectType: 'bot',
+  const descriptor: Project = {entryId:"main",aggregateName:"Test aggregate",defaultEntry:"main",entryRoot:assistantProjectDir,entries:[{entryId:"main",name:"Main",type:'bot',root:".",entry:"index.ts"}], id: '364764e9-ef0e-4e86-9e56-77d0410e1723', uri: '', folderPath: assistantProjectDir, name: 'steamharness assistant', projectType: 'bot',
     fields: [{ name: 'permissionPolicy', type: 'string', defaultValue: 'auto' }], entrypoints: [],
     tools: [{ name: 'skill' }, { name: 'read' }, ...storeTools, { name: 'workflow-desktop_open_project' },
-      { name: 'workflow-studio_studio_state' }, { name: 'workflow-studio_get_entries' }, { name: 'workflow-studio_import_local_project' }, { name: 'workflow-studio_get_diagnostics' }, { name: 'workflow-studio_get_kanban_diagnostics' }, { name: 'workflow-studio_open_file' },
+      { name: 'workflow-studio_studio_state' }, { name: 'workflow-studio_get_entries' }, { name: 'workflow-studio_create_local_project' }, { name: 'workflow-studio_import_local_project' }, { name: 'workflow-studio_get_diagnostics' }, { name: 'workflow-studio_get_kanban_diagnostics' }, { name: 'workflow-studio_open_file' },
       { name: 'workflow-studio_set_theme' }, { name: 'workflow-studio_open_terminal' }, { name: 'workflow-studio_show_view' }, { name: 'unregistered_control' }],
   };
   const runtime = { available: true, inspect: vi.fn(async () => ({ projects: [descriptor], errors: [] })), dispose: vi.fn() } as unknown as Runtime;
@@ -51,7 +51,7 @@ it('loads the dedicated assistant declaration instead of the workspace executor'
   expect(result.assistantProtocolVersion).toBe(1);
   expect(result.projects[0]).toMatchObject({ id: '364764e9-ef0e-4e86-9e56-77d0410e1723', folderPath: assistantProjectDir, assistant, requiresLogin: false,
     fields: [{ name: 'permissionPolicy', defaultValue: 'auto' }], tools: [{ name: 'skill' }, { name: 'read' }, ...storeTools,
-      { name: 'workflow-studio_studio_state' }, { name: 'workflow-studio_get_entries' }, { name: 'workflow-studio_import_local_project' }, { name: 'workflow-studio_get_diagnostics' }, { name: 'workflow-studio_get_kanban_diagnostics' }, { name: 'workflow-studio_open_file' },
+      { name: 'workflow-studio_studio_state' }, { name: 'workflow-studio_get_entries' }, { name: 'workflow-studio_create_local_project' }, { name: 'workflow-studio_import_local_project' }, { name: 'workflow-studio_get_diagnostics' }, { name: 'workflow-studio_get_kanban_diagnostics' }, { name: 'workflow-studio_open_file' },
       { name: 'workflow-studio_set_theme' }, { name: 'workflow-studio_open_terminal' }, { name: 'workflow-studio_show_view' }],
   });
   expect(() => parseHostConfiguration({ type: 'configure', surface: 'assistant', assistant })).toThrow('dedicated assistant');

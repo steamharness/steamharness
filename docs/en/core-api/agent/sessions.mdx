@@ -20,7 +20,7 @@ Create the runtime with [createAgent](/en/core-api/create-agent). The sections b
 | `compaction` | `{ enabled?, reserveTokens?, keepRecentTokens?, backgroundTokens? }`. Check before every model request and compact at 90% of the context window by default. `reserveTokens` can reserve space earlier; `backgroundTokens` can start background compaction earlier. `enabled: false` disables automatic threshold and overflow recovery while retaining manual compaction. |
 | `planFork` | `initial`, `current`, or `asOf` (default): inherit the empty initial plan, current plan, or plan at the fork point. |
 
-The `subagent` tool lists the tools and model overrides available to children. Its schema omits `model` if no overrides are available. The built-in assistant's read-only children can use `skill` to page through bundled guides but cannot run shell commands or edit files.
+The `subagent` tool lists the tools and model overrides available to children. Its schema omits `model` if no overrides are available. The built-in steamharness assistant's read-only children can use `skill` to page through bundled guides but cannot run shell commands or edit files.
 
 To start an anonymous task, pass `task` and optionally `background`. Omit all result fields. By default, the child inherits the parent's model and credentials. If the tool rejects a model override, follow the error message and retry without `model`.
 

@@ -24,7 +24,7 @@ description: "提交命令、读取快照，并区分任务、轮次和会话用
 | `codeMode` | `{ memoryLimitBytes?, timeoutMs? }`，默认关闭；QuickJS worker 编排已有工具，默认 64 MiB / 300 秒，上限 256 MiB / 300 秒。 |
 | `environment` | `{ id, label, open(target, context) }`，由宿主提供的 `AgentExecutionEnv`；见下方远端环境边界。 |
 
-`subagent` 工具说明列出子 Agent 可用的工具和允许指定的模型。未配置可用模型时，参数中不提供 `model`。内置小助手的只读子 Agent 可用 `skill` 分页读取随包指南，不能执行 shell 命令或编辑文件。
+`subagent` 工具说明列出子 Agent 可用的工具和允许指定的模型。未配置可用模型时，参数中不提供 `model`。内置 steamharness 助手的只读子 Agent 可用 `skill` 分页读取随包指南，不能执行 shell 命令或编辑文件。
 
 启动匿名子任务时，传 `task` 和可选的 `background`，不要填写结果字段。默认继承父 Agent 的模型和凭据。指定的模型未获准时，按报错提示省略 `model` 重试。
 

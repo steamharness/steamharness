@@ -15,6 +15,7 @@ it('pauses for questions and plan revisions under Auto approve, then builds in t
   const directory = await mkdtemp(path.join(os.tmpdir(), 'bot-plan-approval-'));
   let app: Awaited<ReturnType<typeof startEntryWebServer>> | undefined;
   const calls: { tools: string[]; messages: string }[] = [];
+  const finishDraft: (() => void)[] = [];
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString());
@@ -25,6 +26,12 @@ it('pauses for questions and plan revisions under Auto approve, then builds in t
       : { content: ['First plan', 'Revised plan', 'Built', 'Follow-up', 'Another plan'][calls.length - 2] ?? 'Unexpected call' };
     const chunk = (delta: unknown, finish_reason: string | null) => `data: ${JSON.stringify({ id: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream' });
+    if ((calls.length === 2 || calls.length === 3) && delta.content) {
+      response.write(chunk({ role: 'assistant', content: delta.content.split(' ')[0] }, null));
+      await new Promise<void>(resolve => finishDraft.push(resolve));
+      response.end(chunk({ content: ' plan' }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n');
+      return;
+    }
     response.end(chunk({ role: 'assistant', ...delta }, null) + chunk({}, ask ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -62,11 +69,21 @@ it('pauses for questions and plan revisions under Auto approve, then builds in t
     const id = current().id;
     expect(plans()).toEqual([]);
     await resume({ question_1: 'source-folder' });
+    await expect.poll(() => plans(), { timeout: 12_000 }).toEqual(['First']);
+    expect(answer().pendingInput).toBeUndefined();
+    expect(answer().content).not.toContain('First');
+    expect(answer().items?.find(item => item.metadata?.plan)?.metadata?.status).toBe('running');
+    finishDraft[0]();
     await waiting('agent-plan-approval');
     expect(calls[1].messages).toContain('source-folder');
     expect(plans()).toEqual(['First plan']);
     const first = answer().pendingInput!.requestId;
     await resume({ decision: 'decline', instructions: 'Include tests' });
+    await expect.poll(() => plans(), { timeout: 12_000 }).toEqual(['First plan', 'Revised']);
+    expect(transcript().slice(-2)).toEqual([['user', 'Include tests'], ['assistant', 'Revised']]);
+    expect(answer().pendingInput).toBeUndefined();
+    expect(answer().content).not.toContain('Revised');
+    finishDraft[1]();
     await waiting('agent-plan-approval');
     expect(answer().pendingInput!.requestId).not.toBe(first);
     expect(calls[2].messages).toContain('Include tests');
@@ -101,6 +118,7 @@ it('pauses for questions and plan revisions under Auto approve, then builds in t
     expect(plans()).toEqual(['Another plan']);
     expect(calls).toHaveLength(6);
   } finally {
+    for (const finish of finishDraft) finish();
     await app?.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });
   }

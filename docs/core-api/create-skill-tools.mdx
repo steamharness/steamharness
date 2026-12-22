@@ -27,7 +27,7 @@ function createSkillTools(options: {
 | `directories` | `readonly string[]` | 技能根目录，按优先级排列。每个根目录的直接子目录若含 `SKILL.md`，就作为一个技能。多个根目录出现相同技能名时使用排在前面的那份。建议传入绝对路径。 |
 | `approve` | `(toolId, args) => Promise<void>` | 可选调用前置钩子；每次 `list` 和 `read` 都会调用，`toolId` 固定为 `skill`。可接入项目工具审批；抛错阻止调用，抛 `user_input_required` 暂停本轮等待审批。 |
 
-只扫描 `directories` 指定的根目录。小助手通过这里传入自身随包提供的技能目录；其它项目可以传入自己的目录。
+只扫描 `directories` 指定的根目录。steamharness 助手通过这里传入自身随包提供的技能目录；其它项目可以传入自己的目录。
 
 ## 技能是什么
 

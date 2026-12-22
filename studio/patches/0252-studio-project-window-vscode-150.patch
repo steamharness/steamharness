@@ -619,7 +619,7 @@ index e28b3b12410c5cbe5d5985a9b28a025944c1e216..61e4fe38fdae6b6114a556f9f1a59cb3
 -			} else {
 -				this.stateModel.setRuntimeValue(LayoutStateKeys.AUXILIARYBAR_HIDDEN, true);
 -			}
-+			// Studio's Assistant is registered by the extension host after layout restoration.
++			// Studio's steamharness assistant is registered by the extension host after layout restoration.
 +			this.state.initialization.views.containerToRestore.auxiliaryBar = this.storageService.get(AuxiliaryBarPart.activeViewSettingsKey,
 +				StorageScope.WORKSPACE, this.viewDescriptorService.getDefaultViewContainer(ViewContainerLocation.AuxiliaryBar)?.id ?? 'studio-assistant');
  		}

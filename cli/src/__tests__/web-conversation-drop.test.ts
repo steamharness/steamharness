@@ -461,6 +461,54 @@ it('previews a mixed browser selection without converting imported copies into m
   expect(JSON.stringify(f.requests('send').at(-1))).not.toContain('Notes');
 });
 
+it('offers keyboard editing and ordering for host-held messages but not for running or read-only inputs', async () => {
+  const f = await fixture('en', { ...project, conversation: { durable: { enabled: true }, inputQueue: { enabled: true } } });
+  const current = session('first');
+  current.queuedInputs = ['a', 'b'].map(id => ({ id, requestId: 'request-' + id, hostQueued: true, text: id, attachments: [], params: {}, createdAt: 1 }));
+  const refresh = (readOnly = false) => f.receive('first', readOnly, [structuredClone(current)]);
+  refresh();
+  const row = document.querySelector<HTMLElement>('.queued-input[data-id=a]')!;
+  const more = row.querySelector<HTMLButtonElement>('[aria-haspopup=menu]')!;
+  const key = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  expect(document.querySelector<HTMLElement>('.queue-heading')!.hidden).toBe(true);
+  expect(row.querySelector('.queue-send')?.textContent).toBe('Send now');
+  expect(row.querySelector('.queue-remove .codicon-trash')).not.toBeNull();
+  more.click();
+  expect(document.activeElement?.textContent).toBe('Edit queued message');
+  key('ArrowDown'); expect(document.activeElement?.textContent).toBe('Move down');
+  (document.activeElement as HTMLButtonElement).click();
+  expect(f.requests('queue-reorder')).toMatchObject([{ ids: ['b', 'a'] }]);
+  more.click(); key('Escape'); expect(document.activeElement).toBe(more);
+  more.click(); (document.activeElement as HTMLButtonElement).click();
+  expect(f.requests('queue-edit')).toMatchObject([{ id: 'a' }]);
+  current.queuePaused = true; refresh(true);
+  expect(document.querySelector<HTMLElement>('.queue-heading')!.hidden).toBe(false);
+  expect(more.disabled).toBe(true);
+  expect(row.querySelector<HTMLElement>('.queued-input-handle')!.draggable).toBe(false);
+  current.queuedInputs[0].hostQueued = false; refresh();
+  expect(more.hidden).toBe(true);
+  expect(row.querySelector<HTMLButtonElement>('.queue-send')!.disabled).toBe(false);
+  expect(document.querySelector('.queued-input-handle[draggable=true]')).toBeNull();
+});
+
+it('drops after the last queued input without moving a row dropped on itself or leaving a cancelled marker', async () => {
+  const f = await fixture();
+  const current = session('first');
+  current.queuedInputs = ['a', 'b', 'c'].map(id => ({ id, text: id, attachments: [], params: {}, createdAt: 1 }));
+  f.receive('first', false, [current]);
+  const [first, , last] = document.querySelectorAll<HTMLElement>('.queued-input');
+  const handle = first.querySelector<HTMLElement>('.queued-input-handle')!;
+  expect(handle.draggable).toBe(true);
+  const dataTransfer = transfer({ 'application/x-studio-queue': 'a' });
+  const drag = (target: HTMLElement, type: string) => target.dispatchEvent(Object.assign(
+    new MouseEvent(type, { clientY: 16, bubbles: true, cancelable: true }), { dataTransfer }));
+  drag(first, 'drop'); expect(f.requests('queue-reorder')).toHaveLength(0);
+  drag(last, 'dragover'); expect(last.dataset.drop).toBe('after');
+  drag(handle, 'dragend'); expect(last.dataset.drop).toBeUndefined();
+  drag(last, 'drop');
+  expect(f.requests('queue-reorder')).toMatchObject([{ ids: ['b', 'c', 'a'] }]);
+});
+
 it('shows non-interactive thumbnails before queued text, retaining them across snapshots and dropping broken previews', async () => {
   const f = await fixture();
   const current = session('first');

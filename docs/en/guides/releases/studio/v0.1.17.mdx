@@ -1,0 +1,33 @@
+---
+title: "Studio v0.1.17"
+---
+
+# Studio v0.1.17
+
+#### New Features
+
+- **Unified workbench**: the empty editor background, Start page, Bot, Workflow, Kanban and ordinary folders now share one entry point; switching projects immediately shows the target icon, name and progress, with a restorable Start tab. {/* note: studio-unified-workbench */}
+- **Bot workbench**: Bot conversations are embedded directly in the launchpad with account-scoped history, pinned chats, rename, delete, search, paging, archive and restore. Folder Bots group automatically under their project and show initial workspace guidance. {/* note: studio-bot-workbench */}
+- **Workflow and Kanban workbenches**: local workflows open directly in the launchpad for forms, runs and history; trusted Kanban entries open with recovered layout, recent runs and pinned records. {/* note: studio-workflow-kanban-workbench */}
+- **steamharness assistant**: the former assistant is renamed. It can query Studio, Store and project state in Plan mode, switch to Build after approval, create projects from Studio templates, import them into the library, preview new boards, and directly download, update, publish or submit Store projects. {/* note: studio-assistant-store-and-projects */}
+- **Store workflow**: embedded Store uses the Studio title bar for navigation; profile and code reviews can run in parallel, and after both pass the publisher confirms listing in the Console; Studio reminds the publisher when listing is ready. {/* note: studio-store-review-and-listing */}
+- **Ordinary-folder browsing**: Steam mode can browse ordinary folders with list and icon views, sorting, filtering, hidden-file controls, back/forward, breadcrumbs and right-hand previews, remembering the last mode and directory. {/* note: studio-steam-folder-browser */}
+- **Built-in Studio analysis**: a built-in Analysis page summarizes imported projects, live run state and histories with charts, trends, filters and CSV export. {/* note: studio-analysis-dashboard */}
+- **Unified search and history**: launchpad search covers projects, Bots, conversations, messages and runs; Bot and Workflow history use shared readable row markers with pinned records, recent runs and quiet filtering. {/* note: studio-unified-search-history */}
+
+#### Changed
+
+- In-app updates keep commit-based source identification, verification and installation while preserving user data and project files on Windows; the Windows development launcher can start Studio from source without administrator privileges. {/* note: studio-update-and-windows-dev-launch */}
+- Model and permission settings now open from visible workbench projects; menu and dialog shadows, input borders, sidebar alignment and the compact title bar match the launchpad, with consistent Steam/IDE tabs and tool-area behavior. {/* note: studio-workbench-polish */}
+- The launchpad opens on the home view when there is no task, with grouped project roots, pinned items and built-in projects; older conversations remain accessible and upgrades preserve projects and history. {/* note: studio-workbench-home-and-groups */}
+- The built-in steamharness assistant, restorable Start page and Trace panel share durable task state; Trace shows tasks, plans, records, usage, child conversations and forks, with scoped cancellation. {/* note: studio-durable-agent-trace */}
+- steamharness assistant defaults to Build, toggles with `/plan`, and shows Plan mode outside the composer; the input area, parameter controls and queued-message queue remain usable in narrow windows. {/* note: studio-plan-mode-and-controls */}
+- The installer bundles Core and CLI v0.2.21. See the [Core release notes](/en/guides/releases/core/v0.2.21/) and [CLI release notes](/en/guides/releases/cli/v0.2.21/). {/* note: studio-bundled-runtime-0-2-21 */}
+
+#### Fixed
+
+- Fixed Studio account history disappearing after rebuilds, background refresh marking a new browser session as signed out, and System AI service interruptions lacking an explanation in conversations. {/* note: studio-account-and-ai-recovery */}
+- Fixed folder Bots opening empty or losing their sidebar frame, multiple history rows appearing selected, and unrelated status badges showing; chat avatars use the source assistant avatar. {/* note: studio-folder-bot-and-sidebar-fixes */}
+- Fixed built-in IM blocking development startup, failing to reconnect after network loss or sleep, missing unread checks and clipping narrow sidebars; built-in IM now uses the current Studio Server default service and has an updated avatar. {/* note: studio-builtin-im-connection */}
+- Fixed embedded Store return paths, project title bars and light/dark backgrounds not matching the launchpad, with in-page back breadcrumbs kept only for older supported hosts. {/* note: studio-embedded-store-navigation */}
+- Fixed the settings sidebar not reaching the left edge, clipped text in narrow windows, incorrect tool-area width restoration and input focus outlines obscuring content. {/* note: studio-layout-fixes */}

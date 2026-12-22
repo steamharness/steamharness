@@ -296,6 +296,8 @@ export interface ConversationMessage {
   pendingInput?: InputRequest;
   resolvedInputs?: ResolvedInput[];
   submittingInput?: ResolvedInput;
+  /** Keep the submitted decision recoverable until the durable continuation is admitted. */
+  planHandoffId?: string;
   tokenUsage?: Report['tokenUsage'];
   report?: Report;
   /** Private local diagnostics. Strip from browser state and exports. */
@@ -377,9 +379,14 @@ export function compactionAccepted(session: ConversationSession, input: Conversa
     && receipt.status === 'accepted' && receipt.taskId !== undefined && receipt.submissionId === undefined);
 }
 
+export function planHandoffActive(session: ConversationSession): boolean {
+  return !!session.activeRunId && session.messages.some(message => message.runId === session.activeRunId && message.planHandoffId);
+}
+
 export function sessionRunning(session: ConversationSession): boolean {
   if (session.agentInterrupted || session.recoveryPaused) return false;
   if (!session.agent) return !!session.activeRunId;
+  if (planHandoffActive(session)) return true;
   const id = session.agentConversationId ?? session.agent.conversationId;
   const context = session.agent.contexts.find(context => context.conversationId === id);
   if (context?.foreground ?? (id === session.agent.conversationId ? session.agent.foreground
@@ -403,6 +410,18 @@ export const projectTypeLabels: Record<ProjectKind, string> = {
 
 export function projectParameters(project: Project, entrypointId?: string): Parameters {
   return project.entrypoints.find((entry) => entry.id === entrypointId) ?? project;
+}
+
+// Older Bot descriptors include empty and "off" choices. Keep the web picker,
+// restored drafts and submitted arguments on the same reasoning level.
+function isEffortSelector(field: Field): boolean {
+  return field.name === 'effort' && field.flag === '--effort' && field.type === 'string' && field.control === 'select'
+    && !field.multiple && !!field.options?.some(option => option.value === 'high');
+}
+
+export function projectParamOptions(field: Field, state?: ParamState) {
+  const options = state?.resolvedOptions ?? field.options ?? [];
+  return isEffortSelector(field) ? options.filter(option => option.value !== '' && option.value !== 'off') : options;
 }
 
 export function projectWithUserSettings(project: Project, settings: import('steamharness').UserSettings): Project {
@@ -431,6 +450,7 @@ export function projectParamEffectiveValue(field: Field, value?: ParamValue): Pa
 
 export function projectParamValue(field: Field, value: ParamValue = field.defaultValue ?? ''): ParamValue {
   if (field.userSetting && (field.userSetting.mode === 'fixed' || field.userSetting.key === 'agent.permissionPolicy' && value === 'inherit')) { return ''; }
+  if ((value === '' || value === 'off') && isEffortSelector(field)) return 'high';
   if (field.type === 'file' || field.control === 'audio' || !(field.multiple || field.control === 'checkboxes') || Array.isArray(value)) { return value; }
   if (!value.trim()) { return []; }
   try {
@@ -541,6 +561,14 @@ export function mergeProjectParamStates(states: Record<string, ParamState>, patc
     next[name] = { ...states[name], ...patch, options };
   }
   return next;
+}
+
+/** Older pending plans carried an approval default. Never use it as consent. */
+export function requirePlanDecision(request: InputRequest, values: Record<string, unknown>): void {
+  if (request.metadata?.type !== 'agent-plan-approval' || !request.params.some(field => field.name === 'decision')) return;
+  if (!Object.hasOwn(values, 'decision') || (values.decision !== 'approve' && values.decision !== 'decline')) {
+    throw new Error(t('Choose whether to execute or revise the plan.'));
+  }
 }
 
 export function resolvedProjectValues(fields: Field[], values: ParamValues): Record<string, unknown> {

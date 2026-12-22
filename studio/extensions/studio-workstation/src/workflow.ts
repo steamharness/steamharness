@@ -245,7 +245,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     signal?.throwIfAborted();
     if (!projectAvailable(project)) { restored?.dispose(); throw new Error('Workflow workspace is unavailable.'); }
     const panel = sidebar ?? restored ?? createProjectPanel(project, viewColumn, toolTab);
-    const loadingLabel = sidebar ? undefined : t('Loading project...');
+    const folderSidebar = !!project.folderBot && !!sidebar && !sidebar.viewType.startsWith('studio.launchpad');
+    const loadingLabel = !sidebar || folderSidebar ? t('Loading project...') : undefined;
     const controller = new AbortController();
     const abort = (): void => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
@@ -286,9 +287,9 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       sources = [project.folderPath, ...resourceProjects];
       assertNotUpgrading(sources);
       startingSources.set(controller, sources);
-      // Assistant protocol and host sharing follow the project scope, including editor tabs.
+      // steamharness assistant protocol and host sharing follow the project scope, including editor tabs.
       const start = () => launcher.start(project, project.assistant ? 'assistant' : 'editor', controller.signal, { resourceProjects, embedded: true });
-      session = await (sidebar ? vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: t("Starting SteamHarness Web") }, start) : start());
+      session = await (sidebar && !sidebar.viewType.startsWith('studio.launchpad') ? vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: t("Starting SteamHarness Web") }, start) : start());
       if (controller.signal.aborted || !projectAvailable(project)) {
         await session.close(); controller.signal.throwIfAborted(); throw new Error('Workflow workspace has closed.');
       }
@@ -345,11 +346,16 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     try {
       const localAddress = new URL(session.ready.url);
       const botChats = sidebar?.viewType === 'studio.launchpadBotChat';
-      if (botChats && session.ready.studioBotChatsVersion !== 1) {
+      const workflowWorkbench = sidebar?.viewType === 'studio.launchpadProjectRuns';
+      const workbenchVersion = workflowWorkbench ? session.ready.studioProjectWorkbenchVersion : session.ready.studioBotChatsVersion;
+      // Early v1 Workflow pages can select runs by ID but cannot return to the form from Studio.
+      const needsRunForm = workflowWorkbench && workbenchVersion === 1 && session.ready.studioProjectWorkbenchNewRun !== true;
+      if ((botChats || workflowWorkbench) && (workbenchVersion !== 1 || needsRunForm)) {
         const ready = session.ready;
-        if (!launcher.startLegacyLocalFrame || ready.studioBotChatsVersion !== undefined || ready.studioDetachProtocolVersion !== 1
-          || ready.projectAppearanceProtocolVersion !== 3 || !['0.2.20', '0.2.21'].includes(ready.installedCliVersion ?? '')) throw new ChatUpgradeRequired();
-        const adapter = await launcher.startLegacyLocalFrame(new URL(localAddress), { hideAccount: false, projectAppearance: false, botChat: true });
+        const legacy = workbenchVersion === undefined && ['0.2.20', '0.2.21'].includes(ready.installedCliVersion ?? '');
+        if (!launcher.startLegacyLocalFrame || !(legacy || needsRunForm) || ready.studioDetachProtocolVersion !== 1
+          || ready.projectAppearanceProtocolVersion !== 3) throw new ChatUpgradeRequired();
+        const adapter = await launcher.startLegacyLocalFrame(new URL(localAddress), { hideAccount: false, projectAppearance: false, botChat: botChats, workflowWorkbench });
         if (closed) { adapter.dispose(); throw new Error('Workflow workspace has closed.'); }
         listeners.push(adapter);
         chatPort = adapter.port; localAddress.port = String(chatPort);
@@ -579,7 +585,9 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           }, () => undefined);
         }
 
-        if (!sidebar && message?.type === 'workflow-user-settings' && message.version === 1) {
+        if (message?.type === 'workflow-user-settings' && message.version === 1) {
+          // AssistantViewProvider handles its own sidebar. Workbench projects share the panel route.
+          if (closed || !panel.visible || (sidebar && project.assistant && !chatPreview)) return;
           if (message.key === 'agent.model' && session.ready.projectAuthorizationProtocolVersion !== 1) {
             void vscode.window.showWarningMessage(t('Update the project CLI to use Studio account or model access.'));
           }
@@ -621,7 +629,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const renderFrame = () => {
         previousAppearance = readAppearance();
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { botChats, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { botChats, workflowWorkbench, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;
@@ -668,6 +676,26 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
             if (exit?.stderr) output.appendLine(exit.stderr);
           }
         }));
+      if (folderSidebar) {
+        // Keep the sidebar's pending selection queued until the webview actually replaces its status page.
+        const loaded = Promise.race([ready.then(() => true), session.closed.then(() => false)]);
+        signal?.throwIfAborted();
+        signal?.addEventListener('abort', abort, { once: true });
+        const waitForFrame = async (ms: number) => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), ms); });
+          try { return await waitForStartup(Promise.race([loaded, timeout])); }
+          finally { clearTimeout(timer); }
+        };
+        try {
+          if (!await waitForFrame(5_000) && !closed) {
+            // A missed webview handoff only needs a fresh document, not another project process.
+            renderFrame();
+            await waitForFrame(15_000);
+          }
+          if (closed || !frameLoaded) throw new Error(t('The project entry could not be opened.'));
+        } finally { signal?.removeEventListener('abort', abort); }
+      }
       output.appendLine(`SteamHarness Web: ${projectDisplayName(project)}${session.ready.runtime ? `; Core ${session.ready.runtime.harnessVersion}; ${session.ready.runtime.harnessPath}` : ''}`);
       updateEntry(); return { dispose: close, closed: session.closed, openConversation, openBotPanel };
     } catch (error) {
@@ -796,6 +824,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   };
   void sidebar.start(assistant, () => provider.projects, mountBot);
   if (launcher.botChats) context.subscriptions.push(registerBotChatView(launcher, mountBot));
+  if (launcher.workflowWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'workflow'));
+  if (launcher.kanbanWorkbench) context.subscriptions.push(registerBotChatView(launcher, mountBot, 'kanban'));
   const mode = new StudioModeController(context, output, account.platform);
   const trace = new TraceView(context, openProject, output);
   const prepareProjectReplacement = async (uri: string, signal: AbortSignal, scope: ProjectReplacementScope): Promise<vscode.Disposable> => {
@@ -965,7 +995,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     vscode.window.registerWebviewPanelSerializer('studio.project', projectSerializer),
     vscode.window.registerWebviewPanelSerializer('studio.projectTool', projectSerializer),
     register('studio.internalHoldProjectReplacement', async (directory: string, signal: AbortSignal, fromAssistant?: boolean) => {
-      // The Assistant references the installation as a resource, but runs from its own built-in directory.
+      // The steamharness assistant references the installation as a resource, but runs from its own built-in directory.
       const keepAssistant = fromAssistant === true ? await launcher.localAssistantDirectory?.() : undefined;
       return prepareProjectReplacement(vscode.Uri.file(directory).toString(), signal, keepAssistant ? { keepAssistant } : 'project');
     }),

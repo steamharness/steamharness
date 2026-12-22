@@ -13,6 +13,8 @@ export interface WebReady {
   type: 'ready'; protocolVersion: number; hostProtocolVersion: number; url: string;
   assistantProtocolVersion?: number;
   studioBotChatsVersion?: number;
+  studioProjectWorkbenchVersion?: number;
+  studioProjectWorkbenchNewRun?: boolean;
   installedCliVersion?: string;
   studioDetachProtocolVersion?: number;
   localStorageVersion?: number;
@@ -36,6 +38,7 @@ export interface WebReady {
   botCredentialCaptureReceiptVersion?: number;
   botCredentialPreviewVersion?: number;
   workflowScheduleProtocolVersion?: number;
+  studioRuntimeRefreshVersion?: number;
   folderBotProfileVersion?: number;
   userSettingsProtocolVersion?: number;
   projectAuthorizationProtocolVersion?: number;
@@ -63,15 +66,18 @@ export interface WebSession {
   readModelRequest?(entryId: string, target: TraceModelRequestTarget): Promise<unknown>;
   hostTurn?(entryId: string, input: Record<string, unknown>): Promise<unknown>;
   retryWebApps?(): Promise<void>;
-  onWebAppError?(callback: (reason: WebAppFailureReason) => void): { dispose(): void };
+  onWebAppError?(callback: (reason: WebAppFailureReason, isCurrent: () => boolean) => void): { dispose(): void };
   reconnect?(): Promise<boolean>;
   onReconnect?(callback: () => void): { dispose(): void };
   onExit(callback: (exit?: WebSessionExit) => void): { dispose(): void };
 }
 export interface Launcher {
   available: boolean;
+  workflowWorkbench?: Launcher['botChats'];
+  kanbanWorkbench?: Launcher['botChats'];
   botChats?: {
-    list(owner: unknown, targets: import('./bot-management-target').TargetInput[]): Promise<unknown>;
+    search?(owner: unknown, query: unknown): Promise<unknown>;
+    list(owner: unknown, targets: import('./bot-management-target').TargetInput[], protectedIds?: string[]): Promise<unknown>;
     resolve(input: import('./bot-management-target').TargetInput & { owner: string | null }, inspect: Launcher['inspect'], signal: AbortSignal): Promise<{ project: Project; check(): Promise<boolean> } | undefined>;
   };
   runtimeDependencies?: {
@@ -84,7 +90,7 @@ export interface Launcher {
   projectCreationDirectory?: string;
   templates?(): Promise<StartTemplate[]>;
   validateProjectCreation?(input: ProjectCreationInput): Promise<void>;
-  createProject?(input: { templateId: string; name: string; parentDirectory: string }, signal?: AbortSignal): Promise<CreatedProject>;
+  createProject?(input: ProjectCreationInput, signal?: AbortSignal): Promise<CreatedProject>;
   openProjectSchedules?(project: Project, openRun: (id: string, liveUrl?: string) => Promise<void>): Promise<void>;
   requestServerProjectId?(directory: string, source: string, groupId: string | undefined, connection: Connection, signal: AbortSignal, assertCurrent: () => void, mode?: 'register' | 'independent'): Promise<string>;
   installDependencies?(directory: string, signal: AbortSignal, log: (message: string) => void): Promise<void>;
@@ -120,7 +126,7 @@ export interface Launcher {
   updateAnalysisProjects?(projects: Project[]): void;
   holdProjectReplacement?(directory: string, signal: AbortSignal, scope: import('./workflow-process-ipc').ProjectReplacementScope): Promise<{ dispose(): void }>;
   start(project: Project, surface: 'editor' | 'assistant', signal?: AbortSignal, options?: { resourceProjects?: string[]; embedded?: boolean; background?: boolean; backgroundBotCredentials?: BackgroundBotCredentialAccess }): Promise<WebSession>;
-  startLegacyLocalFrame?(origin: URL, options: { hideAccount: boolean; projectAppearance: boolean; botChat?: boolean }): Promise<{ port: number; dispose(): void }>;
+  startLegacyLocalFrame?(origin: URL, options: { hideAccount: boolean; projectAppearance: boolean; botChat?: boolean; workflowWorkbench?: boolean }): Promise<{ port: number; dispose(): void }>;
   cliEntry(projectDir: string): Promise<string>;
   dispose(): void;
 }

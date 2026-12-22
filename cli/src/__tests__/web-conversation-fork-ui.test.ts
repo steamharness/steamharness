@@ -72,6 +72,24 @@ it('keeps launchpad navigation external, follows another writer and flushes thro
   } finally { history.replaceState(null, '', '/'); }
 });
 
+it('reports Bot activity on flush even when the catalogue has not seen the run yet', async () => {
+  const parent = { postMessage: vi.fn() };
+  vi.stubGlobal('parent', parent);
+  history.replaceState(null, '', '?projectView=launchpad&studioBotChats=1');
+  try {
+    const f = await fixture({ readOnly: false });
+    const running = { ...f.sessions[0], activeRunId: 'private-run-id' };
+    f.emit({ ...f.state, running: true, sessions: [running, f.sessions[1]] });
+    window.dispatchEvent(new MessageEvent('message', { source: window.parent, data: {
+      type: 'workflow-host', botChat: { action: 'flush', requestId: 'receipt' },
+    } }));
+    expect(parent.postMessage).toHaveBeenCalledWith({ type: 'workflow-bot-chat', version: 1, id: 'source', busy: true, flushed: 'receipt' }, '*');
+    parent.postMessage.mockClear();
+    f.emit(f.state);
+    expect(parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-bot-chat', busy: false }), '*');
+  } finally { history.replaceState(null, '', '/'); }
+});
+
 it('applies explicit launchpad pins to the target history and keeps IM actions read-only', async () => {
   const parent = { postMessage: vi.fn() };
   vi.stubGlobal('parent', parent);

@@ -9,6 +9,30 @@ import { markdownHtml } from '../web/ui/ui';
 const outputs: ConversationOutput[] = [];
 afterEach(() => { for (const output of outputs.splice(0)) output.dispose(); document.body.replaceChildren(); });
 
+it('keeps streamed Bot equations together even when = and - look like Markdown blocks', () => {
+  const root = document.createElement('div');
+  const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image() {}, resource() {} });
+  outputs.push(output);
+  const render = (content: string) => output.update({ role: 'assistant', id: 'reply', status: 'running',
+    content: '', items: [{ id: 'answer', contentType: 'markdown', content }] }, 'p', 'main', 's', []);
+  const start = String.raw`### 3. \(\omega x_i\) 和 \(-\omega x_r\) 是从哪里来的
+GSSA 的微分性质是：
+\[
+\frac{d x_n}{dt}
+=
+\left\langle\frac{dx}{dt}\right\rangle_n
+- jn\omega x_n`;
+  render(start);
+  expect(root.querySelector('h1, ul')).toBeNull();
+  expect(root.textContent).toContain(String.raw`\frac{d x_n}{dt}`);
+  render(start + '\n\\]\n对基波 (n=1)：');
+  expect(root.querySelectorAll('h3 .katex')).toHaveLength(2);
+  expect(root.querySelector('h1, ul')).toBeNull();
+  expect(root.querySelectorAll('.katex-display math mfrac')).toHaveLength(2);
+  expect(root.querySelector('.katex-display math msub')).not.toBeNull();
+  expect(root.querySelector('p:last-child')?.textContent).toBe('对基波 (n=1)：');
+});
+
 const imagePart = { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' };
 function readImage(id: string, path: string, status = 'success', parts = [imagePart]): OutputItem {
   return { id, metadata: { kind: 'agent-part', partType: 'tool', status }, collapsed: true, contentType: 'json',
@@ -357,6 +381,30 @@ it('keeps session metadata out of the retry state and clears stale countdown too
   message.status = 'aborted';output.update(message,'p','main','c',[]);output.tick();
   expect(summary.title).not.toContain('in ');
   expect(summary.getAttribute('aria-label')).toBe(summary.textContent);
+});
+
+it('uses neutral Bot activity rows without dropping error details or changing Workflow output', () => {
+  initI18n({ preference: 'en' });
+  const items: OutputItem[] = [
+    { id: 'cmd', metadata: { kind: 'opencode-part', partType: 'tool' },
+      content: { tool: 'shell', input: { command: 'check files' }, status: 'failed', error: 'Exit code 1' } },
+    { id: 'next', metadata: { kind: 'agent-part', partType: 'tool' },
+      content: { tool: 'read', input: { path: 'notes.txt' }, status: 'running' } },
+  ];
+  for (const neutralActivities of [true, false]) {
+    const root = document.createElement('div');
+    const output = new ConversationOutput(root, { neutralActivities, copy() {}, plan() {}, file() {}, image() {}, resource() {} });
+    outputs.push(output);
+    output.update({ role: 'assistant', status: 'running', content: '', items }, 'p', 'main', 's', []);
+    expect(root.classList.contains('neutral-activities')).toBe(neutralActivities);
+    expect(root.querySelector('.activity-group-title')?.textContent).toContain(neutralActivities ? '1/2 items' : '0/2 items');
+    const row = root.querySelector<HTMLDetailsElement>('[data-item-id=cmd]')!;
+    expect(row.querySelector('summary')?.textContent).toBe(neutralActivities ? 'Ran check files' : 'Run failed check files');
+    expect(!!row.querySelector('.activity-state .codicon-error')).toBe(!neutralActivities);
+    row.open = true; row.dispatchEvent(new Event('toggle'));
+    expect(row.querySelector('.activity-error pre')?.textContent).toBe('Exit code 1');
+    expect(row.dataset.state).toBe('failed');
+  }
 });
 
 it('does not re-expose the unmasked error through an expanded agent activity', () => {

@@ -74,7 +74,9 @@ for (const language of ['en', 'zh-cn']) {
   });
 
   test(`same-name copies share a collapsible heading and retain their version, location and URI (${language})`, t => {
-    const pinned = [], f = fixture(t, language, { setPinned: project => pinned.push(project.uri) });
+    const pinned = [], f = fixture(t, language, {
+      setPinned: project => pinned.push(project.uri), inWorkbench: p => p.projectId === 'separate' || p.builtin,
+    });
     const name = 'test-bot';
     const copy = (path, version, distribution, more = {}) => f.project(path, { name, version, distribution, projectType: 'bot', ...more });
     const source = copy('dev/test-bot', '0.1.0', 'source', { projectId: 'original' });
@@ -120,7 +122,8 @@ for (const language of ['en', 'zh-cn']) {
     assert.equal(toggle().getAttribute('aria-expanded'), 'true');
     assert.equal(f.row(release).getAttribute('aria-current'), 'page');
     assert.equal(f.library.element.querySelector('.lp-detail-title').dataset.key, 'detail:' + release.uri);
-    f.library.element.querySelector('[data-key="back:group"]').click();
+    assert.equal(f.library.element.querySelector('[data-key="back:group"]'), null);
+    f.library.back();
     assert.equal(groupCards().length, 4);
     toggle().click();
     assert.equal(f.library.element.querySelector('[data-key="back:library"]'), null);
@@ -132,7 +135,7 @@ for (const language of ['en', 'zh-cn']) {
     search('v0.2.0'); assert.equal(names().length, 1); assert.ok(f.row(next).textContent.includes('v0.2.0'));
     search(''); assert.equal(toggle().getAttribute('aria-expanded'), 'false');
     const recent = [...f.library.element.querySelectorAll('.lp-recent .lp-library-card')];
-    assert.deepEqual(recent.map(card => card.dataset.key), rows.map(p => 'recent:' + p.uri));
+    assert.deepEqual(recent.map(card => card.dataset.key), [imported, builtIn].map(p => 'recent:' + p.uri));
     assert.match(recent.find(card => card.dataset.key.endsWith(imported.uri)).textContent, /v0.1.0.*test-bot-import/);
     const split = rows.map(p => p === next || p === release ? { ...p, pinnedAt: 1 } : p);
     f.library.update(split, [], true, '', undefined, [builtIn]);
@@ -214,7 +217,7 @@ for (const language of ['en', 'zh-cn']) {
     choose(release); assert.deepEqual(cards(), [installed.uri, pinned.uri]);
     el.querySelector('.lp-group .lp-library-card').click();
     assert.equal(el.querySelector('.lp-detail-title').dataset.key, 'detail:' + installed.uri);
-    el.querySelector('[data-key="back:group"]').click(); assert.equal(active(), release);
+    f.library.back(); assert.equal(active(), release);
     assert.equal(el.querySelector('.lp-group .lp-shelf-head small').textContent, '2');
     choose(store); assert.deepEqual(cards(), [listed.uri]);
     update({ ...listed, published: false }); assert.equal(active(), all); assert.equal(cards().length, 5);
@@ -330,37 +333,48 @@ for (const language of ['en', 'zh-cn']) {
     }
   });
 
-  test(`the header promotes the local Bot action only for the selected project (${language})`, async t => {
+  test(`the header promotes Workbench while folder Bot creation stays with the selected folder (${language})`, async t => {
     const stale = Promise.withResolvers(), current = Promise.withResolvers(), pending = Promise.withResolvers();
+    const joined = new Set();
     const calls = [], f = fixture(t, language, {
+      workbenchActions: project => [
+        { id: 'workbench', glyph: 'layout', label: 'Workbench', open: () => { joined.add(project.uri); f.library.refreshWorkbench(); } },
+        ...(joined.has(project.uri) ? [{ id: 'removeWorkbench', glyph: 'close', label: 'Remove', open: () => { joined.delete(project.uri); f.library.refreshWorkbench(); } }] : []),
+      ],
       detailActions: (project, source) => source === 'local' ? (project.name === 'Old' ? stale : current).promise : undefined,
       runDetailAction: (project, id) => { calls.push([project.uri, id]); return pending.promise; },
     });
-    const old = f.project('Old', { distribution: 'source' }), project = f.project('Current', { distribution: 'download' });
+    const old = f.project('Old', { distribution: 'source' }), project = f.project('Current', { artwork: {} });
     f.library.update([old, project], [], true, '');
     f.library.show(old.uri);
     f.library.show(project.uri);
     const header = f.library.element.querySelector('.lp-detail-actions');
-    const run = header.firstElementChild, more = header.lastElementChild;
+    const [workbench, run, more] = header.children;
     run.focus();
     stale.resolve([{ id: 'create-folder-bot', label: 'Stale' }]);
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual([...header.children], [run, more]);
+    assert.deepEqual([...header.children], [workbench, run, more]);
     const label = language === 'zh-cn' ? '用 Bot 打开…' : 'Open with Bot…';
     current.resolve([{ id: 'create-folder-bot', label }]);
     await new Promise(resolve => setImmediate(resolve));
-    const bot = header.querySelector('[data-detail-action="create-folder-bot"]');
-    assert.deepEqual([...header.children], [run, bot, more]);
-    assert.equal(run.textContent, language === 'zh-cn' ? '运行项目（Steam）' : 'Run project (Steam)');
+    const bot = f.library.element.querySelector('.lp-detail-secondary [data-detail-action="create-folder-bot"]');
+    assert.deepEqual([...header.children], [workbench, run, more]);
+    assert.ok(workbench.classList.contains('lp-primary'));
+    assert.ok(!run.classList.contains('lp-primary'));
     assert.equal(bot.textContent, label);
     assert.equal(f.window.document.activeElement, run);
-    assert.ok(f.library.element.querySelector('.lp-detail-secondary').hidden);
+    assert.ok(!f.library.element.querySelector('.lp-detail-secondary').hidden);
     bot.click(); bot.click();
     assert.ok(bot.disabled);
     assert.deepEqual(calls, [[project.uri, 'create-folder-bot']]);
     pending.resolve();
     await new Promise(resolve => setImmediate(resolve));
-    assert.ok(f.library.element.querySelector('.lp-detail-actions [data-detail-action="create-folder-bot"]:enabled'));
+    assert.ok(f.library.element.querySelector('.lp-detail-secondary [data-detail-action="create-folder-bot"]:enabled'));
+    f.library.element.querySelector('.lp-detail-actions .lp-primary').click();
+    assert.ok(joined.has(project.uri));
+    f.library.element.querySelector('[data-key^="removeWorkbench:"]').click();
+    assert.equal(joined.size, 0);
+    assert.equal(f.library.element.querySelector('[data-key^="removeWorkbench:"]'), null);
   });
 
   test(`folder Bot actions join the existing toolbar without moving focus (${language})`, async t => {

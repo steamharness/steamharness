@@ -8,9 +8,11 @@ export async function verifyWorkbenchPayload(extension, { createProjects = false
   const json = async file => JSON.parse(await readFile(path.join(extension, file), 'utf8'));
   const manifest = await json('package.json');
   const files = [manifest.main, manifest.browser, 'dist/extension.js', 'dist/project-templates.mjs', 'dist/project-template-versions.json',
+    'node_modules/@steamharness/studio-types/index.js',
     'package.nls.json', 'package.nls.zh-cn.json', path.posix.join(manifest.l10n, 'bundle.l10n.json'), path.posix.join(manifest.l10n, 'bundle.l10n.zh-cn.json'),
     'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs', 'dist/bot-management-worker.mjs',
     'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css',
+    'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css',
     'dist/document-preview/main.js', 'dist/document-preview/main.css', 'dist/developer-assistant/project/steamharness.release.json',
     'dist/analysis/steamharness.release.json'];
   for (const file of new Set(files)) {
@@ -29,6 +31,11 @@ export async function verifyWorkbenchPayload(extension, { createProjects = false
     const parentDirectory = await mkdtemp(path.join(tmpdir(), 'studio-payload-'));
     try {
       for (const template of templates) {
+        const follow = await bundle.createProjectFromTemplate({ name: template.id + '-studio', templateId: template.id, dependencyMode: 'studio', parentDirectory });
+        const pkg = JSON.parse(await readFile(path.join(follow.directory, 'package.json'), 'utf8'));
+        if (pkg.steamharnessRuntimeSource !== 'studio' || pkg.devDependencies?.steamharness || pkg.devDependencies?.['@steamharness/cli']) {
+          throw new Error(`Invalid Studio runtime template: ${template.id}`);
+        }
         const project = await bundle.createProjectFromTemplate({ name: template.id, templateId: template.id, versions, parentDirectory });
         const declaration = JSON.parse(await readFile(path.join(project.directory, 'steamharness.json'), 'utf8'));
         if (!declaration.entries.some(entry => entry.type === template.projectType && entry.entry === template.entryFile)) {

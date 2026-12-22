@@ -7,11 +7,11 @@ description: 生成、修改或迁移 steamharness Workflow、Bot 或 Kanban 项
 
 ## 核心流程
 
-1. 将用户指定目录视为项目根目录；如果用户没有指定目录，使用当前工作目录。
+1. 先区分新建项目和修改已有项目。修改或新增入口时使用目标项目的原目录，不重新创建。steamharness 助手新建项目默认使用 `~/Documents/steamharness-projects/<项目名>`，不得使用 steamharness 助手的工作目录、`.steamharness` 账号数据目录或内置项目构建目录。
 2. 先明确项目类型。Workflow/Bot 继续确认输入、输出和运行语义；Kanban 确认静态产物目录、HTML 入口、画面、静态资源以及是否需要命名参数配置。
 3. 确认文案语言和国际化范围。生成项目默认采用简体中文的用户可见文案、示例数据、README、错误与页面 `lang`，且默认不创建翻译字典、locale 状态、语言切换、locale 检测或 i18n 依赖，也不自动声明 `multilingual` 或 `multiplatform`。仅当用户明确要求国际化或多语言支持时才适配：先确认默认语言、目标语言和切换方式，再复用项目既有国际化方案或选用成熟兼容方案，并将所有用户可见文本、ARIA 文案、错误及日期/数字格式纳入资源、回退和测试。用户仅提供英文名称、代码标识或单条英文文案不构成国际化请求。
 4. 需要选择 API、定位公开类型或寻找项目示例时，先读短索引 `references/task-map.md`，再按其指向读取详细契约；要改参数入口或控件（`kind` / `fields` / `control`），先读 `references/param-panels.md`。
-5. 新建 Workflow/Bot 时使用 `scripts/create_workflow.py`，生成 `.steamharnessignore`、`configuration.json` 和 TypeScript executor。Kanban 项目按现有构建工具维护 HTML 与静态资源。
+5. steamharness 助手新建任何类型的项目，都先通过 `workflow-studio_create_local_project` 创建最小模板，再在返回的 `projectDir` 内开发。多入口项目只按主入口创建一次，保留模板生成的 UUID 和依赖。详见下文「从 Studio 最小模板开始」。
 6. 如果项目已存在且被 Studio 降级为普通文件夹，完整读取 `references/project-repair.md`，再按当前授权根目录修复并验证声明。
 7. 新建 Workflow、Bot 或 Kanban 项目时，默认设置项目和入口头像，不必等用户提出。脚手架生成的头像只是占位，按项目用途选择图标和配色。预览、导入或交付前回读清单，确认头像已写入且图标清晰可辨。
 8. 所有项目运行 `steamharness structure <project-dir>`；只有 Workflow/Bot 才运行 json/run 或 runtime smoke。运行历史默认保存在宿主应用数据目录；独立 SDK 默认使用 `~/.steamharness/runtime/<projectId>/<entryId>/`。可重建缓存使用聚合根 `dist/steamharness/cache/`，报告使用 `dist/steamharness/reports/`。不得读写其它项目的历史和业务数据。structure 成功不等于宿主识别或真实运行成功。
@@ -19,7 +19,7 @@ description: 生成、修改或迁移 steamharness Workflow、Bot 或 Kanban 项
 
 ## 项目修复边界
 
-- 先读取系统提示词中的可信 `workspace_context`。只有 `roots` 列出的目录可写；`primaryTarget.kind: "folder"` 表示当前 run 只有普通文件夹能力，即使目录内存在 Workflow 声明，也不能据此自行扩大权限。
+- 先读取可信 `workspace_context` 和本轮权限。`workspace` 只能在登记的 `roots` 内写入，`read-only` 和 Plan 不写入。`auto` 下 `roots` 是默认工作目录，不是访问边界，可在宿主允许的项目目录操作。目录内的项目声明不授予权限。
 - 当前根看起来是被降级的 SteamHarness 项目时，先完成该根内可以独立验证的清单和源码迁移。需要其它项目配合时，继续完成不依赖外部根的部分，并明确报告已完成和未验证的环节，不要笼统声称项目已经修复。
 - 项目内已安装的旧版 `steamharness structure` 只能作为补充证据，不能覆盖本 skill 的当前 package 字段白名单。必须先直接校验当前 `entries` 与 `defaultEntry` 合同；旧 CLI 返回 `0` 也不能证明 Desktop 能重新识别项目。
 - API 语义以本 skill 为准。项目内 `node_modules/**/dist/**` 只是某个已安装版本的实现，不要从里面反推运行时 API，也不要把它的失败当成当前合同；本地 CLI 的结果与本文档冲突时，先按通道升级到同线最新的精确版本再复跑，而不是按旧实现改项目代码。
@@ -89,8 +89,8 @@ Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, c
 
 ## 依赖安装与环境
 
-- 小助手和其它开发 agent 处在开发者侧，运行在用户本机的项目目录里。依赖没装不是停下来的理由：先判断环境，再决定装还是停。
-- 环境可用要同时满足三件事：项目根在当前可写的 `roots` 内、`packageManager` 声明或现有 lockfile 指向的包管理器在 PATH 上可执行、安装确属当前任务必需（要跑项目已有的 `<manager> run build`、要执行 `steamharness structure`，或按核心流程第 7 步核对并固定 Core/CLI 精确版本）。三条都满足就直接执行安装一次，不必等用户明确要求：先用一句话说明要装什么、为什么，装完把原先被卡住的检查复跑一遍。
+- steamharness 助手和其它开发 agent 处在开发者侧，运行在用户本机的项目目录里。依赖没装不是停下来的理由：先判断环境，再决定装还是停。
+- 安装前确认本轮权限允许写入目标项目，包管理器可用，且确实需要安装才能构建或验证。满足条件后说明原因，在返回的 `projectDir` 中按项目声明安装一次并重跑检查。保留 Studio 模板选定的依赖，不因项目位于 Documents 下就切回 steamharness 助手目录。
 - 安装只补「缺」，不动「依赖图」：只运行 `<manager> install`，并优先使用与现有 lockfile 对齐的不可变模式（`pnpm install --frozen-lockfile`、`npm ci`、`yarn install --immutable` 或等价形式）。不得 `add`、`remove`、`update` 或 `upgrade` 任何依赖，不得修改 `package.json` 里的依赖版本，不得创建或改写 `build` 脚本——这些是设计决策，必须先问用户。只有当不可变模式因为 lockfile 与 `package.json` 不一致而失败时，才退回普通安装让包管理器补齐 lockfile，并在结论里说明 lockfile 变了什么。
 - 环境不满足时不要绕路：没有可用包管理器、无网络、目录只读或运行在不可写的宿主沙箱里时，保留真实错误，说明哪一步、哪个版本没有验证，不要改用其它 registry、手工下载 tarball、往 `node_modules` 里塞包，也不要为了绕开缺失的依赖去改项目源码。
 
@@ -102,7 +102,7 @@ Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, c
 ## Kanban 项目
 
 - Kanban 注册项的 `root` 和 `entry` 必须是使用 `/` 语义的安全相对路径，禁止绝对路径、盘符、上级目录和越界链接。`entry` 指向构建产物 `.html`，iframe 资源限定在其产物目录内。
-- Vue、React、Vite 等构建工具由项目开发者维护，SteamHarness Desktop/Server 宿主不会自动安装依赖、运行构建或连接 dev server。使用本 skill 修改框架源码时，小助手或其它开发 agent 属于开发者侧：如果 `package.json` 已定义非 watch 的一次性 `build` 脚本，完成源码修改后必须执行该脚本，使注册的 `root` / `entry` 与源码一致；依赖缺失时按「依赖安装与环境」判断环境并补齐，而不是跳过构建。
+- Vue、React、Vite 等构建工具由项目开发者维护，SteamHarness Desktop/Server 宿主不会自动安装依赖、运行构建或连接 dev server。使用本 skill 修改框架源码时，steamharness 助手或其它开发 agent 属于开发者侧：如果 `package.json` 已定义非 watch 的一次性 `build` 脚本，完成源码修改后必须执行该脚本，使注册的 `root` / `entry` 与源码一致；依赖缺失时按「依赖安装与环境」判断环境并补齐，而不是跳过构建。
 - 执行构建前先读取脚本内容，优先使用 `packageManager` 声明的包管理器，否则按现有 lockfile 选择，并只运行现有的 `<manager> run build`。禁止启动 `dev`、`watch`、`serve`、HMR 或任何长期占用端口的任务；安装的许可条件与边界（只补缺、不改依赖图、不编造构建脚本）以「依赖安装与环境」为准。
 - 构建完成后必须确认聚合根下的 `<entry>` 存在，再运行 Kanban structure 检查。构建脚本缺失、依赖装不上、脚本实际是 watch 任务或构建失败时，保留真实错误并明确说明预览产物未更新，不能声称预览已经更新；直接修改产物目录内静态文件时不需要额外构建。
 - 项目需要单独选择子 Agent 模型时，声明 `control: "agent-model"` 的非敏感单字符串字段，空值跟随、非空保存已有模型条目 ID；用 `session.subagents.modelConfiguration` 绑定并复用现有 AI 模型列表。首版所有子 Agent 共用一个选择，不另建凭据表单或多选。
@@ -116,7 +116,7 @@ Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, c
 - 参数项目使用 `{ "version": 1, "params": [...] }`。字段直接复用 executor 参数定义，支持 string、number、boolean、positional、file、枚举和多选；file 必须使用平台文件引用，页面不能读取本地绝对路径。
 - `configuration.json` 只承载同一页面的视图或行为配置，例如标题、主题、过滤条件和显示模式。任务、卡片、记录等页面业务数据应在页面中提供相应操作；不要把业务列表编码成逗号分隔 textarea。
 - 页面通过 `window.steamHarnessKanban.getConfiguration()` 读取 `{ id, name, params }`，并监听 `steamharness:kanban-configuration-change` 的 `CustomEvent.detail` 实时重绘。配置切换时 iframe 不会重新加载；异步读取旧配置数据时使用请求代次，禁止旧响应覆盖新配置。
-- 用户需要 Agent 查询或操作页面时，通过 `window.steamHarnessKanban.methods.register({ name, description, inputSchema, readOnly? }, handler)` 注册业务白名单方法，保存返回的注销函数并在卸载时调用。handler 接收 JSON 对象与 `{ signal, configuration, presentation }`，自行校验业务参数并返回 JSON；检查取消信号，配置 ID 变化后按新配置重新注册。不要依靠全局函数名、模拟按钮或自建消息协议。Desktop 小助手先用 `steamharness-kanban_kanban_methods` 的 `action: "list"` 发现方法和具体实例，再用该实例的 `instanceId`、`configurationId`、`method`、`args` 调用；主区、Dock、对话卡片独立，不能因项目 ID 相同而误控其它预览。超时后先查询状态，禁止自动重试相对缩放、平移或写入。此 capability 需要已启用的 Desktop 本地宿主桥，独立 CLI/Server 和托管 Web 不具备页面连接；详细限制见 API 参考。
+- 用户需要 Agent 查询或操作页面时，通过 `window.steamHarnessKanban.methods.register({ name, description, inputSchema, readOnly? }, handler)` 注册业务白名单方法，保存返回的注销函数并在卸载时调用。handler 接收 JSON 对象与 `{ signal, configuration, presentation }`，自行校验业务参数并返回 JSON；检查取消信号，配置 ID 变化后按新配置重新注册。不要依靠全局函数名、模拟按钮或自建消息协议。steamharness 助手先用 `steamharness-kanban_kanban_methods` 的 `action: "list"` 发现方法和具体实例，再用该实例的 `instanceId`、`configurationId`、`method`、`args` 调用；主区、Dock、对话卡片独立，不能因项目 ID 相同而误控其它预览。超时后先查询状态，禁止自动重试相对缩放、平移或写入。此 capability 需要已启用的 Desktop 本地宿主桥，独立 CLI/Server 和托管 Web 不具备页面连接；详细限制见 API 参考。
 - 页面需要持久业务数据时，由项目自行定义可用的存储方案，并在 README 中说明保存、隔离和失败行为。预览 iframe 使用 `allow-scripts` sandbox，无法直接访问浏览器 `localStorage`。
 - Bridge 调用必须处理 Promise reject。聚合 Workflow 调用 120 秒超时；直接打开 `index.html` 时 Bridge 不存在，仍应提供明确的只读状态，不能因此阻塞首屏。
 - HTML、CSS、JS、图片和字体必须使用产物目录内相对路径，不能通过 `..` 读取源码或项目元数据。ES module、动态 import、WASM 和 `fetch()` 可以读取宿主自动续期的短期预览 capability 下的同源产物，页面不应缓存或解析 capability URL；页面运行在 `sandbox="allow-scripts"` 和离线 CSP 下，不能请求公网、父页面 DOM、Node/preload、弹窗、下载或顶层导航。
@@ -138,12 +138,12 @@ Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, c
 - 日期参数使用 `type: "string"` 和 `control: "date" | "time" | "datetime" | "date-range"`；固定格式分别为 `YYYY-MM-DD`、`HH:mm:ss`、本地 `YYYY-MM-DDTHH:mm:ss` 和闭区间 `YYYY-MM-DD/YYYY-MM-DD`。只放在主字段或 Auxiliary，不用于 Quick，不声明 `options` 或 `multiple: true`，也不通过 resolver 返回 option 补丁。无效值会阻止宿主提交，生成 workflow 时应给出合法默认值或保留空值。
 - 高频枚举参数放进 `kind: "quick"` 的 `fields`，并用 `summary` 显式指定摘要字段；每个 Quick 声明产生一个独立入口，组内字段使用 `control: "select" | "radio" | "checkboxes"`。同一个 Quick 内可放多个字段，多个 Quick 按声明顺序排列，重置只影响本组。业务输入从 `createInput({ paramValues })` 读取结构化单值或多选数组。
 - 偶尔修改的字段放进 `kind: "auxiliary"` 的 `fields`；每个 Auxiliary 是一个可收缩面板，允许声明多个。Bot 中单击轮换的模式声明为 `kind: "mode"`，要求至少两个 `options`，名称可以是任意稳定字段名。完整呈现及限制见 `references/param-panels.md`。
-- Bot 的 `/` 菜单使用 `kind: "slash"`，声明 `name`、`flag` 和 `type: "string" | "boolean"`，不写 `control`、`panel` 或 `multiple`。单选使用 `options`，选项 `command` 默认取 `value`；boolean 的参数级 `command` 默认取 `name`，选择后切换开关。命令在项目内唯一且匹配 `/^[a-z][a-z0-9_-]*$/`，选择只更新参数并消费命令文字，不发送消息。输入框外底部文字使用静态 `conversation.footer`，每项二选一 `{ text, localizedText? }` 或 `{ param }`，可加 `when: { param, value }`；内容为纯文字。小助手默认 Build，以 `/plan` 切换并按条件显示 Plan 模式提示，不增加专用宿主判断。
+- Bot 的 `/` 菜单使用 `kind: "slash"`，声明 `name`、`flag` 和 `type: "string" | "boolean"`，不写 `control`、`panel` 或 `multiple`。单选使用 `options`，选项 `command` 默认取 `value`；boolean 的参数级 `command` 默认取 `name`，选择后切换开关。命令在项目内唯一且匹配 `/^[a-z][a-z0-9_-]*$/`，选择只更新参数并消费命令文字，不发送消息。输入框外底部文字使用静态 `conversation.footer`，每项二选一 `{ text, localizedText? }` 或 `{ param }`，可加 `when: { param, value }`；内容为纯文字。steamharness 助手默认 Build，以 `/plan` 切换并按条件显示 Plan 模式提示，不增加专用宿主判断。
 - 需要参数互斥或联动时，定义无写入副作用、幂等的 `resolveParams({ draftText, paramValues, trigger })`，返回值、可见性、禁用状态、`resolvedOptions` 或 option 状态补丁；初始化以及 main、Advanced、Quick 的 Form 参数变化都会触发。互斥字段隐藏时必须同时返回 `{ visible: false, value: null }`，因为只隐藏不会清空旧值，旧值仍会进入 args。Raw 模式初始化补丁只更新对应已声明参数，其它 Raw 参数保持不变。`resolvedOptions` 数组替换静态选项，`null` 恢复静态选项。只有联动确实依赖主输入文本时，才在相关参数上声明 `resolveOnInput: true`；不要在该回调中写持久存储或文件。确需读取服务器动态目录时只能调用支持 `AbortSignal` 的只读 API，例如 `steamharness.getServerLLMCredentials({ signal: abortSignal })`。
 - 平台托管运行附件使用 `"file"` params。workflow 期望 file references 时，包含 `multiple`、`accept` 和 `format: "json"`，并在 `createInput` 中解析 JSON 字符串。
 - 同步维护对应 entrypoint（Bot 则为 executor）的 `params`、`createInput({ args })`、输入类型和 README 命令。
 - 用户输入节点的 `params` 是独立的等待表单，继续声明普通字段，不使用 executor 的 Auxiliary/Quick/Mode 分组。保持名称稳定，因为提交答案会存储在 `values[param.name]` 下。
-- Bot 的用户输入交互使用静态 `conversation.userInput`：`hideComposer` 默认 true，待回答期间隐藏主输入区，确认答案或停止后恢复并保留草稿，可设 false 保留输入区。答案影响参数时声明 `effects: [{ when: { type?, nodeName?, values? }, params: { ... } }]`，按请求 `metadata.type`、节点名和已确认的答案匹配，至少一个条件、多个条件须全部匹配；只更新已有参数，boolean 用字符串，后项覆盖前项。小助手批准计划关闭 `/plan` 也通过该通用声明实现，不在宿主中加入 Plan 特判。
+- Bot 的用户输入交互使用静态 `conversation.userInput`：`hideComposer` 默认 true，待回答期间隐藏主输入区，确认答案或停止后恢复并保留草稿，可设 false 保留输入区。答案影响参数时声明 `effects: [{ when: { type?, nodeName?, values? }, params: { ... } }]`，按请求 `metadata.type`、节点名和已确认的答案匹配，至少一个条件、多个条件须全部匹配；只更新已有参数，boolean 用字符串，后项覆盖前项。steamharness 助手批准计划关闭 `/plan` 也通过该通用声明实现，不在宿主中加入 Plan 特判。
 - Boolean params 为 true 时只追加 flag。Positional params 会追加到 argv，仍应包含稳定的 `flag` 供静态提取。
 - File params 追加 `flag` 加 file references JSON 字符串；在 workflow 内用 `steamharness.createFileInputNode(...)` 解析这些 references。
 
@@ -203,19 +203,19 @@ rg '<requestId>|postgres|database|storage' server/.data/logs/server.log
 <message-cli> <send-command> --markdown '**smoke test**'
 ```
 
-## 推荐 Scaffold
+## 从 Studio 最小模板开始
 
-```bash
-python <skill-dir>/scripts/create_workflow.py <workflow-name> --dir <target-dir> \
-  --project-type workflow \
-  --description "一句话描述" \
-  --prompt "默认文本"
-```
+1. 用 `tool_search` 查找 Studio Control 工具，调用 `workflow-studio_studio_state`，从 `projectCreation.templates` 中选择与主入口对应的最小模板。Workflow 用 `workflow-starter`，有工具的 Agent 用 `bot-starter`，直接调用模型用 `bot-llm`，看板用 `kanban-starter`。
+2. 调用 `workflow-studio_create_local_project`，例如 `{ "name": "reading-board", "templateId": "kanban-starter" }`。默认省略 `parentDirectory`。只有用户指定其它位置时才传已存在且有权限的绝对父目录，项目名不能是路径。
+3. 确认 `created: true`，使用返回的绝对路径 `projectDir` 编辑、准备依赖和验证。目录冲突时不覆盖；工具不可用、权限不足或模板加载失败时说明原因，不回退到手写骨架、Python 脚本或私有目录。Plan 和只读模式不创建项目。
+4. 预览或导入前用 `workflow-studio_get_entries` 核对 `projectDir`、`projectId` 和实际入口。只在用户要求导入时调用 `workflow-studio_import_local_project` 并确认 `imported: true`。
 
-生成文件：
+在 Studio 以外独立使用本技能时，`scripts/create_workflow.py` 可供手动生成 Workflow 或 Bot；不要将它用作 Studio 的备用创建路径。
+
+按模板和任务检查相关文件：
 
 - `steamharness.json`：项目 UUID、名称、版本、defaultEntry、显式 entries、projectCard、projectInfo；子入口仅在父 entries 登记后生效。
-- `package.json`：npm `name`、`version`、`type`、精确 Core/CLI dev dependency，以及必要时才加入的真实第三方依赖。
+- `package.json`：保留 Studio 模板提供的 Core/CLI 依赖，包括指向项目内归档的 `file:` 引用；按需添加第三方依赖。
 - `.steamharnessignore`：上传文件的唯一忽略规则；默认排除编译输出、缓存、报告、发行目录和临时文件。
 - `configuration.json`：为所有业务配置声明字段和安全默认值；无字段时使用空 fields。实际值不进入源码，由面板及 Studio Control 管理。
 - `interface.ts`：本地 `RunPayload`、`ExecutorResult`、输入类型、输出 payload 和输出结果类型。
@@ -238,7 +238,7 @@ python <skill-dir>/scripts/create_workflow.py <workflow-name> --dir <target-dir>
 
 ## 多 Bot 聚合工作台
 
-在本地 Studio 或 CLI Web 中，用 `window.steamHarnessKanban.bots.list()` 发现 Bot，`const client = await window.steamHarnessKanban.bots.get(entryId).open({ conversationId })` 连接会话。用 `client.mount(container, { mode: "conversation" })` 复用原生聊天，`workspace` 模式还显示会话列表。纯 API 模式只用客户端，不需要挂载。用 `client.subscribe()` 订阅状态，按 `requestId` 匹配回复。离开页面时调用 `client.dispose()`。审批和敏感输入交给原生界面，小助手资源卡片和 Server 静态预览保持只读。
+在本地 Studio 或 CLI Web 中，用 `window.steamHarnessKanban.bots.list()` 发现 Bot，`const client = await window.steamHarnessKanban.bots.get(entryId).open({ conversationId })` 连接会话。用 `client.mount(container, { mode: "conversation" })` 复用原生聊天，`workspace` 模式还显示会话列表。纯 API 模式只用客户端，不需要挂载。用 `client.subscribe()` 订阅状态，按 `requestId` 匹配回复。离开页面时调用 `client.dispose()`。审批和敏感输入交给原生界面，steamharness 助手资源卡片和 Server 静态预览保持只读。
 
 Kanban 调用业务 Workflow 使用 `entries.get(id).runEntrypoint`；业务发送可在 `open()` 时设置 `submit`。Workflow 用 `context.entries.conversations.get(id)` 复用已登记 Bot 的原生控制器和持久队列。业务身份从可信 `context.entries.caller` 与会话关联推导，不接受 sender 参数。提交立即返回持久回执，不另造 Agent 调度器或复制 Core 执行历史。需要重开后显式恢复时声明 `recovery: { enabled: true, startup: "manual" }`。详细接口与隔离要求见 API 参考。
 

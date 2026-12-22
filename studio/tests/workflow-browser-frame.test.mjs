@@ -10,6 +10,29 @@ const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/
 const module = { exports: {} };
 runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, URL, globalThis: { crypto: webcrypto } });
 
+test('only a Workflow Workbench frame may publish its own run, idle form and flush receipts', () => {
+  const id = webcrypto.randomUUID(), flushed = webcrypto.randomUUID(), origin = 'http://127.0.0.1:3000';
+  for (const workflowWorkbench of [true, false]) {
+    const html = module.exports.projectFrameHtml(`${origin}/entries/build/`, 'Workflow', 'file:///project', 'light', 'nonce', 'en',
+      undefined, undefined, false, false, true, undefined, { workflowWorkbench });
+    const posted = [];
+    const dom = new JSDOM(html, { runScripts: 'dangerously', url: 'https://studio.test/', beforeParse(window) {
+      window.acquireVsCodeApi = () => ({ postMessage: message => posted.push(message), setState() {} });
+    } });
+    try {
+      const frame = dom.window.document.querySelector('iframe'), url = new URL(frame.src);
+      assert.equal(url.searchParams.has('studioProjectWorkbench'), workflowWorkbench);
+      assert.equal(url.searchParams.has('studioBotChats'), false);
+      const send = (target, from = origin, source = frame.contentWindow) => dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source, origin: from,
+        data: { type: 'workflow-workbench', version: 1, id: target, busy: !!target, flushed, logs: 'private' } }));
+      send(id, 'https://other.test'); send(id, origin, dom.window); send('invalid'); send(undefined); send(id);
+      assert.deepEqual(posted.filter(m => m.type === 'workflow-workbench').map(m => ({ ...m })), workflowWorkbench ? [
+        { type: 'workflow-workbench', id: undefined, busy: false, flushed }, { type: 'workflow-workbench', id, busy: true, flushed },
+      ] : []);
+    } finally { dom.window.close(); }
+  }
+});
+
 test('launchpad only accepts conversation and draft receipts from the selected CLI frame', () => {
   const id = webcrypto.randomUUID(), flushed = webcrypto.randomUUID();
   for (const botChats of [true, false]) {
@@ -26,9 +49,9 @@ test('launchpad only accepts conversation and draft receipts from the selected C
       assert.equal(url.searchParams.has('studioBotChats'), botChats);
       assert.equal(url.searchParams.get('conversationId'), id);
       const send = (from, target) => dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source: frame.contentWindow, origin: from,
-        data: { type: 'workflow-bot-chat', version: 1, id: target, flushed, draft: 'private draft' } }));
+        data: { type: 'workflow-bot-chat', version: 1, id: target, busy: true, flushed, draft: 'private draft' } }));
       send('https://other.test', id); send(origin, 'invalid'); send(origin, id);
-      assert.deepEqual(posted.filter(row => row.type === 'workflow-bot-chat').map(row => ({ ...row })), botChats ? [{ type: 'workflow-bot-chat', id, flushed }] : []);
+      assert.deepEqual(posted.filter(row => row.type === 'workflow-bot-chat').map(row => ({ ...row })), botChats ? [{ type: 'workflow-bot-chat', id, busy: true, flushed }] : []);
     } finally { dom.window.close(); }
   }
 });

@@ -51,6 +51,9 @@
     }
   },
   "contributes": {
+    "typescriptServerPlugins": [
+      { "name": "@steamharness/studio-types", "enableForWorkspaceTypeScriptVersions": true }
+    ],
     "customEditors": [
       {
         "viewType": "studio.documentPreview",

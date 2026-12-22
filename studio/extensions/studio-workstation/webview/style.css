@@ -1,4 +1,5 @@
 @import './scrollbars.css';
+@import './text-inputs.css';
 
 :root { color-scheme: light dark; --border: var(--vscode-panel-border, #444); --muted: var(--vscode-descriptionForeground); }
 * { box-sizing: border-box; letter-spacing: 0; }
@@ -7,7 +8,7 @@ body { margin: 0; padding: 0; color: var(--vscode-editor-foreground); background
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; color: inherit; }
 button:disabled { cursor: default; opacity: .45; }
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+button:focus-visible, input[type=checkbox]:focus-visible, input[type=radio]:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 [hidden] { display: none !important; }
 #app { height: 100vh; display: grid; grid-template-areas: "toolbar" "main"; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
 #app.menu-open { grid-template-areas: "menu toolbar" "menu main"; grid-template-columns: 264px minmax(0, 1fr); }
@@ -16,7 +17,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .project-heading { min-width: 0; }
 #assistant-folder { display: block; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
 .assistant-welcome { padding: 20px 16px; color: var(--muted); }
-body[data-surface=assistant] { background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
 .project-icon { width: 24px; height: 24px; display: grid; place-items: center; flex-shrink: 0; color: var(--muted); }
 h1 { font-size: 14px; font-weight: 500; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-name { color: var(--muted); font-size: 10px; white-space: nowrap; }
@@ -236,9 +236,7 @@ main { grid-area: main; min-width: 0; min-height: 0; display: flex; flex-directi
 .composer-area { flex-shrink: 0; padding: 8px max(28px, calc((100% - 820px) / 2)) 14px; }
 .parameter-login { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; padding: 6px 0; border: none; background: transparent; color: var(--vscode-textLink-foreground); font-size: 12px; }
 .composer { border: 1px solid var(--vscode-input-border, var(--border)); border-radius: 24px; background: var(--vscode-input-background); overflow: hidden; box-shadow: 0 2px 8px #00000004; }
-.composer:focus-within { border-color: var(--vscode-focusBorder); }
 textarea { display: block; width: 100%; border: none; background: transparent; color: var(--vscode-input-foreground); padding: 17px 18px 6px; resize: none; min-height: 72px; max-height: 240px; line-height: 1.7; }
-textarea:focus-visible { outline: none; }
 textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 .composer-toolbar { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px 12px; }
 .run-options, .composer-actions { min-width: 0; display: flex; gap: 10px; align-items: center; }
@@ -290,7 +288,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
   .project-title { flex: 1; }
   .project-name { display: none; }
   .toolbar-actions { gap: 1px; }
-  .project-menu { max-height: min(220px, 36vh); padding-bottom: 6px; border-right: none; border-bottom: 1px solid var(--border); background: var(--vscode-editor-background); }
+  .project-menu { max-height: min(220px, 36vh); padding-bottom: 6px; border-right: none; border-bottom: 1px solid var(--border); }
   .menu-heading { min-height: 40px; padding: 6px 12px; font-size: 13px; }
   .project-menu .session { height: 34px; }
   .project-menu .all-history { padding: 6px 18px; }
@@ -310,3 +308,21 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
   .run-options select { max-width: 120px; }
   .param-action { max-width: 190px; }
 }
+
+/* Dialog shells in Studio-owned webviews. */
+body dialog[open] {
+  box-sizing: border-box;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+  border-radius: 20px;
+  color: var(--vscode-foreground);
+  background: color-mix(in srgb, var(--vscode-editor-background) 92%, var(--vscode-foreground));
+  box-shadow: 0 12px 48px #0003;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 28px);
+  user-select: text;
+}
+body dialog[open]::backdrop { background: #0004; }
+body dialog[open] :is(input:not([type=checkbox],[type=radio]), textarea, select) { border-radius: 9px; padding: 8px 10px; min-width: 0; }
+body dialog[open] button { border-radius: 8px; }
+body dialog[open] button.primary { color: var(--vscode-editor-background); background: var(--vscode-editor-foreground); }
+body dialog[open] :focus-visible:not(input:read-write,textarea) { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }

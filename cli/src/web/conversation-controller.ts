@@ -13,7 +13,7 @@ import {
   applyOutputChunk, outputText, validateProjectValues, projectParameters, projectParamArgs, projectParamValue, resolvedProjectValues, projectFormValue, sessionRunning, messageSettled, conversationModelName, conversationMessageRequestId, archivedConversation, compactionInput,
   type ConversationSession, type ConversationMessage, type ConversationQueuedInput, type ConversationDraftUpdate, type Attachment,
   type Project, type Runtime, type Run, type ParamValues,
-  type InputRequest, type ResolvedInput,
+  planHandoffActive, requirePlanDecision, type InputRequest, type ResolvedInput,
   type TimerRecord,
 } from './workflow-types';
 
@@ -45,7 +45,7 @@ function pendingAgentInput(turn: AgentSessionSnapshot['turns'][number]): boolean
 }
 function agentWorkActive(owner: ConversationSession): boolean {
   const agent = owner.agent;
-  return agent ? !!agent.tasks.length || agent.foreground || agent.turns.some(pendingAgentInput) : !!owner.activeRunId;
+  return agent ? !!agent.tasks.length || agent.foreground || agent.turns.some(pendingAgentInput) || planHandoffActive(owner) : !!owner.activeRunId;
 }
 function forkReferences<T>(value: T, result: ForkIsolation): T {
   const replacements = [...result.replacements].sort((a, b) => b.from.length - a.from.length);
@@ -136,6 +136,7 @@ export class ConversationController {
         if (this.clearLiveInput(message) && !message.pendingInput && ['waiting_for_input', 'running'].includes(message.status ?? '')) {
           message.status = 'aborted'; message.recovering = false; message.error = t("Run interrupted");
         }
+        if (message.planHandoffId && !message.cancelRequested && message.status === 'waiting_for_input') message.status = 'running';
         if (message.status === 'running') {
           if (interrupted) { message.status = 'aborted'; message.recovering = false; message.error = t('Run interrupted'); continue; }
           if (message.cancelRequested) { message.status = 'aborted'; message.pendingInput = undefined; }
@@ -514,8 +515,11 @@ export class ConversationController {
     this.assertCurrentEngine(entry);
     if (this.options.canRun && !this.options.canRun(entry)) throw new Error(t('This conversation is open or running in another window. You can read it here or start a new conversation.'));
     const resumeConfiguration = !!answer && !input.configurationSelection;
+    if (answer?.submittingInput?.request?.metadata?.type === 'agent-plan-approval' && this.project.conversation?.durable?.enabled) {
+      answer.planHandoffId = answer.submittingInput.requestId;
+    }
     const resumeAgent = !!answer && this.project.conversation?.durable?.enabled === true && !!entry.agent?.turns.length
-      && !answer.pendingInput && !answer.submittingInput;
+      && !answer.pendingInput && !answer.submittingInput && !answer.planHandoffId;
     const parameters = projectParameters(this.project, input.entrypointId);
     const args = projectParamArgs(parameters.fields, input.params, input.states);
     if (this.project.projectType === 'bot') {
@@ -552,11 +556,11 @@ export class ConversationController {
         ? [...entry.agentParameters.args, ...answer.args.slice(answer.args.indexOf('--message'))] : answer.args ?? args, runId: answer.runId,
       entrypointId: answer.entrypointId, toolPermissionPolicies: entry.toolPermissionPolicies,
       resolvedInputs: [...(answer.resolvedInputs ?? []), ...(answer.submittingInput ? [answer.submittingInput] : [])].map(({ resultCard: _display, ...receipt }) => receipt),
-      resumeAfterRequestId: answer.submittingInput?.requestId,
+      resumeAfterRequestId: answer.submittingInput?.requestId ?? answer.planHandoffId,
       agentCommands: this.sessions.filter(session => (session.agentOwnerId ?? session.id) === entry.id).flatMap(session => session.agentCommands ?? []),
     };
     const settled = entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && (turn.status === 'done' || turn.status === 'unanswered'));
-    if (!settled) { answer.status = 'running'; answer.error = undefined; delete answer.durationMs; }
+    if (!settled || answer.planHandoffId) { answer.status = 'running'; answer.error = undefined; delete answer.durationMs; }
     if (!answer.submittingInput) { answer.pendingInput = undefined; }
     entry.updatedAt = Date.now();
     entry.activeRunId = answer.runId;
@@ -653,7 +657,7 @@ export class ConversationController {
         }
         return;
       }
-      const primaryDone = entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && turn.status === 'done');
+      const primaryDone = !answer.planHandoffId && entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && turn.status === 'done');
       answer.report = report; answer.status = primaryDone && report.status !== 'waiting_for_input' && report.status !== 'failed' ? 'success' : report.status;
       // A durable owner can outlive many replies; its report measures the
       // worker lifetime, while each projected turn already owns its duration.
@@ -699,7 +703,7 @@ export class ConversationController {
         restart = !this.disposed && answer.recoveryAttempts <= 3;
         for (const session of this.sessions.filter(session => (session.agentOwnerId ?? session.id) === entry.id)) session.queuePaused = true;
         const settled = entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && (turn.status === 'done' || turn.status === 'unanswered'));
-        if (!historical && !settled) {
+        if (!historical && (!settled || answer.planHandoffId)) {
           answer.status = managed && !restart ? 'aborted' : this.disposed || restart ? 'running' : 'failed';
           answer.recovering = restart || !managed;
           answer.error = restart || this.disposed ? undefined : t("Run interrupted");
@@ -712,7 +716,7 @@ export class ConversationController {
       } else {
         answer.recovering = false;
         answer.error = error instanceof Error ? error.message : String(error);
-        const primaryDone = entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && turn.status === 'done');
+        const primaryDone = !answer.planHandoffId && entry.agent?.turns.some(turn => turn.requestId === answer.sessionRequestId && turn.status === 'done');
         answer.status = task.cancelled && primaryDone ? 'success' : task.cancelled ? 'aborted' : answer.submittingInput && pending ? 'waiting_for_input' : 'failed';
         if (task.cancelled && primaryDone) answer.error = undefined;
         if (answer.status === 'waiting_for_input') { answer.pendingInput = pending; }
@@ -741,7 +745,10 @@ export class ConversationController {
           ? { ...timer, status: 'cleared', endedAt: new Date().toISOString(), durationMs: Math.max(0, Date.now() - new Date(timer.startedAt).getTime()) }
           : timer);
       }
-      if (!historical && answer.status !== 'running' && !answer.recovering) delete answer.submittingInput;
+      if (!historical && answer.status !== 'running' && !answer.recovering) {
+        delete answer.submittingInput;
+        delete answer.planHandoffId;
+      }
       if (task.cancelled && answer.cancelRequested) {
         try {
           if (this.project.conversation?.recovery?.enabled) await this.runtime.cancelConversation(this.project, entry.id);
@@ -977,7 +984,6 @@ export class ConversationController {
         if (!restore && turn.mode !== 'report' && !turn.hiddenInput && oldTurn?.status !== turn.status && ['done', 'unanswered'].includes(turn.status)) {
           if (turn.status === 'done' && !entry.agentInterrupted) {
             delete entry.queuePaused;
-            queueMicrotask(() => this.drain(entry));
           } else entry.queuePaused = true;
         }
         if (turn.status === 'unanswered' && entry.agentInputs) delete entry.agentInputs[turn.requestId];
@@ -986,6 +992,11 @@ export class ConversationController {
         const continuation = anchors.find(message => turn.requestId === (message.agentAnchorRequestId ?? message.runId) || turn.requestId.startsWith(`${message.agentAnchorRequestId ?? message.runId}:`));
         const outputTurns = continuation ? turns.filter(part => (part.requestId === (continuation.agentAnchorRequestId ?? continuation.runId) || part.requestId.startsWith(`${continuation.agentAnchorRequestId ?? continuation.runId}:`)) && part.status !== 'queued' && (part.status !== 'unanswered' || part.entryId !== undefined)) : [turn];
         if (turn !== outputTurns.at(-1)) continue;
+        if (continuation?.planHandoffId) {
+          // A completed plan is not evidence that its approved Build or revision ran.
+          if (!outputTurns.some(part => part.requestId.endsWith(`:plan:${continuation.planHandoffId}`))) continue;
+          delete continuation.planHandoffId;
+        }
         let answer = continuation ?? entry.messages.find(message => message.role === 'assistant' && message.sessionRequestId === turn.requestId);
         if (continuation) continuation.sessionRequestId = turn.requestId;
         if (!answer && turn.mode !== 'steer') {
@@ -1060,6 +1071,9 @@ export class ConversationController {
         answer.items = [...outputTurns.flatMap(part => part.items), ...extras]; answer.content = outputText(answer.items);
         if (answer.pendingInput) answer.status = 'waiting_for_input';
       }
+      // An answer can commit one snapshot before its worker goes idle. Recheck
+      // the queue on the idle snapshot even when no turn changed status.
+      if (!restore && entry.queuedInputs?.length && !this.agentBusy(entry)) queueMicrotask(() => this.drain(entry));
       // Steered input joins an existing answer instead of creating a new one.
       // Keep its bubble before that answer as it streams, including when
       // repairing checkpoints that previously appended the bubble at the end.
@@ -1324,6 +1338,7 @@ export class ConversationController {
   private agentBusy(entry: ConversationSession): boolean {
     const owner = this.owner(entry), agent = owner.agent;
     if (!agent) return !!owner.activeRunId;
+    if (planHandoffActive(owner)) return true;
     const id = entry.agentConversationId ?? agent.conversationId;
     return (agent.contexts.find(context => context.conversationId === id)?.foreground ?? (id === agent.conversationId && agent.foreground))
       || agent.turns.some(turn => turn.conversationId === id && pendingAgentInput(turn)) || this.admitted(entry)
@@ -1398,15 +1413,16 @@ export class ConversationController {
       await this.runtime.cancelConversation(this.project, entry.id);
       // A confirmation checkpoint can outlive its worker. No callback remains to retire it after cancel.
       for (const session of stoppedSessions) for (const answer of session.messages) {
-        if (!answer.pendingInput && !answer.submittingInput && !answer.cancelRequested) continue;
-        delete answer.pendingInput; delete answer.submittingInput; delete answer.cancelRequested;
+        if (!answer.pendingInput && !answer.submittingInput && !answer.cancelRequested && !answer.planHandoffId) continue;
+        delete answer.pendingInput; delete answer.submittingInput; delete answer.cancelRequested; delete answer.planHandoffId;
         answer.status = 'aborted'; answer.error = t('Stopped'); answer.recovering = false;
         this.finishDuration(answer);
       }
       this.settleStoppedAgent(entry);
       this.changed(); await this.persist(); return;
     }
-    if (this.project.conversation?.durable?.enabled && entry.agent && (entry !== commandOwner || sessionRunning(entry)) && !entry.messages.some(message => message.pendingInput)) {
+    if (this.project.conversation?.durable?.enabled && entry.agent && (entry !== commandOwner || sessionRunning(entry))
+      && !planHandoffActive(commandOwner) && !entry.messages.some(message => message.pendingInput)) {
       const owner = this.owner(entry);
       let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -1444,7 +1460,7 @@ export class ConversationController {
           try { await this.persist(); }
           finally {
             if (this.project.conversation?.recovery?.enabled) await this.runtime.cancelConversation(this.project, entry.id);
-            delete answer.cancelRequested; delete answer.pendingInput; delete answer.submittingInput;
+            delete answer.cancelRequested; delete answer.pendingInput; delete answer.submittingInput; delete answer.planHandoffId;
           }
         } finally {
           delete entry.activeRunId; this.changed();
@@ -1586,6 +1602,7 @@ export class ConversationController {
     const live = isLiveInput(request);
     if (live ? !entry.activeRunId || entry.activeRunId !== answer.runId || !this.runtime.resolveLiveInput
         || this.tasks.get(entry.activeRunId)?.cancelled || !!answer.submittingInput : !!entry.activeRunId) return;
+    requirePlanDecision(request, values);
     const allowed = Object.fromEntries(request.params.map((field) => [field.name, values[field.name] ?? request.defaultValues?.[field.name] ?? field.defaultValue ?? '']));
     const form: ParamValues = Object.fromEntries(request.params.map((field) => [field.name, projectFormValue(field, allowed[field.name])]));
     const typedValues = resolvedProjectValues(request.params, form);
@@ -1598,7 +1615,12 @@ export class ConversationController {
       catch (error) { if (answer.submittingInput === resolved) delete answer.submittingInput; this.changed(); throw error; }
       return;
     }
-    this.start(entry, { id: messageId, text: '', params: {}, entrypointId: answer.entrypointId, attachments: [], createdAt: Date.now() }, answer);
+    try {
+      this.start(entry, { id: messageId, text: '', params: {}, entrypointId: answer.entrypointId, attachments: [], createdAt: Date.now() }, answer);
+    } catch (error) {
+      delete answer.submittingInput; delete answer.planHandoffId;
+      throw error;
+    }
     await this.persist();
   }
 

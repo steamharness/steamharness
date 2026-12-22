@@ -1,7 +1,8 @@
 {
+  "projectDependencyModes": { "default": "studio", "choices": ["studio", "fixed", "npm"] },
   "schemaVersion": 1,
   "systemModelProtocols": ["openai-responses", "openai-completion", "anthropic"],
-  "launchpadBotChats": { "manualMembership": true, "visibleConversations": 5 },
+  "launchpadWorkbench": { "types": ["bot", "workflow", "kanban", "folder"], "manualMembership": true, "autoJoinOnImport": true, "libraryWorkbenchActions": true, "folderBotChat": true, "folderBotGroupedHistory": true, "folderBotFirstOpenPrompt": true, "workbenchProjectPins": true, "inlinePicker": true, "commandCenterPicker": true, "workbenchSearch": ["projects", "chats", "messages", "runs"], "includeBuiltinsByDefault": true, "multiProjectExpansion": true, "conversationArchive": { "keepRecent": 30, "permanentCleanup": false }, "workflowRunArchive": { "keepRecent": 30, "permanentCleanup": false }, "visibleConversations": 5, "visibleRuns": 5, "historyPageSize": 5, "workflowNewRun": true, "exclusivePinnedHistory": true, "singleHistorySelection": true, "defaultHome": true, "firstRunHome": true, "workbenchHome": true, "workbenchHomeContextMenu": true, "workbenchBreadcrumbs": true, "titlebarDetailNavigation": true, "newTaskProjectPicker": true, "workbenchImport": true, "brandOpensHome": true, "persistentSidebar": true, "restoreSelection": true, "cachedStartup": true, "projectSwitchTransition": true, "standbyLimit": 2, "idlePageLimit": 3, "recentHistory": 10, "importReview": true, "steamFolderBrowser": true, "folderFileOperations": true, "folderExplorerMenu": true, "filePreview": true },
   "projectWindowActions": [
     "studio.library.open",
     "studio.library.openInNewWindow"
@@ -31,6 +32,7 @@
   ],
   "settings": [
     "account",
+    "archive",
     "models",
     "permissions",
     "remote-access",
@@ -55,6 +57,7 @@
   },
   "services": [
     "studio.steamAvailable",
+    "studio.project.create",
     "studio.project.import",
     "models",
     "system-ai",
@@ -71,7 +74,16 @@
     "folder-bots",
     "studio.launchpadBotChat",
     "studio.internalListBotChats",
+    "studio.internalSearchBotChats",
     "studio.internalBotChatPreview",
+    "studio.launchpadProjectRuns",
+    "studio.internalListProjectRuns",
+    "studio.internalArchiveProjectRuns",
+    "studio.internalProjectRunPreview",
+    "studio.launchpadKanban",
+    "studio.internalListKanbanBoards",
+    "studio.internalKanbanPreview",
+    "workflow-workbench",
     "workflow-bot-chat",
     "im",
     "social"
