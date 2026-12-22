@@ -21,6 +21,10 @@ If the model includes `byteOffset: 0` with a line range, `read` uses the line ra
 
 When the model calls `read`, `grep`, `find`, `ls`, `skill`, `tool_search`, `bot_files_list`, `memory_get` or `memory_search`, `limit: 0` selects the tool's default page size. It does not remove the limit.
 
+The tool is named `bash`, but it doesn't necessarily run Bash. When the local tool is enabled, the system prompt tells Agents and LLM Bots which OS, CPU architecture, and shell the execution host uses. With `session.environment`, the Agent skips these local hints for the remote environment.
+
+For directory listings, the prompt recommends the built-in `ls` tool when available. If you need a shell command, Windows defaults to `cmd.exe` (use `dir /a` to list files), unless `ComSpec` specifies another shell. macOS and Linux use `/bin/sh`.
+
 Local `bash` accepts `timeout` in milliseconds. Omit it or pass `0` for the default of 120 seconds. Output is bounded by UTF-8 bytes with an explicit truncation marker. Timeout and cancellation diagnostics remain visible. Redirect verbose commands to a file when you need the complete output.
 
 The built-in tools are `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `sleep` and `runtime_info`, plus `ask_user` in plan mode. The model uses `ask_user` to ask one or more questions, with optional choices, multiple selections or free text. The run pauses for the answer and continues the same plan. To add tools, use `extraTools` on a programmatic runtime, or [createAgentNode](/en/core-api/create-agent-node)'s `createTools` inside a workflow.

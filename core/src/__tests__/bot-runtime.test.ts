@@ -149,6 +149,12 @@ test("a durable owner uses each request's prepared directory for its tools and r
     assert.deepEqual(completed, ["first", "second"]);
     assert.match(requests[1]!, /prepared: second/);
     assert.match(requests[1]!, /policy for second/);
+    for (const request of requests) {
+      const prompt = ai.getCurrentSystemPrompt(JSON.parse(request).messages);
+      assert.equal(prompt.match(/Local execution host:/g)?.length, 1);
+      assert.ok(prompt.includes(`(${process.platform}, ${process.arch})`));
+      assert.doesNotMatch(prompt, /prefer the ls tool/i);
+    }
     assert.doesNotMatch(JSON.stringify(snapshot), /policy for second/);
   } finally { host.close(); await running; }
   assert.deepEqual(completed, ["first", "second"]);

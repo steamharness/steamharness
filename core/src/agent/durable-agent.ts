@@ -34,6 +34,7 @@ import { createAssistantErrorMessage, normalizeAssistantError, observeProviderTh
 import { AGENT_PROVIDER_MAX_RETRIES, providerRetryDelay, retryAgentConfigurationAccess } from "./provider-retry";
 import { agentSleepResult, agentSleepSeconds, waitForAgentSleep } from "./tools";
 import { withEnvironmentByteReads } from "./environment-read";
+import { localShellGuidance } from "./local-shell";
 import type { AgentSessionCommand, AgentSessionOptions, AgentSessionReceipt, AgentSessionSnapshot } from "./session-types";
 import { AgentRoleDoc } from "./subagents";
 import { BUILTIN_AGENT_SKILLS_PROMPT } from "./builtin-skills";
@@ -620,13 +621,17 @@ export class DurableAgent {
               }
             }
           }
+          // Match the current request's tools. A resumed session may run on a
+          // different host, so don't journal the local shell with the persona.
+          const shellGuidance = this.options.session?.environment ? undefined : localShellGuidance(current);
           const instanceGuidance = this.options.instanceGuidance;
-          if (instanceGuidance) {
+          if (instanceGuidance || shellGuidance) {
             const firstMessage = messages.findIndex(message => message.role !== "system");
             const index = firstMessage < 0 ? messages.length : firstMessage;
-            messages = [...messages.slice(0, index), { role: "system", content: instanceGuidance, timestamp: Date.now() }, ...messages.slice(index)];
+            messages = [...messages.slice(0, index), { role: "system", content: instanceGuidance ?? "", timestamp: Date.now(),
+              ...(shellGuidance && { sections: { "workflow-local-shell": shellGuidance } }) }, ...messages.slice(index)];
           }
-          if (replaced || toolsChanged || recalled || instanceGuidance) return { messages };
+          if (replaced || toolsChanged || recalled || instanceGuidance || shellGuidance) return { messages };
         },
       }), hook(ToolTask, {
         beforeTool: async (call, api, callContext) => {

@@ -132,6 +132,21 @@ for (const [apiKind, wire] of [["openai-responses", "openai-responses"], ["opena
   });
 }
 
+test("LLM Bots receive local shell guidance only when the shell is enabled", async t => {
+  const bodies: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    bodies.push(String(init?.body));
+    return llmSSE("openai-responses", "Done");
+  });
+  for (const enabled of [false, true]) {
+    const bot = defineBot({ engine: "llm", llm: { systemPrompt: "Project instructions" }, tools: [{ name: "bash", enabled }] });
+    await withProjectConfiguration(snapshot, () => bot.workflow.run(input("shell"), context("shell")));
+  }
+  assert.doesNotMatch(bodies[0]!, /Local execution host:/);
+  assert.match(bodies[1]!, /Project instructions.*Local execution host:/);
+  assert.ok(bodies[1]!.includes(`(${process.platform}, ${process.arch})`));
+});
+
 test("a Web LLM Bot shows an approved image read before its answer without adding tool output to later prompts", async t => {
   const directory = await mkdtemp(path.join(tmpdir(), "bot-web-image-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

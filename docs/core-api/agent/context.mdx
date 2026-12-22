@@ -21,6 +21,10 @@ description: "配置工具范围，保存上下文，并处理压缩、停止与
 
 模型调用 `read`、`grep`、`find`、`ls`、`skill`、`tool_search`、`bot_files_list`、`memory_get` 或 `memory_search` 时，`limit: 0` 使用该工具的默认上限，不会取消分页限制。
 
+`bash` 是工具名，命令不一定由 Bash 执行。启用本机 `bash` 工具后，Core 会在 Agent 和 LLM Bot 的系统提示词中写明执行机器的操作系统、处理器架构和 Shell。配置 `session.environment` 后，Agent 不会把本机信息当作远端环境。
+
+列目录时，提示词建议优先调用已启用的 `ls` 工具。需要执行 Shell 命令时，Windows 使用 `ComSpec` 指定的 Shell，默认是 `cmd.exe`（用 `dir /a` 列目录）。macOS 和 Linux 使用 `/bin/sh`。
+
 本机 `bash` 的 `timeout` 单位为毫秒，省略或传 `0` 时使用默认的 120 秒。输出按 UTF-8 字节限制并标记截断，超时或取消说明保留在尾部。需要完整日志时先重定向到文件再读取。
 
 内置工具包括 `read`、`write`、`edit`、`bash`、`grep`、`find`、`ls`、`sleep`、`runtime_info`，以及只在 plan 模式提供的 `ask_user`。模型用 `ask_user` 中途向用户提问，运行暂停等回答，回答后继续同一份计划；每次可问多题，每题可带选项、多选或自定义回答。添加工具时，编程式运行用 `extraTools`，workflow 节点用 [createAgentNode](/core-api/create-agent-node) 的 `createTools`。
