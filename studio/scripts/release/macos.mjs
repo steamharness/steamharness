@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOT, git, readJSON, run } from '../distribution.mjs';
 import { packProjectRuntime } from '../../../scripts/pack-project-runtime.mjs';
-import { stageDesktopRuntime, stageDesktopWorkbench, stageWebRuntime, verifyDesktopWorkbench, verifyWebRuntime, verifyRuntimeArchives } from './desktop.mjs';
+import { finalizeDesktopWorkbench, stageDesktopRuntime, stageDesktopWorkbench, stageWebRuntime, verifyDesktopWorkbench, verifyWebRuntime, verifyRuntimeArchives } from './desktop.mjs';
 import { hashFile, stageMacToolchain } from './toolchain.mjs';
 
 const repo = path.dirname(ROOT);
@@ -102,7 +102,7 @@ export async function packageMacOS(output) {
   }
   const bundle = path.join(ROOT, 'upstream/VSCode-darwin-arm64', `${product.nameLong}.app`);
   const app = path.join(bundle, 'Contents/Resources/app');
-  const components = await verifyDesktopWorkbench(app);
+  const components = await finalizeDesktopWorkbench(app);
   await stageWebRuntime(app, 'darwin-arm64');
   const productFile = path.join(app, 'product.json');
   const packagedProduct = await readJSON(productFile);

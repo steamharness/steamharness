@@ -1,14 +1,14 @@
 import { cp, lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ROOT, readJSON } from '../distribution.mjs';
-import { verifyWorkbenchPayload } from '../workbench-payload.mjs';
+import { installStudioTypes, verifyWorkbenchPayload } from '../workbench-payload.mjs';
 import { digest, readComponent, releaseCompiler, verifyInstalledIm } from '../im-component.mjs';
 import { hashFile, toolchainLock, verifyToolchain } from './toolchain.mjs';
 
 const repo = path.dirname(ROOT);
 const save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
 
-const workbenchFiles = ['dist', 'l10n', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json', 'node_modules/@steamharness/studio-types/index.js'];
+const workbenchFiles = ['dist', 'l10n', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json'];
 
 export function containsCredential(content) {
   // A parser's regex or a generator's empty PEM header is not key material.
@@ -45,6 +45,13 @@ export function verifyMarkdownContextMenu(inventory, manifest) {
       throw new Error(`Missing Studio Markdown menu command: ${id}`);
     }
   }
+}
+
+export async function finalizeDesktopWorkbench(app) {
+  // VS Code packages local extensions without node_modules. tsserver resolves
+  // this plugin from the installed extension, before we copy it to Studio Web.
+  await installStudioTypes(path.join(app, 'extensions/studio-workstation'));
+  return verifyDesktopWorkbench(app);
 }
 
 export async function verifyDesktopWorkbench(app) {

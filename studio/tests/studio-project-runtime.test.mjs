@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile, cp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { register } from 'tsx/esm/api';
 import { setTimeout as delay } from 'node:timers/promises';
+import { installStudioTypes } from '../scripts/workbench-payload.mjs';
 
 register();
 const { resolveProjectCli } = await import('../extensions/studio-workstation/src/workflow-cli-process.ts');
@@ -93,9 +94,7 @@ test('reopening a Studio project changes the host pair without installing packag
     assert.equal(await readFile(manifest, 'utf8'), contents);
     await assert.rejects(readFile(path.join(directory, 'node_modules')), { code: 'ENOENT' });
   }
-  const plugin = path.join(root, 'extension/node_modules/@steamharness/studio-types');
-  await mkdir(plugin, { recursive: true });
-  await cp('extensions/studio-workstation/runtime/studio-types.cjs', path.join(plugin, 'index.js'));
+  await installStudioTypes(path.join(root, 'extension'));
   const file = path.join(directory, 'index.ts');
   const requests = [
     ['open', { file, fileContent: 'import { sdk } from "steamharness";\nimport { bot } from "steamharness/agent";' }],
