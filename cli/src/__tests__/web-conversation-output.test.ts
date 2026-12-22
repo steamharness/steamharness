@@ -33,6 +33,37 @@ GSSA 的微分性质是：
   expect(root.querySelector('p:last-child')?.textContent).toBe('对基波 (n=1)：');
 });
 
+it('toggles read details from the filename and only opens the checked link in the reply', async () => {
+  const root = document.createElement('div'); document.body.append(root);
+  const path = vi.fn(), resource = vi.fn(), copy = vi.fn();
+  const output = new ConversationOutput(root, { copy, plan() {}, file() {}, image() {}, resource, path,
+    checkPaths: async paths => new Set(paths) }); outputs.push(output);
+  const file = 'src/example.js';
+  const read = (status: string): OutputItem => ({ id: 'read', collapsed: true, metadata: { kind: 'agent-part', partType: 'tool' },
+    content: { tool: 'read', status, input: { path: file }, output: status === 'success' ? 'export const value = 1;' : undefined } });
+  output.update({ role: 'assistant', content: '', status: 'running', items: [read('running')] }, 'p', 'main', 's', []);
+  output.update({ role: 'assistant', content: '', status: 'success', items: [read('success'),
+    { id: 'reply', contentType: 'markdown', content: 'See `src/example.js:42`' }] }, 'p', 'main', 's', []);
+
+  const row = root.querySelector<HTMLDetailsElement>('.agent-activity-item')!;
+  const title = row.querySelector<HTMLElement>('.activity-title')!;
+  expect(title.textContent).toContain(file);
+  expect(row.querySelector('summary :is(a, button)')).toBeNull();
+  expect(root.querySelector('.resource-card')).toBeNull();
+  title.click();
+  expect(row.open).toBe(true);
+  await vi.waitFor(() => expect(row.querySelector('.activity-body pre')?.textContent).toContain(file));
+  expect(row.querySelector('.activity-body a')).toBeNull();
+  row.querySelector<HTMLButtonElement>('.activity-section:last-child button')!.click();
+  expect(copy).toHaveBeenCalledWith('export const value = 1;', expect.any(HTMLButtonElement));
+  title.click();
+  expect(row.open).toBe(false);
+  expect(resource).not.toHaveBeenCalled();
+  expect(path).not.toHaveBeenCalled();
+  root.querySelector<HTMLAnchorElement>('.message-content a[href]')!.click();
+  expect(path).toHaveBeenCalledExactlyOnceWith({ path: file, line: 42 });
+});
+
 const imagePart = { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' };
 function readImage(id: string, path: string, status = 'success', parts = [imagePart]): OutputItem {
   return { id, metadata: { kind: 'agent-part', partType: 'tool', status }, collapsed: true, contentType: 'json',

@@ -219,10 +219,10 @@ export class ConversationOutput {
       } else if (view && display && entry.item && !activity && !entry.card && ringOutputContent(entry.item)) {
         if (changed) { display.update(entry.item); view.signature = signature; }
       } else if (view?.root instanceof HTMLDetailsElement && view.root.classList.contains('agent-activity-item') && activity && !activity.images) {
-        if (changed) { this.updateActivity(view.root, activity, entry.card); view.signature = signature; }
+        if (changed) { this.updateActivity(view.root, activity); view.signature = signature; }
       } else if (!view || changed) {
         const root = entry.answer ? this.answer(entry.answer, message.submittingInput?.requestId === entry.answer.requestId)
-          : entry.timer ? this.timer(entry.timer) : activity ? this.activity(activity, entry.key, entry.card) : entry.card ? this.card(entry.card, entry.item) : entry.item ? this.item(entry.item, files) : this.markdown(entry.text ?? '', files);
+          : entry.timer ? this.timer(entry.timer) : activity ? this.activity(activity, entry.key) : entry.card ? this.card(entry.card, entry.item) : entry.item ? this.item(entry.item, files) : this.markdown(entry.text ?? '', files);
         if (view?.root instanceof HTMLDetailsElement && root instanceof HTMLDetailsElement) { root.open = view.root.open; }
         if (view) {
           reuseMarkdownImages(view.root, root);
@@ -458,12 +458,12 @@ export class ConversationOutput {
     }
   }
 
-  private activity(activity: AgentActivity, key: string, card?: ResourceCard): HTMLElement {
+  private activity(activity: AgentActivity, key: string): HTMLElement {
     const root = document.createElement('details'); root.className = 'agent-activity-item'; root.dataset.itemId = key;
     root.innerHTML = '<summary><span class="activity-icon" aria-hidden="true"></span><span class="activity-title"></span><span class="activity-chevron" aria-hidden="true"></span><span class="activity-state" aria-hidden="true"></span></summary><div class="activity-body"></div>';
     root.querySelector('.activity-chevron')!.innerHTML = iconHtml('chevron-right');
     root.addEventListener('toggle', () => { if (root.open) { this.activityDetails(root, root.dataset.itemId!); } });
-    this.updateActivity(root, activity, card);
+    this.updateActivity(root, activity);
     if (!activity.images) return root;
     const row = document.createElement('div'); row.className = 'viewed-image-entry';
     for (const { src, path } of activity.images) {
@@ -477,7 +477,7 @@ export class ConversationOutput {
     row.append(root); return row;
   }
 
-  private updateActivity(root: HTMLDetailsElement, activity: AgentActivity, card?: ResourceCard): void {
+  private updateActivity(root: HTMLDetailsElement, activity: AgentActivity): void {
     this.activities.set(root.dataset.itemId!, activity);
     root.dataset.kind = activity.kind; root.dataset.state = activity.status;
     updateIcon(root.querySelector<HTMLElement>('.activity-icon')!, activity.icon);
@@ -486,17 +486,7 @@ export class ConversationOutput {
       && activity.status !== 'waiting' && activity.status !== 'stopped';
     const heading = command ? t('Ran {0}', activity.target ?? activity.action).replace(/\s+/g, ' ').trim() : activity.title;
     summary.title = heading; summary.setAttribute('aria-label', heading);
-    const title = root.querySelector<HTMLElement>('.activity-title')!;
-    if (activity.kind === 'read' && card?.kind === 'file') {
-      if (!title.querySelector('button')) {
-        title.replaceChildren(document.createElement('span'));
-        const file = document.createElement('button'); file.type = 'button'; file.className = 'activity-file';
-        title.append(file);
-      }
-      title.querySelector('span')!.textContent = activity.label;
-      const file = title.querySelector('button')!; file.textContent = activity.target ?? card.title; file.title = t("Open {0}", card.title);
-      file.onclick = (event) => { event.preventDefault(); event.stopPropagation(); this.options.resource(card); };
-    } else { title.textContent = heading; }
+    root.querySelector('.activity-title')!.textContent = heading;
     updateIcon(root.querySelector<HTMLElement>('.activity-state')!, activity.status === 'running' ? 'loading'
       : activity.status === 'failed' && !this.options.neutralActivities ? 'error'
         : activity.status === 'waiting' ? 'question' : activity.status === 'stopped' ? 'circle-slash' : undefined);

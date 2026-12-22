@@ -51,6 +51,9 @@ export function conversationResourceCards(items: OutputItem[], projectId: string
     if (!['agent-part', 'opencode-part'].includes(String(item.metadata?.kind)) || item.metadata?.partType !== 'tool') { continue; }
     const content = record(item.content);
     if (content?.status !== 'success') { continue; }
+    const tool = string(content.tool) ?? '';
+    // A read reports file contents, not a request to present a resource.
+    if (tool === 'read') { continue; }
     let output = record(content.output);
     const details = record(output?.details);
     if (Array.isArray(output?.content) && output.content.length === 1) {
@@ -58,7 +61,6 @@ export function conversationResourceCards(items: OutputItem[], projectId: string
     }
     let descriptor = record(details?.resourceCard) ?? record(record(output?.details)?.resourceCard);
     const input = record(content.input) ?? {};
-    const tool = string(content.tool) ?? '';
     if (tool === 'workflow-ui_present_card') {
       const presentation = output?.action ? output : input;
       if (presentation.action === 'remove') { cards.delete(String(presentation.cardId)); continue; }
@@ -68,7 +70,7 @@ export function conversationResourceCards(items: OutputItem[], projectId: string
     if (!descriptor) {
       const target: Record<string, unknown> = { source: 'local', projectId, entryId };
       let kind: ResourceCard['kind'] | undefined;
-      if (tool === 'read' || tool === 'workflow-desktop_open_dock_tool' && input.tool === 'files') {
+      if (tool === 'workflow-desktop_open_dock_tool' && input.tool === 'files') {
         kind = 'file'; target.filePath = input.filePath ?? input.path;
       } else if (tool === 'workflow-desktop_open_project' && input.kind === 'project') {
         kind = 'project'; target.projectId = input.targetId;
