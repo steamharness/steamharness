@@ -1,14 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { webcrypto } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
-import ts from 'typescript';
-
-const source = await readFile(new URL('../extensions/studio-workstation/src/workflow-webview.ts', import.meta.url), 'utf8');
-const module = { exports: {} };
-runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
-  { module, exports: module.exports, URL, crypto: webcrypto });
+import { projectFrameHtml, projectOpeningHtml } from '../extensions/studio-workstation/src/workflow-webview.ts';
 
 function fixture(entryId = 'agent', saved, conversationView, selection, features) {
   const origin = 'http://127.0.0.1:4567', received = [], posted = [], handlers = new Map(), frameHandlers = new Map();
@@ -17,7 +10,7 @@ function fixture(entryId = 'agent', saved, conversationView, selection, features
   const frame = { contentWindow: { postMessage: (message, target) => received.push({ message, target }) },
     addEventListener: (name, callback) => frameHandlers.set(name, callback), dispatchEvent() {},
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 1200, height: 900 }), setAttribute() {} };
-  const html = module.exports.projectFrameHtml(`${origin}/entries/${entryId}/#session=token`, 'Aggregate / Entry', 'file:///aggregate', 'dark', 'nonce', 'en', undefined, conversationView, false, false, true, selection, features);
+  const html = projectFrameHtml(`${origin}/entries/${entryId}/#session=token`, 'Aggregate / Entry', 'file:///aggregate', 'dark', 'nonce', 'en', undefined, conversationView, false, false, true, selection, features);
   const code = html.match(/<script nonce="nonce">([\s\S]*?)<\/script>/)[1];
   runInNewContext(code, { URL, setTimeout() {}, clearTimeout() {}, document: { body: { removeAttribute() {} }, getElementById: id => id === 'workflow-opening' ? loading : frame, documentElement: { dataset: {} }, activeElement: frame },
     acquireVsCodeApi: () => ({ getState: () => saved, setState: value => { state = JSON.parse(JSON.stringify(value)); }, postMessage: message => posted.push(message) }),
@@ -30,7 +23,7 @@ function fixture(entryId = 'agent', saved, conversationView, selection, features
 
 test('the project tab keeps its loading state until the frame loads', () => {
   const label = 'Loading project <pending>';
-  const start = module.exports.projectOpeningHtml(label, 'en', 'nonce');
+  const start = projectOpeningHtml(label, 'en', 'nonce');
   const next = fixture('agent', undefined, undefined, undefined, { loadingLabel: label });
   for (const html of [start, next.html]) {
     assert.match(html, /role="status"/);

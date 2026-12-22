@@ -2,7 +2,7 @@ import { activityRecord, activityRecordFiles, renderActivityRecord } from './act
 import { t, locale } from '../localization';
 import type { ConversationMessage, Attachment, OutputItem, ResolvedInput, TimerRecord } from '../workflow-types';
 import { conversationResourceCards, type ResourceCard } from '../resource-cards';
-import { captureSelection, escapeHtml, iconHtml, iconButton, markdownHtml, mediaUrl, updateIcon } from './ui';
+import { captureSelection, escapeHtml, iconHtml, iconButton, markdownFor, mediaUrl, updateIcon } from './ui';
 import { agentActivity, activeAgentActivity, activityGroupSummary, activityValueText, retryStatus, visibleConversationItem, type AgentActivity } from './agent-activity';
 import { diagnosticText } from './model-notice';
 import { RingOutput, ringOutputContent } from './output-display';
@@ -551,7 +551,7 @@ export class ConversationOutput {
   }
 
   private markdown(text: string, files: Attachment[]): HTMLDivElement {
-    const root = document.createElement('div'); root.className = 'message-content'; root.innerHTML = markdownHtml(text, files, true);
+    const root = document.createElement('div'); root.className = 'message-content'; root.innerHTML = markdownFor(root, text, files, true);
     if (this.options.displayText && /@[a-z][a-z0-9_-]*:/.test(text)) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
@@ -611,7 +611,7 @@ export class ConversationOutput {
       }
       if (text === next) return;
       text = next;
-      article.innerHTML = markdownHtml(text);
+      article.innerHTML = markdownFor(article, text);
       // The preview opens the full document. Do not leave clipped links in the tab order.
       for (const image of article.querySelectorAll('img')) image.replaceWith(image.alt);
       for (const link of article.querySelectorAll('a')) link.removeAttribute('href');

@@ -1,4 +1,5 @@
 import { bindMarkdownAnchors } from './markdown-links';
+import { markdownPaths } from './markdown-context-menu';
 
 export interface FileLinkTarget { path: string; line?: number; column?: number }
 
@@ -93,6 +94,7 @@ export function bindOutputFileLinks(root: HTMLElement, options: {
     // An anchor with no href behaves like text and keeps the selection intact when enabled.
     link.removeAttribute('href');
     delete link.dataset.workflowPath;
+    markdownPaths.set(link, target.path);
     if (!options.path || !options.checkPaths) return;
     const entries = candidates.get(target.path) ?? [];
     entries.push({ link, target });

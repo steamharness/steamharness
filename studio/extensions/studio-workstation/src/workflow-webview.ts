@@ -1,4 +1,5 @@
 import type { WindowAppearance } from './project-window-appearance';
+import { markdownMenuActions } from './webview-context-menu-types.ts';
 export interface ProjectWindowChrome { active: boolean; projectUri?: string; height: number; left: number; right: number; revision: number; railHeight?: number }
 interface ConversationSelection { id: string; revision: string }
 interface ProjectFrameDetails { version: 1; revision: string; localUsage: boolean; webCredentials?: boolean }
@@ -20,7 +21,7 @@ export function projectOpeningHtml(label: string, language: string, nonce: strin
     <body>${openingLabel(label)}</body></html>`;
 }
 
-export function projectFrameHtml(url: string, title: string, projectUri: string, theme: 'light' | 'dark', nonce: string, language = 'en', windowChrome?: ProjectWindowChrome, conversationView?: 'new' | 'restore', projectSetup = false, platform = false, nativeDownload = true, selection?: ConversationSelection, features?: { botChats?: boolean; workflowWorkbench?: boolean; showScheduledRun?: string; projectDetails?: ProjectFrameDetails; projectAppearance?: WindowAppearance; isolateLegacyAppearance?: boolean; localFilePaths?: boolean; attachmentPreview?: boolean; loadingLabel?: string }): string {
+export function projectFrameHtml(url: string, title: string, projectUri: string, theme: 'light' | 'dark', nonce: string, language = 'en', windowChrome?: ProjectWindowChrome, conversationView?: 'new' | 'restore', projectSetup = false, platform = false, nativeDownload = true, selection?: ConversationSelection, features?: { contextMenuId?: string; botChats?: boolean; workflowWorkbench?: boolean; showScheduledRun?: string; projectDetails?: ProjectFrameDetails; projectAppearance?: WindowAppearance; isolateLegacyAppearance?: boolean; localFilePaths?: boolean; attachmentPreview?: boolean; loadingLabel?: string }): string {
   const address = new URL(url);
   if (address.protocol !== 'http:' && address.protocol !== 'https:') { throw new Error('Invalid SteamHarness Web URL.'); }
   const locale = language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
@@ -106,6 +107,9 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       let previewTarget;
       let projectAppearance=${literal(features?.projectAppearance)};
       let theme=${literal(theme)},windowChrome=${literal(windowChrome)},editCommands=false,contextMenu=false,clipboardImageRequestId;
+      const menuId=${literal(features?.contextMenuId)},markdownActions=${JSON.stringify(markdownMenuActions)};
+      let menuSerial=0,markdownMenu;
+
       const postHost=message=>{
         // The legacy page already reserves space for the native title and controls.
         // Extend that same reservation so its title starts after the upgrade icon.
@@ -151,7 +155,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         if(!editCommands||document.activeElement!==frame&&!contextMenu||!['paste','copy','cut','selectAll','undo','redo'].includes(command))return;
         event.preventDefault();postHost({type:'workflow-host',editCommand:command,...(contextMenu?{restoreFocus:true}:{}),...(command==='paste'&&event.detail?.clipboard?{clipboardData:event.detail.clipboard}:{})});contextMenu=false;
       });
-      frame.addEventListener('load',()=>{supportsStoreUpdate=false;supportsStoreProgress=false;dragSurface=undefined;reserveUpgradeSpace=0;legacyStoreUpdate.hidden=true;document.body.removeAttribute('data-store-upgrade-docked');clearTimeout(storeUpdateTimer);storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);${loadingLabel ? "document.getElementById('workflow-opening').hidden=true;frame.inert=false;" : ''}if(windowChrome?.active)clearDragRegions();editCommands=false;contextMenu=false;clipboardImageRequestId=undefined;const paths=localFilePaths()?1:0;vscode.postMessage({type:'workflow-drop-target',version:1});postHost({type:'workflow-host',theme,windowChrome,projectDetails,projectAppearance,storeUpdateProtocol:1,locale:${literal(locale)},keyboardVersion:1,traceVersion:1,clipboardVersion:1,nativePasteVersion:isNative()?1:0,clipboardImageVersion:isNative()?1:0,resourceVersion:1,${platform ? 'serverProjectVersion:1,' : ''}${projectSetup ? 'projectSetupVersion:1,' : ''}${features?.showScheduledRun ? `showScheduledRun:${literal(features.showScheduledRun)},` : ''}${features?.attachmentPreview ? 'attachmentPreviewVersion:1,' : ''}recoveryVersion:1,dropVersion:paths,pathPickerVersion:paths,pathOpenVersion:1,pathCheckVersion:1,attachmentOpenVersion:paths,localFilePathsVersion:paths,browserOpenVersion:1,downloadVersion:${nativeDownload ? 1 : 0},userSettingsVersion:1,fileIconsVersion:1,entryWindowVersion:1});vscode.postMessage({type:'workflow-frame-ready'});});
+      frame.addEventListener('load',()=>{markdownMenu=undefined;supportsStoreUpdate=false;supportsStoreProgress=false;dragSurface=undefined;reserveUpgradeSpace=0;legacyStoreUpdate.hidden=true;document.body.removeAttribute('data-store-upgrade-docked');clearTimeout(storeUpdateTimer);storeUpdateTimer=setTimeout(drawLegacyStoreUpdate,300);${loadingLabel ? "document.getElementById('workflow-opening').hidden=true;frame.inert=false;" : ''}if(windowChrome?.active)clearDragRegions();editCommands=false;contextMenu=false;clipboardImageRequestId=undefined;const paths=localFilePaths()?1:0;vscode.postMessage({type:'workflow-drop-target',version:1});postHost({type:'workflow-host',theme,windowChrome,projectDetails,projectAppearance,storeUpdateProtocol:1,locale:${literal(locale)},keyboardVersion:1,traceVersion:1,clipboardVersion:1,${features?.contextMenuId ? 'markdownMenuVersion:1,' : ''}nativePasteVersion:isNative()?1:0,clipboardImageVersion:isNative()?1:0,resourceVersion:1,${platform ? 'serverProjectVersion:1,' : ''}${projectSetup ? 'projectSetupVersion:1,' : ''}${features?.showScheduledRun ? `showScheduledRun:${literal(features.showScheduledRun)},` : ''}${features?.attachmentPreview ? 'attachmentPreviewVersion:1,' : ''}recoveryVersion:1,dropVersion:paths,pathPickerVersion:paths,pathOpenVersion:1,pathCheckVersion:1,attachmentOpenVersion:paths,localFilePathsVersion:paths,browserOpenVersion:1,downloadVersion:${nativeDownload ? 1 : 0},userSettingsVersion:1,fileIconsVersion:1,entryWindowVersion:1});vscode.postMessage({type:'workflow-frame-ready'});});
       addEventListener('message',event=>{
         if(event.source===frame.contentWindow){
           if(event.origin!==origin)return;
@@ -216,11 +220,25 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
             frame.dispatchEvent(new Event('vscode-webview-paste',{bubbles:true}));
           }
           if(message?.type==='workflow-contextmenu'&&message.version===1&&editCommands&&document.activeElement===frame){
-            const {x,y,editable,selection}=message,rect=frame.getBoundingClientRect();
-            if((editable===true||selection===true)&&Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&y>=0&&x<=rect.width&&y<=rect.height){
-              frame.setAttribute('data-vscode-context',JSON.stringify({preventDefaultContextMenuItems:editable!==true,studioFrameSelection:selection===true}));
-              contextMenu=true;frame.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:rect.left+x,clientY:rect.top+y}));
-            }
+            markdownMenu=undefined;
+            const {markdown,editable,selection}=message,rect=frame.getBoundingClientRect();
+            const {x,y}=markdown??message;
+            if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>rect.width||y>rect.height)return;
+            let data;
+            if(markdown){
+              const {requestId,actions}=markdown;
+              if(!menuId||!validId(requestId)||!Array.isArray(actions)||!actions.length||actions.length>markdownActions.length
+                ||!actions.every(action=>markdownActions.includes(action)))return;
+              markdownMenu={requestId,actions,serial:++menuSerial};
+              data={preventDefaultContextMenuItems:true,studioContextMenu:menuId,studioContextRequest:menuSerial};
+              for(const action of actions)data['studioContextAction_'+action]=true;
+            }else if(editable===true||selection===true){
+              data={preventDefaultContextMenuItems:editable!==true,studioFrameSelection:selection===true};
+            }else return;
+            frame.setAttribute('data-vscode-context',JSON.stringify(data));
+            contextMenu=!markdown;
+            frame.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:rect.left+x,clientY:rect.top+y}));
+            return;
           }
           if(['workflow-drop-target','workflow-path-picker'].includes(message?.type)&&message.version===1){
             if(localFilePaths()){
@@ -233,6 +251,14 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
             if(typeof target==='string'&&typeof requestId==='string'&&Array.isArray(files)&&files.length>0&&files.length<=32&&files.every(file=>file instanceof File))vscode.postMessage({type,version,target,requestId,files});
           }
           else if(['workflow-open-entry','workflow-trace','workflow-clipboard','workflow-resource','workflow-reconnect','workflow-path-open','workflow-path-check','workflow-browser-open','workflow-user-settings','workflow-file-icons',...(${nativeDownload}?['workflow-download']:[]),...(${platform}?['workflow-server-project','workflow-account']:[]),...(${projectSetup}?['workflow-project-upload']:[])].includes(message?.type)&&message.version===1)vscode.postMessage(message.type==='workflow-project-upload'?{type:message.type,version:1}:message);
+          return;
+        }
+        if(event.data?.type==='studio-context-action'){
+          const {menu,request,action}=event.data;
+          if(!markdownMenu||menu!==menuId||request!==markdownMenu.serial||!markdownMenu.actions.includes(action))return;
+          const {requestId}=markdownMenu;
+          markdownMenu=undefined;
+          postHost({type:'workflow-host',markdownAction:{requestId,action}});
           return;
         }
         if(event.data?.type!=='workflow-host')return;

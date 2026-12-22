@@ -1,3 +1,5 @@
+import { markdownPaths } from './markdown-context-menu';
+
 function headingSlug(text: string): string {
   return text.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
 }
@@ -36,7 +38,7 @@ export function bindMarkdownAnchors(root: HTMLElement): void {
 }
 
 /** Only activate local images that the preview host resolved for this document. */
-export function setDocumentMarkdown(root: HTMLElement, html: string, images?: readonly { href: string; url: string }[]): void {
+export function setDocumentMarkdown(root: HTMLElement, html: string, images?: readonly { href: string; url: string }[], browser?: (url: string) => void): void {
   const template = document.createElement('template');
   template.innerHTML = html;
   const assets = new Map(images?.map(image => [image.href, image.url]));
@@ -52,10 +54,17 @@ export function setDocumentMarkdown(root: HTMLElement, html: string, images?: re
   }
   root.replaceChildren(template.content);
   bindMarkdownAnchors(root);
+  // A read-only document may copy a written file reference, but cannot open it via the page origin.
+  for (const link of root.querySelectorAll<HTMLAnchorElement>('a[data-workflow-path]')) {
+    link.removeAttribute('href');
+    markdownPaths.set(link, link.dataset.workflowPath!);
+    delete link.dataset.workflowPath;
+  }
   for (const link of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
     const href = link.getAttribute('href')!;
     if (href.startsWith('#')) continue;
     if (!/^https?:\/\//i.test(href)) { link.removeAttribute('href'); continue; }
     link.target = '_blank'; link.rel = 'noopener noreferrer';
+    if (browser) link.addEventListener('click', event => { event.preventDefault(); browser(href); });
   }
 }

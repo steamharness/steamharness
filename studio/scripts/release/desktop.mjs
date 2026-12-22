@@ -37,6 +37,16 @@ export function verifyAssistantStoreTools(inventory, main, control) {
   }
 }
 
+export function verifyMarkdownContextMenu(inventory, manifest) {
+  for (const action of inventory.markdownContextMenu) {
+    const id = `studio.context.${action}`;
+    const menu = manifest.contributes?.menus?.['webview/context']?.find(item => item.command === id);
+    if (!menu?.when?.includes(`studioContextAction_${action}`) || !manifest.contributes.commands?.some(item => item.command === id)) {
+      throw new Error(`Missing Studio Markdown menu command: ${id}`);
+    }
+  }
+}
+
 export async function verifyDesktopWorkbench(app) {
   const extension = path.join(app, 'extensions/studio-workstation');
   const manifest = await readJSON(path.join(extension, 'package.json'));
@@ -49,6 +59,7 @@ export async function verifyDesktopWorkbench(app) {
   for (const id of inventory.commands) {
     if (commands.filter(command => command.command === id).length !== 1) throw new Error(`Missing or duplicate Studio command: ${id}`);
   }
+  verifyMarkdownContextMenu(inventory, manifest);
   const bundle = await readFile(path.join(extension,'dist/extension.js'), 'utf8');
   for (const id of [...inventory.commands, ...inventory.settings, ...inventory.services]) {
     if (!bundle.includes(id)) throw new Error(`Missing Studio capability: ${id}`);

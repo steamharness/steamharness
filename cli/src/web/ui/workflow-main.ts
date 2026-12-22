@@ -102,6 +102,7 @@ let editTimer: ReturnType<typeof setTimeout> | undefined, searchTimer: ReturnTyp
 let prompt: InputPrompt | undefined, promptKey = '';
 const narrow = matchMedia('(max-width: 680px)'), dialogs = new ConversationTools({
   path: target => post({ type: 'open-path', ...target }),
+  checkPaths: host.checkOutputPaths,
   browser: url => post({ type: 'open-url', url }),
   copyText: host.copyText,
   account: () => post({ type: 'open-account' }),
@@ -115,6 +116,7 @@ const narrow = matchMedia('(max-width: 680px)'), dialogs = new ConversationTools
 const output = new ConversationOutput(element('run-output'), {
   copy: text => host.postMessage({ type: 'copy', text }), plan: text => dialogs.plan(text), downloadPlan: host.downloadPlan, file: id => host.postMessage({ type: 'open-file', id }),
   path: target => post({ type: 'open-path', ...target }),
+  checkPaths: host.checkOutputPaths,
   browser: url => post({ type: 'open-url', url }),
   image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => post({ type: 'resource', cardId: card.id, runId: state?.run?.id, action, requestId }),
 });

@@ -15,6 +15,7 @@ import { TraceView } from './workflow-trace-view';
 import { resourceProjectDirectories } from './project-catalog';
 import { assistantWorkspaceAvailable } from './assistant-workspace';
 import { bindProjectClipboard } from './workflow-clipboard';
+import { webviewContextMenuId } from './webview-context-menu';
 import { bindProjectPathPicker } from './workflow-path-picker';
 import { bindProjectPathOpen } from './workflow-path-open';
 import { bindProjectBrowserOpen, openBrowserLink } from './workflow-browser-open';
@@ -629,7 +630,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       const renderFrame = () => {
         previousAppearance = readAppearance();
         frameLoaded = false;
-        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { botChats, workflowWorkbench, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
+        panel.webview.html = projectFrameHtml(address.href, projectDisplayName(project), project.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language, chromeFor(project.uri, panel), conversationView, false, account.platform, !launcher.previewWeb, selection, { contextMenuId: webviewContextMenuId(context, panel), botChats, workflowWorkbench, projectDetails: usageBinding.frame(), projectAppearance: previousAppearance, isolateLegacyAppearance: !preview && !!launcher.startLegacyLocalFrame && session.ready.projectAppearanceProtocolVersion === 1, localFilePaths, attachmentPreview: true, loadingLabel });
       };
       const openConversation = (id: string) => {
         if (closed || project.projectType !== 'bot' || !projectConversationId(id)) return;
@@ -799,7 +800,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     preview.webview.options = { enableScripts: true, localResourceRoots: [], ...(mount ? {} : { portMapping: [{ webviewPort: Number(origin.port), extensionHostPort: Number(new URL(session.ready.url).port) }] }) };
     preview.iconPath = new vscode.ThemeIcon('preview');
     const clipboard = bindProjectClipboard(preview.webview);
-    const subscriptions = [clipboard, preview.webview.onDidReceiveMessage(message => clipboard.receive(message)),
+    const browser = bindProjectBrowserOpen(preview.webview, chatPreview);
+    const subscriptions = [clipboard, browser, preview.webview.onDidReceiveMessage(message => clipboard.receive(message) || browser.receive(message)),
       vscode.window.onDidChangeActiveColorTheme(() => void preview.webview.postMessage({ type: 'workflow-host', theme: theme() })), session.onExit(() => preview.dispose())];
     void session.closed.then(() => { if (resourceBindings.get(preview) === subscriptions) preview.dispose(); });
     resourceBindings.set(preview, subscriptions);
@@ -807,7 +809,8 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       for (const listener of subscriptions) listener.dispose();
       if (resourceBindings.get(preview) === subscriptions) resourceBindings.delete(preview);
     }));
-    preview.webview.html = projectFrameHtml(url.href, card.title, owner.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language);
+    preview.webview.html = projectFrameHtml(url.href, card.title, owner.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language,
+      undefined, undefined, false, false, true, undefined, { contextMenuId: webviewContextMenuId(context, preview) });
   };
   const assistant = new AssistantViewProvider(context, launcher, output,
     (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, 'restore'), true, context.subscriptions, false);
@@ -1028,7 +1031,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           const styling = vscode.window.onDidChangeActiveColorTheme(() => void panel.webview.postMessage({ type: 'workflow-host', theme: theme() }));
           panel.onDidDispose(() => { receive.dispose(); clipboard.dispose(); pick.dispose(); openPath.dispose(); browser.dispose(); download.dispose(); styling.dispose(); });
           panel.webview.html = projectFrameHtml(liveUrl, title, selected.uri, theme(), globalThis.crypto.randomUUID().replace(/-/g, ''), vscode.env.language,
-            undefined, undefined, false, false, true, undefined, { showScheduledRun: id, localFilePaths, attachmentPreview: true });
+            undefined, undefined, false, false, true, undefined, { contextMenuId: webviewContextMenuId(context, panel), showScheduledRun: id, localFilePaths, attachmentPreview: true });
           return;
         }
         await openProject(selected, undefined, undefined, true);

@@ -5,6 +5,7 @@ import { projectBotGlyphSvg } from '@steamharness/project-card-metadata/avatar';
 import type { Attachment } from '../workflow-types';
 import { fileLinkTarget } from './output-file-links';
 import { markdownMath } from './markdown-math';
+import { markdownSources } from './markdown-context-menu';
 import { localImagePath } from '../conversation-paths';
 import { t } from '../localization';
 
@@ -95,6 +96,11 @@ function formatAlerts(fragment: DocumentFragment): void {
     if (!first.hasChildNodes()) first.remove();
     quote.prepend(title);
   }
+}
+
+export function markdownFor(root: HTMLElement, text: string, files?: Attachment[], conversationImages?: boolean): string {
+  markdownSources.set(root, text);
+  return markdownHtml(text, files, conversationImages);
 }
 
 export function markdownHtml(text: string, files: Attachment[] = [], conversationImages = false): string {
