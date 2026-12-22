@@ -49,7 +49,7 @@ export interface ProjectDetailSection {
 
 export interface ProjectRuntimeDependency {
 	name: 'steamharness' | '@steamharness/cli';
-	source: 'npm' | 'vendor' | 'archive' | 'local' | 'other' | 'undeclared';
+	source: 'studio' | 'npm' | 'vendor' | 'archive' | 'local' | 'other' | 'undeclared';
 	installed?: string;
 	linked?: true;
 	requested?: string;
@@ -212,6 +212,7 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
 		const archive = dep.archive && 'version' in dep.archive ? dep.archive : undefined;
 		if (archive || dep.installed) { value.append(element(doc, 'code', '', archive?.version ?? dep.installed)); }
 		const state: string[] = [];
+		if (dep.source === 'studio') { state.push(t('Follow Studio', '跟随 Studio')); }
 		if (dep.source === 'vendor') { state.push(t('Studio bundle', 'Studio 自带')); }
 		if (dep.source === 'archive') { state.push(t('Local archive', '本地归档')); }
 		if (dep.source === 'local') { state.push(t('Local dependency', '本地依赖')); }
@@ -222,7 +223,7 @@ function runtimeDependencyFacts(doc: Document, t: ProjectDetailsLabel, dependenc
 			state.push(dep.archive.error === 'missing' ? t('Archive missing', '归档缺失') : t('Archive unreadable', '归档无法读取'));
 		}
 		if (dep.requested && (!dep.installed || dep.matches === false)) { state.push(`${t('Declared', '声明版本')}: ${dep.requested}`); }
-		if (!dep.installed && dep.source !== 'undeclared') { state.push(t('Not installed in project', '项目内未安装')); }
+		if (!dep.installed && dep.source !== 'undeclared' && dep.source !== 'studio') { state.push(t('Not installed in project', '项目内未安装')); }
 		if (dep.installed && dep.archive) {
 			if (dep.matches === false) { state.push(`${t('Installed version differs', '已安装版本不一致')}: ${dep.installed}`); }
 			else if (!dep.linked) { state.push(t('Installed', '已安装')); }

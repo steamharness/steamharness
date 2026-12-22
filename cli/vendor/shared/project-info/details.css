@@ -36,6 +36,7 @@
 .lp-detail-entries ul { margin: 8px 0; padding: 0; list-style: none; }
 .lp-detail-entries li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; padding: 8px 0; border-bottom: 1px solid var(--detail-line); }
 .lp-entry-identity { display: flex; align-items: baseline; gap: 4px 7px; flex-wrap: wrap; flex: 1 1 90px; min-width: 0; overflow-wrap: anywhere; }
+.lp-entry-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 9px; max-width: 100%; margin-inline-start: auto; }
 .lp-detail-entries strong { min-width: 0; font-weight: 500; }
 .lp-detail-entries li > img { flex: none; width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
 .lp-detail-disclosure { padding-block: 8px; }

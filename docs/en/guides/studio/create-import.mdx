@@ -10,11 +10,23 @@ Create a project from the start page or open existing source. You can run it loc
 ## Create from a template
 
 1. Select **New Project**, then choose a project type and template.
-2. Enter a project name and select the parent directory.
+2. Choose a **Dependency mode**, enter a project name, and select the parent directory.
 3. Select **Create** and choose the current window or a new window. Canceling this choice creates no files.
 4. In the destination window, wait for dependency installation and validation, then run the project.
 
-Studio creates the source, installs dependencies in the project window, and checks the project structure. It uses pnpm when available and npm otherwise. Templates pin compatible Core and CLI versions.
+## Choose a dependency mode
+
+| Dependency mode | When to use it | Version source |
+| --- | --- | --- |
+| Follow Studio (default) | Develop and run in Studio and use the new runtime after each upgrade | Core and CLI bundled with the current Studio |
+| Fixed version | Keep the runtime used at creation | Both archives in the project's `vendor/steamharness/` folder |
+| npm | Install published packages in a terminal or CI | The latest stable version published for both packages, pinned at creation |
+
+With **Follow Studio**, source and compiled releases keep `"steamharnessRuntimeSource": "studio"` in `package.json`. Anyone opening the project uses their own Studio runtime. Check **Runtime dependencies** in project details for the active versions. Studio skips installing Core and CLI and uses pnpm or npm for other dependencies.
+
+Existing projects keep their dependency mode. Repair Studio if its bundled packages are damaged. If the npm lookup fails, check your connection and retry.
+
+## Example templates
 
 | Template | Result and requirements |
 | --- | --- |

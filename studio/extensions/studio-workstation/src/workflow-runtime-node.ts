@@ -25,6 +25,7 @@ import { createImportRuntimePreparer, hasImportedRuntime } from './project-impor
 import { projectTemplatesRuntime, reidentifyInstalledProject, installProjectDependencies, installBundledProjectDependencies, defaultProjectParentDirectory } from './project-create-node';
 import { inspectRuntimeDependencies, replaceRuntimeDependencies } from './project-runtime-dependencies-node';
 import { createRuntimeNpmLatest } from './project-runtime-npm-node';
+import { studioProjectRuntime, studioRuntimeArchives } from './studio-project-runtime-node';
 import { configuredNodeRuntime } from './node-runtime-configuration';
 import { nodeRuntimeEnvironment } from './node-runtime';
 import type { ProjectType } from './projects';
@@ -233,7 +234,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return new ProjectServerClient(connection).configurations(String(input.projectId), String(input.entryId), String(input.target ?? 'draft'), signal, input.call as Record<string, unknown>);
     },
   };
-  const runtimePackageDirectory = process.env.STEAMHARNESS_PROJECT_PACKAGE_DIR;
+  const runtimePackageDirectory = studioRuntimeArchives(context.extensionUri.fsPath);
   const runtimeNpmLatest = localProjectHost ? createRuntimeNpmLatest(controller.signal) : undefined;
   const templates = projectTemplatesRuntime(context.extensionUri.fsPath, vscode.env.language, runtimePackageDirectory);
   const runtimeModulesDirectory = process.env.STEAMHARNESS_STUDIO_PROJECT_MODULES;
@@ -526,7 +527,8 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         const expected = target?.projectId ?? projectId;
         if (typeof expected === 'string' && PROJECT_UUID_PATTERN.test(expected) && declaration.projectId !== expected.toLowerCase()) return;
         const { readProjectRuntimeDependencies } = await import('@steamharness/runtime-compatibility/node');
-        return await readProjectRuntimeDependencies(root, AbortSignal.any([scope.lifetime.signal, AbortSignal.timeout(12_000)]));
+        return await readProjectRuntimeDependencies(root, AbortSignal.any([scope.lifetime.signal, AbortSignal.timeout(12_000)]),
+          async () => (await studioProjectRuntime()).version);
       } catch { return undefined; }
     } : undefined,
     previewWeb: browser ? studioPreview : undefined,

@@ -279,19 +279,36 @@ test('the shipped template runtime uses the host locale and exact bundled versio
   await assert.rejects(runtime.validate(input), { code: 'directory-exists' });
   await assert.rejects(runtime.create(input), { code: 'directory-exists' });
   const manifest = JSON.parse(await readFile(path.join(created.directory, 'steamharness.json'), 'utf8'));
-  const versions = JSON.parse(await readFile(path.join(extension, 'dist/project-template-versions.json'), 'utf8'));
-  assert.deepEqual(JSON.parse(await readFile(path.join(created.directory, 'package.json'), 'utf8')).devDependencies, { 'steamharness': versions.harness, '@steamharness/cli': versions.cli });
+  const pkg = JSON.parse(await readFile(path.join(created.directory, 'package.json'), 'utf8'));
+  assert.equal(pkg.steamharnessRuntimeSource, 'studio');
+  assert.equal(pkg.devDependencies, undefined);
   const card = manifest.projectCard;
   assert.equal(card.icon, 'workflow');
   assert.ok(getProjectCardColorContrastRatio(card.iconColor, card.iconBackgroundColor) >= 4.5);
   assert.match(created.id, /^[a-f0-9-]{36}$/);
   assert.equal(manifest.id, created.id);
+  const request = t.mock.method(globalThis, 'fetch', async url => {
+    const name = decodeURIComponent(url.split('/').at(-1));
+    const versions = ['1.1.0', '1.2.0', '1.10.0', name === 'steamharness' ? '1.11.0' : '1.12.0', '2.0.0-beta.1'];
+    return Response.json({ name, versions: Object.fromEntries(versions.map(version => [version, { version }])) });
+  });
   const independent = await runtime.create({ ...input, name: 'Independent' });
   assert.notEqual(independent.id, created.id);
+  assert.equal(request.mock.callCount(), 0);
+  for (const template of templates) {
+    const npm = await runtime.create({ ...input, name: 'npm ' + template.id, templateId: template.id, dependencyMode: 'npm' });
+    const pkg = JSON.parse(await readFile(path.join(npm.directory, 'package.json'), 'utf8'));
+    assert.deepEqual(pkg.devDependencies, { steamharness: '1.10.0', '@steamharness/cli': '1.10.0' });
+    assert.equal(pkg.steamharnessRuntimeSource, undefined);
+  }
+  request.mock.mockImplementation(async () => new Response(null, { status: 503 }));
+  await assert.rejects(runtime.create({ ...input, name: 'Unavailable', dependencyMode: 'npm' }), { code: 'npm-runtime-unavailable' });
+  await assert.rejects(readFile(path.join(directory, 'Unavailable/package.json')), { code: 'ENOENT' });
+  request.mock.restore();
 
   const bundled = path.join(directory, 'local bundle');
   const local = projectTemplatesRuntime(extension, 'en', bundled);
-  const localInput = { ...input, name: 'Portable', templateId: 'bot-starter' };
+  const localInput = { ...input, dependencyMode: 'fixed', name: 'Portable', templateId: 'bot-starter' };
   await assert.rejects(local.create(localInput), { code: 'runtime-packages-unavailable' });
   await mkdir(bundled);
   const packages = {};

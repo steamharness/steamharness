@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os';
 import { mkdtemp, mkdir, readFile, rename, writeFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { assertLocalCliCoreCompatible } from '../local';
+import { assertLocalCliCoreCompatible, readInstalledProjectCoreVersion } from '../local';
 import { readProjectRuntimeDependencies } from '@steamharness/runtime-compatibility/node';
 import { readOnlineConnection } from '../online';
 import type { PlatformConnections } from 'steamharness';
@@ -1315,7 +1315,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         }
         if (url.pathname === '/api/project-runtime-dependencies' && request.method === 'GET') {
           // Read the current project's metadata only. Reopening the details checks the files again.
-          const pending = runtimeDependencies ??= readProjectRuntimeDependencies(projectDir).finally(() => { runtimeDependencies = undefined; });
+          const pending = runtimeDependencies ??= readProjectRuntimeDependencies(projectDir, undefined, async () => readInstalledProjectCoreVersion()).finally(() => { runtimeDependencies = undefined; });
           const dependencies = await pending;
           json(response, 200, publicState({ dependencies })); return;
         }

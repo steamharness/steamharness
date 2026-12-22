@@ -12,18 +12,18 @@ Use the Hello workflow to check Studio, project dependencies, and local executio
 | Requirement | What to check |
 | --- | --- |
 | Studio | The workbench opens; see [installation and startup](/en/guides/studio/installation) for source builds |
-| Network | The first dependency installation needs access to the npm registry |
+| Network | The Hello workflow runs offline with the default Follow Studio mode |
 | Destination | Choose a writable parent directory with no existing target folder |
 
 ## Create a Hello workflow
 
 1. On the Studio start page, select **New Project**.
 2. Choose **Workflow**, then the **Hello workflow** example.
-3. Enter `hello-docs` and confirm the parent directory.
+3. Keep **Follow Studio** selected, enter `hello-docs`, and confirm the parent directory.
 4. Select **Create**, then choose the current window or a new window.
-5. Wait for dependency installation and project validation.
+5. Wait for project validation.
 
-Studio generates source and opens the project window, then installs dependencies, requests a project ID, and validates the project. Canceling the window choice creates no files. Later failures keep the source in place; use **View installation log** or **Retry project setup** in the project window.
+Studio generates source, opens the project window, and validates the project with its bundled Core and CLI. Canceling the window choice creates no files. Later failures keep the source in place. Use **View installation log** or **Retry project setup** in the project window.
 
 ## Run and inspect the result
 
@@ -36,7 +36,7 @@ If the run button is missing, open the project root containing `steamharness.jso
 
 ## Verify from the terminal
 
-Run these commands in the project directory to use its installed CLI:
+Run **Follow Studio** projects in Studio. For **Fixed version** and **npm** projects, you can also run these commands from the project directory with its installed CLI.
 
 ```sh
 pnpm exec steamharness check .

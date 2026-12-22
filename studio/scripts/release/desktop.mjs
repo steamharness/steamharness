@@ -8,7 +8,7 @@ import { hashFile, toolchainLock, verifyToolchain } from './toolchain.mjs';
 const repo = path.dirname(ROOT);
 const save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
 
-const workbenchFiles = ['dist', 'l10n', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json'];
+const workbenchFiles = ['dist', 'l10n', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json', 'node_modules/@steamharness/studio-types/index.js'];
 
 export function containsCredential(content) {
   // A parser's regex or a generator's empty PEM header is not key material.

@@ -3,9 +3,11 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { i18n, translateSteamHarnessError } from "@steamharness/i18n";
 import { prepareCliInvocation } from "./locale";
+import { registerStudioRuntime } from "./studio-runtime";
 import { formatOnlineHelp } from './online';
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
+  registerStudioRuntime();
   if (argv[0] === "__openai-responses-runner") {
     const { isolateOpenAIRunnerStdout } = await import("./openai-runner-stdio");
     const writeProtocolLine = isolateOpenAIRunnerStdout();

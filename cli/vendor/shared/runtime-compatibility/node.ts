@@ -5,7 +5,7 @@ import path from "node:path";
 import semver from "semver";
 import { Parser } from "tar";
 import {
-  BUNDLED_PROJECT_RUNTIME_FILES, normalizeExactVersion, projectBundlesRuntime,
+  BUNDLED_PROJECT_RUNTIME_FILES, normalizeExactVersion, projectBundlesRuntime, projectUsesStudioRuntime,
   STEAMHARNESS_CLI_PACKAGE_NAME, STEAMHARNESS_HARNESS_PACKAGE_NAME,
 } from "./index";
 
@@ -110,7 +110,8 @@ function localArchive(spec: string | undefined) {
 }
 
 /** Inspect the project's own declarations, installation and archives, independently for each package. */
-export async function readProjectRuntimeDependencies(directory: string, signal = AbortSignal.timeout(12_000)) {
+export async function readProjectRuntimeDependencies(directory: string, signal = AbortSignal.timeout(12_000),
+  studioVersion?: () => Promise<string>) {
   let root: string, manifest: Record<string, unknown> | undefined;
   try {
     root = await realpath(directory);
@@ -118,6 +119,11 @@ export async function readProjectRuntimeDependencies(directory: string, signal =
   } catch { return undefined; }
   if (!manifest || signal.aborted) return undefined;
   const pkg = manifest;
+  if (projectUsesStudioRuntime(pkg)) {
+    const installed = await studioVersion?.();
+    return ([STEAMHARNESS_HARNESS_PACKAGE_NAME, STEAMHARNESS_CLI_PACKAGE_NAME] as const)
+      .map(name => ({ name, installed, source: "studio" as const }));
+  }
   const dependencies = await Promise.all(([STEAMHARNESS_HARNESS_PACKAGE_NAME, STEAMHARNESS_CLI_PACKAGE_NAME] as const).map(async (name, index) => {
     const spec = ["optionalDependencies", "dependencies", "devDependencies", "peerDependencies"]
       .map(group => object(pkg[group])?.[name]).find((value): value is string => typeof value === "string")?.trim();

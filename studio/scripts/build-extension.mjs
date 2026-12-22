@@ -17,11 +17,21 @@ import { stageIm } from './im-component.mjs';
 
 export async function buildExtension({ watch = false } = {}) {
   const directory = path.join(ROOT, 'extensions/studio-workstation');
+  const plugin = path.join(directory, 'node_modules/@steamharness/studio-types');
+  await fs.mkdir(plugin, { recursive: true });
+  await fs.copyFile(path.join(directory, 'runtime/studio-types.cjs'), path.join(plugin, 'index.js'));
   await buildProjectTemplateBundle(path.join(ROOT, 'vendor/project-templates'), path.join(directory, 'dist/project-templates.mjs'));
   const monorepo = await resolveMonorepoRoot();
   const [harness, cli] = await Promise.all(['core', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
   await fs.writeFile(path.join(directory, 'dist/project-template-versions.json'), JSON.stringify({ harness: harness.version, cli: cli.version }));
   const packaged = process.env.STEAMHARNESS_STUDIO_PACKAGED === '1';
+  if (!packaged && !process.env.STEAMHARNESS_PROJECT_PACKAGE_DIR) {
+    const { packProjectRuntime } = await import('../../scripts/pack-project-runtime.mjs');
+    const npmCli = process.env.npm_execpath?.endsWith('npm-cli.js') ? process.env.npm_execpath
+      : process.platform === 'win32' ? path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js') : undefined;
+    await packProjectRuntime({ sourceRoot: monorepo, destination: path.join(ROOT, '.runtime/project-packages'), useExistingBuild: true,
+      npm: (args, cwd) => promisify(execFile)(npmCli ? process.execPath : 'npm', npmCli ? [npmCli, ...args] : args, { cwd, windowsHide: true }) });
+  }
   const channel = packaged ? 'main' : normalizeServiceChannel(process.env.STEAMHARNESS_SERVICE_CHANNEL) ?? 'main';
   const shared = {
     absWorkingDir: directory,

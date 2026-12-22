@@ -17,6 +17,9 @@ import type { CreatedProject, ProjectCreationInput, StartTemplate } from './star
 import type { CreateProjectFromTemplateRequest } from '../../../vendor/project-templates/project-templates';
 import { projectRuntimeDirectory, projectRuntimeSpec, readProjectRuntimeArchives } from '../../../vendor/project-templates/project-runtime-packages';
 import type { RuntimeDependencyManager } from './project-runtime-dependencies-node';
+import { commonNpmRuntimeVersion } from './project-runtime-npm-node';
+
+import { studioProjectRuntime } from './studio-project-runtime-node';
 import { removeWithRetry, renameWithRetry } from './filesystem-node';
 
 interface TemplateModule {
@@ -30,9 +33,17 @@ export { defaultProjectParentDirectory };
 export function projectTemplatesRuntime(extensionDirectory: string, locale: string, runtimePackageDirectory?: string) {
   const directory = path.join(extensionDirectory, 'dist');
   const module = (): Promise<TemplateModule> => import(pathToFileURL(path.join(directory, 'project-templates.mjs')).href);
-  const dependencies = async () => runtimePackageDirectory === undefined
-    ? { versions: JSON.parse(await readFile(path.join(directory, 'project-template-versions.json'), 'utf8')) }
-    : { runtimePackageDirectory };
+  const dependencies = async (mode: ProjectCreationInput['dependencyMode'] = 'studio', signal?: AbortSignal) => {
+    if (mode === 'studio') return { dependencyMode: mode } as const;
+    if (mode === 'npm') {
+      const version = await commonNpmRuntimeVersion(signal);
+      return { dependencyMode: mode, versions: { harness: version, cli: version } } as const;
+    }
+    if (mode !== 'fixed' || !runtimePackageDirectory) {
+      throw Object.assign(new Error(t('This Studio build does not have a valid Core and CLI bundle.')), { code: 'runtime-packages-unavailable' });
+    }
+    return { dependencyMode: mode, runtimePackageDirectory } as const;
+  };
   const validate = async (input: ProjectCreationInput): Promise<void> => {
     const name = (await module()).validateProjectName(input.name);
     try {
@@ -56,12 +67,13 @@ export function projectTemplatesRuntime(extensionDirectory: string, locale: stri
       return (await (await module()).listProjectTemplates()).map(template => ({ id: template.id, projectType: template.projectType, kind: template.kind,
         name: template.name[language] || template.name.en, description: template.description[language] || template.description.en }));
     },
-    create: async (input: { templateId: string; name: string; parentDirectory: string }, signal?: AbortSignal): Promise<CreatedProject> => {
+    create: async (input: ProjectCreationInput, signal?: AbortSignal): Promise<CreatedProject> => {
       await validate(input);
       signal?.throwIfAborted();
-      const dependencySource = await dependencies();
+      const dependencySource = await dependencies(input.dependencyMode, signal);
       if (input.parentDirectory === defaultProjectParentDirectory()) { await mkdir(input.parentDirectory, { recursive: true }); }
-      return (await module()).createProjectFromTemplate({ ...input, ...dependencySource, signal });
+      const { name, parentDirectory, templateId } = input;
+      return (await module()).createProjectFromTemplate({ name, parentDirectory, templateId, ...dependencySource, signal });
     },
     prepare: async (projectDirectory: string, nodePath: string, signal: AbortSignal, runtime?: NodeRuntime): Promise<boolean> => {
       // Use a fresh process so a long-lived extension host cannot retain an SDK from before a reinstall.
@@ -100,8 +112,10 @@ export async function installBundledProjectDependencies(
   if (await fileInfo(destination)) return false;
   const manifest = JSON.parse(await readFile(path.join(directory, 'package.json'), { encoding: 'utf8', signal }));
   if (['dependencies', 'optionalDependencies', 'peerDependencies'].some(key => Object.keys(manifest[key] ?? {}).length)) return false;
-  const archives = await readProjectRuntimeArchives(bundle);
   const specs = manifest.devDependencies ?? {};
+  if (specs.steamharness !== projectRuntimeSpec('steamharness.tgz') || specs['@steamharness/cli'] !== projectRuntimeSpec('steamharness-cli.tgz')) return false;
+  if ((await import('@steamharness/runtime-compatibility')).projectUsesStudioRuntime(manifest)) return false;
+  const archives = await readProjectRuntimeArchives(bundle);
   if (!archives.every(archive => specs[archive.name] === projectRuntimeSpec(archive.file))
     || Object.keys(specs).some(name => name !== 'esbuild' && !archives.some(archive => archive.name === name))) return false;
 
@@ -165,6 +179,10 @@ export async function installProjectDependencies(options: { directory: string; s
     if (error.code === 'ENOENT') return '{}';
     throw error;
   }));
+  if ((await import('@steamharness/runtime-compatibility')).projectUsesStudioRuntime(manifest)) {
+    await studioProjectRuntime();
+    if (!['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].some(group => Object.keys(manifest[group] ?? {}).length)) return;
+  }
   if (!manifest.packageManager || installed) {
     // A new project's manager must not be selected by an unrelated ancestor (for example, ~/package.json).
     env.COREPACK_ENABLE_PROJECT_SPEC = '0';

@@ -147,6 +147,36 @@ for (const language of ['en', 'zh-cn']) {
     const initial = await until(() => call({ action: 'state' }), state => state.start?.labels.overview && (layoutOnly || groupsOnly || state.start.projects.length === projects.length + 1), 'Current projects were not scanned');
     assert.equal(initial.language, language);
     await command('workbench.action.closeSidebar'); await command('workbench.action.closeAuxiliaryBar');
+    if (process.argv.includes('--creation-only')) {
+      const dialog = page.locator('.studio-create-dialog');
+      for (const type of ['workflow', 'bot', 'kanban']) {
+        const finished = command('studio.createProject', type).catch(error => errors.push(error.message));
+        await dialog.waitFor();
+        const selected = dialog.locator('input[name="dependencyMode"]:checked');
+        assert.equal(await selected.inputValue(), 'studio');
+        assert.deepEqual(await dialog.locator('.studio-create-modes label').allTextContents(),
+          language === 'en' ? ['Follow Studio', 'Fixed version', 'npm'] : ['跟随 Studio', '固定版本', 'npm']);
+        await selected.focus();
+        await page.keyboard.press('ArrowRight');
+        assert.equal(await selected.inputValue(), 'fixed');
+        await dialog.locator('input[name="projectType"][value="bot"]').locator('..').click();
+        await dialog.locator('input[name="templateId"][value="bot-llm"]').locator('..').click();
+        assert.equal(await selected.inputValue(), 'fixed');
+        await selected.focus();
+        await page.keyboard.press('ArrowRight');
+        assert.equal(await selected.inputValue(), 'npm');
+        await page.keyboard.press('ArrowRight');
+        assert.equal(await selected.inputValue(), 'studio');
+        await dialog.locator('[data-field="projectName"]').fill('Hello');
+        await dialog.screenshot({ path: path.join(proof, `${language}-runtime.png`) });
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        await finished;
+      }
+      assert.deepEqual(errors, []);
+      check(`${language}: runtime choices, defaults, template changes and keyboard navigation`);
+      continue;
+    }
     const profile = page.locator('.titlebar-right .studio-project-account [role=button]');
     await profile.waitFor();
     assert.equal(await page.locator('.studio-project-footer, .studio-global-action:not(.studio-profile-item)').count(), 0);
@@ -369,10 +399,19 @@ for (const language of ['en', 'zh-cn']) {
     assert.equal(await modal().locator('.dialog-buttons .monaco-button.secondary').evaluate(button => button === document.activeElement), true);
     await page.keyboard.press('Tab');
     assert.equal(await modal().locator('input[name="projectType"][value="workflow"]').evaluate(input => input === document.activeElement), true);
+    const mode = modal().locator('input[name="dependencyMode"]:checked');
+    assert.equal(await mode.inputValue(), 'studio');
+    await mode.focus(); await page.keyboard.press('ArrowRight');
+    assert.equal(await mode.inputValue(), 'fixed');
     await modal().locator('input[name="projectType"][value="workflow"]').focus(); await page.keyboard.press('ArrowRight');
     await modal().locator('input[name="projectType"][value="bot"]:checked').waitFor({ state: 'attached' });
     assert.deepEqual(await modal().locator('.studio-create-template-name').allTextContents(), ['Core Agent', 'Core LLM']);
     assert.equal(await modal().locator('input[name="templateId"]:checked').inputValue(), 'bot-starter');
+    assert.equal(await mode.inputValue(), 'fixed');
+    await mode.focus(); await page.keyboard.press('ArrowRight');
+    assert.equal(await mode.inputValue(), 'npm');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await mode.inputValue(), 'studio');
     for (const type of ['bot', 'kanban', 'workflow']) {
       await modal().locator(`input[name="projectType"][value="${type}"]`).locator('..').click();
       const allowed = templates.filter(template => template.projectType === type).map(template => template.id);
@@ -560,6 +599,7 @@ for (const language of ['en', 'zh-cn']) {
     const popup = page.waitForEvent('popup', { timeout: 60_000 });
     void popup.catch(() => undefined);
     await openCreation();
+    await modal().locator('input[name="dependencyMode"][value="fixed"]').locator('..').click();
     await modal().locator('[data-field="projectName"]').fill(projectName);
     await modal().locator('[data-field="parentDirectory"]').fill(creationParent);
     await until(() => submit().getAttribute('aria-disabled'), value => value !== 'true', 'Creation form remained invalid');
@@ -606,10 +646,11 @@ for (const language of ['en', 'zh-cn']) {
       && state.start.projects.some(project => project.name === sameName && project.projectType === 'bot'), 'The reused window did not finish installation');
     assert.match(await readFile(path.join(sameDirectory, 'index.ts'), 'utf8'), /engine: "llm",/u);
     assert.equal(context.pages().length, 2, 'Current-window selection must reuse the chosen window');
-    assert.ok((await call({ action: 'installationLog' }, sameBridge.port)).includes(`Installing fixture dependencies in ${sameDirectory}`));
+    assert.equal(JSON.parse(await readFile(path.join(sameDirectory, 'package.json'), 'utf8')).steamharnessRuntimeSource, 'studio');
+    assert.equal(await exists(path.join(sameDirectory, 'node_modules')), false);
     assert.deepEqual((await call({ action: 'state' })).folders, [workdir]);
     await targetPage.close();
-    check(`${language}: current-window selection navigates before installing, without opening a third window`);
+    check(`${language}: the current window opens a Follow Studio project without installing a local runtime`);
     void command('workbench.action.openRecent');
     const recentPicker = page.locator('.quick-input-widget:visible'), recentInput = recentPicker.locator('input');
     await recentInput.fill('workflow-starter');

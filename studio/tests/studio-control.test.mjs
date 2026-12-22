@@ -113,7 +113,7 @@ test('the managed launchpad creates importable starter projects outside account 
     assert.equal(entries.entries[0].type, project.projectType);
     assert.equal(entries.entries[0].entry, project.entryFile);
     const pkg = JSON.parse(await readFile(path.join(folder, 'package.json'), 'utf8'));
-    assert.equal(pkg.devDependencies.steamharness, '1.2.3');
+    assert.equal(pkg.steamharnessRuntimeSource, 'studio');
     assert.equal(f.state.get(IMPORTED_PROJECTS_KEY).length, 0);
     await assert.rejects(create({ templateId, name: templateId }), /already exists/);
   }

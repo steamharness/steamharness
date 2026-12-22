@@ -2,6 +2,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { readProjectManifestFromDirectory, resolveRegisteredProjectEntry } from '@steamharness/project-manifest/node';
 import { selectProjectEntry } from '@steamharness/project-manifest';
+
 import { installedProjectFormat, installProjectDependencies, type InstalledProject } from './project-create-node';
 import { resolveProjectCli } from './workflow-cli-process';
 import type { NodeRuntime } from './node-runtime';
@@ -17,11 +18,13 @@ export async function hasImportedRuntime(directory: string): Promise<boolean> {
   try {
     const modules = path.join(directory, 'node_modules');
     const pkg = JSON.parse(await readFile(path.join(directory, 'package.json'), 'utf8'));
-    const required = new Set(['steamharness', '@steamharness/cli', ...Object.keys(pkg.dependencies ?? {})]);
+    const studio = (await import('@steamharness/runtime-compatibility')).projectUsesStudioRuntime(pkg);
+    const required = new Set([...(studio ? Object.keys(pkg.devDependencies ?? {}) : ['steamharness', '@steamharness/cli']), ...Object.keys(pkg.dependencies ?? {})]);
     for (const name of required) {
       if (name !== 'steamharness' && name !== '@steamharness/cli' && Object.hasOwn(pkg.optionalDependencies ?? {}, name)) continue;
       if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name) || !(await stat(path.join(modules, name, 'package.json'))).isFile()) return false;
     }
+    if (studio) return (await resolveProjectCli(directory)).studio === true;
     const cliRoot = await realpath(path.join(modules, '@steamharness/cli'));
     const { entry } = await resolveProjectCli(directory);
     return entry.startsWith(cliRoot + path.sep) && (await stat(entry)).isFile();

@@ -8,6 +8,7 @@ import { register } from 'tsx/esm/api';
 import { resolve } from 'import-meta-resolve';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createWorkerTransport } from './worker-transport.mjs';
+import { registerStudioRuntime } from '../studio-runtime.ts';
 let ts;
 let assistantScopeDirectory;
 let agentHost;
@@ -135,7 +136,8 @@ try {
   const runtimeProjectDir = path.resolve(request.runtimeProjectDir ?? projectDir);
   let coreUrl;
   // An assistant's executor is separate from the project that owns its runtime.
-  try { coreUrl = resolve('steamharness', pathToFileURL(path.join(runtimeProjectDir, 'package.json')).href); }
+  const coreBase = process.env.STEAMHARNESS_STUDIO_RUNTIME === '1' ? import.meta.url : pathToFileURL(path.join(runtimeProjectDir, 'package.json')).href;
+  try { coreUrl = resolve('steamharness', coreBase); }
   catch { throw new Error('Install steamharness in the project before starting steamharness web.'); }
   const harnessPath = fileURLToPath(coreUrl);
   let manifestDir = path.dirname(harnessPath);
@@ -153,6 +155,7 @@ try {
   ts = (await import(resolve('typescript', coreUrl))).default;
   const tsconfig = path.join(projectDir, 'tsconfig.json');
   register({ tsconfig: await stat(tsconfig).then(() => tsconfig, () => false) });
+  registerStudioRuntime();
   const {  inspectLocalProjectStructure, resolveLocalProjectParams, runLocalProjectWithReport, createKanbanArtifactEntryPath,
   createLocalProjectFileStore, createServerProjectFileStore, createProjectFileStore,
 } = await import(coreUrl);
@@ -324,13 +327,13 @@ try {
       let runFinished = false;
       let runFailure;
       if (request.project.conversation?.durable?.enabled || request.project.conversation?.recovery?.enabled) {
-        const agent = await import(resolve('steamharness/agent', pathToFileURL(path.join(runtimeProjectDir, 'package.json')).href));
+        const agent = await import(resolve('steamharness/agent', coreBase));
         controller.signal.throwIfAborted();
         agentHost = agent.createAgentSessionHost(request.conversationId, { resume: request.resumeAgent === true, interrupt: request.interruptAgent === true });
         if (ownerDisconnected) agentHost.suspend();
       }
       if (request.project.conversation?.durable?.enabled) {
-        const agent = await import(resolve('steamharness/agent', pathToFileURL(path.join(runtimeProjectDir, 'package.json')).href));
+        const agent = await import(resolve('steamharness/agent', coreBase));
         agentControl = async ({ command, scopeId, attachments }) => core.withProjectConfiguration(configuration, async () => {
           if (typeof scopeId !== 'string' || !command || typeof command.requestId !== 'string') throw new Error('Invalid agent command.');
           if(!['cancel','fork'].includes(command.type))await core.assertProjectConfigurationAccess(projectDir,configuration, request.project.entryId);

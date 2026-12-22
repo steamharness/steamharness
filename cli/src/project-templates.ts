@@ -23,7 +23,11 @@ export type CreateProjectFromTemplateRequest = {
   name: string;
   parentDirectory: string;
   signal?: AbortSignal;
-} & ({ versions: { harness: string; cli: string }; runtimePackageDirectory?: never } | { versions?: never; runtimePackageDirectory: string });
+} & (
+  | { dependencyMode: 'studio'; versions?: never; runtimePackageDirectory?: never }
+  | { dependencyMode?: 'npm'; versions: { harness: string; cli: string }; runtimePackageDirectory?: never }
+  | { dependencyMode?: 'fixed'; versions?: never; runtimePackageDirectory: string }
+);
 export interface CreatedTemplateProject {
   id: string;
   name: string;
@@ -95,11 +99,15 @@ async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'te
   request.signal?.throwIfAborted();
   const name = validateProjectName(request.name);
   const { versions, runtimePackageDirectory } = request;
-  if (runtimePackageDirectory === undefined && (!versions || !exactVersion.test(versions.harness) || !exactVersion.test(versions.cli))) {
+  const studio = request.dependencyMode === 'studio';
+  if (studio && (versions || runtimePackageDirectory !== undefined)) {
+    throw new ProjectTemplateError('invalid-version', 'A Studio runtime project cannot pin its runtime packages.');
+  }
+  if (!studio && runtimePackageDirectory === undefined && (!versions || !exactVersion.test(versions.harness) || !exactVersion.test(versions.cli))) {
     throw new ProjectTemplateError('invalid-version', 'Project dependencies must use exact published versions.');
   }
   const archives = runtimePackageDirectory === undefined ? undefined : await readProjectRuntimeArchives(runtimePackageDirectory);
-  const runtimeDependencies = archives
+  const runtimeDependencies = studio ? {} : archives
     ? Object.fromEntries(archives.map(({ name, file }) => [name, projectRuntimeSpec(file)]))
     : { steamharness: versions!.harness, '@steamharness/cli': versions!.cli };
   let parent: string;
@@ -112,12 +120,15 @@ async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'te
   const projectCard = generateProjectCardMetadata(template.projectType);
   const projectInfo: DeclaredProjectInfo = { localizedNames: { en: name, 'zh-CN': name }, declarations: [], platformSupport: { mode: 'agnostic' } };
   const packageName = name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
+  const devDependencies = { ...runtimeDependencies, ...(template.files.includes('build.mjs') ? { esbuild: '0.28.2' } : {}) };
+  const build = template.files.includes('build.mjs') ? { build: 'node build.mjs' } : {};
   const manifest = {
     name: packageName, version: '0.1.0', private: true, type: 'module',
-    scripts: { dev: 'steamharness web .', release: 'steamharness release .', inspect: 'steamharness structure .',
-      ...(template.files.includes('build.mjs') ? { build: 'node build.mjs' } : {}),
-      ...(template.projectType === 'kanban' ? {} : { 'run:json': 'steamharness json .' }) },
-    devDependencies: { ...runtimeDependencies, ...(template.files.includes('build.mjs') ? { esbuild: '0.28.2' } : {}) },
+    ...(studio ? { steamharnessRuntimeSource: 'studio', ...(build.build && { scripts: build }) } : {
+      scripts: { dev: 'steamharness web .', release: 'steamharness release .', inspect: 'steamharness structure .', ...build,
+        ...(template.projectType === 'kanban' ? {} : { 'run:json': 'steamharness json .' }) },
+    }),
+    ...(Object.keys(devDependencies).length && { devDependencies }),
   };
   const projectManifest = {
     id: randomUUID(), name, version: "0.1.0",
@@ -129,7 +140,9 @@ async function createProject(request: Omit<CreateProjectFromTemplateRequest, 'te
   };
   // Read and render everything before reserving the destination folder.
   const files = await Promise.all(template.files.map(async filename => {
-    const content = await readTemplateAsset(template.sources?.[filename] ?? `${template.id}/${filename}`);
+    const content = studio && filename === 'README.md'
+      ? '# __PROJECT_TITLE__\n\nOpen this project in SteamHarness Studio to edit and run it. It uses the Core and CLI bundled with your current Studio.\n\n在 SteamHarness Studio 中打开项目即可编辑和运行。项目使用当前 Studio 自带的 Core 和 CLI。\n'
+      : await readTemplateAsset(template.sources?.[filename] ?? `${template.id}/${filename}`);
     return { filename, content: content.replaceAll('__PROJECT_NAME_HTML__', () => escapeHtml(name)).replaceAll('__PROJECT_TITLE__', () => name) };
   }));
   request.signal?.throwIfAborted();
