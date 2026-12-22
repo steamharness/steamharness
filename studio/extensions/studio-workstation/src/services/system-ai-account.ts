@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { planStoreLink } from './store.ts';
 import { readModelDisplay } from './model-display.ts';
 import type { AccountSection, AccountSectionConnection, AccountSectionProvider } from "../account-section-types.ts";
 import type { VscodeLike } from "./vscode-types.ts";
@@ -38,7 +39,9 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
   const actions = {
     ai: { id: "ai", label: copy.manageAi, icon: "settings-gear" },
     usage: { id: "usage", label: copy.usageDetails, icon: "link-external" },
+    plans: { id: "plans", label: zh ? "选购套餐" : "Browse AI plans", icon: "link-external" },
     orders: { id: "orders", label: copy.orders, icon: "link-external" },
+    payments: { id: "payments", label: zh ? "支付记录" : "Payment history", icon: "link-external" },
   };
   let cached: { key: string; catalog?: SystemAiCatalog; summary?: UsagePage["summary"]; models?: ModelCatalog } | undefined;
   return {
@@ -69,7 +72,7 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
         usageResult.status === "rejected" && (summary ? copy.usageStale : copy.usageUnavailable),
       ].filter(Boolean);
       const sections: AccountSection[] = [{
-        id: "overview", title: copy.overview, actions: [actions.ai, actions.usage, actions.orders],
+        id: "overview", title: copy.overview, actions: [actions.ai, actions.usage, actions.plans, actions.orders, actions.payments],
         message: failures.join(" ") || undefined, warning: failures.length > 0,
         metrics: [
           { label: copy.balance, value: catalog ? money(catalog.balance) : copy.unavailable, detail: "USD" },
@@ -133,7 +136,11 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
       return sections;
     },
     async onAction(action, connection) {
-      const paths: Record<string, string> = { ai: "/settings/ai", usage: "/settings/usage", orders: "/settings/orders" };
+      if (action === "plans") {
+        await vscode.env.openExternal(vscode.Uri.parse(planStoreLink(serverUrl(connection.serverUrl))));
+        return;
+      }
+      const paths: Record<string, string> = { ai: "/settings/ai", usage: "/settings/usage", orders: "/settings/orders", payments: "/settings/payments" };
       if (Object.hasOwn(paths, action)) { await vscode.env.openExternal(vscode.Uri.parse(`${serverUrl(connection.serverUrl)}${paths[action]}`)); }
     },
   };
@@ -164,7 +171,7 @@ async function request<T>(connection: AccountSectionConnection, path: string, si
 
 function aiCopy(zh: boolean) {
   return zh ? {
-    title: "系统 AI", overview: "用量概览", manageAi: "管理 AI 与套餐", usageDetails: "用量明细", orders: "订单记录",
+    title: "系统 AI", overview: "用量概览", manageAi: "管理模型", usageDetails: "用量明细", orders: "我的订单",
     balance: "可用余额", requests: "请求数", tokens: "Token 数", cost: "实际费用", last30Days: "近 30 天",
     unavailable: "暂不可用", balanceUnavailable: "余额与套餐信息暂不可用。", usageUnavailable: "用量统计暂不可用。",
     balanceStale: "余额与套餐刷新失败，保留上次数据。", usageStale: "用量统计刷新失败，保留上次数据。", modelsStale: "模型目录刷新失败，保留上次数据。",
@@ -177,7 +184,7 @@ function aiCopy(zh: boolean) {
     filterModels: "筛选模型、服务组或平台", noModels: "暂无可用模型。", modelsUnavailable: "模型目录暂不可用。",
     modelWarnings: (names: string) => `部分服务组的模型目录暂不可用：${names}`,
   } : {
-    title: "System AI", overview: "Usage overview", manageAi: "Manage AI & plans", usageDetails: "Usage details", orders: "Orders",
+    title: "System AI", overview: "Usage overview", manageAi: "Manage models", usageDetails: "Usage details", orders: "My orders",
     balance: "Available balance", requests: "Requests", tokens: "Tokens", cost: "Actual cost", last30Days: "Last 30 days",
     unavailable: "Unavailable", balanceUnavailable: "Balance and plans are unavailable.", usageUnavailable: "Usage statistics are unavailable.",
     balanceStale: "Balance and plan refresh failed. Showing previous data.", usageStale: "Usage refresh failed. Showing previous data.", modelsStale: "Model catalogue refresh failed. Showing previous data.",

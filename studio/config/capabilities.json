@@ -64,6 +64,8 @@
     "store",
     "store-publish",
     "/api/store/projects/ready-to-list",
+    "/api/store/ai-plans",
+    "store-open-account",
     "studio.store.search",
     "studio.store.get",
     "studio.store.status",

@@ -1,6 +1,7 @@
 import { parseModelAttributes } from "../../../../../shared/project-configuration/model-attributes.ts";
 import type { UserModelCapability, UserModelCatalogModel, UserModelCatalogProvider, UserModelDetails } from "../user-model-catalog-types.ts";
 import type { InternalAccount } from "./vscode-types.ts";
+import { planStoreLink } from './store.ts';
 import { readModelDisplay } from './model-display.ts';
 
 const modelCapabilities = ["vision", "webSearch", "reasoning", "toolCalling"] as const satisfies readonly UserModelCapability[];
@@ -13,7 +14,8 @@ export function createUserModelCatalogProvider(account: InternalAccount, languag
   const plansUnavailable = zh ? "暂时无法加载 AI 套餐。" : "Unable to load AI plans.";
   const price = new Intl.NumberFormat(zh ? "zh-CN" : "en", { style: "currency", currency: "CNY" });
 
-  async function read(path: "/api/ai/models" | "/api/ai/usage" | `/api/ai/model-attributes?${string}`, signal: AbortSignal, failure: string) {
+  const offerPath = "/api/store/ai-plans?pageSize=3";
+  async function read(path: "/api/ai/models" | "/api/ai/usage" | typeof offerPath | `/api/ai/model-attributes?${string}`, signal: AbortSignal, failure: string): Promise<{base:string;data:Record<string,unknown>} | undefined> {
     const connection = account.getAiConnection?.();
     if (!connection) return undefined;
     try {
@@ -22,12 +24,19 @@ export function createUserModelCatalogProvider(account: InternalAccount, languag
       const base = url.toString().replace(/\/+$/u, "");
       const init: RequestInit = {
         signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), redirect: "error", credentials: "omit",
-        headers: { Accept: "application/json", "Accept-Language": zh ? "zh-CN" : "en", Authorization: `Bearer ${connection.accessToken}` },
+        headers: { Accept: "application/json", "Accept-Language": zh ? "zh-CN" : "en",
+          ...(path === offerPath ? {} : { Authorization: `Bearer ${connection.accessToken}` }) },
       };
       let data: Record<string, unknown>;
       if (path === '/api/ai/models') data = await readModelDisplay(base, init, fetcher);
       else {
         const response = await fetcher(`${base}${path}`, init);
+        if (path === offerPath && response.status === 404) {
+          await response.body?.cancel();
+          const current = account.getAiConnection?.();
+          if (signal.aborted || current?.serverUrl !== connection.serverUrl || current.accessToken !== connection.accessToken) throw new Error();
+          return read("/api/ai/usage", signal, failure);
+        }
         if (!response.ok) throw new Error();
         const payload = await response.json() as { errCode?: number; data?: Record<string, unknown> };
         if (payload.errCode !== 0 || !payload.data || typeof payload.data !== "object") throw new Error();
@@ -68,22 +77,24 @@ export function createUserModelCatalogProvider(account: InternalAccount, languag
       return { entries };
     },
     async loadPlans(signal) {
-      const response = await read("/api/ai/usage", signal, plansUnavailable);
-      if (!response || !Array.isArray(response.data.groups)) throw new Error(plansUnavailable);
+      const response = await read(offerPath, signal, plansUnavailable);
+      if (!response) throw new Error(plansUnavailable);
       const page = `${response.base}/settings/ai`;
-      if (Array.isArray(response.data.products)) {
+      const products = response.data.items ?? response.data.products;
+      if (Array.isArray(products)) {
         const offers: {name:string; price:string; url:string; description?:string}[] = [];
-        for (const product of response.data.products) {
-          if (!product || !['subscription','pack'].includes(product.kind) || !Number.isSafeInteger(product.id) ||
+        for (const product of products) {
+          if (!product || !['subscription','pack'].includes(product.kind) || !Number.isSafeInteger(product.id) || product.id <= 0 ||
               !Number.isSafeInteger(product.priceCents) || product.priceCents <= 0 || !isValidModelText(product.name)) continue;
           const period = product.kind === 'subscription' ? (zh ? ' / 30 天' : ' / 30 days') : '';
           offers.push({ name: product.name, price: price.format(product.priceCents / 100) + period,
             description: Array.isArray(product.models) ? product.models.filter(isValidModelText).join(', ') : undefined,
-            url: `${page}#ai-product-${product.id}` });
+            url: planStoreLink(response.base, product.id) });
           if (offers.length === 3) break;
         }
-        return { url: `${page}#ai-products`, offers };
+        return { url: planStoreLink(response.base), offers };
       }
+      if (!Array.isArray(response.data.groups)) throw new Error(plansUnavailable);
       const groups = response.data.groups.flatMap(value => {
         if (!value || typeof value !== "object" || Array.isArray(value)) return [];
         const { groupId, name, description, status, subscriptionType, priceCents, configuredAt } = value as Record<string, unknown>;

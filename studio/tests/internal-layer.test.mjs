@@ -95,7 +95,20 @@ test('standalone startup registers both AI providers and the Store before sign-i
   });
   await receive({ type: 'store-request', requestId: '11111111-1111-4111-8111-111111111111', method: 'GET', path: '/api/store/entries' });
   assert.equal(reply.status, 200);
-  assert.equal(fetcher.mock.callCount(), 1);
+  const requestId = '11111111-1111-4111-8111-111111111111';
+  for (const path of ['/api/store/ai-plans?q=sample&kind=pack&page=2', '/api/store/ai-plans/42']) {
+    await receive({ type: 'store-request', requestId, method: 'GET', path });
+    assert.equal(reply.status, 200);
+  }
+  for (const path of ['/api/store/ai-plans/42/pay', '/api/store/ai-plans?target=test', '/api/store/ai-plans/1#x',
+    '/api/store/ai-plans?q=x&q=y', '/api/store/ai-plans/1?detail=1', '/api/store/orders', '/api/store/payments']) {
+    await receive({ type: 'store-request', requestId, method: 'GET', path });
+    assert.equal(reply.status, 403);
+  }
+  await receive({ type: 'store-request', requestId, method: 'POST', path: '/api/store/ai-plans' });
+  assert.equal(reply.status, 403);
+  assert.equal(fetcher.mock.callCount(), 3);
+  assert.match(view.webview.html, /store-open-account/);
 });
 
 test('workspace startup keeps a single Store import handler', async t => {
