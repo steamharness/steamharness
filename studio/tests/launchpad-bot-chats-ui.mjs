@@ -58,6 +58,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return {groups:targets.filter(item=>!blocked.includes(item)).map(({uri,projectId,entryId='main'})=>({key:uri+'#'+entryId,uris:[uri],projectId,entryId,sessions:[]})),blocked};
     }
     if(id==='studio.internalListBotChats'||id==='studio.internalListProjectRuns'){
+    if (window.replacing && id==='studio.internalListBotChats') {
+      window.protectedChats=ids;
+      return {groups:[],blocked:targets};
+    }
     if (window.holdCatalogue) await new Promise(resolve => window.releaseCatalogue=resolve);
     const workflow=id==='studio.internalListProjectRuns';
     (workflow?workflowRequests:requests).push(targets);
@@ -91,6 +95,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     try{return await previewChat(request,'browser');}finally{registration.dispose();}
   };
   window.failPage=uri=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},pages.get(uri).request,'failed');
+  window.storePhase=(uri,phase)=>CommandsRegistry.getCommand('studio.internalStoreProjectUpgradeChanged').handler({},uri,phase?{phase,version:'1.1.0'}:null);
+  window.closePage=request=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},request,'closed');
   window.failProjectRunPage=uri=>CommandsRegistry.getCommand('studio.internalProjectRunFailed').handler({},workflowPages.get(uri).request,'failed');
   window.refreshChats=()=>view.refreshLibraryActivity();
   services.set(IContextKeyService,{createScoped:()=>({
@@ -345,8 +351,8 @@ async function checkProjectAlignment(page) {
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
 try {
-  for (const lang of ['zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
-    const warm = lang.startsWith('warm'), zh = lang === 'warm-zh';
+  for (const lang of ['update-zh', 'update', 'zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
+    const warm = lang.startsWith('warm'), zh = lang.endsWith('-zh');
     const page = await browser.newPage({ viewport: { width: 1280, height: 780 } });
     page.setDefaultTimeout(4000);
     const errors = [];
@@ -358,6 +364,66 @@ try {
     // Exercise foreground-only navigation on memory-constrained devices.
     await page.evaluate(memory => Object.defineProperty(navigator, 'deviceMemory', {value:memory, configurable:true}),warm?8:2);
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
+    if (lang.startsWith('update')) {
+      await page.addStyleTag({content:'body{--vscode-progressBar-background:#11867e;--vscode-editor-foreground:#222}'});
+      const uri = 'file:///release';
+      const transition = page.locator('.lp-workbench-transition');
+      const current = page.locator('.lp-chat-surface:not([inert])');
+      const status = transition.locator('.lp-transition-status');
+      const phase = value => page.evaluate(([uri,value])=>storePhase(uri,value),[uri,value]);
+      await page.evaluate(()=>startWarm());
+      await page.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Review the proposal'}).click();
+      await page.waitForFunction(uri=>pages.get(uri)?.visible,uri);
+      const old = await page.evaluate(uri=>pages.get(uri).request,uri);
+      for (const step of ['downloading','ready','confirming',null]) {
+        await phase(step);
+        assert.equal(await current.getAttribute('data-uri'),uri);
+        assert.equal(await transition.isVisible(),false);
+      }
+      await phase('installing');
+      await phase(null);
+      await page.waitForFunction(uri=>pages.get(uri)?.visible,uri);
+      assert.equal(await page.evaluate(uri=>pages.get(uri).request,uri),old,'a stopped preflight keeps the original runtime');
+      await phase('installing');
+      assert.equal(await current.count(),0,'hide the retiring page before the host closes it');
+      await page.evaluate(request=>closePage(request),old);
+      assert.equal(await page.locator('.lp-chat-placeholder button').count(),0,'expected retirement is not an open failure');
+      assert.equal(await status.textContent(),zh?'正在安装更新 v1.1.0…':'Installing update v1.1.0…');
+      assert.ok(await transition.locator('.lp-transition-mark img').isVisible());
+      assert.ok(await transition.locator('.lp-transition-track').isVisible());
+      if (zh && process.env.STUDIO_UPDATE_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_UPDATE_SCREENSHOT});
+      await page.evaluate(uri=>{window.delayPage=uri;window.replacing=true;refreshChats();},uri);
+      await page.waitForFunction(()=>window.protectedChats?.includes(runningId));
+      assert.ok(await transition.isVisible(),'a catalogue gap must not select a different project');
+      assert.equal(await page.evaluate(uri=>pages.has(uri),uri),false,'must not mount while the installation is locked');
+      await page.evaluate(fail=>{window.replacing=false;if (fail) window.failList='studio.internalListBotChats';},!zh);
+      await phase(null);
+      if (!zh) {
+        const retry = page.locator('.lp-chat-placeholder button');
+        await retry.waitFor();
+        await page.evaluate(()=>{window.failList=undefined;});
+        await retry.click();
+      }
+      await page.waitForFunction(uri=>pages.has(uri),uri);
+      assert.equal(await page.evaluate(()=>actions.findLast(a=>a[0]==='mount')[3]===runningId),true,'restore the same conversation');
+      assert.equal(await status.textContent(),zh?'正在打开对话…':'Opening conversation…');
+      await page.evaluate(request=>closePage(request),old);
+      assert.ok(await transition.isVisible(),'a stale close cannot dismiss the new frame');
+      await page.evaluate(uri=>pages.get(uri).ready(),uri);
+      await transition.waitFor({state:'hidden'});
+      assert.equal(await current.getAttribute('data-uri'),uri);
+      assert.equal(await page.locator('.lp-index-recent .lp-chat-link[aria-current=true]').count(),1);
+      await phase('installing');
+      await page.evaluate(uri=>closePage(pages.get(uri).request),uri);
+      await page.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Update documents'}).click();
+      await phase(null);
+      assert.equal(await current.getAttribute('data-uri'),'file:///review.code-workspace','completion must not steal navigation');
+      await page.evaluate(()=>failPage('file:///review.code-workspace'));
+      await page.locator('.lp-chat-placeholder button').waitFor();
+      assert.deepEqual(errors,[]);
+      console.log('Store install transition, catalogue gap, resume and navigation passed:',lang);
+      await page.evaluate(()=>stopChat());await page.close();continue;
+    }
     if (lang==='folder-reload') {
       await page.evaluate(()=>folderReloadFixture());
       await page.waitForFunction(()=>snapshot()?.rows.some(p=>p.selected && p.name==='files'));
@@ -1236,6 +1302,16 @@ try {
     await selectRecord(workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]'),'Build 0');
     await tools.waitFor();
     assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='workflowMount'&&a[1]==='file:///source').length),2,'only an explicit failure caused a remount');
+    await page.evaluate(()=>{
+      storePhase('file:///source','installing');
+      failProjectRunPage('file:///source');
+    });
+    await botPanel.locator('.lp-workbench-transition .lp-transition-status').filter({hasText:'1.1.0'}).waitFor();
+    await page.evaluate(()=>storePhase('file:///source',null));
+    await page.waitForFunction(()=>workflowPages.has('file:///source'));
+    await page.evaluate(()=>workflowPages.get('file:///source').ready());
+    await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
+    assert.equal(await page.evaluate(()=>actions.findLast(a=>a[0]==='run'&&a[1]==='open')[2]===workflows[0].sessions[0].id),true);
     const ended=runList.locator('.lp-chat-row').filter({hasText:'Build 1'});
     await ended.hover();
     if(lang==='zh-cn' && process.env.STUDIO_RUN_ARCHIVE_SCREENSHOT) await workflowRail.screenshot({path:process.env.STUDIO_RUN_ARCHIVE_SCREENSHOT});
