@@ -36,14 +36,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 #app.menu-open { grid-template-areas: "menu toolbar" "menu main"; grid-template-columns: 264px minmax(0, 1fr); }
 .toolbar { grid-area: toolbar; display: flex; min-height: 52px; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
 .project-title { display: flex; min-width: 0; align-items: center; gap: 8px; }
-.project-title .project-store-upgrade { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; inline-size: 24px; block-size: 24px; margin-inline-start: auto; border-radius: 4px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); cursor: pointer; }
-.project-title .project-store-install { flex: none; gap: 4px; inline-size: auto; padding-inline: 6px; white-space: nowrap; }
-.project-store-upgrade > span:empty:not(.codicon), .project-store-upgrade-status:empty { display: none; }
-.project-store-upgrade-status { color: var(--muted); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.project-title .project-store-upgrade:hover { background: var(--vscode-button-hoverBackground); }
-.project-title .project-store-upgrade:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-.project-title .project-store-upgrade[aria-disabled=true] { opacity: .65; cursor: default; }
-.project-title .project-store-upgrade[hidden] { display: none; }
+.project-store-upgrade {
+  --update-accent: color-mix(in srgb, var(--vscode-testing-iconPassed) 68%, var(--vscode-textLink-foreground));
+  display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 0; max-inline-size: min(100%, 42vw);
+  min-height: 26px; padding: 3px 10px; border-radius: 999px; white-space: nowrap; cursor: pointer;
+  font-size: 12px; font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--update-accent) 72%, var(--vscode-editor-foreground));
+  background: color-mix(in srgb, var(--update-accent) 11%, var(--vscode-editor-background));
+  border: 1px solid var(--vscode-contrastBorder, color-mix(in srgb, var(--update-accent) 23%, transparent));
+}
+.project-store-upgrade .codicon { flex: none; font-size: 15px; }
+.project-store-upgrade > span:not(.codicon) { overflow: hidden; text-overflow: ellipsis; }
+.project-store-upgrade-version { font-weight: 500; }
+.project-store-upgrade-version:empty { display: none; }
+.project-store-upgrade-status { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+.project-store-upgrade:hover:not([aria-disabled=true]) { background: color-mix(in srgb, var(--update-accent) 19%, var(--vscode-editor-background)); }
+.project-store-upgrade:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.project-store-upgrade[aria-disabled=true] { cursor: progress; }
+@media (prefers-reduced-motion: no-preference) { .project-store-upgrade .codicon-loading { animation: spin 1.2s linear infinite; } }
+@media (max-width: 560px) { .project-store-upgrade-version { display: none; } }
 .project-heading { min-width: 0; flex: 1; }
 .conversation-source { display: block; max-width: 100%; padding: 0; margin-top: 3px; border: 0; background: transparent; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .conversation-source:hover { color: var(--vscode-textLink-foreground, var(--focus)); text-decoration: underline; }

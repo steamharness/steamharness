@@ -498,11 +498,12 @@ test('the project frame retains the latest native chrome reservation across ifra
   assert.deepEqual(native.at(-1), { ...drag, type: 'studio-window-drag-regions' });
   listeners.get('message')({ data: { type: 'workflow-host', storeUpdate: { version: '1.0.1' } } });
   assert.equal(control.hidden, false);
-  assert.equal(control.title, 'Upgrade to 1.0.1');
+  assert.equal(control.title, 'Update to 1.0.1');
+  assert.equal(label.textContent, 'Update v1.0.1');
   assert.equal(docked.size, 0);
   assert.equal(style.get('--store-upgrade-left'), '232px');
-  assert.equal(messages.findLast(message => message.windowChrome).windowChrome.left, initial.left + 32);
-  assert.deepEqual(native.at(-1).regions, [{ x: 228, y: 0, width: 4, height: 52 }, { x: 256, y: 0, width: 72, height: 52 }]);
+  assert.equal(messages.findLast(message => message.windowChrome).windowChrome.left, initial.left + control.offsetWidth + 8);
+  assert.deepEqual(native.at(-1).regions, [{ x: 228, y: 0, width: 4, height: 52 }]);
   controlListeners.get('keydown')({ key: ' ', preventDefault() {} });
   assert.deepEqual(native.at(-1), { type: 'workflow-store-update', version: 1, progress: true, apply: true, install: false });
   assert.equal(label.textContent, 'Downloading update…');

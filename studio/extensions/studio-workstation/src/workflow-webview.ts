@@ -31,10 +31,14 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
   return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src ${escape(address.origin)}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
     <style nonce="${nonce}">html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:var(--vscode-editor-background)}iframe{display:block;width:100%;height:100%;border:0}
-    #legacy-store-update{position:absolute;z-index:2;top:var(--store-upgrade-top);left:var(--store-upgrade-left);box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:4px;padding-inline:4px;min-inline-size:24px;max-inline-size:calc(100% - 8px);block-size:24px;font-size:11px;border-radius:4px;color:var(--vscode-button-foreground);background:var(--vscode-button-background);cursor:pointer}
+    #legacy-store-update{position:absolute;z-index:2;top:var(--store-upgrade-top);left:var(--store-upgrade-left);box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:5px;padding-inline:9px;min-inline-size:24px;max-inline-size:calc(100% - 8px);block-size:24px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;border-radius:999px;cursor:pointer;
+      --update-accent:color-mix(in srgb,var(--vscode-charts-green,var(--vscode-testing-iconPassed)) 55%,var(--vscode-textLink-foreground));
+      color:color-mix(in srgb,var(--update-accent) 72%,var(--vscode-editor-foreground));
+      border:1px solid var(--vscode-contrastBorder,color-mix(in srgb,var(--update-accent) 23%,transparent));
+      background:color-mix(in srgb,var(--update-accent) 11%,var(--vscode-editor-background))}
     body[data-store-upgrade-docked] iframe{height:calc(100% - var(--store-upgrade-inset));margin-top:var(--store-upgrade-inset)}
-    #legacy-store-update[hidden],#legacy-store-update-label:empty{display:none}#legacy-store-update-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#legacy-store-update svg{flex:none}#legacy-store-update:hover{background:var(--vscode-button-hoverBackground)}#legacy-store-update:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:2px}#legacy-store-update[aria-disabled=true]{opacity:.65;cursor:default}${loadingLabel ? openingStyle + 'iframe[inert]{visibility:hidden}' : ''}</style></head>
-    <body><span id="legacy-store-update" role="button" tabindex="0" hidden><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 13V3m-4 4 4-4 4 4"/></svg><span id="legacy-store-update-label" aria-live="polite"></span></span><iframe id="workflow-frame" title="${escape(title)}"${loadingLabel ? ' inert' : ''} allow="clipboard-read; clipboard-write; microphone *" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals"></iframe>${loadingLabel ? openingLabel(loadingLabel) : ''}
+    #legacy-store-update[hidden],#legacy-store-update-label:empty{display:none}#legacy-store-update-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#legacy-store-update svg{flex:none}#legacy-store-update:hover:not([aria-disabled=true]){background:color-mix(in srgb,var(--update-accent) 19%,var(--vscode-editor-background))}#legacy-store-update:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:2px}#legacy-store-update[aria-disabled=true]{cursor:progress}${loadingLabel ? openingStyle + 'iframe[inert]{visibility:hidden}' : ''}</style></head>
+    <body><span id="legacy-store-update" role="button" tabindex="0" hidden><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 16a5 5 0 0 1 .5-9.4A7 7 0 0 1 19 9a4 4 0 0 1 0 7.5M12 12v9m-4-4 4 4 4-4"/></svg><span id="legacy-store-update-label" aria-live="polite"></span></span><iframe id="workflow-frame" title="${escape(title)}"${loadingLabel ? ' inert' : ''} allow="clipboard-read; clipboard-write; microphone *" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals"></iframe>${loadingLabel ? openingLabel(loadingLabel) : ''}
     <script nonce="${nonce}">
       const vscode=acquireVsCodeApi(),frame=document.getElementById('workflow-frame'),origin=${literal(address.origin)},projectDetails=${literal(features?.projectDetails)};
       const legacyStoreUpdate=document.getElementById('legacy-store-update'),legacyStoreUpdateLabel=document.getElementById('legacy-store-update-label');
@@ -48,7 +52,8 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
           :phase==='ready'?${literal(locale==='zh-CN'?'下载完成 · 安装':'Downloaded · Install')}
           :phase==='confirming'?${literal(locale==='zh-CN'?'等待安装确认…':'Waiting for confirmation…')}
           :phase==='installing'?${literal(locale==='zh-CN'?'正在安装更新…':'Installing update…')}:'';
-        if(legacyStoreUpdateLabel.textContent!==feedback)legacyStoreUpdateLabel.textContent=feedback;
+        const caption=legacyStoreUpdate.hidden?'':feedback||${literal(locale==='zh-CN'?'更新 v':'Update v')}+version;
+        if(legacyStoreUpdateLabel.textContent!==caption)legacyStoreUpdateLabel.textContent=caption;
         const width=legacyStoreUpdate.offsetWidth;
         const chromeHeight=windowChrome?.active?windowChrome.height:0;
         const nativeLeft=windowChrome?.left??0;
@@ -80,7 +85,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
         legacyStoreUpdate.style.setProperty('--store-upgrade-top',top+'px');
         document.body.style.setProperty('--store-upgrade-inset',(chromeHeight+32)+'px');
         legacyStoreUpdate.title=(phase==='ready'?${literal(locale==='zh-CN'?'安装 ':'Install ')}
-          :feedback?feedback+' ':${literal(locale==='zh-CN'?'升级到 ':'Upgrade to ')})+version;
+          :feedback?feedback+' ':${literal(locale==='zh-CN'?'更新到 ':'Update to ')})+version;
         legacyStoreUpdate.setAttribute('aria-label',legacyStoreUpdate.title);
         legacyStoreUpdate.setAttribute('aria-disabled',String(phase!=='ready'&&(!!phase||storeUpdate.busy===true)));
       };
