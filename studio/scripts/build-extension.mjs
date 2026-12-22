@@ -14,12 +14,11 @@ import { buildBuiltinProjectRelease, stageBuiltinKanban } from './builtin-projec
 import { optionalNativeExternals, sshCapabilityProbe } from './node-extension-build.mjs';
 import { buildProjectTemplateBundle } from './project-template-bundle.mjs';
 import { stageIm } from './im-component.mjs';
+import { installStudioTypes } from './workbench-payload.mjs';
 
 export async function buildExtension({ watch = false } = {}) {
   const directory = path.join(ROOT, 'extensions/studio-workstation');
-  const plugin = path.join(directory, 'node_modules/@steamharness/studio-types');
-  await fs.mkdir(plugin, { recursive: true });
-  await fs.copyFile(path.join(directory, 'runtime/studio-types.cjs'), path.join(plugin, 'index.js'));
+  await installStudioTypes(directory);
   await buildProjectTemplateBundle(path.join(ROOT, 'vendor/project-templates'), path.join(directory, 'dist/project-templates.mjs'));
   const monorepo = await resolveMonorepoRoot();
   const [harness, cli] = await Promise.all(['core', 'cli'].map(name => readJSON(path.join(monorepo, name, 'package.json'))));
