@@ -626,7 +626,7 @@ try {
       console.log('Scoped restart preview, queued intent, bounded standby, warm hit, in-flight handoff and scope invalidation passed');
       continue;
     }
-    assert.deepEqual(await page.locator('.lp-tabs [data-tab]').evaluateAll(nodes => nodes.map(n => n.dataset.tab)), ['store', 'library', 'community']);
+    assert.deepEqual(await page.locator('.lp-tabs [data-tab]').evaluateAll(nodes => nodes.map(n => n.dataset.tab)), ['store', 'library', 'downloads', 'community']);
     assert.deepEqual(inventory.launchpadWorkbench.types, ['bot', 'workflow', 'kanban', 'folder']);
     const botPanel=page.locator('#lp-page-workbench');
     const library = page.locator('#lp-page-library');

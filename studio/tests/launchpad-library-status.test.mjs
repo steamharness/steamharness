@@ -35,6 +35,33 @@ function fixture(t, language = 'en', actions = {}) {
 }
 
 for (const language of ['en', 'zh-cn']) {
+  test(`library layouts share the same copies, full paths and filters (${language})`, t => {
+    assert.deepEqual(inventory.launchpadLibrary.layouts, ['cards', 'list']);
+    const saved = [];
+    const f = fixture(t, language, { listView: true, setListView: list => saved.push(list), inWorkbench: p => p.distribution === 'download' });
+    const el = f.library.element;
+    const source = f.project('dev/sample', { name: 'Sample', distribution: 'source', path: 'C:\\Development\\Long directory name\\sample' });
+    const installed = f.project('apps/sample', { name: 'Sample', distribution: 'download', path: 'C:\\Applications\\Long directory name\\sample', version: '2.1.0' });
+    f.library.update([source, installed], [], true, 'account');
+    const [cards, list] = el.querySelectorAll('.lp-library-views button');
+    const projects = () => [...el.querySelectorAll('.lp-library-grid .lp-library-card')];
+    assert.equal(list.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(projects().map(p => p.title), [installed.path, source.path]);
+    assert.deepEqual(projects().map(p => p.querySelector('.lp-full-path').textContent), [installed.path, source.path]);
+    assert.equal(projects()[0].querySelector('.lp-card-version').textContent, 'v2.1.0');
+    const query = el.querySelector('.lp-query');
+    query.value = 'Applications';
+    query.dispatchEvent(new f.window.Event('input'));
+    const match = projects()[0];
+    cards.click();
+    assert.equal(cards.getAttribute('aria-pressed'), 'true');
+    assert.equal(projects().length, 1);
+    assert.equal(projects()[0], match, 'switching layouts retains the filtered card and its decoded artwork');
+    assert.equal(match.title, installed.path);
+    list.click();
+    assert.deepEqual(saved, [false, true]);
+  });
+
   test(`project actions follow the open copy, not its name or running state (${language})`, async t => {
     let menu;
     const calls = [], f = fixture(t, language, {

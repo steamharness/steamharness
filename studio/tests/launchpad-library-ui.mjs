@@ -483,6 +483,56 @@ export async function checkLaunchpadResources({ page, language, hasAccountServic
   await sidebar.waitFor();
 }
 
+async function checkDownloads(page, t, screenshot) {
+  const library = page.locator('#lp-page-library'), tab = page.locator('#lp-tab-downloads');
+  const downloads = page.locator('#lp-page-downloads'), count = tab.locator('.lp-download-count');
+  const scope = 'a'.repeat(64);
+  const transfer = (id, stage, fields = {}, reveal = false) => page.evaluate(([progress, reveal]) => window.projectTransfer(progress, reveal),
+    [{ id, scope, stage, kind: 'install', title: 'Notes', version: '1.0.1', received: 40, total: 120, controllable: true, ...fields }, reveal]);
+  await page.locator('#lp-tab-library').press('ArrowDown');
+  await downloads.getByText(t('No downloads yet', '暂无下载任务')).waitFor();
+  await tab.press('ArrowUp');
+  const search = library.getByRole('searchbox');
+  await search.fill('Project 8');
+  assert.equal(await transfer('other', 'downloading', { scope: 'other' }, true), false);
+  assert.ok(await library.isVisible());
+  assert.ok(await count.isHidden());
+  await transfer('new', 'downloading', {}, true);
+  assert.ok(await downloads.isVisible());
+  assert.equal(await count.innerText(), '1');
+  assert.equal(await library.locator('.lp-transfer').count(), 0);
+  assert.equal(await downloads.locator('progress').getAttribute('aria-valuetext'), t('Downloading 33%', '下载中 33%'));
+  await page.locator('#lp-tab-library').click();
+  assert.equal(await search.inputValue(), 'Project 8');
+  const update = { kind: 'update', title: 'Long project name '.repeat(8) };
+  await transfer('update', 'downloading', update);
+  await transfer('update', 'ready', update);
+  assert.equal(await count.innerText(), '2');
+  assert.ok(await library.isVisible(), 'background updates never take over the active page');
+  await tab.click();
+  const install = downloads.getByRole('button', { name: t('Install', '安装'), exact: true });
+  await install.click();
+  assert.deepEqual(await page.evaluate(() => window.actions.findLast(([id]) => id === 'studio.internalControlProjectTransfer')),
+    ['studio.internalControlProjectTransfer', 'update', scope, 'install']);
+  await transfer('new', 'complete');
+  assert.equal(await count.innerText(), '1');
+  await screenshot('downloads');
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 640 });
+  assert.ok(await downloads.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await install.click({ trial: true });
+  await page.setViewportSize(original);
+  await transfer('update', 'failed', { ...update, reason: 'offline' });
+  assert.ok(await count.isHidden());
+  await downloads.getByRole('button', {name:t('Clear completed', '清除已完成')}).click();
+  assert.equal(await downloads.locator('.lp-transfer').count(), 1);
+  await page.evaluate(() => window.updateAccount({ scopeKey: 'b'.repeat(64) }));
+  await downloads.locator('.lp-downloads-empty').waitFor();
+  await page.evaluate(() => window.updateAccount({ scopeKey: 'a'.repeat(64) }));
+  await page.locator('#lp-tab-library').click();
+  await search.fill('');
+}
+
 export async function checkLibraryExperience({ page, language, hasAccountService, checkEditorSashes, checkProjectDrop, screenshot, loads }) {
   const zh = language === 'zh-cn', t = (en, cn) => zh ? cn : en;
   const home = page.locator('.studio-launchpad'), library = home.locator('#lp-page-library');
@@ -501,18 +551,19 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   assert.equal(await tab('library').getAttribute('aria-current'), 'page');
   assert.equal(await settingsButton.getAttribute('title'),settingsLabel);
   assert.deepEqual(await home.locator('.lp-tabs [data-tab]').evaluateAll(tabs => tabs.map(tab => tab.dataset.tab)),
-    ['store', 'library', 'community', 'profile']);
+    ['store', 'library', 'downloads', 'community', 'profile']);
   assert.equal(await library.locator('[aria-selected=true]').count(), 0);
   assert.ok(await create.isDisabled()); assert.ok(await importProject.isEnabled());
   assert.deepEqual((await cards.locator('.lp-project-name').allTextContents()).slice(0, 3), ['Sample.code-workspace','Project 8','folder.code-workspace']);
   await page.evaluate(() => window.activateProjects());
   await checkLaunchpadContrast({page,t,hasAccountService});
+  if (hasAccountService) await checkDownloads(page, t, screenshot);
   const source = cards.filter({hasText:'Project 8'}), downloaded = cards.filter({hasText:'Project 6'});
   await source.getByText(t('Development source','开发源码')).waitFor();
   await downloaded.getByText(t('Downloaded copy','下载副本')).waitFor();
   assert.equal(await source.locator('.lp-art-stack img').count(),2);
   const ratio = await source.locator('.lp-artwork').evaluate(el=>el.querySelector('.lp-art-stack').offsetWidth/el.offsetWidth);
-  assert.ok(ratio>0.35 && ratio<0.5);
+  assert.ok(ratio>0.7 && ratio<0.85, 'multi-entry artwork fits inside the compact thumbnail');
   assert.equal(await cards.filter({hasText:'Project 5'}).locator('.lp-art-file').count(),3);
   await page.evaluate(()=>{window.stopLaunchpad();window.delayProjects();window.startLaunchpad();});
   await tab('library').click();
@@ -724,7 +775,8 @@ export async function checkLibraryExperience({ page, language, hasAccountService
   assert.equal(await openCount(),oldOpens,'import and reimport do not launch or focus a project');
   await detail.getByRole('button',{name:t('Open in new window','在新窗口打开')}).click();
   assert.deepEqual(await page.evaluate(()=>window.openRequests.at(-1)),{openables:[{kind:'folderUri',path:'/projects/Imported folder'}],forceNewWindow:true});
-  await tab('library').click(); assert.equal(await cards.filter({hasText:'Imported folder'}).count(),1);
+  await tab('library').click();
+  assert.equal(await library.locator('.lp-library-grid .lp-library-card', {hasText:'Imported folder'}).count(), 1, 'the rejoined project appears only once');
   if (hasAccountService) {
     await page.evaluate(()=>{window.notify('Account A only');});
     const list=()=>page.evaluate(()=>window.localNotices());

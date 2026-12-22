@@ -111,6 +111,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   if (!window.hasAccountService) account = { localProfile: true };
   const commandEvent = new Emitter();
   const kernelCommand = (id,...args) => CommandsRegistry.getCommand('studio.internal'+id).handler(undefined,...args);
+  window.projectTransfer = (progress, reveal) => kernelCommand('ProjectTransfer', progress, reveal);
   const publishAccount = () => commandEvent.fire({commandId:'studio.internalUpdateAccountMenuState', args:[account]});
   window.updateAccount = changes => { account = {...account,...changes}; publishAccount(); };
   window.signOut = () => {

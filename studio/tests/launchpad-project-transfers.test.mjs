@@ -3,22 +3,29 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import inventory from '../config/capabilities.json' with { type: 'json' };
 
 async function load(window, file) {
   const entry = fileURLToPath(new URL(`../upstream/vscode/src/vs/${file}.ts`, import.meta.url));
-  const { outputFiles } = await build({ entryPoints: [entry], bundle: true, platform: 'browser', format: 'iife', globalName: 'studio', write: false });
+  const { outputFiles } = await build({ entryPoints: [entry], bundle: true, platform: 'browser', format: 'iife', globalName: 'studio', loader: { '.css': 'empty' }, write: false });
   return window.eval(`${outputFiles[0].text}\nstudio;`);
 }
 
-test('a library transfer shows real byte progress and clears account-specific rows', async t => {
+test('downloads show real byte progress and clear account-specific rows', async t => {
   const { window } = new JSDOM('', { runScripts: 'outside-only' });
   const { LaunchpadTransfers } = await load(window, 'workbench/browser/studioLaunchpadTransfers');
-  const view = new LaunchpadTransfers((en, zh) => zh);
+  const counts = [];
+  const view = new LaunchpadTransfers((en, zh) => zh, undefined, count => counts.push(count));
+  const empty = view.element.querySelector('.lp-downloads-empty');
+  const rows = () => view.element.querySelectorAll('.lp-transfer');
   t.after(() => { view.dispose(); window.close(); });
   const row = { id: 'one', scope: 'owner', title: 'Folder assistant', version: '0.1.1', total: 1000, received: 0, stage: 'downloading' };
   view.setScope('owner');
   view.update(row);
+  const first = rows()[0];
   view.update({ ...row, received: 438 });
+  assert.equal(first, rows()[0]);
+  assert.deepEqual(counts, [0, 1], 'byte updates leave navigation alone');
   assert.match(view.element.textContent, /Folder assistant · v0.1.1.*下载中 43%/);
   assert.equal(view.element.querySelector('progress').value, 438);
   view.update({ ...row, stage: 'verifying', received: 1000 });
@@ -27,15 +34,73 @@ test('a library transfer shows real byte progress and clears account-specific ro
   assert.equal(view.element.querySelector('progress').hasAttribute('value'), false);
   assert.match(view.element.textContent, /正在准备运行环境/);
   view.update({ ...row, stage: 'failed', reason: 'example error' });
-  assert.match(view.element.textContent, /导入失败/);
-  Array.from(view.element.querySelectorAll('button')).find(button => button.textContent === '关闭').click();
-  assert.equal(view.element.hidden, true);
+  assert.match(view.element.textContent, /下载失败 · example error/);
+  assert.equal(counts.at(-1), 0);
+  assert.equal(empty.hidden, true);
+  view.element.querySelector('[title="移除记录"]').click();
+  assert.equal(empty.hidden, false);
   view.update(row);
   view.update({ ...row, id: 'two' });
-  assert.equal(view.element.children.length, 2);
+  assert.equal(rows().length, 2);
+  assert.equal(counts.at(-1), 2);
   view.setScope('another');
   view.update({ ...row, stage: 'complete' });
-  assert.equal(view.element.children.length, 0);
+  assert.equal(rows().length, 0);
+  assert.equal(counts.at(-1), 0);
+  assert.equal(empty.hidden, false);
+});
+
+test('downloads keep waiting installs active, retry in place and clear only completed history', async t => {
+  const { window } = new JSDOM('', { runScripts: 'outside-only' });
+  const { LaunchpadTransfers } = await load(window, 'workbench/browser/studioLaunchpadTransfers');
+  const actions = [], counts = [];
+  const view = new LaunchpadTransfers(en => en, (...args) => { actions.push(args); }, n => counts.push(n));
+  t.after(() => { view.dispose(); window.close(); });
+  window.document.body.append(view.element);
+  const task = { id: 'update', scope: 'owner', title: 'Editor', version: '1.2.0', kind: 'update', total: 1024, received: 0, controllable: true };
+  const send = (stage, fields) => view.update({ ...task, stage, ...fields });
+  const find = selector => view.element.querySelector(selector);
+  send('downloading');
+  assert.equal(counts.at(-1), 0, 'pending account is never visible');
+  view.setScope('owner');
+  assert.equal(counts.at(-1), 1);
+  const row = find('.lp-transfer');
+  send('ready');
+  assert.equal(row.querySelector('progress').hidden, true);
+  const primary = row.querySelector('.lp-outline');
+  assert.equal(primary.textContent, 'Install');
+  primary.click(); primary.click();
+  assert.deepEqual(actions, [['update', 'owner', 'install', undefined]]);
+  for (const stage of ['confirming', 'installing']) {
+    send(stage);
+    assert.equal(primary.hidden, true);
+    assert.equal(counts.at(-1), 1);
+  }
+  send('cancelled');
+  assert.equal(counts.at(-1), 0);
+  primary.click();
+  assert.equal(actions.at(-1)[2], 'retry');
+  send('downloading');
+  assert.equal(find('.lp-transfer'), row);
+  send('failed', { reason: 'offline' });
+  assert.match(row.textContent, /Update failed · offline/);
+  send('downloading', { id: 'new', kind: 'install' });
+  const saved = { id: 'saved', kind: 'package' };
+  send('downloading', saved);
+  send('complete', { ...saved, controllable: false });
+  assert.match(find('[data-stage=complete]').textContent, /Package saved/);
+  assert.equal(find('[data-stage=complete] .lp-outline').hidden, true);
+  find('.lp-clear-downloads').click();
+  assert.deepEqual(actions.at(-1), ['saved','owner','dismiss',undefined]);
+  assert.equal(view.element.querySelectorAll('.lp-transfer').length, 2);
+  assert.equal(counts.at(-1), 1);
+  assert.equal(find('.lp-clear-downloads').hidden, true);
+  view.setScope(undefined);
+  const before = actions.length;
+  primary.click();
+  assert.equal(actions.length, before, 'detached controls cannot act on another account');
+  assert.deepEqual(inventory.launchpadDownloads.actions, ['cancel','install','retry','open','dismiss']);
+  for (const id of ['studio.internalProjectTransfer','studio.internalControlProjectTransfer']) assert.ok(inventory.services.includes(id));
 });
 
 test('transfer actions remain bound to the displayed ID and account through preparation, retry and open', async t => {
@@ -48,6 +113,7 @@ test('transfer actions remain bound to the displayed ID and account through prep
   view.setScope('owner');
   for (const [stage, label, action] of [['downloading','Cancel','cancel'],['preparing','Cancel','cancel'],['failed','Retry','retry'],['complete','Open project','open']]) {
     view.update({...row,stage});
+    assert.equal(view.element.querySelector('progress').hidden, true, 'no invented percentage for unknown sizes');
     Array.from(view.element.querySelectorAll('button')).find(button => button.textContent === label).click();
     assert.deepEqual(actions.at(-1), ['shared','owner',action,'server']);
   }
