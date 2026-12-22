@@ -250,7 +250,12 @@ it.each(['bot', 'workflow'] as const)('pages unpinned %s rows, protects busy wor
   render('one');
   expect(rows()).toHaveLength(6);
   expect(document.querySelector(list + ' time')).toBeNull();
-  expect(rows()[1].querySelector('.sh-history-result')).toBeNull();
+  expect(rows()[0].querySelector('.sh-history-result')).toBeNull();
+  const activity = rows()[1].querySelector<HTMLElement>('.sh-history-result[data-status=running]')!;
+  expect(activity.title).toBe('正在运行');
+  expect(activity.textContent).toBe('');
+  expect(activity.querySelector('.codicon-loading')).not.toBeNull();
+  expect(rows()[1].querySelector('.sh-history-link')?.getAttribute('aria-label')).toContain('正在运行');
   expect(rows()[2].querySelector('.sh-history-result')?.textContent).toBe('失败');
   expect(rows()[1].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
   if (bot) expect(rows()[3].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
@@ -276,6 +281,7 @@ it.each(['bot', 'workflow'] as const)('pages unpinned %s rows, protects busy wor
   expect(findTarget()).toBeNull();
   render('one', true);
   expect(findTarget()).not.toBeNull();
+  expect(findTarget()?.querySelector('.sh-history-result[data-status=running] .codicon-loading')).not.toBeNull();
   expect(rows()[2].querySelector<HTMLButtonElement>('.history-archive-action')!.disabled).toBe(true);
   expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'delete' }));
   expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-delete' }));

@@ -13,6 +13,8 @@ export function historyBusy(status?: string): boolean {
 
 export function historyResult(status: string | undefined, t: Translate): string | undefined {
 	switch (status) {
+		case 'running': return t('Running', '正在运行');
+		case 'background': return t('Background task', '后台任务');
 		case 'waiting':
 		case 'waiting_for_input': return t('Waiting for input', '待处理');
 		case 'failed': return t('Failed', '失败');
@@ -51,7 +53,20 @@ export function renderHistoryResult(link: HTMLButtonElement, status: string | un
 	}
 	const key = status === 'waiting_for_input' ? 'waiting' : status;
 	if (result.dataset.status !== key) { result.dataset.status = key; }
-	if (result.textContent !== label) { result.textContent = label; }
+	if (key === 'running' || key === 'background') {
+		// Keep the same glyph while streaming so the spinner does not restart.
+		const className = key === 'running' ? 'codicon codicon-loading' : 'codicon codicon-server-process';
+		if (result.firstElementChild?.className !== className) {
+			const icon = document.createElement('span');
+			icon.className = className;
+			icon.setAttribute('aria-hidden', 'true');
+			result.replaceChildren(icon);
+		}
+		if (result.title !== label) { result.title = label; }
+	} else {
+		if (result.title) { result.removeAttribute('title'); }
+		if (result.textContent !== label) { result.textContent = label; }
+	}
 	if (link.title) { link.ariaLabel = `${link.title} · ${label}`; }
 }
 

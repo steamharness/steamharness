@@ -230,6 +230,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     window.switchScope=()=>view.update({...live,account:undefined,workbenchScope:'another-scope',libraryLoading:true});
   };
   window.pinFromBot=(id,pinned)=>{groups.flatMap(g=>g.sessions).find(chat=>chat.id===id).pinnedAt=pinned?Date.now():0;view.refreshLibraryActivity();};
+  window.reviewerStatus=status=>{groups[1].sessions[0].status=status;view.refreshLibraryActivity();};
   window.runningId=first;
   document.body.append(view.element);
   view.update(document.documentElement.lang==='en'?{...state,recent:[],builtinProjects:[]}:state);
@@ -827,7 +828,30 @@ try {
     const comparison = history.locator('.lp-chat-row').filter({hasText:'Compare the proposal'});
     const link = comparison.locator('.lp-chat-link'), more = comparison.locator('.lp-row-tools > button').first();
     await query.hover();
-    assert.equal(await rail.locator('.lp-chat-row time,.sh-history-result[data-status=running],.sh-history-result[data-status=success]').count(),0);
+    assert.equal(await rail.locator('.lp-chat-row time,.sh-history-result[data-status=success]').count(),0);
+    const runningIcon = '.sh-history-result[data-status=running] > .codicon-loading';
+    const activeChat = history.locator('.lp-chat-link[aria-current=true]');
+    await activeChat.locator(runningIcon).waitFor();
+    assert.ok((await activeChat.getAttribute('aria-label')).includes(lang==='zh-cn'?'正在运行':'Running'));
+    assert.equal(await activeChat.textContent(),'Review the proposal');
+    assert.equal(await activeChat.locator(runningIcon).evaluate(el=>getComputedStyle(el).animationName),'sh-history-spin');
+    await page.emulateMedia({reducedMotion:'reduce'});
+    assert.equal(await activeChat.locator(runningIcon).evaluate(el=>getComputedStyle(el).animationName),'none');
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const reviewerProject = pinnedProjects.locator('[data-uri="file:///review.code-workspace"]');
+    await page.evaluate(()=>reviewerStatus('running'));
+    await reviewerProject.locator('.lp-index-dot-running').waitFor();
+    await reviewerProject.click();
+    await query.hover();
+    await pinnedProjects.locator(runningIcon).waitFor();
+    if (lang==='zh-cn' && process.env.STUDIO_HISTORY_RUNNING_SCREENSHOT) await rail.screenshot({path:process.env.STUDIO_HISTORY_RUNNING_SCREENSHOT});
+    await page.evaluate(()=>reviewerStatus('success'));
+    await pinnedProjects.locator(runningIcon).waitFor({state:'detached'});
+    assert.equal(await reviewerProject.locator('.lp-index-dot-running').count(),0);
+    await page.evaluate(()=>reviewerStatus('waiting'));
+    await reviewerProject.locator('.lp-index-dot-waiting').waitFor();
+    await reviewerProject.click();
+    await query.hover();
     assert.equal(await comparison.locator('.lp-row-tools').evaluate(el=>getComputedStyle(el).opacity),'0');
     await link.hover();
     assert.equal(await comparison.locator('.lp-row-tools').evaluate(el=>getComputedStyle(el).opacity),'1');
@@ -884,9 +908,10 @@ try {
     assert.deepEqual(await find('Review the proposal'),['Review the proposal'],'shared conversation appears only once');
     await dismiss();
     await list.locator('.lp-variants-toggle').click();
+    await list.locator('.lp-variants-toggle .lp-index-dot-running').waitFor();
     await list.locator('.lp-variants-toggle').click();
     assert.deepEqual(await list.locator('.lp-index-children .lp-index-row').evaluateAll(rows => rows.map(r => r.dataset.uri)), ['file:///source','file:///release']);
-    assert.equal(await variant('release').locator('.lp-index-dot-running').count(), 0);
+    assert.equal(await variant('release').locator('.lp-index-dot-running').count(), 1);
     assert.equal(await variant('source').locator('.lp-index-dot-running').count(), 0);
     assert.equal(await page.evaluate(() => actions.filter(a=>a[0]==='mount').length), 1, 'expanding a group does not start another Bot');
     await page.evaluate(() => { window.original = pages.get('file:///release'); original.surface.dataset.draft='pending draft'; });
@@ -952,6 +977,7 @@ try {
     assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(),1);
     await page.evaluate(() => pinFromBot(runningId, true));
     await pins.getByText('Review the proposal', {exact:true}).click();
+    await pins.locator(runningIcon).waitFor();
     assert.equal(await rail.locator('.lp-chat-link').filter({hasText:'Review the proposal'}).count(),1);
     assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(),1);
     assert.equal(await current().getAttribute('data-uri'), 'file:///release');
@@ -1159,6 +1185,7 @@ try {
     await workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Build 0'}).waitFor();
     await checkHistorySelection(workflowRail,runList.locator('.lp-chat-link').filter({hasText:'Build 0'}),
       workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Build 0'}));
+    await workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Build 0'}).locator(runningIcon).waitFor();
     await setRecents(page,false);
     await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
     assert.equal(await runList.locator('.lp-chat-row').count(),inventory.launchpadWorkbench.visibleRuns);
@@ -1184,6 +1211,7 @@ try {
     await timeoutRow.hover();
     assert.ok(await result.evaluate(el=>el.getBoundingClientRect().right<=el.closest('.lp-chat-row').querySelector('.lp-row-tools').getBoundingClientRect().left));
     await runningRow.hover();
+    assert.ok(await runningRow.locator(runningIcon).evaluate(el=>el.getBoundingClientRect().right<=el.closest('.lp-chat-row').querySelector('.lp-row-tools').getBoundingClientRect().left));
     assert.ok(await runningRow.locator('.lp-row-tools button:has(.codicon-archive)').isDisabled());
     await runningRow.click({button:'right'});
     assert.equal(await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.archive').enabled),false);
@@ -1195,7 +1223,9 @@ try {
     const completedRow=runList.locator('.lp-chat-row').filter({hasText:'Build 1'});
     for (const status of ['failed','background','success']) {
       await page.evaluate(status=>{workflows[0].sessions[1].status=status;refreshChats();},status);
-      await completedRow.locator('.sh-history-result').waitFor({state:status==='failed'?'visible':'detached'});
+      if (status==='success') await completedRow.locator('.sh-history-result').waitFor({state:'detached'});
+      else if (status==='background') await completedRow.locator('.sh-history-result[data-status=background] .codicon-server-process').waitFor();
+      else await completedRow.locator('.sh-history-result[data-status=failed]').waitFor();
     }
     assert.deepEqual(await page.evaluate(()=>workflowRequests.at(-1).map(t=>[t.uri,t.entryId])),[['file:///source','build'],['file:///builtin-flow',undefined]]);
     assert.equal(await workflowRail.locator('.lp-index-pinned-chats .lp-chat-row').count(),1);
