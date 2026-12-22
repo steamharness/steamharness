@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOT, git, readJSON, run } from '../distribution.mjs';
 import { packProjectRuntime } from '../../../scripts/pack-project-runtime.mjs';
-import { stageDesktopRuntime, stageDesktopWorkbench as stageWindowsWorkbench, verifyDesktopWorkbench as verifyWindowsWorkbench, stageWebRuntime } from './desktop.mjs';
+import { finalizeDesktopWorkbench, stageDesktopRuntime, stageDesktopWorkbench as stageWindowsWorkbench, verifyDesktopWorkbench as verifyWindowsWorkbench, stageWebRuntime } from './desktop.mjs';
 import { stageWindowsToolchain } from './toolchain.mjs';
 import { buildWindowsInnoUpdater, verifyPackagedWindowsInnoUpdater } from './windows-updater.mjs';
 import { stageInnoCompiler } from './windows-inno-setup.mjs';
@@ -103,7 +103,7 @@ async function packageWindows() {
   const gulp = task => run(process.execPath, [path.join(import.meta.dirname, 'desktop-gulp.mjs'), task], kernel, env);
   const innoSetup = await stageInnoCompiler(kernel, path.join(ROOT, '.studio/downloads/inno'));
   await gulp('vscode-win32-x64-min');
-  const components = await verifyWindowsWorkbench(packagedApp);
+  const components = await finalizeDesktopWorkbench(packagedApp);
   await gulp('vscode-reh-web-win32-x64-min');
   await stageWebRuntime(packagedApp, 'win32-x64');
   const productFile = path.join(packagedApp, 'product.json');
