@@ -1,0 +1,15 @@
+---
+title: "Studio v0.1.18"
+---
+
+# Studio v0.1.18
+
+#### New Features
+
+- New projects default to [Follow Studio](/en/guides/studio/create-import) and use the new Core and CLI after you update and restart Studio. Choose **Fixed version** to keep the original runtime archives or **npm** to install pinned versions in a terminal or CI. Existing projects keep their dependency mode. {/* note: studio-project-dependency-mode */}
+- In Steam mode, use the context menu or keyboard shortcuts in ordinary folders to create, copy, cut, paste, rename or delete files and folders. You can also select multiple items, drag them between folders, undo and redo. {/* note: studio-ordinary-folder-actions */}
+
+#### Changed
+
+- When you rebuild the bundled runtime during development, Studio checks that it can load every project entry. Running tasks, queued requests and tasks waiting for input stay on the current process. Studio reconnects once all entries are idle. {/* note: studio-runtime-idle-reconnect */}
+- The installer includes [Core v0.2.22](/en/guides/releases/core/v0.2.22/) and [CLI v0.2.22](/en/guides/releases/cli/v0.2.22/). {/* note: studio-bundled-runtime-0-2-22 */}

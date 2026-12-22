@@ -1,0 +1,18 @@
+---
+title: "CLI v0.2.22"
+---
+
+# CLI v0.2.22
+
+#### Added
+
+- When building a **Follow Studio** project in Studio, the CLI uses the bundled Core and preserves the dependency mode in the release. The standalone CLI prompts you to open these projects in Studio. {/* note: cli-studio-runtime-build */}
+
+#### Changed
+
+- In Bot conversations, commands that return a nonzero exit code count as completed steps. Expand the record to see the exit code and error details. {/* note: cli-bot-command-records */}
+
+#### Fixed
+
+- When a conversation updates without changing the available models, the Bot model picker keeps the hovered option, keyboard focus and scroll position. {/* note: cli-bot-model-picker */}
+- Inline code such as `console.log` and `dbCmd.in` in Bot replies no longer opens as a website. File paths and web links remain clickable. {/* note: cli-inline-code-links */}

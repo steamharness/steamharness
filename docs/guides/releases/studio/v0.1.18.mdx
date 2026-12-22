@@ -1,0 +1,15 @@
+---
+title: "Studio v0.1.18"
+---
+
+# Studio v0.1.18
+
+#### 新特性
+
+- 新建项目默认[跟随 Studio](/guides/studio/create-import)，升级并重启后即可使用新版 Core 和 CLI。选择「固定版本」可保留创建时的运行包，选择 npm 可在终端或 CI 中安装同一版本。已有项目保留原来的依赖方式。 {/* note: studio-project-dependency-mode */}
+- 在 Steam 模式的普通文件夹里，可用右键菜单和快捷键新建、复制、剪切、粘贴、重命名或删除文件和文件夹，也可以多选、拖动、撤销和重做。 {/* note: studio-ordinary-folder-actions */}
+
+#### 变更
+
+- 开发时重新构建内置运行包后，Studio 会先检查新包能否加载项目的全部入口。只要还有任务在运行、排队或等待输入，项目就继续用原进程，等所有入口空闲后再自动重连。 {/* note: studio-runtime-idle-reconnect */}
+- 安装包随附 [Core v0.2.22](/guides/releases/core/v0.2.22/) 和 [CLI v0.2.22](/guides/releases/cli/v0.2.22/)。 {/* note: studio-bundled-runtime-0-2-22 */}
