@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -59,11 +60,12 @@ test('Windows packaging rejects a missing updater or one with upstream branding'
   }
 });
 
-async function loadWindowsUpdateService() {
+async function loadWindowsUpdateService(spawn = () => assert.fail('Unexpected native installer launch')) {
   const { outputFiles } = await build({
     stdin: { contents: `
       export { Win32UpdateService } from './platform/update/electron-main/updateService.win32.js';
-      export { Event } from './base/common/event.js';
+      export { Emitter, Event } from './base/common/event.js';
+      export { ShutdownReason } from './platform/lifecycle/electron-main/lifecycleMainService.js';
       export { VSBuffer, bufferToStream, newWriteableBufferStream, streamToBuffer } from './base/common/buffer.js';
       export { NullLogService } from './platform/log/common/log.js';
       export { NullTelemetryService } from './platform/telemetry/common/telemetryUtils.js';`,
@@ -73,7 +75,11 @@ async function loadWindowsUpdateService() {
   });
   const module = { exports: {} };
   const require = createRequire(import.meta.url);
-  compileFunction(outputFiles[0].text, ['module', 'exports', 'require'])(module, module.exports, id => id === 'electron' ? {} : require(id));
+  compileFunction(outputFiles[0].text, ['module', 'exports', 'require'])(module, module.exports, id => {
+    if (id === 'electron') return {};
+    if (id === 'child_process') return { ...require(id), spawn };
+    return require(id);
+  });
   return module.exports;
 }
 
@@ -89,7 +95,7 @@ test('elevated Studio user setup checks in the background and opens the installe
   let canOpen = false;
   const requests = [], opened = [];
   const service = new Win32UpdateService(
-    { when: () => new Promise(() => {}), setRelaunchHandler() {} },
+    { when: () => new Promise(() => {}), onWillShutdown: Event.None, setRelaunchHandler() {} },
     { getValue: () => 'manual', inspect: () => ({}), onDidChangeConfiguration: Event.None },
     NullTelemetryService,
     { isBuilt: true },
@@ -150,7 +156,7 @@ test('continuous Windows downloads report progress before the stream finishes', 
   const download = newWriteableBufferStream();
   const writing = Promise.withResolvers();
   const service = new Win32UpdateService(
-    { when: () => new Promise(() => {}), setRelaunchHandler() {} },
+    { when: () => new Promise(() => {}), onWillShutdown: Event.None, setRelaunchHandler() {} },
     { getValue: key => key === 'update.mode' ? 'manual' : false, inspect: () => ({}), onDidChangeConfiguration: Event.None },
     NullTelemetryService,
     { isBuilt: true },
@@ -199,4 +205,94 @@ test('continuous Windows downloads report progress before the stream finishes', 
   assert.deepEqual(reported, [0, 12, 20]);
   t.mock.timers.tick(500);
   assert.equal(service.state.type, 'ready');
+});
+
+async function stagedUpdate(t, { latest = async () => true } = {}) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-restart-'));
+  const installer = new EventEmitter(), quits = [];
+  let active = false;
+  const { Win32UpdateService, Event, Emitter, ShutdownReason, NullLogService, NullTelemetryService } = await loadWindowsUpdateService((file, args, options) => {
+    assert.equal(file, 'setup.exe');
+    assert.ok(args.includes('/verysilent') && args.includes('/nocloseapplications') && options.detached);
+    assert.ok(args.includes('/update="' + path.join(root, 'CodeSetup-main-build.flag') + '"'));
+    assert.ok(args.includes('/relaunchargs="' + path.join(root, 'relaunch-args-build') + '"'));
+    active = true;
+    return installer;
+  });
+  const shutdown = new Emitter();
+  const service = new Win32UpdateService(
+    { when: () => new Promise(() => {}), onWillShutdown: shutdown.event, setRelaunchHandler() {}, quit(willRestart) {
+      assert.equal(willRestart, true);
+      const request = Promise.withResolvers();
+      quits.push(request);
+      return request.promise;
+    } },
+    { getValue: key => key === 'update.mode' ? 'manual' : key === 'update.enableWindowsBackgroundUpdates', inspect: () => ({}), onDidChangeConfiguration: Event.None },
+    NullTelemetryService, { isBuilt: true, args: { locale: 'zh-cn' } }, {}, new NullLogService(), {}, { isAdmin: async () => false },
+    { target: 'user', win32MutexName: 'studio', studioVersion: '0.1.3', version: '1.141.0', commit: 'a'.repeat(40), quality: 'main', updateUrl: 'https://updates.example.com', win32VersionedUpdate: false },
+    { whenReady: Promise.resolve(), get() {}, store() {} }, { isConnectionMetered: false, onDidChangeIsConnectionMetered: Event.None },
+  );
+  t.after(async () => { service.dispose(); shutdown.dispose(); await fs.rm(root, { recursive: true, force: true }); });
+  Object.defineProperties(service, {
+    cachePathSync: { value: root },
+    mutex: { value: Promise.resolve({ isActive: name => active && name === 'studio-ready' }) },
+  });
+  service.doIsLatestVersion = latest;
+  await service.initialize();
+  const ready = Event.toPromise(Event.filter(service.onStateChange, state => state.type === 'ready'));
+  await service._applySpecificUpdate('setup.exe', 'build');
+  await ready;
+  return {
+    service, installer, quits, shutdown: () => shutdown.fire({ reason: ShutdownReason.QUIT }),
+    marker: path.join(root, 'CodeSetup-main-build.flag'), args: path.join(root, 'relaunch-args-build'),
+    loseInstaller: () => { active = false; },
+  };
+}
+
+test('Windows restart waits for vetoes, then signals setup before quit settles and preserves the session exactly once', { timeout: 5000 }, async t => {
+  const f = await stagedUpdate(t);
+  await f.service.quitAndInstall();
+  assert.equal(f.service.state.type, 'restarting');
+  assert.equal(await fs.readFile(f.marker, 'utf8'), 'flag');
+  f.quits[0].resolve(true);
+  await f.quits[0].promise;
+  assert.equal(f.service.state.type, 'ready');
+  assert.equal(await fs.readFile(f.marker, 'utf8'), 'flag');
+  await assert.rejects(fs.access(f.args), { code: 'ENOENT' });
+
+  await f.service.quitAndInstall();
+  f.shutdown();
+  await assert.rejects(fs.access(f.marker), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(f.args, 'utf8'), '--locale=zh-cn');
+  await fs.writeFile(f.marker, 'new session');
+  f.quits[1].resolve(false);
+  await f.quits[1].promise;
+  assert.equal(await fs.readFile(f.marker, 'utf8'), 'new session');
+});
+
+test('Windows ordinary quit does not request a relaunch or open the installer UI', { timeout: 5000 }, async t => {
+  const f = await stagedUpdate(t);
+  f.shutdown();
+  assert.equal(await fs.readFile(f.marker, 'utf8'), 'flag');
+  await assert.rejects(fs.access(f.args), { code: 'ENOENT' });
+});
+
+test('Windows keeps the workspace open if the ready installer disappears', { timeout: 5000 }, async t => {
+  const f = await stagedUpdate(t);
+  f.loseInstaller();
+  await f.service.quitAndInstall();
+  assert.equal(f.service.state.type, 'idle');
+  assert.equal(f.quits.length, 0);
+});
+
+test('Windows does not close the workspace if setup exits during the version check', { timeout: 5000 }, async t => {
+  const checking = Promise.withResolvers(), response = Promise.withResolvers();
+  const f = await stagedUpdate(t, { latest: () => { checking.resolve(); return response.promise; } });
+  const restart = f.service.quitAndInstall();
+  await checking.promise;
+  f.installer.emit('exit', 1);
+  response.resolve(true);
+  await restart;
+  assert.equal(f.service.state.type, 'idle');
+  assert.equal(f.quits.length, 0);
 });

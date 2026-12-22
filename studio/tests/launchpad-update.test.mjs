@@ -88,11 +88,20 @@ for (const [lang, zh] of [['en', false], ['zh-cn', true]]) {
     assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Install update (v0.1.4)', '安装更新 (v0.1.4)')]);
     action.click(); await flush();
     f.setState({ type: 'ready', update });
-    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Restart to install (v0.1.4)', '重启并安装 (v0.1.4)')]);
-    action.click(); await flush();
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Restart to install (v0.1.4)', '重启并安装 (v0.1.4)'),
+      tLabel('Studio will close and reopen automatically after installation.', 'Studio 将关闭，安装完成后自动重新打开。')]);
+    action.click(); action.click();
+    assert.equal(status.textContent, tLabel('Preparing to restart…', '正在准备重启…'));
+    assert.ok(action.disabled && !progress.hidden && !progress.hasAttribute('value'));
+    await flush();
     assert.deepEqual(f.calls.slice(2), [['download', true], ['apply'], ['restart']]);
     f.setState({ type: 'restarting', update });
-    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Restarting…', '正在重启…')]);
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Closing Studio to install the update…', '正在关闭 Studio 以安装更新…'), '']);
+    assert.ok(!progress.hidden && !progress.hasAttribute('value') && action.hidden);
+    f.setState({ ...idle, error: 'installer terminated' });
+    assert.deepEqual(f.visibleLabels(), ['v0.1.3', tLabel('Check for updates', '检查更新'), tLabel('Update failed. Try again.', '更新失败，请重试。')]);
+    action.click(); await flush();
+    assert.deepEqual(f.calls.at(-1), ['check', true]);
     f.setState(idle);
     assert.deepEqual(f.visibleLabels(), ['v0.1.3']);
   });
@@ -107,7 +116,7 @@ test('an old action rejection cannot replace the status of a newer updater state
   f.setState({ type: 'ready', update });
   rejectDownload(new Error('private detail'));
   await flush();
-  assert.deepEqual(f.visibleLabels(), ['v0.1.3', 'Restart to install (v0.1.4)']);
+  assert.deepEqual(f.visibleLabels(), ['v0.1.3', 'Restart to install (v0.1.4)', 'Studio will close and reopen automatically after installation.']);
 });
 
 test('a deployment without a native updater still shows the Studio version', t => {
