@@ -12,6 +12,7 @@ export interface UserModelsState {
   revision: number; entries: UserModelEntry[]; systemAvailable: boolean; error?: string;
   catalogLoading?: boolean; catalogError?: string; providerNames?: Record<string, string>;
   modelDetails?: Record<string, UserModelDetails>;
+  configuredModels?: import('./user-model-catalog-types').ListedModel[];
   canImportAttributes?: boolean;
   customModelAttributes?: Record<string, AgentModelAttributes>;
   plans?: { loading: boolean; failed: boolean; catalog?: UserModelPlans };

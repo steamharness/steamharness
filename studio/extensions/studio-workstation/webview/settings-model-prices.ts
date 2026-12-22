@@ -1,0 +1,78 @@
+import { Bot, Brain, CalendarRange, Code, Coins, Cpu, Gem, Rocket, Sparkles, Zap, createElement, type IconNode } from 'lucide';
+import type { ListedModel } from '../src/user-model-catalog-types';
+import type { UserModelPlanOffer } from '../src/user-model-plan-types';
+import { locale, t } from './localization';
+import './settings-model-prices.css';
+
+function item<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className = ''): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  element.className = className;
+  return element;
+}
+
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumSignificantDigits: 15 });
+function metric(list: HTMLElement, label: string, value: string): void {
+  const pair = item('div');
+  pair.append(item('dt', label), item('dd', value));
+  list.append(pair);
+}
+
+export function modelPriceLine(model: ListedModel): HTMLElement {
+  const list = item('dl', undefined, 'settings-model-rates');
+  const price = model.price;
+  if (!price) return item('p', t('Pricing unavailable'), 'muted');
+  metric(list, t('Input'), dollars.format(price.input));
+  metric(list, t('Output'), dollars.format(price.output));
+  metric(list, t('Cache read'), dollars.format(price.cacheRead));
+  metric(list, t('Cache write'), dollars.format(price.cacheWrite));
+  return list;
+}
+
+const planIcons: Record<string, IconNode> = {
+  sparkles: Sparkles, bot: Bot, brain: Brain, cpu: Cpu, zap: Zap, code: Code, rocket: Rocket, gem: Gem,
+};
+
+function planIcon(offer: UserModelPlanOffer): HTMLElement {
+  const fallback = offer.kind === 'pack' ? Coins : CalendarRange;
+  const tile = item('span', undefined, 'settings-plan-icon');
+  tile.setAttribute('aria-hidden', 'true');
+  if (offer.icon && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(offer.icon)) {
+    const image = item('img');
+    image.alt = '';
+    image.addEventListener('error', () => tile.replaceChildren(createElement(fallback)), { once: true });
+    image.src = offer.icon;
+    tile.append(image);
+  } else {
+    const preset = offer.icon && Object.hasOwn(planIcons, offer.icon) ? planIcons[offer.icon] : undefined;
+    tile.append(createElement(preset ?? fallback));
+  }
+  return tile;
+}
+
+export function renderPlanOffer(offer: UserModelPlanOffer, link: HTMLAnchorElement): HTMLLIElement {
+  const card = item('li');
+  const title = item('div', undefined, 'settings-model-plan-title');
+  title.append(planIcon(offer), link);
+  card.append(title);
+  if (offer.kind) {
+    const facts = item('dl', undefined, 'settings-plan-limits');
+    const allowance = (value: number | undefined) => value === undefined ? t('No extra cap') : dollars.format(value);
+    if (offer.kind === 'subscription') {
+      metric(facts, t('Daily'), allowance(offer.daily));
+      metric(facts, t('Weekly'), allowance(offer.weekly));
+      metric(facts, t('Monthly'), allowance(offer.monthly));
+    } else {
+      metric(facts, t('Total credit'), offer.quotaUsd ? dollars.format(offer.quotaUsd) : t('Not provided'));
+      const duration = offer.days === 1 ? t('1 day') : offer.days ? t('{0} days', new Intl.NumberFormat(locale()).format(offer.days)) : t('No expiry');
+      metric(facts, t('Validity'), duration);
+    }
+    card.append(facts);
+  }
+  if (offer.description) card.append(item('p', offer.description, 'muted'));
+  const footer = item('div', undefined, 'settings-plan-price');
+  footer.append(item('strong', offer.price));
+  if (offer.kind) footer.append(item('span', offer.kind === 'pack' ? t('Credit pack') : t('Monthly plan · {0} days', offer.days ?? 30), 'muted'));
+  card.append(footer);
+  return card;
+}

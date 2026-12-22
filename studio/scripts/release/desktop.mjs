@@ -53,6 +53,12 @@ export async function verifyDesktopWorkbench(app) {
   for (const id of [...inventory.commands, ...inventory.settings, ...inventory.services]) {
     if (!bundle.includes(id)) throw new Error(`Missing Studio capability: ${id}`);
   }
+  // These controls live in a separate bundle. Checking only the host would
+  // let an old settings webview ship alongside a new account service.
+  const account = await readFile(path.join(extension, 'dist/account-ui.js'), 'utf8');
+  for (const id of ['billing-sections', 'settings-priced-models', 'settings-plan-limits']) {
+    if (!account.includes(id)) throw new Error(`Missing Studio account or model UI: ${id}`);
+  }
   for (const builtin of inventory.builtins) {
     const release = await readJSON(path.join(extension, 'dist', builtin, 'steamharness.release.json'));
     if (release.kind !== 'steamharness.project.release' || !release.entries?.length) throw new Error(`Missing built-in: ${builtin}`);

@@ -47,10 +47,11 @@ export class AccountSections {
     this.emit();
   }
 
-  async refresh(force = false): Promise<void> {
+  async refresh(force = false, providerId?: string): Promise<void> {
     const connection = this.connection;
     if (!connection) { return; }
     await Promise.all([...this.entries.values()].map(entry => {
+      if (providerId !== undefined && entry.provider.id !== providerId) return;
       if (entry.pending) { return entry.pending; }
       if (!force && entry.refreshedAt && Date.now() - entry.refreshedAt < 30_000) { return; }
       const request = new AbortController();

@@ -1,5 +1,6 @@
 import { parseModelAttributes } from "../../../../../shared/project-configuration/model-attributes.ts";
-import type { UserModelCapability, UserModelCatalogModel, UserModelCatalogProvider, UserModelDetails } from "../user-model-catalog-types.ts";
+import type { UserModelPlanOffer } from '../user-model-plan-types.ts';
+import type { ListedModel, UserModelCapability, UserModelCatalogModel, UserModelCatalogProvider, UserModelDetails } from "../user-model-catalog-types.ts";
 import type { InternalAccount } from "./vscode-types.ts";
 import { planStoreLink } from './store.ts';
 import { readModelDisplay } from './model-display.ts';
@@ -61,6 +62,19 @@ export function createUserModelCatalogProvider(account: InternalAccount, languag
       if (!response) return { entries: [], unavailable: true };
       const { credentials } = response.data;
       if (!Array.isArray(credentials)) throw new Error(unavailable);
+      const configuredModels: ListedModel[] | undefined = Array.isArray(response.data.configuredModels) ? [] : undefined;
+      const listed = new Set<string>();
+      for (const item of Array.isArray(response.data.configuredModels) ? response.data.configuredModels : []) {
+        if (!isValidModelText(item.id) || listed.has(item.id)) continue;
+        listed.add(item.id);
+        configuredModels?.push({
+          ...readModel(item.id, item.details), available: item.available,
+          ...(item.temporarilyUnavailable && { temporarilyUnavailable: true }),
+          plansUrl: planStoreLink(response.base, undefined, item.id),
+          ...(item.price && { price: item.price }), ...(item.balance && { balance: true }),
+          ...(isValidModelText(item.source) && { source: item.source }),
+        });
+      }
       const seen = new Set<string>();
       const entries = credentials.flatMap(value => {
         const entry = asRecord(value);
@@ -74,7 +88,7 @@ export function createUserModelCatalogProvider(account: InternalAccount, languag
       const { warnings } = response.data;
       if (!entries.length && Array.isArray(warnings) && warnings.some(warning => warning &&
         (warning.code === "models_unavailable" || warning.code === "models_empty"))) throw new Error(unavailable);
-      return { entries };
+      return { entries, ...(configuredModels && { configuredModels }) };
     },
     async loadPlans(signal) {
       const response = await read(offerPath, signal, plansUnavailable);
@@ -82,12 +96,25 @@ export function createUserModelCatalogProvider(account: InternalAccount, languag
       const page = `${response.base}/settings/ai`;
       const products = response.data.items ?? response.data.products;
       if (Array.isArray(products)) {
-        const offers: {name:string; price:string; url:string; description?:string}[] = [];
+        const offers: UserModelPlanOffer[] = [];
         for (const product of products) {
           if (!product || !['subscription','pack'].includes(product.kind) || !Number.isSafeInteger(product.id) || product.id <= 0 ||
               !Number.isSafeInteger(product.priceCents) || product.priceCents <= 0 || !isValidModelText(product.name)) continue;
           const period = product.kind === 'subscription' ? (zh ? ' / 30 天' : ' / 30 days') : '';
-          offers.push({ name: product.name, price: price.format(product.priceCents / 100) + period,
+          const terms: Partial<UserModelPlanOffer> = {};
+          if (product.days === null || (Number.isSafeInteger(product.days) && product.days > 0)) {
+            terms.kind = product.kind;
+            terms.days = product.days;
+            for (const key of ['quotaUsd', 'daily', 'weekly', 'monthly'] as const) {
+              const value = product[key];
+              if (typeof value === 'number' && Number.isFinite(value) && value > 0) terms[key] = value;
+            }
+          }
+          if (typeof product.icon === 'string' && product.icon.length <= 32790 &&
+            /^(?:sparkles|bot|brain|zap|cpu|code|rocket|gem|data:image\/png;base64,[A-Za-z0-9+/]+={0,2})$/.test(product.icon)) {
+            terms.icon = product.icon;
+          }
+          offers.push({ ...terms, name: product.name, price: price.format(product.priceCents / 100) + (terms.kind ? '' : period),
             description: Array.isArray(product.models) ? product.models.filter(isValidModelText).join(', ') : undefined,
             url: planStoreLink(response.base, product.id) });
           if (offers.length === 3) break;

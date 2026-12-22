@@ -15,7 +15,19 @@ export interface UserModelCatalogModel {
   details?: UserModelDetails;
 }
 
+/** Informational only. A listed model has no credential ID and cannot be
+ * selected for a project without an independent executable entry. */
+export interface ListedModel extends UserModelCatalogModel {
+  available: boolean;
+  temporarilyUnavailable?: boolean;
+  source?: string;
+  balance?: boolean;
+  plansUrl?: string;
+  price?: { input: number; output: number; cacheRead: number; cacheWrite: number; multiplier: number };
+}
+
 export interface UserModelCatalog {
+  configuredModels?: ListedModel[];
   entries: { id: string; name: string; models: UserModelCatalogModel[] }[];
   unavailable?: boolean;
   subscriptionUrl?: string;

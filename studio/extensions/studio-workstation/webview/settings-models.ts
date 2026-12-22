@@ -2,7 +2,8 @@ import { locale, t } from './localization';
 import { SettingsDropdown } from './settings-dropdown';
 import { ModelAttributesEditor } from './settings-model-attributes';
 import { modelIcon } from './model-icons';
-import type { UserModelCapability, UserModelDetails } from '../src/user-model-catalog-types';
+import { modelPriceLine, renderPlanOffer } from './settings-model-prices';
+import type { ListedModel, UserModelCapability, UserModelDetails } from '../src/user-model-catalog-types';
 import type { AgentModelAttributes, UserModelEntry, UserModelsState } from '../src/user-model-types';
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className = ''): HTMLElementTagNameMap[K] {
@@ -70,10 +71,10 @@ export class SettingsModels {
     copy.append(node('h2', t('Your models')), node('p', t('Models are shared across your projects. The first available model is the default.'), 'muted'));
     this.add.append(icon('add'), node('span', t('Add model')));
     this.add.type = 'button'; this.add.addEventListener('click', () => this.edit(undefined, this.add));
-    this.refresh.type = this.account.type = 'button'; this.refresh.append(icon('refresh'), node('span', t('Refresh built-in models')));
+    this.refresh.type = this.account.type = 'button'; this.refresh.append(icon('refresh'), node('span', t('Refresh models and prices')));
     this.refresh.addEventListener('click', () => this.loadCatalog());
     this.account.addEventListener('click', () => this.post({ type: 'settings-models-account' }));
-    const headerActions = node('div', undefined, 'settings-model-actions'); headerActions.append(this.refresh, this.add);
+    const headerActions = node('div', undefined, 'settings-model-actions'); headerActions.append(this.account, this.refresh, this.add);
     header.append(copy, headerActions);
     this.status.setAttribute('role', 'status'); this.status.setAttribute('aria-live', 'polite');
     this.error.setAttribute('role', 'alert'); this.error.hidden = true;
@@ -87,7 +88,7 @@ export class SettingsModels {
     this.input('name', t('Name'));
     const catalogActions = node('div', undefined, 'settings-model-catalog');
     this.catalogueStatus.setAttribute('role', 'status');
-    catalogActions.append(this.catalogueStatus, this.account);
+    catalogActions.append(this.catalogueStatus);
     this.select('apiKind', t('API protocol'), () => undefined);
     this.input('baseUrl', t('Base URL'), 'url');
     const modelId = this.input('model', t('Model ID'));
@@ -137,7 +138,8 @@ export class SettingsModels {
   closeDropdowns(): void { for (const { dropdown } of this.selects.values()) dropdown.close(); }
   closeEditor(): void { this.dismiss(false); }
   matches(query: string): boolean {
-    return this.state.entries.some(entry => [entry.name, entry.model,
+    return !!this.state.configuredModels?.some(entry => [entry.name, entry.id, entry.source].join(' ').toLocaleLowerCase().includes(query))
+      || this.state.entries.some(entry => [entry.name, entry.model,
       entry.source === 'system' ? this.state.providerNames?.[entry.id] : `${entry.apiKind} ${entry.baseUrl}`]
       .join(' ').toLocaleLowerCase().includes(query));
   }
@@ -230,6 +232,11 @@ export class SettingsModels {
       : plans ? t('No built-in models available.') : t('No system AI models available. Check your signed-in account and AI subscription.')),
     this.state.catalogError ? 'setting-error' : 'muted');
     message.setAttribute('role', 'status'); content.append(message); cell.append(content);
+    this.renderPlans(content);
+  }
+
+  private renderPlans(content: HTMLElement): void {
+    const plans = this.state.plans;
     if (!plans) return;
     const section = node('section', undefined, 'settings-model-plans');
     const heading = node('h3', t('Available AI plans')); heading.id = 'settings-model-plans-title';
@@ -243,10 +250,7 @@ export class SettingsModels {
     for (const plan of plans.catalog?.offers ?? []) {
       const link = this.planLink(plan.name, plan.url);
       if (!link) continue;
-      const item = node('li'), title = node('div', undefined, 'settings-model-plan-title');
-      title.append(link, node('span', plan.price)); item.append(title);
-      if (plan.description) item.append(node('p', plan.description, 'muted'));
-      offers.append(item);
+      offers.append(renderPlanOffer(plan, link));
     }
     const hasOffers = !!offers.childElementCount;
     if (plans.failed || !hasOffers) {
@@ -262,21 +266,100 @@ export class SettingsModels {
     }
     if (hasOffers) section.append(offers);
   }
+  // A public listing has no authority to select a model. Only the separate
+  // runtime entry can supply the local ID for a default-model operation.
+  private renderConfigured(listed: ListedModel[]): void {
+    const group = node('section', undefined, 'settings-priced-models');
+    group.dataset.modelGroup = 'system';
+    const header = node('header');
+    const toggle = node('button');
+    toggle.type = 'button';
+    const expanded = !this.collapsed.has('system');
+    toggle.dataset.modelFocus = 'group:system';
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.append(icon(expanded ? 'chevron-down' : 'chevron-right'), node('span', t('Built-in models')), node('small', String(listed.length), 'muted'));
+    toggle.addEventListener('click', () => {
+      if (expanded) this.collapsed.add('system'); else this.collapsed.delete('system');
+      this.render();
+    });
+    header.append(toggle, node('span', t('Effective prices per 1M tokens'), 'muted'));
+    group.append(header);
+    if (expanded && !listed.length) group.append(node('p', t('No built-in models available.'), 'muted'));
+    const numbers = new Intl.NumberFormat(locale());
+    if (expanded) for (const model of listed) {
+      const match = this.state.entries.find(entry => entry.source === 'system' && entry.model === model.id);
+      const available = model.available && !!match;
+      const card = node('article', undefined, 'settings-priced-model');
+      const top = node('div', undefined, 'settings-priced-title');
+      top.append(modelIcon(model.id, 'sparkle'), node('strong', model.name));
+      if (model.id !== model.name) top.append(node('code', model.id, 'muted'));
+      if (model.price) {
+        const multiplier = node('span', model.price.multiplier + '×', 'settings-model-factor');
+        multiplier.title = t('The prices shown already include this multiplier.');
+        top.append(multiplier);
+      }
+      if (available && match) {
+        card.dataset.modelId = match.id;
+        if (match.id === this.state.entries[0]?.id) top.append(node('span', t('Default model'), 'settings-model-default'));
+        else {
+          const makeDefault = node('button', t('Set as default'), 'text-button');
+          makeDefault.type = 'button'; makeDefault.dataset.modelFocus = match.id + ':default';
+          makeDefault.addEventListener('click', () => this.request('default', { id: match.id }));
+          top.append(makeDefault);
+        }
+      }
+      const meta = node('div', undefined, 'settings-priced-meta muted');
+      const badges = modelCapabilities(model.details);
+      if (badges.childElementCount) meta.append(badges);
+      if (model.details?.contextWindow) meta.append(node('span', t('Context window') + ' ' + numbers.format(model.details.contextWindow)));
+      if (model.details?.maxTokens) meta.append(node('span', t('Max output') + ' ' + numbers.format(model.details.maxTokens)));
+      const source = model.balance ? t('Account balance') : model.source;
+      const statusText = available ? (source ? t('Billed to: {0}', source) : t('Available'))
+        : model.temporarilyUnavailable || model.available ? t('Temporarily unavailable') : t('No available quota');
+      const status = node('span', statusText, 'settings-priced-status');
+      status.prepend(icon(available ? 'check' : 'circle-outline'));
+      meta.append(status);
+      const plans = model.plansUrl && this.planLink(t('Find plans'), model.plansUrl);
+      if (plans) {
+        plans.setAttribute('aria-label', t('Find plans for {0}', model.name));
+        meta.append(plans);
+      }
+      card.append(top, meta, modelPriceLine(model));
+      group.append(card);
+    }
+    this.list.append(group);
+    this.renderPlans(this.list);
+  }
+
   private render(): void {
     const focused = this.list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.modelFocus : undefined;
     const previousScroll = this.list.querySelector('.settings-model-table-viewport')?.scrollLeft ?? 0;
     this.refresh.hidden = !this.state.systemAvailable;
-    this.catalogueStatus.parentElement!.hidden = !this.state.systemAvailable;
-    const hasBuiltIns = this.state.entries.some(entry => entry.source === 'system');
+    const listed = this.state.systemAvailable ? this.state.configuredModels : undefined;
+    const hasBuiltIns = !!listed || this.state.entries.some(entry => entry.source === 'system');
     this.catalogueStatus.textContent = hasBuiltIns ? this.state.catalogError ?? (this.state.catalogLoading ? t('Loading...') : '') : '';
     this.catalogueStatus.classList.toggle('setting-error', !!this.state.catalogError);
-    this.account.hidden = hasBuiltIns;
+    this.account.hidden = !this.state.systemAvailable || (hasBuiltIns && !listed);
+    this.account.replaceChildren(icon('credit-card'), node('span', listed ? t('Balance and plans') : t('Manage AI account')));
+    this.catalogueStatus.parentElement!.hidden = !this.catalogueStatus.textContent;
     this.list.replaceChildren();
     if (!this.state.entries.length && !this.state.systemAvailable) {
       const empty = node('div', undefined, 'settings-card settings-model-empty');
       empty.append(icon('server'), node('h3', t('No models yet')), node('p', t('No models configured. Add a model to start using the Agent.'), 'muted'));
       this.list.append(empty);
       this.busy(); return;
+    }
+    if (listed) {
+      this.renderConfigured(listed);
+      if (!this.state.entries.some(entry => entry.source === 'third-party')) {
+        const custom = node('section', undefined, 'settings-custom-empty');
+        custom.dataset.modelGroup = 'third-party';
+        custom.append(node('h3', t('Custom models')), node('p', t('No custom models configured.'), 'muted'));
+        this.list.append(custom);
+        this.busy();
+        this.restoreFocus(focused);
+        return;
+      }
     }
     const viewport = node('div', undefined, 'settings-card settings-model-table-viewport'); viewport.tabIndex = 0;
     viewport.setAttribute('role', 'region'); viewport.setAttribute('aria-label', t('Your models'));
@@ -298,7 +381,7 @@ export class SettingsModels {
     }
     head.append(headings); table.append(head); viewport.append(table); this.list.append(viewport);
     const defaultId = this.state.entries[0]?.id;
-    for (const sourceKind of this.state.systemAvailable ? ['system', 'third-party'] : ['third-party']) {
+    for (const sourceKind of this.state.systemAvailable && !listed ? ['system', 'third-party'] : ['third-party']) {
       const body = node('tbody'); body.dataset.modelGroup = sourceKind;
       const group = node('tr', undefined, 'settings-model-group'); const heading = node('th'); heading.colSpan = columns.length; heading.scope = 'rowgroup';
       const label = sourceKind === 'system' ? t('Built-in models') : t('Custom models');
@@ -376,6 +459,9 @@ export class SettingsModels {
     }
     viewport.scrollLeft = previousScroll;
     this.busy();
+    this.restoreFocus(focused);
+  }
+  private restoreFocus(focused?: string): void {
     if (focused) Array.from(this.list.querySelectorAll<HTMLElement>('[data-model-focus]:not(:disabled)'))
       .find(button => button.dataset.modelFocus === focused)?.focus({ preventScroll: true });
   }
@@ -411,7 +497,11 @@ export class SettingsModels {
       this.catalogRequest = undefined;
       if (message.state) this.state = message.state;
       this.render();
-      if (message.message && !this.state.catalogError) this.catalogueStatus.textContent = message.message;
+      if (message.message && !this.state.catalogError) {
+        this.catalogueStatus.textContent = message.message;
+        this.catalogueStatus.classList.add('setting-error');
+        this.catalogueStatus.parentElement!.hidden = false;
+      }
       this.changed();
       return true;
     }

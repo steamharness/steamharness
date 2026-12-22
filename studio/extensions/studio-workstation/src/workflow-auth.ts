@@ -61,6 +61,7 @@ export class AccountController implements vscode.Disposable {
   private productInfo?: StudioProductInfo;
   private runtimeVersions?: StudioRuntimeVersions;
   private settingsTimer?: ReturnType<typeof setTimeout>;
+  private billingFocusTimer?: ReturnType<typeof setTimeout>;
   private sidebar?: ProjectSidebar;
   private settingWrites: Promise<void> = Promise.resolve();
   private languagePreference = 'system';
@@ -235,7 +236,16 @@ export class AccountController implements vscode.Disposable {
     );
     if (vscode.window.onDidChangeWindowState) {
       this.disposables.push(vscode.window.onDidChangeWindowState(state => {
+        clearTimeout(this.billingFocusTimer);
         if (!state.focused) return;
+        // A browser purchase or preference change can make a listed model usable.
+        // Only re-read the visible account/model settings after focus has settled.
+        const section = this.viewState.section;
+        if (this.panel?.visible && (section === 'models' || section === 'account') && this.getAiConnection()) {
+          this.billingFocusTimer = setTimeout(() => {
+            if (this.viewState.section === section && this.getAiConnection()) this.loadSettingsAi(true);
+          }, 300);
+        }
         if (localModels && this.userModelsLoad) void this.userModels.reload();
         if (this.viewState.section === 'notifications') this.scheduleSettings();
         const { status, user } = this.account.getState();
@@ -354,7 +364,10 @@ export class AccountController implements vscode.Disposable {
   }
   getState(): AccountState {
     const state = this.account.getState();
-    return { ...state, aiServerUrl: this.aiSession?.serverUrl, aiConfigured: !!this.getAiConnection(),
+    const connection = this.getAiConnection();
+    const owner = this.aiSession && connection?.accessToken === this.aiSession.accessToken ? this.aiSession.user : undefined;
+    return { ...state, aiServerUrl: this.aiSession?.serverUrl, aiConfigured: !!connection,
+      ...(owner && owner.userId !== state.user?.userId && { billingAccount: owner.email || owner.displayName }),
       aiRestoring: !!(this.aiRestore || this.aiLogin), aiRestoreFailed: this.aiRestoreFailed };
   }
   getAccountScopeKey(): string | undefined {
@@ -531,7 +544,8 @@ export class AccountController implements vscode.Disposable {
     const connection = this.getAiConnection();
     this.userModels.setConnection(connection);
     this.sections.setConnection(connection);
-    if (connection && this.hasVisibleProviderSettings()) void this.sections.refresh();
+    const provider = this.visibleSettingsProvider();
+    if (connection && provider) void this.sections.refresh(false, provider);
   }
   private expirePlatformConnection(): void {
     this.cancelAiRestore();
@@ -593,16 +607,23 @@ export class AccountController implements vscode.Disposable {
     void panel.webview.postMessage({ type: 'settings-navigate', state: this.viewState });
   }
 
-  private hasVisibleProviderSettings(): boolean {
-    return !!(this.platform && this.panel?.visible && this.sections.getProviders().some(({ id }) => this.viewState.section === `provider:${id}`));
+  private visibleSettingsProvider(): string | undefined {
+    if (!this.platform || !this.panel?.visible) return;
+    return this.sections.getProviders().find(({ id }) =>
+      this.viewState.section === (id === 'system-ai' ? 'account' : `provider:${id}`))?.id;
   }
 
   private loadSettingsAi(force = false): void {
     if (!this.platform || !this.panel?.visible) return;
-    const provider = this.hasVisibleProviderSettings();
+    const provider = this.visibleSettingsProvider();
     if (!provider && !(this.viewState.section === 'models' && this.userModels.state().systemAvailable)) return;
-    if (this.getAiConnection()) { if (provider) void this.sections.refresh(force); }
-    else if (!this.aiLogin) void this.restoreAiConnection();
+    if (this.getAiConnection()) {
+      if (provider) void this.sections.refresh(force, provider);
+      if (this.viewState.section === 'models' || force && this.viewState.section === 'account') {
+        const result = force ? this.userModels.refreshCatalog(true) : this.userModels.catalog(this.lifetime.signal);
+        void result.catch(() => undefined); // UserModels publishes the localized error.
+      }
+    } else if (!this.aiLogin) void this.restoreAiConnection();
   }
 
   private openLogin(): void {
@@ -892,17 +913,17 @@ export class AccountController implements vscode.Disposable {
         return;
       }
       if (this.platform && message.type === 'settings-models-account') {
-        this.open({ section: 'provider:system-ai', target: 'user' });
+        this.open({ section: 'account', target: 'user' });
         return;
       }
-      if (this.platform && message.type === 'connect-system-ai' && this.hasVisibleProviderSettings()) {
+      if (this.platform && message.type === 'connect-system-ai' && this.visibleSettingsProvider()) {
         try {
-          if (await this.connectAi()) await this.sections.refresh();
+          if (await this.connectAi()) this.loadSettingsAi();
         }
         catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : t('Sign-in failed.')); }
         return;
       }
-      if (message.type === 'retry-system-ai' && this.hasVisibleProviderSettings()) { this.loadSettingsAi(true); return; }
+      if (message.type === 'retry-system-ai' && this.visibleSettingsProvider()) { this.loadSettingsAi(true); return; }
       if (message.type === 'retry-model-plans' && this.platform && panel.visible && this.viewState.section === 'models') {
         this.publishModels(true); return;
       }
@@ -1015,14 +1036,20 @@ export class AccountController implements vscode.Disposable {
       if (exclusive && busy) { return; }
       if (exclusive) { busy = true; }
       try {
-        if (message.type === 'verify') { await this.connect(); }
+        if (message.type === 'verify') {
+          await this.connect();
+          const provider = this.visibleSettingsProvider();
+          if (provider) await this.sections.refresh(true, provider);
+        }
         else if (message.type === 'logout') { await this.logout(); }
-        else if (message.type === 'refresh-sections') { await this.sections.refresh(true); }
+        else if (message.type === 'refresh-sections') {
+          await this.sections.refresh(true, typeof message.providerId === 'string' ? message.providerId : this.visibleSettingsProvider());
+        }
         else if (message.type === 'section-action' && typeof message.providerId === 'string' && typeof message.action === 'string') {
           try { await this.sections.runAction(message.providerId, message.action); }
           catch { throw new Error(t("Unable to complete account action.")); }
         } else if (message.type === 'open-profile' || message.type === 'open-sessions') {
-          const route = message.type === 'open-profile' ? '/settings/profile' : '/settings/api-keys';
+          const route = message.type === 'open-profile' ? '/settings/profile' : '/settings/devices';
           await vscode.env.openExternal(vscode.Uri.parse(`${this.getState().serverUrl}${route}`));
         } else if (message.type === 'copy' && ['userId', 'email'].includes(message.field)) {
           const state = this.getState();
@@ -1059,6 +1086,7 @@ export class AccountController implements vscode.Disposable {
     this.lifetime.abort();
     this.cancelLogin();
     clearTimeout(this.settingsTimer);
+    clearTimeout(this.billingFocusTimer);
     void vscode.commands.executeCommand('setContext', 'studio.accountAvailable', false);
     void vscode.commands.executeCommand('setContext', 'studio.platformAvailable', false);
     if (this.panel) {

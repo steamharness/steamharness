@@ -314,3 +314,58 @@ test('model write locks exclude another process and release after that host cras
   const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited;
   assert.equal(await withUserModelWriteLock(directory, async () => 'saved'), 'saved');
 });
+
+test('configured models are listed with rates without granting access, including when another model is callable', async t => {
+  const f = fixture(); t.after(() => f.store.dispose());
+  const configuredModels = [
+    { id: system.model, name: 'Subscribed', available: true, source: 'Starter' },
+    { id: 'listed', name: 'Listed only', available: false, price: { input: 1, output: 2, cacheRead: 0, cacheWrite: 3, multiplier: 0.5 } },
+  ];
+  f.store.registerCatalogProvider({
+    load: async () => ({...catalog(), configuredModels}),
+    loadPlans: async () => ({url:'https://store.test/',offers:[{name:'Starter',price:'¥39',url:'https://store.test/offer'}]}),
+  });
+  f.store.setConnection({ serverUrl: 'https://server.test', accessToken: 'test-only' });
+  await f.store.refreshCatalog();
+  await f.store.refreshPlans();
+  const state=f.store.state();
+  assert.equal(state.configuredModels.length,2);
+  assert.equal(state.configuredModels[1].price.input,1);
+  assert.equal(state.plans.catalog.offers.length,1);
+  assert.equal(f.store.models().length,1);
+  assert.equal(f.store.models()[0].model,system.model);
+  assert.equal((await f.store.catalog(signal())).configuredModels, undefined, 'Project consumers never get a billing snapshot');
+  await assert.rejects(f.update({action:'default',id:'listed'}));
+  state.configuredModels[1].price.input = 999;
+  assert.equal(f.store.state().configuredModels[1].price.input,1);
+  f.store.setConnection(undefined);
+  assert.equal(f.store.state().configuredModels,undefined);
+  assert.equal(f.store.state().plans,undefined);
+});
+
+test('an exhausted reference is removed from execution, restored on balance fallback, and keeps the same ID', async t => {
+  const f = fixture();
+  t.after(() => f.store.dispose());
+  let active = true, balance = false;
+  f.store.registerCatalogProvider({
+    load: async () => ({
+      ...catalog(),
+      configuredModels: [
+        { id: system.model, name: 'Listed', available: active, balance },
+        { id: 'ungranted', name: 'No reference', available: true },
+      ],
+    }),
+  });
+  await f.store.refreshCatalog();
+  const id = f.store.models()[0].id;
+  active = false;
+  assert.equal((await f.store.refreshCatalog()).entries.length, 0);
+  assert.equal(f.store.models().length, 0);
+  assert.equal(f.store.state().configuredModels.length, 2);
+  await assert.rejects(f.update({ action: 'default', id }), /no longer available/);
+  active = balance = true;
+  await f.store.refreshCatalog();
+  assert.equal(f.store.models().length, 1);
+  assert.equal(f.store.models()[0].id, id);
+  assert.equal(f.store.state().configuredModels[0].balance, true);
+});

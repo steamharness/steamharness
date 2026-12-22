@@ -378,6 +378,23 @@ try {
         await logo.evaluate(image => image.decode());
         await page.locator('[data-settings-action="documentation"]').click(); assert.equal((await last('settings-action')).action, 'documentation');
         await fits();
+        const billing = { id: 'system-ai', title: language === 'en' ? 'System AI' : '系统 AI', icon: 'sparkle' };
+        await send('settings', {state: {...state, providers: [billing]}});
+        await send('account', {state: {...account, billingAccount: 'other@example.test'}});
+        await send('account-sections', { states: [{ ...billing, loading: false, failed: false, sections: [
+          { id: 'overview', title: 'Balance', metrics: [{ label: 'Balance', value: '$12.45' }] },
+          { id: 'orders', title: 'Orders', actions: [{ id: 'orders', label: 'Browse orders' }] },
+        ] }] });
+        await send('settings-navigate', {state:{ section: 'provider:system-ai' }});
+        assert.equal(await category('provider:system-ai').count(), 0);
+        assert.equal(await category('account').getAttribute('aria-current'), 'page');
+        assert.equal(await page.locator('#settings-account .metric-value').textContent(), '$12.45');
+        assert.match(await page.locator('#billing-account').textContent(), /other@example.test/);
+        await page.getByRole('button', {name:'Browse orders'}).click();
+        assert.deepEqual(await last('section-action'), { type: 'section-action', providerId: 'system-ai', action: 'orders' });
+        await send('account', {state:{ ...account, aiConfigured: false, user: undefined, status:'signed-out' }});
+        assert.equal(await page.locator('#billing-sections .metric-value').count(), 0);
+        assert.equal(await page.locator('#billing-account').textContent(), '');
         const provider = { id: 'plugin', title: language === 'en' ? 'Plugin Information' : '扩展信息', icon: 'sparkle' };
         state = { ...state, providers: [provider] }; await send('settings', { state });
         await send('account-sections', { states: [{ ...provider, loading: false, failed: false, sections: [{ id: 'details', title: 'Details', metrics: [{ label: 'Requests', value: '42' }] }] }] });

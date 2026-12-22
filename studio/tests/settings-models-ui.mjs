@@ -137,7 +137,7 @@ try {
     }
     state = { ...state, systemAvailable: false };
     await send({ type: 'settings-models', state: { ...state, plans: withPlans.plans } });
-    assert.equal(await plans.count(), 0, 'Open-source Studio never shows platform plans');
+    assert.equal(await plans.count(), 0, 'Offline settings never show stale account offers');
     await edit(firstRow).click(); assert.equal(await page.locator('#user-model-apiKey').inputValue(), '');
     await send({ type: 'settings-models', state }); // Replacing rows must not break the dialog's return focus.
     await cancel.click(); assert.equal(await edit(firstRow).evaluate(button => document.activeElement === button), true);
@@ -151,6 +151,60 @@ try {
     };
     await send({ type: 'settings-models', state: { ...state, plans: withPlans.plans } });
     assert.equal(await plans.count(), 0, 'Available built-in models replace the offers');
+    // Configured models are informational, distinct from the models the account may use.
+    const prices = { input: 0.75, output: 2.5, cacheRead: 0.025, cacheWrite: 0.625, multiplier: 0.25 };
+    const offer = { ...planCatalogue.offers[0], kind: 'subscription', daily: 2, monthly: 40, days: 30, price: '¥39.00' };
+    const pricedState = {
+      ...state, entries: [builtins[0], entry], configuredModels: [
+        { id: builtins[0].model, name: builtins[0].name, available: true, price: prices, source: 'Active plan' },
+        { id: 'listed', name: 'Listed only', available: false, price: prices, plansUrl: 'https://store.test/?resource=ai-plan&model=listed' },
+      ], plans: { loading: false, failed: false, catalog: { url: planCatalogue.url, offers: [offer] } },
+    };
+    await send({ type: 'settings-models', state: pricedState });
+    const listed = pane.locator('.settings-priced-model');
+    assert.equal(await listed.count(), 2);
+    assert.equal(await listed.last().locator('button').count(), 0);
+    assert.equal(await listed.first().locator('.settings-priced-status').textContent(), zh ? '扣费来源：Active plan' : 'Billed to: Active plan');
+    assert.equal(await listed.last().getByRole('link', { name: /Listed only/ }).getAttribute('href'), pricedState.configuredModels[1].plansUrl);
+    assert.deepEqual(await listed.last().locator('dd').allTextContents(), ['$0.75', '$2.5', '$0.025', '$0.625']);
+    assert.equal(await pane.locator('.settings-model-plans li').count(), 1);
+    assert.deepEqual(await pane.locator('.settings-plan-limits dd').allTextContents(), ['$2', zh ? '未单独设限' : 'No extra cap', '$40']);
+    const bounds = await pane.locator('.settings-priced-models,.settings-model-plans').evaluateAll(items =>
+      items.every(item => item.scrollWidth <= item.clientWidth && item.getBoundingClientRect().right <= innerWidth));
+    assert.ok(bounds, 'Prices and plan offers fit without horizontal scrolling');
+    await pane.getByRole('button', { name: zh ? '余额与套餐' : 'Balance and plans' }).click();
+    assert.equal(await page.evaluate(() => window.messages.at(-1)?.type), 'settings-models-account');
+    await send({ type: 'settings-models', state: { ...pricedState, entries: [entry], configuredModels: [pricedState.configuredModels[1]] } });
+    assert.equal(await listed.count(), 1, 'A signed-in account without a plan still sees the configured models');
+    assert.equal(await listed.getByText(zh ? '暂无可用额度' : 'No available quota').count(), 1);
+    const credit = { ...offer, kind: 'pack', quotaUsd: 9.75, days: 1, icon: 'bot' };
+    await send({ type: 'settings-models', state: { ...pricedState, entries: [], plans: { ...pricedState.plans,
+      catalog: { url: planCatalogue.url, offers: [credit] } } } });
+    assert.equal(await pane.locator('table').count(), 0, 'A custom-model placeholder has no empty column headers');
+    assert.equal(await pane.locator('.settings-custom-empty').isVisible(), true);
+    assert.equal(await pane.locator('.settings-plan-icon svg').count(), 1);
+    assert.deepEqual(await pane.locator('.settings-plan-limits dd').allTextContents(), ['$9.75', zh ? '1 天' : '1 day']);
+    assert.equal(await listed.first().locator('.settings-priced-status').textContent(), zh ? '暂不可用' : 'Temporarily unavailable');
+    assert.equal(await listed.locator('[data-model-id],button').count(), 0, 'A listing cannot be selected without an executable reference');
+    if (width === 1280 && theme === 'light') {
+      const displayIcons = icons => send({ type: 'settings-models', state: { ...pricedState,
+        plans: { ...pricedState.plans, catalog: { url: planCatalogue.url, offers: icons.map(icon => ({ ...credit, icon })) } },
+      } });
+      await displayIcons(['sparkles', 'bot', 'brain', 'cpu', 'zap', 'code', 'rocket', 'gem']);
+      const shapes = await pane.locator('.settings-plan-icon svg').evaluateAll(nodes => nodes.map(svg => svg.innerHTML));
+      assert.equal(new Set(shapes).size, 8, 'Each plan preset uses its own local Lucide glyph');
+      const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgiN/xHwADkQIXvrwHbwAAAABJRU5ErkJggg==';
+      await displayIcons([png, 'https://outside.invalid/icon.png', 'data:image/png;base64,YWJj']);
+      const artwork = pane.locator('.settings-plan-icon');
+      await artwork.nth(2).locator('svg').waitFor();
+      assert.equal(await artwork.locator('img').count(), 1);
+      await artwork.first().locator('img').evaluate(image => image.decode());
+      assert.equal(await artwork.nth(1).locator('svg').count(), 1, 'An external image URL is never loaded');
+    }
+    await page.locator('#settings-search').fill('Listed only');
+    assert.ok(await pane.isVisible());
+    await page.locator('#settings-search').fill('');
+    await send({ type: 'settings-models', state });
     const systemGroup = pane.locator('[data-model-group="system"]'), customGroup = pane.locator('[data-model-group="third-party"]');
     assert.deepEqual(await pane.locator('tbody').evaluateAll(groups => groups.map(group => group.dataset.modelGroup)), ['system', 'third-party']);
     assert.equal(await systemGroup.locator('[data-model-id]').count(), 12, 'All available built-in models appear without adding them');
@@ -199,7 +253,7 @@ try {
     await send({ type: 'settings-models', state });
     assert.equal(await groupToggle.evaluate(button => document.activeElement === button), true, 'Host updates preserve the focused group toggle');
     await groupToggle.press('Enter'); assert.equal(await systemGroup.locator('[data-model-id]').count(), 12);
-    const refresh = pane.getByRole('button', { name: zh ? '刷新内置可用模型' : 'Refresh built-in models', exact: true });
+    const refresh = pane.getByRole('button', { name: zh ? '刷新模型和价格' : 'Refresh models and prices', exact: true });
     await refresh.click(); const request = await last(); assert.equal(request.action, 'catalog');
     assert.equal(await refresh.isDisabled(), true);
     await send({ type: 'settings-models', state: { ...state, catalogLoading: true } });

@@ -26,6 +26,7 @@ export interface AccountState {
   serverUrl: string;
   aiServerUrl?: string;
   aiConfigured?: boolean;
+  billingAccount?: string;
   aiRestoring?: boolean;
   aiRestoreFailed?: boolean;
   user?: User;

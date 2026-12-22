@@ -14,7 +14,7 @@ h3 { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight:
 .page-header { justify-content: space-between; min-height: 34px; }
 .page-title { min-width: 0; }
 .page-title > .codicon { font-size: 20px; color: var(--vscode-descriptionForeground); }
-#account-status { color: var(--vscode-descriptionForeground); margin: 8px 0 24px; }
+#account-status { color: var(--vscode-descriptionForeground); }
 #account-status.connected { color: var(--vscode-testing-iconPassed); }
 .account-sign-in { display: grid; justify-items: start; gap: 12px; padding: 28px; }
 .account-sign-in > .codicon { font-size: 32px; color: var(--vscode-descriptionForeground); }
@@ -37,7 +37,7 @@ button:focus-visible, input[type=checkbox]:focus-visible, input[type=radio]:focu
 .secondary { padding: 5px 12px; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
 .secondary:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
 .text-button { padding: 3px 6px; background: transparent; color: var(--vscode-textLink-foreground); }
-.identity { display: flex; align-items: center; gap: 18px; padding-bottom: 24px; }
+.identity { display: flex; align-items: center; gap: 18px; padding-bottom: 16px; }
 .identity-text { flex: 1; min-width: 0; }
 .identity h2 { font-size: 20px; }
 .identity > button { flex-shrink: 0; }
@@ -51,17 +51,14 @@ button:focus-visible, input[type=checkbox]:focus-visible, input[type=radio]:focu
 .inline-value > span { min-width: 0; }
 .user-id { font-size: 11px; flex-wrap: wrap; column-gap: 8px; }
 .user-id .copy-button { width: 24px; height: 24px; min-height: 24px; flex-basis: 24px; }
-.account-details { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; border-top: 1px solid var(--vscode-panel-border); padding-top: 22px; }
-.account-details > section { min-width: 0; }
+.account-details, .account-session { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 18px; }
+.account-details { padding-top: 14px; border-top: 1px solid var(--vscode-panel-border); }
+.account-session { font-size: 12px; }
 dl { margin: 12px 0 0; }
 dt { font-size: 12px; }
 dd { margin: 0; }
-.account-details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 12px 18px; }
-.account-details .inline-value { align-items: flex-start; }
-.account-details .inline-value > span { padding-top: 4px; }
-#manage-sessions { margin-top: 10px; }
 #profile-remaining { font-size: 12px; }
-.account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
+.account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 #logout { color: var(--vscode-descriptionForeground); }
 #account-error { color: var(--vscode-errorForeground); margin-top: 18px; overflow-wrap: anywhere; }
 .account-extension { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--vscode-panel-border); }
@@ -108,7 +105,6 @@ td:first-child { font-family: var(--vscode-editor-font-family, monospace); }
   .user-id > .muted { grid-column: 1 / -1; }
   .user-id .copy-button { align-self: start; }
   .identity > button { margin-left: 76px; }
-  .account-details { grid-template-columns: minmax(0, 1fr); gap: 22px; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .meters { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .table-viewport table, .table-viewport tbody { display: block; }
@@ -125,4 +121,32 @@ td:first-child { font-family: var(--vscode-editor-font-family, monospace); }
   .identity > button { margin-left: 0; }
   .section-updated { flex-basis: calc(100% - 44px); order: 2; }
   .metric-value { font-size: 18px; }
+}
+
+/* Account identity, sign-in devices and billing share one settings surface. */
+#settings-account-billing { container: billing / inline-size; margin-top: 24px; }
+#billing-sections .account-extension { margin: 0; border: 0; padding: 0; }
+#billing-sections .section-content { display: grid; gap: 12px; margin-top: 12px; }
+#billing-sections .extension-section {
+  margin: 0; padding: 16px 18px; border: 1px solid var(--vscode-panel-border); border-radius: 10px;
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+}
+#billing-sections [data-section="plans"] { padding: 6px 0 0; border: 0; background: none; }
+#billing-sections .section-heading h3 { flex: 1 1 auto; min-width: 0; }
+#billing-sections .section-actions { gap: 4px; }
+#billing-sections .section-message { padding-top: 6px; }
+#billing-sections .metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr)); }
+#billing-sections .metrics dd { font-size: 20px; font-weight: 550; }
+#billing-sections .meters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); }
+#billing-sections .quota { min-width: 0; }
+#billing-sections .table-viewport { margin-top: 10px; max-height: none; }
+#billing-sections .table-viewport td:first-child { font-family: inherit; }
+#billing-sections .table-viewport td { font-variant-numeric: tabular-nums; }
+@container billing (max-width: 440px) {
+  #billing-sections .extension-section:not([data-section="plans"]) { padding: 12px; }
+  #billing-sections .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+  #billing-sections .metrics dd { font-size: 16px; }
+  #billing-sections .meters { grid-template-columns: minmax(0,1fr); }
+  #billing-sections .section-actions { gap: 4px 8px; font-size: 12px; }
+  #billing-sections .table-viewport tbody tr { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }

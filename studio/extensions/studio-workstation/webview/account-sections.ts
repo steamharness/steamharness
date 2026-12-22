@@ -28,8 +28,8 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
     if (!provider) {
       provider = element('section', 'account-extension'); provider.dataset.provider = state.id;
       const header = element('header', 'section-heading');
-      header.append(element('h2', '', state.title), element('span', 'section-updated muted'));
-      header.append(button(t("Refresh"), 'refresh', () => postMessage({ type: 'refresh-sections' }), true));
+      header.append(element('h2', '', state.id === 'system-ai' ? t('Balance and plans') : state.title), element('span', 'section-updated muted'));
+      header.append(button(t("Refresh"), 'refresh', () => postMessage({ type: 'refresh-sections', providerId: state.id }), true));
       const message = element('div', 'section-message'); message.setAttribute('role', 'status');
       provider.append(header, message, element('div', 'section-content'));
       root.append(provider);
@@ -46,9 +46,10 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
     const content = provider.querySelector<HTMLElement>('.section-content')!;
     const sectionIds = new Set(state.sections.map(section => section.id));
     for (const child of [...content.children] as HTMLElement[]) { if (!sectionIds.has(child.dataset.section!)) { child.remove(); } }
-    for (const section of state.sections) {
+    for (const [index, section] of state.sections.entries()) {
       let node = [...content.children].find(child => (child as HTMLElement).dataset.section === section.id) as HTMLElement | undefined;
       const signature = JSON.stringify(section);
+      if (node && content.children[index] !== node) content.insertBefore(node, content.children[index] ?? null);
       if (node?.dataset.signature === signature) { continue; }
       const oldInput = node?.querySelector('input');
       const filter = oldInput?.value ?? '';
@@ -56,7 +57,7 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
       const selection = [oldInput?.selectionStart ?? 0, oldInput?.selectionEnd ?? 0];
       const next = renderSection(section, action => postMessage({ type: 'section-action', providerId: state.id, action }), filter);
       next.dataset.section = section.id; next.dataset.signature = signature;
-      if (node) { node.replaceWith(next); } else { content.append(next); }
+      if (node) { node.replaceWith(next); } else { content.insertBefore(next, content.children[index] ?? null); }
       node = next;
       if (focused) {
         const input = node.querySelector('input'); input?.focus(); input?.setSelectionRange(selection[0], selection[1]);
@@ -128,7 +129,8 @@ function renderSection(section: AccountSection, onAction: (id: string) => void, 
       empty.textContent = data.rows.length ? t("No matching results") : data.emptyMessage; empty.hidden = rows.length > 0;
     };
     input.addEventListener('input', renderRows); renderRows();
-    node.append(input, viewport, empty);
+    if (data.filterLabel) node.append(input);
+    node.append(viewport, empty);
   }
   return node;
 }

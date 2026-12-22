@@ -24,7 +24,7 @@ export const SYSTEM_THEME = '__system__';
 /** Persist navigation only; never restore arbitrary webview data or account fields. */
 export function settingsViewState(value: unknown): SettingsViewState {
   const state = value && typeof value === 'object' ? value as Record<string, unknown> : {};
-  const section = state.section === 'previews' ? 'editor' : state.section;
+  const section = state.section === 'previews' ? 'editor' : state.section === 'provider:system-ai' ? 'account' : state.section;
   return {
     section: typeof section === 'string' && /^(general|editor|permissions|notifications|archive|models|account|sidebar|remote-access|about|provider:[\w.-]+)$/.test(section) ? section : 'general',
     query: typeof state.query === 'string' ? state.query.slice(0, 512) : '',

@@ -27,6 +27,7 @@ test('Windows packaging requires the complete command inventory in addition to e
   for (const file of ['dist/extension.js', 'dist/extension-web.js', 'package.nls.json', 'package.nls.zh-cn.json',
     'node_modules/@steamharness/studio-types/index.js',
     'l10n/bundle.l10n.json', 'l10n/bundle.l10n.zh-cn.json', 'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs',
+    'dist/account-ui.js', 'dist/account-ui.css',
     'dist/bot-management-worker.mjs', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/document-preview/main.js', 'dist/document-preview/main.css',
     'dist/developer-assistant/project/steamharness.release.json', 'dist/analysis/steamharness.release.json']) {
     await write(source, file, '{}');
@@ -43,9 +44,9 @@ test('Windows packaging requires the complete command inventory in addition to e
   await rm(path.join(extension, bundle));
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: dist\/project-templates\.mjs/);
   await write(extension, bundle, await readFile(path.join(source, bundle)));
-  for (const file of ['dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css']) {
+  for (const file of ['dist/account-ui.js', 'dist/account-ui.css', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css']) {
     await rm(path.join(extension, file));
-    await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: dist\/(?:bot-chat|workflow-workbench)-ui/);
+    await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: dist\/(?:account|bot-chat|workflow-workbench)-ui/);
     await write(extension, file, await readFile(path.join(source, file)));
   }
   await rm(path.join(extension, 'l10n/bundle.l10n.zh-cn.json'));

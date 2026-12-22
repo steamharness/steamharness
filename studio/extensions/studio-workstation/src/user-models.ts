@@ -37,6 +37,7 @@ export class UserModels implements vscode.Disposable {
   private plansAbort?: AbortController;
   private plansCheckedAt?: number;
   private plansValue?: UserModelPlans;
+  private configuredModels?: UserModelCatalog['configuredModels'];
   private plansFailed = false;
   private connectionIdentity?: string;
   private pending = Promise.resolve();
@@ -109,7 +110,7 @@ export class UserModels implements vscode.Disposable {
   private clearCatalog(): void {
     this.catalogAbort?.abort(); this.catalogAbort = undefined; this.catalogPending = undefined;
     this.systemModels = []; this.providerNames = {}; this.catalogError = undefined; this.catalogValue = undefined;
-    this.modelDetails = {};
+    this.modelDetails = {}; this.configuredModels = undefined;
     this.invalidatePlans(); this.plansValue = undefined;
   }
   private invalidatePlans(): void {
@@ -128,7 +129,16 @@ export class UserModels implements vscode.Disposable {
     if (this.catalogPending) return this.catalogPending;
     if (!this.provider || this.disposed) return Promise.resolve({ entries: [], unavailable: true });
     const controller = new AbortController(); this.catalogAbort = controller; this.catalogError = undefined;
-    const pending = this.loadCatalog(controller.signal).then(async catalog => {
+    const pending = this.loadCatalog(controller.signal).then(async ({ configuredModels, ...catalog }) => {
+      // Billing can retain a reference for an exhausted plan. A listing can
+      // restrict that reference, never create one. Keep prices out of runtime APIs.
+      if (configuredModels) {
+        const available = new Set(configuredModels.filter(item => item.available).map(item => item.id));
+        catalog.entries = catalog.entries.flatMap(entry => {
+          const models = entry.models.filter(model => available.has(model.id));
+          return models.length ? [{ ...entry, models }] : [];
+        });
+      }
       const providers: Record<string, string> = {}, seen = new Set<string>();
       const details: Record<string, UserModelDetails> = {};
       const models = await Promise.all(catalog.entries.flatMap(credential => credential.models.map(async model => {
@@ -144,7 +154,8 @@ export class UserModels implements vscode.Disposable {
       if (controller.signal.aborted || this.disposed || this.catalogAbort !== controller) throw new Error(t('Model catalogue changed. Refresh and try again.'));
       this.systemModels = models.filter((model): model is NonNullable<typeof model> => !!model); this.providerNames = providers;
       this.modelDetails = details;
-      if (this.systemModels.length || catalog.unavailable) { this.invalidatePlans(); this.plansValue = undefined; }
+      this.configuredModels = catalog.unavailable ? undefined : structuredClone(configuredModels);
+      if ((this.systemModels.length && !this.configuredModels) || catalog.unavailable) { this.invalidatePlans(); this.plansValue = undefined; }
       this.catalogValue = { value: structuredClone(catalog), checkedAt: Date.now() };
       return catalog;
     }).catch(error => {
@@ -160,7 +171,7 @@ export class UserModels implements vscode.Disposable {
     this.catalogPending = pending; this.changed(); return pending;
   }
   private canShowPlans(): boolean {
-    return !!(this.provider?.loadPlans && this.connectionIdentity && this.catalogValue && !this.catalogValue.value.unavailable && !this.systemModels.length);
+    return !!(this.provider?.loadPlans && this.connectionIdentity && this.catalogValue && !this.catalogValue.value.unavailable && (this.configuredModels || !this.systemModels.length));
   }
   /** The settings surface asks for offers without adding any work to runtime model resolution. */
   refreshPlans(force = false): Promise<void> | undefined {
@@ -207,6 +218,7 @@ export class UserModels implements vscode.Disposable {
     }
     return { revision: this.stored.revision, systemAvailable: !!this.provider, error: this.error,
       catalogLoading: !!this.catalogPending, catalogError: this.catalogError, providerNames, modelDetails,
+      ...(this.configuredModels && { configuredModels: structuredClone(this.configuredModels) }),
       canImportAttributes: !!this.provider?.loadAttributes, customModelAttributes: this.attributes(),
       ...(this.canShowPlans() && (this.plansAbort || this.plansValue || this.plansCheckedAt !== undefined) ? { plans: {
         loading: !!this.plansAbort, failed: this.plansFailed,

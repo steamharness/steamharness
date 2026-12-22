@@ -110,7 +110,7 @@ async function fixture(t, { signedIn = true, sessionCookie, platform = true, con
   const module = { exports: {} };
   runInNewContext(compiled.outputFiles[0].text, {
     __STEAMHARNESS_SERVICE_CHANNEL__: buildChannel,
-    module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), URL, URLSearchParams, btoa, Error, AbortSignal, AbortController, structuredClone, crypto: globalThis.crypto, setTimeout, clearTimeout,
+    module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), URL, URLSearchParams, TextEncoder, btoa, Error, AbortSignal, AbortController, structuredClone, crypto: globalThis.crypto, setTimeout, clearTimeout,
     process: { platform: process.platform, getuid: process.getuid },
     fetch: async (url, options) => {
       f.requests++;
@@ -237,6 +237,32 @@ test('selecting Models loads current plan offers when the built-in model catalog
   assert.ok(f.requestUrls.every(url => url.endsWith('/api/auth/me')));
   assert.equal(f.opened.length, 0);
   assert.ok(!JSON.stringify(panel.webview.messages).includes('test-token'));
+});
+
+test('returning from checkout refreshes only visible settings and coalesces focus changes', async t => {
+  const f = await fixture(t);
+  let reads = 0, available = false;
+  f.controller.registerModelCatalogProvider({ load: async () => {
+    ++reads;
+    return {
+      configuredModels: [{ id: 'one', name: 'One', available }],
+      entries: [{ id: 'model-one', name: 'Test', models: [{ id: 'one', name: 'One' }] }],
+    };
+  } });
+  f.controller.open({ section: 'models' });
+  await f.message({ type: 'ready' });
+  await f.controller.getSystemModelCatalog(new AbortController().signal);
+  assert.equal(f.controller.getUserAgentModels().length, 0);
+  const before = reads;
+  available = true;
+  f.focus(false); f.focus(true); f.focus(false); f.focus(true);
+  await delay(400);
+  assert.equal(reads, before + 1);
+  assert.equal(f.controller.getUserAgentModels()[0].model, 'one');
+  f.focus(false); f.focus(true);
+  await f.message({ type: 'settings-view-state', state: { section: 'general' } });
+  await delay(400);
+  assert.equal(reads, before + 1);
 });
 
 test('desktop settings expose IM notifications when account services are available', async t => {
@@ -929,7 +955,7 @@ test('account actions use fixed Server routes and copy account fields selected b
   await f.message({ type: 'copy', field: 'userId', value: 'test-token' });
   await f.message({ type: 'copy', field: 'accessToken' });
   await f.message({ type: 'copy', field: 'serverUrl' });
-  assert.deepEqual(f.opened, ['http://127.0.0.1:7126/settings/profile', 'http://127.0.0.1:7126/settings/api-keys']);
+  assert.deepEqual(f.opened, ['http://127.0.0.1:7126/settings/profile', 'http://127.0.0.1:7126/settings/devices']);
   assert.deepEqual(f.copied, ['user']);
   f.controller.dispose();
   await f.message({ type: 'copy', field: 'email' });
@@ -993,9 +1019,26 @@ test('an explicit System AI request shares the cold Studio session restore', asy
   assert.equal(f.opened.length, 0);
 });
 
+test('the account tab loads billing without sending a session to unrelated settings providers', async t => {
+  const f = await fixture(t);
+  const reads = [];
+  for (const id of ['plugin', 'system-ai']) {
+    f.controller.registerSectionProvider({ id, title: id, load: async () => { reads.push(id); return []; } });
+  }
+  f.controller.open({ section: 'account' });
+  await f.message({ type: 'ready' });
+  await until(() => reads.length);
+  assert.deepEqual(reads, ['system-ai']);
+  await f.message({ type: 'refresh-sections', providerId: 'system-ai' });
+  assert.deepEqual(reads, ['system-ai', 'system-ai']);
+  await f.message({ type: 'settings-view-state', state: { section: 'provider:plugin' } });
+  await until(() => reads.includes('plugin'));
+  assert.deepEqual(reads, ['system-ai', 'system-ai', 'plugin']);
+});
+
 test('Manage AI account only opens settings when there is no saved login', async t => {
   const f = await fixture(t, { signedIn: false });
-  const section = 'provider:system-ai';
+  const section = 'account';
   f.controller.registerSectionProvider({ id: 'system-ai', title: 'System AI', load: async () => [] });
   f.controller.open({ section: 'models' }); await f.message({ type: 'ready' });
   await f.message({ type: 'settings-models-account' });
@@ -1013,7 +1056,7 @@ for (const entry of ['select', 'open', 'restore']) {
       assert.equal(connection.accessToken, 'test-token');
       return [{ id: 'usage', title: 'Usage' }];
     } });
-    const section = 'provider:system-ai';
+    const section = entry === 'restore' ? 'provider:system-ai' : 'account';
     if (entry === 'restore') {
       const panel = f.vscode.window.createWebviewPanel('studio.settings', 'Settings', 1, {});
       await f.serializer.deserializeWebviewPanel(panel, { section });
@@ -1168,6 +1211,8 @@ test('an explicit cached System AI session is validated before it replaces the a
   const key = 'studio.system-ai.dev.' + encodeURIComponent('http://127.0.0.1:7126');
   f.saved.set(key, JSON.stringify({ serverUrl: 'http://127.0.0.1:7126', accessToken: 'explicit-ai-token' }));
   assert.equal((await f.controller.connectAi()).accessToken, 'explicit-ai-token');
+  assert.equal(f.controller.getState().billingAccount, f.profile.email);
+  assert.doesNotMatch(JSON.stringify(f.controller.getState()), /explicit-ai-token/);
   assert.equal(f.opened.length, 0);
   assert.ok(requests.every(url => url.endsWith('/api/auth/me')));
 });

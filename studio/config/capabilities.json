@@ -35,9 +35,13 @@
     "archive",
     "models",
     "permissions",
-    "remote-access",
-    "provider:system-ai"
+    "remote-access"
   ],
+  "accountAndModels": {
+    "account": ["balance", "plans", "recentOrders", "payments", "usage"],
+    "models": ["configuredModels", "effectiveTokenPrices", "billingSource", "planOffers"],
+    "displayOnlyCatalog": true
+  },
   "builtins": [
     "developer-assistant/project",
     "analysis",
@@ -65,6 +69,7 @@
     "store-publish",
     "/api/store/projects/ready-to-list",
     "/api/store/ai-plans",
+    "/api/ai/account-overview",
     "store-open-account",
     "studio.store.search",
     "studio.store.get",

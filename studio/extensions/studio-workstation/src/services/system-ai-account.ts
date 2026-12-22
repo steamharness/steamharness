@@ -1,3 +1,4 @@
+import { accountBillingSections, type OrderOverview, type PlanEntitlement } from './account-billing.ts';
 import { createHash } from "node:crypto";
 import { planStoreLink } from './store.ts';
 import { readModelDisplay } from './model-display.ts';
@@ -11,8 +12,10 @@ interface ModelCatalog {
 
 export interface SystemAiCatalog {
   balance: number;
+  balanceCreditCnyCents?: number;
+  entitlements?: PlanEntitlement[];
   packs?: { id: string; name: string; remainingUsd: number; expiresAt: string | null }[];
-  sources?: { model: string; name: string | null; balance: boolean }[];
+  sources?: { model: string; name: string | null; balance: boolean; balanceAvailable?: boolean }[];
   groups: {
     groupId: number; name: string; platform: string; status: string; subscriptionType: string;
     effectiveDefaultModelId?: string | null;
@@ -43,7 +46,7 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
     orders: { id: "orders", label: copy.orders, icon: "link-external" },
     payments: { id: "payments", label: zh ? "支付记录" : "Payment history", icon: "link-external" },
   };
-  let cached: { key: string; catalog?: SystemAiCatalog; summary?: UsagePage["summary"]; models?: ModelCatalog } | undefined;
+  let cached: { key: string; orders?: OrderOverview; catalog?: SystemAiCatalog; summary?: UsagePage["summary"]; models?: ModelCatalog } | undefined;
   return {
     id: "system-ai",
     title: copy.title,
@@ -52,25 +55,35 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
       const base = serverUrl(connection.serverUrl);
       const key = createHash("sha256").update(connection.serverUrl).update("\0").update(connection.accessToken).digest("hex");
       const previous = cached?.key === key ? cached : undefined;
-      const [catalogResult, usageResult, modelsResult] = await Promise.allSettled([
+      const [catalogResult, usageResult, orderResult] = await Promise.allSettled([
         request<SystemAiCatalog>(connection, "/api/ai/usage", signal, language, fetcher),
         request<UsagePage>(connection, "/api/ai/summary", signal, language, fetcher),
-        readModelDisplay(base, requestOptions(connection, signal, language), fetcher),
+        request<OrderOverview>(connection, "/api/ai/account-overview", signal, language, fetcher),
       ]);
-      if (signal.aborted || [catalogResult, usageResult, modelsResult].every(result => result.status === "rejected")) {
+      const currentOrders = orderResult.status === 'fulfilled' && Array.isArray(orderResult.value.recent)
+        ? orderResult.value : undefined;
+      const orders = currentOrders ?? previous?.orders;
+      if (signal.aborted || (!currentOrders && catalogResult.status === 'rejected' && usageResult.status === 'rejected')) {
         throw new Error(copy.unavailable);
       }
       const catalog = catalogResult.status === "fulfilled" ? catalogResult.value : previous?.catalog;
       const summary = usageResult.status === "fulfilled" ? usageResult.value.summary : previous?.summary;
+      const failures = [
+        catalogResult.status === "rejected" && (catalog ? copy.balanceStale : copy.balanceUnavailable),
+        usageResult.status === "rejected" && (summary ? copy.usageStale : copy.usageUnavailable),
+      ].filter((message): message is string => !!message);
+      if (Array.isArray(catalog?.entitlements) || orders) {
+        cached = { key, catalog, summary, orders };
+        return accountBillingSections({ catalog, summary, orders, stale: !currentOrders, failures }, zh);
+      }
+      // Older Servers only describe plans by group and lack the new model page.
+      const [modelsResult] = await Promise.allSettled([readModelDisplay(base, requestOptions(connection, signal, language), fetcher)]);
+      if (signal.aborted) throw new Error(copy.unavailable);
       const models: ModelCatalog | undefined = modelsResult.status === "fulfilled" ? {
         credentials: modelsResult.value.credentials.map(({ name, platform, models, defaultModelId }) => ({ name, platform, models, defaultModelId })),
         warnings: modelsResult.value.warnings.map(({ name, code }) => ({ name, code })),
       } : previous?.models;
       cached = { key, catalog, summary, models };
-      const failures = [
-        catalogResult.status === "rejected" && (catalog ? copy.balanceStale : copy.balanceUnavailable),
-        usageResult.status === "rejected" && (summary ? copy.usageStale : copy.usageUnavailable),
-      ].filter(Boolean);
       const sections: AccountSection[] = [{
         id: "overview", title: copy.overview, actions: [actions.ai, actions.usage, actions.plans, actions.orders, actions.payments],
         message: failures.join(" ") || undefined, warning: failures.length > 0,
@@ -140,7 +153,7 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
         await vscode.env.openExternal(vscode.Uri.parse(planStoreLink(serverUrl(connection.serverUrl))));
         return;
       }
-      const paths: Record<string, string> = { ai: "/settings/ai", usage: "/settings/usage", orders: "/settings/orders", payments: "/settings/payments" };
+      const paths: Record<string, string> = { ai: "/settings/ai", balance: "/settings/ai#ai-balance", owned: "/settings/ai#ai-owned", usage: "/settings/usage", orders: "/settings/orders", payments: "/settings/payments" };
       if (Object.hasOwn(paths, action)) { await vscode.env.openExternal(vscode.Uri.parse(`${serverUrl(connection.serverUrl)}${paths[action]}`)); }
     },
   };
