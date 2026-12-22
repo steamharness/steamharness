@@ -188,7 +188,7 @@ export function activeAgentActivity(message: ConversationMessage, composer = tru
   }
 }
 
-export function activityGroupSummary(activities: AgentActivity[]): { title: string; status: ActivityStatus } {
+export function activityGroupSummary(activities: AgentActivity[], neutralActivities = false): { title: string; status: ActivityStatus } {
   const latest = activities.at(-1);
   if (latest?.retry) return { title:latest.title, status:latest.status };
   if (activities[0]?.images) {
@@ -197,16 +197,18 @@ export function activityGroupSummary(activities: AgentActivity[]): { title: stri
   }
   if (activities.length === 1 && activities[0].kind === 'sleep') { return { title: activities[0].title, status: activities[0].status }; }
   const active = [...activities].reverse().find((activity) => activity.status === 'running' || activity.status === 'waiting');
-  const completed = activities.filter((activity) => activity.status === 'success').length;
+  // A nonzero command exit still counts as a finished step in the Bot transcript.
+  const failures = activities.filter(activity => activity.status === 'failed');
+  const ran = neutralActivities ? failures.filter(activity => activity.kind === 'command').length : 0;
+  const completed = activities.filter(activity => activity.status === 'success').length + ran;
   if (active) { return { title: t("{0} \u00B7 {1}/{2} items", active.kind === 'sleep' ? active.title : statusTitle(active.action, undefined, active.status), completed, activities.length), status: active.status }; }
-  const failures = activities.filter((activity) => activity.status === 'failed').length;
   const stopped = activities.some((activity) => activity.status === 'stopped');
   const labels: Record<string, string> = { read: t("Read file"), search: t("Search content"), list: t("List files"), command: t("Run command"), edit: t("Edit file"), write: t("Write file"), patch: t("Apply changes") };
   const actions = [...new Set(activities.map((activity) => labels[activity.kind] ?? activity.action))];
-  const title = failures ? t("Run records \u00B7 {0} items, {1} failed", activities.length, failures)
+  const title = failures.length > ran ? t("Run records \u00B7 {0} items, {1} failed", activities.length, failures.length - ran)
     : stopped ? t("Stopped \u00B7 {0}/{1} items completed", completed, activities.length)
       : t("{0}{1} \u00B7 {2} items", actions.slice(0, 3).join(t(", ")), actions.length > 3 ? t(" and others") : '', activities.length);
-  return { title, status: failures ? 'failed' : stopped ? 'stopped' : 'success' };
+  return { title, status: failures.length ? 'failed' : stopped ? 'stopped' : 'success' };
 }
 
 export function activityValueText(value: unknown): string {

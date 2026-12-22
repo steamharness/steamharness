@@ -16,6 +16,7 @@ import { imageKey, ReplyImages, reuseMarkdownImages, type LoadReplyImage } from 
 interface OutputOptions {
   composer?: boolean;
   runningIconOnly?: boolean;
+  neutralActivities?: boolean;
   displayText?(text: string): string;
   copy(text: string, button: HTMLButtonElement): void;
   plan(text: string): void;
@@ -109,7 +110,8 @@ export class ConversationOutput {
   };
   constructor(private readonly root: HTMLElement, private readonly options: OutputOptions) {
     this.replyImages = new ReplyImages(options.loadImage, image => this.imageFallback(image));
-    root.className = 'message-output'; window.addEventListener('message', this.resourceReply);
+    root.className = options.neutralActivities ? 'message-output neutral-activities' : 'message-output';
+    window.addEventListener('message', this.resourceReply);
     this.resourceTheme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     this.processToggle = document.createElement('button'); this.processToggle.type = 'button';
     this.processToggle.className = 'icon-button conversation-process-toggle'; this.processToggle.hidden = true;
@@ -301,7 +303,7 @@ export class ConversationOutput {
           const list = document.createElement('div'); list.className = 'activity-list'; root.append(list);
           group = { root, list }; this.groups.set(block.key, group);
         }
-        const summary = activityGroupSummary(block.entries.map((entry) => entry.activity!));
+        const summary = activityGroupSummary(block.entries.map((entry) => entry.activity!), this.options.neutralActivities);
         group.root.dataset.state = summary.status;
         if (retry && block.entries.length > 1 && group.root.classList.contains('single-activity') && !group.list.querySelector('details[open]')) group.root.open = false;
         if (retry) group.root.dataset.kind = 'retries';
@@ -480,7 +482,10 @@ export class ConversationOutput {
     root.dataset.kind = activity.kind; root.dataset.state = activity.status;
     updateIcon(root.querySelector<HTMLElement>('.activity-icon')!, activity.icon);
     const summary = root.querySelector('summary')!;
-    summary.title = activity.title; summary.setAttribute('aria-label', activity.title);
+    const command = this.options.neutralActivities && activity.kind === 'command'
+      && activity.status !== 'waiting' && activity.status !== 'stopped';
+    const heading = command ? t('Ran {0}', activity.target ?? activity.action).replace(/\s+/g, ' ').trim() : activity.title;
+    summary.title = heading; summary.setAttribute('aria-label', heading);
     const title = root.querySelector<HTMLElement>('.activity-title')!;
     if (activity.kind === 'read' && card?.kind === 'file') {
       if (!title.querySelector('button')) {
@@ -491,8 +496,10 @@ export class ConversationOutput {
       title.querySelector('span')!.textContent = activity.label;
       const file = title.querySelector('button')!; file.textContent = activity.target ?? card.title; file.title = t("Open {0}", card.title);
       file.onclick = (event) => { event.preventDefault(); event.stopPropagation(); this.options.resource(card); };
-    } else { title.textContent = activity.title; }
-    updateIcon(root.querySelector<HTMLElement>('.activity-state')!, activity.status === 'running' ? 'loading' : activity.status === 'failed' ? 'error' : activity.status === 'waiting' ? 'question' : activity.status === 'stopped' ? 'circle-slash' : undefined);
+    } else { title.textContent = heading; }
+    updateIcon(root.querySelector<HTMLElement>('.activity-state')!, activity.status === 'running' ? 'loading'
+      : activity.status === 'failed' && !this.options.neutralActivities ? 'error'
+        : activity.status === 'waiting' ? 'question' : activity.status === 'stopped' ? 'circle-slash' : undefined);
     if (root.open) { this.activityDetails(root, root.dataset.itemId!); }
   }
 

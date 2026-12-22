@@ -383,6 +383,30 @@ it('keeps session metadata out of the retry state and clears stale countdown too
   expect(summary.getAttribute('aria-label')).toBe(summary.textContent);
 });
 
+it('uses neutral Bot activity rows without dropping error details or changing Workflow output', () => {
+  initI18n({ preference: 'en' });
+  const items: OutputItem[] = [
+    { id: 'cmd', metadata: { kind: 'opencode-part', partType: 'tool' },
+      content: { tool: 'shell', input: { command: 'check files' }, status: 'failed', error: 'Exit code 1' } },
+    { id: 'next', metadata: { kind: 'agent-part', partType: 'tool' },
+      content: { tool: 'read', input: { path: 'notes.txt' }, status: 'running' } },
+  ];
+  for (const neutralActivities of [true, false]) {
+    const root = document.createElement('div');
+    const output = new ConversationOutput(root, { neutralActivities, copy() {}, plan() {}, file() {}, image() {}, resource() {} });
+    outputs.push(output);
+    output.update({ role: 'assistant', status: 'running', content: '', items }, 'p', 'main', 's', []);
+    expect(root.classList.contains('neutral-activities')).toBe(neutralActivities);
+    expect(root.querySelector('.activity-group-title')?.textContent).toContain(neutralActivities ? '1/2 items' : '0/2 items');
+    const row = root.querySelector<HTMLDetailsElement>('[data-item-id=cmd]')!;
+    expect(row.querySelector('summary')?.textContent).toBe(neutralActivities ? 'Ran check files' : 'Run failed check files');
+    expect(!!row.querySelector('.activity-state .codicon-error')).toBe(!neutralActivities);
+    row.open = true; row.dispatchEvent(new Event('toggle'));
+    expect(row.querySelector('.activity-error pre')?.textContent).toBe('Exit code 1');
+    expect(row.dataset.state).toBe('failed');
+  }
+});
+
 it('does not re-expose the unmasked error through an expanded agent activity', () => {
   const root = document.createElement('div'); document.body.append(root);
   const copy = vi.fn();

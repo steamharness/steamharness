@@ -619,6 +619,7 @@
   "Revise instructions": "修改要求",
   "Revise plan": "修改计划",
   "Run": "运行",
+  "Ran {0}": "已运行 {0}",
   "Run arguments must be an array of strings.": "运行参数需要是字符串数组。",
   "Run command": "运行命令",
   "Run failed": "运行失败",

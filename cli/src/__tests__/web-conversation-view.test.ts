@@ -51,6 +51,40 @@ async function fixture(query = '', saved?: object, surface: 'bot' | 'workflow' =
   return { receive, emit, requests, savedState, input: document.querySelector<HTMLTextAreaElement>('#message')! };
 }
 
+it('keeps Bot command rows neutral through streaming, errors and history replay without changing execution results', async () => {
+  const f = await fixture('?projectLocale=zh-CN');
+  const current = session('work');
+  const render = (status: string, running = true) => {
+    current.messages = [{ id: 'answer', role: 'assistant', content: '', status: running ? 'running' : 'success', items: [
+      { id: 'ok', metadata: { kind: 'agent-part', partType: 'tool', status: 'success' },
+        content: { tool: 'bash', input: { command: 'echo ready' } } },
+      { id: 'step', metadata: { kind: 'agent-part', partType: 'tool', status },
+        content: { tool: 'exec_command', input: { cmd: 'check project' },
+          ...(status === 'failed' && { error: 'Exit code 2: invalid input' }) } },
+    ] }];
+    f.receive([current], current.id, { readOnly: false }, undefined, running);
+  };
+  render('running');
+  const row = document.querySelector<HTMLDetailsElement>('.agent-activity-item[data-item-id=step]')!;
+  const summary = row.querySelector('summary')!;
+  expect(summary.textContent).toBe('已运行 check project');
+  expect(summary.querySelector('.codicon-loading')).not.toBeNull();
+  expect(document.querySelector('[data-item-id=ok] summary')?.textContent).toBe('已运行 echo ready');
+  row.open = true; row.dispatchEvent(new Event('toggle'));
+  for (const running of [true, false]) {
+    render('failed', running);
+    expect(document.querySelector('[data-item-id=step]')).toBe(row);
+    expect(row.dataset.state).toBe('failed');
+    expect(summary.title).toBe('已运行 check project');
+    expect(summary.textContent).toBe(summary.title);
+    expect(summary.querySelector('.codicon-error, .codicon-loading')).toBeNull();
+    expect(document.querySelector('.activity-group-title')?.textContent).not.toContain('失败');
+    expect(row.querySelector('.activity-body')?.textContent).toContain('Exit code 2: invalid input');
+  }
+  render('aborted');
+  expect(summary.textContent).not.toContain('已运行');
+});
+
 it('keeps the pending prompt in the composer position across refreshes and removes it on session changes', async () => {
   const f = await fixture('?projectLocale=zh-CN');
   const pending = session('review'), other = session('other');

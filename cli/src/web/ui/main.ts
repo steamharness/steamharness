@@ -1212,6 +1212,7 @@ function initialize(): void {
         displayText: text => displayMentions(text),
         composer: true,
         runningIconOnly: state?.project.projectType === 'bot',
+        neutralActivities: state?.project.projectType === 'bot',
         artifact: item => library.card(item, !hostHistory() && !embeddedConversation),
         loadImage: !embeddedConversation && !hostHistory() && state?.project.projectType === 'bot' && !document.body.dataset.remoteViewer ? requestConversationImage : undefined,
         copy, plan: (text) => dialogs.plan(text), downloadPlan: vscode.downloadPlan, file: (id) => post({ type: 'open-file', id }),

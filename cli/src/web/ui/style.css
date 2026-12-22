@@ -313,7 +313,6 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .activity-state { margin-left: auto; }
 .activity-state:empty { display: none; }
 .agent-activity-item[data-state=running] .activity-state .codicon { animation: spin 1.2s linear infinite; }
-.agent-activity-item[data-state=failed] > summary, .activity-error { color: var(--vscode-errorForeground); }
 .activity-file { min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
 .activity-file:hover { color: var(--vscode-textLink-foreground); }
 .activity-body { max-height: 240px; overflow: auto; padding: 4px 0 10px 24px; font-size: 12px; scrollbar-width: thin; }
@@ -321,7 +320,7 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .activity-section + .activity-section { border-top: 1px solid var(--border); }
 .activity-section > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
 .activity-section pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.6 var(--vscode-editor-font-family, monospace); color: var(--vscode-editor-foreground); }
-.activity-error pre { color: var(--vscode-errorForeground); }
+.message-output:not(.neutral-activities) :is(.agent-activity-item[data-state=failed] > summary, .activity-error, .activity-error pre) { color: var(--vscode-errorForeground); }
 .message-output > .pending { display: flex; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .message-output > .pending > .pending-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-output > .pending > .pending-label.sr-only { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
