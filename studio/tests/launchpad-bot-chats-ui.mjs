@@ -337,6 +337,33 @@ async function checkHistorySelection(rail, selected, other) {
   assert.equal(await rail.locator('.lp-chat-link[aria-current=true], .lp-index-row[aria-current=page]').count(),1);
 }
 
+async function checkProjectToggle(page, project, activeChat) {
+  const button = await project.elementHandle();
+  const runningChat = await activeChat.elementHandle();
+  const name = project.locator('.lp-project-name');
+  await name.hover({position:{x:10,y:8}});
+  assert.equal(await button.evaluate(row=>getComputedStyle(row.closest('.lp-chat-tree')).scrollbarGutter),'stable',
+    'project actions must stay aligned when expanding adds a scrollbar');
+  for (let clickCount=1; clickCount<=3; clickCount++) {
+    await page.mouse.down({clickCount});
+    assert.equal(await page.evaluate(()=>getSelection().isCollapsed),true,'rapid toggles must not flash a text selection while the mouse is down');
+    await page.mouse.up({clickCount});
+    assert.equal(await project.getAttribute('aria-expanded'),String(clickCount%2===1));
+    assert.equal(await button.evaluate(row=>row===document.activeElement),true,'the same project button keeps focus');
+    assert.equal(await runningChat.evaluate(row=>row.isConnected),true,'toggling a project keeps the other running conversation mounted');
+  }
+  const {x,y} = await name.boundingBox();
+  await page.mouse.down();
+  await page.mouse.move(x+40,y+8,{steps:4});
+  await page.mouse.up();
+  assert.ok(await page.evaluate(()=>getSelection().toString().trim()),'the project name is still selectable by dragging');
+  assert.equal(await project.getAttribute('aria-expanded'),'true','selecting text does not toggle the project');
+  await page.keyboard.press('Enter');
+  assert.equal(await project.getAttribute('aria-expanded'),'false');
+  await page.keyboard.press('Space');
+  assert.equal(await project.getAttribute('aria-expanded'),'true');
+}
+
 async function checkProjectAlignment(page) {
   const positions = await page.locator('.lp-chat-tree').evaluate(tree => {
     const left = tree.getBoundingClientRect().left;
@@ -841,7 +868,8 @@ try {
     const reviewerProject = pinnedProjects.locator('[data-uri="file:///review.code-workspace"]');
     await page.evaluate(()=>reviewerStatus('running'));
     await reviewerProject.locator('.lp-index-dot-running').waitFor();
-    await reviewerProject.click();
+    await checkProjectToggle(page, reviewerProject, activeChat);
+    await query.focus();
     await query.hover();
     await pinnedProjects.locator(runningIcon).waitFor();
     if (lang==='zh-cn' && process.env.STUDIO_HISTORY_RUNNING_SCREENSHOT) await rail.screenshot({path:process.env.STUDIO_HISTORY_RUNNING_SCREENSHOT});
