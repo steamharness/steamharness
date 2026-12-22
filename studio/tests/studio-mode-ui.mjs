@@ -90,6 +90,7 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     await mkdir(folder); await mkdir(home); await mkdir(extension, { recursive: true }); await mkdir(path.join(folder, '.vscode'));
     await writeFile(path.join(folder, '.vscode/settings.json'), JSON.stringify({ 'editor.editContext': false,
       'window.autoDetectColorScheme': false, 'workbench.startupEditor': 'none', 'files.autoSave': 'off', 'git.enabled': false,
+      ...(folderOnly ? { 'files.enableTrash': false, 'explorer.confirmDragAndDrop': false } : {}),
       ...(windows ? { 'terminal.integrated.defaultProfile.windows': 'PowerShell' } : {}),
       ...(titlebarOnly ? { 'workbench.notifications.position': 'top-right', 'workbench.notifications.showInTitleBar': true, 'workbench.layoutControl.type': 'both' } : {}) }));
     await writeProjectFixture(path.join(extension, 'package.json'), JSON.stringify({ name: 'mode-test', publisher: 'studio-test', version: '0.0.1',
@@ -132,6 +133,15 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
     browser = await chromium.launch({ ...(executablePath ? { executablePath } : { channel: process.env.STEAMHARNESS_UI_BROWSER ?? 'chrome' }),
       headless: true, args: ['--disable-features=LocalNetworkAccessChecks'] });
     const context = await browser.newContext({ viewport: { width: toolsToggleOnly ? 800 : 1440, height: 960 }, deviceScaleFactor: steamTabsOnly ? 2 : 1, locale: language === 'en' ? 'en-US' : 'zh-CN' });
+    if (folderOnly) {
+      await context.addInitScript(() => {
+        let items = [], text = '';
+        Object.defineProperty(navigator, 'clipboard', { value: {
+          async write(value) { items = value; text = ''; }, async read() { return items; },
+          async writeText(value) { text = value; items = []; }, async readText() { return text; },
+        } });
+      });
+    }
     await context.addCookies([{ name: 'vscode.nls.locale', value: language, domain: '127.0.0.1', path: '/' }]);
     await context.addInitScript(({ language, messages }) => {
       globalThis._VSCODE_NLS_LANGUAGE = language;
@@ -194,6 +204,139 @@ for (const language of process.env.STEAMHARNESS_UI_LANGUAGES?.split(',') ?? ['en
       await folderView.locator('button.sf-name').click();
       await item('notes 2.txt').click();
       await page.screenshot({ path: path.join(proof, `${language}-folder-list.png`) });
+      if (folderOnly) {
+        const ctrl = await page.evaluate(() => navigator.platform.includes('Mac')) ? 'Meta' : 'Control';
+        const menu = page.locator('.monaco-menu:visible');
+        const label = (en, zh) => language === 'en' ? en : zh;
+        const choose = async (en, zh) => {
+          const action = menu.getByText(label(en, zh), { exact: true });
+          await action.hover({ timeout: 4000 });
+          await action.click({ delay: 150 });
+          await menu.waitFor({ state: 'hidden' });
+        };
+        const blankMenu = () => folderView.locator('.sf-viewport').click({ button: 'right', position: { x: 42, y: 300 } });
+        const nameInput = page.locator('.quick-input-widget:visible input').first();
+        const submitName = async value => {
+          await nameInput.fill(value, { timeout: 5000 });
+          await nameInput.press('Enter');
+          await nameInput.waitFor({ state: 'hidden', timeout: 5000 });
+        };
+        const press = async key => {
+          await folderView.locator('.sf-viewport').focus();
+          await page.keyboard.press(key);
+        };
+        await item('notes 2.txt').click({ button: 'right' });
+        await menu.waitFor({ timeout: 5000 });
+        await page.screenshot({ path: path.join(proof, `${language}-folder-file-actions.png`), animations: 'disabled' });
+        for (const [en, zh] of [['Cut','剪切'],['Paste','粘贴'],['Rename','重命名'],['Delete','删除'],['Open With…','打开方式…'],['Copy Relative Path','复制相对路径']]) {
+          assert.equal(await menu.getByText(label(en,zh),{exact:true}).count(),1,en);
+        }
+        await choose('Copy', '复制');
+        await blankMenu();
+        await choose('Paste', '粘贴');
+        await item('notes 2 copy.txt').waitFor({ timeout: 6000 });
+        assert.equal(await readFile(path.join(docs,'notes 2 copy.txt'),'utf8'),'First draft');
+        assert.equal(await readFile(path.join(docs,'notes 2.txt'),'utf8'),'First draft');
+        await item('notes 2 copy.txt').click();
+        await press('F2');
+        await submitName('Renamed.txt');
+        await item('Renamed.txt').waitFor({ timeout: 5000 });
+        await press(ctrl + '+x');
+        await folderView.locator('.sf-cut').waitFor({ timeout: 5000 });
+        await item('Drafts').click({button:'right'});
+        await page.screenshot({path:path.join(proof,`${language}-folder-directory-actions.png`), animations:'disabled'});
+        await choose('Paste','粘贴');
+        await item('Renamed.txt').waitFor({state:'detached', timeout: 5000});
+        assert.equal(await readFile(path.join(docs,'Drafts','Renamed.txt'),'utf8'),'First draft');
+        await blankMenu();
+        await choose('New Folder', '新建文件夹');
+        await submitName('Temporary');
+        await item('Temporary').waitFor({timeout:5000});
+        await blankMenu();
+        await choose('New File','新建文件');
+        await submitName('test.txt');
+        await item('test.txt').waitFor({timeout:5000});
+        await item('test.txt').click();
+        await press(ctrl + '+x');
+        await folderView.locator('.sf-cut').waitFor({timeout:5000});
+        await press('Escape');
+        await press(ctrl + '+v');
+        await item('test copy.txt').waitFor({timeout:5000});
+        assert.ok(await exists(path.join(docs,'test.txt')), 'cancelling a cut preserves the source');
+        await item('test copy.txt').click();
+        await press('F2');
+        await nameInput.fill('notes 10.txt');
+        await nameInput.press('Enter');
+        await page.getByText(label('An item with this name already exists.', '同名文件或文件夹已存在。'), {exact:true}).first().waitFor({timeout:5000});
+        await page.keyboard.press('Escape');
+        await nameInput.waitFor({state:'hidden'});
+        assert.equal(await readFile(path.join(docs,'notes 10.txt'),'utf8'),'Revised draft with more text');
+        await item('test copy.txt').click();
+        await press(ctrl + '+c');
+        await item('Temporary').click();
+        // Change selection before the resource-clipboard fallback runs.
+        await folderView.locator('.sf-viewport').evaluate(view=>{
+          view.dispatchEvent(new KeyboardEvent('keydown',{key:'v',ctrlKey:true,metaKey:true,bubbles:true,cancelable:true}));
+          view.querySelector('.sf-item').click();
+        });
+        await until(()=>exists(path.join(docs,'Temporary','test copy.txt')),Boolean,'Paste lost its original target',5000);
+        await rm(path.join(docs,'Temporary','test copy.txt'));
+        await rm(path.join(docs,'test copy.txt'));
+        await item('notes 2.txt').click();
+        await item('notes 10.txt').click({modifiers:[ctrl]});
+        assert.equal(await folderView.locator('.sf-item[aria-selected=true]').count(),2);
+        await press(ctrl + '+c');
+        await item('Temporary').dblclick();
+        await folderView.locator('.sf-message:visible').waitFor({timeout:5000});
+        await press(ctrl + '+v');
+        await item('notes 10.txt').waitFor({timeout:5000});
+        assert.equal(await readFile(path.join(docs,'Temporary','notes 2.txt'),'utf8'),'First draft');
+        assert.equal(await readFile(path.join(docs,'Temporary','notes 10.txt'),'utf8'),'Revised draft with more text');
+        await press(ctrl + '+a');
+        assert.equal(await folderView.locator('.sf-item[aria-selected=true]').count(),2);
+        await press('Delete');
+        await page.locator('.monaco-dialog-box:visible').waitFor({timeout:5000});
+        await page.keyboard.press('Escape');
+        await page.locator('.monaco-dialog-box:visible').waitFor({state:'hidden'});
+        assert.equal((await readdir(path.join(docs,'Temporary'))).length,2);
+        await folderView.locator('.sf-up').click();
+        await item('Temporary').waitFor();
+        await item('Temporary').click();
+        await press(ctrl + '+d');
+        await item('Temporary copy').waitFor({timeout:5000});
+        assert.equal(await readFile(path.join(docs,'Temporary copy','notes 2.txt'),'utf8'),'First draft');
+        await press(ctrl + '+z');
+        const confirm = page.locator('.monaco-dialog-box:visible');
+        if (await confirm.isVisible() || await confirm.waitFor({timeout:1200}).then(()=>true,()=>false)) await page.keyboard.press('Enter');
+        await item('Temporary copy').waitFor({state:'detached',timeout:5000});
+        await press(ctrl + '+Shift+z');
+        await item('Temporary copy').waitFor({timeout:5000});
+        await item('Temporary copy').click();
+        await press('Delete');
+        await confirm.waitFor({timeout:5000});
+        await page.keyboard.press('Enter');
+        await item('Temporary copy').waitFor({state:'detached',timeout:5000});
+        assert.ok(!await exists(path.join(docs,'Temporary copy')));
+        await item('test.txt').dragTo(item('Temporary'));
+        await item('test.txt').waitFor({state:'detached',timeout:5000});
+        assert.equal(await readFile(path.join(docs,'Temporary','test.txt'),'utf8'),'');
+        await item('Temporary').dblclick();
+        await item('test.txt').waitFor();
+        await press('Escape');
+        await folderView.locator('.sf-viewport').evaluate(view=>{
+          const clipboardData=new DataTransfer();
+          clipboardData.items.add(new File(['external content'],'pasted.txt',{type:'text/plain'}));
+          view.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData}));
+        });
+        await until(()=>exists(path.join(docs,'Temporary','pasted.txt')), Boolean, 'Browser clipboard file was not imported', 6000);
+        assert.equal(await readFile(path.join(docs,'Temporary','pasted.txt'),'utf8'),'external content');
+        await folderView.locator('.sf-up').click();
+        await item('Temporary').waitFor();
+        await rm(path.join(docs,'Temporary'), {recursive:true});
+        await rm(path.join(docs,'Drafts','Renamed.txt'));
+        await item('Temporary').waitFor({state:'detached'});
+        check(`${language}: copy, cut, paste, duplicate, rename, create, multi-selection, undo, redo, deletion, drag and drop and clipboard upload`);
+      }
       await folderView.locator('.sf-grid').click(); await item('Drafts').click(); await page.keyboard.press('Enter');
       await folderView.locator('.sf-message:visible').getByText(language === 'en' ? 'This folder is empty.' : '此文件夹为空。').waitFor();
       await folderView.locator('.sf-back').click(); await item('Drafts').waitFor();

@@ -13,6 +13,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   import { StudioLaunchpadView } from './src/vs/workbench/browser/studioLaunchpadView.ts';
   import { Emitter, Event } from './src/vs/base/common/event.ts';
   import { URI } from './src/vs/base/common/uri.ts';
+  import { extUri } from './src/vs/base/common/resources.ts';
+  import { FolderOperations } from './src/vs/workbench/browser/studioFolderOperations.ts';
+  import { IContextKeyService } from './src/vs/platform/contextkey/common/contextkey.ts';
+  import { IKeybindingService } from './src/vs/platform/keybinding/common/keybinding.ts';
+  import { IMenuService, MenuId } from './src/vs/platform/actions/common/actions.ts';
   import { InMemoryStorageService, StorageScope, StorageTarget } from './src/vs/platform/storage/common/storage.ts';
   import { CommandsRegistry, ICommandService } from './src/vs/platform/commands/common/commands.ts';
   import { IEditorGroupsService } from './src/vs/workbench/services/editor/common/editorGroupsService.ts';
@@ -88,7 +93,22 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   window.failPage=uri=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},pages.get(uri).request,'failed');
   window.failProjectRunPage=uri=>CommandsRegistry.getCommand('studio.internalProjectRunFailed').handler({},workflowPages.get(uri).request,'failed');
   window.refreshChats=()=>view.refreshLibraryActivity();
+  services.set(IContextKeyService,{createScoped:()=>({
+    createKey:()=>({set(){}}),bufferChangeEvents:fn=>fn(),createOverlay:entries=>new Map(entries),dispose(){}
+  })});
+  services.set(IKeybindingService,{resolveUserBinding:()=>[],lookupKeybinding:()=>undefined});
+  services.set(IMenuService,{getMenuActions:(id,keys,{args})=>{
+    if (id!==MenuId.ExplorerContext) throw Error('Unexpected context menu');
+    return [['test',[{id:'test.folder',label:'Folder extension',enabled:true,run:()=>{
+      window.folderActionTarget=[args[0].path,args[1].map(uri=>uri.path),keys.get('explorerResourceIsFolder')];
+    }}]]];
+  }});
+  const clipboard={
+    async writeResources(uris){window.copiedFiles=uris.map(uri=>uri.path);},
+    async writeText(text){window.copiedText=text;}
+  };
   const folderFiles={
+    hasCapability:()=>false,hasProvider:()=>true,
     async activateProvider(){}, async realpath(uri){return uri.path.endsWith('/escape') ? URI.file('/unrelated') : uri;},
     getProvider:()=>({async readdir(uri){
       window.folderReads.push(uri.toString());
@@ -100,8 +120,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   };
   const instantiation={
     invokeFunction:fn=>fn({get:id=>services.get(id)}),
-    createInstance:(Browser,...args)=>new Browser(...args,folderFiles,services.get(IEditorService),storage,
-      {onDidFileIconThemeChange:Event.None,getFileIconTheme:()=>({})},{},{},contextMenu,{},commands,{},{},{error:e=>events.push(['folderError',e.message])})
+    createInstance:(Browser,...args)=>Browser===FolderOperations
+      ? new Browser(...args,folderFiles,clipboard,{},{},{},{},{},{canUndo:()=>false,canRedo:()=>false},{extUri})
+      : new Browser(...args,folderFiles,services.get(IEditorService),storage,
+        {onDidFileIconThemeChange:Event.None,getFileIconTheme:()=>({})},{getModel:()=>undefined},{guessLanguageIdByFilepathOrFirstLine:()=>''},
+        contextMenu,clipboard,commands,{},{getUriLabel:uri=>uri.path},{error:e=>events.push(['folderError',e.message])},instantiation)
   };
   const botChats={storage,instantiation,localUri:p=>p.uri.replace('vscode-remote://host','file://'), workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
     keys:{createScoped(){return {dispose(){}};}},webviews:{createWebviewElement({providedViewType}){
@@ -1480,6 +1503,18 @@ try {
     assert.deepEqual(folderRequests,[],'folders are not sent to a project runtime');
     assert.equal(await folderView.locator('header').count(),0);
     assert.deepEqual(await folderView.locator('.sf-label').allTextContents(),['Notes','.hidden','plans.txt']);
+    assert.ok(inventory.launchpadWorkbench.folderFileOperations && inventory.launchpadWorkbench.folderExplorerMenu);
+    const folderAction = id=>page.evaluate(id=>chatMenu.find(action=>action.id===id).run(),id);
+    const plans=folderView.locator('.sf-item').filter({hasText:'plans.txt'});
+    await plans.click({button:'right'});
+    await folderAction('studio.folder.copy');
+    assert.deepEqual(await page.evaluate(()=>copiedFiles),['/docs/plans.txt']);
+    await plans.click({button:'right'});
+    await folderAction('studio.folder.copyPath');
+    assert.equal(await page.evaluate(()=>copiedText),'/docs/plans.txt');
+    await plans.click({button:'right'});
+    await folderAction('test.folder');
+    assert.deepEqual(await page.evaluate(()=>folderActionTarget),['/docs/plans.txt',['/docs/plans.txt'],false]);
     if (lang==='zh-cn' && process.env.STUDIO_WORKBENCH_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_WORKBENCH_SCREENSHOT});
     await folderView.locator('.sf-grid').click();
     await page.evaluate(()=>{window.pauseFolder=true;});
@@ -1492,6 +1527,11 @@ try {
     await page.evaluate(()=>{window.pauseFolder=false;window.resumeFolder();});
     await reading.waitFor({state:'hidden'});
     assert.equal(await folderView.locator('.sf-viewport').getAttribute('aria-busy'),'false');
+    await folderView.getByText('escape',{exact:true}).click({button:'right'});
+    await folderAction('studio.folder.copy');
+    assert.deepEqual(await page.evaluate(()=>copiedFiles),['/docs/plans.txt'],'a link outside the chosen folder cannot replace the file clipboard');
+    assert.equal(await page.evaluate(()=>actions.at(-1)[0]),'folderError');
+    await page.evaluate(()=>actions.pop());
     await folderView.getByText('escape',{exact:true}).dblclick();
     await page.waitForFunction(()=>actions.at(-1)[0]==='folderError');
     assert.equal(await tools.count(),0,'a link outside the chosen folder cannot open a preview');
