@@ -410,13 +410,14 @@ test('close hides only the console without closing the conversation; explicit qu
 test('the branded tray icon preserves launchpad and quit actions', async () => {
   const calls = []; let statusIcon, items;
   const isMacintosh = process.platform === 'darwin';
-  const asset = isMacintosh ? 'steamharness-tray-template-36.png' : 'steamharness-icon-32.png';
-  const expected = await readFile(new URL(`../../docs/assets/brand/${asset}`, import.meta.url));
+  const asset = isMacintosh ? 'templatePng' : 'colorPng';
+  const expected = await readFile(new URL('../upstream/vscode/src/vs/platform/windows/electron-main/studioTray.ts', import.meta.url), 'utf8');
+  const expectedBytes = Buffer.from(new RegExp(`const ${asset} = '([^']+)'`).exec(expected)[1], 'base64');
   let templateImage = false;
   const image = { setTemplateImage(value) { templateImage = value; } };
   Object.assign(electron, { Menu: { buildFromTemplate: template => (items = template) },
     nativeImage: { createFromBuffer: (bytes, options) => {
-      assert.ok(bytes.equals(expected), `the tray uses the SteamHarness brand asset ${asset}`);
+      assert.ok(bytes.equals(expectedBytes), `the tray uses the embedded SteamHarness Studio ${asset} artwork`);
       assert.equal(options.scaleFactor, 2);
       if (isMacintosh) {
         const dimensions = [bytes.readUInt32BE(16), bytes.readUInt32BE(20)]; // PNG IHDR width and height

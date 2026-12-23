@@ -73,6 +73,16 @@ function fixture(platform, language, markAll = async () => true) {
   return { tray, icon, panels, actions, icons, titles, tooltips, original, errors };
 }
 
+test('the tray uses the embedded 2x Vortex Core artwork for both platform families', async () => {
+  const source = await readFile(new URL('../upstream/vscode/src/vs/platform/windows/electron-main/studioTray.ts', import.meta.url), 'utf8');
+  for (const [name, size] of [['templatePng', 36], ['colorPng', 32]]) {
+    const bytes = Buffer.from(new RegExp(`const ${name} = '([^']+)'`).exec(source)[1], 'base64');
+    assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [size, size]);
+    assert.ok(bytes.includes(Buffer.from('IEND')), 'embedded tray image is a complete PNG');
+  }
+});
+
 test('the macOS menu bar shows a localized tooltip and clears its title at zero unread', () => {
   const { tray, icons, titles, tooltips } = fixture('mac', 'zh-cn');
   for (const unread of [12, 102, 103, 0]) tray.setNotifications(snapshot(unread));
