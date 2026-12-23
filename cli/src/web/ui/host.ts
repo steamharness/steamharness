@@ -521,6 +521,12 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
         }
         return;
       }
+      if (message.type === 'select-workspace-new-project') {
+        if (pathPickerHost) window.parent.postMessage({ type: 'workflow-new-project', version: 1 }, '*');
+        else emit({ type: 'error', requestType: 'select-workspace-new-project', projectUri: message.projectUri, sessionId: message.sessionId,
+          message: t('Create a new project from Studio.') });
+        return;
+      }
       if (message.type === 'file-icons') {
         if (fileIconsHost) {
           fileIconRequests.add(message.requestId);

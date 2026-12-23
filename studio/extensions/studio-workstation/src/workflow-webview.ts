@@ -251,6 +251,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
             if(typeof target==='string'&&typeof requestId==='string'&&Array.isArray(files)&&files.length>0&&files.length<=32&&files.every(file=>file instanceof File))vscode.postMessage({type,version,target,requestId,files});
           }
           else if(message?.type==='select-workspace-folder'&&message.version===1&&typeof message.requestId==='string')vscode.postMessage({type:'workflow-workspace-folder',version:1,requestId:message.requestId});
+          else if(message?.type==='select-workspace-new-project'&&message.version===1)vscode.postMessage({type:'workflow-new-project',version:1});
           else if(['workflow-open-entry','workflow-trace','workflow-clipboard','workflow-resource','workflow-reconnect','workflow-path-open','workflow-path-check','workflow-browser-open','workflow-user-settings','workflow-file-icons','workflow-workspace-folder',...(${nativeDownload}?['workflow-download']:[]),...(${platform}?['workflow-server-project','workflow-account']:[]),...(${projectSetup}?['workflow-project-upload']:[])].includes(message?.type)&&message.version===1)vscode.postMessage(message.type==='workflow-project-upload'?{type:message.type,version:1}:message);
           return;
         }

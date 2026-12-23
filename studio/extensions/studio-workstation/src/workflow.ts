@@ -611,6 +611,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           });
           return;
         }
+        if (message?.type === 'workflow-new-project' && message.version === 1 && project.projectType === 'bot') {
+          void Promise.resolve(vscode.commands.executeCommand('studio.createProject', 'starter')).catch((error: unknown) =>
+            output.appendLine(`Create project from Bot folder picker: ${String(error)}`));
+          return;
+        }
         if (account.platform && message?.type === 'workflow-account' && message.version === 1) { account.open(); }
         else if (!clipboardBinding.receive(message) && !resourceBinding.receive(message) && !pickerBinding.receive(message) && !pathOpenBinding.receive(message) && !browserOpenBinding.receive(message) && !downloadBinding.receive(message) && !fileIconsBinding.receive(message)) { traceBinding.receive(message); }
       }));

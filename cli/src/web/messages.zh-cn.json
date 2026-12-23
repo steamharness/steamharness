@@ -1315,5 +1315,8 @@
   "Choose a folder.": "请选择文件夹。",
   "The conversation folder is already fixed. Start a new conversation to choose another folder.": "当前会话的工作目录已经固定。请新建会话后选择其他文件夹。",
   "Choose a working folder": "选择工作目录",
-  "Choose a working folder from Studio or an available workspace list.": "请在 Studio 中选择工作目录，或从可用工作区列表中选择。"
+  "Choose a working folder from Studio or an available workspace list.": "请在 Studio 中选择工作目录，或从可用工作区列表中选择。",
+  "Working folders": "工作目录",
+  "More working folders": "更多工作目录",
+  "Don't work in a project": "不在项目中工作"
 }

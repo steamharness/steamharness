@@ -113,7 +113,7 @@ function initialize(): void {
           <div class="parameter-feedback"><div id="parameter-status" class="parameter-status" role="status" hidden>${icon('loading')}<span>${t("Loading parameters...")}</span></div><div id="parameter-error" class="parameter-error" role="alert" hidden></div><button id="parameter-login" class="parameter-login" hidden>${icon('sign-in')}<span>${t("Sign in to SteamHarness")}</span></button></div>
           <div id="slash-menu" class="slash-menu" hidden></div>
           <div id="error" class="error" role="alert" hidden></div>
-          <div class="composer"><div id="folder-selection" class="folder-selection" hidden><label for="folder-selection-select">${t("Working folder")}</label><select id="folder-selection-select" aria-label="${t("Working folder")}"></select><button id="folder-selection-computer" type="button">${t("Choose from this computer")}</button></div><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="2" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('add')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div>
+          <div class="composer"><div id="folder-selection" class="folder-selection" hidden><button id="folder-selection-computer" class="folder-selection-chip" type="button">${icon('device-desktop')}<span>${t("This computer")}</span></button><button id="folder-selection-current" class="folder-selection-chip folder-selection-current" type="button" aria-haspopup="dialog" aria-expanded="false">${icon('folder')}<span id="folder-selection-label"></span>${icon('chevron-down')}</button><button id="folder-selection-more" class="folder-selection-more" type="button" aria-label="${t("More working folders")}" aria-haspopup="dialog" aria-expanded="false">…</button><div id="folder-selection-popover" class="folder-selection-popover" role="dialog" aria-label="${t("Working folders")}" hidden><label class="folder-selection-search">${icon('search')}<input id="folder-selection-search" type="search" placeholder="${t("Search projects")}" aria-label="${t("Search projects")}"></label><nav id="folder-selection-list"></nav></div></div><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="2" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('add')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div>
           <div id="composer-footer" class="composer-footer" role="status" hidden></div>
         </section>
       </footer>
@@ -205,8 +205,13 @@ function initialize(): void {
   let historyTrigger: HTMLButtonElement | undefined;
   const textarea = document.querySelector<HTMLTextAreaElement>('#message')!;
   const folderSelection = document.querySelector<HTMLElement>('#folder-selection')!;
-  const folderSelectionSelect = document.querySelector<HTMLSelectElement>('#folder-selection-select')!;
   const folderSelectionComputer = document.querySelector<HTMLButtonElement>('#folder-selection-computer')!;
+  const folderSelectionCurrent = document.querySelector<HTMLButtonElement>('#folder-selection-current')!;
+  const folderSelectionMore = document.querySelector<HTMLButtonElement>('#folder-selection-more')!;
+  const folderSelectionLabel = document.querySelector<HTMLElement>('#folder-selection-label')!;
+  const folderSelectionPopover = document.querySelector<HTMLElement>('#folder-selection-popover')!;
+  const folderSelectionSearch = document.querySelector<HTMLInputElement>('#folder-selection-search')!;
+  const folderSelectionList = document.querySelector<HTMLElement>('#folder-selection-list')!;
   const composerArea = document.querySelector<HTMLElement>('.composer-area')!;
   const promptDock = document.querySelector<HTMLElement>('.prompt-dock')!;
   const transcript = document.querySelector<HTMLDivElement>('#transcript')!;
@@ -312,17 +317,48 @@ function initialize(): void {
     const enabled = state?.project.projectType === 'bot' && state.project.conversation?.folderSelection?.enabled === true;
     const locked = !!session?.messages.length;
     folderSelection.hidden = !enabled && !session?.workdir;
-    folderSelectionSelect.replaceChildren(new Option(t('Bot default working folder'), ''));
-    for (const option of state?.project.conversation?.folderSelection?.options ?? []) {
-      folderSelectionSelect.append(new Option(option.name, option.id));
-    }
-    if (session?.workdir && !Array.from(folderSelectionSelect.options).some(option => option.value === session.workdir)) {
-      folderSelectionSelect.append(new Option(session.workdir.split(/[\\/]/).filter(Boolean).at(-1) ?? session.workdir, session.workdir));
-    }
     selectedWorkdir = session?.workdir ?? selectedWorkdir;
-    folderSelectionSelect.value = selectedWorkdir ?? '';
-    folderSelectionSelect.disabled = busy() || locked;
+    const selected = state?.project.conversation?.folderSelection?.options?.find(option => option.id === selectedWorkdir);
+    folderSelectionLabel.textContent = selected?.name ?? (selectedWorkdir?.split(/[\\/]/).filter(Boolean).at(-1) ?? t('Bot default working folder'));
+    folderSelectionCurrent.disabled = busy() || locked;
     folderSelectionComputer.disabled = busy() || locked;
+    folderSelectionMore.disabled = busy() || locked;
+    renderFolderSelectionPopover();
+  }
+  function renderFolderSelectionPopover(): void {
+    const query = folderSelectionSearch.value.trim().toLocaleLowerCase();
+    const options = (state?.project.conversation?.folderSelection?.options ?? []).filter(option =>
+      !query || option.name.toLocaleLowerCase().includes(query) || option.path.toLocaleLowerCase().includes(query));
+    folderSelectionList.replaceChildren();
+    for (const option of options) {
+      const row = document.createElement('button');
+      row.type = 'button'; row.className = 'folder-selection-row';
+      row.innerHTML = `${icon('folder')}<span>${escape(option.name)}</span>${option.id === selectedWorkdir ? icon('check') : ''}`;
+      row.addEventListener('click', () => { selectedWorkdir = option.id; closeFolderSelectionPopover(); renderFolderSelection(); });
+      folderSelectionList.append(row);
+    }
+    const separator = document.createElement('div'); separator.className = 'folder-selection-separator'; folderSelectionList.append(separator);
+    const newProject = document.createElement('button'); newProject.type = 'button'; newProject.className = 'folder-selection-row';
+    newProject.innerHTML = `${icon('add')}<span>${escape(t('New project'))}</span>`;
+    newProject.addEventListener('click', () => { closeFolderSelectionPopover(); vscode.postMessage({ type: 'select-workspace-new-project' }); });
+    folderSelectionList.append(newProject);
+    const noProject = document.createElement('button'); noProject.type = 'button'; noProject.className = `folder-selection-row${!selectedWorkdir ? ' selected' : ''}`;
+    noProject.innerHTML = `${icon('close')}<span>${escape(t("Don't work in a project"))}</span>${!selectedWorkdir ? icon('check') : ''}`;
+    noProject.addEventListener('click', () => { selectedWorkdir = undefined; closeFolderSelectionPopover(); renderFolderSelection(); });
+    folderSelectionList.append(noProject);
+  }
+  function closeFolderSelectionPopover(): void {
+    folderSelectionPopover.hidden = true;
+    folderSelectionCurrent.setAttribute('aria-expanded', 'false');
+    folderSelectionMore.setAttribute('aria-expanded', 'false');
+  }
+  function toggleFolderSelectionPopover(): void {
+    if (folderSelectionCurrent.disabled) return;
+    folderSelectionPopover.hidden = !folderSelectionPopover.hidden;
+    const expanded = !folderSelectionPopover.hidden;
+    folderSelectionCurrent.setAttribute('aria-expanded', String(expanded));
+    folderSelectionMore.setAttribute('aria-expanded', String(expanded));
+    if (expanded) { renderFolderSelectionPopover(); folderSelectionSearch.focus(); }
   }
   const oldEngine = () => !!state && archivedConversation(state.project, currentSession());
   const hostHistory = () => currentSession()?.origin === 'host' || state?.conversationAccess?.reason === 'host';
@@ -1754,13 +1790,15 @@ function initialize(): void {
     if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing && event.keyCode !== 229 && state?.project.projectType === 'bot') { event.preventDefault(); send(); }
   });
   sendButton.addEventListener('click', () => { if (composerCanStop()) void stopCurrent(); else send(); });
-  folderSelectionSelect.addEventListener('change', () => {
-    selectedWorkdir = folderSelectionSelect.value || undefined;
-    updateControls();
-  });
+  folderSelectionCurrent.addEventListener('click', toggleFolderSelectionPopover);
+  folderSelectionMore.addEventListener('click', toggleFolderSelectionPopover);
+  folderSelectionSearch.addEventListener('input', renderFolderSelectionPopover);
   folderSelectionComputer.addEventListener('click', () => {
     const requestId = crypto.randomUUID();
     vscode.postMessage({ type: 'select-workspace-folder', requestId });
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!folderSelectionPopover.hidden && !folderSelection.contains(event.target as Node)) closeFolderSelectionPopover();
   });
   document.querySelector('#new')!.addEventListener('click', () => navigate());
   bindStoreUpdate();
@@ -1846,6 +1884,10 @@ function initialize(): void {
   });
   document.addEventListener('keydown', (event) => {
     if (sessionMenu.open || event.defaultPrevented) return;
+    if (!folderSelectionPopover.hidden) {
+      if (event.key === 'Escape') { event.preventDefault(); closeFolderSelectionPopover(); }
+      return;
+    }
     if (historyPopover.matches(':popover-open')) {
       if (event.key === 'Escape') { event.preventDefault(); closeHistory(true); }
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); allHistorySearch.focus(); }
