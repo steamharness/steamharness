@@ -3,6 +3,9 @@ import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messag
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { HarnessError } from "../../workflow/errors";
+import { ASTRA_63_THINKING_LEVELS, isAstra63 } from "@steamharness/project-configuration";
+import { PersistentResponse, supportsPersistentModel, unsupportedPersistent } from "../../agent/persistent-reasoning";
+import type { AgentThinkingLevel } from "../../agent/effort";
 import type { CreateLLMProviderOptions } from "./factory";
 import { modelRequestGeneration, readModelRequestObserver, snapshotLLMBotModelRequest, type LLMBotModelRequestSnapshot } from "./request-trace";
 import type { LLMChatInput, LLMChatOutput, LLMProvider, LLMStreamChunk, LLMUsage } from "./types";
@@ -16,6 +19,7 @@ const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const ZERO_USAGE: Usage = { ...ZERO_COST, totalTokens: 0, cost: { ...ZERO_COST, total: 0 } };
 
 export interface LLMBotToolRound {
+  effort?: AgentThinkingLevel;
   tools: Tool[];
   transcript: (AssistantMessage | ToolResultMessage)[];
 }
@@ -68,12 +72,13 @@ export class PiAiLLMProvider implements LLMProvider {
   async *streamTurn(input: LLMChatInput, round?: LLMBotToolRound) {
     const call = this.prepare(input, round);
     try {
-      const stream = this.models.streamSimple(this.model, call.context, call.options);
+      const stream = this.models.streamSimple(call.model, call.context, call.options);
       for await (const event of stream) {
         call.options.signal?.throwIfAborted();
         if (event.type === "text_delta") yield { type: "text-delta" as const, text: event.delta };
       }
       const message = await stream.result();
+      call.persistent?.attach(message);
       const { finishReason, usage } = this.finish(message, call);
       yield { type: "finish" as const, finishReason, usage, message };
     } catch {
@@ -83,6 +88,19 @@ export class PiAiLLMProvider implements LLMProvider {
 
   private prepare(input: LLMChatInput, round?: LLMBotToolRound) {
     const settings = { ...this.options.defaults, ...input };
+    const effort = round?.effort === "off" ? undefined : round?.effort;
+    const astra = this.model.api === "openai-responses" && isAstra63(this.model.id);
+    const model = !effort ? this.model : {
+      ...this.model, reasoning: this.options.modelAttributes?.reasoning ?? true,
+      ...(astra && {
+        thinkingLevelMap: { ...ASTRA_63_THINKING_LEVELS, ...this.model.thinkingLevelMap },
+        maxTokens: this.options.modelAttributes?.maxTokens ?? 128_000,
+        contextWindow: this.options.modelAttributes?.contextWindow ?? 272_000,
+      }),
+    };
+    if (effort === "persistent" && !supportsPersistentModel(model)) throw unsupportedPersistent();
+    // The lightweight Bot keeps all tool rounds in memory for one submission.
+    const persistent = effort === "persistent" ? new PersistentResponse() : undefined;
     const observer = readModelRequestObserver(input);
     let recorded = false;
     let generation: LLMBotModelRequestSnapshot["generation"] = {};
@@ -106,6 +124,7 @@ export class PiAiLLMProvider implements LLMProvider {
     if (round) context.messages.push(...round.transcript);
     const state: { status?: number; credentialError?: HarnessError; finished?: boolean } = {};
     const options: SimpleStreamOptions = {
+      reasoning: effort === "persistent" ? undefined : effort,
       signal: settings.abortSignal, temperature: settings.temperature, maxTokens: settings.maxOutputTokens,
       maxRetries: settings.maxRetries ?? 0, timeoutMs: settings.timeout, headers: settings.headers,
       fetch: async (resource, init) => {
@@ -130,7 +149,8 @@ export class PiAiLLMProvider implements LLMProvider {
           throw error;
         }
       },
-      onProviderStreamEvent: event => {
+      onProviderStreamEvent: async event => {
+        if (persistent) await persistent.observe(event);
         // Some compatible Chat APIs let pi-ai synthesize a finish reason at EOF.
         // Only an explicit terminal chunk is safe to save as conversation history.
         if (this.options.type !== "openai-completion") return;
@@ -151,11 +171,12 @@ export class PiAiLLMProvider implements LLMProvider {
           body.tools = this.options.type === "anthropic" ? [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }]
             : [{ type: "web_search", search_context_size: "medium" }];
         }
+        persistent?.apply(body, context, model);
         if (observer) generation = modelRequestGeneration(body);
         return body;
       },
     };
-    return { context, options, state };
+    return { context, model, options, state, persistent };
   }
 
   private finish(message: AssistantMessage, call: ReturnType<PiAiLLMProvider["prepare"]>): LLMChatOutput {

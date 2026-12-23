@@ -789,7 +789,7 @@ test("model attributes ride along, and a broken one is dropped rather than fatal
       contextWindow: 1_048_576,
       maxTokens: 512_000,
       cost: { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0 },
-      thinkingLevelMap: { off: "none", high: "high", max: "max" },
+      thinkingLevelMap: { off: "none", high: "high", max: "max", persistent: null },
     },
     {
       id: "broken-model",
@@ -802,7 +802,7 @@ test("model attributes ride along, and a broken one is dropped rather than fatal
       contextWindow: -1,
       maxTokens: 1.5,
       cost: { input: "free" },
-      thinkingLevelMap: { ultra: "max" },
+      thinkingLevelMap: { ultra: "max", persistent: "high", high: "persistent" },
     },
   ];
 
@@ -832,7 +832,7 @@ test("model attributes ride along, and a broken one is dropped rather than fatal
         contextWindow: 1_048_576,
         maxTokens: 512_000,
         cost: { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0 },
-        thinkingLevelMap: { off: "none", high: "high", max: "max" },
+        thinkingLevelMap: { off: "none", high: "high", max: "max", persistent: null },
       },
       {
         // Only the modality this build understands survived: a modality it has

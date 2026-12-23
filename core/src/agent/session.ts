@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { copyJson, type JsonValue } from "@earendil-works/chord";
 import { Type, clampThinkingLevel, type AssistantMessage, type Models, type Usage } from "@earendil-works/pi-ai";
+import { AGENT_EFFORT_LEVELS } from "./types";
+import { durableThinkingLevel, supportsPersistentModel, unsupportedPersistent } from "./persistent-reasoning";
 import {
   AgentDoc, CompactionTask, GenerationTask, InboxDoc, LiveDoc, ProviderDoc, ToolTask, UsageDoc, configure, defineDoc, defineExtension, defineTask, hook,
   type Conversation, type ConversationId, type ConversationWatch, type EntryDraft, type EntryId, type EntryRecord,
@@ -141,7 +143,7 @@ export class DurableAgentSession {
         || !validConcurrency(definition.maxConcurrency)
         || !validWorkRetry(definition.retry) || definition.requireProgress !== undefined && typeof definition.requireProgress !== "boolean"
         || !this.options.subagents?.model && definition.model && !this.allowedChildModel(definition.model)
-        || definition.effort && !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(definition.effort)) {
+        || definition.effort && !AGENT_EFFORT_LEVELS.some(level => level === definition.effort)) {
         throw new Error(`Invalid agent role definition: ${definition.id}`);
       }
     }
@@ -385,9 +387,13 @@ export class DurableAgentSession {
               child ??= await tx.createConversation({ ownership: { kind: "task", taskId: task.id } });
               const childModel = model ?? parentAgent.model!;
               const registered = this.models.getModel(childModel.provider, childModel.modelId);
-              const effort = (definition?.effort ?? parentAgent.thinkingLevel ?? "off") as "medium";
+              const effort = AGENT_EFFORT_LEVELS.find(level => level === (definition?.effort ?? parentAgent.thinkingLevel)) ?? "off";
+              const persistent = effort === "persistent" && registered && supportsPersistentModel(registered);
+              if (definition?.effort === "persistent" && !persistent) throw unsupportedPersistent();
+              const fixed = effort === "persistent" ? "high" : effort;
+              const thinkingLevel = persistent ? durableThinkingLevel("persistent") : registered ? clampThinkingLevel(registered, fixed) : fixed;
               await configure(tx, child.id, { tools: tools as ToolRegistration[], modelTools: tools as ToolRegistration[],
-                model: childModel, thinkingLevel: registered ? clampThinkingLevel(registered, effort) : effort,
+                model: childModel, thinkingLevel,
                 ...(parentAgent.cwd ? { cwd: parentAgent.cwd } : {}) });
               if (definition) {
                 const role = await tx.doc(AgentRoleDoc, child.id);
@@ -962,15 +968,21 @@ export class DurableAgentSession {
       case "configure": {
         const current = await this.harness.snapshot(SessionDoc, target.id, context);
         if (command.expectedVersion !== (current?.configurationVersion ?? 0)) throw new Error("The agent configuration changed. Refresh before editing.");
-        if (command.effort && !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(command.effort)) throw new Error("Invalid reasoning effort.");
-        if (command.model && !this.models.getModel(command.model.provider, command.model.modelId)) throw new Error("Unknown agent model.");
+        const effort = AGENT_EFFORT_LEVELS.find(level => level === command.effort);
+        if (command.effort !== undefined && !effort) throw new Error("Invalid reasoning effort.");
+        const targetAgent = await target.agent(context);
+        const ref = command.model ?? targetAgent.model;
+        const selected = ref && this.models.getModel(ref.provider, ref.modelId);
+        if (command.model && !selected) throw new Error("Unknown agent model.");
+        if ((effort ?? targetAgent.thinkingLevel) === "persistent" && (!selected || !supportsPersistentModel(selected))) {
+          throw unsupportedPersistent();
+        }
         const record = await this.harness.commit(tx => tx.conversation(target.id), context);
         if (command.model && record?.owner) {
-          const agent = await target.agent(context);
-          if ((agent.model?.provider !== command.model.provider || agent.model.modelId !== command.model.modelId) && !this.allowedChildModel(command.model)) throw this.childModelError();
+          if ((targetAgent.model?.provider !== command.model.provider || targetAgent.model.modelId !== command.model.modelId) && !this.allowedChildModel(command.model)) throw this.childModelError();
         }
         await target.commit(async tx => {
-          await configure(tx, target.id, { ...(command.model ? { model: command.model } : {}), ...(command.effort ? { thinkingLevel: command.effort as "medium" } : {}) });
+          await configure(tx, target.id, { ...(command.model ? { model: command.model } : {}), ...(effort ? { thinkingLevel: durableThinkingLevel(effort) } : {}) });
           (await tx.doc(SessionDoc, target.id)).configurationVersion++;
           await tx.appendEntry(target.id, { kind: "project.configuration", data: { version: command.expectedVersion + 1 } });
           await save(tx);

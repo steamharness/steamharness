@@ -29,6 +29,7 @@ import {
   readAgentQuestions,
 } from "./ask";
 import { resolveAgentEffort, toThinkingLevel, type AgentThinkingLevel } from "./effort";
+import { unsupportedPersistent } from "./persistent-reasoning";
 import {
   createAgentPlanRequestId,
   createAgentPlanResumePrompt,
@@ -947,10 +948,11 @@ function clampThinkingLevel(pi: PiRuntime, effort: AgentParsedInput["effort"]): 
     return requested;
   }
 
+  if (requested === "persistent") throw unsupportedPersistent();
   try {
     return pi.clampThinkingLevel(requested);
   } catch {
-    return pi.supportedThinkingLevels[pi.supportedThinkingLevels.length - 1] ?? "off";
+    return pi.supportedThinkingLevels.filter(level => level !== "persistent").at(-1) ?? "off";
   }
 }
 

@@ -1,6 +1,28 @@
 export const AGENT_INPUT_MODALITIES = ["text", "image"] as const;
 export type AgentInputModality = typeof AGENT_INPUT_MODALITIES[number];
-export const MODEL_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export const MODEL_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"] as const;
+
+/** Persistent is a Responses mode. Never translate an ordinary effort into a long-running task. */
+export function validThinkingLevelTarget(level: string, target: unknown): boolean {
+  if (target === null) return true;
+  if (typeof target !== "string" || !target.trim() || target.length > MAX_THINKING_TARGET_LENGTH) return false;
+  return level === "persistent" ? target === "persistent" : target.trim().toLowerCase() !== "persistent";
+}
+
+export const ASTRA_63_THINKING_LEVELS = {
+  off: null, minimal: null, xhigh: "xhigh", max: "max", persistent: "persistent",
+} as const;
+
+export function isAstra63(model: string): boolean {
+  return /(?:^|\/)gpt-6\.3-astra(?:-\d{4}-\d{2}-\d{2})?$/i.test(model.trim());
+}
+
+/** A host can explicitly declare an Astra alias, or disable the mode for a gateway. */
+export function supportsPersistentReasoning(api: string, model: string, attributes?: Pick<AgentModelAttributes, "reasoning" | "thinkingLevelMap">): boolean {
+  const target = attributes?.thinkingLevelMap?.persistent;
+  return api === "openai-responses" && attributes?.reasoning !== false &&
+    (target === undefined ? isAstra63(model) : target === "persistent");
+}
 
 export interface AgentModelCost {
   input: number;
@@ -20,7 +42,7 @@ export interface AgentModelAttributes {
   cost?: AgentModelCost;
   contextWindow?: number;
   maxTokens?: number;
-  /** A null value marks the corresponding thinking level as unsupported. */
+  /** null disables a level. The persistent key accepts only "persistent" or null. */
   thinkingLevelMap?: Readonly<Partial<Record<typeof MODEL_THINKING_LEVELS[number], string | null>>>;
 }
 
@@ -190,8 +212,8 @@ function readThinkingLevelMap(value: unknown): AgentModelAttributes["thinkingLev
       map[level] = null;
       continue;
     }
-    if (typeof target !== "string" || target === "" || target.length > MAX_THINKING_TARGET_LENGTH) {
-      throw invalid(`模型属性 thinkingLevelMap.${level} 必须是不超过 64 个字符的字符串或 null。`);
+    if (typeof target !== "string" || !validThinkingLevelTarget(level, target)) {
+      throw invalid(`模型属性 thinkingLevelMap.${level} 的取值无效。普通档位使用不超过 64 个字符的上游值，persistent 只能设为 "persistent" 或 null。`);
     }
     map[level] = target;
   }

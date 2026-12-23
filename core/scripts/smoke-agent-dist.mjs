@@ -71,6 +71,8 @@ registry.install(defineAgentExtension({ name: "typed", tasks: [task] }));
 // @ts-expect-error Registry is not any when Pi development dependencies are absent.
 registry.install("invalid");
 const session: AgentSessionOptions = { registry };
+const mode: import("./dist/agent.js").AgentEffort = "persistent";
+void mode;
 const tool: AgentNativeTool = { name: "typed", description: "Typed tool", parameters: { type: "object" }, replay: "safe", execute: async () => ({ output: [{ type: "text", text: "typed" }] }) };
 // @ts-expect-error Native tools only accept supported replay policies.
 tool.replay = "sometimes";
@@ -83,6 +85,8 @@ void session;
   const agentModule = await import(pathToFileURL(path.join(temporary, "dist/agent.js")).href);
   for (const removed of ["withAgentMemory", "createServerAgentMemoryProvider"]) assert.equal(removed in agentModule, false);
   const { createAgent } = agentModule;
+  assert.equal(agentModule.parseAgentEffort("persistent"), "persistent");
+  assert.ok(agentModule.AGENT_EFFORT_LEVELS.includes("persistent"));
   const { createLocalRuntimePersistence } = await import(pathToFileURL(path.join(temporary, "dist/runtime-storage.js")).href);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");

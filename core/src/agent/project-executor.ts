@@ -26,9 +26,11 @@ export function inheritConversationModelParams<Input>(definition: BotExecutorDef
   const names = new Set(fields.map(field => field.name));
   const customResolver = definition.resolveParams;
   const resolver = createAgentProjectParamResolver({ modelSource });
+  const hasPersistent = fields.some(field => field.name === "effort" && field.options?.some(option => option.value === "persistent"));
   definition.resolveParams = async context => {
     const values = resolveAgentProjectParamValues(declarations, context.args, context.paramValues);
     const base = await resolver({ ...context, paramValues: values });
+    if (!hasPersistent && base.params) delete base.params.effort;
     const extra = await customResolver?.({ ...context, paramValues: values });
     const result = { params: { ...base.params, ...extra?.params } };
     const params: NonNullable<ParamResolveResult["params"]> = Object.fromEntries(Object.entries(result.params ?? {}).filter(([name]) => (customResolver && options?.allowUndeclaredParams) || names.has(name)));

@@ -40,6 +40,13 @@ export function parseUserSettings(value: unknown): UserSettings {
   const models = settings.agent.models === undefined ? undefined
     : Object.freeze(parseUserModels(settings.agent.models).map(model => Object.freeze(model)));
   const attributes = parseCustomModelAttributes(settings.agent.modelAttributes, models ?? []);
+  // System model metadata is display-only. Execution always checks the live
+  // credential catalogue. Never copy endpoints or custom overrides from it.
+  for (const model of models ?? []) {
+    if (model.source !== "system") continue;
+    const persistent = settings.agent.modelAttributes?.[model.id]?.thinkingLevelMap?.persistent;
+    if (persistent === null || persistent === "persistent") attributes[model.id] = { thinkingLevelMap: { persistent } };
+  }
   for (const entry of Object.values(attributes)) {
     Object.freeze(entry.input);
     Object.freeze(entry.cost);

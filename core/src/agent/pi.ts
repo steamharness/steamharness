@@ -8,11 +8,13 @@ import type {
   SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { getConfig, currentConfigurationValues } from "../configuration";
+import { ASTRA_63_THINKING_LEVELS, isAstra63, supportsPersistentReasoning } from "@steamharness/project-configuration";
+import { supportsPersistentModel, unsupportedPersistent } from "./persistent-reasoning";
 import type { AgentThinkingLevel } from "./effort";
 import type { AgentModelAttributes } from "./types";
 import type { TypeboxLike } from "./tools";
 import { HarnessError } from "../workflow/errors";
-import { withAgentWebSearch, resolveAgentWebSearch } from "./web-search";
+import { withAgentProviderTools, resolveAgentWebSearch } from "./web-search";
 import { createAssistantErrorMessage, normalizeAssistantError, observeProviderThrottle } from "./stream-error";
 import { AGENT_PROVIDER_MAX_RETRIES, providerRetryDelay, waitBeforeRetry } from "./provider-retry";
 export { AGENT_PROVIDER_MAX_RETRIES, waitBeforeRetry } from "./provider-retry";
@@ -197,6 +199,12 @@ export async function createPiRuntime(options: PiRuntimeOptions): Promise<PiRunt
         metadata: { provider: providerId },
       });
     }
+    // The bundled pi catalogue predates Astra 6.3. Only the built-in OpenAI
+    // provider may supply a default endpoint for this exact model.
+    if (!options.models && options.baseUrl === undefined && providerId === "openai" && !modelId.includes("/") && isAstra63(modelId)
+      && (!options.apiKind || options.apiKind === "openai-responses")) {
+      options = { ...options, baseUrl: catalog.getProvider(providerId)?.baseUrl, apiKind: "openai-responses" };
+    }
     if (options.baseUrl === undefined) {
       // A model the catalog does not know and no endpoint to reach it on is a
       // typo, not a provider we can synthesize. Failing here beats registering
@@ -225,7 +233,7 @@ export async function createPiRuntime(options: PiRuntimeOptions): Promise<PiRunt
     ? options.apiKind ?? (providerId === "anthropic" ? "anthropic-messages" : "openai-completions")
     : model.api;
   const webSearch = resolveAgentWebSearch(apiKind, options.webSearch, options.modelAttributes?.webSearch);
-  models = withAgentWebSearch(ai, models, { model, apiKind, enabled: webSearch });
+  models = withAgentProviderTools(ai, models, { model, apiKind, enabled: webSearch });
 
   return {
     Type: ai.Type,
@@ -236,7 +244,11 @@ export async function createPiRuntime(options: PiRuntimeOptions): Promise<PiRunt
     modelId: model.id,
     supportedThinkingLevels: readSupportedThinkingLevels(ai, model),
     clampThinkingLevel(level) {
-      return ai.clampThinkingLevel(model, level as never) as AgentThinkingLevel;
+      if (level === "persistent") {
+        if (!supportsPersistentModel(model)) throw unsupportedPersistent();
+        return level;
+      }
+      return ai.clampThinkingLevel(model, level);
     },
   };
 }
@@ -381,6 +393,14 @@ function createCustomModel(
   options: PiRuntimeOptions,
 ): Model<Api> {
   const attributes = options.modelAttributes;
+  const astra = options.apiKind === "openai-responses" && isAstra63(modelId);
+  const thinkingLevelMap = { ...(astra && ASTRA_63_THINKING_LEVELS), ...attributes?.thinkingLevelMap };
+  for (const [level, target] of Object.entries(thinkingLevelMap)) {
+    if (level !== "persistent" && target?.trim().toLowerCase() === "persistent") {
+      throw new HarnessError({ type: "input_validation", message: "Choose Persistent directly instead of mapping a fixed effort to it." });
+    }
+  }
+  if (!supportsPersistentReasoning(options.apiKind ?? "", modelId, attributes)) delete thinkingLevelMap.persistent;
   const input = attributes?.input === undefined ? ["text", "image"] as const : attributes.input;
   const modalities = attributes?.vision === false
     ? input.filter(modality => modality !== "image")
@@ -399,10 +419,8 @@ function createCustomModel(
     input: modalities.length ? modalities : ["text"],
     cost: attributes?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: options.contextWindow ?? attributes?.contextWindow ?? resolveAgentModelContextWindow(modelId),
-    maxTokens: options.maxTokens ?? attributes?.maxTokens ?? DEFAULT_AGENT_MAX_TOKENS,
-    ...(attributes?.thinkingLevelMap === undefined
-      ? {}
-      : { thinkingLevelMap: { ...attributes.thinkingLevelMap } }),
+    maxTokens: options.maxTokens ?? attributes?.maxTokens ?? (astra ? 128_000 : DEFAULT_AGENT_MAX_TOKENS),
+    ...(Object.keys(thinkingLevelMap).length > 0 && { thinkingLevelMap }),
   };
 }
 
@@ -446,6 +464,7 @@ async function createApiAdapter(kind: AgentApiKind) {
 
 function readSupportedThinkingLevels(ai: PiAiModule, model: Model<Api>): AgentThinkingLevel[] {
   const levels = ai.getSupportedThinkingLevels(model) as AgentThinkingLevel[];
+  if (supportsPersistentModel(model)) levels.push("persistent");
   return levels.length === 0 ? ["off"] : levels;
 }
 

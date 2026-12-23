@@ -55,6 +55,47 @@ test("LLM Bot statically exposes shared tools and project declarations without l
   assert.throws(() => defineBot({ engine: "llm", llm: {}, agent: {} } as never), /requires engine: "agent"/);
 });
 
+test("LLM Bots opt into Effort and preserve native Persistent output across local calls and replay", async t => {
+  const report = analyzeProjectScriptSource('export const executor = steamharness.defineBot({ engine: "llm", llm: { effort: "high" } });');
+  assert.deepEqual(report.executorConfigurationViolations, []);
+  assert.deepEqual(report.executorParams?.map(field => field.name), ["provider", "model", "effort"]);
+  assert.ok(report.executorParams?.at(-1)?.options?.some(option => option.value === "persistent"));
+  assert.throws(() => defineBot({ engine: "llm", llm: { effort: "long" as never } }), /llm.effort/);
+  const model = "gpt-6.3-astra";
+  const bodies: Record<string, any>[] = [];
+  const deadline = { type: "reasoning_deadline", id: "rd_first", deadline: "2030-03-17T12:00:00Z", reason: "activated" };
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    if (bodies.length > 1) return llmSSE("openai-responses", "Completed");
+    const tool = await llmToolSSE("openai-responses", "runtime_info").text();
+    return new Response(tool.replace('"output":[', '"output":[' + JSON.stringify(deadline) + ","),
+      { headers: { "Content-Type": "text/event-stream" } });
+  });
+  const run = context("persistent-llm");
+  const bot = defineBot({ engine: "llm", llm: { effort: "high" } });
+  await withProjectConfiguration({ ...snapshot, values: { [AGENT_MODELS_CONFIGURATION_KEY]: [{ ...endpoint, model }] } }, async () => {
+    const output = await bot.workflow.run({ ...input("one"), effort: "persistent" }, run);
+    assert.equal(output.effort, "persistent");
+    assert.equal(output.toolCallCount, 1);
+    assert.equal((await bot.workflow.run(input("one"), run)).effort, "persistent");
+    assert.equal(bodies.length, 2);
+    for (const body of bodies) {
+      assert.deepEqual(body.reasoning.experimental.persistent, { deadline: "24h" });
+      assert.equal(body.reasoning.effort, undefined);
+      assert.equal(body.tools.filter((tool: any) => tool.type === "clock").length, 1);
+    }
+    assert.deepEqual(bodies[1]!.input.find((entry: any) => entry.type === "reasoning_deadline"), deadline);
+    assert.doesNotMatch(JSON.stringify(await run.conversation.getValue()), /rd_first/);
+    assert.equal((await bot.workflow.run(input("two"), run)).effort, "high");
+    assert.equal(bodies[2]!.reasoning.effort, "high");
+    assert.doesNotMatch(JSON.stringify(bodies[2]), /clock_call|reasoning_deadline|experimental/);
+  });
+  await withProjectConfiguration(snapshot, async () => {
+    await assert.rejects(async () => bot.workflow.run({ ...input("wrong-model"), effort: "persistent" }, run), /Persistent reasoning requires/);
+  });
+  assert.equal(bodies.length, 3);
+});
+
 test("LLM Bot recovers from a failed system AI catalogue read without replaying the turn", async t => {
   const ai = { serverUrl: "https://bot-ai.example.test", accessToken: "account-token" };
   const selected = { id: "system-model", name: "System model", model: "test-model", source: "system", credentialId: "provider:4" } satisfies ConfiguredAgentModel;

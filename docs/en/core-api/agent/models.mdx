@@ -39,7 +39,7 @@ const agent = await steamharness.createAgent({
 | `cost` | `{ input, output, cacheRead, cacheWrite }` | Per-million-token prices; all four are non-negative numbers. |
 | `contextWindow` | `number` | The context window. |
 | `maxTokens` | `number` | The max output tokens. |
-| `thinkingLevelMap` | `Record<string, string \| null>` | Maps a pi thinking level to the value sent upstream; `null` marks a level unsupported, and an omitted level keeps pi's own mapping. `ultra` is not a legal level and is refused — it folds onto `max` before it reaches a model. |
+| `thinkingLevelMap` | `Record<string, string \| null>` | Maps each effort to its upstream value. Set a level to `null` to disable it or omit it to inherit the model setting. `ultra` uses the `max` mapping. The `persistent` key accepts only `"persistent"` or `null`. |
 
 Declare known capabilities for a custom endpoint. When declarations and catalog matches are unavailable, the runtime uses defaults such as reasoning, image input, zero prices, and a window inferred from the model ID. Check these values against the actual service.
 
@@ -81,6 +81,21 @@ Convenience Agent projects expose automatic, on, and off choices under model set
 
 ## Reasoning effort
 
-`effort` accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`, and also `ultra` (meaning `max`). A level the model does not support converges to the nearest one it does, so an unsupported value never fails the run.
+Fixed effort levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. `ultra` is an alias for `max`. If the model does not support a fixed level, Core selects a supported fixed level.
 
-An empty string means "let the model decide": pi expresses that by naming no level at all, which is its `off` — an OpenAI-style endpoint receives no `reasoningEffort`, the same thing the built-in OpenCode project's Model default does. On Anthropic-style endpoints it disables `thinking` outright, so pick a concrete level to keep reasoning. Only an absent value (`undefined`) means "no choice was made", and keeps the runtime's or project's own level.
+An empty string selects `off`. The model's supported levels and mappings determine how OpenAI and Anthropic handle this setting. Omit `effort` to keep the runtime or project default.
+
+### Persistent
+
+To let the model work on one goal across tool calls, select `gpt-6.3-astra` over OpenAI Responses and set `effort: "persistent"`. Your account and gateway must support this experimental feature and the hosted `clock` tool. Long tasks may use more credits.
+
+```ts
+const bot = steamharness.defineBot({
+  engine: "agent",
+  agent: { effort: "persistent" },
+});
+```
+
+Core sets `reasoning.experimental.persistent.deadline` to `"24h"` and omits `reasoning.effort`. The task can finish early. Within a turn, the Agent preserves the server's `reasoning_deadline` across tool calls, retries, and recovery. The turn ends when the deadline expires. A new task gets a new deadline.
+
+For a gateway alias of GPT-6.3 Astra, set `thinkingLevelMap: { persistent: "persistent" }` in the model attributes. Set the value to `null` to disable the mode. Direct calls fail before dispatch if the model or protocol does not support it. Check the protocol and model settings or select a fixed effort.

@@ -39,7 +39,7 @@ const agent = await steamharness.createAgent({
 | `cost` | `{ input, output, cacheRead, cacheWrite }` | 每百万 token 的价格，四项都是非负数字。 |
 | `contextWindow` | `number` | 上下文窗口。 |
 | `maxTokens` | `number` | 最大输出 token。 |
-| `thinkingLevelMap` | `Record<string, string \| null>` | pi 思考等级到上游取值的映射；`null` 表示该档位不受支持，缺省的档位沿用 pi 自己的映射。`ultra` 不是合法档位，写进映射会被拒绝——它在到达模型前就折算成 `max`。 |
+| `thinkingLevelMap` | `Record<string, string \| null>` | 指定各档位的上游取值。`null` 禁用该档位，省略时继承模型配置。`ultra` 使用 `max` 的映射。`persistent` 只接受 `"persistent"` 或 `null`。 |
 
 为自建端点填写已知的模型能力。缺少声明且目录无法匹配时，运行时会使用推理、图片输入和零价格等默认值，并按模型 ID 推测窗口；这些值需要与实际服务核对。
 
@@ -81,6 +81,21 @@ try {
 
 ## 思考强度
 
-`effort` 取 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`，也接受 `ultra`（等同 `max`）。取值超出模型支持范围时会自动收敛到该模型支持的档位，不会因为传了模型不支持的档位而失败。
+固定推理档位包括 `off`、`minimal`、`low`、`medium`、`high`、`xhigh` 和 `max`。`ultra` 等同于 `max`。当模型不支持所选档位时，Core 会调整到模型支持的固定档位。
 
-空字符串表示「交给模型决定」：pi 用「不指定档位」表达它，也就是 `off`——OpenAI 类端点因此收不到 `reasoningEffort`，与内置 OpenCode 项目的 Model default 一致；对 Anthropic 这一类会把 `thinking` 显式关掉，想保留推理就挑一个具体档位。完全不传（`undefined`）才表示「没有选择」，沿用运行时/项目自己的档位。
+传入空字符串时，Core 将它解析为 `off`。OpenAI 和 Anthropic 对关闭推理的处理取决于模型支持的档位和映射。省略 `effort` 则沿用运行时或项目的默认值。
+
+### Persistent
+
+需要模型在多次工具调用间持续处理同一目标时，选择使用 OpenAI Responses 的 `gpt-6.3-astra`，然后传入 `effort: "persistent"`。账号和网关都要支持这个实验性功能及托管的 `clock` 工具。长任务可能消耗更多额度。
+
+```ts
+const bot = steamharness.defineBot({
+  engine: "agent",
+  agent: { effort: "persistent" },
+});
+```
+
+Core 将 `reasoning.experimental.persistent.deadline` 设为 `"24h"`，省略 `reasoning.effort`。任务可以提前完成。Agent 在同一轮工具调用、重试和恢复时沿用服务端返回的 `reasoning_deadline`。期限到达后，本轮结束。发起新任务时会重新计时。
+
+若网关用别名提供 GPT-6.3 Astra，可在模型属性中设置 `thinkingLevelMap: { persistent: "persistent" }`。设为 `null` 可禁用该模式。直接调用时，如果模型或协议不支持，Core 会在请求前报错。请检查协议和模型设置，或改用固定档位。

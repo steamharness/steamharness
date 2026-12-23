@@ -60,7 +60,12 @@ export function providerParameterError(message: AssistantMessage): { param: stri
 }
 
 export function isTerminalModelRequest(message: AssistantMessage): boolean {
+  if (message.rawStopReason === "incomplete.reasoning_deadline_exceeded" ||
+    message.errorMessage?.includes("reasoning_deadline_exceeded")) return true;
   const error = providerHttpError(message);
+  // A gateway that rejects the experimental mode or clock will not accept
+  // ten identical retries. Do not silently lower the requested effort.
+  if ("projectPersistent" in message && (error?.status === 400 || error?.status === 403) && !isContextOverflow(message)) return true;
   if (error?.status === 403) return !!terminalCode(403, providerErrorDetail(error));
   // Let Durable handle context overflow with its existing compaction path.
   return error?.status === 400 && !!providerParameterError(message) && !isContextOverflow(message);
