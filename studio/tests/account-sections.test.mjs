@@ -46,6 +46,11 @@ test('refreshes coalesce, use a 30 second cache, and keep previous content after
   await refresh;
   assert.equal(manager.getStates()[0].failed, true);
   assert.deepEqual(manager.getStates()[0].sections, data);
+  fail = false;
+  const retry = manager.refresh('manual');
+  assert.equal(manager.getStates()[0].failed, true, 'Keep the previous warning in place until retry succeeds');
+  await retry;
+  assert.equal(manager.getStates()[0].failed, false);
   assert.ok(snapshots.every(snapshot => !snapshot.includes('account-token') && !snapshot.includes('other-token')));
 });
 

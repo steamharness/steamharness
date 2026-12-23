@@ -37,12 +37,13 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
     provider.setAttribute('aria-busy', String(state.loading));
     const refresh = provider.querySelector<HTMLButtonElement>('header button')!;
     refresh.disabled = state.loading;
+    refresh.setAttribute('aria-busy', String(state.loading));
     refresh.classList.toggle('refreshing', state.loading);
     const updated = provider.querySelector('.section-updated')!;
     const stamp = state.updatedAt ? t("Updated {0}", new Date(state.updatedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })) : '';
     if (updated.textContent !== stamp) updated.textContent = stamp;
     const message = provider.querySelector<HTMLElement>('.section-message')!;
-    message.textContent = state.failed ? t("Unable to refresh this section. Try again.") : state.loading && !state.sections.length ? t("Loading...") : '';
+    message.textContent = state.failed ? t("Unable to refresh this section. Try again.") : '';
     message.hidden = !message.textContent;
     message.classList.toggle('warning', state.failed);
     const content = provider.querySelector<HTMLElement>('.section-content')!;

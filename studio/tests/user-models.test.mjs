@@ -54,6 +54,22 @@ test('user model secrets persist across workspaces without entering webview stat
 
 const catalog = (models = [{ id: system.model, name: 'Subscribed model' }]) => ({ entries: [{ id: system.credentialId, name: 'My account', models }] });
 
+test('switching accounts never publishes a successful empty catalogue before the first read', async t => {
+  const snapshots = [];
+  const store = new UserModels({ get: async () => undefined }, () => snapshots.push(store.state()));
+  t.after(() => store.dispose());
+  store.registerCatalogProvider({ load: async () => catalog() });
+  await store.refreshCatalog();
+  assert.equal(store.state().entries.length, 1);
+  snapshots.length = 0;
+  store.setConnection({ serverUrl: 'https://server.test', accessToken: 'another' });
+  assert.ok(snapshots.length > 0);
+  assert.ok(snapshots.every(state => state.catalogLoading && !state.entries.length));
+  await store.refreshCatalog();
+  assert.equal(store.state().catalogLoading, false);
+  assert.equal(store.state().entries.length, 1);
+});
+
 test('custom model attributes survive reload and imports only fill a local draft', async t => {
   const f = fixture(); t.after(() => f.store.dispose());
   let reply;

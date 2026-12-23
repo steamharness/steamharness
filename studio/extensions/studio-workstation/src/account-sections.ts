@@ -58,7 +58,7 @@ export class AccountSections {
       // Focus checks may update the data, but must not flash a spinner, drop a
       // warning, or disable a focused button. A manual click can join that read.
       if (!entry.state.loading && (mode === 'manual' || !entry.state.updatedAt && !entry.state.failed)) {
-        entry.state = { ...entry.state, loading: true, failed: false };
+        entry.state = { ...entry.state, loading: true };
         this.emit();
       }
       if (entry.pending) return entry.pending;

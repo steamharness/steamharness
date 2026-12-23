@@ -199,8 +199,16 @@
 .settings-model-header h2 { margin: 0 0 6px; }
 .settings-model-header p { margin: 0; line-height: 1.6; }
 .settings-model-add.primary { flex-shrink: 0; margin: 0; min-height: 34px; }
-.settings-model-status { margin-bottom: 12px; font-size: 12px; }
-.settings-model-status:empty { display: none; }
+.settings-model-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Keep the original button dimensions, including icon-only and wrapped actions. */
+#settings-models button[aria-busy="true"]:not(.refreshing) { position: relative; }
+#settings-models button[aria-busy="true"]:not(.refreshing)::after {
+  content: ''; position: absolute; inset: auto 3px 1px; height: 2px; background: currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #settings-models button[aria-busy="true"]:not(.refreshing)::after { animation: model-progress 850ms ease-in-out infinite alternate; }
+}
+@keyframes model-progress { from { transform: scaleX(.2); } to { transform: scaleX(1); } }
 .settings-model-list { min-width: 0; }
 .settings-model-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 220px; padding: 32px 24px; text-align: center; }
 .settings-model-empty > .codicon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; font-size: 24px; color: var(--vscode-descriptionForeground); background: var(--vscode-button-secondaryBackground); }

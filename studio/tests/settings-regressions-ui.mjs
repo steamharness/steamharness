@@ -292,6 +292,30 @@ try {
     assert.equal(await input('studio.terminal.name').isEnabled(), true);
     checks.push(`${language}: provider restores, retries without signing in, retains verified content and handles expiry`);
 
+    const billing = { id: 'system-ai', title: 'AI' };
+    await setup(language, 'account', [billing]);
+    await send('settings-navigate', { state: { section: 'account', scroll: 400 } });
+    assert.equal(await page.evaluate(() => window.savedState.scroll), 400);
+    await send('account-sections', { states: [{ ...loaded, ...billing }] });
+    assert.equal(await main.evaluate(node => node.scrollTop), 400, 'Wait for the balance and plans before restoring account scroll');
+    checks.push(`${language}: account scroll after initial billing read`);
+
+    await setup(language, 'models');
+    const initialModels = { revision: 1, entries: [], systemAvailable: true, catalogLoading: true };
+    await send('settings-models', { state: initialModels });
+    await send('settings-navigate', { state: { section: 'models', scroll: 400 } });
+    assert.equal(await page.evaluate(() => window.savedState.scroll), 400);
+    assert.equal(await page.locator('#settings-models table, #settings-models .settings-model-empty').count(), 0);
+    const refresh = page.locator('#settings-models .settings-model-header .secondary').last();
+    const position = () => refresh.evaluate(btn => [btn.offsetTop, btn.offsetLeft]);
+    const beforeModels = await position();
+    await send('settings-models', { state: { ...initialModels, catalogLoading: false,
+      configuredModels: Array.from({ length: 16 }, (_, i) => ({ id: 'm' + i, name: 'Model ' + i, available: false })),
+    } });
+    assert.equal(await main.evaluate(node => node.scrollTop), 400, 'Wait for the model cards before restoring scroll');
+    assert.deepEqual(await position(), beforeModels, 'The model toolbar should not reflow when prices arrive');
+    checks.push(`${language}: models toolbar and scroll after initial read`);
+
     for (const phase of ['loading', 'uninitialized', 'unregistered']) {
       state = await setup(language, 'provider:plugin', phase === 'unregistered' ? [] : [provider]);
       if (phase !== 'unregistered') { await send('account-sections', { states: [{ ...providerState, loading: phase === 'loading' }] }); }

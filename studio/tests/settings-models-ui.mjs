@@ -28,6 +28,8 @@ try {
     const last = () => page.evaluate(() => window.messages.filter(message => message.type === 'settings-models').at(-1));
     const zh = language === 'zh-cn';
     const pane = page.locator('#settings-models'), dialog = page.getByRole('dialog');
+    const refresh = pane.getByRole('button', { name: zh ? '刷新模型和价格' : 'Refresh models and prices', exact: true });
+    const listTop = () => pane.locator('.settings-model-list').evaluate(list => list.offsetTop);
     const add = pane.getByRole('button', { name: zh ? '添加模型' : 'Add model', exact: true });
     const save = dialog.getByRole('button', { name: zh ? '保存' : 'Save', exact: true });
     const cancel = dialog.getByRole('button', { name: zh ? '取消' : 'Cancel', exact: true });
@@ -44,6 +46,7 @@ try {
     await send({ type: 'settings-navigate', state: { section: 'models' } });
     assert.equal(await page.locator('#settings-title').textContent(), zh ? '模型' : 'Models');
     assert.equal(await pane.getByRole('table').count(), 0);
+    const initialTop = await listTop();
     await add.click();
     assert.equal(await dialog.isVisible(), true);
     assert.equal(await page.locator('#user-model-source').isVisible(), false, 'OSS does not offer a system AI source');
@@ -70,6 +73,8 @@ try {
     assert.equal(saved.model.apiKey, 'ui-test-only-secret'); assert.equal(await page.locator('#user-model-apiKey').inputValue(), '');
     assert.ok(!JSON.stringify(await page.evaluate(() => window.savedState)).includes('ui-test-only-secret'));
     assert.equal(await save.isDisabled(), true); assert.equal(await cancel.isDisabled(), true);
+    assert.equal(await save.getAttribute('aria-busy'), 'true');
+    assert.equal(await listTop(), initialTop, 'Saving does not add a status row behind the dialog');
     await page.keyboard.press('Escape'); assert.equal(await dialog.isVisible(), true, 'Saving cannot be dismissed accidentally');
     await send({ type: 'settings-models-result', requestId: saved.requestId, message: 'Model endpoint unavailable' });
     assert.equal(await dialog.getByRole('alert').textContent(), 'Model endpoint unavailable');
@@ -79,6 +84,7 @@ try {
     let state = { revision: 1, entries: [{ ...entry, hasApiKey: true }], systemAvailable: false };
     await send({ type: 'settings-models-result', requestId: saved.requestId, state });
     assert.equal(await dialog.count(), 0); assert.equal(await pane.getByRole('table').count(), 1);
+    assert.equal(await listTop(), initialTop, 'Saved does not push the list down');
     assert.deepEqual(await pane.getByRole('columnheader').allTextContents(), zh
       ? ['模型', '能力', '服务商', '上下文窗口', '最大输出', '操作']
       : ['Model', 'Capabilities', 'Provider', 'Context window', 'Max output', 'Actions']);
@@ -88,12 +94,20 @@ try {
     const customRowHeight = (await firstRow.boundingBox()).height;
     assert.ok(customRowHeight <= 50, 'A custom model name and ID fit in a compact row');
     state = { ...state, systemAvailable: true };
+    await send({ type: 'settings-models', state: { ...state, catalogLoading: true } });
+    assert.equal(await refresh.getAttribute('aria-busy'), 'true');
+    assert.equal(await refresh.isDisabled(), true);
+    assert.doesNotMatch(await pane.innerText(), /Loading|加载中|No system AI|暂无可用的系统 AI/);
+    assert.equal(await firstRow.isVisible(), true, 'Custom models remain usable while built-in models load');
     await send({ type: 'settings-models', state });
+    assert.equal(await refresh.getAttribute('aria-busy'), 'false');
     assert.ok((await pane.innerText()).includes(zh ? '暂无可用的系统 AI 模型，请检查当前登录账户和 AI 套餐。' : 'No system AI models available. Check your signed-in account and AI subscription.'), 'The missing built-in catalogue explains the shared account state');
     const plans = pane.locator('[data-model-group="system"] .settings-model-plans');
     const aiPage = 'https://studio-settings.example.test/settings/ai';
     await send({ type: 'settings-models', state: { ...state, plans: { loading: true, failed: false } } });
     assert.equal(await plans.getAttribute('aria-busy'), 'true');
+    assert.equal(await plans.locator('h3 .codicon-loading').isVisible(), true);
+    assert.doesNotMatch(await plans.innerText(), /Loading|加载中|No AI plans|暂无在售/);
     await send({ type: 'settings-models', state: { ...state, plans: { loading: false, failed: true } } });
     assert.equal(await plans.getByRole('status').textContent(), zh ? '暂时无法加载 AI 套餐。' : 'Unable to load AI plans.');
     const retryPlans = plans.getByRole('button', { name: zh ? '重试' : 'Retry', exact: true });
@@ -291,7 +305,6 @@ try {
     await send({ type: 'settings-models', state });
     assert.equal(await groupToggle.evaluate(button => document.activeElement === button), true, 'Host updates preserve the focused group toggle');
     await groupToggle.press('Enter'); assert.equal(await systemGroup.locator('[data-model-id]').count(), 12);
-    const refresh = pane.getByRole('button', { name: zh ? '刷新模型和价格' : 'Refresh models and prices', exact: true });
     await refresh.click(); const request = await last(); assert.equal(request.action, 'catalog');
     assert.equal(await refresh.isDisabled(), true);
     await send({ type: 'settings-models', state: { ...state, catalogLoading: true } });
@@ -311,10 +324,15 @@ try {
     assert.ok(!(await pane.innerText()).includes('Catalogue offline'));
     assert.ok((await systemRow.innerText()).includes('Updated built-in model'));
     assert.equal(await systemRow.getByRole('cell', { name: '65,536', exact: true }).count(), 1);
-    await systemRow.getByRole('button', { name: zh ? '设为默认' : 'Set as default', exact: true }).click();
+    const makeDefault = systemRow.getByRole('button', { name: zh ? '设为默认' : 'Set as default', exact: true });
+    const beforePreference = await listTop();
+    await makeDefault.click();
+    assert.equal(await makeDefault.getAttribute('aria-busy'), 'true');
+    assert.equal(await listTop(), beforePreference);
     const preference = await last(); assert.equal(preference.action, 'default'); assert.equal(preference.id, 'system-0');
     state = { ...state, revision: 2, entries: [builtins[0], state.entries[0], ...builtins.slice(1)] };
     await send({ type: 'settings-models-result', requestId: preference.requestId, state });
+    assert.equal(await listTop(), beforePreference);
     assert.ok((await systemRow.innerText()).includes(zh ? '默认模型' : 'Default model'));
     await page.locator('#settings-search').fill('Updated built-in model'); assert.equal(await pane.isVisible(), true);
     await page.locator('#settings-search').fill('');
@@ -363,6 +381,8 @@ try {
     await edit(pane.locator(`[data-model-id="${entry.id}"]`)).click();
     const importSettings = dialog.getByRole('button', { name: zh ? '获取系统 AI 配置' : 'Import System AI settings' });
     await importSettings.click();
+    assert.equal(await importSettings.getAttribute('aria-busy'), 'true');
+    assert.doesNotMatch(await dialog.innerText(), /Loading|加载中/);
     const importAttempt = await last();
     assert.equal(importAttempt.action, 'import-attributes');
     assert.equal(importAttempt.modelId, 'MiniMax-M3');

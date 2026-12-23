@@ -79,7 +79,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
             <div id="billing-sections"></div>
           </div>
         </section>
-        <section id="settings-provider" class="settings-panel" hidden><div id="settings-sign-in" class="settings-card settings-empty" hidden><p role="status">${t('Loading...')}</p><button type="button" class="secondary" id="settings-provider-sign-in">${t('Sign In')}</button></div><div id="account-sections" hidden></div></section>
+        <section id="settings-provider" class="settings-panel" hidden><div id="settings-sign-in" class="settings-card settings-empty" hidden><p role="status"></p><button type="button" class="secondary" id="settings-provider-sign-in">${t('Sign In')}</button></div><div id="account-sections" hidden></div></section>
         <section id="settings-archive" class="settings-panel" aria-label="${t('History archive')}" hidden></section>
         <section id="settings-about" class="settings-panel" aria-label="${t('About')}" hidden><div class="settings-card settings-about">
           <img id="settings-studio-logo" class="settings-product-icon" alt="" hidden><h2>SteamHarness Studio</h2>
@@ -205,10 +205,12 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
 
   function restorePosition(): void {
     if (restoredScroll === undefined || !snapshot) { return; }
-    if (view.section?.startsWith('provider:')) {
-      const id = view.section.slice('provider:'.length);
+    if (view.section === 'models' && models.awaitingContent) return;
+    const id = view.section === 'account' && account?.aiConfigured && snapshot.providers.some(item => item.id === 'system-ai')
+      ? 'system-ai' : view.section?.startsWith('provider:') ? view.section.slice('provider:'.length) : undefined;
+    if (id) {
       const provider = providers.find(provider => provider.id === id);
-      if (!snapshot.providers.some(provider => provider.id === id) || !provider || provider.loading ||
+      if (!snapshot.providers.some(provider => provider.id === id) || !provider ||
         !provider.sections.length && !provider.updatedAt && !provider.failed) { return; }
     }
     main.scrollTop = restoredScroll;
@@ -438,6 +440,20 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     filter();
   }
 
+  function renderProviders(): void {
+    // Registration and data arrive separately. Mount the final header and
+    // refresh control once instead of replacing a temporary loading card.
+    const states: AccountSectionState[] = [];
+    if (account?.aiConfigured) for (const { id, title } of snapshot?.providers ?? []) {
+      const current = providers.find(provider => provider.id === id);
+      if (current) states.push(current);
+      else if (!account.aiRestoreFailed && account.status !== 'error') states.push({ id, title, loading: true, failed: false, sections: [] });
+    }
+    const post = (message: unknown) => vscode.postMessage(message);
+    renderAccountSections(sections, states.filter(provider => provider.id !== 'system-ai'), post);
+    renderAccountSections(billing, states.filter(provider => provider.id === 'system-ai'), post);
+  }
+
   function filter(): void {
     const query = search.value.trim().toLocaleLowerCase().replace(/^@id:/, '');
     const searching = !!query;
@@ -510,7 +526,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     const failed = !!(account?.aiRestoreFailed || account?.status === 'error');
     find('settings-sign-in').hidden = hasProvider || !snapshot?.providers.length;
     find('settings-sign-in').querySelector('p')!.textContent = verifying ? t('Verifying account...')
-      : failed ? t('Account verification failed.') : connected ? t('Loading...')
+      : failed ? t('Account verification failed.') : connected ? ''
       : account?.status === 'expired' ? t('Sign-in expired. Sign in again.') : t('Sign in to view this information.');
     const providerAction = find<HTMLButtonElement>('settings-provider-sign-in');
     providerAction.hidden = !!verifying || connected && !failed;
@@ -523,8 +539,10 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     billingAccount.hidden = !billingAccount.textContent;
     billing.hidden = !connected || !billing.childElementCount;
     const status = find('billing-status');
-    status.hidden = !billing.hidden;
-    status.querySelector('p')!.textContent = find('settings-sign-in').querySelector('p')!.textContent;
+    // The account header already reports verification. Only mount a prompt
+    // when the user can act, not while waiting for the first billing snapshot.
+    status.hidden = !billing.hidden || providerAction.hidden;
+    status.querySelector('p')!.textContent = status.hidden ? '' : find('settings-sign-in').querySelector('p')!.textContent;
     billingConnect.hidden = providerAction.hidden;
     billingConnect.textContent = providerAction.textContent;
     find('settings-title').textContent = searching ? t('Search results') : selected?.label ?? t('General');
@@ -605,6 +623,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       snapshot = message.state;
       view.target = snapshot?.target;
       sidebar.update(snapshot?.sidebar);
+      renderProviders();
       renderSettings(); renderNavigation();
     } else if (message.type === 'settings-sidebar-width' && launchpad && Number.isFinite(message.width)) {
       root.style.setProperty('--studio-sidebar-width', Math.max(252, Math.min(420, message.width)) + 'px');
@@ -630,8 +649,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       navigate(next.section ?? 'general', next.query?.replace(/^@ext:studio\.studio-workstation\s*/, '') ?? '', next.scroll ?? 0);
     } else if (message.type === 'account-sections') {
       providers = message.states;
-      renderAccountSections(sections, providers.filter(provider => provider.id !== 'system-ai'), message => vscode.postMessage(message));
-      renderAccountSections(billing, providers.filter(provider => provider.id === 'system-ai'), message => vscode.postMessage(message));
+      renderProviders();
       filter();
     } else if (message.type === 'settings-language-result') {
       languageSaving = false; languageError = message.message ?? '';
@@ -669,7 +687,8 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       name.textContent = state.user?.displayName || state.user?.email || 'SteamHarness'; name.title = name.textContent;
       label.textContent = state.user ? state.user.email : t('Signed Out'); label.title = label.textContent;
       updateAvatar(resolvePrincipalAvatarUrl(state.user));
-      if (!state.aiConfigured) { providers = []; sections.replaceChildren(); billing.replaceChildren(); }
+      if (!state.aiConfigured) providers = [];
+      renderProviders();
       filter();
     },
   };

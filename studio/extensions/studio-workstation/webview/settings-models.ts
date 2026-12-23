@@ -57,11 +57,11 @@ export class SettingsModels {
   private readonly cancel = node('button', t('Cancel'), 'secondary');
   private readonly refresh = node('button', undefined, 'secondary');
   private readonly catalogueStatus = node('p', '', 'muted');
-  private readonly account = node('button', t('Manage AI account'), 'secondary');
+  private readonly account = node('button', undefined, 'secondary');
   private readonly collapsed = new Set<string>();
   private catalogRequest?: string;
   private importRequest?: string;
-  private pending?: { id: string; action: string };
+  private pending?: { id: string; action: string; trigger: HTMLButtonElement };
   private editing?: { id: string; revision: number };
   private confirmation?: string;
   private returnFocus?: HTMLElement;
@@ -74,6 +74,8 @@ export class SettingsModels {
     this.add.type = 'button'; this.add.addEventListener('click', () => this.edit(undefined, this.add));
     this.refresh.type = this.account.type = 'button'; this.refresh.append(icon('refresh'), node('span', t('Refresh models and prices')));
     this.refresh.addEventListener('click', () => this.loadCatalog());
+    this.account.title = t('Manage AI account');
+    this.account.append(icon('credit-card'), node('span', t('Balance and plans')));
     this.account.addEventListener('click', () => this.post({ type: 'settings-models-account' }));
     const headerActions = node('div', undefined, 'settings-model-actions'); headerActions.append(this.account, this.refresh, this.add);
     header.append(copy, headerActions);
@@ -88,6 +90,7 @@ export class SettingsModels {
     dialogHeader.append(heading, this.close);
     this.input('name', t('Name'));
     const catalogActions = node('div', undefined, 'settings-model-catalog');
+    catalogActions.hidden = true;
     this.catalogueStatus.setAttribute('role', 'status');
     catalogActions.append(this.catalogueStatus);
     this.select('apiKind', t('API protocol'), () => undefined);
@@ -115,7 +118,9 @@ export class SettingsModels {
     this.form.addEventListener('submit', event => { event.preventDefault(); this.submit(); });
     this.dialog.addEventListener('cancel', event => { event.preventDefault(); if (!this.pending) this.dismiss(); });
     root.append(header, this.status, this.error, catalogActions, this.list, this.dialog);
-    this.render();
+    // Don't paint a temporary "No models" card before the host's first snapshot.
+    this.refresh.hidden = this.account.hidden = true;
+    this.root.setAttribute('aria-busy', 'true');
   }
   private input(key: string, label: string, type = 'text'): HTMLInputElement {
     const row = node('div', undefined, `settings-model-field settings-model-field-${key}`); const caption = node('label', label);
@@ -138,6 +143,9 @@ export class SettingsModels {
   }
   closeDropdowns(): void { for (const { dropdown } of this.selects.values()) dropdown.close(); }
   closeEditor(): void { this.dismiss(false); }
+  get awaitingContent(): boolean {
+    return !this.listSignature || !!this.state.catalogLoading || !!(this.state.plans?.loading && !this.state.plans.catalog);
+  }
   matches(query: string): boolean {
     return !!this.state.configuredModels?.some(entry => [entry.name, entry.id, entry.source].join(' ').toLocaleLowerCase().includes(query))
       || this.state.entries.some(entry => [entry.name, entry.model,
@@ -185,7 +193,7 @@ export class SettingsModels {
     }
     const model = { id: this.editing.id, name: this.inputs.get('name')!.value.trim(), source: 'third-party',
       apiKind: this.value('apiKind'), baseUrl: this.inputs.get('baseUrl')!.value.trim(), model: this.inputs.get('model')!.value.trim(), apiKey: this.inputs.get('apiKey')!.value };
-    this.request('save', { model, attributes, revision: this.editing.revision });
+    this.request('save', { model, attributes, revision: this.editing.revision }, this.save);
     this.inputs.get('apiKey')!.value = '';
   }
   private importAttributes(): void {
@@ -193,7 +201,7 @@ export class SettingsModels {
     if (!modelId || !this.editing || this.importRequest || this.pending) return;
     this.importRequest = crypto.randomUUID();
     this.formError.hidden = true;
-    this.formStatus.textContent = t('Loading...');
+    this.formStatus.textContent = '';
     this.closeDropdowns();
     this.busy();
     this.post({ type: 'settings-models', action: 'import-attributes', modelId, requestId: this.importRequest });
@@ -201,8 +209,14 @@ export class SettingsModels {
   private fail(message: string): void {
     const error = this.dialog.open ? this.formError : this.error; error.textContent = message; error.hidden = false;
   }
-  private request(action: string, data: object): void {
-    const requestId = crypto.randomUUID(); this.pending = { id: requestId, action }; this.status.textContent = t('Saving...'); this.formStatus.textContent = t('Saving...'); this.error.hidden = this.formError.hidden = true;
+  private request(action: string, data: object, trigger: HTMLButtonElement): void {
+    if (this.pending) return;
+    const requestId = crypto.randomUUID();
+    this.pending = { id: requestId, action, trigger };
+    trigger.setAttribute('aria-busy', 'true');
+    this.status.textContent = t('Saving...');
+    this.formStatus.textContent = '';
+    this.error.hidden = this.formError.hidden = true;
     this.closeDropdowns();
     this.post({ type: 'settings-models', action, requestId, revision: this.state.revision, ...data }); this.busy();
   }
@@ -214,13 +228,19 @@ export class SettingsModels {
       control.disabled = !!this.pending || (!!this.importRequest && !isDismissControl) || !!control.closest('[hidden]');
     }
     if (!this.inputs.get('model')?.value.trim()) this.importSettings.disabled = true;
-    this.refresh.disabled = !!this.pending || !!this.catalogRequest || !!this.state.catalogLoading;
-    this.refresh.classList.toggle('refreshing', !!this.catalogRequest);
-    this.refresh.setAttribute('aria-busy', String(!!this.catalogRequest));
+    this.importSettings.setAttribute('aria-busy', String(!!this.importRequest));
+    const refreshing = !!this.catalogRequest || !!this.state.catalogLoading;
+    this.refresh.disabled = !!this.pending || refreshing;
+    this.refresh.classList.toggle('refreshing', refreshing);
+    this.refresh.setAttribute('aria-busy', String(refreshing));
     this.list.querySelector('.settings-model-plans')?.setAttribute('aria-busy', String(!!this.state.plans?.loading));
     this.form.setAttribute('aria-busy', String(!!this.pending || !!this.importRequest));
-    for (const button of this.list.querySelectorAll('button')) button.disabled = !!this.pending || button.dataset.modelFocus === 'plans:retry' && !!this.state.plans?.loading;
-    this.root.setAttribute('aria-busy', String(!!this.pending));
+    for (const button of this.list.querySelectorAll('button')) {
+      const retry = button.dataset.modelFocus === 'plans:retry';
+      if (retry) button.setAttribute('aria-busy', String(!!this.state.plans?.loading));
+      button.disabled = !!this.pending || retry && !!this.state.plans?.loading;
+    }
+    this.root.setAttribute('aria-busy', String(!!this.pending || refreshing));
   }
   private planLink(label: string, href: string): HTMLAnchorElement | undefined {
     const url = URL.parse(href);
@@ -233,8 +253,8 @@ export class SettingsModels {
   private renderBuiltInEmpty(cell: HTMLTableCellElement): void {
     const content = node('div', undefined, 'settings-model-built-in-empty');
     const plans = this.state.plans;
-    const message = node('p', this.state.catalogError ?? (this.state.catalogLoading && !plans?.catalog ? t('Loading...')
-      : plans ? t('No built-in models available.') : t('No system AI models available. Check your signed-in account and AI subscription.')),
+    const message = node('p', this.state.catalogError ?? (plans
+      ? t('No built-in models available.') : t('No system AI models available. Check your signed-in account and AI subscription.')),
     this.state.catalogError ? 'setting-error' : 'muted');
     message.setAttribute('role', 'status'); content.append(message); cell.append(content);
     this.renderPlans(content);
@@ -250,6 +270,11 @@ export class SettingsModels {
     const all = plans.catalog && this.planLink(t('View all plans'), plans.catalog.url);
     if (all) header.append(all);
     section.append(header); content.append(section);
+    if (plans.loading && !plans.catalog && !plans.failed) {
+      heading.classList.add('refreshing');
+      heading.append(icon('loading'));
+      return;
+    }
     const offers = node('ul');
     for (const plan of plans.catalog?.offers ?? []) {
       const link = this.planLink(plan.name, plan.url);
@@ -258,7 +283,7 @@ export class SettingsModels {
     }
     const hasOffers = !!offers.childElementCount;
     if (plans.failed || !hasOffers) {
-      const status = node('p', plans.loading && !plans.catalog ? t('Loading...') : plans.failed
+      const status = node('p', plans.failed
         ? hasOffers ? t('Unable to refresh AI plans. Showing previous results.') : t('Unable to load AI plans.')
         : t('No AI plans are currently available.'), 'muted');
       status.setAttribute('role', 'status');
@@ -308,7 +333,7 @@ export class SettingsModels {
         else {
           const makeDefault = node('button', t('Set as default'), 'text-button');
           makeDefault.type = 'button'; makeDefault.dataset.modelFocus = match.id + ':default';
-          makeDefault.addEventListener('click', () => this.request('default', { id: match.id }));
+          makeDefault.addEventListener('click', () => this.request('default', { id: match.id }, makeDefault));
           top.append(makeDefault);
         }
       }
@@ -361,9 +386,11 @@ export class SettingsModels {
     this.catalogueStatus.textContent = hasBuiltIns ? this.state.catalogError ?? '' : '';
     this.catalogueStatus.classList.toggle('setting-error', !!this.state.catalogError);
     this.account.hidden = !this.state.systemAvailable || (hasBuiltIns && !listed);
-    this.account.replaceChildren(icon('credit-card'), node('span', listed ? t('Balance and plans') : t('Manage AI account')));
     this.catalogueStatus.parentElement!.hidden = !this.catalogueStatus.textContent;
     this.list.replaceChildren();
+    if (this.state.catalogLoading && !this.state.entries.length) {
+      this.busy(); return;
+    }
     if (!this.state.entries.length && !this.state.systemAvailable) {
       const empty = node('div', undefined, 'settings-card settings-model-empty');
       empty.append(icon('server'), node('h3', t('No models yet')), node('p', t('No models configured. Add a model to start using the Agent.'), 'muted'));
@@ -402,7 +429,7 @@ export class SettingsModels {
     }
     head.append(headings); table.append(head); viewport.append(table); this.list.append(viewport);
     const defaultId = this.state.entries[0]?.id;
-    for (const sourceKind of this.state.systemAvailable && !listed ? ['system', 'third-party'] : ['third-party']) {
+    for (const sourceKind of this.state.systemAvailable && !listed && !this.state.catalogLoading ? ['system', 'third-party'] : ['third-party']) {
       const body = node('tbody'); body.dataset.modelGroup = sourceKind;
       const group = node('tr', undefined, 'settings-model-group'); const heading = node('th'); heading.colSpan = columns.length; heading.scope = 'rowgroup';
       const label = sourceKind === 'system' ? t('Built-in models') : t('Custom models');
@@ -462,11 +489,11 @@ export class SettingsModels {
           result.dataset.modelFocus = `${entry.id}:${glyph}`;
           result.addEventListener('click', () => action(result)); actions.append(result); return result;
         };
-        if (entry.id !== defaultId) button(t('Set as default'), 'star-empty', () => this.request('default', { id: entry.id }));
+        if (entry.id !== defaultId) button(t('Set as default'), 'star-empty', trigger => this.request('default', { id: entry.id }, trigger));
         if (entry.source === 'third-party') {
           button(t('Edit'), 'edit', trigger => this.edit(entry, trigger));
-          const deletion = button(this.confirmation === entry.id ? t('Confirm delete') : t('Delete'), 'trash', () => {
-            if (this.confirmation === entry.id) this.request('delete', { id: entry.id });
+          const deletion = button(this.confirmation === entry.id ? t('Confirm delete') : t('Delete'), 'trash', trigger => {
+            if (this.confirmation === entry.id) this.request('delete', { id: entry.id }, trigger);
             else { this.confirmation = entry.id; this.render(); this.list.querySelector<HTMLButtonElement>(`[data-model-id="${CSS.escape(entry.id)}"] .settings-model-delete`)?.focus(); }
           }, true);
           if (this.confirmation === entry.id) { deletion.append(node('span', t('Confirm delete'))); deletion.classList.add('settings-model-confirm'); }
@@ -507,9 +534,11 @@ export class SettingsModels {
       return true;
     }
     if (message.type === 'settings-models-result' && message.requestId === this.pending?.id) {
-      const action = this.pending!.action; this.pending = undefined;
+      const { action, trigger } = this.pending!;
+      trigger.setAttribute('aria-busy', 'false');
+      this.pending = undefined;
       this.applyState(message.state ?? this.state);
-      if (message.message) { this.fail(message.message); this.status.textContent = this.formStatus.textContent = t('Unable to save model.'); }
+      if (message.message) { this.fail(message.message); this.status.textContent = t('Unable to save model.'); }
       else { this.status.textContent = t('Saved'); if (action === 'save' || action === 'delete') this.dismiss(); }
       return true;
     }

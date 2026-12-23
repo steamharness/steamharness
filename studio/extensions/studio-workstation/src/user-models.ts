@@ -120,8 +120,11 @@ export class UserModels implements vscode.Disposable {
   setConnection(connection: { serverUrl: string; accessToken: string } | undefined): void {
     const identity = connection ? JSON.stringify([connection.serverUrl, connection.accessToken]) : undefined;
     if (identity === this.connectionIdentity) return;
-    this.connectionIdentity = identity; this.clearCatalog(); this.changed('models');
+    this.connectionIdentity = identity; this.clearCatalog();
+    // Invalidate old references immediately, but publish the new reader's
+    // pending state rather than a transient successful, empty catalogue.
     if (this.provider) void this.refreshCatalog().catch(() => undefined);
+    this.changed('models');
   }
   /** One host-wide refresh feeds settings and every runtime using the same snapshot. */
   refreshCatalog(refreshPlans = false): Promise<UserModelCatalog> {
