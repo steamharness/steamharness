@@ -13,6 +13,7 @@ export interface ChatSummary {
   protected?: boolean; revision?: number;
   id: string; title: string; updatedAt: number; pinnedAt: number; im: boolean;
   status?: 'waiting' | 'running' | 'background' | 'failed' | 'success' | 'aborted' | 'timed_out' | 'interrupted'; executingUri?: string;
+  workdir?: string;
 }
 
 export function compareWorkbenchHistory(a: ChatSummary, b: ChatSummary): number {
@@ -123,6 +124,7 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
            OR coalesce(json_array_length(record,'$.state.draft.references'),0)>0 OR coalesce(json_array_length(record,'$.queue'),0)>0
            OR coalesce(json_extract(record,'$.state.agent.backgroundCount'),0)>0 OR json_extract(record,'$.state.agentOwnerId') IS NOT NULL) AS protected, json_extract(record,'$.state.pinnedAt') AS pinned,
           json_extract(record,'$.state.updatedAt') AS updated, json_extract(record,'$.state.createdAt') AS created,
+          json_extract(record,'$.state.workdir') AS workdir,
           json_extract(record,'$.messages[#-1].value.status') AS status,
           json_type(record,'$.messages[#-1].value.pendingInput') AS pending,
           json_extract(record,'$.state.agent.backgroundCount') AS background
@@ -136,9 +138,12 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           // Stored 'running' alone can be left over from a closed process. Only a live lease proves activity.
           const terminal = row.status === 'failed' || workflow && (row.status === 'success' || row.status === 'aborted'
             || row.status === 'timed_out' || row.status === 'interrupted') ? row.status : undefined;
+          const workdir = typeof row.workdir === 'string' && path.isAbsolute(row.workdir)
+            ? row.workdir : instanceId ? copies[0].directory : undefined;
           return [{ ...(row.revision ? { revision: Number(row.revision) } : {}),
             ...(row.protected || workflow && (!terminal || row.submitting === 'object') ? { protected: true } : {}), id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
             pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,
+            ...(workdir ? { workdir } : {}),
             status: active?.waiting || row.pending === 'object' ? 'waiting' : active ? Number(row.background) > 0 ? 'background' : 'running'
               : terminal }];
         }).sort(compareWorkbenchHistory);
