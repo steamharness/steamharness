@@ -375,7 +375,8 @@ async function checkProjectToggle(page, project, activeChat) {
 }
 
 async function checkProjectAlignment(page) {
-  const positions = await page.locator('.lp-chat-tree').evaluate(tree => {
+  const tree = page.locator('.lp-chat-tree');
+  const positions = await tree.evaluate(tree => {
     const left = tree.getBoundingClientRect().left;
     return ['pinned-chats', 'pinned', 'projects', 'recent'].map(section => {
       const list = tree.querySelector('.lp-index-' + section + ' > .lp-index-list');
@@ -385,6 +386,7 @@ async function checkProjectAlignment(page) {
   });
   assert.ok(positions.every(group => group.length > 0), 'all four sections contain top-level rows');
   assert.ok(positions.flat().every(left => left === 6), 'project and history icons must share the same left edge: ' + JSON.stringify(positions));
+  assert.equal(await tree.locator(':is(.lp-index-pinned,.lp-index-projects) .lp-purpose').count(),0,'live and cached project rows omit type labels');
 }
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
@@ -468,6 +470,8 @@ try {
       const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
       const selected=page.locator('.lp-index-projects .lp-index-row[aria-current=page]').filter({hasText:'files'});
       await selected.waitFor();
+      await page.locator('.lp-index-projects [data-kind=kanban]').waitFor();
+      assert.equal(await page.locator('.lp-index-projects .lp-purpose').count(),0,'folders and boards omit type labels too');
       const baseline=(await selected.boundingBox()).y;
       for(const legacy of [false,true]){
         await page.evaluate(legacy=>beginRestart(legacy),legacy);
