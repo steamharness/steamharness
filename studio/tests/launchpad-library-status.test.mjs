@@ -35,6 +35,31 @@ function fixture(t, language = 'en', actions = {}) {
 }
 
 for (const language of ['en', 'zh-cn']) {
+  test(`Store updates publish a count and filter only eligible installations (${language})`, async t => {
+    const updates = new Map(), counts = [];
+    const f = fixture(t, language, {
+      readStoreUpdate: project => Promise.resolve(updates.get(project.uri)),
+      storeUpdateCountChanged: count => counts.push(count),
+    });
+    const installed = f.project('installed', { name: 'Installed', distribution: 'download', storeImported: true, version: '1.0.0' });
+    const source = f.project('source', { name: 'Source', distribution: 'source', storeImported: true, version: '1.0.0' });
+    const missing = f.project('missing', { name: 'Missing', distribution: 'download', storeImported: true, version: '1.0.0', missing: true });
+    updates.set(installed.uri, '1.1.0');
+    f.library.update([installed, source, missing], [], true, 'account');
+    f.library.setVisible(true);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(counts.at(-1), 1);
+    const updateFilter = f.library.element.querySelector('[data-id="updates"]');
+    assert.equal(updateFilter.hidden, false);
+    f.library.showUpdates();
+    assert.deepEqual([...f.library.element.querySelectorAll('.lp-library-card .lp-project-name')].map(node => node.textContent), ['Installed']);
+    updates.delete(installed.uri);
+    f.library.update([installed, source, missing], [], true, 'account');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(counts.at(-1), 0);
+    assert.equal(updateFilter.hidden, true);
+  });
+
   test(`library layouts share the same copies, full paths and filters (${language})`, t => {
     assert.deepEqual(inventory.launchpadLibrary.layouts, ['cards', 'list']);
     const saved = [];
