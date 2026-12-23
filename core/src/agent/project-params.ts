@@ -82,6 +82,7 @@ export function createAgentProjectParams(options: AgentProjectOptions = {}): Bot
             { value: "high", label: "High" },
             { value: "xhigh", label: "Extra high" },
             { value: "max", label: "Max", description: "仅部分模型支持。" },
+            { value: "persistent", label: "Persistent", description: "GPT-6.3 Astra · OpenAI Responses · 24 h" },
           ],
         },
       ],

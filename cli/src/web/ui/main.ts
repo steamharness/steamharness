@@ -682,6 +682,16 @@ function initialize(): void {
   }
 
   function updateFields(): void {
+    // During a run the resolver is paused. The host snapshot contains only
+    // model ids here, including the admin's current Persistent opt-outs.
+    const model = fields.get('model')?.field;
+    if (model?.userPersistentModels && (state?.running || !parametersReady || !currentParameters().paramResolver?.enabled)) {
+      const selected = projectParamEffectiveValue(model, values().model);
+      const visible = typeof selected === 'string' && model.userPersistentModels.includes(selected);
+      const effort = paramStates.effort;
+      paramStates.effort = { ...effort, options: { ...effort?.options, persistent: { ...effort?.options?.persistent, visible } } };
+      if (!visible && values().effort === 'persistent') values().effort = 'high';
+    }
     for (const [name, view] of fields) {
       const patch = paramStates[name];
       view.root.hidden = patch?.visible === false;

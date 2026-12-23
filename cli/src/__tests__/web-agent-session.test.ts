@@ -1448,7 +1448,8 @@ it('restores fork history and its source when the fork receipt was lost before c
   await f.finish();
 });
 
-it.each(['live', 'reopened', 'missing context', 'owner busy'])('changes fork effort through its own configuration without retiring the owner (%s)', async state => {
+it.each(['live', 'reopened', 'missing context', 'owner busy', 'persistent'])('changes fork effort through its own configuration without retiring the owner (%s)', async state => {
+  const effort = state === 'persistent' ? 'persistent' : 'xhigh';
   const reopened = state === 'reopened';
   const f = fixture();
   f.controller.project.fields.push({ name: 'effort', flag: '--effort', type: 'string', defaultValue: 'high' });
@@ -1484,25 +1485,25 @@ it.each(['live', 'reopened', 'missing context', 'owner busy'])('changes fork eff
     }
     return { requestId: command.requestId, conversationId: command.targetId!, status: 'accepted' };
   });
-  const sending = controller.send({ text: 'Continue here', params: { model: 'one', effort: 'xhigh' }, attachments: [] }, fork, false, 'fork-effort');
+  const sending = controller.send({ text: 'Continue here', params: { model: 'one', effort }, attachments: [] }, fork, false, 'fork-effort');
   if (reopened) {
     await vi.waitFor(() => expect(f.runs).toHaveLength(2));
     const replay = vi.mocked(f.runtime.run).mock.calls[1][0];
     expect(replay).toMatchObject({ conversationId: owner.id, resumeAgent: true });
     const command = replay.agentCommands![0].command;
-    expect(command).toMatchObject({ type: 'configure', targetId: 679, effort: 'xhigh', expectedVersion: 0 });
+    expect(command).toMatchObject({ type: 'configure', targetId: 679, effort, expectedVersion: 0 });
     frame = { ...frame, ownerId: 'reconnected', revision: 1, receipts: [{ requestId: command.requestId, conversationId: 679, status: 'accepted' }],
-      contexts: frame.contexts.map(context => context.conversationId === 679 ? { ...context, configuration: { ...context.configuration, version: 1, effort: 'xhigh' } } : context) };
+      contexts: frame.contexts.map(context => context.conversationId === 679 ? { ...context, configuration: { ...context.configuration, version: 1, effort } } : context) };
     f.emit(frame);
   }
   await sending;
   expect(owner.agentParameters).toEqual(committed);
   expect(owner.agent!.configuration.effort).toBe('high');
-  expect(owner.agent!.contexts.find(context => context.conversationId === 679)!.configuration.effort).toBe('xhigh');
+  expect(owner.agent!.contexts.find(context => context.conversationId === 679)!.configuration.effort).toBe(effort);
   expect(f.runtime.cancel).not.toHaveBeenCalled();
   expect(f.runtime.agentControl).toHaveBeenLastCalledWith(owner.activeRunId,
     { type: 'submit', targetId: 679, requestId: 'fork-effort', prompt: 'Continue here', mode: 'followUp' }, fork.id, []);
-  await controller.send({ text: 'Continue again', params: { model: 'one', effort: 'xhigh' }, attachments: [] }, fork);
+  await controller.send({ text: 'Continue again', params: { model: 'one', effort }, attachments: [] }, fork);
   expect(vi.mocked(f.runtime.agentControl!).mock.calls.filter(([, command]) => command.type === 'configure')).toHaveLength(reopened ? 0 : 1);
   await controller.send({ text: 'Return to high', params: { model: 'one', effort: 'high' }, attachments: [] }, fork);
   expect(vi.mocked(f.runtime.agentControl!).mock.calls.filter(([, command]) => command.type === 'configure')).toHaveLength(reopened ? 1 : 2);

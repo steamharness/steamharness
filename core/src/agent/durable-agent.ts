@@ -8,7 +8,7 @@ import { BACKGROUND_CONTEXT, awaitWithContext, type Context } from "@earendil-wo
 import { copyJson, type JsonValue } from "@earendil-works/chord";
 import { applyImmutable } from "@earendil-works/chord/delta";
 import {
-  Harness, MemoryStorage, ToolTask, GenerationTask, CompactionTask, LiveDoc, ConversationBusy, ROOT_CONVERSATION_ID, createRegistry, defineDoc, defineDocFamily,
+  Harness, MemoryStorage, ToolTask, GenerationTask, CompactionTask, LiveDoc, ProviderDoc, ConversationBusy, ROOT_CONVERSATION_ID, createRegistry, defineDoc, defineDocFamily,
   defineExtension, hook, section, watchEvents,
   type AgentEvent as DurableEvent, type AgentEventStream, type Conversation,
   type EntryRecord, type JsonObject, type Storage, type ToolRegistration, type HookApi,
@@ -22,6 +22,7 @@ import { declarationsEqual, getCurrentTools, toToolDeclaration } from "@earendil
 import { HarnessError } from "../workflow/errors";
 import type { AgentAskResume, AgentContextUsage, AgentWebSearch } from "./types";
 import type { AgentSearchMessage, AgentSearchStreamOptions } from "./web-search";
+import { isPersistent, supportsPersistentModel, unsupportedPersistent, type PersistentTurn } from "./persistent-reasoning";
 import { AGENT_SEARCH_RESUME_PROMPT } from "./web-search";
 import { AgentCompactionResponseError, DEFAULT_AGENT_COMPACTION_SETTINGS, estimateAgentContextTokens, readAgentContextUsage,
   findCompactionSplitIndex, shouldCompactAgent, summarizeAgentMessages, type AgentCompactionSettings } from "./compaction";
@@ -34,6 +35,7 @@ import { createAssistantErrorMessage, normalizeAssistantError, observeProviderTh
 import { AGENT_PROVIDER_MAX_RETRIES, providerRetryDelay, retryAgentConfigurationAccess } from "./provider-retry";
 import { agentSleepResult, agentSleepSeconds, waitForAgentSleep } from "./tools";
 import { withEnvironmentByteReads } from "./environment-read";
+import { localShellGuidance } from "./local-shell";
 import type { AgentSessionCommand, AgentSessionOptions, AgentSessionReceipt, AgentSessionSnapshot } from "./session-types";
 import { AgentRoleDoc } from "./subagents";
 import { BUILTIN_AGENT_SKILLS_PROMPT } from "./builtin-skills";
@@ -48,6 +50,12 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
+// The first placed input remains stable across tool calls, steering, retries
+// and owner restarts. A new submission or fork must get its own deadline.
+const PersistentDoc = defineDoc({
+  kind: "project.agent.persistent", version: 1, scope: "conversation", history: "latest", fork: "initial",
+  initial: () => ({ turn: "", deadline: null as JsonObject | null }),
+});
 const RunDoc = defineDocFamily({
   kind: "project.agent.run", version: 1, scope: "conversation", history: "latest", fork: "initial", family: true,
   initial: () => ({ cutoff: 0, initialized: false as boolean, approvals: {} as JsonObject, usage: {} as JsonObject,
@@ -110,7 +118,7 @@ export class DurableAgent {
   private session?: DurableAgentSession;
   private commandReady = deferred();
   private prompting = false;
-  private readonly modelAttempts = new Map<string, string>();
+  private readonly modelAttempts = new Map<string, { id: string; conversationId: ConversationId }>();
   private rootModelSessionId?: string;
   private readonly registry = createRegistry();
   private readonly listeners = new Set<(event: AgentEvent) => void | Promise<void>>();
@@ -514,10 +522,10 @@ export class DurableAgent {
           if (exhausted) throw new HarnessError({ type: "execution", message: exhausted });
           this.attemptId = `${api.taskId}:${randomUUID()}`;
           if (this.options.session) {
-            const { ProviderDoc } = await import("@earendil-works/pi-durable");
             const identity = await harness.snapshot(ProviderDoc, root.id, context);
-            if (identity?.sessionId) this.modelAttempts.set(identity.sessionId, this.attemptId);
-            if (root.id === this.root!.id) this.rootModelSessionId = identity?.sessionId;
+            const sessionId = identity?.sessionId ?? await root.commit(async tx => (await tx.doc(ProviderDoc, root.id)).sessionId, context);
+            this.modelAttempts.set(sessionId, { id: this.attemptId, conversationId: root.id });
+            if (root.id === this.root!.id) this.rootModelSessionId = sessionId;
           }
           const partials = history.entries.filter(entry => entry.byTaskId === api.taskId &&
             entry.model?.[0]?.role === "assistant" && ["aborted", "error"].includes(entry.model[0].stopReason) &&
@@ -620,13 +628,17 @@ export class DurableAgent {
               }
             }
           }
+          // Match the current request's tools. A resumed session may run on a
+          // different host, so don't journal the local shell with the persona.
+          const shellGuidance = this.options.session?.environment ? undefined : localShellGuidance(current);
           const instanceGuidance = this.options.instanceGuidance;
-          if (instanceGuidance) {
+          if (instanceGuidance || shellGuidance) {
             const firstMessage = messages.findIndex(message => message.role !== "system");
             const index = firstMessage < 0 ? messages.length : firstMessage;
-            messages = [...messages.slice(0, index), { role: "system", content: instanceGuidance, timestamp: Date.now() }, ...messages.slice(index)];
+            messages = [...messages.slice(0, index), { role: "system", content: instanceGuidance ?? "", timestamp: Date.now(),
+              ...(shellGuidance && { sections: { "workflow-local-shell": shellGuidance } }) }, ...messages.slice(index)];
           }
-          if (replaced || toolsChanged || recalled || instanceGuidance) return { messages };
+          if (replaced || toolsChanged || recalled || instanceGuidance || shellGuidance) return { messages };
         },
       }), hook(ToolTask, {
         beforeTool: async (call, api, callContext) => {
@@ -893,6 +905,8 @@ export class DurableAgent {
     let last: AssistantMessage | undefined;
     let total: Usage | undefined;
     const complete = async (...request: Parameters<Models["completeSimple"]>): Promise<AssistantMessage> => {
+      // Compaction is a separate summarization request, never a new Persistent task.
+      if (isPersistent(request[2]?.reasoning)) request[2] = { ...request[2], reasoning: "medium" };
       try { return normalizeAssistantError(await this.models.completeSimple(...request), request[2]?.signal); }
       catch (cause) { return createAssistantErrorMessage(request[0], cause, request[2]?.signal); }
     };
@@ -944,20 +958,44 @@ export class DurableAgent {
     return { ...last!, content: [{ type: "text", text: summary }], usage: total! };
   }
 
+  private async persistentTurn(conversationId: ConversationId, model: Model<Api>): Promise<PersistentTurn> {
+    const input = (await this.harness!.snapshot(LiveDoc, conversationId, context))?.run?.inputs[0];
+    if (input === undefined) throw new Error("Persistent reasoning requires an active input.");
+    const id = JSON.stringify([conversationId, input, model.provider, model.id]);
+    const state = await this.harness!.snapshot(PersistentDoc, conversationId, context);
+    return {
+      id,
+      ...(state?.turn === id && state.deadline && { deadline: json(state.deadline) as JsonObject }),
+      rememberDeadline: async deadline => {
+        try {
+          await this.harness!.commit(async tx => {
+            const saved = await tx.doc(PersistentDoc, conversationId);
+            saved.turn = id;
+            saved.deadline = json(deadline) as JsonObject;
+          }, context);
+        } catch (cause) { this.fail(cause); throw cause; }
+      },
+    };
+  }
+
   private streamModel(...args: Parameters<Models["streamSimple"]>): ReturnType<Models["streamSimple"]> {
     if (this.fatalFailure !== undefined) throw this.fatalFailure;
     const startedAt = Date.now();
     const stream = createAssistantMessageEventStream();
     const requestId = this.activeRequest;
-    const recordId = this.options.session ? this.modelAttempts.get(args[2]?.sessionId ?? "") ?? `aux:${randomUUID()}` : this.attemptId;
+    const attempt = this.modelAttempts.get(args[2]?.sessionId ?? "");
+    const recordId = this.options.session ? attempt?.id ?? `aux:${randomUUID()}` : this.attemptId;
     void (async () => {
       let partial: AssistantMessage | undefined;
       const interrupted = (cause: unknown) => createAssistantErrorMessage(args[0], cause, args[2]?.signal, partial);
       try {
         let message: AssistantMessage | undefined;
         const observed = observeProviderThrottle(args[0].api, args[2]);
+        const persistent = isPersistent(args[2]?.reasoning);
+        if (persistent && !supportsPersistentModel(args[0])) throw unsupportedPersistent();
+        const persistentTurn = persistent ? await this.persistentTurn(attempt?.conversationId ?? this.root!.id, args[0]) : undefined;
         try {
-          const source = this.models.streamSimple(args[0], args[1], { ...observed.options,
+          const source = this.models.streamSimple(args[0], args[1], { ...observed.options, persistentTurn,
             onAgentWebSearch: async (search: AgentWebSearch) => {
               if (!this.options.session || args[2]?.sessionId === this.rootModelSessionId) {
                 try { await this.emitWebSearch(search); }

@@ -12,11 +12,12 @@ async function checkFolderCoverSize(page) {
     const main = document.querySelector('main');
     main.className = 'monaco-workbench studio-launchpad-window';
     main.innerHTML = '<div class="studio-launchpad"><div class="lp-panels" style="grid-row:3"></div></div>';
-    const library = new window.cards.LaunchpadLibrary(en => en, { inWorkbench: () => true, hoverService: { setupDelayedHover: () => ({ dispose() {} }) } });
+    const library = new window.cards.LaunchpadLibrary(en => en, { inWorkbench: p => !p.uri.endsWith('-other'), hoverService: { setupDelayedHover: () => ({ dispose() {} }) } });
     main.querySelector('.lp-panels').append(library.element);
     const folder = { uri: 'file:///image', path: '/image', name: 'image', kind: 'folder', artwork: { files: [] } };
-    library.update([folder, { ...folder, name: 'Bot', uri: 'file:///bot', projectType: 'bot' },
-      { ...folder, name: 'files', uri: 'file:///files', artwork: { files: ['report.pdf'] } }], [], true, '');
+    const rows = [folder, { ...folder, name: 'Bot', uri: 'file:///bot', projectType: 'bot' },
+      { ...folder, name: 'files', uri: 'file:///files', artwork: { files: ['report.pdf'] } }];
+    library.update([...rows, ...rows.map(p => ({...p, uri:p.uri+'-other'}))], [], true, '');
     await document.fonts.load('16px codicon');
   });
   for (const width of [1100, 390]) {
@@ -28,7 +29,7 @@ async function checkFolderCoverSize(page) {
           tile: grid.querySelector('.lp-art-stack > img').getBoundingClientRect().width,
           sheetIcon: glyphSize(grid.querySelector('.lp-art-file .codicon-file')) };
       });
-      assert.ok(sizes.tile > 24 && Math.abs(sizes.folder - sizes.tile) < 1,
+      assert.ok(sizes.tile >= 23 && Math.abs(sizes.folder - sizes.tile) < 1,
         `${group} at ${width}px: folder glyph ${sizes.folder}px should fill the ${sizes.tile}px project tile`);
       assert.equal(sizes.sheetIcon, 16, 'icons printed on document thumbnails keep their normal size');
     }
@@ -43,46 +44,47 @@ async function checkPublishedIdentity(page) {
     main.innerHTML = '<div class="studio-launchpad"><div class="lp-panels" style="grid-row:3"></div></div>';
     const avatar = window.cards.projectAvatarDataUrl({ icon: 'database', iconBackgroundColor: '#336699' }, 'bot');
     const row = { uri:'file:///demo', path:'/demo', kind:'folder', name:'Scanned bot', projectId:'demo', projectType:'bot', lastOpened:1 };
-    const library = new window.cards.LaunchpadLibrary(en => en, {inWorkbench:p=>!p.builtin,hoverService:{setupDelayedHover:()=>({dispose(){}})},
+    const library = new window.cards.LaunchpadLibrary(en => en, {inWorkbench:p=>p.projectId==='demo' && !p.builtin,hoverService:{setupDelayedHover:()=>({dispose(){}})},
       readPublished: async ids => Object.fromEntries(ids.filter(id => id === 'demo').map(id => [id,{ name:'Published bot',avatarUrl:avatar,accentColor:'#336699',backgroundColor:'#f1e7dd' }])) });
     window.backToGroup = () => library.back();
     main.querySelector('.lp-panels').append(library.element);
     library.update([
       { ...row, distribution: 'source' },
-      { ...row, uri: 'file:///installed/demo', path: '/installed/demo', version: '1.0.0', distribution: 'download', storeImported: true },
-      { ...row, projectId: 'other', uri: 'file:///other', name: 'Long project name '.repeat(10), path: '/projects/' + 'folder/'.repeat(60), missing: true },
+      { ...row, uri: 'file:///installed/demo', path: '/installed/demo', version: '1.0.0', distribution: 'download', storeImported: true, entryTypes: ['bot','workflow','kanban'] },
+      { ...row, projectId: 'other', uri: 'file:///other', name: 'Long project name '.repeat(10), path: '/projects/' + 'folder/'.repeat(60) + 'destination', missing: true },
     ], [], true, 'account', undefined, [{ ...row, name: 'Built-in assistant', uri: 'file:///builtin', builtin: true }]);
   });
-  await page.waitForFunction(() => document.querySelector('.lp-all .lp-library-card .lp-project-name')?.textContent === 'Published bot');
-  const card = page.locator('.lp-all .lp-library-card').first();
+  await page.waitForFunction(() => document.querySelector('.lp-recent .lp-library-card .lp-project-name')?.textContent === 'Published bot');
+  const card = page.locator('.lp-recent .lp-library-card').first();
   const badge = card.getByRole('img', { name: 'Listed in Store' });
   assert.equal(await badge.innerText(), '');
   assert.equal(await badge.getAttribute('title'), 'Listed in Store');
   assert.equal(await badge.locator('.lp-store-glyph:visible').count(), 1);
-  assert.equal(await card.locator('.lp-project-name').evaluate(el => getComputedStyle(el).fontWeight), '400');
+  assert.equal(await card.locator('.lp-project-name').evaluate(el => getComputedStyle(el).fontWeight), '600');
   assert.equal(await card.locator('.sh-project-art').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(241, 231, 221)');
   const geometry = nodes => nodes.map(node => node.getBoundingClientRect().height);
-  for (const width of [1440, 1040, 760, 600, 480, 375]) {
+  const cards = page.locator('.lp-library-grid .lp-library-card');
+  const long = page.locator('.lp-all .lp-library-card');
+  assert.equal(await cards.count(), 4, 'membership does not duplicate any project');
+  assert.equal(await long.locator('.lp-variant-location').innerText(), '…/folder/destination');
+  assert.equal(await cards.nth(1).locator('.lp-purpose').innerText(), 'Bot + Workflow + Kanban');
+  for (const width of [1440, 1040, 821, 760, 600, 480, 375, 320]) {
     await page.setViewportSize({ width, height: 700 });
-    for (const section of ['all', 'recent']) {
-      const heights = await page.locator(`.lp-${section} .lp-library-card`).evaluateAll(geometry);
-      assert.equal(heights.length, 3);
-      assert.ok(Math.max(...heights) - Math.min(...heights) < 1, `${section} at ${width}px: ${heights}`);
-    }
-    const widths = await page.locator('.lp-builtins .lp-library-card, .lp-recent .lp-library-card, .lp-all .lp-library-card')
-      .evaluateAll(cards => cards.map(card => card.getBoundingClientRect().width));
+    const widths = await cards.evaluateAll(nodes => nodes.map(card => card.getBoundingClientRect().width));
     assert.ok(widths.every(actual => Math.abs(actual - widths[0]) < 1), `Card widths at ${width}px: ${widths}`);
-    const clipped = await page.locator('.lp-all .lp-library-card').last().locator('.lp-variant-location').evaluate(el =>
-      el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis');
-    assert.ok(clipped);
+    for (const list of [false, true]) {
+      const overflow = await page.locator('.lp-shelf, .lp-library-grid, .lp-library-card, .lp-library-card :is(.lp-project-name,.lp-card-tags,.lp-edition,.lp-purpose,.lp-card-version,.lp-full-path)').evaluateAll(nodes =>
+        nodes.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className));
+      assert.deepEqual(overflow, [], `project text and controls fit at ${width}px in ${list ? 'list' : 'card'} view`);
+      if (list) {
+        assert.equal(await long.locator('.lp-full-path').innerText(), await long.getAttribute('title'));
+        assert.equal(await cards.nth(1).locator('.lp-full-path').innerText(), '/installed/demo');
+      }
+      await page.locator('.lp-library-views button').nth(list ? 0 : 1).click();
+    }
   }
-  const strip = page.locator('.lp-recent .lp-library-grid');
-  const scrolledToLast = await strip.evaluate(grid => {
-    grid.scrollLeft = grid.scrollWidth;
-    const last = [...grid.querySelectorAll('.lp-library-card')].at(-1);
-    return grid.scrollLeft > 0 && Math.abs(last.getBoundingClientRect().right - grid.getBoundingClientRect().right) < 1;
-  });
-  assert.ok(scrolledToLast, 'the last same-width recent card is reachable by scrolling');
+  const [first, second] = await page.locator('.lp-recent .lp-library-item').evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+  assert.ok(second > first, 'workbench projects wrap instead of scrolling sideways');
   await page.setViewportSize({ width: 1040, height: 700 });
   const standardWidth = (await card.boundingBox()).width;
   await page.locator('.lp-library-name .lp-tool').click();

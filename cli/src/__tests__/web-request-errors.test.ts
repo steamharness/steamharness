@@ -137,6 +137,25 @@ it('describes the last failure separately from the total number of attempts and 
   expect(root.querySelector('.request-error-attempts')).toBeNull();
 });
 
+it.each(['en', 'zh-CN'] as const)('explains a rejected hosted clock without blaming attachments in %s', language => {
+  initI18n({ preference: language });
+  const root = document.createElement('div');
+  for (const detail of [{ message: 'Unsupported tool type: clock', type: 'invalid_request_error' },
+    { code: 'PERSISTENT_CLOCK_UNSUPPORTED' }]) {
+    renderRequestError(root, 'workflow-system-example:9 API error (400): ' + JSON.stringify(detail));
+    expect(root.querySelector('.request-error-summary')?.textContent).toBe(language === 'en' ? 'Persistent reasoning unavailable' : '持续推理（Persistent）不可用');
+    expect(root.querySelector('.request-error-hint')?.textContent).toMatch(/clock.*Max/);
+  }
+  for (const failure of ['API error (400): {"code":"PERSISTENT_REASONING_UNSUPPORTED"}',
+    'Persistent reasoning requires GPT-6.3 Astra on an OpenAI Responses endpoint that supports the hosted clock.',
+    'workflow-system-example:9 API error (403): {"code":"PERSISTENT_REASONING_UNSUPPORTED"}']) {
+    renderRequestError(root, failure);
+    expect(root.querySelector('.request-error-hint')?.textContent).toContain('OpenAI Responses');
+  }
+  renderRequestError(root, 'workflow-system-example:9 API error (400): 400 status code (no body)');
+  expect(root.querySelector('.request-error-summary')?.textContent).not.toContain('Persistent');
+});
+
 it('does not leak credentials through unclassified text, URLs or nested diagnostics', () => {
   const root = document.createElement('div');
   for (const raw of [

@@ -292,6 +292,48 @@ test('model throttling forwards only a validated retry delay and a safe error co
   }
 });
 
+test('the model relay distinguishes an unsupported clock from generic 400 responses without forwarding private details', async t => {
+  const f = fixture(t);
+  const model = 'gpt-6.3-astra';
+  let status = 400, rejection = {}, posts = 0;
+  const relay = await projectAccess({ ...f, target, trustedBuiltin: true, current: async () => true, fetcher: async url => {
+    if (url.pathname === '/api/ai/catalog') return Response.json({ errCode: 0, data: { credentials: [{
+      id: 'plan', providerType: 'openai-responses', models: [model], proxyPath: '/api/ai/proxy/v1', credentialToken: 'private-token',
+    }] } });
+    posts++;
+    return Response.json(rejection, { status, headers: { 'x-private': 'private-header' } });
+  } });
+  const [, ai] = relay.auth(undefined, connection);
+  const [record] = (await (await request(ai.serverUrl + '/api/ai/catalog', ai.accessToken)).json()).data.credentials;
+  const send = (persistent = true) => fetch(ai.serverUrl + record.proxyPath + '/responses', { method: 'POST',
+    headers: { authorization: 'Bearer ' + record.credentialToken, 'content-type': 'application/json' },
+    body: JSON.stringify({ model, reasoning: persistent ? { experimental: { persistent: { deadline: '24h' } } } : { effort: 'max' } }),
+  });
+  t.after(() => mod.exports.configureLocalization({}, 'en'));
+  for (const zh of [true, false]) {
+    mod.exports.configureLocalization(zh ? chinese : {}, zh ? 'zh-CN' : 'en');
+    rejection = { error: { type: 'invalid_request_error', message: 'Unsupported tool type: clock', details: 'private-endpoint' } };
+    const response = await send();
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('x-private'), null);
+    const result = await response.json();
+    assert.equal(result.error.code, 'PERSISTENT_CLOCK_UNSUPPORTED');
+    assert.match(result.error.message, zh ? /托管 clock/ : /hosted clock/);
+    assert.doesNotMatch(JSON.stringify(result), /private-|invalid_request_error/);
+    assert.equal(await (await send(false)).text(), '');
+  }
+  for (const message of ['Unsupported tool type: read', 'invalid input', 'Unsupported tool type: clock (private)', 'private'.repeat(2048)]) {
+    rejection = { error: { message } };
+    assert.equal(await (await send()).text(), '');
+  }
+  status = 403;
+  rejection = { errCode: 403, data: { code: 'PERSISTENT_REASONING_UNSUPPORTED' }, errMessage: 'private-message' };
+  const denied = await send();
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).error.code, 'PERSISTENT_REASONING_UNSUPPORTED');
+  assert.equal(posts, 9);
+});
+
 test('model quota windows survive the relay in both languages without leaking provider text',async t=>{
   const f=fixture(t);
   let body;

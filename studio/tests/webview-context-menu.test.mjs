@@ -4,6 +4,7 @@ import { build } from 'esbuild';
 import { runInNewContext } from 'node:vm';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
+import { verifyMarkdownContextMenu } from '../scripts/release/desktop.mjs';
 
 const require = createRequire(import.meta.url);
 const compile = async entry => (await build({ entryPoints: [`extensions/studio-workstation/${entry}.ts`], bundle: true,
@@ -150,6 +151,18 @@ test('webview menu commands are declared, and object actions are localized and h
   const [manifest, en, zh] = await Promise.all(['package.json', 'package.nls.json', 'package.nls.zh-cn.json'].map(async file => JSON.parse(await readFile(new URL(file, root), 'utf8'))));
   const declared = new Set(manifest.contributes.commands.map(command => command.command));
   const webviewMenus = manifest.contributes.menus['webview/context'];
+  const inventory = JSON.parse(await readFile(new URL('../config/capabilities.json', import.meta.url), 'utf8'));
+  const actions = load(await compile('src/webview-context-menu-types')).markdownMenuActions;
+  assert.deepEqual(Array.from(actions), inventory.markdownContextMenu);
+  verifyMarkdownContextMenu(inventory, manifest);
+  const incomplete = structuredClone(manifest);
+  incomplete.contributes.menus['webview/context'] = webviewMenus.filter(item => item.command !== 'studio.context.copyPath');
+  assert.throws(() => verifyMarkdownContextMenu(inventory, incomplete), /studio.context.copyPath/);
+  for (const action of actions) {
+    assert.ok(webviewMenus.some(entry => entry.command === `studio.context.${action}` && entry.when.includes(`studioContextAction_${action}`)));
+    assert.match(zh[`context.${action}`], /\p{Script=Han}/u);
+    assert.doesNotMatch(en[`context.${action}`], /\p{Script=Han}/u);
+  }
   assert.deepEqual(webviewMenus.map(item => item.command).filter(command => !declared.has(command)), []);
   for (const command of manifest.contributes.commands.filter(command => command.command.startsWith('studio.context.'))) {
     const key = command.title.slice(1, -1); assert.ok(en[key]); assert.ok(zh[key]);

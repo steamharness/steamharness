@@ -58,6 +58,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return {groups:targets.filter(item=>!blocked.includes(item)).map(({uri,projectId,entryId='main'})=>({key:uri+'#'+entryId,uris:[uri],projectId,entryId,sessions:[]})),blocked};
     }
     if(id==='studio.internalListBotChats'||id==='studio.internalListProjectRuns'){
+    if (window.replacing && id==='studio.internalListBotChats') {
+      window.protectedChats=ids;
+      return {groups:[],blocked:targets};
+    }
     if (window.holdCatalogue) await new Promise(resolve => window.releaseCatalogue=resolve);
     const workflow=id==='studio.internalListProjectRuns';
     (workflow?workflowRequests:requests).push(targets);
@@ -91,6 +95,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     try{return await previewChat(request,'browser');}finally{registration.dispose();}
   };
   window.failPage=uri=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},pages.get(uri).request,'failed');
+  window.storePhase=(uri,phase)=>CommandsRegistry.getCommand('studio.internalStoreProjectUpgradeChanged').handler({},uri,phase?{phase,version:'1.1.0'}:null);
+  window.closePage=request=>CommandsRegistry.getCommand('studio.internalBotChatFailed').handler({},request,'closed');
   window.failProjectRunPage=uri=>CommandsRegistry.getCommand('studio.internalProjectRunFailed').handler({},workflowPages.get(uri).request,'failed');
   window.refreshChats=()=>view.refreshLibraryActivity();
   services.set(IContextKeyService,{createScoped:()=>({
@@ -224,6 +230,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     window.switchScope=()=>view.update({...live,account:undefined,workbenchScope:'another-scope',libraryLoading:true});
   };
   window.pinFromBot=(id,pinned)=>{groups.flatMap(g=>g.sessions).find(chat=>chat.id===id).pinnedAt=pinned?Date.now():0;view.refreshLibraryActivity();};
+  window.reviewerStatus=status=>{groups[1].sessions[0].status=status;view.refreshLibraryActivity();};
   window.runningId=first;
   document.body.append(view.element);
   view.update(document.documentElement.lang==='en'?{...state,recent:[],builtinProjects:[]}:state);
@@ -330,6 +337,43 @@ async function checkHistorySelection(rail, selected, other) {
   assert.equal(await rail.locator('.lp-chat-link[aria-current=true], .lp-index-row[aria-current=page]').count(),1);
 }
 
+async function checkRecentRow(row, title) {
+  await row.waitFor();
+  assert.deepEqual(await row.evaluate(link => ({
+    icon: link.firstElementChild?.matches('img,.codicon'),
+    children: link.childElementCount,
+    title: link.textContent,
+    wrap: getComputedStyle(link.querySelector('.lp-chat-text > span')).whiteSpace,
+  })), {icon:true, children:2, title, wrap:'nowrap'});
+}
+
+async function checkProjectToggle(page, project, activeChat) {
+  const button = await project.elementHandle();
+  const runningChat = await activeChat.elementHandle();
+  const name = project.locator('.lp-project-name');
+  await name.hover({position:{x:10,y:8}});
+  assert.equal(await button.evaluate(row=>getComputedStyle(row.closest('.lp-chat-tree')).scrollbarGutter),'stable',
+    'project actions must stay aligned when expanding adds a scrollbar');
+  for (let clickCount=1; clickCount<=3; clickCount++) {
+    await page.mouse.down({clickCount});
+    assert.equal(await page.evaluate(()=>getSelection().isCollapsed),true,'rapid toggles must not flash a text selection while the mouse is down');
+    await page.mouse.up({clickCount});
+    assert.equal(await project.getAttribute('aria-expanded'),String(clickCount%2===1));
+    assert.equal(await button.evaluate(row=>row===document.activeElement),true,'the same project button keeps focus');
+    assert.equal(await runningChat.evaluate(row=>row.isConnected),true,'toggling a project keeps the other running conversation mounted');
+  }
+  const {x,y} = await name.boundingBox();
+  await page.mouse.down();
+  await page.mouse.move(x+40,y+8,{steps:4});
+  await page.mouse.up();
+  assert.ok(await page.evaluate(()=>getSelection().toString().trim()),'the project name is still selectable by dragging');
+  assert.equal(await project.getAttribute('aria-expanded'),'true','selecting text does not toggle the project');
+  await page.keyboard.press('Enter');
+  assert.equal(await project.getAttribute('aria-expanded'),'false');
+  await page.keyboard.press('Space');
+  assert.equal(await project.getAttribute('aria-expanded'),'true');
+}
+
 async function checkProjectAlignment(page) {
   const positions = await page.locator('.lp-chat-tree').evaluate(tree => {
     const left = tree.getBoundingClientRect().left;
@@ -345,8 +389,8 @@ async function checkProjectAlignment(page) {
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
 try {
-  for (const lang of ['zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
-    const warm = lang.startsWith('warm'), zh = lang === 'warm-zh';
+  for (const lang of ['update-zh', 'update', 'zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
+    const warm = lang.startsWith('warm'), zh = lang.endsWith('-zh');
     const page = await browser.newPage({ viewport: { width: 1280, height: 780 } });
     page.setDefaultTimeout(4000);
     const errors = [];
@@ -358,6 +402,66 @@ try {
     // Exercise foreground-only navigation on memory-constrained devices.
     await page.evaluate(memory => Object.defineProperty(navigator, 'deviceMemory', {value:memory, configurable:true}),warm?8:2);
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
+    if (lang.startsWith('update')) {
+      await page.addStyleTag({content:'body{--vscode-progressBar-background:#11867e;--vscode-editor-foreground:#222}'});
+      const uri = 'file:///release';
+      const transition = page.locator('.lp-workbench-transition');
+      const current = page.locator('.lp-chat-surface:not([inert])');
+      const status = transition.locator('.lp-transition-status');
+      const phase = value => page.evaluate(([uri,value])=>storePhase(uri,value),[uri,value]);
+      await page.evaluate(()=>startWarm());
+      await page.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Review the proposal'}).click();
+      await page.waitForFunction(uri=>pages.get(uri)?.visible,uri);
+      const old = await page.evaluate(uri=>pages.get(uri).request,uri);
+      for (const step of ['downloading','ready','confirming',null]) {
+        await phase(step);
+        assert.equal(await current.getAttribute('data-uri'),uri);
+        assert.equal(await transition.isVisible(),false);
+      }
+      await phase('installing');
+      await phase(null);
+      await page.waitForFunction(uri=>pages.get(uri)?.visible,uri);
+      assert.equal(await page.evaluate(uri=>pages.get(uri).request,uri),old,'a stopped preflight keeps the original runtime');
+      await phase('installing');
+      assert.equal(await current.count(),0,'hide the retiring page before the host closes it');
+      await page.evaluate(request=>closePage(request),old);
+      assert.equal(await page.locator('.lp-chat-placeholder button').count(),0,'expected retirement is not an open failure');
+      assert.equal(await status.textContent(),zh?'正在安装更新 v1.1.0…':'Installing update v1.1.0…');
+      assert.ok(await transition.locator('.lp-transition-mark img').isVisible());
+      assert.ok(await transition.locator('.lp-transition-track').isVisible());
+      if (zh && process.env.STUDIO_UPDATE_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_UPDATE_SCREENSHOT});
+      await page.evaluate(uri=>{window.delayPage=uri;window.replacing=true;refreshChats();},uri);
+      await page.waitForFunction(()=>window.protectedChats?.includes(runningId));
+      assert.ok(await transition.isVisible(),'a catalogue gap must not select a different project');
+      assert.equal(await page.evaluate(uri=>pages.has(uri),uri),false,'must not mount while the installation is locked');
+      await page.evaluate(fail=>{window.replacing=false;if (fail) window.failList='studio.internalListBotChats';},!zh);
+      await phase(null);
+      if (!zh) {
+        const retry = page.locator('.lp-chat-placeholder button');
+        await retry.waitFor();
+        await page.evaluate(()=>{window.failList=undefined;});
+        await retry.click();
+      }
+      await page.waitForFunction(uri=>pages.has(uri),uri);
+      assert.equal(await page.evaluate(()=>actions.findLast(a=>a[0]==='mount')[3]===runningId),true,'restore the same conversation');
+      assert.equal(await status.textContent(),zh?'正在打开对话…':'Opening conversation…');
+      await page.evaluate(request=>closePage(request),old);
+      assert.ok(await transition.isVisible(),'a stale close cannot dismiss the new frame');
+      await page.evaluate(uri=>pages.get(uri).ready(),uri);
+      await transition.waitFor({state:'hidden'});
+      assert.equal(await current.getAttribute('data-uri'),uri);
+      assert.equal(await page.locator('.lp-index-recent .lp-chat-link[aria-current=true]').count(),1);
+      await phase('installing');
+      await page.evaluate(uri=>closePage(pages.get(uri).request),uri);
+      await page.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Update documents'}).click();
+      await phase(null);
+      assert.equal(await current.getAttribute('data-uri'),'file:///review.code-workspace','completion must not steal navigation');
+      await page.evaluate(()=>failPage('file:///review.code-workspace'));
+      await page.locator('.lp-chat-placeholder button').waitFor();
+      assert.deepEqual(errors,[]);
+      console.log('Store install transition, catalogue gap, resume and navigation passed:',lang);
+      await page.evaluate(()=>stopChat());await page.close();continue;
+    }
     if (lang==='folder-reload') {
       await page.evaluate(()=>folderReloadFixture());
       await page.waitForFunction(()=>snapshot()?.rows.some(p=>p.selected && p.name==='files'));
@@ -454,7 +558,10 @@ try {
       assert.equal(await page.locator('.lp-chat-tree [aria-current=page]').count(),0);
       const previewRail=page.locator('.lp-chat-tree');
       assert.equal(await previewRail.locator('time,.sh-history-result[data-status=waiting],.sh-history-result[data-status=running]').count(),0);
-      assert.equal(await previewRail.locator('.sh-history-result[data-status=failed]').textContent(),zh?'失败':'Failed');
+      const failedTitle='Compare the proposal with the previous version';
+      const previewFailed=previewRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:failedTitle});
+      await checkRecentRow(previewFailed, failedTitle);
+      assert.ok((await previewFailed.getAttribute('title')).endsWith(zh?' · 失败':' · Failed'));
       const previewRecent=previewRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Update documents'});
       const previewProject=previewRail.locator('.lp-index-pinned .lp-chat-link').filter({hasText:'Update documents'});
       if (zh) {
@@ -559,7 +666,7 @@ try {
       console.log('Scoped restart preview, queued intent, bounded standby, warm hit, in-flight handoff and scope invalidation passed');
       continue;
     }
-    assert.deepEqual(await page.locator('.lp-tabs [data-tab]').evaluateAll(nodes => nodes.map(n => n.dataset.tab)), ['store', 'library', 'community']);
+    assert.deepEqual(await page.locator('.lp-tabs [data-tab]').evaluateAll(nodes => nodes.map(n => n.dataset.tab)), ['store', 'library', 'downloads', 'community']);
     assert.deepEqual(inventory.launchpadWorkbench.types, ['bot', 'workflow', 'kanban', 'folder']);
     const botPanel=page.locator('#lp-page-workbench');
     const library = page.locator('#lp-page-library');
@@ -761,7 +868,31 @@ try {
     const comparison = history.locator('.lp-chat-row').filter({hasText:'Compare the proposal'});
     const link = comparison.locator('.lp-chat-link'), more = comparison.locator('.lp-row-tools > button').first();
     await query.hover();
-    assert.equal(await rail.locator('.lp-chat-row time,.sh-history-result[data-status=running],.sh-history-result[data-status=success]').count(),0);
+    assert.equal(await rail.locator('.lp-chat-row time,.sh-history-result[data-status=success]').count(),0);
+    const runningIcon = '.sh-history-result[data-status=running] > .codicon-loading';
+    const activeChat = history.locator('.lp-chat-link[aria-current=true]');
+    await activeChat.locator(runningIcon).waitFor();
+    assert.ok((await activeChat.getAttribute('aria-label')).includes(lang==='zh-cn'?'正在运行':'Running'));
+    assert.equal(await activeChat.textContent(),'Review the proposal');
+    assert.equal(await activeChat.locator(runningIcon).evaluate(el=>getComputedStyle(el).animationName),'sh-history-spin');
+    await page.emulateMedia({reducedMotion:'reduce'});
+    assert.equal(await activeChat.locator(runningIcon).evaluate(el=>getComputedStyle(el).animationName),'none');
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const reviewerProject = pinnedProjects.locator('[data-uri="file:///review.code-workspace"]');
+    await page.evaluate(()=>reviewerStatus('running'));
+    await reviewerProject.locator('.lp-index-dot-running').waitFor();
+    await checkProjectToggle(page, reviewerProject, activeChat);
+    await query.focus();
+    await query.hover();
+    await pinnedProjects.locator(runningIcon).waitFor();
+    if (lang==='zh-cn' && process.env.STUDIO_HISTORY_RUNNING_SCREENSHOT) await rail.screenshot({path:process.env.STUDIO_HISTORY_RUNNING_SCREENSHOT});
+    await page.evaluate(()=>reviewerStatus('success'));
+    await pinnedProjects.locator(runningIcon).waitFor({state:'detached'});
+    assert.equal(await reviewerProject.locator('.lp-index-dot-running').count(),0);
+    await page.evaluate(()=>reviewerStatus('waiting'));
+    await reviewerProject.locator('.lp-index-dot-waiting').waitFor();
+    await reviewerProject.click();
+    await query.hover();
     assert.equal(await comparison.locator('.lp-row-tools').evaluate(el=>getComputedStyle(el).opacity),'0');
     await link.hover();
     assert.equal(await comparison.locator('.lp-row-tools').evaluate(el=>getComputedStyle(el).opacity),'1');
@@ -818,9 +949,10 @@ try {
     assert.deepEqual(await find('Review the proposal'),['Review the proposal'],'shared conversation appears only once');
     await dismiss();
     await list.locator('.lp-variants-toggle').click();
+    await list.locator('.lp-variants-toggle .lp-index-dot-running').waitFor();
     await list.locator('.lp-variants-toggle').click();
     assert.deepEqual(await list.locator('.lp-index-children .lp-index-row').evaluateAll(rows => rows.map(r => r.dataset.uri)), ['file:///source','file:///release']);
-    assert.equal(await variant('release').locator('.lp-index-dot-running').count(), 0);
+    assert.equal(await variant('release').locator('.lp-index-dot-running').count(), 1);
     assert.equal(await variant('source').locator('.lp-index-dot-running').count(), 0);
     assert.equal(await page.evaluate(() => actions.filter(a=>a[0]==='mount').length), 1, 'expanding a group does not start another Bot');
     await page.evaluate(() => { window.original = pages.get('file:///release'); original.surface.dataset.draft='pending draft'; });
@@ -886,6 +1018,7 @@ try {
     assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(),1);
     await page.evaluate(() => pinFromBot(runningId, true));
     await pins.getByText('Review the proposal', {exact:true}).click();
+    await pins.locator(runningIcon).waitFor();
     assert.equal(await rail.locator('.lp-chat-link').filter({hasText:'Review the proposal'}).count(),1);
     assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(),1);
     assert.equal(await current().getAttribute('data-uri'), 'file:///release');
@@ -1090,9 +1223,10 @@ try {
     await addFromLibrary();
     assert.deepEqual(await page.evaluate(()=>botPick.items.filter(item=>JSON.parse(item.id)[0]==='workflow').map(item=>item.label)),['Research · Build','Research · Build','Publish reports']);
     await page.evaluate(()=>{window.delayProjectRuns='file:///source';botPick.choose(botPick.items.find(item=>item.label==='Research · Build'));});
-    await workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Build 0'}).waitFor();
-    await checkHistorySelection(workflowRail,runList.locator('.lp-chat-link').filter({hasText:'Build 0'}),
-      workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Build 0'}));
+    const recentRun=workflowRail.locator('.lp-index-recent .lp-chat-link').filter({hasText:'Build 0'});
+    await checkRecentRow(recentRun, 'Build 0');
+    await checkHistorySelection(workflowRail,runList.locator('.lp-chat-link').filter({hasText:'Build 0'}),recentRun);
+    assert.ok((await recentRun.getAttribute('aria-description')).endsWith(lang==='zh-cn'?' · 正在运行':' · Running'));
     await setRecents(page,false);
     await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
     assert.equal(await runList.locator('.lp-chat-row').count(),inventory.launchpadWorkbench.visibleRuns);
@@ -1118,6 +1252,7 @@ try {
     await timeoutRow.hover();
     assert.ok(await result.evaluate(el=>el.getBoundingClientRect().right<=el.closest('.lp-chat-row').querySelector('.lp-row-tools').getBoundingClientRect().left));
     await runningRow.hover();
+    assert.ok(await runningRow.locator(runningIcon).evaluate(el=>el.getBoundingClientRect().right<=el.closest('.lp-chat-row').querySelector('.lp-row-tools').getBoundingClientRect().left));
     assert.ok(await runningRow.locator('.lp-row-tools button:has(.codicon-archive)').isDisabled());
     await runningRow.click({button:'right'});
     assert.equal(await page.evaluate(()=>chatMenu.find(a=>a.id==='studio.workflowRun.archive').enabled),false);
@@ -1129,7 +1264,9 @@ try {
     const completedRow=runList.locator('.lp-chat-row').filter({hasText:'Build 1'});
     for (const status of ['failed','background','success']) {
       await page.evaluate(status=>{workflows[0].sessions[1].status=status;refreshChats();},status);
-      await completedRow.locator('.sh-history-result').waitFor({state:status==='failed'?'visible':'detached'});
+      if (status==='success') await completedRow.locator('.sh-history-result').waitFor({state:'detached'});
+      else if (status==='background') await completedRow.locator('.sh-history-result[data-status=background] .codicon-server-process').waitFor();
+      else await completedRow.locator('.sh-history-result[data-status=failed]').waitFor();
     }
     assert.deepEqual(await page.evaluate(()=>workflowRequests.at(-1).map(t=>[t.uri,t.entryId])),[['file:///source','build'],['file:///builtin-flow',undefined]]);
     assert.equal(await workflowRail.locator('.lp-index-pinned-chats .lp-chat-row').count(),1);
@@ -1152,7 +1289,11 @@ try {
     await runList.locator('.sh-history-more').click();
     const projectSixth=runList.locator('.lp-chat-link').filter({hasText:'Build 5'});
     await checkHistorySelection(workflowRail,sixth,projectSixth);
-    assert.equal(await sixth.locator('.sh-history-result').textContent(),lang==='zh-cn'?'失败':'Failed');
+    await checkRecentRow(sixth, 'Build 5');
+    await query.hover();
+    await sixth.scrollIntoViewIfNeeded();
+    await sixth.hover({position:{x:12,y:12}});
+    await page.locator('.lp-workbench-tip:popover-open').getByText(lang==='zh-cn'?'失败':'Failed').waitFor();
     assert.equal(await projectSixth.locator('.sh-history-result').textContent(),lang==='zh-cn'?'失败':'Failed');
     await projectSixth.click();
     await checkHistorySelection(workflowRail,projectSixth,sixth);
@@ -1236,6 +1377,16 @@ try {
     await selectRecord(workflowRail.locator('[data-uri="file:///source"][data-kind=workflow]'),'Build 0');
     await tools.waitFor();
     assert.equal(await page.evaluate(()=>actions.filter(a=>a[0]==='workflowMount'&&a[1]==='file:///source').length),2,'only an explicit failure caused a remount');
+    await page.evaluate(()=>{
+      storePhase('file:///source','installing');
+      failProjectRunPage('file:///source');
+    });
+    await botPanel.locator('.lp-workbench-transition .lp-transition-status').filter({hasText:'1.1.0'}).waitFor();
+    await page.evaluate(()=>storePhase('file:///source',null));
+    await page.waitForFunction(()=>workflowPages.has('file:///source'));
+    await page.evaluate(()=>workflowPages.get('file:///source').ready());
+    await runList.locator('[aria-current=true]').filter({hasText:'Build 0'}).waitFor();
+    assert.equal(await page.evaluate(()=>actions.findLast(a=>a[0]==='run'&&a[1]==='open')[2]===workflows[0].sessions[0].id),true);
     const ended=runList.locator('.lp-chat-row').filter({hasText:'Build 1'});
     await ended.hover();
     if(lang==='zh-cn' && process.env.STUDIO_RUN_ARCHIVE_SCREENSHOT) await workflowRail.screenshot({path:process.env.STUDIO_RUN_ARCHIVE_SCREENSHOT});

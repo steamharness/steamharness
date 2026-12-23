@@ -1,17 +1,25 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+const studioTypesEntry = 'node_modules/@steamharness/studio-types/index.js';
+const studioTypesSource = new URL('../extensions/studio-workstation/runtime/studio-types.cjs', import.meta.url);
+
+export async function installStudioTypes(extension) {
+  await cp(studioTypesSource, path.join(extension, studioTypesEntry));
+}
 
 // Read through the same extension directory that VS Code registers (or ships).
 export async function verifyWorkbenchPayload(extension, { createProjects = false } = {}) {
   const json = async file => JSON.parse(await readFile(path.join(extension, file), 'utf8'));
   const manifest = await json('package.json');
   const files = [manifest.main, manifest.browser, 'dist/extension.js', 'dist/project-templates.mjs', 'dist/project-template-versions.json',
-    'node_modules/@steamharness/studio-types/index.js',
+    studioTypesEntry,
     'package.nls.json', 'package.nls.zh-cn.json', path.posix.join(manifest.l10n, 'bundle.l10n.json'), path.posix.join(manifest.l10n, 'bundle.l10n.zh-cn.json'),
     'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs', 'dist/bot-management-worker.mjs',
-    'dist/account-ui.js', 'dist/account-ui.css', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css',
+    'dist/account-ui.js', 'dist/account-ui.css',
+    'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css',
     'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css',
     'dist/document-preview/main.js', 'dist/document-preview/main.css', 'dist/developer-assistant/project/steamharness.release.json',
     'dist/analysis/steamharness.release.json'];
@@ -21,6 +29,8 @@ export async function verifyWorkbenchPayload(extension, { createProjects = false
     });
     if (!info || !info.isFile() || !info.size) throw new Error(`Missing Studio extension payload: ${file} (${extension})`);
   }
+  const plugin = await readFile(path.join(extension, studioTypesEntry));
+  if (!plugin.equals(await readFile(studioTypesSource))) throw new Error('Studio TypeScript plugin does not match the source.');
   const bundle = await import(pathToFileURL(path.join(extension, 'dist/project-templates.mjs')).href);
   const templates = await bundle.listProjectTemplates();
   for (const type of ['workflow', 'bot', 'kanban']) {

@@ -1,14 +1,14 @@
 import { cp, lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ROOT, readJSON } from '../distribution.mjs';
-import { verifyWorkbenchPayload } from '../workbench-payload.mjs';
+import { installStudioTypes, verifyWorkbenchPayload } from '../workbench-payload.mjs';
 import { digest, readComponent, releaseCompiler, verifyInstalledIm } from '../im-component.mjs';
 import { hashFile, toolchainLock, verifyToolchain } from './toolchain.mjs';
 
 const repo = path.dirname(ROOT);
 const save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
 
-const workbenchFiles = ['dist', 'l10n', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json', 'node_modules/@steamharness/studio-types/index.js'];
+const workbenchFiles = ['dist', 'l10n', 'package.json', 'package.nls.json', 'package.nls.zh-cn.json'];
 
 export function containsCredential(content) {
   // A parser's regex or a generator's empty PEM header is not key material.
@@ -27,6 +27,14 @@ export async function stageDesktopWorkbench(source, destination) {
   }
 }
 
+export function verifyAssistantReasoning(inventory, main) {
+  const effort = main?.params?.find(field => field.name === 'effort' && field.flag === '--effort');
+  if (effort?.defaultValue !== inventory.botReasoning.default ||
+    inventory.botReasoning.modes.some(mode => !effort.options?.some(option => option.value === mode))) {
+    throw new Error('Missing or misconfigured assistant reasoning modes.');
+  }
+}
+
 export function verifyAssistantStoreTools(inventory, main, control) {
   for (const [name, autoApprove] of Object.entries(inventory.assistantStoreTools)) {
     const tools = main?.tools?.filter(tool => tool.name === `workflow-studio_${name}`);
@@ -35,6 +43,23 @@ export function verifyAssistantStoreTools(inventory, main, control) {
       throw new Error(`Missing or misconfigured steamharness assistant Store tool: ${name}`);
     }
   }
+}
+
+export function verifyMarkdownContextMenu(inventory, manifest) {
+  for (const action of inventory.markdownContextMenu) {
+    const id = `studio.context.${action}`;
+    const menu = manifest.contributes?.menus?.['webview/context']?.find(item => item.command === id);
+    if (!menu?.when?.includes(`studioContextAction_${action}`) || !manifest.contributes.commands?.some(item => item.command === id)) {
+      throw new Error(`Missing Studio Markdown menu command: ${id}`);
+    }
+  }
+}
+
+export async function finalizeDesktopWorkbench(app) {
+  // VS Code packages local extensions without node_modules. tsserver resolves
+  // this plugin from the installed extension, before we copy it to Studio Web.
+  await installStudioTypes(path.join(app, 'extensions/studio-workstation'));
+  return verifyDesktopWorkbench(app);
 }
 
 export async function verifyDesktopWorkbench(app) {
@@ -49,6 +74,7 @@ export async function verifyDesktopWorkbench(app) {
   for (const id of inventory.commands) {
     if (commands.filter(command => command.command === id).length !== 1) throw new Error(`Missing or duplicate Studio command: ${id}`);
   }
+  verifyMarkdownContextMenu(inventory, manifest);
   const bundle = await readFile(path.join(extension,'dist/extension.js'), 'utf8');
   for (const id of [...inventory.commands, ...inventory.settings, ...inventory.services]) {
     if (!bundle.includes(id)) throw new Error(`Missing Studio capability: ${id}`);
@@ -65,7 +91,9 @@ export async function verifyDesktopWorkbench(app) {
   }
   const assistant = path.join(extension, 'dist/developer-assistant/project');
   const { readReleaseStructureSync } = await releaseCompiler();
-  verifyAssistantStoreTools(inventory, readReleaseStructureSync(assistant, 'main')?.report, readReleaseStructureSync(assistant, 'studio-control')?.report);
+  const main = readReleaseStructureSync(assistant, 'main')?.report;
+  verifyAssistantReasoning(inventory, main);
+  verifyAssistantStoreTools(inventory, main, readReleaseStructureSync(assistant, 'studio-control')?.report);
   for (const item of await readdir(extension, {recursive:true,withFileTypes:true})) {
     if (item.isSymbolicLink() || /^(?:server-internal|uni_modules|uniCloud|\.env(?:\..*)?|\.npmrc|extension-layer\.mjs|extension-internal\.cjs|.*\.(?:vue|uvue|uts|map|pem|key|pfx|sqlite))$/i.test(item.name)) {
       throw new Error(`Unexpected Studio payload: ${item.name}`);

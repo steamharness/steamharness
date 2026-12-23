@@ -18,6 +18,7 @@ export class ModelAttributesEditor {
   private readonly costs = new Map<keyof AgentModelCost, HTMLInputElement>();
   private readonly thinking = new Map<typeof MODEL_THINKING_LEVELS[number], { mode: HTMLSelectElement; value: HTMLInputElement }>();
   private readonly modalities: HTMLSelectElement;
+  private readonly persistent: HTMLSelectElement;
 
   constructor() {
     this.element.className = 'settings-model-attributes';
@@ -40,8 +41,13 @@ export class ModelAttributesEditor {
     for (const key of Object.keys(costLabels) as (keyof AgentModelCost)[]) {
       this.costs.set(key, this.number(`cost-${key}`, t(costLabels[key]), '0', 'any'));
     }
+    this.persistent = this.select('thinking-persistent', t('Persistent reasoning (24 h)'), [
+      ['', t('Use default')], ['persistent', t('Supported')], ['unsupported', t('Unsupported')],
+    ]);
+    this.persistent.title = t('Requires OpenAI Responses with the hosted clock tool.');
     this.heading(t('Thinking level mapping'));
     for (const level of MODEL_THINKING_LEVELS) {
+      if (level === 'persistent') continue;
       const label = t('Thinking level {0}', level);
       const mode = this.select(`thinking-${level}`, label, [
         ['', t('Use default')], ['unsupported', t('Unsupported')], ['custom', t('Custom')],
@@ -100,6 +106,8 @@ export class ModelAttributesEditor {
     this.modalities.value = AGENT_INPUT_MODALITIES.filter(value => attributes?.input?.includes(value)).join(',');
     for (const [key, input] of this.limits) input.value = String(attributes?.[key] ?? '');
     for (const [key, input] of this.costs) input.value = String(attributes?.cost?.[key] ?? '');
+    const persistent = attributes?.thinkingLevelMap?.persistent;
+    this.persistent.value = persistent === null ? 'unsupported' : persistent ?? '';
     for (const [level, { mode, value }] of this.thinking) {
       const target = attributes?.thinkingLevelMap?.[level];
       mode.value = target === undefined ? '' : target === null ? 'unsupported' : 'custom';
@@ -117,6 +125,7 @@ export class ModelAttributesEditor {
       attributes.cost = Object.fromEntries([...this.costs].map(([key, input]) => [key, input.valueAsNumber]));
     }
     const levels: Record<string, string | null> = {};
+    if (this.persistent.value) levels.persistent = this.persistent.value === 'persistent' ? 'persistent' : null;
     for (const [level, { mode, value }] of this.thinking) {
       if (mode.value === 'unsupported') levels[level] = null;
       if (mode.value === 'custom') levels[level] = value.value;

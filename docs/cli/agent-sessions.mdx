@@ -15,6 +15,8 @@ CLI Web 可由 Studio 宿主注入用户权限快照及后续更新，通过能�
 
 绑定用户模型的 Quick 菜单先展示模型列表，加载和任务运行期间也保留“添加模型”入口，当前不可修改的选择保持禁用。没有可用模型时，入口显示“配置模型”及设置引导，点击直接打开模型设置；添加模型后恢复选择列表。模型参数中的 `inherit` 是普通模型 ID，不代表权限继承；重置模型参数才会恢复用户默认。
 
+使用 GPT-6.3 Astra 和支持托管 `clock` 工具的 OpenAI Responses 接口时，可在 **Effort** 中选择 **Persistent**，或在命令行传入 `--effort persistent`。同一任务的工具调用共用 24 小时期限。切换到不支持的模型后，请重新选择固定档位。参见[持续推理](/core-api/agent/models#persistent)。
+
 默认 Agent 与 steamharness 助手将模型、effort 拆为独立 Quick 入口。模型菜单按内置在上、自定义在下分组，底部保留添加模型入口；项目仍可自定义参数分组。
 
 CLI Web 接受宿主注入的用户模型快照和更新。模型参数可绑定 `userSetting: { key: "agent.model", mode: "default" }`，点击先打开可用模型列表，再通过“添加模型”进入 Studio 的模型设置。显式选择保存为会话覆盖，重置继续跟随用户默认。入口也可使用项目模型配置 API；独立 CLI 不保存 Studio 的用户模型。三方密钥不进入页面状态、普通会话历史和导出，持久会话在任务空闲后采用新设置。详见[用户设置](/core-api/user-settings#用户模型与免配置-agent)。

@@ -16,6 +16,7 @@ import { chooseConversationFiles } from './conversation-file-picker';
 import { captureHostPaths, type FileImport } from './conversation-drop';
 import { webLinkTarget, type CheckOutputPaths } from './output-file-links';
 import { createOutputPathChecks } from './output-path-checks';
+import { MarkdownContextMenu, type MarkdownMenuRequest } from './markdown-context-menu';
 import { acquireHostKeyboard } from './host-keyboard';
 import { prepareImageFiles } from './image-cropper';
 
@@ -51,6 +52,9 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
   const embedded = (globalThis as unknown as { acquireVsCodeApi?: () => Host }).acquireVsCodeApi;
   if (embedded) {
     const api = embedded();
+    const menu = new MarkdownContextMenu(text => { void api.postMessage({ type: 'copy', text }); });
+    addEventListener('contextmenu', event => menu.open(event), true);
+    addEventListener('pagehide', () => menu.close());
     return {
       ...api,
       copyText: async (text: string): Promise<boolean> => {
@@ -151,6 +155,12 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     try { await clipboard.writeText(text); return true; }
     catch (error) { emit({ type: 'error', message: (error as Error).message }); return false; }
   };
+  const markdownMenu = new MarkdownContextMenu(copyText);
+  let markdownMenuHost = false;
+  const showMarkdownMenu = (request: MarkdownMenuRequest) => {
+    window.parent.postMessage({ type: 'workflow-contextmenu', version: 1, markdown: request }, '*');
+  };
+  addEventListener('pagehide', () => markdownMenu.close());
   const copySelection = () => {
     let text = contextText ?? selectedText();
     const context = contextInput ?? (!text && document.activeElement === document.body ? lastInput : undefined);
@@ -190,7 +200,12 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
     window.parent.postMessage({ type: 'workflow-edit', version: 1, command: 'paste' }, '*');
   }, { capture: true });
   addEventListener('contextmenu', event => {
-    if (!editHost || event.defaultPrevented || !(event.target instanceof Element)) { return; }
+    if (event.defaultPrevented || !(event.target instanceof Element)) { return; }
+    if (markdownMenu.open(event, editHost && markdownMenuHost ? showMarkdownMenu : undefined)) {
+      contextInput = lastInput = undefined; contextText = undefined;
+      return;
+    }
+    if (!editHost) return;
     const input = event.target.closest<HTMLElement>('textarea, input, [contenteditable=true]');
     event.preventDefault();
     if (input) { input.focus({ preventScroll: true }); contextInput = lastInput = captureInput(input); }
@@ -217,6 +232,7 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
   addEventListener('input', rememberInput);
   addEventListener('selectionchange', rememberInput, true);
   addEventListener('pointerdown', event => {
+    if (markdownMenuHost) markdownMenu.close();
     if (event.button !== 2) { contextInput = undefined; contextText = undefined; }
     if (event.target instanceof Element && !event.target.closest('textarea, input, [contenteditable=true]')) { lastInput = undefined; }
   });
@@ -239,6 +255,10 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
   };
   addEventListener('message', event => {
     if (window.parent === window || event.source !== window.parent || event.data?.type !== 'workflow-host') { return; }
+    if (event.data.markdownMenuVersion !== undefined) markdownMenuHost = event.data.markdownMenuVersion === 1;
+    if (event.data.markdownAction && markdownMenuHost && editHost) {
+      markdownMenu.run(event.data.markdownAction.requestId, event.data.markdownAction.action);
+    }
     if (event.data.studioViewer !== undefined) setStudioViewer(event.data.studioViewer);
     if (event.data.keyboardVersion !== undefined) keyboard.enable(event.data.keyboardVersion);
     if (event.data.windowChrome && (event.data.windowChrome.active === true || windowChrome)) {

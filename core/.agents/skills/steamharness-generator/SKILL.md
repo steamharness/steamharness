@@ -34,6 +34,8 @@ Core 统一解析文本、图片与 OpenAI 宿主输入。`prepareInput(input, c
 
 `onCompleted({ requestId, output }, context)` 接收成功结果的只读快照，返回 void。按 requestId 幂等保存业务回执，不修改输出或再次运行模型。Core 持久化结果与通知状态；通知失败单独报告，恢复只补通知。持久宿主的后续消息也经过输入钩子与完成通知。`conversationId`、会话历史及 `context.entries.conversations` 继续表示会话。
 
+Bot 使用 GPT-6.3 Astra 且用户要求持续推理时，在 `agent.effort` 或 `llm.effort` 中指定 `"persistent"`。它要求 OpenAI Responses 和托管 `clock` 工具。保留用户的固定档位选择，不把 `max` 自动升级为持续推理。需要跨进程恢复的任务使用 Agent Bot。
+
 ## 当前 API 规则
 
 - 一个根 steamharness.json.id UUID 注册多个 steamharness.json.entries，并指定 defaultEntry。每项含 entryId、type、name、root、entry，可选 configuration/schedulePresets。可注册同类型多入口，根不声明单一类型。entryId 是窗口身份，entrypointId 是 Workflow 操作身份。

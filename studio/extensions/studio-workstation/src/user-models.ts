@@ -229,7 +229,14 @@ export class UserModels implements vscode.Disposable {
     return structuredClone(this.effectiveModels());
   }
   attributes(): Record<string, AgentModelAttributes> | undefined {
-    return structuredClone(this.stored.modelAttributes);
+    const attributes: Record<string, AgentModelAttributes> = structuredClone(this.stored.modelAttributes ?? {});
+    for (const model of this.systemModels) {
+      const available = this.modelDetails[model.id]?.persistent;
+      if (available === undefined) continue;
+      const saved = this.stored.models.find(entry => entry.source === 'system' && entry.credentialId === model.credentialId && entry.model === model.model);
+      attributes[saved?.id ?? model.id] = { thinkingLevelMap: { persistent: available ? 'persistent' : null } };
+    }
+    return Object.keys(attributes).length ? attributes : undefined;
   }
   state(): UserModelsState {
     const providerNames: Record<string, string> = {};
@@ -246,7 +253,7 @@ export class UserModels implements vscode.Disposable {
     return { revision: this.stored.revision, systemAvailable: !!this.provider, error: this.error,
       catalogLoading: !!this.catalogPending && !this.catalogValue && !this.catalogError, catalogError: this.catalogError, providerNames, modelDetails,
       ...(this.configuredModels && { configuredModels: structuredClone(this.configuredModels) }),
-      canImportAttributes: !!this.provider?.loadAttributes, customModelAttributes: this.attributes(),
+      canImportAttributes: !!this.provider?.loadAttributes, customModelAttributes: structuredClone(this.stored.modelAttributes),
       ...(plans && { plans }),
       entries: this.models().map(model => {
         if (model.source === 'system') return model;

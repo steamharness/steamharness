@@ -8,7 +8,8 @@ import { localProjectDirectory, prepareLocalDirectory } from '@steamharness/proj
 import { resolveExecutionAccountDirectory } from '../local-storage-account';
 import type { NodeContext } from "../types/index";
 import type { BotExecutorDefinition, ConversationDefinition, BotParamDeclaration, ExecutorContext, ParamDefinition, ParamResolveResult, ParamResolverContext } from "../executor/types";
-import type { AgentInput, AgentOutputPayload, AgentProjectOptions, AgentToolSet } from "./types";
+import { AGENT_EFFORT_LEVELS, type AgentInput, type AgentOutputPayload, type AgentProjectOptions, type AgentToolSet } from "./types";
+import type { AgentThinkingLevel } from "./effort";
 import type { AgentSessionOptions, AgentSessionSnapshot } from "./session-types";
 import { normalizeToolPermissionDefinitions, type ToolPermissionDefinition } from "../tool-permissions/index";
 import { createCoreBotProject, createAgentProjectInput, resolveAgentImageFiles } from "./project";
@@ -77,6 +78,8 @@ export interface BotLLMOptions<Input extends AgentInput = AgentInput> {
   systemPrompt?: string;
   modelSource?: "user-settings" | "project";
   model?: string;
+  /** Opt into the Effort selector. Omission preserves the provider's default. */
+  effort?: AgentThinkingLevel;
   temperature?: number;
   maxOutputTokens?: number;
   createTools?(context: NodeContext, input: Readonly<Input>): AgentToolSet | AgentToolSet["tools"] | Promise<AgentToolSet | AgentToolSet["tools"]>;
@@ -125,7 +128,8 @@ export function botConversationDefaults(engine: BotEngine, options: BotConversat
     inputQueue: { enabled: true }, openai: { enabled: true, outputItemId: AGENT_ANSWER_ITEM_ID } };
 }
 export function botParams(engine: BotEngine, modelOptions: Pick<AgentProjectOptions, "paramOptions" | "modelSource" | "model" | "effort" | "permissionPolicy" | "mode"> = {}, extra: BotParamDeclaration[] = []): BotParamDeclaration[] {
-  const builtins = createAgentProjectParams(modelOptions).filter(field => engine === "agent" || field.kind === "quick" && field.id === "model");
+  const builtins = createAgentProjectParams(modelOptions).filter(field =>
+    engine === "agent" || field.kind === "quick" && (field.id === "model" || field.id === "effort" && modelOptions.effort !== undefined));
   const reserved = new Set(["provider", "model", "effort", "plan", "permissionPolicy"]);
   for (const field of normalizeProjectParamDeclarations(extra).params) {
     if (reserved.has(field.name)) invalid(engine === "agent" ? `Bot parameter "${field.name}" must be customized through agent.paramOptions.` : `Bot parameter "${field.name}" is reserved.`);
@@ -139,12 +143,13 @@ export function assertBotLLMOptions(value: unknown): asserts value is BotLLMOpti
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Bot llm settings must be an object.");
   const llm = value as Record<string, unknown>;
   for (const key of Object.keys(llm)) {
-    if (!["systemPrompt", "modelSource", "model", "temperature", "maxOutputTokens", "createTools"].includes(key)) invalid(`Unsupported Bot llm field "${key}".`);
+    if (!["systemPrompt", "modelSource", "model", "effort", "temperature", "maxOutputTokens", "createTools"].includes(key)) invalid(`Unsupported Bot llm field "${key}".`);
   }
   if (llm.createTools !== undefined && typeof llm.createTools !== "function") invalid("Bot llm.createTools must be a function.");
   if (llm.modelSource !== undefined && llm.modelSource !== "user-settings" && llm.modelSource !== "project") invalid("Bot llm.modelSource must be user-settings or project.");
   if (llm.systemPrompt !== undefined && typeof llm.systemPrompt !== "string") invalid("Bot llm.systemPrompt must be a string.");
   if (llm.model !== undefined && (typeof llm.model !== "string" || !llm.model.trim())) invalid("Bot llm.model must be a non-empty string.");
+  if (llm.effort !== undefined && !AGENT_EFFORT_LEVELS.some(level => level === llm.effort)) invalid("Bot llm.effort must name a supported reasoning level.");
   if (llm.temperature !== undefined && (typeof llm.temperature !== "number" || !Number.isFinite(llm.temperature) || llm.temperature < 0)) invalid("Bot llm.temperature must be a non-negative number.");
   if (llm.maxOutputTokens !== undefined && (typeof llm.maxOutputTokens !== "number" || !Number.isSafeInteger(llm.maxOutputTokens) || llm.maxOutputTokens <= 0)) invalid("Bot llm.maxOutputTokens must be a positive integer.");
 }

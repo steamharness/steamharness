@@ -35,11 +35,14 @@ LLM Bot 把当前会话已完成的问答和本轮输入交给模型，流式返
 | `systemPrompt` | `string` | 各轮共用的系统提示词。 |
 | `modelSource` | `"user-settings"` 或 `"project"` | 控制从宿主设置还是项目配置选模型。 |
 | `model` | `string` | 默认模型条目 ID；省略时使用配置中的默认模型。 |
+| `effort` | `AgentThinkingLevel` | 可选。指定默认推理档位并显示 **Effort** 菜单。省略时沿用模型原有行为。 |
 | `temperature` | `number` | 可选的非负采样温度，端点须支持。 |
 | `maxOutputTokens` | `number` | 可选的输出 token 上限，须为正整数。 |
 | `createTools` | 返回 `AgentTool[]` 或 `AgentToolSet` 的函数，可异步 | 创建本轮的项目工具，接收 `context` 和 `prepareInput` 处理后的输入。若返回 `close()`，Core 在本轮结束时调用。 |
 
 答复完整返回后，Core 先按 `requestId` 保存问答，再调用 `onCompleted`。回调报错时，重试只重放已保存的答复并补跑回调。模型流中断时，Core 不保存半截答复，也不自动重发。手动重试前，先确认本轮工具是否已产生副作用。
+
+例如，设置 `llm: { effort: "high" }` 后，用户可在支持的模型上选择 [Persistent](/core-api/agent/models#persistent)。LLM Bot 在本轮工具调用期间保留截止时间，仍遵守工具调用次数限制。需要在进程退出后恢复任务时，请使用 Agent Bot。
 
 ### 在 LLM Bot 中使用工具
 

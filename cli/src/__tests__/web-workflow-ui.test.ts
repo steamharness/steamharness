@@ -299,19 +299,21 @@ describe('Workflow request alerts', () => {
 });
 
 describe('Workflow history indicators', () => {
-  it('keeps rows stable during streaming and reordering and only adds a result on failure', async () => {
+  it('keeps the running icon stable during streaming and reordering, then shows the failure', async () => {
     const { element, emit, request } = await fixture();
     const running = record('running'), completed = record('success');
     emit({ ...state(running), runs: [running, completed] });
     const wrapper = element('run-list').children[0];
     const row = wrapper.firstElementChild;
-    expect(row.children).toHaveLength(1);
+    const spinner = row.children[1].firstElementChild;
+    expect(spinner.className).toContain('codicon-loading');
+    expect(row.ariaLabel).toContain('Running');
     for (let index = 0; index < 4; index++) {
       emit({ ...state(completed), runningCount: 1, runs: [running, completed] });
-      expect(element('run-list').children[0]).toBe(wrapper); expect(row.children).toHaveLength(1);
+      expect(element('run-list').children[0]).toBe(wrapper); expect(row.children[1].firstElementChild).toBe(spinner);
     }
     emit({ ...state(completed), runningCount: 1, runs: [completed, { ...running, title: 'Renamed running workflow' }] });
-    expect(element('run-list').children[1]).toBe(wrapper); expect(row.children).toHaveLength(1);
+    expect(element('run-list').children[1]).toBe(wrapper); expect(row.children[1].firstElementChild).toBe(spinner);
     expect(row.children[0].textContent).toBe('Renamed running workflow'); row.click();
     expect(request('workflow-select').id).toBe(running.id);
     emit({ ...state(completed), runs: [completed, { ...running, status: 'failed' }] });

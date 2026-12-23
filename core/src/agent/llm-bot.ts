@@ -21,9 +21,11 @@ import { createAgentProjectInput, resolveAgentImageFiles } from "./project";
 import { inheritConversationModelParams } from "./project-executor";
 import { applyAgentProjectFixedValues, fixedAgentModel } from "./project-params";
 import { localOutputPathGuidance } from "./local-output-paths";
+import { localShellGuidance } from "./local-shell";
 import { applyFolderAgentInput, folderBotResponsibilities, readFolderBotProfile } from "../executor/folder-context";
 import { readAgentSystemCredentials, selectAgentSystemLLM } from "./system-llm";
 import type { AgentInput, AgentOutputPayload } from "./types";
+import { parseAgentEffort, toThinkingLevel } from "./effort";
 
 const TURN = "steamharness.bot.llm:";
 const NODE = "bot-llm-answer";
@@ -89,7 +91,7 @@ export function createLLMBot<Input extends AgentInput>(
       usages = Array.isArray(recorded) ? recorded : recorded ? [recorded] : [];
       output = makeOutput(state.messages.find(message => message.id === `${turnId}:user`)?.content ?? "",
         saved.metadata?.provider as string, saved.metadata?.model as string, [answer(saved.content, saved.metadata?.finishReason)],
-        typeof saved.metadata?.toolCallCount === "number" ? saved.metadata.toolCallCount : 0);
+        typeof saved.metadata?.toolCallCount === "number" ? saved.metadata.toolCallCount : 0, parseAgentEffort(saved.metadata?.effort));
       await replayBotOutput(output, input, context);
     } else {
       const resolved = await resolveAgentImageFiles(context.folderContext ? { ...input, workdir: context.folderContext.directory, allowedDirectories: undefined } : input, context, NODE);
@@ -103,7 +105,8 @@ export function createLLMBot<Input extends AgentInput>(
       const profile = readFolderBotProfile(context);
       assertFolderBotModel(finalInput, { modelSource: llm.modelSource }, profile?.modelId);
       if (Array.isArray(profile?.skills)) throw new HarnessError({ type: "input_validation", message: "The skills selected in this folder Bot profile are unavailable for the source project." });
-      const route = await resolveProvider(finalInput, llm, context.abortSignal);
+      const effort = toThinkingLevel(parseAgentEffort(finalInput.effort) ?? llm.effort ?? "off");
+      const route = await resolveProvider({ ...finalInput, effort }, llm, context.abortSignal);
       const provider = route.provider;
       if (!(provider instanceof PiAiLLMProvider)) throw new HarnessError({ type: "provider_call", message: "LLM Bots require a pi-ai provider." });
       const current = userMessage(finalInput.prompt, finalInput.images);
@@ -118,8 +121,8 @@ export function createLLMBot<Input extends AgentInput>(
           let answerStarted = false;
           const runner = await createLLMBotToolRunner(tools, nodeContext, llm.createTools && (toolContext => llm.createTools!(toolContext, finalInput as Input)), finalInput.permissionPolicy, !host);
           const system = [llm.systemPrompt, finalInput.systemPrompt, host?.instructions, localOutputPathGuidance(context.runtimeInfo),
-            runner.botFileGuidance, folderBotResponsibilities(context)].filter(Boolean).join("\n\n") || undefined;
-          const round: LLMBotToolRound = { tools: runner.tools, transcript: [] };
+            runner.botFileGuidance, folderBotResponsibilities(context), localShellGuidance(runner.tools)].filter(Boolean).join("\n\n") || undefined;
+          const round: LLMBotToolRound = { tools: runner.tools, transcript: [], effort };
           const callIds = new Set<string>();
           try {
             for (let index = 0; ; index++) {
@@ -173,7 +176,7 @@ export function createLLMBot<Input extends AgentInput>(
             }
           } finally { try { await runner.close(); } catch { /* Keep the original turn result. */ } }
         },
-        format(stream) { return makeOutput(finalInput.prompt, route.id, route.model, stream.items, executed); },
+        format(stream) { return makeOutput(finalInput.prompt, route.id, route.model, stream.items, executed, effort); },
       });
       const result = await runStreamNode(node, nodeInput, context);
       output = result.output!;
@@ -182,7 +185,7 @@ export function createLLMBot<Input extends AgentInput>(
       await context.conversation.appendMessages([
         { id: `${turnId}:user`, role: "user", content: finalInput.prompt, metadata: { images: finalInput.images } },
         { id: `${turnId}:assistant`, role: "assistant", content: String(item.content),
-          metadata: { usage: usages, runId, provider: route.id, model: route.model, finishReason: item.metadata?.finishReason, toolCallCount: executed } },
+          metadata: { usage: usages, runId, provider: route.id, model: route.model, ...(effort !== "off" && { effort }), finishReason: item.metadata?.finishReason, toolCallCount: executed } },
       ]);
     }
     // A replay in another run has no new usage. Retrying the original run upserts its receipt.
@@ -213,7 +216,8 @@ async function resolveProvider(input: AgentInput, options: Pick<BotLLMOptions, "
   if (selection?.source === "third-party") {
     const { id, model, apiKind, baseUrl, apiKey } = selection.selected;
     const type = apiKind === "anthropic-messages" ? "anthropic" : apiKind === "openai-responses" ? apiKind : "openai-completion";
-    return { id, model, provider: createLLMProvider({ type, baseURL: baseUrl, apiKey, model }) };
+    return { id, model, provider: createLLMProvider({ type, baseURL: baseUrl, apiKey, model,
+      ...(input.effort !== "off" && { modelAttributes: selection.attributes }) }) };
   }
   const { credential, model } = selection ? { credential: selection.credential, model: selection.selected.model } :
     selectAgentSystemLLM(await readAgentSystemCredentials(signal), { provider: input.provider, model: input.model ?? options.model });
@@ -265,6 +269,6 @@ function answer(content: string, finishReason?: unknown): OutputItem {
     contentType: "markdown", metadata: { kind: "agent-answer", ...(finishReason === undefined ? {} : { finishReason }) } };
 }
 
-function makeOutput(prompt: string, provider: string, model: string, items: OutputItem[], toolCallCount: number): AgentOutputPayload {
-  return { ...createOutputPayload({ items }), prompt, provider, model, workdir: "", effort: "off", agent: "build", toolCallCount };
+function makeOutput(prompt: string, provider: string, model: string, items: OutputItem[], toolCallCount: number, effort: AgentOutputPayload["effort"] = "off"): AgentOutputPayload {
+  return { ...createOutputPayload({ items }), prompt, provider, model, workdir: "", effort, agent: "build", toolCallCount };
 }

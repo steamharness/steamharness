@@ -393,18 +393,21 @@ try {
     const importRetry = await last();
     await send({ type: 'settings-model-attributes', requestId: importRetry.requestId, attributes: {
       name: 'MiniMax M3', vision: true, toolCalling: false, input: ['text', 'image'], contextWindow: 100000, maxTokens: 16000,
-      cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, thinkingLevelMap: { high: 'high', max: null },
+      cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, thinkingLevelMap: { high: 'high', max: null, persistent: null },
     } });
     assert.equal(await page.locator('#user-model-name').inputValue(), 'MiniMax M3');
     assert.equal(await page.locator('#user-model-baseUrl').inputValue(), entry.baseUrl);
     assert.equal(await page.locator('#user-model-attribute-maxTokens').inputValue(), '16000');
+    const persistent = page.locator('#user-model-attribute-thinking-persistent');
+    assert.equal(await persistent.inputValue(), 'unsupported');
+    assert.ok((await dialog.innerText()).includes(zh ? '持续推理（24 小时）' : 'Persistent reasoning (24 h)'));
     await page.locator('#user-model-attribute-maxTokens').fill('8192');
     await screenshot('imported-attributes');
     await save.click();
     const customized = await last();
     assert.equal(customized.attributes.maxTokens, 8192);
     assert.equal(customized.attributes.toolCalling, false);
-    assert.deepEqual(customized.attributes.thinkingLevelMap, { high: 'high', max: null });
+    assert.deepEqual(customized.attributes.thinkingLevelMap, { high: 'high', max: null, persistent: null });
     assert.equal(customized.model.apiKey, '');
     await send({ type: 'settings-models-result', requestId: customized.requestId, state });
     await add.click(); await send({ type: 'settings-navigate', state: { section: 'general' } });

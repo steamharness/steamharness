@@ -5,6 +5,7 @@ export type UserModelCapability = 'vision' | 'webSearch' | 'reasoning' | 'toolCa
 
 export interface UserModelDetails {
   capabilities?: Partial<Record<UserModelCapability, boolean>>;
+  persistent?: boolean;
   contextWindow?: number;
   maxTokens?: number;
 }

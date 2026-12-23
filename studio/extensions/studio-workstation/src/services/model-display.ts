@@ -1,3 +1,5 @@
+import { isAstra63 } from '../../../../../shared/project-configuration/model-attributes.ts';
+
 // Older servers have the execution catalogue but no separate display route.
 // Project only UI fields in the host, before caching or crossing any boundary.
 type Row = Record<string, unknown>;
@@ -7,9 +9,12 @@ const flag = (value: unknown) => typeof value === 'boolean' ? value : undefined;
 
 const amount = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 
-function details(detail: Row) {
+function details(detail: Row, providerType?: string) {
   const capabilities = row(detail.capabilities) ? detail.capabilities : {};
-  return { id: text(detail.id), name: text(detail.name),
+  const target = row(detail.thinkingLevelMap) ? detail.thinkingLevelMap.persistent : undefined;
+  const persistent = target === null || target === 'persistent' || isAstra63(text(detail.id))
+    ? providerType === 'openai-responses' && detail.reasoning !== false && target === 'persistent' : undefined;
+  return { id: text(detail.id), name: text(detail.name), persistent,
     contextWindow: amount(detail.contextWindow), maxTokens: amount(detail.maxTokens),
     capabilities: { vision: flag(capabilities.vision), webSearch: flag(capabilities.webSearch),
       reasoning: flag(capabilities.reasoning), toolCalling: flag(capabilities.toolCalling) } };
@@ -47,7 +52,7 @@ export async function readModelDisplay(base: string, init: RequestInit, fetcher:
     id: text(item.id), name: text(item.name), platform: text(item.platform), providerType: text(item.providerType),
     models: Array.isArray(item.models) ? item.models.filter((model): model is string => typeof model === 'string') : [],
     defaultModelId: text(item.defaultModelId) || null,
-    modelDetails: Array.isArray(item.modelDetails) ? item.modelDetails.filter(row).map(details) : [],
+    modelDetails: Array.isArray(item.modelDetails) ? item.modelDetails.filter(row).map(detail => details(detail, text(item.providerType))) : [],
   }));
   const warnings = Array.isArray(payload.data.warnings) ? payload.data.warnings.filter(row)
     .map(item => ({ name: text(item.name), code: text(item.code) })) : [];

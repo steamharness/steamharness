@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { MODEL_THINKING_LEVELS as THINKING_LEVELS, validThinkingLevelTarget } from "@steamharness/project-configuration";
 import { currentPlatformConnections, type PlatformConnection } from "../../platform-connections";
 import { HarnessError } from "../../workflow/errors";
 import { toAgentModelAttributes } from "./model-attributes";
@@ -681,16 +682,7 @@ function validateModelDetails(
 /** Modalities a model may declare. Anything else is ignored, not rejected. */
 const MODEL_INPUT_MODALITIES: ReadonlySet<string> = new Set(["text", "image"]);
 
-/** pi's thinking levels, the only keys a `thinkingLevelMap` may carry. */
-const MODEL_THINKING_LEVELS: ReadonlySet<string> = new Set([
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-]);
+const MODEL_THINKING_LEVELS: ReadonlySet<string> = new Set(THINKING_LEVELS);
 
 function readOptionalModalities(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -725,7 +717,7 @@ function readOptionalThinkingLevelMap(value: unknown): Record<string, string | n
     if (!MODEL_THINKING_LEVELS.has(level)) continue;
     if (target === null) {
       map[level] = null;
-    } else if (typeof target === "string" && target !== "" && target.length <= 64) {
+    } else if (typeof target === "string" && validThinkingLevelTarget(level, target)) {
       map[level] = target;
     }
   }

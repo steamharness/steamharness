@@ -30,10 +30,17 @@ function agent(): AgentSessionSnapshot {
     tasks: [], history: [], receipts: [], records: [], usage: [], conversations: [], contexts: [], turns: [] };
 }
 
-it.each(['running', 'success', 'background', undefined])('keeps normal %s history rows quiet', status => {
+it.each(['success', undefined])('keeps idle %s history rows quiet', status => {
   expect(historyResult(status, en => en)).toBeUndefined();
-  expect(historyBusy(status)).toBe(status === 'running' || status === 'background');
+  expect(historyBusy(status)).toBe(false);
 });
+
+it.each([['running', 'Running', '正在运行'], ['background', 'Background task', '后台任务']])(
+  'labels %s activity in both hosts', (status, english, chinese) => {
+    expect(historyBusy(status)).toBe(true);
+    expect(historyResult(status, en => en)).toBe(english);
+    expect(historyResult(status, (_, zh) => zh)).toBe(chinese);
+  });
 
 it.each([['waiting_for_input', '待处理'], ['waiting', '待处理'], ['failed', '失败'], ['aborted', '已停止'], ['timed_out', '已超时'], ['interrupted', '已中断']])(
   'shows the same %s result in both hosts', (status, label) => {
@@ -58,7 +65,7 @@ it('counts all running conversations while excluding idle durable owners and res
   expect(root.hidden).toBe(true); expect(root.firstElementChild).toBe(glyph);
 });
 
-it('protects background and pending sessions even without an activity icon', () => {
+it('distinguishes background activity from failed and pending sessions', () => {
   const snapshot = agent(); snapshot.backgroundCount = 2;
   expect(conversationHistoryStatus(session('background', { agent: snapshot }))).toBe('background');
   expect(conversationHistoryStatus(session('failed', { messages: [{ role: 'assistant', content: '', status: 'failed' }] }))).toBe('failed');

@@ -20,6 +20,14 @@ Add custom models on the Models settings page.
 
 When no model is available, steamharness assistant shows the configuration entry. The model list returns after configuration. steamharness assistant defaults to the first permitted model; any available model can be set as the default.
 
+## Give a Bot more time for one task
+
+Select `gpt-6.3-astra` over OpenAI Responses. Below the Bot composer, open **Effort**, choose **Persistent**, and send your task. The model can finish early or call tools repeatedly under one deadline of up to 24 hours. Longer tasks may use more credits.
+
+If the option is missing, check the model protocol and reasoning settings. A custom gateway must support the hosted `clock` tool. If it uses an alias for Astra, choose **Supported** under **Model parameters → Persistent reasoning (24 h)**. Your server must explicitly enable Persistent for a built-in model. After the setting changes, select **Refresh built-in models**.
+
+If the endpoint rejects the hosted clock tool, choose **Max** or **High** under **Effort** and send the message again. Fixed levels do not use the 24-hour deadline.
+
 ## Edit and apply changes
 
 | Action | Behavior |

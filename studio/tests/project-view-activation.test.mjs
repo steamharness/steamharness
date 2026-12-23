@@ -26,6 +26,7 @@ function load(name, bindings = {}) {
   assert.ok(initializers.has(name));
   const compiled = ts.transpileModule(`(${initializers.get(name)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   return runInNewContext(compiled, { resourceEpoch: 0, setTimeout, clearTimeout, clearInterval, setInterval: (...args) => setInterval(...args).unref(),
+    webviewContextMenuId: (_context, owner) => { assert.ok(owner.webview); return globalThis.crypto.randomUUID(); },
     t: (text, ...args) => text.replace(/\{(\d+)\}/g, (_match, index) => String(args[index])), Error, Promise, AbortController, URL, URLSearchParams, crypto: globalThis.crypto, vscode: { ViewColumn: { One: 1 } }, entryAvatar: (_project, view) => view.avatarUrl, appearance: p => ({ projectId: p.id, name: p.name, avatarUrl: 'data:image/svg+xml,icon' }),
     projectEntryCatalog, usesProjectIdentity: p => !p.assistant && !p.folderBot && !p.builtin, appearanceChanges: { event: () => ({ dispose() {} }) }, projectWindowKey: p => `${p.uri}#entry=${p.entryId}`, provider:{projects:[]},resourceProjectDirectories:async()=>[],context:{}, account: { platform: false }, ...bindings });
 }
@@ -442,6 +443,7 @@ test('website links use a browser adapter for project entries and steamharness a
   for (const assistant of [false, true]) {
     const f = workspaceFixture({ assistant });
     for (const project of f.projects) await f.createWorkspace(project);
+    assert.equal(new Set(f.frames.map(args => args.at(-1).contextMenuId)).size, f.projects.length);
     for (const panel of f.panels) panel.receive({ type: 'workflow-browser-open', version: 1, requestId: 'website', url: 'https://example.com/' });
     assert.equal(f.browserRequests.length, f.projects.length);
     for (const [index, opened] of f.browserRequests.entries()) {
@@ -635,6 +637,7 @@ test('side resource tabs replace their content and dispose previous session bind
  const open=load('openCard',{
    vscode:{ViewColumn:{Active:-1},ThemeIcon:class{},env:{language:'en'},commands:{executeCommand:async name=>commands.push(name)},window:{createWebviewPanel(){throw new Error('must reuse side tab');},onDidChangeActiveColorTheme:()=>({dispose(){}})}},
    sideResourcePreview:{open(title,column){preview.title=title;columns.push(column);return preview;}},resourceBindings,
+   bindProjectBrowserOpen:()=>({receive(){},dispose(){}}),
    bindProjectClipboard:()=>({receive(){},dispose(){}}),theme:()=> 'dark',projectFrameHtml:(...args)=>{frames.push(args);return args[0];},
  });
  const session=exits=>({ready:{url:'http://127.0.0.1:3333/#session=trusted'},closed:new Promise(()=>{}),onExit:subscribe(exits)});
@@ -642,6 +645,7 @@ test('side resource tabs replace their content and dispose previous session bind
  await open(result,{uri:'file:///project'},session(oldExit),new URL('http://127.0.0.1:3333'),1);
  await open({...result,url:'/entries/main/resource/second',card:{...result.card,title:'Second'}},{uri:'file:///project'},session(newExit),new URL('http://127.0.0.1:3333'),1);
  assert.deepEqual(columns,[1,1]);assert.equal(preview.title,'Second');assert.equal(oldExit.size,0);assert.equal(newExit.size,1);assert.equal(resourceBindings.size,1);
+ assert.notEqual(frames[0].at(-1).contextMenuId, frames[1].at(-1).contextMenuId);
  assert.match(preview.webview.html,/resource\/second#session=trusted/);assert.deepEqual(commands,[]);
  for(const exit of [...newExit])exit();assert.equal(resourceBindings.size,0);
 });

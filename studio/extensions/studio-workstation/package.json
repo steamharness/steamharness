@@ -178,6 +178,46 @@
         "category": "Studio"
       },
       {
+        "command": "studio.context.openLink",
+        "title": "%context.openLink%",
+        "category": "Studio"
+      },
+      {
+        "command": "studio.context.copyLink",
+        "title": "%context.copyLink%",
+        "category": "Studio"
+      },
+      {
+        "command": "studio.context.copyLinkText",
+        "title": "%context.copyLinkText%",
+        "category": "Studio"
+      },
+      {
+        "command": "studio.context.copyPath",
+        "title": "%context.copyPath%",
+        "category": "Studio"
+      },
+      {
+        "command": "studio.context.copyCode",
+        "title": "%context.copyCode%",
+        "category": "Studio"
+      },
+      {
+        "command": "studio.context.copyFormula",
+        "title": "%context.copyFormula%",
+        "category": "Studio"
+      },
+      {
+        "command": "studio.context.copyMarkdown",
+        "title": "%context.copyMarkdown%",
+        "category": "Studio"
+      },
+      {
+        "command": "studio.context.selectAll",
+        "title": "%context.selectAll%",
+        "category": "Studio"
+      },
+      {
         "command": "studio.context.copy",
         "title": "%context.copy%",
         "category": "Studio"
@@ -644,6 +684,46 @@
           "group": "1_navigation@5"
         },
         {
+          "command": "studio.context.openLink",
+          "when": "studioContextMenu && studioContextAction_openLink",
+          "group": "1_navigation@1"
+        },
+        {
+          "command": "studio.context.copyLink",
+          "when": "studioContextMenu && studioContextAction_copyLink",
+          "group": "2_clipboard@7"
+        },
+        {
+          "command": "studio.context.copyLinkText",
+          "when": "studioContextMenu && studioContextAction_copyLinkText",
+          "group": "2_clipboard@8"
+        },
+        {
+          "command": "studio.context.copyPath",
+          "when": "studioContextMenu && studioContextAction_copyPath",
+          "group": "2_clipboard@7"
+        },
+        {
+          "command": "studio.context.copyCode",
+          "when": "studioContextMenu && studioContextAction_copyCode",
+          "group": "2_clipboard@9"
+        },
+        {
+          "command": "studio.context.copyFormula",
+          "when": "studioContextMenu && studioContextAction_copyFormula",
+          "group": "2_clipboard@9"
+        },
+        {
+          "command": "studio.context.copyMarkdown",
+          "when": "studioContextMenu && studioContextAction_copyMarkdown",
+          "group": "2_clipboard@10"
+        },
+        {
+          "command": "studio.context.selectAll",
+          "when": "studioContextMenu && studioContextAction_selectAll",
+          "group": "3_selection@1"
+        },
+        {
           "command": "studio.context.copy",
           "when": "studioContextMenu && studioContextAction_copy",
           "group": "2_clipboard@6"
@@ -778,6 +858,38 @@
         },
         {
           "command": "studio.context.refresh",
+          "when": "false"
+        },
+        {
+          "command": "studio.context.openLink",
+          "when": "false"
+        },
+        {
+          "command": "studio.context.copyLink",
+          "when": "false"
+        },
+        {
+          "command": "studio.context.copyLinkText",
+          "when": "false"
+        },
+        {
+          "command": "studio.context.copyPath",
+          "when": "false"
+        },
+        {
+          "command": "studio.context.copyCode",
+          "when": "false"
+        },
+        {
+          "command": "studio.context.copyFormula",
+          "when": "false"
+        },
+        {
+          "command": "studio.context.copyMarkdown",
+          "when": "false"
+        },
+        {
+          "command": "studio.context.selectAll",
           "when": "false"
         },
         {

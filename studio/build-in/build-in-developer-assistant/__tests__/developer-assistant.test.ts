@@ -66,6 +66,7 @@ describe("steamharness assistant workflow", () => {
       options: expect.arrayContaining([
         expect.objectContaining({ value: "" }),
         expect.objectContaining({ value: "max" }),
+        expect.objectContaining({ value: "persistent" }),
       ]),
     });
     expect(structure.params?.find(param => param.name === "model")?.userSetting).toEqual({ key: "agent.model", mode: "default" });

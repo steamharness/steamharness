@@ -1007,7 +1007,7 @@ const classifyNode = steamharness.createLLMNode<Input, JudgmentPayload>({
 
 Bot 用 `steamharness.defineBot()` 声明。必须显式选择 `engine: "agent"` 或 `engine: "llm"`。两者返回 `BotExecutorDefinition`（`projectType: "bot"`）、输出 `AgentOutputPayload`，最终正文项固定为 `agent-answer`。不接受自定义 `workflow`、`coreAgent`、`createInput`、`tokenUsage` 或 `outputItemId`。
 
-- `engine: "llm"` 要求 `llm: { systemPrompt?, modelSource?, model?, temperature?, maxOutputTokens?, createTools? }`。使用现有的 Studio 用户模型和 CLI Web 项目模型配置；不传 `agent` 或 `memory`。没有工具调用时只请求一次模型；Core 把工具结果交回同一模型继续作答，不启动 Agent、内置联网搜索或项目记忆。
+- `engine: "llm"` 要求 `llm: { systemPrompt?, modelSource?, model?, effort?, temperature?, maxOutputTokens?, createTools? }`。使用现有的 Studio 用户模型和 CLI Web 项目模型配置；不传 `agent` 或 `memory`。没有工具调用时只请求一次模型；Core 把工具结果交回同一模型继续作答，不启动 Agent、内置联网搜索或项目记忆。
 - 两种 Bot 都能在顶层 `tools` 配置工具权限。LLM Bot 默认只启用并自动批准 `runtime_info`；其他共用内置工具默认关闭。项目工具在 `tools` 静态声明，用 `llm.createTools(context, preparedInput)` 返回同名 `AgentTool[]` 或带 `close()` 的 `AgentToolSet`。LLM Bot 的人工审批留在当前运行；不支持 `UserInputContext.waitForInput` 的宿主只能执行自动批准的工具。
 - 本地调试宿主可给 `runLocalProjectWithReport()` 传 `nodeHooks.onLLMBotModelRequest(snapshot)`，查看每次发起的模型请求、工具声明与本轮工具结果。快照不含图片字节或鉴权信息，不进入普通报告或事件；不要给公开客户端暴露提示词、对话或工具数据。
 - 两种引擎都有 `prepareInput` 和 `onCompleted`。LLM 答复先按 `requestId` 保存；重试只补跑失败的完成回调，不重调已完成的模型请求。模型断流则由用户手动重试。
@@ -1079,7 +1079,8 @@ Bot 的最终答案 item 固定为 `agent-answer`；OpenAI 适配器使用相同
 - `workdir` 与 `allowedDirectories` 合起来决定本轮内置工具能碰哪些路径（相对 `allowedDirectories` 按本轮的 `workdir` 解析，省略时就是 `[workdir]`）。**两者都是逐轮生效的**，所以宿主把外部文件夹挂进工作区时，按这一轮实际的工作区传进来，而不是在建运行时写死。
 - `systemPrompt` 是本轮的系统提示词，逐轮生效并覆盖 `AgentProjectOptions.systemPrompt`。plan 模式下 plan 提示词仍在前，这段内容追加在后，所以 plan 的只读约束不能靠它改掉。
 - `images` 取 `{ data, mimeType }`（`data` 为 base64），会随 prompt 一起真正发给模型。
-- `effort` 取 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`（也接受 `ultra`，等同 `max`）；超出模型支持范围时自动收敛到该模型支持的档位。**空字符串表示「交给模型决定」**，pi 用「不指定任何档位」来表达它——也就是 `off`：OpenAI 类端点因此收不到 `reasoningEffort`，与内置 OpenCode 项目的「Model default」一致；对 Anthropic 这一类则会把 `thinking` 显式关掉，想保留推理就挑一个具体档位。完全不传（`undefined`）才表示「没有选择」，本轮沿用运行时/项目自己的档位，无法识别的档位名同样回落到它。
+- GPT-6.3 Astra 使用 OpenAI Responses 时可选 `effort: "persistent"`，要求网关支持托管 `clock` 工具。Core 设置 24 小时期限并回传模型的原始截止时间。通过 `thinkingLevelMap.persistent` 指定 `"persistent"` 可标记兼容的模型别名，设为 `null` 可禁用。不要把固定档位映射到此模式。LLM Bot 设置 `llm.effort` 后才显示 Effort 菜单，仅在当前轮的工具调用间保留截止时间。
+- 固定 `effort` 取 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`（也接受 `ultra`，等同 `max`）；超出模型支持范围时自动收敛到该模型支持的档位。**空字符串表示「交给模型决定」**，pi 用「不指定任何档位」来表达它——也就是 `off`：OpenAI 类端点因此收不到 `reasoningEffort`，与内置 OpenCode 项目的「Model default」一致；对 Anthropic 这一类则会把 `thinking` 显式关掉，想保留推理就挑一个具体档位。完全不传（`undefined`）才表示「没有选择」，本轮沿用运行时/项目自己的档位，无法识别的档位名同样回落到它。
 - `agent` 取 `"build"`（默认，直接执行）或 `"plan"`（只调研并给出计划）。在启用会话且宿主提供用户输入时，plan 模式结束后通过 `user_input_required` 请求批准；批准后按原运行恢复执行。
   plan 模式下这一轮的正文**就是计划**，因此它只渲染成一条 `Plan` 行，不会再出现在主回答正文里（两处都渲染会让同一段文字显示两遍）；plan 轮的 conversation 消息取这条 Plan 行的内容。
   Plan 完成后暂停，批准请求包含 `decision` 单选（按计划执行 / 先不执行）和可选的 `instructions` 文本框。批准后在同一会话里切换到 Build，恢复提示会带上计划原文。选择修改时仍用 Plan，根据补充要求修订并再次等待确认。待批准的计划保存在 `agent.pendingPlanApproval`。Agent Bot 的 `plan` 参数可切换且未声明 `conversation.userInput.effects` 时，批准后默认把后续输入的 `plan` 设为 `"false"`；自定义 `effects` 时需显式保留上面的 `agent-plan-approval` 规则才能同步切换。

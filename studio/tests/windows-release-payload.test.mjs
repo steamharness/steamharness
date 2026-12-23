@@ -5,7 +5,7 @@ import { buildProjectTemplateBundle } from '../scripts/project-template-bundle.m
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import capabilities from '../config/capabilities.json' with { type: 'json' };
+import { finalizeDesktopWorkbench } from '../scripts/release/desktop.mjs';
 import { stageWindowsSqliteRuntime, stageWindowsWorkbench, verifyWindowsProduct, verifyWindowsWorkbench, windowsReleasePackageManagers } from '../scripts/release/windows.mjs';
 
 async function fixture(t) {
@@ -26,9 +26,8 @@ test('Windows packaging requires the complete command inventory in addition to e
   const extension = path.join(root, 'resources/app/extensions/studio-workstation');
   await write(source, 'package.json', JSON.stringify({ main: './dist/extension.js', browser: './dist/extension-web.js', l10n: './l10n' }));
   for (const file of ['dist/extension.js', 'dist/extension-web.js', 'package.nls.json', 'package.nls.zh-cn.json',
-    'node_modules/@steamharness/studio-types/index.js',
-    'l10n/bundle.l10n.json', 'l10n/bundle.l10n.zh-cn.json', 'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs',
     'dist/account-ui.js', 'dist/account-ui.css',
+    'l10n/bundle.l10n.json', 'l10n/bundle.l10n.zh-cn.json', 'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs',
     'dist/bot-management-worker.mjs', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css', 'dist/document-preview/main.js', 'dist/document-preview/main.css',
     'dist/developer-assistant/project/steamharness.release.json', 'dist/analysis/steamharness.release.json']) {
     await write(source, file, '{}');
@@ -38,16 +37,15 @@ test('Windows packaging requires the complete command inventory in addition to e
   await mkdir(path.dirname(extension), { recursive: true });
   await symlink(source, extension, process.platform === 'win32' ? 'junction' : 'dir');
   await stageWindowsWorkbench(source, extension);
-  await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing or duplicate Studio command/);
-  // Windows and macOS share the same installed workbench verifier. A current
-  // account page is not enough if an old host is missing the native hover.
-  const preview = 'studio.internalGetAccountBilling';
-  const manifest = JSON.parse(await readFile(path.join(extension, 'package.json'), 'utf8'));
-  manifest.contributes = { commands: capabilities.commands.map(command => ({ command })) };
-  await write(extension, 'package.json', JSON.stringify(manifest));
-  await write(extension, 'dist/extension.js', [...capabilities.commands, ...capabilities.settings, ...capabilities.services]
-    .filter(id => id !== preview).join('\n'));
-  await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio capability: studio\.internalGetAccountBilling/);
+  const app = path.join(root, 'resources/app');
+  const plugin = path.join(extension, 'node_modules/@steamharness/studio-types/index.js');
+  await assert.rejects(verifyWindowsWorkbench(app), /Missing Studio extension payload: .*studio-types/);
+  await assert.rejects(finalizeDesktopWorkbench(app), /Missing or duplicate Studio command/);
+  const installed = await readFile(plugin);
+  assert.deepEqual(installed, await readFile(new URL('../extensions/studio-workstation/runtime/studio-types.cjs', import.meta.url)));
+  await writeFile(plugin, 'stale');
+  await assert.rejects(verifyWindowsWorkbench(app), /TypeScript plugin does not match/);
+  await writeFile(plugin, installed);
   assert.equal(await readFile(path.join(source, 'l10n/bundle.l10n.zh-cn.json'), 'utf8'), '{}');
   await assert.rejects(stageWindowsWorkbench(source, extension), /managed Studio link/);
   const bundle = 'dist/project-templates.mjs';
@@ -56,7 +54,7 @@ test('Windows packaging requires the complete command inventory in addition to e
   await write(extension, bundle, await readFile(path.join(source, bundle)));
   for (const file of ['dist/account-ui.js', 'dist/account-ui.css', 'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css', 'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css']) {
     await rm(path.join(extension, file));
-    await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: dist\/(?:account|bot-chat|workflow-workbench)-ui/);
+    await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), error => error.message.includes(`Missing Studio extension payload: ${file}`));
     await write(extension, file, await readFile(path.join(source, file)));
   }
   await rm(path.join(extension, 'l10n/bundle.l10n.zh-cn.json'));

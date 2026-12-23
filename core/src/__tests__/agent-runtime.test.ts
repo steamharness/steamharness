@@ -991,6 +991,7 @@ test("each run keeps its own persona and the complete built-in communication ski
     const guide = skill.slice(skill.indexOf("# i-have-adhd")).trim();
     for (const [index, persona] of ["default persona", "per-run persona"].entries()) {
       assert.ok(seen[index]?.startsWith(persona));
+      assert.match(seen[index] ?? "", /prefer the ls tool/i);
       assert.ok(seen[index]?.includes(guide), "the model receives the complete vendored guide");
       assert.equal(seen[index]?.split("## Built-in communication skill: i-have-adhd").length, 2);
       assert.match(seen[index] ?? "", /task, plan-mode constraints, tool permissions/u);
@@ -1016,6 +1017,7 @@ test("plan mode leads with the plan contract and keeps the caller's persona", as
 
     // The read-only contract has to lead, but the persona must survive.
     assert.match(seen[0] ?? "", /plan mode/u);
+    assert.doesNotMatch(seen[0] ?? "", /Local execution host:/);
     assert.match(seen[0] ?? "", /you are the assistant/u);
     assert.match(seen[0] ?? "", /Built-in communication skill: i-have-adhd/u);
     assert.match(seen[0] ?? "", /### 10\. No preamble/u);

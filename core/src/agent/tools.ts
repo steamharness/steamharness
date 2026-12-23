@@ -10,6 +10,7 @@ import {
 } from "./ask";
 import type { AgentQuestion } from "./types";
 import { isReadImagePath, textReadArguments, type ReadArguments } from "./read-arguments";
+import { localShell } from "./local-shell";
 import { pageInteger, prepareDirectoryPage, preparePageLimit } from "./result-pages";
 import { setTimeout as delay } from "node:timers/promises";
 import { readAgentRuntimeInfo, readRuntimeInfo, type ProjectRuntimeInfo } from "../runtime-info";
@@ -371,7 +372,7 @@ function createBashTool({ Type, scope, botFiles }: { Type: TypeboxLike; scope: A
     name: "bash",
     label: "Shell",
     description: [
-      "Run a shell command in the working directory. Returns combined stdout and stderr.",
+      `Run a command in the working directory via ${localShell().name}. Returns combined stdout and stderr.`,
       "Commands run with the host process's own privileges and are not confined to the working directory,",
       "so only run what the task actually needs.",
       "Long output is explicitly truncated. Redirect verbose commands to a file to inspect the complete output.",

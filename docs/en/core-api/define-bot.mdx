@@ -35,11 +35,14 @@ Local debugging hosts can pass `nodeHooks.onLLMBotModelRequest` to `runLocalProj
 | `systemPrompt` | `string` | System prompt shared across turns. |
 | `modelSource` | `"user-settings"` or `"project"` | Select models from host settings or project configuration. |
 | `model` | `string` | Default model entry ID. Omit to use the configured default. |
+| `effort` | `AgentThinkingLevel` | Optional. Sets the default reasoning effort and shows the **Effort** menu. Omit it to keep the model's existing behavior. |
 | `temperature` | `number` | Optional non-negative sampling temperature, where supported. |
 | `maxOutputTokens` | `number` | Optional positive integer cap on output tokens. |
 | `createTools` | Function returning `AgentTool[]` or `AgentToolSet`, optionally async | Creates tools for the turn from `context` and the prepared input. Core calls `close()` at the end of the turn if provided. |
 
 Core saves the completed turn by `requestId` before calling `onCompleted`. When the callback fails, retrying that request replays the saved answer and retries only the callback. An interrupted stream is not saved as a completed turn or sent again automatically. Before retrying manually, check whether any tools already took effect.
+
+For example, set `llm: { effort: "high" }` to let users choose [Persistent](/en/core-api/agent/models#persistent) on supported models. LLM Bots retain the deadline across tool calls within a turn. Tool call limits still apply. Use an Agent Bot if a task must resume after the process exits.
 
 ### Use tools in an LLM Bot
 

@@ -1,4 +1,4 @@
-import type { AgentModelAttributes } from "@steamharness/project-configuration";
+import { MODEL_THINKING_LEVELS, type AgentModelAttributes } from "@steamharness/project-configuration";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 export type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Api, Model, MutableModels } from "@earendil-works/pi-ai";
@@ -16,28 +16,12 @@ import type { AgentSessionCommand, AgentSessionOptions, AgentSessionReceipt, Age
  * Reasoning effort the agent asks the model for.
  *
  * `ultra` is accepted as a synonym for `max` so a project can pass the same
- * value it would hand the built-in OpenCode project; `resolveAgentEffort`
+ * value it would hand the built-in OpenCode project; `toThinkingLevel`
  * normalizes it before the value reaches the model.
  */
-export type AgentEffort =
-  | "off"
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-  | "max"
-  | "ultra";
+export type AgentEffort = typeof MODEL_THINKING_LEVELS[number] | "ultra";
 
-export const AGENT_EFFORT_LEVELS: readonly AgentEffort[] = [
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-];
+export const AGENT_EFFORT_LEVELS = MODEL_THINKING_LEVELS;
 
 export const DEFAULT_AGENT_EFFORT: AgentEffort = "medium";
 

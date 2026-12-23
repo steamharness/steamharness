@@ -559,6 +559,7 @@ export class AccountController implements vscode.Disposable {
   private syncPlatformConnection(): void {
     if (this.grants && this.grantSubject !== this.grantOwner()) {
       this.grantSubject = this.grantOwner();
+      void this.panel?.webview.postMessage({ type: 'project-grants-reset' });
       this.grants.reset();
     }
     const connection = this.getAiConnection();
@@ -761,8 +762,11 @@ export class AccountController implements vscode.Disposable {
     this.publishModels();
     const panel = this.panel, epoch = ++this.settingsStatusEpoch;
     if (this.grants && this.viewState.section === 'permissions') {
+      const subject = this.grantSubject;
       const send = (rows?: Awaited<ReturnType<ProjectGrants['list']>>) => {
-        if (this.panel === panel && epoch === this.settingsStatusEpoch) void panel.webview.postMessage({type:'project-grants',rows});
+        if (this.panel === panel && epoch === this.settingsStatusEpoch && subject === this.grantSubject && this.viewState.section === 'permissions') {
+          void panel.webview.postMessage({ type: 'project-grants', rows });
+        }
       };
       void this.grants.list().then(send, () => send());
     }
@@ -798,6 +802,7 @@ export class AccountController implements vscode.Disposable {
     state.nodeRuntime = this.runtimeStatus;
     state.remoteAccess = !!this.remoteAccess;
     state.archiveAvailable = !!this.archiveSettings;
+    state.projectGrantsAvailable = !!this.grants;
     state.desktopNotificationStatus = this.desktopNotificationStatus;
     state.sidebar = this.sidebarSnapshot();
     return state;
@@ -907,10 +912,19 @@ export class AccountController implements vscode.Disposable {
         if (previous !== 'models' && this.viewState.section === 'models') this.publishModels();
         return;
       }
-      if (message.type === 'revoke-project-grant' && this.grants && panel.visible && this.viewState.section === 'permissions' && typeof message.id === 'string' && /^[a-f0-9]{64}$/.test(message.id)) {
-        try { await this.grants.revoke(message.id); }
-        catch { void vscode.window.showErrorMessage(t('Could not revoke project access.')); }
-        this.publishSettings(); return;
+      if (this.grants && panel.visible && this.viewState.section === 'permissions') {
+        if (message.type === 'refresh-project-grants') { this.publishSettings(); return; }
+        if (message.type === 'revoke-project-grant' && typeof message.id === 'string' && /^[a-f0-9]{64}$/.test(message.id)) {
+          const generation = pageGeneration, subject = this.grantSubject;
+          try { await this.grants.revoke(message.id); }
+          catch {
+            if (this.panel === panel && generation === pageGeneration && subject === this.grantSubject) {
+              void panel.webview.postMessage({ type: 'project-grant-revoke-failed', id: message.id });
+              void vscode.window.showErrorMessage(t('Could not revoke project access.'));
+            }
+          }
+          this.publishSettings(); return;
+        }
       }
       if (this.remoteAccess && message.type === 'settings-remote-access' && typeof message.requestId === 'string' && message.requestId.length <= 64) {
         const input = message.input as RemoteAccessAction | { action: 'copy'; value: string } | undefined;

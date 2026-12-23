@@ -11,6 +11,14 @@
 }
 .sh-history-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sh-history-result { flex: none; white-space: nowrap; font-size: 12px; color: var(--sh-history-muted); }
+.sh-history-result:is([data-status=running],[data-status=background]) {
+	display: inline-flex; color: var(--vscode-charts-green,var(--vscode-testing-iconPassed,currentColor));
+}
+@keyframes sh-history-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+	.sh-history-result > .codicon-loading { animation: sh-history-spin 1.5s linear infinite; }
+	.monaco-reduce-motion .sh-history-result > .codicon-loading { animation: none; }
+}
 .sh-history-result[data-status=failed] { color: var(--vscode-errorForeground,currentColor); }
 .sh-history-result:is([data-status=waiting],[data-status=timed_out],[data-status=interrupted]) { color: var(--vscode-editorWarning-foreground,currentColor); }
 .sh-history-row > .sh-history-tools {

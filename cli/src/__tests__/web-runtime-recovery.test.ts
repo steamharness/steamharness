@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { testDataDirectory } from './test-data-directory';
-import { createWebRuntime } from '../web/runtime';
+import { agentResumeRecoveryFailure, createWebRuntime } from '../web/runtime';
 import type { Project } from '../web/workflow-types';
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
@@ -19,6 +19,18 @@ function conflictWorker() {
   });
   child.stdin.once('finish', () => queueMicrotask(() => {
     child.stdout.write(`__STEAMHARNESS_WEB__${JSON.stringify({ kind: 'error', error: 'Storage owner is shutting down', metadata: { agentFailure: 'owner_conflict' } })}\n`);
+    child.connected = false; child.emit('close', 1, null);
+  }));
+  return child;
+}
+
+function leaseLostWorker() {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    connected: true, kill: vi.fn(), send: vi.fn(),
+  });
+  child.stdin.once('finish', () => queueMicrotask(() => {
+    child.stdout.write(`__STEAMHARNESS_WEB__${JSON.stringify({ kind: 'error', error: 'The local execution owner was released.', code: 'RUNTIME_STORAGE_LEASE_LOST' })}\n`);
     child.connected = false; child.emit('close', 1, null);
   }));
   return child;
@@ -46,6 +58,16 @@ it('does not retry ownership conflicts for a new input', async () => {
   runtime.dispose();
 });
 
+it('retries a resumed worker after a local lease is lost during handoff', async () => {
+  spawn.mockImplementation(leaseLostWorker);
+  const runtime = createWebRuntime(process.cwd(), testDataDirectory(process.cwd(), 'recovery'), () => undefined);
+  const run = runtime.run({ project: { id: randomUUID(), entryId: 'main' } as Project, conversationId: 'session', runId: 'run', args: [], resumeAgent: true }, vi.fn());
+  await new Promise(resolve => setTimeout(resolve, 650));
+  expect(spawn).toHaveBeenCalledTimes(2);
+  runtime.cancel('run'); await expect(run).rejects.toThrow();
+  runtime.dispose();
+});
+
 it.skipIf(process.platform !== 'win32')('Studio inspection preserves the long project path while starting the worker in a shorter directory', async () => {
   spawn.mockImplementation(conflictWorker);
   const folder = path.resolve('workspace');
@@ -59,4 +81,11 @@ it.skipIf(process.platform !== 'win32')('Studio inspection preserves the long pr
       env: { STEAMHARNESS_PROJECT_WORKDIR: project },
     });
   } finally { runtime.dispose(); }
+});
+
+it('recognizes a released local lease as a recoverable resumed-agent handoff failure', () => {
+  expect(agentResumeRecoveryFailure({ code: 'RUNTIME_STORAGE_LEASE_LOST' })).toBe(true);
+  expect(agentResumeRecoveryFailure({ error: { metadata: { code: 'RUNTIME_STORAGE_LEASE_LOST' } } })).toBe(true);
+  expect(agentResumeRecoveryFailure({ message: 'The local execution owner was released.' })).toBe(false);
+  expect(agentResumeRecoveryFailure({ code: 'MODEL_REQUEST_FAILED' })).toBe(false);
 });
