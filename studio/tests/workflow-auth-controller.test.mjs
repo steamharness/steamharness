@@ -532,6 +532,49 @@ const customModel = {
   apiKind: 'openai-responses', baseUrl: 'https://example.test/v1', apiKey: 'test-custom-model-key',
 };
 
+test('project access retries, stale reads and individual revocations stay scoped to visible permissions', async t => {
+  const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-grants-'));
+  t.after(() => rm(localStoragePath, { recursive: true, force: true, maxRetries: 3 }));
+  const f = await fixture(t, { localStoragePath, signedIn: false });
+  const row = { id: 'a'.repeat(64), name: 'Notes', directory: '/notes', capability: 'system', temporary: false };
+  const grants = f.controller.grants;
+  const results = () => f.messages.filter(message => message.type === 'project-grants');
+  const revoked = [];
+  let reads = 0;
+  grants.list = async () => { reads++; throw new Error('offline'); };
+  grants.revoke = async id => { revoked.push(id); throw new Error('offline'); };
+  f.vscode.window.showErrorMessage = async message => { f.error = message; };
+  f.commands.get('studio.openSettings')({ section: 'permissions' });
+  await f.panel.message({ type: 'ready' });
+  assert.equal(f.messages.find(message => message.type === 'settings').state.projectGrantsAvailable, true);
+  assert.equal(results().length, 1);
+  assert.equal(results()[0].rows, undefined);
+  const retry = () => f.panel.message({ type: 'refresh-project-grants' });
+  const revoke = (id = row.id) => f.panel.message({ type: 'revoke-project-grant', id });
+  const delayed = Promise.withResolvers();
+  grants.list = () => { reads++; return delayed.promise; };
+  await retry();
+  grants.list = async () => { reads++; return [row]; };
+  await retry();
+  delayed.resolve([]);
+  await delayed.promise;
+  assert.equal(results().length, 2);
+  assert.deepEqual(results().at(-1).rows, [row]);
+  await revoke('invalid');
+  await revoke();
+  assert.deepEqual(revoked, [row.id]);
+  assert.equal(f.error, 'Could not revoke project access.');
+  assert.equal(f.messages.find(message => message.type === 'project-grant-revoke-failed').id, row.id);
+  const before = reads;
+  f.panel.visible = false;
+  await retry(); await revoke();
+  f.panel.visible = true;
+  await f.panel.message({ type: 'settings-view-state', state: { section: 'general' } });
+  await retry(); await revoke();
+  assert.equal(reads, before);
+  assert.deepEqual(revoked, [row.id]);
+});
+
 test('Always allow, cross-window revocation and reopen never consult the OS keyring', async t => {
   const localStoragePath = await mkdtemp(path.join(tmpdir(), 'studio-grants-'));
   t.after(() => rm(localStoragePath,{recursive:true,force:true,maxRetries:3}));

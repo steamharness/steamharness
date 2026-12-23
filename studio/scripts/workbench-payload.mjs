@@ -18,6 +18,7 @@ export async function verifyWorkbenchPayload(extension, { createProjects = false
     studioTypesEntry,
     'package.nls.json', 'package.nls.zh-cn.json', path.posix.join(manifest.l10n, 'bundle.l10n.json'), path.posix.join(manifest.l10n, 'bundle.l10n.zh-cn.json'),
     'dist/workflow-process-service.cjs', 'dist/project-usage-worker.cjs', 'dist/bot-management-worker.mjs',
+    'dist/account-ui.js', 'dist/account-ui.css',
     'dist/bot-chat-ui.js', 'dist/bot-chat-ui.css',
     'dist/workflow-workbench-ui.js', 'dist/workflow-workbench-ui.css',
     'dist/document-preview/main.js', 'dist/document-preview/main.css', 'dist/developer-assistant/project/steamharness.release.json',

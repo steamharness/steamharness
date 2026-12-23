@@ -1,5 +1,6 @@
 import { resolvePrincipalAvatarUrl } from '../../../../shared/avatar-fallback/index';
 import { createArchiveSettings } from './settings-archive';
+import { SettingsGrants } from './settings-grants';
 import { SettingsModels } from './settings-models';
 import { SettingsSidebar } from './settings-sidebar';
 import { SettingsPreviews } from './settings-previews';
@@ -56,7 +57,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
           <section id="settings-previews" class="settings-group" aria-label="${t('File previews')}" hidden></section>
         </section>
         <section id="settings-permissions" class="settings-panel" aria-label="${t('Permissions')}" hidden>
-          <section id="settings-grants" class="settings-group" hidden><h2>${t('Project access')}</h2><div class="settings-card" id="settings-grant-rows"></div></section>
+          <section id="settings-grants" class="settings-group" hidden></section>
         </section>
         <section id="settings-notifications" class="settings-panel" aria-label="${t('Notifications')}" hidden>
           <section id="settings-notification-permission" class="settings-group"><h2>${t('Operating system permission')}</h2>
@@ -118,6 +119,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   });
   const navigation = find<HTMLElement>('settings-navigation');
   const archive = createArchiveSettings(find('settings-archive'), message => vscode.postMessage(message));
+  const grants = new SettingsGrants(find('settings-grants'), message => vscode.postMessage(message));
   const remoteAccess = new SettingsRemoteAccess(find('settings-remote-access'), message => vscode.postMessage(message));
   const search = find<HTMLInputElement>('settings-search');
   const target = find<HTMLButtonElement>('settings-target');
@@ -182,6 +184,8 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
   function navigate(section: string, query = '', scroll = 0): void {
     closeDropdowns();
     models.closeEditor();
+    if (section === 'permissions') grants.close();
+    else if (view.section === 'permissions') grants.reset();
     restoredScroll = scroll > 0 ? scroll : undefined;
     view.section = section === 'previews' ? 'editor' : section;
     view.query = query;
@@ -445,6 +449,11 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
         for (const [id, group] of groups) {
           if (id.startsWith(`${section}:`)) { group.hidden = ![...group.querySelectorAll<HTMLElement>('.setting-row')].some(row => !row.hidden); }
         }
+        if (section === 'permissions') {
+          const access = find('settings-grants');
+          access.hidden = !snapshot?.projectGrantsAvailable || activeSection !== 'permissions' || (searching && !grants.matches(query));
+          if (searching && !access.hidden) { visible = true; ++matches; }
+        }
         if (section === 'notifications') {
           const permission = find('settings-notification-permission');
           const available = snapshot?.items.some(item => item.section === 'notifications');
@@ -584,18 +593,11 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
       sidebar.update(message.state, message.done, message.error);
       renderNavigation(); filter();
     } else if (message.type === 'project-grants') {
-      const list = find('settings-grant-rows'); list.replaceChildren();
-      const labels = {account:t('Project account'),system:t('System AI'),custom:t('Custom models'),background:t('Background model use')};
-      for (const grant of (message.rows ?? []) as import('../src/settings-types').ProjectGrant[]) {
-        const row = element('div','setting-row'), copy = element('div','setting-copy');
-        copy.append(element('strong','setting-label',`${grant.name} · ${labels[grant.capability]}`),
-          element('p','muted setting-description',`${grant.directory} · ${grant.temporary ? t('This session') : t('Always allow')}`));
-        const revoke = element('button','secondary',t('Revoke access')); revoke.type='button';
-        revoke.addEventListener('click',()=>{ revoke.disabled=true; vscode.postMessage({type:'revoke-project-grant',id:grant.id}); });
-        row.append(copy,revoke); list.append(row);
-      }
-      if (!list.childElementCount) list.append(element('p','setting-row muted',message.rows ? t('No project permissions granted.') : t('Cannot read project permissions.')));
-      find('settings-grants').hidden=false;
+      grants.update(message.rows);
+    } else if (message.type === 'project-grants-reset') {
+      grants.reset();
+    } else if (message.type === 'project-grant-revoke-failed') {
+      grants.revokeFailed(message.id);
     } else if (message.type === 'settings-navigate') {
       const next = message.state as SettingsViewState;
       navigate(next.section ?? 'general', next.query?.replace(/^@ext:studio\.studio-workstation\s*/, '') ?? '', next.scroll ?? 0);
