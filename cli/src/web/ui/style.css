@@ -392,8 +392,7 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .timer-record[open] summary .codicon { transform: none; }
 .plain-output { white-space: pre-wrap; }
 .preview-image { cursor: zoom-in; }
-.message-output img.preview-image { border-radius: 8px; outline: 1px solid var(--border); outline-offset: -1px; vertical-align: middle; }
-.message-output img.preview-image:hover { outline-color: var(--muted); }
+.message-output img.preview-image { border-radius: 8px; vertical-align: middle; }
 .message-output img.preview-image:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
 .message-output .message-content img.preview-image { width: auto; max-width: 100%; max-height: min(260px, 50vh); object-fit: contain; }
 .image-unavailable { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); overflow-wrap: anywhere; }
