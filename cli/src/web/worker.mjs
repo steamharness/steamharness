@@ -376,6 +376,7 @@ try {
         entryCall: request.entryCall,
         readOnly: request.readOnly === true,
         expectedBotEngine: request.project.conversation?.engine,
+        workdir: request.workdir,
         configuration,
         configurationRunId: request.configurationRunId,
         projectDir: request.project.folderPath,

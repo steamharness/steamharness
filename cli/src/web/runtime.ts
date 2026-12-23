@@ -85,7 +85,8 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     if (env.NODE_OPTIONS) { env.NODE_OPTIONS = env.NODE_OPTIONS.replace(/(?:--conditions=development|--conditions\s+development|-C=development|-C\s+development)/g, ''); }
     const project = request.project as Project | undefined;
     const defaultCwd = project && localProjectDirectory(storageDir, project.id);
-    const explicit = options.folderBot?.directory ?? project?.assistant?.workdir ?? options.workdir;
+    const explicit = (typeof request.workdir === 'string' ? request.workdir : undefined)
+      ?? options.folderBot?.directory ?? project?.assistant?.workdir ?? options.workdir;
     let cwd = projectDir;
     if (defaultCwd) {
       if (storageDir === localAccountDirectory(options.accountKey)) prepareLocalDirectory(defaultCwd);

@@ -19,7 +19,7 @@ import { locale } from './localization';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { mkdtemp, mkdir, readFile, rename, writeFile, realpath, rm } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readFile, rename, writeFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { assertLocalCliCoreCompatible, readInstalledProjectCoreVersion } from '../local';
@@ -32,7 +32,7 @@ import { KanbanController } from './kanban-controller';
 import { createProjectActions } from './workflow-actions';
 import { migrateProjectHistory, type WorkspaceContract } from './workflow-workspace';
 import { createWebRuntime, cliRoot, WEB_HOST_ENV, type WebConnection } from './runtime';
-import { redactProjectData, projectWithUserSettings, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, archivedConversation, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState } from './workflow-types';
+import { redactProjectData, projectWithUserSettings, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, archivedConversation, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState, type ConversationWorkspaceOption } from './workflow-types';
 import { conversationResourceCards, inspectedCardDirectory, type ResourceCardReference } from './resource-cards';
 import type { AccountState } from './workflow-auth-client';
 import { sharedWebLogin, signOutCliAccount } from './account-auth';
@@ -221,6 +221,30 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (!['bot', 'workflow', 'kanban'].includes(descriptor.projectType)) throw new Error('Unsupported Workflow project type.');
   } catch (error) { unsubscribeLogin(); runtime.dispose(); throw error; }
   const project: Project = projectWithUserSettings(descriptor, userSettings);
+  const conversationWorkspaceOptions = (): ConversationWorkspaceOption[] => {
+    if (!project.conversation?.folderSelection?.enabled) return [];
+    const paths = [...new Set([project.folderPath, ...resourceProjects])].filter(value => typeof value === 'string' && path.isAbsolute(value));
+    return paths.map(value => ({ id: value, name: path.basename(value) || value, path: value }));
+  };
+  const publicProject = () => project.conversation?.folderSelection?.enabled
+    ? { ...project, conversation: { ...project.conversation, folderSelection: { enabled: true as const, options: conversationWorkspaceOptions() } } }
+    : project;
+  const importedWorkspaceRoot = path.join(localProjectDirectory(storageDir, project.id), 'workspace-folders');
+  const resolveConversationWorkdir = async (value: unknown): Promise<string | undefined> => {
+    if (!project.conversation?.folderSelection?.enabled || value === undefined) return;
+    if (typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) throw new Error(t('Choose a valid folder.'));
+    const candidate = await realpath(value);
+    if (!(await stat(candidate)).isDirectory()) throw new Error(t('Choose a folder.'));
+    const registered = conversationWorkspaceOptions().find(option => option.id === value || option.path === value);
+    if (registered) return candidate;
+    await mkdir(importedWorkspaceRoot, { recursive: true, mode: 0o700 });
+    const managedRoot = await realpath(importedWorkspaceRoot);
+    const relative = path.relative(managedRoot, candidate);
+    if (relative === '' || (!path.isAbsolute(relative) && !relative.startsWith('..' + path.sep))) return candidate;
+    const destination = path.join(importedWorkspaceRoot, `${globalThis.crypto.randomUUID()}-${path.basename(candidate) || 'folder'}`);
+    await cp(candidate, destination, { recursive: true, verbatimSymlinks: true, errorOnExist: true });
+    return await realpath(destination);
+  };
   const remoteCredentialHost = options.remoteViewer?.credentialOperations?.length && project.projectType === 'bot' ? options.botCredentialHost : undefined;
   const credentialHost = remoteCredentialHost ?? (hostKind === 'studio' && options.host?.localBotCredentials === true && !options.host?.backgroundBotCredentials && !folderBot?.background && !projectOnline && project.projectType === 'bot'
     ? options.botCredentialHost : undefined);
@@ -354,8 +378,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     ...(session.agentParameters && { agentParameters: { ...session.agentParameters, folderBotProfile: undefined } }) });
   const sharedState = () => {
     // LLM Bots have no Workflow diagram. Static call definitions can contain the authored system prompt.
-    const publicProject = project.conversation?.engine === 'llm' ? { ...project, definitions: undefined } : project;
-    const result = publicState({ type: 'state', serverInstanceId, runtimeStorage: { ready: storageReady, error: storageError }, aggregate: options.mount?.catalog(), project: publicProject, configurationError: configurations.error,
+    const stateProject = project.conversation?.engine === 'llm' ? { ...publicProject(), definitions: undefined } : publicProject();
+    const result = publicState({ type: 'state', serverInstanceId, runtimeStorage: { ready: storageReady, error: storageError }, aggregate: options.mount?.catalog(), project: stateProject, configurationError: configurations.error,
     ...(isKanban ? { kanban: kanbanController!.state() } : isProject ? projectActions!.state() : { sessions: conversationState.sessions(controller.sessions) }),
     account: platformUi || aiConnection ? { ...account, signInPending: browserLogin.busy || undefined, user: account.user && { userId: account.user.userId, email: account.user.email, displayName: account.user.displayName, avatarUrl: account.user.avatarUrl } } : undefined,
     authenticationRevision: authRevision, parameterRevision, resourceRevision: resources.revision, botCredentials: !!credentialHost,
@@ -1080,9 +1104,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (message.requestId !== undefined && (typeof message.requestId !== 'string' || !sessionIdPattern.test(message.requestId))) throw new Error('Invalid input identity.');
         if (message.editingQueueId !== undefined && typeof message.editingQueueId !== 'string') throw new Error('Invalid queued input identity.');
         const references = command ? [] : pathReferences(message.references);
+        const workdir = current.workdir ?? await resolveConversationWorkdir(message.workdir);
         const configurationSelection=await configurations.selection();
         if(revision!==authRevision)throw new Error('Workflow login changed. Send the message again.');
-        await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(allowDelivery && { allowBotArtifactPublish: true }),
+        await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(workdir && { workdir }), ...(allowDelivery && { allowBotArtifactPublish: true }),
           ...(allowCredentials && credentialInput && { allowBotCredentialInput: true }), ...(references.length ? { references } : {}) }, current, !!command || message.preserveDraft === true, message.requestId, message.mode, message.editingQueueId);
         replies.push(replyState(), { type: command ? 'command-executed' : 'sent', ...(command ? { command: command.command } : {}), projectUri: project.uri, sessionId: current.id, requestId: message.requestId }); break;
       }

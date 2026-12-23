@@ -595,6 +595,22 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           void openProjectUserSettings(message).catch(error => output.appendLine(`User settings: ${String(error)}`));
           return;
         }
+        if (message?.type === 'workflow-workspace-folder' && message.version === 1 && project.projectType === 'bot'
+          && typeof message.requestId === 'string' && message.requestId.length <= 128) {
+          void vscode.window.showOpenDialog({
+            title: t('Choose a working folder'),
+            canSelectFiles: false, canSelectFolders: true, canSelectMany: false,
+          }).then(selected => {
+            if (!closed) void panel.webview.postMessage({ type: 'workflow-host', workspaceFolder: {
+              version: 1, requestId: message.requestId, path: selected?.[0]?.fsPath,
+            } });
+          }, error => {
+            if (!closed) void panel.webview.postMessage({ type: 'workflow-host', workspaceFolder: {
+              version: 1, requestId: message.requestId, error: error instanceof Error ? error.message : String(error),
+            } });
+          });
+          return;
+        }
         if (account.platform && message?.type === 'workflow-account' && message.version === 1) { account.open(); }
         else if (!clipboardBinding.receive(message) && !resourceBinding.receive(message) && !pickerBinding.receive(message) && !pathOpenBinding.receive(message) && !browserOpenBinding.receive(message) && !downloadBinding.receive(message) && !fileIconsBinding.receive(message)) { traceBinding.receive(message); }
       }));

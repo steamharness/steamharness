@@ -113,7 +113,7 @@ function initialize(): void {
           <div class="parameter-feedback"><div id="parameter-status" class="parameter-status" role="status" hidden>${icon('loading')}<span>${t("Loading parameters...")}</span></div><div id="parameter-error" class="parameter-error" role="alert" hidden></div><button id="parameter-login" class="parameter-login" hidden>${icon('sign-in')}<span>${t("Sign in to SteamHarness")}</span></button></div>
           <div id="slash-menu" class="slash-menu" hidden></div>
           <div id="error" class="error" role="alert" hidden></div>
-          <div class="composer"><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="2" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('add')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div>
+          <div class="composer"><div id="folder-selection" class="folder-selection" hidden><label for="folder-selection-select">${t("Working folder")}</label><select id="folder-selection-select" aria-label="${t("Working folder")}"></select><button id="folder-selection-computer" type="button">${t("Choose from this computer")}</button></div><div class="composer-body"><div id="main-fields" class="composer-main-fields" hidden></div><div id="draft-attachments" class="attachments" hidden></div><textarea id="message" disabled rows="2" placeholder="${t("Send a message...")}" aria-label="${t("Message")}"></textarea></div><div class="composer-toolbar"><div class="run-options"><button id="attach" class="icon-button" title="${t("Add files or folders")}" aria-label="${t("Add files or folders")}" hidden>${icon('add')}</button><select id="entrypoint" aria-label="${t("Entrypoints")}" hidden></select><div id="parameter-actions" class="parameter-actions" role="group" aria-label="${t("Run parameters")}"></div></div><div class="composer-actions"><button id="send" disabled class="send-button" title="${t("Send")}" aria-label="${t("Send")}">${icon('arrow-up')}</button></div></div></div>
           <div id="composer-footer" class="composer-footer" role="status" hidden></div>
         </section>
       </footer>
@@ -192,6 +192,7 @@ function initialize(): void {
   let composing = false;
   let draftFiles: Attachment[] = [];
   let draftReferences: PathReference[] = [];
+  let selectedWorkdir: string | undefined;
   const draftAttachments = document.querySelector<HTMLElement>('#draft-attachments')!;
   let dropGeneration = 0;
   let advertisedDropTarget: string | undefined;
@@ -203,6 +204,9 @@ function initialize(): void {
   let allHistoryQuery = '';
   let historyTrigger: HTMLButtonElement | undefined;
   const textarea = document.querySelector<HTMLTextAreaElement>('#message')!;
+  const folderSelection = document.querySelector<HTMLElement>('#folder-selection')!;
+  const folderSelectionSelect = document.querySelector<HTMLSelectElement>('#folder-selection-select')!;
+  const folderSelectionComputer = document.querySelector<HTMLButtonElement>('#folder-selection-computer')!;
   const composerArea = document.querySelector<HTMLElement>('.composer-area')!;
   const promptDock = document.querySelector<HTMLElement>('.prompt-dock')!;
   const transcript = document.querySelector<HTMLDivElement>('#transcript')!;
@@ -303,6 +307,23 @@ function initialize(): void {
     if (sourceId) navigate(sourceId);
   });
   const currentSession = () => state?.sessions.find((session) => session.id === state?.activeId);
+  function renderFolderSelection(): void {
+    const session = currentSession();
+    const enabled = state?.project.projectType === 'bot' && state.project.conversation?.folderSelection?.enabled === true;
+    const locked = !!session?.messages.length;
+    folderSelection.hidden = !enabled && !session?.workdir;
+    folderSelectionSelect.replaceChildren(new Option(t('Bot default working folder'), ''));
+    for (const option of state?.project.conversation?.folderSelection?.options ?? []) {
+      folderSelectionSelect.append(new Option(option.name, option.id));
+    }
+    if (session?.workdir && !Array.from(folderSelectionSelect.options).some(option => option.value === session.workdir)) {
+      folderSelectionSelect.append(new Option(session.workdir.split(/[\\/]/).filter(Boolean).at(-1) ?? session.workdir, session.workdir));
+    }
+    selectedWorkdir = session?.workdir ?? selectedWorkdir;
+    folderSelectionSelect.value = selectedWorkdir ?? '';
+    folderSelectionSelect.disabled = busy() || locked;
+    folderSelectionComputer.disabled = busy() || locked;
+  }
   const oldEngine = () => !!state && archivedConversation(state.project, currentSession());
   const hostHistory = () => currentSession()?.origin === 'host' || state?.conversationAccess?.reason === 'host';
   const readOnly = () => hostHistory() || oldEngine() || state?.conversationAccess?.readOnly === true;
@@ -762,6 +783,7 @@ function initialize(): void {
   function updateControls(): void {
     if (!state) { return; }
     const conversation = state.project.projectType === 'bot';
+    renderFolderSelection();
     const durable = state.project.conversation?.durable?.enabled === true;
     const hidden = hideComposer();
     if (composerArea.hidden !== hidden) {
@@ -1490,6 +1512,7 @@ function initialize(): void {
       clearTimeout(inputTimer);
       clearTimeout(draftTimer); draftTimer = undefined; uploading = 0; dropGeneration++; pendingDrops.clear(); dialogs.close(); contentSearch.close();
       conversationMentions.setText(session.draft?.text ?? drafts[`${next.project.uri}:${next.activeId}`] ?? '');
+      selectedWorkdir = session.workdir;
       draftFiles = session.draft?.attachments ?? []; draftReferences = session.draft?.references ?? [];
       editingQueueId = session.draft?.editingQueueId;
       renderedSession = next.activeId;
@@ -1651,7 +1674,8 @@ function initialize(): void {
     if (state.project.projectType === 'bot') {
       const session = currentSession()!;
       const input = { id: crypto.randomUUID(), text: conversationMentions.text(), params: structuredClone(values()), entrypointId: entrypoint.value,
-        attachments: structuredClone(draftFiles), ...(draftReferences.length ? { references: structuredClone(draftReferences) } : {}), createdAt: Date.now() };
+        attachments: structuredClone(draftFiles), ...(draftReferences.length ? { references: structuredClone(draftReferences) } : {}),
+        ...(selectedWorkdir ? { workdir: selectedWorkdir } : {}), createdAt: Date.now() };
       const queued = !!editingQueueId || state.running || pendingSend() || !session.queuePaused && !!session.queuedInputs?.length;
       if (queued && draftReferences.length) queueView.rememberImages(input.id, draftStrip.takeImages(draftReferences));
       submissions.add({ projectUri: state.project.uri, sessionId: session.id, input, phase: 'pending', replacesId: editingQueueId,
@@ -1730,6 +1754,14 @@ function initialize(): void {
     if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing && event.keyCode !== 229 && state?.project.projectType === 'bot') { event.preventDefault(); send(); }
   });
   sendButton.addEventListener('click', () => { if (composerCanStop()) void stopCurrent(); else send(); });
+  folderSelectionSelect.addEventListener('change', () => {
+    selectedWorkdir = folderSelectionSelect.value || undefined;
+    updateControls();
+  });
+  folderSelectionComputer.addEventListener('click', () => {
+    const requestId = crypto.randomUUID();
+    vscode.postMessage({ type: 'select-workspace-folder', requestId });
+  });
   document.querySelector('#new')!.addEventListener('click', () => navigate());
   bindStoreUpdate();
   bindProjectReload(vscode, showError, () => { if (draftTimer !== undefined && !readOnly()) saveDraft(false); });
@@ -2044,6 +2076,21 @@ function initialize(): void {
       embeddedUi = message.ui;
       if (state) render(state, false);
       conversationMentions.update(); return;
+    }
+    if (message.type === 'workspace-folder-selected' && state && message.projectUri === state.project.uri && message.sessionId === state.activeId) {
+      if (typeof message.path === 'string') {
+        selectedWorkdir = message.path;
+        renderFolderSelection();
+      } else if (message.message) showError(String(message.message));
+      return;
+    }
+    if (message.type === 'workflow-host' && message.workspaceFolder && state) {
+      const folder = message.workspaceFolder;
+      if (folder.version === 1 && typeof folder.path === 'string') {
+        selectedWorkdir = folder.path;
+        renderFolderSelection();
+      } else if (folder.error) showError(String(folder.error));
+      return;
     }
     if (message.type === 'state') {
       if (!stateRevisions.accept(message)) return;

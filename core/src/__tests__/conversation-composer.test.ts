@@ -23,6 +23,15 @@ test("Conversation execution commands are independent of parameters and reject c
   ]) { assert.throws(() => defineBot({ engine: "agent", ...definition, conversation: { commands: invalid as never } }), /Conversation commands/); }
 });
 
+test("Conversation folder selection is opt-in and statically validated", () => {
+  assert.equal(defineBot({ engine: "agent" }).conversation?.folderSelection, undefined);
+  assert.deepEqual(defineBot({ engine: "agent", conversation: { folderSelection: { enabled: true } } }).conversation?.folderSelection,
+    { enabled: true });
+  for (const invalid of [false, {}, { enabled: false }, { enabled: true, extra: true }]) {
+    assert.throws(() => defineBot({ engine: "agent", conversation: { folderSelection: invalid as never } }), /folderSelection/);
+  }
+});
+
 const params: BotParamDeclaration[] = [
   { kind: "slash", name: "agent", flag: "--agent", type: "string", defaultValue: "build", options: [
     { value: "build", label: "Build" }, { value: "plan", label: "Plan" },
@@ -174,4 +183,18 @@ test("Conversation process folding validates runtime and static defaults without
     assert.throws(() => inspectLocalProjectStructure({ projectDir }), error =>
       (error as { metadata?: { violations?: { message: string }[] } }).metadata?.violations?.some(violation => /collapseIntermediate/.test(violation.message)) === true);
   }
+});
+
+test("static inspection carries the opt-in folder selector to hosts", async t => {
+  const projectDir = await mkdtemp(path.join(os.tmpdir(), "conversation-folder-selection-"));
+  t.after(() => rm(projectDir, { recursive: true, force: true }));
+  await writeProjectFixture(path.join(projectDir, "package.json"), JSON.stringify({
+    id: crypto.randomUUID(), version: "0.1.0", defaultEntry: "main",
+    entries: [{ entryId: "main", name: "Main", type: "bot", root: ".", entry: "index.ts" }],
+    name: "folder-selection", type: "module",
+  }));
+  await writeFile(path.join(projectDir, "index.ts"), `
+    const task = steamharness.defineProject({ name: "folder-selection", run(input) { return input; } });
+    export const executor = steamharness.defineBot({ engine: "agent", conversation: { folderSelection: { enabled: true } } });`);
+  assert.deepEqual(inspectLocalProjectStructure({ projectDir }).conversation?.folderSelection, { enabled: true });
 });

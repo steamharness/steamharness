@@ -419,6 +419,15 @@ export class ConversationController {
     if (isolation) input = forkReferences(input, isolation);
     if (this.project.projectType !== 'bot' && input.text) { this.rawArgs(input.text); }
     if (this.project.projectType === 'bot' && !input.text.trim() && !input.attachments.length && !input.references?.length) { return; }
+    if (this.project.conversation?.folderSelection?.enabled) {
+      if (entry.messages.length && input.workdir && entry.workdir && input.workdir !== entry.workdir) {
+        throw new Error(t('The conversation folder is already fixed. Start a new conversation to choose another folder.'));
+      }
+      if (!entry.messages.length && input.workdir) entry.workdir = input.workdir;
+      if (entry.workdir) input = { ...input, workdir: entry.workdir };
+    } else if (input.workdir) {
+      delete input.workdir;
+    }
     const id = requestId ?? globalThis.crypto.randomUUID();
     const queued: ConversationQueuedInput = { ...input, id, requestId: id, createdAt: Date.now(), params: { ...input.params }, attachments: [...input.attachments] };
     if (entry.messages.some(message => message.id === id || message.sessionRequestId === id || message.input?.requestId === id)
@@ -553,6 +562,7 @@ export class ConversationController {
       configurationSelection,
       resumeConfiguration,
       configurationRunId: this.project.conversation?.durable?.enabled ? `${answer.runId}:configuration:${entry.agentParameters?.configurationRevision ?? 0}${configurationSelection ? ':'+configurationSelection.id : ''}` : undefined,
+      workdir: entry.workdir ?? input.workdir,
       project: this.project, conversationId: entry.id, args: resumeAgent && entry.agentParameters && answer.args?.includes('--message')
         ? [...entry.agentParameters.args, ...answer.args.slice(answer.args.indexOf('--message'))] : answer.args ?? args, runId: answer.runId,
       entrypointId: answer.entrypointId, toolPermissionPolicies: entry.toolPermissionPolicies,

@@ -512,6 +512,15 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
         if (projectSetupHost) window.parent.postMessage({ type: 'workflow-project-upload', version: 1 }, '*');
         return;
       }
+      if (message.type === 'select-workspace-folder') {
+        if (pathPickerHost) {
+          window.parent.postMessage({ type: 'workflow-workspace-folder', version: 1, requestId: message.requestId }, '*');
+        } else {
+          emit({ type: 'error', requestType: 'select-workspace-folder', projectUri: message.projectUri, sessionId: message.sessionId,
+            message: t('Choose a working folder from Studio or an available workspace list.') });
+        }
+        return;
+      }
       if (message.type === 'file-icons') {
         if (fileIconsHost) {
           fileIconRequests.add(message.requestId);

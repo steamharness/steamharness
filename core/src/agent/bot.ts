@@ -19,6 +19,7 @@ import { assertProjectParamDeclarations, normalizeProjectParamDeclarations } fro
 import { assertConversationCommands } from "../executor/conversation-commands";
 import { assertConversationFooter } from "../executor/conversation-footer";
 import { assertConversationUserInput } from "../executor/conversation-input";
+import { assertConversationFolderSelection } from "../executor/folder-selection";
 import { assertConversationPresentation } from "../executor/conversation-presentation";
 import { readOpenAIConversationHostInput } from "../executor/openai";
 import { readAgentToolDefinitions } from "./permission";
@@ -117,6 +118,7 @@ export function botConversationDefaults(engine: BotEngine, options: BotConversat
   assertConversationCommands(presentation.commands, fields);
   assertConversationFooter(presentation.footer, fields);
   assertConversationUserInput(presentation.userInput, fields);
+  assertConversationFolderSelection(presentation.folderSelection);
   if (engine === "agent" && presentation.userInput?.effects === undefined
     && fields.some(field => field.name === "plan" && field.fixedValue === undefined)) {
     presentation.userInput = { ...presentation.userInput, effects: [
