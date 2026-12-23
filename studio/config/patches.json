@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "79643aeed3d941fdcfb04262e02aa173e1d0b1c6",
+  "commit": "2bc76531a9a5b77ae51011fd3b6ca28f241d3c78",
   "patches": {
     "0001-use-upstream-builtin-artifacts.patch": "3985e1ced03ed5abb341fd4535cb14bf46cdc5ddcf377c6b07ee1c0764e65114",
     "0002-studio-hide-accounts.patch": "b7a9e68aebc06f53ede2b74f45345e410cd1e11320a5a9c7055354f33157f220",
@@ -289,6 +289,8 @@
     "0292-studio-workbench-lifecycle.patch": "5fa0389a36fe1a38e15ab9b8fc90d7b9444e064d76dd48eb764a789136fe7828",
     "0293-studio-project-entry-workbench-actions.patch": "235292caee58e2020af2f3e15761f05975d6c8034af589ca68f3dee26172cd59",
     "0294-studio-unified-workbench.patch": "87031a93cd8c42eb54526d8500549b32e8bda001155cbc613b1019c83049eb29",
-    "0295-studio-launchpad-collaboration-tab.patch": "74b7a0d32a586bbca5c47e463dc9911af13b34417b01db3be51e1fe82a07dbd0"
+    "0295-studio-launchpad-collaboration-tab.patch": "74b7a0d32a586bbca5c47e463dc9911af13b34417b01db3be51e1fe82a07dbd0",
+    "0296-studio-web-workbench-import.patch": "0b43f413593e04eebcad268862b51e2cc323ebe050f8785186ddf2a4fa5e5615",
+    "0297-studio-account-usage.patch": "c5cd477ea6739fd42de9b13f2557b38eda6326e8595af1086b8082814a692867"
   }
 }
