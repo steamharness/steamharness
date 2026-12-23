@@ -147,7 +147,7 @@ async function renderConversation() {
   return { project, sessions, emit };
 }
 
-it('shows and positions the Bot folder picker outside the composer clipping box', async () => {
+it('shows the folder picker only for a new conversation and records the selected folder in history', async () => {
   const { project, sessions, emit } = await renderConversation();
   project.conversation = {
     folderSelection: {
@@ -165,11 +165,14 @@ it('shows and positions the Bot folder picker outside the composer clipping box'
   const composer = document.querySelector<HTMLElement>('.composer')!;
   const folderSelection = document.querySelector<HTMLElement>('#folder-selection')!;
   const current = document.querySelector<HTMLButtonElement>('#folder-selection-current')!;
-  const more = document.querySelector<HTMLButtonElement>('#folder-selection-more')!;
   const popover = document.querySelector<HTMLElement>('#folder-selection-popover')!;
+  const close = document.querySelector<HTMLButtonElement>('#folder-selection-close')!;
   const search = document.querySelector<HTMLInputElement>('#folder-selection-search')!;
   const list = document.querySelector<HTMLElement>('#folder-selection-list')!;
+  const empty = document.querySelector<HTMLElement>('#folder-selection-empty')!;
 
+  expect(document.querySelector('#folder-selection-computer')).toBeNull();
+  expect(document.querySelector('#folder-selection-more')).toBeNull();
   expect(folderSelection.hidden).toBe(false);
   expect(current.disabled).toBe(false);
   expect(popover.hidden).toBe(true);
@@ -178,27 +181,28 @@ it('shows and positions the Bot folder picker outside the composer clipping box'
   current.click();
   expect(popover.hidden).toBe(false);
   expect(current.getAttribute('aria-expanded')).toBe('true');
-  expect(more.getAttribute('aria-expanded')).toBe('true');
-  expect(list.querySelectorAll('.folder-selection-row')).toHaveLength(4);
+  expect(list.querySelectorAll('.folder-selection-row')).toHaveLength(2);
+  expect(document.querySelectorAll('.folder-selection-action')).toHaveLength(2);
   expect(document.activeElement).toBe(search);
 
-  search.value = 'other';
+  search.value = 'does-not-exist';
   search.dispatchEvent(new Event('input', { bubbles: true }));
-  expect([...list.querySelectorAll<HTMLButtonElement>('.folder-selection-row')].map(row => row.textContent)).toEqual([
-    'Other project',
-    'New project',
-    "Don't work in a project",
-  ]);
-
-  list.querySelector<HTMLButtonElement>('.folder-selection-row')!.click();
+  expect(list.querySelectorAll('.folder-selection-row')).toHaveLength(0);
+  expect(empty.hidden).toBe(false);
+  close.click();
   expect(popover.hidden).toBe(true);
   expect(current.getAttribute('aria-expanded')).toBe('false');
-  expect(more.getAttribute('aria-expanded')).toBe('false');
 
-  more.click();
-  expect(popover.hidden).toBe(false);
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  current.click();
+  search.value = 'other';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  list.querySelector<HTMLButtonElement>('.folder-selection-row')!.click();
+  expect(folderSelection.hidden).toBe(true);
   expect(popover.hidden).toBe(true);
+  expect(current.getAttribute('aria-expanded')).toBe('false');
+
+  expect(folderSelection.hidden).toBe(true);
+  expect(document.querySelector('#session-list .conversation-folder-marker')).not.toBeNull();
 });
 
 it('groups the assistant name and running count beside the workspace while preserving the conversation title', async () => {
