@@ -6,7 +6,7 @@ import { localizationHtml } from './localization-host';
 import { webviewContextMenu } from './webview-context-menu';
 import * as vscode from 'vscode';
 import { registerProjectConnectionStatus } from './workflow-connection-status';
-import { AccountSections } from './account-sections';
+import { AccountSections, type AccountRefresh } from './account-sections';
 import type { AccountSectionProvider } from './account-section-types';
 import { accountMenuState, accountScopeKey } from './account-menu-state';
 import { readStudioRuntimeVersions, settingsState, settingsViewState, updateSetting } from './settings';
@@ -94,8 +94,10 @@ export class AccountController implements vscode.Disposable {
     private readonly nativeDevice?: (server: string) => Promise<DeviceIdentity>, modelStorage: UserModelStorage = context.secrets,
     grantStorage?: GrantStorage) {
     const localModels = modelStorage !== context.secrets;
-    this.userModels = new UserModels(modelStorage, () => { this.modelChanges.fire(); this.publishSettings(); },
-      modelWriteLock, localModels ? context.secrets : undefined);
+    this.userModels = new UserModels(modelStorage, kind => {
+      if (kind === 'models') this.modelChanges.fire();
+      this.publishModels();
+    }, modelWriteLock, localModels ? context.secrets : undefined);
     this.account = new Account(this.configuredServer(), {
       get: async () => {
         const current = await this.sessions.get(SECRET_KEY);
@@ -240,10 +242,10 @@ export class AccountController implements vscode.Disposable {
         if (!state.focused) return;
         // A browser purchase or preference change can make a listed model usable.
         // Only re-read the visible account/model settings after focus has settled.
-        const section = this.viewState.section;
-        if (this.panel?.visible && (section === 'models' || section === 'account') && this.getAiConnection()) {
+        const section = this.viewState.section, panel = this.panel;
+        if (panel?.visible && (section === 'models' || section === 'account') && this.getAiConnection()) {
           this.billingFocusTimer = setTimeout(() => {
-            if (this.viewState.section === section && this.getAiConnection()) this.loadSettingsAi(true);
+            if (this.panel === panel && this.viewState.section === section && this.getAiConnection()) this.loadSettingsAi('focus');
           }, 300);
         }
         if (localModels && this.userModelsLoad) void this.userModels.reload();
@@ -545,7 +547,7 @@ export class AccountController implements vscode.Disposable {
     this.userModels.setConnection(connection);
     this.sections.setConnection(connection);
     const provider = this.visibleSettingsProvider();
-    if (connection && provider) void this.sections.refresh(false, provider);
+    if (connection && provider) void this.sections.refresh('auto', provider);
   }
   private expirePlatformConnection(): void {
     this.cancelAiRestore();
@@ -613,12 +615,13 @@ export class AccountController implements vscode.Disposable {
       this.viewState.section === (id === 'system-ai' ? 'account' : `provider:${id}`))?.id;
   }
 
-  private loadSettingsAi(force = false): void {
+  private loadSettingsAi(mode: AccountRefresh = 'auto'): void {
     if (!this.platform || !this.panel?.visible) return;
     const provider = this.visibleSettingsProvider();
     if (!provider && !(this.viewState.section === 'models' && this.userModels.state().systemAvailable)) return;
     if (this.getAiConnection()) {
-      if (provider) void this.sections.refresh(force, provider);
+      if (provider) void this.sections.refresh(mode, provider);
+      const force = mode !== 'auto';
       if (this.viewState.section === 'models' || force && this.viewState.section === 'account') {
         const result = force ? this.userModels.refreshCatalog(true) : this.userModels.catalog(this.lifetime.signal);
         void result.catch(() => undefined); // UserModels publishes the localized error.
@@ -756,7 +759,9 @@ export class AccountController implements vscode.Disposable {
     const visible = panel.visible && this.viewState.section === 'models';
     if (visible) void this.loadUserModels();
     const plans = visible ? this.userModels.refreshPlans(forcePlans) : undefined;
-    const post = () => { void this.panel?.webview.postMessage({ type: 'settings-models', state: this.userModels.state() }); };
+    const post = () => {
+      if (this.panel === panel) void panel.webview.postMessage({ type: 'settings-models', state: this.userModels.state() });
+    };
     post();
     if (plans) void plans.then(post);
   }
@@ -923,7 +928,7 @@ export class AccountController implements vscode.Disposable {
         catch (error) { void vscode.window.showErrorMessage(error instanceof Error ? error.message : t('Sign-in failed.')); }
         return;
       }
-      if (message.type === 'retry-system-ai' && this.visibleSettingsProvider()) { this.loadSettingsAi(true); return; }
+      if (message.type === 'retry-system-ai' && this.visibleSettingsProvider()) { this.loadSettingsAi('manual'); return; }
       if (message.type === 'retry-model-plans' && this.platform && panel.visible && this.viewState.section === 'models') {
         this.publishModels(true); return;
       }
@@ -1039,11 +1044,11 @@ export class AccountController implements vscode.Disposable {
         if (message.type === 'verify') {
           await this.connect();
           const provider = this.visibleSettingsProvider();
-          if (provider) await this.sections.refresh(true, provider);
+          if (provider) await this.sections.refresh('manual', provider);
         }
         else if (message.type === 'logout') { await this.logout(); }
         else if (message.type === 'refresh-sections') {
-          await this.sections.refresh(true, typeof message.providerId === 'string' ? message.providerId : this.visibleSettingsProvider());
+          await this.sections.refresh('manual', typeof message.providerId === 'string' ? message.providerId : this.visibleSettingsProvider());
         }
         else if (message.type === 'section-action' && typeof message.providerId === 'string' && typeof message.action === 'string') {
           try { await this.sections.runAction(message.providerId, message.action); }

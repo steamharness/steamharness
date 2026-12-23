@@ -36,6 +36,7 @@ const protocols = [
 /** Secrets live solely in a transient password input. */
 export class SettingsModels {
   private state: UserModelsState = { revision: 0, entries: [], systemAvailable: false };
+  private listSignature?: string;
   private readonly list = node('div', undefined, 'settings-model-list');
   private readonly status = node('p', '', 'muted settings-model-status');
   private readonly error = node('p', '', 'setting-error');
@@ -169,7 +170,8 @@ export class SettingsModels {
   }
   private loadCatalog(): void {
     if (this.catalogRequest) return;
-    this.catalogRequest = crypto.randomUUID(); this.catalogueStatus.textContent = t('Loading...'); this.refresh.disabled = true;
+    this.catalogRequest = crypto.randomUUID();
+    this.busy();
     this.post({ type: 'settings-models', action: 'catalog', requestId: this.catalogRequest });
   }
   private submit(): void {
@@ -213,6 +215,9 @@ export class SettingsModels {
     }
     if (!this.inputs.get('model')?.value.trim()) this.importSettings.disabled = true;
     this.refresh.disabled = !!this.pending || !!this.catalogRequest || !!this.state.catalogLoading;
+    this.refresh.classList.toggle('refreshing', !!this.catalogRequest);
+    this.refresh.setAttribute('aria-busy', String(!!this.catalogRequest));
+    this.list.querySelector('.settings-model-plans')?.setAttribute('aria-busy', String(!!this.state.plans?.loading));
     this.form.setAttribute('aria-busy', String(!!this.pending || !!this.importRequest));
     for (const button of this.list.querySelectorAll('button')) button.disabled = !!this.pending || button.dataset.modelFocus === 'plans:retry' && !!this.state.plans?.loading;
     this.root.setAttribute('aria-busy', String(!!this.pending));
@@ -241,7 +246,6 @@ export class SettingsModels {
     const section = node('section', undefined, 'settings-model-plans');
     const heading = node('h3', t('Available AI plans')); heading.id = 'settings-model-plans-title';
     section.setAttribute('aria-labelledby', heading.id);
-    section.setAttribute('aria-busy', String(plans.loading));
     const header = node('header'); header.append(heading);
     const all = plans.catalog && this.planLink(t('View all plans'), plans.catalog.url);
     if (all) header.append(all);
@@ -254,7 +258,7 @@ export class SettingsModels {
     }
     const hasOffers = !!offers.childElementCount;
     if (plans.failed || !hasOffers) {
-      const status = node('p', plans.loading ? t('Loading...') : plans.failed
+      const status = node('p', plans.loading && !plans.catalog ? t('Loading...') : plans.failed
         ? hasOffers ? t('Unable to refresh AI plans. Showing previous results.') : t('Unable to load AI plans.')
         : t('No AI plans are currently available.'), 'muted');
       status.setAttribute('role', 'status');
@@ -331,13 +335,30 @@ export class SettingsModels {
     this.renderPlans(this.list);
   }
 
+  private applyState(state: UserModelsState): void {
+    // A focus check can send both the model and plan snapshots. Keep the
+    // existing controls, text selection and scroll anchors until data changes.
+    const { catalogLoading, plans, ...content } = state;
+    const initialLoad = !!catalogLoading && !state.configuredModels &&
+      !state.entries.some(entry => entry.source === 'system') && !plans?.catalog;
+    const signature = JSON.stringify([content, initialLoad, plans?.catalog ? { ...plans, loading: false } : plans]);
+    this.state = { ...state, catalogLoading: initialLoad };
+    if (signature === this.listSignature) {
+      this.busy();
+      return;
+    }
+    this.listSignature = signature;
+    this.render();
+    this.changed();
+  }
+
   private render(): void {
     const focused = this.list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.modelFocus : undefined;
     const previousScroll = this.list.querySelector('.settings-model-table-viewport')?.scrollLeft ?? 0;
     this.refresh.hidden = !this.state.systemAvailable;
     const listed = this.state.systemAvailable ? this.state.configuredModels : undefined;
     const hasBuiltIns = !!listed || this.state.entries.some(entry => entry.source === 'system');
-    this.catalogueStatus.textContent = hasBuiltIns ? this.state.catalogError ?? (this.state.catalogLoading ? t('Loading...') : '') : '';
+    this.catalogueStatus.textContent = hasBuiltIns ? this.state.catalogError ?? '' : '';
     this.catalogueStatus.classList.toggle('setting-error', !!this.state.catalogError);
     this.account.hidden = !this.state.systemAvailable || (hasBuiltIns && !listed);
     this.account.replaceChildren(icon('credit-card'), node('span', listed ? t('Balance and plans') : t('Manage AI account')));
@@ -467,9 +488,9 @@ export class SettingsModels {
   }
   handle(message: any): boolean {
     if (message.type === 'settings-models') {
-      this.state = message.state; this.render();
+      this.applyState(message.state);
       if (this.state.error) this.fail(this.state.error);
-      this.changed(); return true;
+      return true;
     }
     if (message.type === 'settings-model-attributes' && this.importRequest && message.requestId === this.importRequest) {
       this.importRequest = undefined;
@@ -487,22 +508,19 @@ export class SettingsModels {
     }
     if (message.type === 'settings-models-result' && message.requestId === this.pending?.id) {
       const action = this.pending!.action; this.pending = undefined;
-      if (message.state) this.state = message.state;
-      this.render();
+      this.applyState(message.state ?? this.state);
       if (message.message) { this.fail(message.message); this.status.textContent = this.formStatus.textContent = t('Unable to save model.'); }
       else { this.status.textContent = t('Saved'); if (action === 'save' || action === 'delete') this.dismiss(); }
-      this.changed(); return true;
+      return true;
     }
     if (message.type === 'settings-model-catalog' && message.requestId === this.catalogRequest) {
       this.catalogRequest = undefined;
-      if (message.state) this.state = message.state;
-      this.render();
-      if (message.message && !this.state.catalogError) {
-        this.catalogueStatus.textContent = message.message;
-        this.catalogueStatus.classList.add('setting-error');
-        this.catalogueStatus.parentElement!.hidden = false;
+      this.applyState(message.state ?? this.state);
+      if (!this.state.catalogError) {
+        this.catalogueStatus.textContent = message.message ?? '';
+        this.catalogueStatus.classList.toggle('setting-error', !!message.message);
+        this.catalogueStatus.parentElement!.hidden = !message.message;
       }
-      this.changed();
       return true;
     }
     return false;

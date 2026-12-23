@@ -169,6 +169,44 @@ try {
     assert.deepEqual(await listed.last().locator('dd').allTextContents(), ['$0.75', '$2.5', '$0.025', '$0.625']);
     assert.equal(await pane.locator('.settings-model-plans li').count(), 1);
     assert.deepEqual(await pane.locator('.settings-plan-limits dd').allTextContents(), ['$2', zh ? '未单独设限' : 'No extra cap', '$40']);
+    const checkLayout = () => page.evaluate(() => {
+      const main = document.querySelector('#settings-main');
+      const card = document.querySelector('.settings-priced-model');
+      const link = document.querySelector('.settings-model-plans li a');
+      return [main.scrollTop, main.scrollHeight, card.getBoundingClientRect().top, link.getBoundingClientRect().top];
+    });
+    const firstOffer = pane.locator('.settings-model-plans li a').first();
+    await firstOffer.focus();
+    await page.locator('#settings-main').evaluate(main => { main.scrollTop = 64; });
+    const linkNode = await firstOffer.elementHandle();
+    const cardNode = await listed.first().elementHandle();
+    const beforeFocus = await checkLayout();
+    for (const incoming of [
+      { ...pricedState, catalogLoading: true },
+      { ...pricedState, plans: { ...pricedState.plans, loading: true } },
+      pricedState,
+    ]) {
+      await send({ type: 'settings-models', state: incoming });
+      assert.deepEqual(await checkLayout(), beforeFocus, 'Checking prices must not insert a loading row or shift the page');
+      assert.ok(await linkNode.evaluate(el => el.isConnected && el === document.activeElement), 'Keep the same focused plan link');
+      assert.ok(await cardNode.evaluate(el => el.isConnected), 'An unchanged price card must stay mounted');
+    }
+    const refreshRates = pane.getByRole('button', { name: zh ? '刷新模型和价格' : 'Refresh models and prices' });
+    await refreshRates.evaluate(button => button.click());
+    const checkRequest = await last();
+    assert.equal(checkRequest.action, 'catalog');
+    assert.equal(await refreshRates.getAttribute('aria-busy'), 'true');
+    assert.deepEqual(await checkLayout(), beforeFocus, 'Manual refresh also leaves the list in place');
+    await send({ type: 'settings-model-catalog', requestId: checkRequest.requestId, state: pricedState });
+    assert.equal(await refreshRates.isEnabled(), true);
+    assert.ok(await linkNode.evaluate(el => el === document.activeElement));
+    const updated = { ...pricedState, configuredModels: pricedState.configuredModels.map(model =>
+      ({ ...model, price: { ...model.price, input: 1.25 } })) };
+    await send({ type: 'settings-models', state: updated });
+    assert.equal(await listed.first().locator('dd').first().textContent(), '$1.25');
+    assert.deepEqual(await checkLayout(), beforeFocus);
+    assert.ok(await firstOffer.evaluate(el => el === document.activeElement));
+    await page.locator('#settings-main').evaluate(main => { main.scrollTop = 0; });
     const bounds = await pane.locator('.settings-priced-models,.settings-model-plans').evaluateAll(items =>
       items.every(item => item.scrollWidth <= item.clientWidth && item.getBoundingClientRect().right <= innerWidth));
     assert.ok(bounds, 'Prices and plan offers fit without horizontal scrolling');

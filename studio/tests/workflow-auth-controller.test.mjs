@@ -254,15 +254,24 @@ test('returning from checkout refreshes only visible settings and coalesces focu
   await f.controller.getSystemModelCatalog(new AbortController().signal);
   assert.equal(f.controller.getUserAgentModels().length, 0);
   const before = reads;
+  let runtimeChanges = 0;
+  f.controller.onDidChangeUserModels(() => { ++runtimeChanges; });
   available = true;
   f.focus(false); f.focus(true); f.focus(false); f.focus(true);
   await delay(400);
   assert.equal(reads, before + 1);
   assert.equal(f.controller.getUserAgentModels()[0].model, 'one');
+  assert.equal(runtimeChanges, 1, 'Only the newly available model should notify the runtime');
+  const previous = f.messages.length;
+  f.focus(false); f.focus(true);
+  await delay(400);
+  assert.equal(reads, before + 2, 'Recheck eligibility on return even after a recent read');
+  assert.equal(runtimeChanges, 1, 'A background check does not invalidate project settings');
+  assert.ok(!f.messages.slice(previous).some(m => m.type === 'settings' || m.state?.catalogLoading));
   f.focus(false); f.focus(true);
   await f.message({ type: 'settings-view-state', state: { section: 'general' } });
   await delay(400);
-  assert.equal(reads, before + 1);
+  assert.equal(reads, before + 2);
 });
 
 test('desktop settings expose IM notifications when account services are available', async t => {

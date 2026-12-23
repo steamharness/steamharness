@@ -1,5 +1,7 @@
 import type { AccountSectionConnection, AccountSectionProvider, AccountSectionState } from './account-section-types';
 
+export type AccountRefresh = 'auto' | 'focus' | 'manual';
+
 interface Entry {
   provider: AccountSectionProvider;
   state: AccountSectionState;
@@ -47,21 +49,25 @@ export class AccountSections {
     this.emit();
   }
 
-  async refresh(force = false, providerId?: string): Promise<void> {
+  async refresh(mode: AccountRefresh = 'auto', providerId?: string): Promise<void> {
     const connection = this.connection;
     if (!connection) { return; }
     await Promise.all([...this.entries.values()].map(entry => {
       if (providerId !== undefined && entry.provider.id !== providerId) return;
-      if (entry.pending) { return entry.pending; }
-      if (!force && entry.refreshedAt && Date.now() - entry.refreshedAt < 30_000) { return; }
+      if (mode === 'auto' && !entry.pending && entry.refreshedAt && Date.now() - entry.refreshedAt < 30_000) return;
+      // Focus checks may update the data, but must not flash a spinner, drop a
+      // warning, or disable a focused button. A manual click can join that read.
+      if (!entry.state.loading && (mode === 'manual' || !entry.state.updatedAt && !entry.state.failed)) {
+        entry.state = { ...entry.state, loading: true, failed: false };
+        this.emit();
+      }
+      if (entry.pending) return entry.pending;
       const request = new AbortController();
       entry.request = request;
-      entry.state = { ...entry.state, loading: true, failed: false };
-      this.emit();
       const current = (): boolean => !request.signal.aborted && this.connection === connection && this.entries.get(entry.provider.id) === entry;
       entry.pending = Promise.resolve().then(() => entry.provider.load({ ...connection }, request.signal)).then(sections => {
         if (!current()) { return; }
-        entry.state = { ...entry.state, sections, updatedAt: new Date().toISOString() };
+        entry.state = { ...entry.state, sections, failed: false, updatedAt: new Date().toISOString() };
       }).catch(() => {
         if (current()) { entry.state = { ...entry.state, failed: true }; }
       }).finally(() => {

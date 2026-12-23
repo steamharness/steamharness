@@ -34,19 +34,44 @@ test('refreshes coalesce, use a 30 second cache, and keep previous content after
   } });
   manager.setConnection({ ...connection, aiAccessToken: 'other-token' });
   const first = manager.refresh();
-  const second = manager.refresh(true);
+  const second = manager.refresh('manual');
   await Promise.resolve();
   assert.equal(calls, 1);
   assert.equal(manager.getStates()[0].loading, true);
   pending.resolve(); await Promise.all([first, second]);
   await manager.refresh(); assert.equal(calls, 1);
   fail = true;
-  const refresh = manager.refresh(true);
+  const refresh = manager.refresh('manual');
   assert.deepEqual(manager.getStates()[0].sections, data);
   await refresh;
   assert.equal(manager.getStates()[0].failed, true);
   assert.deepEqual(manager.getStates()[0].sections, data);
   assert.ok(snapshots.every(snapshot => !snapshot.includes('account-token') && !snapshot.includes('other-token')));
+});
+
+test('a focus check leaves the loaded account intact and a manual refresh joins it', async () => {
+  const snapshots = [], pending = deferred();
+  const manager = new AccountSections(states => snapshots.push(states));
+  let calls = 0;
+  manager.register({ id: 'system-ai', title: 'Account', load: async () => ++calls === 1 ? data : pending.promise });
+  manager.setConnection(connection);
+  await manager.refresh();
+  const before = snapshots.length;
+  const first = manager.refresh('focus');
+  const second = manager.refresh('focus');
+  await Promise.resolve();
+  assert.equal(calls, 2);
+  assert.equal(snapshots.length, before);
+  assert.equal(manager.getStates()[0].loading, false);
+  const manual = manager.refresh('manual');
+  assert.equal(manager.getStates()[0].loading, true);
+  assert.equal(manager.getStates()[0].sections, data);
+  pending.resolve([{ id: 'new', title: 'New balance' }]);
+  await Promise.all([first, second, manual]);
+  assert.equal(calls, 2);
+  assert.equal(manager.getStates()[0].sections[0].id, 'new');
+  assert.equal(manager.getStates()[0].loading, false);
+  manager.dispose();
 });
 
 test('changing accounts or servers aborts requests and ignores old results, including after sign out', async () => {

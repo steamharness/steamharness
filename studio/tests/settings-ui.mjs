@@ -392,6 +392,16 @@ try {
         assert.match(await page.locator('#billing-account').textContent(), /other@example.test/);
         await page.getByRole('button', {name:'Browse orders'}).click();
         assert.deepEqual(await last('section-action'), { type: 'section-action', providerId: 'system-ai', action: 'orders' });
+        const ordersButton = page.getByRole('button', { name: 'Browse orders' });
+        await ordersButton.focus();
+        const accountScroll = await page.locator('#settings-main').evaluate(el => el.scrollTop);
+        await send('account-sections', { states: [{ ...billing, loading: false, failed: false, sections: [
+          { id: 'overview', title: 'Balance', metrics: [{ label: 'Balance', value: '$13.45' }] },
+          { id: 'orders', title: 'Orders', actions: [{ id: 'orders', label: 'Browse orders' }], message: 'New order' },
+        ] }] });
+        assert.equal(await page.locator('#settings-account .metric-value').textContent(), '$13.45');
+        assert.ok(await ordersButton.evaluate(el => el === document.activeElement), 'An order update keeps keyboard focus');
+        assert.equal(await page.locator('#settings-main').evaluate(el => el.scrollTop), accountScroll);
         await send('account', {state:{ ...account, aiConfigured: false, user: undefined, status:'signed-out' }});
         assert.equal(await page.locator('#billing-sections .metric-value').count(), 0);
         assert.equal(await page.locator('#billing-account').textContent(), '');

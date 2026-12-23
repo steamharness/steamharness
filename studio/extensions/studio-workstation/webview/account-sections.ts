@@ -38,7 +38,9 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
     const refresh = provider.querySelector<HTMLButtonElement>('header button')!;
     refresh.disabled = state.loading;
     refresh.classList.toggle('refreshing', state.loading);
-    provider.querySelector('.section-updated')!.textContent = state.updatedAt ? t("Updated {0}", new Date(state.updatedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })) : '';
+    const updated = provider.querySelector('.section-updated')!;
+    const stamp = state.updatedAt ? t("Updated {0}", new Date(state.updatedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })) : '';
+    if (updated.textContent !== stamp) updated.textContent = stamp;
     const message = provider.querySelector<HTMLElement>('.section-message')!;
     message.textContent = state.failed ? t("Unable to refresh this section. Try again.") : state.loading && !state.sections.length ? t("Loading...") : '';
     message.hidden = !message.textContent;
@@ -53,14 +55,17 @@ export function renderAccountSections(root: HTMLElement, states: AccountSectionS
       if (node?.dataset.signature === signature) { continue; }
       const oldInput = node?.querySelector('input');
       const filter = oldInput?.value ?? '';
-      const focused = oldInput === document.activeElement;
+      const active = document.activeElement;
+      const focusedAction = active instanceof HTMLButtonElement && node?.contains(active) ? active.dataset.sectionAction : undefined;
       const selection = [oldInput?.selectionStart ?? 0, oldInput?.selectionEnd ?? 0];
       const next = renderSection(section, action => postMessage({ type: 'section-action', providerId: state.id, action }), filter);
       next.dataset.section = section.id; next.dataset.signature = signature;
       if (node) { node.replaceWith(next); } else { content.insertBefore(next, content.children[index] ?? null); }
       node = next;
-      if (focused) {
-        const input = node.querySelector('input'); input?.focus(); input?.setSelectionRange(selection[0], selection[1]);
+      if (oldInput && oldInput === active) {
+        const input = node.querySelector('input'); input?.focus({ preventScroll: true }); input?.setSelectionRange(selection[0], selection[1]);
+      } else if (focusedAction) {
+        Array.from(node.querySelectorAll('button')).find(item => item.dataset.sectionAction === focusedAction)?.focus({ preventScroll: true });
       }
     }
   }
@@ -71,7 +76,11 @@ function renderSection(section: AccountSection, onAction: (id: string) => void, 
   const heading = element('div', 'section-heading'); heading.append(element('h3', '', section.title));
   if (section.actions?.length) {
     const actions = element('div', 'section-actions');
-    for (const action of section.actions) { actions.append(button(action.label, action.icon ?? 'link-external', () => onAction(action.id))); }
+    for (const action of section.actions) {
+      const control = button(action.label, action.icon ?? 'link-external', () => onAction(action.id));
+      control.dataset.sectionAction = action.id;
+      actions.append(control);
+    }
     heading.append(actions);
   }
   node.append(heading);

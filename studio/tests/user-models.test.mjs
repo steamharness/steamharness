@@ -343,6 +343,38 @@ test('configured models are listed with rates without granting access, including
   assert.equal(f.store.state().plans,undefined);
 });
 
+test('focus checks keep a priced catalogue and its offers stable, even after a transient read failure', async t => {
+  const f = fixture();
+  t.after(() => f.store.dispose());
+  let reject;
+  let offline = false;
+  const model = { id: system.model, name: 'Listed', available: true };
+  const plans = { url: 'https://store.test/', offers: [{ name: 'Plan', price: '¥8', url: 'https://store.test/1' }] };
+  f.store.setConnection({ serverUrl: 'https://server.test', accessToken: 'one' });
+  f.store.registerCatalogProvider({
+    load: async () => offline ? new Promise((_, fail) => { reject = fail; }) : { ...catalog(), configuredModels: [model] },
+    loadPlans: async () => plans,
+  });
+  await f.store.refreshCatalog();
+  await f.store.refreshPlans();
+  const before = f.store.state();
+  offline = true;
+  const pending = f.store.refreshCatalog(true);
+  assert.deepEqual(f.store.state(), before);
+  reject(new Error('offline'));
+  await assert.rejects(pending, /offline/);
+  assert.deepEqual(f.store.state().plans, before.plans);
+  assert.equal(f.store.state().catalogError, 'offline');
+  assert.equal(f.store.state().catalogLoading, false);
+  offline = false;
+  await f.store.refreshCatalog(true);
+  await f.store.refreshPlans();
+  assert.deepEqual(f.store.state(), before);
+  f.store.setConnection(undefined);
+  assert.equal(f.store.state().plans, undefined);
+  assert.equal(f.store.state().configuredModels, undefined);
+});
+
 test('an exhausted reference is removed from execution, restored on balance fallback, and keeps the same ID', async t => {
   const f = fixture();
   t.after(() => f.store.dispose());

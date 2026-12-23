@@ -44,7 +44,7 @@ export class UserModels implements vscode.Disposable {
   private migration?: Promise<void>;
   private generation = 0;
   private disposed = false;
-  constructor(private readonly storage: Pick<UserModelStorage, 'get' | 'store'>, private readonly changed: () => void,
+  constructor(private readonly storage: Pick<UserModelStorage, 'get' | 'store'>, private readonly changed: (kind: 'display' | 'models') => void,
     private readonly writeLock: UserModelWriteLock = webWriteLock, private readonly legacy?: Pick<UserModelStorage, 'get'>) {}
   private parseSavedModels(value: unknown): ConfiguredAgentModel[] {
     if (!Array.isArray(value)) return parseAgentModels(value);
@@ -97,15 +97,15 @@ export class UserModels implements vscode.Disposable {
       await this.migrateLegacy();
       const next = this.parse(await this.storage.get(USER_MODELS_SECRET));
       if (this.disposed || generation !== this.generation) return;
-      if (this.error || JSON.stringify(next) !== JSON.stringify(this.stored)) { this.stored = next; this.error = undefined; this.changed(); }
+      if (this.error || JSON.stringify(next) !== JSON.stringify(this.stored)) { this.stored = next; this.error = undefined; this.changed('models'); }
     } catch {
-      if (!this.disposed && generation === this.generation) { this.error = t('Unable to read saved models.'); this.changed(); }
+      if (!this.disposed && generation === this.generation) { this.error = t('Unable to read saved models.'); this.changed('display'); }
     }
   }
   registerCatalogProvider(provider: UserModelCatalogProvider): vscode.Disposable {
     if (this.provider) throw new Error('A user model catalogue is already registered.');
     this.provider = provider; void this.refreshCatalog().catch(() => undefined);
-    return { dispose: () => { if (this.provider === provider) { this.provider = undefined; this.clearCatalog(); this.changed(); } } };
+    return { dispose: () => { if (this.provider === provider) { this.provider = undefined; this.clearCatalog(); this.changed('models'); } } };
   }
   private clearCatalog(): void {
     this.catalogAbort?.abort(); this.catalogAbort = undefined; this.catalogPending = undefined;
@@ -120,15 +120,18 @@ export class UserModels implements vscode.Disposable {
   setConnection(connection: { serverUrl: string; accessToken: string } | undefined): void {
     const identity = connection ? JSON.stringify([connection.serverUrl, connection.accessToken]) : undefined;
     if (identity === this.connectionIdentity) return;
-    this.connectionIdentity = identity; this.clearCatalog(); this.changed();
+    this.connectionIdentity = identity; this.clearCatalog(); this.changed('models');
     if (this.provider) void this.refreshCatalog().catch(() => undefined);
   }
   /** One host-wide refresh feeds settings and every runtime using the same snapshot. */
   refreshCatalog(refreshPlans = false): Promise<UserModelCatalog> {
-    if (refreshPlans) this.invalidatePlans();
+    // Expire the cache without withdrawing the displayed offers or aborting the
+    // same account's in-flight request.
+    if (refreshPlans) this.plansCheckedAt = undefined;
     if (this.catalogPending) return this.catalogPending;
     if (!this.provider || this.disposed) return Promise.resolve({ entries: [], unavailable: true });
-    const controller = new AbortController(); this.catalogAbort = controller; this.catalogError = undefined;
+    const controller = new AbortController(); this.catalogAbort = controller;
+    let modelsChanged = false;
     const pending = this.loadCatalog(controller.signal).then(async ({ configuredModels, ...catalog }) => {
       // Billing can retain a reference for an exhausted plan. A listing can
       // restrict that reference, never create one. Keep prices out of runtime APIs.
@@ -152,8 +155,12 @@ export class UserModels implements vscode.Disposable {
         return parseAgentModels([{ id, name: model.name, model: model.id, source: 'system', credentialId: credential.id }])[0] as Extract<ConfiguredAgentModel, { source: 'system' }>;
       })));
       if (controller.signal.aborted || this.disposed || this.catalogAbort !== controller) throw new Error(t('Model catalogue changed. Refresh and try again.'));
-      this.systemModels = models.filter((model): model is NonNullable<typeof model> => !!model); this.providerNames = providers;
+      const next = models.filter((model): model is NonNullable<typeof model> => !!model);
+      modelsChanged = JSON.stringify(this.systemModels) !== JSON.stringify(next);
+      this.systemModels = next;
+      this.providerNames = providers;
       this.modelDetails = details;
+      this.catalogError = undefined;
       this.configuredModels = catalog.unavailable ? undefined : structuredClone(configuredModels);
       if ((this.systemModels.length && !this.configuredModels) || catalog.unavailable) { this.invalidatePlans(); this.plansValue = undefined; }
       this.catalogValue = { value: structuredClone(catalog), checkedAt: Date.now() };
@@ -161,17 +168,33 @@ export class UserModels implements vscode.Disposable {
     }).catch(error => {
       if (!controller.signal.aborted && !this.disposed && this.catalogAbort === controller) {
         this.catalogValue = undefined;
-        this.invalidatePlans();
+        if (!this.configuredModels) this.invalidatePlans();
         this.catalogError = error instanceof Error ? error.message : t('Unable to refresh built-in models.');
       }
       throw error;
     }).finally(() => {
-      if (this.catalogAbort === controller) { this.catalogPending = undefined; this.catalogAbort = undefined; this.changed(); }
+      if (this.catalogAbort === controller) {
+        this.catalogPending = undefined;
+        this.catalogAbort = undefined;
+        this.changed(modelsChanged ? 'models' : 'display');
+      }
     });
-    this.catalogPending = pending; this.changed(); return pending;
+    this.catalogPending = pending;
+    if (!this.catalogValue && !this.catalogError) this.changed('display');
+    return pending;
   }
   private canShowPlans(): boolean {
     return !!(this.provider?.loadPlans && this.connectionIdentity && this.catalogValue && !this.catalogValue.value.unavailable && (this.configuredModels || !this.systemModels.length));
+  }
+  private planState(): UserModelsState['plans'] {
+    // Keep existing offers beside a stale priced catalogue. Never infer that
+    // an account needs recommendations just because its first read failed.
+    if (!this.canShowPlans() && !(this.configuredModels && this.plansValue)) return;
+    if (!this.plansAbort && !this.plansValue && this.plansCheckedAt === undefined) return;
+    return {
+      loading: !!this.plansAbort, failed: this.plansFailed,
+      catalog: this.plansValue && structuredClone(this.plansValue),
+    };
   }
   /** The settings surface asks for offers without adding any work to runtime model resolution. */
   refreshPlans(force = false): Promise<void> | undefined {
@@ -216,14 +239,12 @@ export class UserModels implements vscode.Disposable {
         if (details) modelDetails[model.id] = structuredClone(details);
       }
     }
+    const plans = this.planState();
     return { revision: this.stored.revision, systemAvailable: !!this.provider, error: this.error,
-      catalogLoading: !!this.catalogPending, catalogError: this.catalogError, providerNames, modelDetails,
+      catalogLoading: !!this.catalogPending && !this.catalogValue && !this.catalogError, catalogError: this.catalogError, providerNames, modelDetails,
       ...(this.configuredModels && { configuredModels: structuredClone(this.configuredModels) }),
       canImportAttributes: !!this.provider?.loadAttributes, customModelAttributes: this.attributes(),
-      ...(this.canShowPlans() && (this.plansAbort || this.plansValue || this.plansCheckedAt !== undefined) ? { plans: {
-        loading: !!this.plansAbort, failed: this.plansFailed,
-        catalog: this.plansValue && structuredClone(this.plansValue),
-      } } : {}),
+      ...(plans && { plans }),
       entries: this.models().map(model => {
         if (model.source === 'system') return model;
         const { apiKey, ...entry } = model;
@@ -312,7 +333,7 @@ export class UserModels implements vscode.Disposable {
         ...(Object.keys(attributes).length ? { modelAttributes: attributes } : {}),
       };
       await this.storage.store(USER_MODELS_SECRET, JSON.stringify({ version: 1, ...next }));
-      if (!this.disposed) { ++this.generation; this.stored = next; this.error = undefined; this.changed(); }
+      if (!this.disposed) { ++this.generation; this.stored = next; this.error = undefined; this.changed('models'); }
     }));
     this.pending = operation.catch(() => undefined);
     return operation;
