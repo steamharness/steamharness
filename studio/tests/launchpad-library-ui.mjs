@@ -519,12 +519,16 @@ async function checkDownloads(page, t, screenshot) {
   await page.evaluate(() => window.setLibraryUpdate(true));
   await updates.waitFor();
   assert.equal(await updates.innerText(), t('1 project update', '1 个项目需要更新'));
+  const updateFilter = library.locator('[data-id="updates"]');
   assert.equal(await libraryTab.getAttribute('aria-label'), t('Library', '仓库'));
   assert.equal(await libraryTab.locator('button').count(), 0);
   await libraryTab.focus();
   await page.keyboard.press('Tab');
   assert.ok(await updates.evaluate(button => button === document.activeElement));
   await page.keyboard.press('Enter');
+  await updateFilter.locator('.lp-filter-count').waitFor({ state: 'visible' });
+  assert.equal(await updateFilter.locator('.lp-filter-count').innerText(), '1');
+  assert.equal(await updateFilter.getAttribute('aria-label'), t('Updates, 1 project', '有更新，1 个项目'));
   assert.equal(await search.inputValue(), '');
   assert.equal(await library.locator('[data-id="updates"]').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await library.locator('.lp-library-card .lp-project-name').allTextContents(), ['Project 6']);
@@ -552,6 +556,7 @@ async function checkDownloads(page, t, screenshot) {
   assert.equal(await library.locator('.lp-library-card').count(), 1);
   await page.evaluate(() => window.setLibraryUpdate(false));
   await updates.waitFor({state:'hidden'});
+  assert.ok(await updateFilter.locator('.lp-filter-count').isHidden());
   assert.equal(await count.innerText(), countLabel(2));
   await libraryTab.click();
   await tab.press('ArrowUp');

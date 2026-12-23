@@ -38,10 +38,12 @@ for (const language of ['en', 'zh-cn']) {
   test(`Store updates publish a count and filter only eligible installations (${language})`, async t => {
     assert.equal(inventory.launchpadLibrary.sidebarUpdateAction, true);
     assert.equal(inventory.launchpadLibrary.updateFilter, true);
-    const updates = new Map(), counts = [], reads = [];
+    assert.equal(inventory.launchpadLibrary.updateAll, true);
+    const updates = new Map(), counts = [], reads = [], installs = [];
     const f = fixture(t, language, {
       readStoreUpdate: async project => { reads.push(project.uri); return updates.get(project.uri); },
       storeUpdateCountChanged: count => counts.push(count),
+      installStoreUpdate: async (project, ready) => { installs.push([project.uri, ready]); return false; },
     });
     const installed = f.project('installed', { name: 'Installed', distribution: 'download', storeImported: true, version: '1.0.0' });
     const source = f.project('source', { name: 'Source', distribution: 'source', version: '1.0.0' });
@@ -57,11 +59,20 @@ for (const language of ['en', 'zh-cn']) {
     assert.match(card.querySelector('.lp-card-update').textContent, /v1\.1\.0/);
     const updateFilter = f.library.element.querySelector('[data-id="updates"]');
     assert.equal(updateFilter.hidden, false);
+    assert.equal(updateFilter.querySelector('.lp-filter-count').textContent, '1');
+    assert.equal(updateFilter.querySelector('.lp-filter-count').hidden, false);
+    assert.equal(updateFilter.getAttribute('aria-label'), language === 'zh-cn' ? '有更新，1 个项目' : 'Updates, 1 project');
     f.library.showUpdates();
+    const updateAll = f.library.element.querySelector('.lp-shelf-head .lp-primary');
+    assert.equal(updateAll.textContent, language === 'zh-cn' ? '全部更新' : 'Update all');
+    updateAll.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(installs, [[installed.uri, false]]);
     assert.deepEqual([...f.library.element.querySelectorAll('.lp-library-card .lp-project-name')].map(node => node.textContent), ['Installed']);
     updates.delete(installed.uri);
     f.library.refreshStoreUpdates();
     await t.waitFor(() => assert.equal(counts.at(-1), 0));
+    assert.equal(updateFilter.querySelector('.lp-filter-count').hidden, true);
     assert.equal(f.library.element.querySelector('.lp-empty').textContent, language === 'zh-cn' ? '暂无需要更新的项目。' : 'No project updates available.');
     assert.equal(updateFilter.getAttribute('aria-pressed'), 'true');
     f.library.leaveUpdates();
