@@ -78,6 +78,7 @@ export const executor = steamharness.defineBot<AgentInput>({
     ],
     footer: [{ text: "Plan mode", localizedText: { "zh-CN": "Plan 模式" }, when: { param: "plan", value: "true" } }],
     userInput: { effects: [{ when: { type: "agent-plan-approval", values: { decision: "approve" } }, params: { plan: "false" } }] },
+    folderSelection: { enabled: true },
     attachments: { images: true },
 
   },
