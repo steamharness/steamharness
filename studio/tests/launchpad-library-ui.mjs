@@ -485,7 +485,10 @@ export async function checkLaunchpadResources({ page, language, hasAccountServic
 
 async function checkDownloads(page, t, screenshot) {
   const library = page.locator('#lp-page-library'), tab = page.locator('#lp-tab-downloads');
-  const downloads = page.locator('#lp-page-downloads'), count = tab.locator('.lp-download-count');
+  const downloads = page.locator('#lp-page-downloads'), count = page.locator('button.lp-tab-status[aria-controls="lp-page-downloads"]');
+  const countLabel = value => t(value === 1 ? '1 download' : `${value} downloads`, `${value} 个下载任务`);
+  const updates = page.locator('button.lp-tab-status[aria-controls="lp-page-library"]');
+  const libraryTab = page.locator('#lp-tab-library');
   const scope = 'a'.repeat(64);
   const transfer = (id, stage, fields = {}, reveal = false) => page.evaluate(([progress, reveal]) => window.projectTransfer(progress, reveal),
     [{ id, scope, stage, kind: 'install', title: 'Notes', version: '1.0.1', received: 40, total: 120, controllable: true, ...fields }, reveal]);
@@ -499,7 +502,9 @@ async function checkDownloads(page, t, screenshot) {
   assert.ok(await count.isHidden());
   await transfer('new', 'downloading', {}, true);
   assert.ok(await downloads.isVisible());
-  assert.equal(await count.innerText(), '1');
+  assert.equal(await count.innerText(), countLabel(1));
+  assert.equal(await tab.getAttribute('aria-label'), t('Downloads', '下载管理'));
+  assert.equal(await tab.locator('button').count(), 0);
   assert.equal(await library.locator('.lp-transfer').count(), 0);
   assert.equal(await downloads.locator('progress').getAttribute('aria-valuetext'), t('Downloading 33%', '下载中 33%'));
   await page.locator('#lp-tab-library').click();
@@ -507,15 +512,58 @@ async function checkDownloads(page, t, screenshot) {
   const update = { kind: 'update', title: 'Long project name '.repeat(8) };
   await transfer('update', 'downloading', update);
   await transfer('update', 'ready', update);
-  assert.equal(await count.innerText(), '2');
+  assert.equal(await count.innerText(), countLabel(2));
   assert.ok(await library.isVisible(), 'background updates never take over the active page');
-  await tab.click();
+  await count.click();
+  await downloads.waitFor();
+  await page.evaluate(() => window.setLibraryUpdate(true));
+  await updates.waitFor();
+  assert.equal(await updates.innerText(), t('1 project update', '1 个项目需要更新'));
+  assert.equal(await libraryTab.getAttribute('aria-label'), t('Library', '仓库'));
+  assert.equal(await libraryTab.locator('button').count(), 0);
+  await libraryTab.focus();
+  await page.keyboard.press('Tab');
+  assert.ok(await updates.evaluate(button => button === document.activeElement));
+  await page.keyboard.press('Enter');
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await library.locator('[data-id="updates"]').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await library.locator('.lp-library-card .lp-project-name').allTextContents(), ['Project 6']);
+  await library.getByRole('heading', { name: t('Projects with updates', '待更新项目') }).waitFor();
+  await library.getByText(t('Update available · v1.1.0', '可更新至 v1.1.0'), { exact:true }).waitFor();
+  const resize = page.locator('.lp-sidebar-resize');
+  for (let i = 0; i < 4; i++) await resize.press('ArrowLeft');
+  assert.equal(await resize.getAttribute('aria-valuenow'), '252');
+  const buttons = page.locator('.lp-tab-status:visible');
+  assert.equal(await buttons.count(), 2);
+  for (const button of await buttons.all()) {
+    const metrics = await button.evaluate(node => {
+      const box = node.getBoundingClientRect(), row = node.parentElement.getBoundingClientRect();
+      return { overflow: node.scrollWidth - node.clientWidth, height: box.height, aligned: box.right <= row.right && box.left >= node.previousElementSibling.getBoundingClientRect().right };
+    });
+    assert.ok(metrics.aligned && metrics.overflow <= 1 && metrics.height >= 24 && metrics.height <= 32, JSON.stringify(metrics));
+  }
+  await resize.dblclick();
+  assert.equal(await resize.getAttribute('aria-valuenow'), '296');
+  await screenshot('sidebar-status');
+  await libraryTab.click();
+  assert.equal(await library.locator('[data-id="all"]').getAttribute('aria-pressed'), 'true');
+  assert.ok(await library.locator('.lp-library-card').count() > 1);
+  await updates.click();
+  assert.equal(await library.locator('.lp-library-card').count(), 1);
+  await page.evaluate(() => window.setLibraryUpdate(false));
+  await updates.waitFor({state:'hidden'});
+  assert.equal(await count.innerText(), countLabel(2));
+  await libraryTab.click();
+  await tab.press('ArrowUp');
+  assert.equal(await libraryTab.getAttribute('aria-current'), 'page');
+  await count.press('Space');
+  await downloads.waitFor();
   const install = downloads.getByRole('button', { name: t('Install', '安装'), exact: true });
   await install.click();
   assert.deepEqual(await page.evaluate(() => window.actions.findLast(([id]) => id === 'studio.internalControlProjectTransfer')),
     ['studio.internalControlProjectTransfer', 'update', scope, 'install']);
   await transfer('new', 'complete');
-  assert.equal(await count.innerText(), '1');
+  assert.equal(await count.innerText(), countLabel(1));
   await screenshot('downloads');
   const original = page.viewportSize();
   await page.setViewportSize({ width: 360, height: 640 });

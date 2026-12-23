@@ -100,6 +100,7 @@ test('downloads keep waiting installs active, retry in place and clear only comp
   primary.click();
   assert.equal(actions.length, before, 'detached controls cannot act on another account');
   assert.deepEqual(inventory.launchpadDownloads.actions, ['cancel','install','retry','open','dismiss']);
+  assert.equal(inventory.launchpadDownloads.sidebarDownloadAction, true);
   for (const id of ['studio.internalProjectTransfer','studio.internalControlProjectTransfer']) assert.ok(inventory.services.includes(id));
 });
 

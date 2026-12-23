@@ -36,27 +36,35 @@ function fixture(t, language = 'en', actions = {}) {
 
 for (const language of ['en', 'zh-cn']) {
   test(`Store updates publish a count and filter only eligible installations (${language})`, async t => {
-    const updates = new Map(), counts = [];
+    assert.equal(inventory.launchpadLibrary.sidebarUpdateAction, true);
+    assert.equal(inventory.launchpadLibrary.updateFilter, true);
+    const updates = new Map(), counts = [], reads = [];
     const f = fixture(t, language, {
-      readStoreUpdate: project => Promise.resolve(updates.get(project.uri)),
+      readStoreUpdate: async project => { reads.push(project.uri); return updates.get(project.uri); },
       storeUpdateCountChanged: count => counts.push(count),
     });
     const installed = f.project('installed', { name: 'Installed', distribution: 'download', storeImported: true, version: '1.0.0' });
-    const source = f.project('source', { name: 'Source', distribution: 'source', storeImported: true, version: '1.0.0' });
+    const source = f.project('source', { name: 'Source', distribution: 'source', version: '1.0.0' });
     const missing = f.project('missing', { name: 'Missing', distribution: 'download', storeImported: true, version: '1.0.0', missing: true });
     updates.set(installed.uri, '1.1.0');
-    f.library.update([installed, source, missing], [], true, 'account');
+    const projects = [installed, source, missing, {...installed, uri:'file:///preview',previewOnly:true}, {...installed, uri:'file:///remote',remote:true}];
+    f.library.update(projects, [installed], true, 'account');
+    const card = f.library.element.querySelector('.lp-library-card');
     f.library.setVisible(true);
-    await new Promise(resolve => setTimeout(resolve, 10));
-    assert.equal(counts.at(-1), 1);
+    await t.waitFor(() => assert.equal(counts.at(-1), 1));
+    assert.deepEqual(reads, [installed.uri]);
+    assert.equal(f.library.element.querySelector('.lp-library-card'), card);
+    assert.match(card.querySelector('.lp-card-update').textContent, /v1\.1\.0/);
     const updateFilter = f.library.element.querySelector('[data-id="updates"]');
     assert.equal(updateFilter.hidden, false);
     f.library.showUpdates();
     assert.deepEqual([...f.library.element.querySelectorAll('.lp-library-card .lp-project-name')].map(node => node.textContent), ['Installed']);
     updates.delete(installed.uri);
-    f.library.update([installed, source, missing], [], true, 'account');
-    await new Promise(resolve => setTimeout(resolve, 10));
-    assert.equal(counts.at(-1), 0);
+    f.library.refreshStoreUpdates();
+    await t.waitFor(() => assert.equal(counts.at(-1), 0));
+    assert.equal(f.library.element.querySelector('.lp-empty').textContent, language === 'zh-cn' ? '暂无需要更新的项目。' : 'No project updates available.');
+    assert.equal(updateFilter.getAttribute('aria-pressed'), 'true');
+    f.library.leaveUpdates();
     assert.equal(updateFilter.hidden, true);
   });
 
@@ -544,6 +552,46 @@ for (const language of ['en', 'zh-cn']) {
     assert.deepEqual(f.status(off), []);
   });
 }
+
+test('sidebar checks run before the first library visit and reject stale results for a different owner or version', async t => {
+  assert.ok(inventory.services.includes('studio.internalGetStoreProjectUpdate'));
+  const reads = [], counts = [];
+  const f = fixture(t, 'en', {
+    readStoreUpdate: async () => {
+      const request = Promise.withResolvers();
+      reads.push(request);
+      return request.promise;
+    },
+    storeUpdateCountChanged: count => counts.push(count),
+  });
+  const copy = f.project('example', { storeImported: true, distribution: 'download', version: '1.0.0', projectId: 'original' });
+  const library = f.library;
+  library.setVisible(false, true);
+  library.watchStoreUpdates([copy], JSON.stringify(['A','A']));
+  await t.waitFor(() => assert.equal(reads.length, 1));
+  assert.equal(library.element.querySelector('.lp-library-card'), null);
+  library.update([copy], [], true, 'B', undefined, [], false, false, 'B');
+  library.setVisible(true);
+  await t.waitFor(() => assert.equal(reads.length, 2));
+  reads[1].resolve('1.1.0');
+  await t.waitFor(() => assert.equal(counts.at(-1), 1));
+  reads[0].resolve('1.5.0');
+  await new Promise(resolve => setImmediate(resolve));
+  const version = () => library.element.querySelector('.lp-card-update')?.textContent;
+  assert.equal(version(), 'Update available · v1.1.0');
+  library.refreshStoreUpdates();
+  await t.waitFor(() => assert.equal(reads.length, 3));
+  library.update([{ ...copy, version: '1.1.0' }], [], true, 'B', undefined, [], false, false, 'B');
+  assert.equal(counts.at(-1), 0);
+  reads[2].resolve('1.1.0');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(version(), '');
+  await t.waitFor(() => assert.equal(reads.length, 4));
+  library.dispose();
+  reads[3].resolve('1.2.0');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(counts, [1, 0]);
+});
 
 test('do not show a delayed running snapshot after the project identity changes', async t => {
   const f = fixture(t), bot = f.project('bot', { projectId: 'previous', windowId: 1 });

@@ -142,6 +142,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   };
   const commands = { onDidExecuteCommand:commandEvent.event, async executeCommand(id, ...args) {
     window.actions.push([id,...args]);
+    if (id === 'studio.internalGetStoreProjectUpdate') return window.storeUpdates?.get(args[0].uri);
     if (id === 'studio.internalGetLibraryPreviewScope') return window.previewHint;
     if (id === 'studio.internalSetLibraryPinned') {
       const [owner, record, pinned] = args;
@@ -361,6 +362,13 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   detected.set(history[1].uri,{projectType:'kanban',distribution:'source',artwork:{cover:{name:window.coverName,mtime:1}}});
   detected.set(history[4].uri,{projectType:'bot',distribution:'release',artwork:{entries:[avatar]},entries:[
     {entryId:'main',name:'Release bot',type:'bot',primary:true},{entryId:'board',name:'Release board',type:'kanban',primary:false}]});
+  const savedDownload = detected.get(history[2].uri);
+  window.setLibraryUpdate = enabled => {
+    const uri = history[2].uri;
+    window.storeUpdates = enabled ? new Map([[uri, '1.1.0']]) : undefined;
+    detected.set(uri, enabled ? { ...savedDownload, storeImported:true, version:'1.0.0' } : savedDownload);
+    window.activateProjects();
+  };
   const startEvent = new Emitter();
   let startVisible = false;
   const start = { state:undefined, onDidChange:startEvent.event, setVisible(_id, visible) {
