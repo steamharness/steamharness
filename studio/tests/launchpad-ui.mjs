@@ -1516,7 +1516,6 @@ try {
       await page.locator('#lp-tab-workbench').click(); await workbench.waitFor();
       if (hasAccountService) {
         await page.evaluate(()=>{window.cancelFolderBot=true;});
-        await page.locator('.lp-workbench-new').click();
         await landing.getByRole('heading', {name:language==='zh-cn'?'新建任务':'New task'}).waitFor();
         await page.screenshot({path:fileURLToPath(new URL(stem+'-workbench-new-task.png',proof))});
         await project('Research').click();

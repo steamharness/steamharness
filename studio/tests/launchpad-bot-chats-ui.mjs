@@ -352,7 +352,7 @@ async function checkProjectToggle(page, project, activeChat) {
   const runningChat = await activeChat.elementHandle();
   const name = project.locator('.lp-project-name');
   await name.hover({position:{x:10,y:8}});
-  assert.equal(await button.evaluate(row=>getComputedStyle(row.closest('.lp-chat-tree')).scrollbarGutter),'stable',
+  assert.equal(await button.evaluate(row=>getComputedStyle(row.closest('.lp-sidebar-scroll')).scrollbarGutter),'stable',
     'project actions must stay aligned when expanding adds a scrollbar');
   for (let clickCount=1; clickCount<=3; clickCount++) {
     await page.mouse.down({clickCount});
@@ -387,6 +387,28 @@ async function checkProjectAlignment(page) {
   assert.ok(positions.every(group => group.length > 0), 'all four sections contain top-level rows');
   assert.ok(positions.flat().every(left => left === 6), 'project and history icons must share the same left edge: ' + JSON.stringify(positions));
   assert.equal(await tree.locator(':is(.lp-index-pinned,.lp-index-projects) .lp-purpose').count(),0,'live and cached project rows omit type labels');
+}
+
+async function checkSidebarScroll(page) {
+  const rail = page.locator('.lp-chat-rail');
+  const actions = rail.locator('.lp-chat-actions');
+  const scroll = rail.locator('.lp-sidebar-scroll');
+  const navigation = scroll.locator('.lp-tabs');
+  const projects = scroll.locator('.lp-index-projects');
+  await scroll.evaluate(node => { node.scrollTop = 0; });
+  const [toolbar, task, importButton, nav, list] = await Promise.all([
+    actions.boundingBox(), actions.locator('.lp-workbench-new').boundingBox(), actions.locator('.lp-chat-add').boundingBox(),
+    navigation.boundingBox(), projects.boundingBox(),
+  ]);
+  assert.ok(task.x < importButton.x && Math.abs(importButton.x + importButton.width - toolbar.x - toolbar.width) < 1);
+  await scroll.hover({position:{x:12,y:18}});
+  await page.mouse.wheel(0,240);
+  await page.waitForFunction(() => document.querySelector('.lp-sidebar-scroll').scrollTop > 0);
+  assert.deepEqual(await actions.boundingBox(),toolbar,'the New task and Import toolbar stays fixed');
+  const [scrolledNav, scrolledList] = await Promise.all([navigation.boundingBox(),projects.boundingBox()]);
+  assert.ok(scrolledList.y < list.y && Math.abs(list.y - scrolledList.y - (nav.y - scrolledNav.y)) < 1,
+    'navigation and project rows scroll together below the fixed toolbar');
+  await scroll.evaluate(node => { node.scrollTop = 0; });
 }
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
@@ -606,6 +628,7 @@ try {
         await page.locator('.lp-sidebar').waitFor();
         assert.equal(await page.locator('.lp-panels[inert]').evaluate(el => getComputedStyle(el).isolation), 'isolate', 'the loading layer stays behind the drawer');
         await checkProjectAlignment(page);
+        await checkSidebarScroll(page);
         if (process.env.STUDIO_WARM_TEST_SCREENSHOT) await page.locator('.lp-sidebar').screenshot({path:process.env.STUDIO_WARM_TEST_SCREENSHOT.replace(/\.png$/, '-compact.png')});
         await toggle.click();
         assert.ok(await transition.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
@@ -679,7 +702,7 @@ try {
     const openBot = lang === 'zh-cn' ? '打开对话' : 'Open chat';
     const checkNavigation = async () => {
       assert.equal(await page.locator('#lp-tab-home').textContent(), 'SteamHarness Studio');
-      assert.equal(await page.locator('#lp-tab-workbench').textContent(), lang === 'zh-cn' ? '工作台' : 'Workbench');
+      assert.equal(await page.locator('#lp-tab-workbench').textContent(), lang === 'zh-cn' ? '新任务' : 'New task');
       assert.equal(await page.locator('.lp-navigation, .lp-statusbar').count(), 0);
       assert.equal(await page.locator('.lp-sidebar .lp-chat-rail').count(), 1);
     };
@@ -697,7 +720,11 @@ try {
     const home = botPanel.locator('.lp-workbench-home');
     await home.waitFor();
     assert.ok(inventory.launchpadWorkbench.workbenchHome && inventory.launchpadWorkbench.newTaskProjectPicker && inventory.launchpadWorkbench.workbenchImport);
-    assert.equal(await page.locator('#lp-tab-workbench .codicon-layout').count(),1);
+    assert.equal(await page.locator('.lp-chat-actions > button').count(),2);
+    assert.equal(await page.locator('#lp-tab-workbench .codicon-new-session').count(),1);
+    await home.getByRole('heading',{name:lang==='zh-cn'?'新建任务':'New task',exact:true}).waitFor();
+    await page.locator('.lp-titlebar .lp-current-page').click();
+    await home.getByRole('heading',{name:lang==='zh-cn'?'工作台':'Workbench',exact:true}).waitFor();
     if (lang === 'en') {
       await home.getByText('No projects in your workbench yet.').waitFor();
       assert.equal(await page.evaluate(() => actions.length), 0);
@@ -788,6 +815,7 @@ try {
     assert.equal(await page.evaluate(() => actions.length),1,'cancelling the picker does not reload the live chat');
     await page.evaluate(() => extraChats(true));
     await history.getByText('Older 2',{exact:true}).waitFor();
+    await checkSidebarScroll(page);
     const recentSection = rail.locator('.lp-index-recent');
     assert.equal(await recentSection.locator('.lp-chat-link').count(),inventory.launchpadWorkbench.recentHistory);
     assert.equal(await recentSection.getByText('Older 8',{exact:true}).count(),0);
@@ -1422,8 +1450,8 @@ try {
     await page.evaluate(()=>{window.busyProjectRuns='file:///flow';return chatMenu.find(item=>item.id==='studio.projectRuns.remove').run();});
     assert.equal(await page.evaluate(()=>workflowPages.has('file:///flow') && actions.at(-1)[0]==='warn'),true,'a run started during flush prevents removal before the catalogue refresh');
     await setRecents(page,true);
-    const workflowTree=workflowRail.locator('.lp-chat-tree');
-    await workflowTree.evaluate(tree=>{tree.scrollTop=0;});
+    const workflowScroll=workflowRail.locator('.lp-sidebar-scroll');
+    await workflowScroll.evaluate(scroll=>{scroll.scrollTop=0;});
     await page.evaluate(()=>{
       window.busyProjectRuns=undefined;
       const run={id:crypto.randomUUID(),title:'Hello',updatedAt:Date.now(),pinnedAt:0,status:'success'};
@@ -1437,7 +1465,7 @@ try {
     assert.equal(await newest.locator('time,.sh-history-result,.sh-history-result[data-status=success]').count(),0);
     assert.equal(await projectRun.locator('time,.sh-history-result,.sh-history-result[data-status=success]').count(),0);
     assert.ok(await projectRun.evaluate(row=>{
-      const bounds=row.getBoundingClientRect(), rail=row.closest('.lp-chat-tree').getBoundingClientRect();
+      const bounds=row.getBoundingClientRect(), rail=row.closest('.lp-sidebar-scroll').getBoundingClientRect();
       return bounds.top>=rail.top-1 && bounds.bottom<=rail.bottom+1;
     }),'the new run is visible in the project without manually scrolling');
     if (lang==='zh-cn' && process.env.STUDIO_RECENT_RUN_SCREENSHOT) {
@@ -1453,13 +1481,13 @@ try {
     }
     await projectRun.click();
     await checkHistorySelection(rail,projectRun,newest);
-    await workflowTree.evaluate(tree=>{tree.scrollTop=0;});
+    await workflowScroll.evaluate(scroll=>{scroll.scrollTop=0;});
     await page.evaluate(()=>{
       workflows.find(g=>g.key==='file:///flow').sessions[0].title='Last run';
       refreshChats();
     });
     await newest.getByText('Last run',{exact:true}).waitFor();
-    assert.equal(await workflowTree.evaluate(tree=>tree.scrollTop),0,'refreshing the same run preserves manual scrolling');
+    assert.equal(await workflowScroll.evaluate(scroll=>scroll.scrollTop),0,'refreshing the same run preserves manual scrolling');
     await setRecents(page,false);
     await runList.getByText('Last run',{exact:true}).click();
     await runList.locator('[aria-current=true]').filter({hasText:'Last run'}).waitFor();
