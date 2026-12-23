@@ -5,6 +5,7 @@ import { buildProjectTemplateBundle } from '../scripts/project-template-bundle.m
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import capabilities from '../config/capabilities.json' with { type: 'json' };
 import { stageWindowsSqliteRuntime, stageWindowsWorkbench, verifyWindowsProduct, verifyWindowsWorkbench, windowsReleasePackageManagers } from '../scripts/release/windows.mjs';
 
 async function fixture(t) {
@@ -38,6 +39,15 @@ test('Windows packaging requires the complete command inventory in addition to e
   await symlink(source, extension, process.platform === 'win32' ? 'junction' : 'dir');
   await stageWindowsWorkbench(source, extension);
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing or duplicate Studio command/);
+  // Windows and macOS share the same installed workbench verifier. A current
+  // account page is not enough if an old host is missing the native hover.
+  const preview = 'studio.internalGetAccountBilling';
+  const manifest = JSON.parse(await readFile(path.join(extension, 'package.json'), 'utf8'));
+  manifest.contributes = { commands: capabilities.commands.map(command => ({ command })) };
+  await write(extension, 'package.json', JSON.stringify(manifest));
+  await write(extension, 'dist/extension.js', [...capabilities.commands, ...capabilities.settings, ...capabilities.services]
+    .filter(id => id !== preview).join('\n'));
+  await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio capability: studio\.internalGetAccountBilling/);
   assert.equal(await readFile(path.join(source, 'l10n/bundle.l10n.zh-cn.json'), 'utf8'), '{}');
   await assert.rejects(stageWindowsWorkbench(source, extension), /managed Studio link/);
   const bundle = 'dist/project-templates.mjs';

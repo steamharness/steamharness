@@ -1028,6 +1028,78 @@ test('an explicit System AI request shares the cold Studio session restore', asy
   assert.equal(f.opened.length, 0);
 });
 
+test('account hover reads only the verified billing provider, without opening settings or republishing menu state', async t => {
+  const f = await fixture(t);
+  const menu = f.commands.get('studio.internalGetAccountMenuState');
+  const read = f.commands.get('studio.internalGetAccountBilling');
+  assert.equal(menu().billingScope, undefined);
+  const snapshot = { balance: '$7.25', plans: [] };
+  let calls = 0, release;
+  const provider = f.controller.registerSectionProvider({
+    id: 'system-ai', title: 'AI', load: async () => assert.fail('Hover should not request the whole account page'),
+    async loadBillingPreview(connection, signal) {
+      assert.equal(connection.accessToken, 'test-token');
+      assert.equal(signal.aborted, false);
+      if (++calls === 1) await new Promise(resolve => { release = resolve; });
+      if (calls === 3) throw new Error('private provider body');
+      return snapshot;
+    },
+  });
+  const scope = menu().billingScope;
+  assert.ok(scope);
+  assert.equal(await read('different'), undefined);
+  assert.equal(await read(), undefined);
+  assert.equal(calls, 0);
+  const before = f.executed.length;
+  const first = read(scope), second = read(scope);
+  assert.equal(calls, 1);
+  release();
+  for (const result of await Promise.all([first, second, read(scope)])) {
+    assert.equal(result.balance, snapshot.balance);
+    assert.equal(result.separateAccount, false);
+  }
+  assert.equal((await read(scope)).balance, snapshot.balance);
+  assert.equal(calls, 1);
+  await read(scope, true);
+  assert.equal(calls, 2);
+  assert.equal(JSON.stringify(await read(scope, true)), '{"unavailable":true}');
+  assert.equal((await read(scope)).balance, snapshot.balance);
+  assert.equal(calls, 4);
+  assert.equal(f.executed.length, before);
+  assert.equal(f.panels.length, 0);
+  f.focus(false); f.focus(true);
+  assert.equal(calls, 4, 'Focus alone does not fetch billing');
+  await read(scope);
+  assert.equal(calls, 5, 'After a purchase the next hover reads a fresh snapshot');
+  assert.doesNotMatch(JSON.stringify(menu()), /7\.25|test-token|private provider/);
+  provider.dispose();
+  assert.equal(await read(scope), undefined);
+  assert.equal(menu().billingScope, undefined);
+});
+
+test('sign-out cancels a late usage hover and never returns old balance data', async t => {
+  const f = await fixture(t);
+  let release, signal;
+  f.controller.registerSectionProvider({
+    id: 'system-ai', title: 'AI', load: async () => [],
+    loadBillingPreview: async (_, abort) => {
+      signal = abort;
+      await new Promise(resolve => { release = resolve; });
+      return { balance: '$99.99', plans: [] };
+    },
+  });
+  const menu = f.commands.get('studio.internalGetAccountMenuState');
+  const read = f.commands.get('studio.internalGetAccountBilling');
+  const scope = menu().billingScope;
+  const pending = read(scope);
+  await f.commands.get('studio.logout')();
+  assert.ok(signal.aborted);
+  release();
+  assert.equal(await pending, undefined);
+  assert.equal(menu().billingScope, undefined);
+  assert.equal(await read(scope), undefined);
+});
+
 test('the account tab loads billing without sending a session to unrelated settings providers', async t => {
   const f = await fixture(t);
   const reads = [];

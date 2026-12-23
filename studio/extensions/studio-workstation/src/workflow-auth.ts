@@ -195,6 +195,16 @@ export class AccountController implements vscode.Disposable {
       vscode.commands.registerCommand('studio.disconnectSystemAi', () => this.disconnectAi()),
       ] : []),
       vscode.commands.registerCommand('studio.internalGetAccountMenuState', () => this.menuState()),
+      vscode.commands.registerCommand('studio.internalGetAccountBilling', async (scope: string, refresh?: boolean) => {
+        if (!scope || this.billingScope() !== scope) return;
+        try {
+          const preview = await this.sections.billingPreview(scope, refresh === true);
+          if (preview && this.billingScope() === scope) return { ...preview, separateAccount: !!this.getState().billingAccount };
+        } catch {
+          // Never forward credentials, response bodies or provider error text to the renderer.
+          if (this.billingScope() === scope) return { unavailable: true };
+        }
+      }),
       vscode.commands.registerCommand('studio.openLaunchpadResource', async (resource: string) => {
         const server = this.getState().serverUrl;
         if (resource === 'docs') {
@@ -239,7 +249,10 @@ export class AccountController implements vscode.Disposable {
     if (vscode.window.onDidChangeWindowState) {
       this.disposables.push(vscode.window.onDidChangeWindowState(state => {
         clearTimeout(this.billingFocusTimer);
-        if (!state.focused) return;
+        if (!state.focused) {
+          this.sections.invalidateBillingPreview();
+          return;
+        }
         // A browser purchase or preference change can make a listed model usable.
         // Only re-read the visible account/model settings after focus has settled.
         const section = this.viewState.section, panel = this.panel;
@@ -312,7 +325,11 @@ export class AccountController implements vscode.Disposable {
   }
   private menuState() {
     const workspaceOwner = this.workspace()?.owner;
-    return { ...accountMenuState(this.getState(), this.platform, this.digest), workspaceOwner };
+    return { ...accountMenuState(this.getState(), this.platform, this.digest), workspaceOwner, billingScope: this.billingScope() };
+  }
+  private billingScope(): string | undefined {
+    return this.platform && !this.pendingLogout && this.account.getState().status === 'authenticated'
+      ? this.sections.billingScope(this.getAiConnection()) : undefined;
   }
   waitForWorkspaceAccount(): Promise<unknown> | undefined { return this.initialWorkspaceAccount; }
   get sharesWorkspace(): boolean { return !!this.workspaceFactory; }
@@ -535,6 +552,7 @@ export class AccountController implements vscode.Disposable {
   private publishAiSession(session?: LoginSession): void {
     this.aiSession = session;
     this.syncPlatformConnection();
+    void vscode.commands.executeCommand('studio.internalUpdateAccountMenuState', this.menuState()).then(undefined, () => undefined);
     this.change.fire(this.getState());
     void this.panel?.webview.postMessage({ type: 'account', state: this.getState() });
   }
@@ -569,9 +587,15 @@ export class AccountController implements vscode.Disposable {
   }
   registerSectionProvider(provider: AccountSectionProvider): vscode.Disposable {
     const disposable = this.sections.register(provider);
-    this.publishSettings();
+    const publish = () => {
+      if (provider.id === 'system-ai') {
+        void vscode.commands.executeCommand('studio.internalUpdateAccountMenuState', this.menuState()).then(undefined, () => undefined);
+      }
+      this.publishSettings();
+    };
+    publish();
     this.loadSettingsAi();
-    return { dispose: () => { disposable.dispose(); this.publishSettings(); } };
+    return { dispose: () => { disposable.dispose(); publish(); } };
   }
   invalidate(connection: Connection): Promise<void> { this.expirePlatformConnection(); return this.account.invalidate(connection); }
   async verifyConnection(connection: Connection): Promise<void> {

@@ -1,4 +1,4 @@
-import { accountBillingSections, type OrderOverview, type PlanEntitlement } from './account-billing.ts';
+import { accountBillingPreview, accountBillingSections, type OrderOverview, type PlanEntitlement } from './account-billing.ts';
 import { createHash } from "node:crypto";
 import { planStoreLink } from './store.ts';
 import { readModelDisplay } from './model-display.ts';
@@ -51,6 +51,11 @@ export function createSystemAiAccountProvider(vscode: { env: VscodeLike["env"]; 
     id: "system-ai",
     title: copy.title,
     icon: "sparkle",
+    async loadBillingPreview(connection, signal) {
+      const catalog = await request<SystemAiCatalog>(connection, '/api/ai/usage', signal, language, fetcher);
+      signal.throwIfAborted();
+      return accountBillingPreview(catalog, zh);
+    },
     async load(connection, signal) {
       const base = serverUrl(connection.serverUrl);
       const key = createHash("sha256").update(connection.serverUrl).update("\0").update(connection.accessToken).digest("hex");

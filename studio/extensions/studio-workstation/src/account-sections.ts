@@ -1,4 +1,4 @@
-import type { AccountSectionConnection, AccountSectionProvider, AccountSectionState } from './account-section-types';
+import type { AccountSectionConnection, AccountSectionProvider, AccountSectionState, BillingPreview } from './account-section-types';
 
 export type AccountRefresh = 'auto' | 'focus' | 'manual';
 
@@ -13,6 +13,12 @@ interface Entry {
 export class AccountSections {
   private readonly entries = new Map<string, Entry>();
   private connection?: AccountSectionConnection;
+  private billing?: {
+    scope: string;
+    lifetime: AbortController;
+    pending?: Promise<BillingPreview | undefined>;
+    cached?: { at: number; value: BillingPreview };
+  };
 
   constructor(private readonly onChange: (states: AccountSectionState[]) => void) {}
 
@@ -28,10 +34,12 @@ export class AccountSections {
     if (this.entries.has(provider.id)) { throw new Error('Duplicate account section provider.'); }
     const entry: Entry = { provider, state: this.emptyState(provider), refreshedAt: 0 };
     this.entries.set(provider.id, entry);
+    if (provider.id === 'system-ai') this.resetBilling();
     return { dispose: () => {
       if (this.entries.get(provider.id) !== entry) { return; }
       entry.request?.abort();
       this.entries.delete(provider.id);
+      if (provider.id === 'system-ai') this.resetBilling();
       this.emit();
     } };
   }
@@ -39,6 +47,7 @@ export class AccountSections {
   setConnection(connection: AccountSectionConnection | undefined): void {
     if (this.connection?.serverUrl === connection?.serverUrl && this.connection?.accessToken === connection?.accessToken) { return; }
     this.connection = connection && { serverUrl: connection.serverUrl, accessToken: connection.accessToken };
+    this.resetBilling();
     for (const entry of this.entries.values()) {
       entry.request?.abort();
       entry.request = undefined;
@@ -47,6 +56,44 @@ export class AccountSections {
       entry.state = this.emptyState(entry.provider);
     }
     this.emit();
+  }
+
+  private resetBilling(): void {
+    this.billing?.lifetime.abort();
+    this.billing = this.connection && this.entries.get('system-ai')?.provider.loadBillingPreview
+      ? { scope: crypto.randomUUID(), lifetime: new AbortController() } : undefined;
+  }
+
+  billingScope(connection?: AccountSectionConnection): string | undefined {
+    return connection && connection.serverUrl === this.connection?.serverUrl && connection.accessToken === this.connection.accessToken
+      ? this.billing?.scope : undefined;
+  }
+
+  invalidateBillingPreview(): void {
+    // Returning from a purchase must not reuse a snapshot or a pending read from before it.
+    if (!this.billing || (!this.billing.pending && !this.billing.cached)) return;
+    this.billing.lifetime.abort();
+    this.billing = { scope: this.billing.scope, lifetime: new AbortController() };
+  }
+
+  /** Hover reads never trigger the orders, model catalogue or other settings providers. */
+  async billingPreview(scope: string, refresh: boolean): Promise<BillingPreview | undefined> {
+    const billing = this.billing, connection = this.connection;
+    const provider = this.entries.get('system-ai')?.provider;
+    if (!billing || scope !== billing.scope || !connection || !provider?.loadBillingPreview) return;
+    if (billing.pending) return billing.pending;
+    if (!refresh && billing.cached && Date.now() - billing.cached.at < 30_000) return billing.cached.value;
+    billing.cached = undefined;
+    const signal = billing.lifetime.signal;
+    billing.pending = provider.loadBillingPreview({ ...connection }, signal).then(value => {
+      if (signal.aborted) return;
+      billing.cached = { at: Date.now(), value };
+      return value;
+    }, error => {
+      if (!signal.aborted) throw error;
+      return undefined;
+    }).finally(() => { billing.pending = undefined; });
+    return billing.pending;
   }
 
   async refresh(mode: AccountRefresh = 'auto', providerId?: string): Promise<void> {
@@ -67,6 +114,7 @@ export class AccountSections {
       const current = (): boolean => !request.signal.aborted && this.connection === connection && this.entries.get(entry.provider.id) === entry;
       entry.pending = Promise.resolve().then(() => entry.provider.load({ ...connection }, request.signal)).then(sections => {
         if (!current()) { return; }
+        if (entry.provider.id === 'system-ai' && this.billing) this.billing.cached = undefined;
         entry.state = { ...entry.state, sections, failed: false, updatedAt: new Date().toISOString() };
       }).catch(() => {
         if (current()) { entry.state = { ...entry.state, failed: true }; }
@@ -96,6 +144,8 @@ export class AccountSections {
   private emit(): void { this.onChange(this.getStates()); }
 
   dispose(): void {
+    this.billing?.lifetime.abort();
+    this.billing = undefined;
     for (const entry of this.entries.values()) { entry.request?.abort(); }
     this.entries.clear();
     this.connection = undefined;

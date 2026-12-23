@@ -8,6 +8,7 @@ import { checkLibraryPalette } from './launchpad-artwork-ui.mjs';
 import { browseImportedFolder, checkFolderBotBranches, checkFolderBotStartup, checkLaunchpadResources, checkLaunchpadSearch, checkLibraryExperience, primaryFolderBotName } from './launchpad-library-ui.mjs';
 import { checkProfileAccountConnection, checkProfileRowInteractions, checkStudioNoticeAcknowledgement, checkTrayClearRead } from './launchpad-profile-ui.mjs';
 import { checkStoreExperience, storeFixture } from './launchpad-store-ui.mjs';
+import { checkUsageCard, usageFixture } from './account-usage-fixture.mjs';
 
 // Render the desktop controller, creation dialog and Settings UI with isolated host services.
 const kernel = fileURLToPath(new URL('../upstream/vscode/', import.meta.url));
@@ -228,6 +229,11 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       return {label:zh?'已关联项目':'Linked projects',emptyLabel:zh?'没有已关联的项目。':'No linked projects.',projectUris};
     }
     if (id === 'studio.internalGetAccountMenuState') return account;
+    if (id === 'studio.internalGetAccountBilling') {
+      if (args[0] !== account.billingScope || !account.hasAccount) throw new Error('Wrong billing scope');
+      if (window.delayUsage) await new Promise(resolve => window.finishUsage = resolve);
+      return window.previewUsage;
+    }
     if (id === 'studio.getLocalCatalog') {
       if (window.pauseCatalog) await new Promise(resolve => { window.resumeCatalog = resolve; });
       const {page,query,type}=args[0], pageSize=2, rows=window.storeFixture.items.filter(p=>p.name.toLowerCase().includes(query.toLowerCase()) && (!type || type===p.projectType));
@@ -1214,6 +1220,7 @@ const storeOnly = process.argv.includes('--store-only');
 const resourcesOnly = process.argv.includes('--resources-only');
 const homeOnly = process.argv.includes('--home-only');
 const projectDropOnly = process.argv.includes('--project-drop-only');
+const accountUsageOnly = process.argv.includes('--account-usage-only');
 try {
   await checkLibraryPalette(browser);
   const project = await browser.newPage();
@@ -1326,6 +1333,60 @@ try {
     await page.locator('.studio-launchpad').waitFor({timeout:5000}).catch(error=>{throw new Error(errors.join('\n') || error.message);});
     assert.equal(await page.locator('#studio-launchpad-splash').count(), 0, 'the splash leaves as soon as the launchpad renders');
     assert.equal(await page.evaluate(() => typeof window.resumeHistory), 'function', 'history has not returned at handoff');
+    if (accountUsageOnly) {
+      page.setDefaultTimeout(4500);
+      await page.evaluate(() => { window.activateProjects(); window.resumeHistory(); });
+      const anchor = page.locator('.lp-account');
+      const card = page.locator('.studio-account-usage');
+      await anchor.waitFor();
+      if (hasAccountService) {
+        await page.locator('.lp-account-name').filter({ hasText: 'My account' }).waitFor();
+        await page.evaluate(value => { window.previewUsage = value; window.updateAccount({ billingScope: 'first' }); }, await usageFixture(language));
+        await page.locator('#lp-tab-home').focus();
+        const focus = await page.evaluateHandle(() => document.activeElement);
+        const list = page.locator('.lp-sidebar');
+        const before = await list.boundingBox();
+        await checkUsageCard(page, anchor, true, language);
+        assert.ok(await focus.evaluate(el => document.activeElement === el));
+        assert.deepEqual(await list.boundingBox(), before);
+        await page.screenshot({ path: fileURLToPath(new URL(`${stem}-account-usage.png`, proof)) });
+        await card.hover();
+        await page.waitForTimeout(260);
+        assert.ok(await card.isVisible(), 'Moving from the anchor to the usage card must not close it');
+        await page.keyboard.press('Escape');
+        await card.waitFor({ state: 'detached' });
+        await page.evaluate(() => { window.delayUsage = true; });
+        await anchor.hover();
+        await page.waitForFunction(() => !!window.finishUsage);
+        await page.waitForFunction(() => document.querySelector('.lp-account').classList.contains('studio-usage-pending'));
+        assert.equal(await card.count(), 0, 'A slow hover must not add a temporary loading panel');
+        assert.deepEqual(await list.boundingBox(), before);
+        await page.evaluate(() => { window.updateAccount({ billingScope: 'second' }); window.finishUsage(); window.delayUsage = false; });
+        await page.waitForTimeout(100);
+        assert.equal(await card.count(), 0, 'Never display a late balance for the previous account');
+        assert.equal(await anchor.getAttribute('aria-busy'), null);
+        await page.mouse.move(500, 200);
+        await anchor.hover();
+        await card.waitFor();
+        await page.mouse.move(550, 240);
+        await card.waitFor({ state: 'detached' });
+        await anchor.hover();
+        await card.waitFor();
+        await page.evaluate(() => window.signOut());
+        await card.waitFor({ state: 'detached' });
+      }
+      const reads = () => page.evaluate(() => window.actions.filter(([key]) => key === 'studio.internalGetAccountBilling').length);
+      const count = await reads();
+      await page.mouse.move(500, 200);
+      await anchor.hover();
+      await page.waitForTimeout(400);
+      assert.equal(await reads(), count);
+      assert.equal(await card.count(), 0, 'Signed-out and offline footers have no billing hover');
+      await page.evaluate(() => window.cleanup());
+      assert.deepEqual(errors, []); await page.close();
+      console.log(stem + ': account usage, keyboard dismissal, stable sidebar, scope changes and offline behavior passed');
+      continue;
+    }
     if (projectDropOnly) {
       page.setDefaultTimeout(6000);
       await page.evaluate(() => { window.activateProjects(); window.resumeHistory(); });

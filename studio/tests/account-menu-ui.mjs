@@ -3,10 +3,9 @@ import { build } from 'esbuild';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { register } from 'tsx/esm/api';
 import { chromium } from '../upstream/vscode/node_modules/playwright/index.mjs';
+import { checkUsageCard, usageFixture } from './account-usage-fixture.mjs';
 
-register();
 const { accountMenuState } = await import('../extensions/studio-workstation/src/account-menu-state.ts');
 const { configureLocalization } = await import('../extensions/studio-workstation/src/localization.ts');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -15,7 +14,8 @@ await mkdir(output, { recursive: true });
 const bundle = await build({
   stdin: { contents: `
     import { AccountController } from './extensions/studio-workstation/src/workflow-auth.ts';
-    import { AccountsActivityActionViewItem } from './upstream/vscode/src/vs/workbench/browser/parts/globalCompositeBar.ts';
+    import { AccountsActivityActionViewItem, SimpleAccountActivityActionViewItem } from './upstream/vscode/src/vs/workbench/browser/parts/globalCompositeBar.ts';
+    import { Event } from './upstream/vscode/src/vs/base/common/event.ts';
     import { StudioAccountMenu } from './upstream/vscode/src/vs/workbench/browser/parts/studioAccountMenu.ts';
     import { URI } from './upstream/vscode/src/vs/base/common/uri.ts';
     import { ContextView, ContextViewDOMPosition, AnchorAlignment, AnchorAxisAlignment } from './upstream/vscode/src/vs/base/browser/ui/contextview/contextview.ts';
@@ -25,16 +25,36 @@ const bundle = await build({
     let state, refreshDone, snapshotDone;
     let snapshot;
     const commands = [], errors = [];
-    const menu = new StudioAccountMenu({ executeCommand: async command => {
+    const application = { executeCommand: async (command, ...args) => {
       if (command === 'studio.internalGetAccountMenuState') { return snapshot ?? state; }
+      if (command === 'studio.internalGetAccountBilling') {
+        window.usageReads.push(args);
+        if (window.holdUsage) return new Promise(resolve => window.finishUsage = resolve);
+        return window.usage;
+      }
       commands.push(command);
       if (command === 'studio.refreshAccount') { await new Promise(resolve => { refreshDone = resolve; }); }
-    } }, { getContextKeyValue: () => true }, {
+    } };
+    const menu = new StudioAccountMenu(application, { getContextKeyValue: () => true }, {
       showContextView: delegate => { context.show(delegate); return { close: () => context.hide() }; },
       layout: () => context.layout(),
     }, { error: error => errors.push(String(error)) });
+    let project;
     window.fixture = {
       commands, errors,
+      project() {
+        window.usageReads = [];
+        const services = { createInstance: (ctor, ...args) => ctor === StudioAccountMenu ? menu : new ctor(...args) };
+        const theme = { onDidColorThemeChange: Event.None, getColorTheme: () => ({ getColor: () => undefined }) };
+        const auth = { onDidRegisterAuthenticationProvider: Event.None, onDidUnregisterAuthenticationProvider: Event.None, onDidChangeSessions: Event.None };
+        const hover = { setupDelayedHover: (target, options) => { window.hoverLabel = () => options().content; return { dispose() {} }; } };
+        project = new SimpleAccountActivityActionViewItem({ position: () => 0 }, { pinned: true }, theme, { when: () => new Promise(() => {}) },
+          hover, {}, {}, { getContextKeyValue: () => true }, auth, {}, {}, { getValue: () => false, onDidChangeConfiguration: Event.None },
+          { onDidUpdateKeybindings: Event.None }, {}, {}, {}, { onDidChangeActivity: Event.None, getActivity: () => [] },
+          services, application, {}, { onDidChangeDefaultAccount: Event.None });
+        project.render(anchor);
+        anchor.tabIndex = 0;
+      },
       nativeAvatar(user) {
         const session = AccountController.prototype.authenticationSession.call({ account: { getSession: () => user && { user } } });
         const icon = URI.revive(session?.account.icon?.toJSON());
@@ -47,7 +67,7 @@ const bundle = await build({
       finishRefresh: () => { refreshDone(); },
       holdSnapshot: () => { snapshot = new Promise(resolve => { snapshotDone = resolve; }); },
       finishSnapshot: value => { snapshotDone(value); snapshot = undefined; },
-      dispose: () => { menu.dispose(); context.dispose(); },
+      dispose: () => { project?.dispose(); menu.dispose(); context.dispose(); },
     };
   `, loader: 'ts', resolveDir: root },
   outfile: 'account-menu.js', bundle: true, platform: 'browser', format: 'iife', write: false,
@@ -203,6 +223,111 @@ try {
   assert.equal(await menu.isVisible(), false);
   assert.deepEqual(await page.evaluate(() => window.fixture.commands), ['studio.logout']);
   await page.evaluate(() => window.fixture.dispose());
+  for (const language of ['en', 'zh-cn']) for (const width of [1152, 360, 280]) {
+    const zh = language === 'zh-cn';
+    configureLocalization(zh ? chinese : {}, language);
+    page.setDefaultTimeout(4500);
+    await page.goto('about:blank');
+    await page.setViewportSize({ width, height: width < 350 ? 340 : 720 });
+    await page.setContent(`<!doctype html><html lang="${language}"><head><style>
+      ${workbenchStyles}\n${icons}\n${stylesheet}
+      body { margin:0; height:100vh; color-scheme:${zh ? 'light' : 'dark'}; font-family:system-ui;
+        --vscode-foreground:${zh ? '#262626' : '#ccc'}; --vscode-editor-background:${zh ? '#fff' : '#1f1f1f'};
+        --vscode-menu-background:var(--vscode-editor-background); --vscode-menu-foreground:var(--vscode-foreground);
+        --vscode-descriptionForeground:${zh ? '#575757' : '#aaa'}; --vscode-contrastBorder:${zh ? '#ddd' : '#444'};
+        --vscode-textLink-foreground:${zh ? '#005fb8' : '#75beff'}; --vscode-focusBorder:#007acc; --vscode-editorWarning-foreground:#b58800;
+        background:var(--vscode-editor-background); color:var(--vscode-foreground); }
+      .studio-project-account {position:fixed;top:8px;right:12px;height:28px;display:flex;align-items:center;gap:10px}
+      #prior {width:24px;height:24px;border:0;background:transparent}
+      #avatar {display:grid;place-items:center;width:28px;height:28px;cursor:pointer}
+      #avatar img {width:24px;height:24px;border-radius:50%}
+      iframe {display:block;width:100%;height:calc(100vh - 48px);border:none;margin-top:48px;}
+    </style></head><body class="monaco-workbench studio-project-window">
+      <div class="studio-project-account monaco-action-bar"><button id="prior" aria-label="Tools"></button><div id="avatar"></div></div>
+      <iframe title="CLI Web" srcdoc="<textarea>Draft</textarea>"></iframe>
+    </body></html>`);
+    await page.evaluate(language => { window._VSCODE_NLS_LANGUAGE = language; }, language);
+    await page.addScriptTag({ content: javascript });
+    await page.evaluate(data => { window.usage = data; window.fixture.project(); }, await usageFixture(language));
+    const identity = { ...accountMenuState({ ...account, user: { ...account.user, avatarUrl: undefined } }, true), billingScope: 'verified' };
+    await push(identity);
+    const avatar = page.locator('#avatar');
+    const draft = page.frameLocator('iframe').locator('textarea');
+    await draft.focus();
+    await avatar.hover(); await page.mouse.move(8, 80);
+    await page.waitForTimeout(360);
+    assert.equal(await page.evaluate(() => window.usageReads.length), 0, 'Passing over the avatar must not request billing');
+    assert.equal(await page.evaluate(() => window.hoverLabel()), '', 'Do not overlap the native Accounts tooltip');
+    const card = await checkUsageCard(page, avatar, false, language);
+    assert.ok(await draft.evaluate(el => el === document.activeElement && document.hasFocus()), 'Do not blur CLI Web');
+    await page.screenshot({ path: path.join(output, `project-usage-${language}-${width}.png`) });
+    const refresh = card.locator('.studio-usage-refresh');
+    await page.evaluate(() => { window.holdUsage = true; });
+    await refresh.click();
+    assert.equal(await refresh.getAttribute('aria-disabled'), 'true');
+    await refresh.evaluate(button => button.click());
+    assert.deepEqual(await page.evaluate(() => window.usageReads), [['verified', false], ['verified', true]]);
+    assert.equal(await card.locator('.studio-usage-balance strong').textContent(), '$26.75');
+    assert.equal(await refresh.getAttribute('aria-busy'), 'true');
+    await page.evaluate(() => { window.holdUsage = false; window.finishUsage({ ...window.usage, balance: '$7.55' }); });
+    await card.getByText('$7.55').waitFor();
+    if (width === 1152) {
+      const firstPlan = await card.locator('.studio-usage-plan').first().elementHandle();
+      await page.evaluate(() => { window.usage.balance = '$7.55'; });
+      await refresh.click();
+      assert.ok(await firstPlan.evaluate(node => node.isConnected), 'Identical refresh keeps the same rows');
+      await page.evaluate(() => { window.usage = { unavailable: true }; });
+      await refresh.click();
+      await card.locator('.studio-usage-warning').waitFor();
+      assert.doesNotMatch(await card.innerText(), /7\.55|26\.75/);
+      await page.evaluate(() => { window.usage = { balance: '$0.00', plans: [], separateAccount: true, empty: 'Empty' }; });
+      await refresh.click();
+      await card.getByText('$0.00').waitFor();
+      await card.getByText(zh ? '独立 AI 账户余额' : 'Separate AI account balance').waitFor();
+      assert.equal(await card.getByRole('progressbar').count(), 0);
+    }
+    await avatar.click();
+    await menu.waitFor();
+    assert.equal(await card.count(), 0);
+    assert.doesNotMatch(await menu.innerText(), /7\.55|26\.75/);
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+    if (width === 1152) {
+      await page.waitForTimeout(400);
+      assert.equal(await card.count(), 0, 'Closing the account menu must not reopen the usage card');
+    }
+    await page.mouse.move(10, 80);
+    await avatar.hover(); await card.waitFor();
+    await card.locator('.studio-usage-account').click();
+    await card.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => window.fixture.commands), ['studio.openAccount']);
+    await page.mouse.move(8, 100);
+    await page.locator('#prior').focus();
+    await page.keyboard.press('Tab');
+    assert.ok(await avatar.evaluate(el => el === document.activeElement));
+    await card.waitFor();
+    await page.keyboard.press('Tab');
+    assert.ok(await refresh.evaluate(el => el === document.activeElement));
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await avatar.evaluate(el => el === document.activeElement));
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Escape');
+    assert.ok(await avatar.evaluate(el => el === document.activeElement));
+    await card.waitFor({ state: 'detached' });
+    if (width === 1152) {
+      await avatar.evaluate(el => { el.blur(); el.focus(); });
+      await page.waitForTimeout(400);
+      assert.equal(await card.count(), 0, 'Restoring focus is not a new hover');
+    }
+    await page.mouse.move(8, 100);
+    await avatar.hover();
+    await card.waitFor();
+    await push({ ...identity, hasAccount: false, status: 'expired' });
+    await card.waitFor({ state: 'detached' });
+    assert.ok(await page.evaluate(() => window.hoverLabel()));
+    await page.evaluate(() => window.fixture.dispose());
+    checks.push(`${language}/${width}: project avatar preview, retained draft focus, refresh, click and expiry`);
+  }
   assert.deepEqual(errors, []);
   await writeFile(path.join(output, 'results.json'), JSON.stringify({ checks, races: 'dismissed and replaced snapshots ignored', errors }, null, 2));
   console.log(`${checks.length} account menu UI cases passed; snapshot races passed. Screenshots: ${output}`);

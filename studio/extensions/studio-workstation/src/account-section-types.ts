@@ -20,11 +20,26 @@ export interface AccountSection {
 
 export interface AccountSectionConnection { serverUrl: string; accessToken: string }
 
+/** Read-only display values for the native account hover, never a project permission. */
+export interface BillingPreview {
+  balance: string;
+  conversion?: string;
+  empty?: string;
+  plans: {
+    name: string;
+    kind: string;
+    expiry: string;
+    warning?: string;
+    meters: NonNullable<AccountSection['meters']>;
+  }[];
+}
+
 export interface AccountSectionProvider {
   id: string;
   title: string;
   icon?: string;
   load(connection: AccountSectionConnection, signal: AbortSignal): Promise<AccountSection[]>;
+  loadBillingPreview?(connection: AccountSectionConnection, signal: AbortSignal): Promise<BillingPreview>;
   onAction?(action: string, connection: AccountSectionConnection): PromiseLike<unknown> | void;
 }
 

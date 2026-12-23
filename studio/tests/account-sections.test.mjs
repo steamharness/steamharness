@@ -8,6 +8,41 @@ const connection = { serverUrl: 'https://server.example', accessToken: 'account-
 const data = [{ id: 'details', title: 'Details', rows: [{ label: 'Value', value: 'Current' }], actions: [{ id: 'manage', label: 'Manage' }] }];
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 
+test('billing previews match the verified connection and never leak into account section events', async t => {
+  const snapshots = [], requests = [];
+  const manager = new AccountSections(states => snapshots.push(states));
+  t.after(() => manager.dispose());
+  const provider = manager.register({ id: 'system-ai', title: 'AI', load: async () => [],
+    loadBillingPreview(conn, signal) {
+      const request = deferred(); requests.push({ ...request, conn, signal }); return request.promise;
+    },
+  });
+  manager.setConnection(connection);
+  const scope = manager.billingScope(connection);
+  const next = { ...connection, accessToken: 'another' };
+  assert.ok(scope);
+  assert.equal(manager.billingScope(next), undefined);
+  const first = manager.billingPreview(scope, false);
+  manager.invalidateBillingPreview();
+  const second = manager.billingPreview(scope, false);
+  assert.equal(requests[0].signal.aborted, true);
+  requests[0].resolve({ balance: '$10', plans: [] });
+  assert.equal(await first, undefined);
+  requests[1].resolve({ balance: '$7', plans: [] });
+  assert.equal((await second).balance, '$7');
+  assert.equal((await manager.billingPreview(scope, false)).balance, '$7');
+  assert.equal(requests.length, 2);
+  manager.setConnection(next);
+  assert.notEqual(manager.billingScope(next), scope);
+  assert.equal(await manager.billingPreview(scope, false), undefined);
+  const third = manager.billingPreview(manager.billingScope(next), false);
+  provider.dispose();
+  requests[2].resolve({ balance: '$12', plans: [] });
+  assert.equal(await third, undefined);
+  assert.ok(requests.every(request => request.signal.aborted));
+  assert.doesNotMatch(JSON.stringify(snapshots), /balance|account-token|another/);
+});
+
 test('the account page has no contributed data until a provider and verified connection exist', async () => {
   const manager = new AccountSections(() => {});
   manager.setConnection(connection);
