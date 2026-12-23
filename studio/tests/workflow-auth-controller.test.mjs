@@ -234,9 +234,69 @@ test('selecting Models loads current plan offers when the built-in model catalog
   assert.equal(modelReads, reads);
   finish({ url, offers });
   await until(() => latest()?.catalog && !latest().loading);
-  assert.ok(f.requestUrls.every(url => url.endsWith('/api/auth/me')));
+  assert.deepEqual(new Set(f.requestUrls.map(url => new URL(url).pathname)), new Set(['/api/auth/me', '/api/ai/preferences']));
   assert.equal(f.opened.length, 0);
   assert.ok(!JSON.stringify(panel.webview.messages).includes('test-token'));
+});
+
+test('model billing uses the scoped host account, refreshes available models after saving and clears on sign-out', async t => {
+  const f = await fixture(t);
+  const model = 'balance-model';
+  let enabled = false, reads = 0, writes = 0, complete;
+  const response = data => Response.json({ errCode: 0, data });
+  f.fetch = (url, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer test-token');
+    if (!url.endsWith('/api/ai/preferences')) return;
+    const preference = { model, balance: enabled, balanceAvailable: true, plans: [], order: [], defaultOrder: [], isDefault: false };
+    if (options.method === 'GET') {
+      reads++;
+      return response({ balance: 12.34, canRecharge: true, balanceCreditCnyCents: 100,
+        preferences: [preference], upstreamKey: 'private-gateway-test', unrelatedBalance: 90 });
+    }
+    assert.equal(options.method, 'PATCH');
+    assert.equal(options.credentials, 'omit');
+    assert.deepEqual(JSON.parse(options.body), { model, balance: !enabled });
+    writes++;
+    return new Promise(resolve => {
+      complete = () => {
+        enabled = !enabled;
+        resolve(response({ ...preference, balance: enabled }));
+      };
+    });
+  };
+  f.controller.registerModelCatalogProvider({ load: async () => ({ entries: enabled
+    ? [{ id: 'system', name: 'System', models: [{ id: model, name: 'Balance model' }] }] : [] }) });
+  f.controller.open({ section: 'models' });
+  await f.message({ type: 'ready' });
+  const current = () => f.messages.filter(message => message.type === 'settings-model-billing').at(-1)?.state;
+  await until(() => current()?.snapshot);
+  assert.equal(current().snapshot.balance, 12.34);
+  assert.equal(reads, 1);
+  const scope = current().scope;
+  await f.message({ type: 'settings-model-billing-action', action: 'recharge', scope });
+  assert.deepEqual(f.opened, ['http://127.0.0.1:7126/settings/ai#ai-balance']);
+  const update = (scope, balance, requestId) =>
+    f.message({ type: 'settings-model-billing-update', scope, model, change: { balance }, requestId });
+  await update('stale', true, 'stale');
+  assert.equal(writes, 0);
+  const pending = update(scope, true, 'enable');
+  await until(() => complete);
+  assert.equal(current().snapshot.preferences[0].balance, false);
+  assert.equal(current().saving, model);
+  await update(scope, true, 'repeat');
+  assert.equal(writes, 1);
+  complete();
+  await pending;
+  await until(() => f.controller.getUserAgentModels().some(entry => entry.model === model));
+  assert.equal(current().snapshot.preferences[0].balance, true);
+  assert.doesNotMatch(JSON.stringify(f.messages), /test-token|private-gateway-test|unrelatedBalance/);
+  const late = update(scope, false, 'late');
+  await until(() => writes === 2);
+  await f.commands.get('studio.logout')();
+  complete();
+  await late;
+  assert.equal(current().snapshot, undefined);
+  assert.equal(f.messages.some(message => message.type === 'settings-model-billing-result' && message.requestId === 'late'), false);
 });
 
 test('returning from checkout refreshes only visible settings and coalesces focus changes', async t => {

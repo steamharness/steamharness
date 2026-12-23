@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { finalizeDesktopWorkbench } from '../scripts/release/desktop.mjs';
 import { stageWindowsSqliteRuntime, stageWindowsWorkbench, verifyWindowsProduct, verifyWindowsWorkbench, windowsReleasePackageManagers } from '../scripts/release/windows.mjs';
+import capabilities from '../config/capabilities.json' with { type: 'json' };
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'studio-release-payload-'));
@@ -56,6 +57,13 @@ test('Windows packaging requires the complete command inventory in addition to e
     await rm(path.join(extension, file));
     await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), error => error.message.includes(`Missing Studio extension payload: ${file}`));
     await write(extension, file, await readFile(path.join(source, file)));
+  }
+  await write(extension, 'package.json', await readFile(new URL('../extensions/studio-workstation/package.json', import.meta.url)));
+  const names = [...capabilities.commands, ...capabilities.settings, ...capabilities.services];
+  for (const missing of ['/api/ai/preferences', 'studio.internalGetAccountBilling']) {
+    assert.ok(names.includes(missing));
+    await write(extension, 'dist/extension.js', names.filter(name => name !== missing).join('\n'));
+    await assert.rejects(verifyWindowsWorkbench(app), error => error.message === `Missing Studio capability: ${missing}`);
   }
   await rm(path.join(extension, 'l10n/bundle.l10n.zh-cn.json'));
   await assert.rejects(verifyWindowsWorkbench(path.join(root, 'resources/app')), /Missing Studio extension payload: l10n\/bundle\.l10n\.zh-cn\.json/);

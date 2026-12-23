@@ -126,6 +126,13 @@ export class UserModels implements vscode.Disposable {
     if (this.provider) void this.refreshCatalog().catch(() => undefined);
     this.changed('models');
   }
+  async refreshAfterBillingChange(): Promise<void> {
+    const identity = this.connectionIdentity;
+    // A read started before the save can still contain the previous payer and availability.
+    await this.catalogPending?.catch(() => undefined);
+    if (this.connectionIdentity === identity) await this.refreshCatalog();
+  }
+
   /** One host-wide refresh feeds settings and every runtime using the same snapshot. */
   refreshCatalog(refreshPlans = false): Promise<UserModelCatalog> {
     // Expire the cache without withdrawing the displayed offers or aborting the

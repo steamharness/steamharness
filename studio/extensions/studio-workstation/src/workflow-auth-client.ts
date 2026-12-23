@@ -1,4 +1,5 @@
 import { t } from './localization';
+import type { ModelBillingChange } from './model-billing-types';
 
 export interface User {
   userId: string;
@@ -167,6 +168,14 @@ export class ServerClient {
     if (!connection.aiServerUrl || !connection.aiAccessToken) { throw new AuthError(t('System AI is unavailable.')); }
     const aiClient = new ServerClient(connection.aiServerUrl, this.fetcher);
     return aiClient.request('/api/ai/usage', { accessToken: connection.aiAccessToken });
+  }
+
+  readModelBilling(connection: Connection, signal: AbortSignal, legacy = false): Promise<unknown> {
+    return this.request(legacy ? '/api/ai/usage' : '/api/ai/preferences', { accessToken: connection.accessToken, signal });
+  }
+
+  saveModelBilling(connection: Connection, change: ModelBillingChange, signal: AbortSignal): Promise<unknown> {
+    return this.request('/api/ai/preferences', { accessToken: connection.accessToken, method: 'PATCH', body: change, signal });
   }
 
   async resource(connection: Connection, kind: string, target: Record<string, string>): Promise<unknown> {

@@ -46,7 +46,7 @@
   "accountAndModels": {
     "usageHover": ["launchpadAccount", "projectAvatar", "balance", "monthlyLimits", "creditPacks"],
     "account": ["balance", "plans", "recentOrders", "payments", "usage"],
-    "models": ["configuredModels", "effectiveTokenPrices", "billingSource", "planOffers"],
+    "models": ["configuredModels", "effectiveTokenPrices", "billingSource", "planOffers", "balance", "balanceFallback", "planPriority", "accountDefaultModel", "recharge"],
     "displayOnlyCatalog": true
   },
   "builtins": [
@@ -77,6 +77,7 @@
     "/api/store/projects/ready-to-list",
     "/api/store/ai-plans",
     "/api/ai/usage",
+    "/api/ai/preferences",
     "/api/ai/account-overview",
     "studio.internalGetAccountBilling",
     "store-open-account",

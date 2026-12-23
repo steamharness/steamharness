@@ -82,7 +82,7 @@ export async function verifyDesktopWorkbench(app) {
   // These controls live in a separate bundle. Checking only the host would
   // let an old settings webview ship alongside a new account service.
   const account = await readFile(path.join(extension, 'dist/account-ui.js'), 'utf8');
-  for (const id of ['billing-sections', 'settings-priced-models', 'settings-plan-limits']) {
+  for (const id of ['billing-sections', 'settings-priced-models', 'settings-plan-limits', 'settings-model-billing', 'settings-balance-switch']) {
     if (!account.includes(id)) throw new Error(`Missing Studio account or model UI: ${id}`);
   }
   for (const builtin of inventory.builtins) {

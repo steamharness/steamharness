@@ -685,6 +685,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
         archive.setActive(!!snapshot?.archiveAvailable && !find('settings-archive').hidden, true);
       }
       account = state;
+      models.setBillingAccount(state.billingAccount);
       const name = find('settings-account-name'), label = find('settings-account-label');
       name.textContent = state.user?.displayName || state.user?.email || 'SteamHarness'; name.title = name.textContent;
       label.textContent = state.user ? state.user.email : t('Signed Out'); label.title = label.textContent;

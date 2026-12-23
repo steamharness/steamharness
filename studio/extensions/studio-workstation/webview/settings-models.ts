@@ -3,6 +3,7 @@ import { SettingsDropdown } from './settings-dropdown';
 import { ModelAttributesEditor } from './settings-model-attributes';
 import { modelIcon } from './model-icons';
 import { modelPriceLine, renderPlanOffer } from './settings-model-prices';
+import { SettingsModelBilling } from './settings-model-billing';
 import type { ListedModel, UserModelCapability, UserModelDetails } from '../src/user-model-catalog-types';
 import type { AgentModelAttributes, UserModelEntry, UserModelsState } from '../src/user-model-types';
 
@@ -58,6 +59,7 @@ export class SettingsModels {
   private readonly refresh = node('button', undefined, 'secondary');
   private readonly catalogueStatus = node('p', '', 'muted');
   private readonly account = node('button', undefined, 'secondary');
+  private readonly billing: SettingsModelBilling;
   private readonly collapsed = new Set<string>();
   private catalogRequest?: string;
   private importRequest?: string;
@@ -67,6 +69,7 @@ export class SettingsModels {
   private returnFocus?: HTMLElement;
   private returnModelId?: string;
   constructor(private readonly root: HTMLElement, private readonly post: (message: unknown) => void, private readonly changed: () => void) {
+    this.billing = new SettingsModelBilling(post);
     const header = node('div', undefined, 'settings-model-header');
     const copy = node('div');
     copy.append(node('h2', t('Your models')), node('p', t('Models are shared across your projects. The first available model is the default.'), 'muted'));
@@ -117,7 +120,7 @@ export class SettingsModels {
     }, true);
     this.form.addEventListener('submit', event => { event.preventDefault(); this.submit(); });
     this.dialog.addEventListener('cancel', event => { event.preventDefault(); if (!this.pending) this.dismiss(); });
-    root.append(header, this.status, this.error, catalogActions, this.list, this.dialog);
+    root.append(header, this.status, this.error, catalogActions, this.billing.element, this.list, this.dialog, this.billing.dialog);
     // Don't paint a temporary "No models" card before the host's first snapshot.
     this.refresh.hidden = this.account.hidden = true;
     this.root.setAttribute('aria-busy', 'true');
@@ -142,7 +145,8 @@ export class SettingsModels {
     return this.selects.get(key)!.button.value;
   }
   closeDropdowns(): void { for (const { dropdown } of this.selects.values()) dropdown.close(); }
-  closeEditor(): void { this.dismiss(false); }
+  closeEditor(): void { this.dismiss(false); this.billing.closeEditor(); }
+  setBillingAccount(name?: string): void { this.billing.setBillingAccount(name); }
   get awaitingContent(): boolean {
     return !this.listSignature || !!this.state.catalogLoading || !!(this.state.plans?.loading && !this.state.plans.catalog);
   }
@@ -235,7 +239,8 @@ export class SettingsModels {
     this.refresh.setAttribute('aria-busy', String(refreshing));
     this.list.querySelector('.settings-model-plans')?.setAttribute('aria-busy', String(!!this.state.plans?.loading));
     this.form.setAttribute('aria-busy', String(!!this.pending || !!this.importRequest));
-    for (const button of this.list.querySelectorAll('button')) {
+    for (const button of this.list.querySelectorAll<HTMLButtonElement>('button')) {
+      if (button.closest('.settings-billing-controls')) continue;
       const retry = button.dataset.modelFocus === 'plans:retry';
       if (retry) button.setAttribute('aria-busy', String(!!this.state.plans?.loading));
       button.disabled = !!this.pending || retry && !!this.state.plans?.loading;
@@ -353,7 +358,7 @@ export class SettingsModels {
         plans.setAttribute('aria-label', t('Find plans for {0}', model.name));
         meta.append(plans);
       }
-      card.append(top, meta, modelPriceLine(model));
+      card.append(top, meta, this.billing.addRow(model.id, model.name), modelPriceLine(model));
       group.append(card);
     }
     this.list.append(group);
@@ -387,6 +392,7 @@ export class SettingsModels {
     this.catalogueStatus.classList.toggle('setting-error', !!this.state.catalogError);
     this.account.hidden = !this.state.systemAvailable || (hasBuiltIns && !listed);
     this.catalogueStatus.parentElement!.hidden = !this.catalogueStatus.textContent;
+    this.billing.clearRows();
     this.list.replaceChildren();
     if (this.state.catalogLoading && !this.state.entries.length) {
       this.busy(); return;
@@ -514,6 +520,7 @@ export class SettingsModels {
       .find(button => button.dataset.modelFocus === focused)?.focus({ preventScroll: true });
   }
   handle(message: any): boolean {
+    if (this.billing.handle(message)) return true;
     if (message.type === 'settings-models') {
       this.applyState(message.state);
       if (this.state.error) this.fail(this.state.error);

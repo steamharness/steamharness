@@ -1,0 +1,104 @@
+.settings-model-billing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  margin-bottom: 20px;
+}
+.settings-billing-balance {
+  display: flex;
+  flex: 1 1 210px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.settings-billing-balance > .codicon { color: var(--vscode-textLink-foreground); }
+.settings-billing-balance > .muted { font-size: 11px; overflow-wrap: anywhere; }
+.settings-billing-amount { font-size: 18px; font-variant-numeric: tabular-nums; }
+.settings-model-billing > button .codicon { margin-inline-end: 4px; }
+.settings-billing-status { flex-basis: 100%; font-size: 12px; margin: 0; }
+.settings-billing-status:empty { display: none; }
+.settings-billing-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.settings-billing-controls > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: inherit;
+  padding: 4px 0;
+}
+.settings-billing-controls [aria-disabled="true"], .settings-billing-priority [aria-disabled="true"] {
+  opacity: .65;
+  cursor: default;
+}
+.settings-balance-switch { background: transparent; color: var(--vscode-foreground); }
+.settings-balance-switch-track {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 28px;
+  height: 16px;
+  flex: none;
+  padding: 2px;
+  border: 1px solid var(--vscode-checkbox-border, var(--vscode-panel-border));
+  border-radius: 10px;
+  color: var(--vscode-descriptionForeground);
+  background: var(--vscode-checkbox-background, var(--vscode-editor-background));
+}
+.settings-balance-switch-track::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.settings-balance-switch[aria-checked="true"] .settings-balance-switch-track {
+  justify-content: flex-end;
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  border-color: var(--vscode-button-background);
+}
+.settings-balance-switch[aria-busy="true"] .settings-balance-switch-track::before {
+  box-sizing: border-box;
+  background: none;
+  border: 1px solid currentColor;
+  border-inline-end-color: transparent;
+  animation: account-spin 1s linear infinite;
+}
+@media (prefers-reduced-motion) {
+  .settings-balance-switch[aria-busy="true"] .settings-balance-switch-track::before { animation: none; }
+}
+.settings-billing-dialog .settings-billing-fields { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.settings-billing-default { display: flex; align-items: center; gap: 8px; }
+.settings-billing-default input {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--vscode-button-background);
+}
+.settings-billing-order { display: flex; flex-direction: column; gap: 10px; }
+.settings-billing-order h3 { font-size: 13px; }
+.settings-billing-order > button { align-self: flex-start; }
+.settings-billing-priority { display: grid; gap: 4px; margin: 0; padding: 0; list-style-position: inside; }
+.settings-billing-priority > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+.settings-billing-priority > li strong { display: block; overflow-wrap: anywhere; }
+.settings-billing-priority > li small { display: block; }

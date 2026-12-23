@@ -13,6 +13,7 @@ import { readStudioRuntimeVersions, settingsState, settingsViewState, updateSett
 import type { SettingsOpenOptions, SettingsState, SettingsStudioUpdate, SettingsTarget, SettingsViewState, StudioProductInfo, StudioRuntimeVersions } from './settings-types';
 import type { ProjectSidebar } from './project-sidebar';
 import { UserModels, USER_MODELS_SECRET, type UserModelStorage } from './user-models';
+import { ModelBillingSettings } from './model-billing';
 import { ProjectGrants, type GrantStorage } from './project-grants';
 import type { BackgroundProject, BackgroundSelection } from './services/background-models';
 import type { UserModelCatalogProvider, UserModelWriteLock } from './user-model-types';
@@ -70,6 +71,9 @@ export class AccountController implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private readonly sections = new AccountSections(states => {
     void this.panel?.webview.postMessage({ type: 'account-sections', states });
+  });
+  private readonly modelBilling = new ModelBillingSettings(state => {
+    void this.panel?.webview.postMessage({ type: 'settings-model-billing', state });
   });
 
   private onlineOpened = false;
@@ -563,13 +567,18 @@ export class AccountController implements vscode.Disposable {
       this.grants.reset();
     }
     const connection = this.getAiConnection();
+    const billingChanged = this.modelBilling.setConnection(connection);
     this.userModels.setConnection(connection);
     this.sections.setConnection(connection);
+    if (billingChanged && connection && this.panel?.visible && this.viewState.section === 'models') {
+      void this.modelBilling.refresh('auto');
+    }
     const provider = this.visibleSettingsProvider();
     if (connection && provider) void this.sections.refresh('auto', provider);
   }
   private expirePlatformConnection(): void {
     this.cancelAiRestore();
+    this.modelBilling.setConnection(undefined);
     this.userModels.setConnection(undefined);
     this.sections.setConnection(undefined);
   }
@@ -643,11 +652,15 @@ export class AccountController implements vscode.Disposable {
   private loadSettingsAi(mode: AccountRefresh = 'auto'): void {
     if (!this.platform || !this.panel?.visible) return;
     const provider = this.visibleSettingsProvider();
-    if (!provider && !(this.viewState.section === 'models' && this.userModels.state().systemAvailable)) return;
-    if (this.getAiConnection()) {
+    const models = this.viewState.section === 'models';
+    if (!provider && !models) return;
+    const connection = this.getAiConnection();
+    this.modelBilling.setConnection(connection);
+    if (connection) {
       if (provider) void this.sections.refresh(mode, provider);
+      if (models) void this.modelBilling.refresh(mode);
       const force = mode !== 'auto';
-      if (this.viewState.section === 'models' || force && this.viewState.section === 'account') {
+      if ((models && this.userModels.state().systemAvailable) || force && this.viewState.section === 'account') {
         const result = force ? this.userModels.refreshCatalog(true) : this.userModels.catalog(this.lifetime.signal);
         void result.catch(() => undefined); // UserModels publishes the localized error.
       }
@@ -790,6 +803,7 @@ export class AccountController implements vscode.Disposable {
     const post = () => {
       if (this.panel === panel) void panel.webview.postMessage({ type: 'settings-models', state: this.userModels.state() });
     };
+    if (visible && this.platform) void panel.webview.postMessage({ type: 'settings-model-billing', state: this.modelBilling.state() });
     post();
     if (plans) void plans.then(post);
   }
@@ -970,6 +984,42 @@ export class AccountController implements vscode.Disposable {
       if (message.type === 'retry-model-plans' && this.platform && panel.visible && this.viewState.section === 'models') {
         this.publishModels(true); return;
       }
+      if (this.platform && panel.visible && this.viewState.section === 'models' && message.type === 'settings-model-billing-action') {
+        const connection = this.getAiConnection();
+        this.modelBilling.setConnection(connection);
+        if (!connection || this.pendingLogout || message.scope !== this.modelBilling.state().scope) return;
+        if (message.action === 'refresh') {
+          await this.modelBilling.refresh('manual');
+        } else if (message.action === 'recharge' && this.modelBilling.canRecharge(message.scope)) {
+          const url = new ServerClient(connection.serverUrl).serverUrl + '/settings/ai#ai-balance';
+          try {
+            if (!await vscode.env.openExternal(vscode.Uri.parse(url))) throw new Error();
+          } catch {
+            void vscode.window.showErrorMessage(t('Unable to open the top-up form.'));
+          }
+        }
+        return;
+      }
+      if (this.platform && panel.visible && this.viewState.section === 'models' && message.type === 'settings-model-billing-update' &&
+          typeof message.requestId === 'string' && message.requestId.length <= 100) {
+        const generation = pageGeneration;
+        this.modelBilling.setConnection(this.getAiConnection());
+        let error: string | undefined;
+        try {
+          if (this.pendingLogout || !await this.modelBilling.update(message.scope, message.model, message.change)) {
+            error = t('Refresh AI billing and try again.');
+          } else {
+            this.sections.invalidateBillingPreview();
+            void this.userModels.refreshAfterBillingChange().catch(() => undefined);
+          }
+        } catch (failure) {
+          error = failure instanceof Error ? failure.message : t('Unable to save billing settings. Refresh and try again.');
+        }
+        if (this.panel === panel && generation === pageGeneration && message.scope === this.modelBilling.state().scope) {
+          await panel.webview.postMessage({ type: 'settings-model-billing-result', requestId: message.requestId, error });
+        }
+        return;
+      }
       if (message.type === 'settings-models' && typeof message.requestId === 'string' && message.requestId.length <= 100) {
         const generation = pageGeneration, signal = modelsAbort.signal;
         if (message.action === 'import-attributes') {
@@ -990,6 +1040,7 @@ export class AccountController implements vscode.Disposable {
           await this.loadUserModels();
           if (message.action === 'catalog') {
             if (this.platform) await this.restoreAiConnection();
+            if (this.platform && this.viewState.section === 'models') void this.modelBilling.refresh('manual');
             const catalog = await this.userModels.refreshCatalog(true);
             if (this.panel === panel && generation === pageGeneration && !signal.aborted) await panel.webview.postMessage({ type: 'settings-model-catalog', requestId: message.requestId, catalog });
           } else {
@@ -1138,6 +1189,7 @@ export class AccountController implements vscode.Disposable {
     }
     this.loginPanel?.dispose();
     this.sections.dispose();
+    this.modelBilling.dispose();
     for (const disposable of this.disposables) { disposable.dispose(); }
   }
 }

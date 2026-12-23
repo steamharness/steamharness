@@ -177,7 +177,7 @@ try {
     await send({ type: 'settings-models', state: pricedState });
     const listed = pane.locator('.settings-priced-model');
     assert.equal(await listed.count(), 2);
-    assert.equal(await listed.last().locator('button').count(), 0);
+    assert.equal(await listed.last().locator('button:visible').count(), 0);
     assert.equal(await listed.first().locator('.settings-priced-status').textContent(), zh ? '扣费来源：Active plan' : 'Billed to: Active plan');
     assert.equal(await listed.last().getByRole('link', { name: /Listed only/ }).getAttribute('href'), pricedState.configuredModels[1].plansUrl);
     assert.deepEqual(await listed.last().locator('dd').allTextContents(), ['$0.75', '$2.5', '$0.025', '$0.625']);
@@ -226,6 +226,80 @@ try {
     assert.ok(bounds, 'Prices and plan offers fit without horizontal scrolling');
     await pane.getByRole('button', { name: zh ? '余额与套餐' : 'Balance and plans' }).click();
     assert.equal(await page.evaluate(() => window.messages.at(-1)?.type), 'settings-models-account');
+    if (theme !== 'contrast' && (width === 1280 || width === 360)) {
+      const model = builtins[0].model;
+      const owned = [{ id: 'month', name: 'Monthly', expiresAt: null }, { id: 'pack', name: 'Pack', expiresAt: null }];
+      const prefs = { model, balance: false, balanceAvailable: true, isDefault: false, plans: owned, order: [], defaultOrder: ['month', 'pack'] };
+      const readOnly = { ...prefs, model: 'listed', plans: [], defaultOrder: [] };
+      const billing = { scope: 'demo-account', snapshot: {
+        balance: 26.75, balanceCreditCnyCents: 100, canRecharge: true, editable: true, preferences: [prefs, readOnly],
+      } };
+      const publishBilling = state => send({ type: 'settings-model-billing', state });
+      const lastBilling = () => page.evaluate(() => window.messages.filter(message =>
+        ['settings-model-billing-action', 'settings-model-billing-update'].includes(message.type)).at(-1));
+      const saveBilling = (requestId, error) => send({ type: 'settings-model-billing-result', requestId, error });
+      await publishBilling(billing);
+      assert.equal(await pane.locator('.settings-billing-amount').textContent(), '$26.75');
+      await pane.getByRole('button', { name: zh ? '充值' : 'Top up', exact: true }).click();
+      assert.equal((await lastBilling()).action, 'recharge');
+      const toggle = listed.last().getByRole('switch');
+      await toggle.focus();
+      const before = await toggle.elementHandle();
+      await toggle.press('Space');
+      const enable = await lastBilling();
+      assert.deepEqual(enable.change, { balance: true });
+      assert.equal(enable.model, 'listed', 'An account can enable balance before the model is callable');
+      assert.equal(await toggle.getAttribute('aria-checked'), 'false', 'Only a confirmed state changes the switch');
+      assert.equal(await toggle.getAttribute('aria-busy'), 'true');
+      await toggle.press('Space');
+      assert.equal((await lastBilling()).requestId, enable.requestId, 'Pending switches deduplicate activation');
+      const enabled = { ...billing, snapshot: { ...billing.snapshot, preferences: [prefs, { ...readOnly, balance: true }] } };
+      await publishBilling(enabled);
+      await saveBilling(enable.requestId);
+      assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+      assert.ok(await before.evaluate(node => node.isConnected && node === document.activeElement));
+      const layout = await checkLayout();
+      await publishBilling({ ...enabled, loading: true });
+      await publishBilling(enabled);
+      assert.deepEqual(await checkLayout(), layout);
+      assert.ok(await before.evaluate(node => node === document.activeElement));
+      await toggle.press('Space');
+      const disable = await lastBilling();
+      assert.deepEqual(disable.change, { balance: false });
+      await saveBilling(disable.requestId, 'Fixture save failed');
+      assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+      assert.match(await pane.locator('.settings-billing-status').textContent(), /Fixture save failed/);
+      await toggle.press('Space');
+      const retry = await lastBilling();
+      await publishBilling(billing);
+      await saveBilling(retry.requestId);
+      assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+      const settings = listed.first().getByRole('button', { name: zh ? 'Built-in Model 0 扣费设置' : 'Billing settings for Built-in Model 0' });
+      await settings.click();
+      const editor = page.locator('.settings-billing-dialog');
+      const accountDefault = editor.getByRole('checkbox');
+      await accountDefault.check();
+      assert.equal((await accountDefault.boundingBox()).width, 16);
+      assert.equal(await editor.locator('.settings-billing-fields').evaluate(fields =>
+        getComputedStyle(fields).gridTemplateColumns.split(' ').length), 1);
+      await editor.getByRole('button', { name: zh ? '上移 Pack' : 'Move Pack up' }).click();
+      assert.deepEqual(await editor.locator('li strong').allTextContents(), ['Pack', 'Monthly']);
+      await editor.getByRole('button', { name: zh ? '恢复默认顺序' : 'Restore default order' }).click();
+      assert.deepEqual(await editor.locator('li strong').allTextContents(), ['Monthly', 'Pack']);
+      await editor.getByRole('button', { name: zh ? '上移 Pack' : 'Move Pack up' }).click();
+      await editor.getByRole('button', { name: zh ? '保存' : 'Save', exact: true }).click();
+      const save = await lastBilling();
+      assert.deepEqual(save.change, { isDefault: true, order: ['pack', 'month'] });
+      await saveBilling(save.requestId);
+      assert.equal(await editor.isVisible(), false);
+      assert.ok(await settings.evaluate(button => button === document.activeElement));
+      await screenshot('balance-controls');
+      await settings.click();
+      await publishBilling({ scope: 'next-account', loading: true });
+      assert.equal(await editor.isVisible(), false, 'Account changes close a stale billing form');
+      assert.equal(await pane.locator('.settings-billing-amount').textContent(), '—');
+      await publishBilling({});
+    }
     await send({ type: 'settings-models', state: { ...pricedState, entries: [entry], configuredModels: [pricedState.configuredModels[1]] } });
     assert.equal(await listed.count(), 1, 'A signed-in account without a plan still sees the configured models');
     assert.equal(await listed.getByText(zh ? '暂无可用额度' : 'No available quota').count(), 1);
@@ -237,7 +311,7 @@ try {
     assert.equal(await pane.locator('.settings-plan-icon svg').count(), 1);
     assert.deepEqual(await pane.locator('.settings-plan-limits dd').allTextContents(), ['$9.75', zh ? '1 天' : '1 day']);
     assert.equal(await listed.first().locator('.settings-priced-status').textContent(), zh ? '暂不可用' : 'Temporarily unavailable');
-    assert.equal(await listed.locator('[data-model-id],button').count(), 0, 'A listing cannot be selected without an executable reference');
+    assert.equal(await listed.locator('[data-model-id],button:visible').count(), 0, 'A listing cannot be selected without an executable reference');
     if (width === 1280 && theme === 'light') {
       const displayIcons = icons => send({ type: 'settings-models', state: { ...pricedState,
         plans: { ...pricedState.plans, catalog: { url: planCatalogue.url, offers: icons.map(icon => ({ ...credit, icon })) } },
