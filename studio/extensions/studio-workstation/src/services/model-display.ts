@@ -30,7 +30,7 @@ export async function readModelDisplay(base: string, init: RequestInit, fetcher:
       const capabilities = row(detail.capabilities) ? detail.capabilities : {};
       const target = row(detail.thinkingLevelMap) ? detail.thinkingLevelMap.persistent : undefined;
       const persistent = target === null || target === 'persistent' || isAstra63(text(detail.id))
-        ? item.providerType === 'openai-responses' && detail.reasoning !== false && target !== null : undefined;
+        ? item.providerType === 'openai-responses' && detail.reasoning !== false && target === 'persistent' : undefined;
       return { id: text(detail.id), name: text(detail.name), persistent,
         contextWindow: typeof detail.contextWindow === 'number' ? detail.contextWindow : undefined,
         maxTokens: typeof detail.maxTokens === 'number' ? detail.maxTokens : undefined,

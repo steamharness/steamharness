@@ -4,7 +4,7 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { HarnessError } from "../../workflow/errors";
 import { ASTRA_63_THINKING_LEVELS, isAstra63 } from "@steamharness/project-configuration";
-import { PersistentResponse, supportsPersistentModel, unsupportedPersistent } from "../../agent/persistent-reasoning";
+import { persistentFailure, PersistentResponse, supportsPersistentModel, unsupportedPersistent } from "../../agent/persistent-reasoning";
 import type { AgentThinkingLevel } from "../../agent/effort";
 import type { CreateLLMProviderOptions } from "./factory";
 import { modelRequestGeneration, readModelRequestObserver, snapshotLLMBotModelRequest, type LLMBotModelRequestSnapshot } from "./request-trace";
@@ -79,6 +79,7 @@ export class PiAiLLMProvider implements LLMProvider {
       }
       const message = await stream.result();
       call.persistent?.attach(message);
+      if (call.persistent) call.state.persistentError = persistentFailure(message);
       const { finishReason, usage } = this.finish(message, call);
       yield { type: "finish" as const, finishReason, usage, message };
     } catch {
@@ -122,7 +123,7 @@ export class PiAiLLMProvider implements LLMProvider {
     }
     if (round?.tools.length) context.tools = round.tools;
     if (round) context.messages.push(...round.transcript);
-    const state: { status?: number; credentialError?: HarnessError; finished?: boolean } = {};
+    const state: { status?: number; credentialError?: HarnessError; persistentError?: string; finished?: boolean } = {};
     const options: SimpleStreamOptions = {
       reasoning: effort === "persistent" ? undefined : effort,
       signal: settings.abortSignal, temperature: settings.temperature, maxTokens: settings.maxOutputTokens,
@@ -196,6 +197,7 @@ export class PiAiLLMProvider implements LLMProvider {
     if (call.options.signal?.aborted) return call.options.signal.reason;
     const { status, credentialError } = call.state;
     if (credentialError) return credentialError;
+    if (call.state.persistentError) return new HarnessError({ type: "provider_call", message: call.state.persistentError });
     // SDK errors can embed an upstream response body, headers or the endpoint.
     // Keep authentication errors actionable without saving any of that material.
     const message = status === 401 || status === 403 ? `LLM authentication failed (HTTP ${status}). Check the selected AI credential.`

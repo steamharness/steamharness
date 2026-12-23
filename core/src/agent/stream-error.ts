@@ -1,4 +1,5 @@
 import type { Api, AssistantMessage, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import { persistentRejection } from "@steamharness/project-configuration";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import { readRetryAfterMs } from "../provider/llm/retry-after";
 
@@ -46,8 +47,15 @@ function providerHttpError(message: AssistantMessage): { status: number; detail:
 function providerErrorDetail(error: { status: number; detail: string }): Record<string, unknown> | undefined {
   try {
     const body = JSON.parse(error.detail.replace(/^[45]\d\d\s+/, ""));
-    return body?.error ?? body;
+    return body?.error ?? (body?.errCode === error.status ? body.data : undefined) ?? body;
   } catch { /* Opaque gateway responses retain the normal retry policy. */ }
+}
+
+export function persistentRequestError(message: AssistantMessage) {
+  const error = providerHttpError(message);
+  if (!error) return;
+  const code = persistentRejection(error.status, providerErrorDetail(error));
+  return code && { code, status: error.status };
 }
 
 export function providerParameterError(message: AssistantMessage): { param: string; message: string } | undefined {
@@ -65,7 +73,7 @@ export function isTerminalModelRequest(message: AssistantMessage): boolean {
   const error = providerHttpError(message);
   // A gateway that rejects the experimental mode or clock will not accept
   // ten identical retries. Do not silently lower the requested effort.
-  if ("projectPersistent" in message && (error?.status === 400 || error?.status === 403) && !isContextOverflow(message)) return true;
+  if ("projectPersistent" in message && (error?.status === 400 || error?.status === 403 || error?.status === 422) && !isContextOverflow(message)) return true;
   if (error?.status === 403) return !!terminalCode(403, providerErrorDetail(error));
   // Let Durable handle context overflow with its existing compaction path.
   return error?.status === 400 && !!providerParameterError(message) && !isContextOverflow(message);

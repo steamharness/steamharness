@@ -24,6 +24,27 @@ export function supportsPersistentReasoning(api: string, model: string, attribut
     (target === undefined ? isAstra63(model) : target === "persistent");
 }
 
+/** For host-managed system models, only advertise a verified gateway capability. */
+export function offersPersistentReasoning(model: { source: "system" | "third-party"; model: string; apiKind?: string },
+  attributes?: Pick<AgentModelAttributes, "reasoning" | "thinkingLevelMap">): boolean {
+  if (model.source === "system") return attributes?.reasoning !== false && attributes?.thinkingLevelMap?.persistent === "persistent";
+  return supportsPersistentReasoning(model.apiKind ?? "", model.model, attributes);
+}
+
+/** Reduce a confirmed Responses rejection to a safe, closed set of reasons.
+ * Never include provider messages, URLs, or request details in the result. */
+export function persistentRejection(status: number, detail: unknown): "PERSISTENT_CLOCK_UNSUPPORTED" | "PERSISTENT_REASONING_UNSUPPORTED" | undefined {
+  if (![400, 403, 422].includes(status) || !detail || typeof detail !== "object") return;
+  const error = detail as Record<string, unknown>;
+  if (error.code === "PERSISTENT_CLOCK_UNSUPPORTED" || error.code === "PERSISTENT_REASONING_UNSUPPORTED") return error.code;
+  if (status === 403) return;
+  if (typeof error.message === "string" && /^(?:unsupported|unknown) tool type:\s*[`'"]?clock[`'"]?\.?$/i.test(error.message.trim())) {
+    return "PERSISTENT_CLOCK_UNSUPPORTED";
+  }
+  if (typeof error.param === "string" && /^reasoning\.experimental(?:\.persistent(?:\.deadline)?)?$/.test(error.param) &&
+    (error.code === "unknown_parameter" || error.code === "unsupported_parameter")) return "PERSISTENT_REASONING_UNSUPPORTED";
+}
+
 export interface AgentModelCost {
   input: number;
   output: number;

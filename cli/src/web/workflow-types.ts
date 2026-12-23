@@ -1,5 +1,5 @@
 import { t } from './localization';
-import { supportsPersistentReasoning } from '@steamharness/project-configuration';
+import { offersPersistentReasoning } from '@steamharness/project-configuration';
 import type { KanbanArtifactConfig, KanbanBridgeCall } from '@steamharness/kanban-project';
 import type { ProjectInfoContract } from '@steamharness/project-info';
 import type { LLMBotModelRequestSnapshot } from 'steamharness';
@@ -429,9 +429,8 @@ export function projectParamOptions(field: Field, state?: ParamState) {
 export function projectWithUserSettings(project: Project, settings: import('steamharness').UserSettings): Project {
   const models = (settings.agent.models ?? []).filter(model => project.agentModelPolicy?.allowThirdParty !== false || model.source === 'system');
   const sources = Object.fromEntries(models.map(model => [model.id, model.source]));
-  const persistentModels = models.filter(model => supportsPersistentReasoning(
-    model.source === 'system' ? 'openai-responses' : model.apiKind, model.model, settings.agent.modelAttributes?.[model.id],
-  )).map(model => model.id);
+  const persistentModels = models.filter(model =>
+    offersPersistentReasoning(model, settings.agent.modelAttributes?.[model.id])).map(model => model.id);
   // The composer can open during a run, when background parameter resolution is paused.
   const modelOptions = models.map(model => ({ value: model.id, label: model.name, description: model.model }));
   const fields = (parameters: Parameters) => parameters.fields.map(field => {

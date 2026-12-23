@@ -707,6 +707,8 @@
   "Refresh Account": "Refresh Account",
   "Refreshing Account...": "Refreshing Account...",
   "Workflow run": "Workflow run",
+  "This endpoint does not support the hosted clock required by Persistent.": "This endpoint does not support the hosted clock required by Persistent.",
+  "This endpoint does not support Persistent reasoning.": "This endpoint does not support Persistent reasoning.",
   "Model quota exhausted. Check your plan or balance.": "Model quota exhausted. Check your plan or balance.",
   "Daily model quota exhausted. Try again after it resets.": "Daily model quota exhausted. Try again after it resets.",
   "Weekly model quota exhausted. Try again after it resets.": "Weekly model quota exhausted. Try again after it resets.",

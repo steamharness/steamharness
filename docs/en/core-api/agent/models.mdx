@@ -99,3 +99,5 @@ const bot = steamharness.defineBot({
 Core sets `reasoning.experimental.persistent.deadline` to `"24h"` and omits `reasoning.effort`. The task can finish early. Within a turn, the Agent preserves the server's `reasoning_deadline` across tool calls, retries, and recovery. The turn ends when the deadline expires. A new task gets a new deadline.
 
 For a gateway alias of GPT-6.3 Astra, set `thinkingLevelMap: { persistent: "persistent" }` in the model attributes. Set the value to `null` to disable the mode. Direct calls fail before dispatch if the model or protocol does not support it. Check the protocol and model settings or select a fixed effort.
+
+System models require explicit support from the server. If the endpoint rejects the hosted `clock` tool, the turn fails. Core does not resend the request at a different effort.

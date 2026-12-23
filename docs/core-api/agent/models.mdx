@@ -99,3 +99,5 @@ const bot = steamharness.defineBot({
 Core 将 `reasoning.experimental.persistent.deadline` 设为 `"24h"`，省略 `reasoning.effort`。任务可以提前完成。Agent 在同一轮工具调用、重试和恢复时沿用服务端返回的 `reasoning_deadline`。期限到达后，本轮结束。发起新任务时会重新计时。
 
 若网关用别名提供 GPT-6.3 Astra，可在模型属性中设置 `thinkingLevelMap: { persistent: "persistent" }`。设为 `null` 可禁用该模式。直接调用时，如果模型或协议不支持，Core 会在请求前报错。请检查协议和模型设置，或改用固定档位。
+
+系统模型需要服务端明确声明支持持续推理。接口拒绝托管 `clock` 工具时，本轮会报错。Core 不会自动改用其他档位重发请求。

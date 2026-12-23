@@ -2,6 +2,7 @@ import type { Api, AssistantMessage, Context, Model, ModelThinkingLevel } from "
 import { supportsPersistentReasoning } from "@steamharness/project-configuration";
 import { HarnessError } from "../workflow/errors";
 import type { AgentThinkingLevel } from "./effort";
+import { persistentRequestError } from "./stream-error";
 
 type Item = Record<string, unknown>;
 export interface PersistentTurn {
@@ -26,6 +27,16 @@ export function isPersistent(value: unknown): value is "persistent" {
 export function unsupportedPersistent() {
   return new HarnessError({ type: "input_validation", message:
     "Persistent reasoning requires GPT-6.3 Astra on an OpenAI Responses endpoint that supports the hosted clock. Choose another effort or model." });
+}
+
+export function persistentFailure(message: AssistantMessage): string | undefined {
+  const error = persistentRequestError(message);
+  if (!error) return;
+  const reason = error.code === "PERSISTENT_CLOCK_UNSUPPORTED"
+    ? "This endpoint does not support the hosted clock required by Persistent."
+    : "This endpoint does not support Persistent reasoning.";
+  // Preserve the HTTP status and a stable code for retry and rendering policy.
+  return `API error (${error.status}): ${JSON.stringify({ code: error.code, message: reason + " Choose a fixed effort or a compatible endpoint." })}`;
 }
 
 export function supportsPersistentModel(model: Model<Api>): boolean {

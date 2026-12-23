@@ -92,6 +92,7 @@ test("the Bot resolver hides the mode on incompatible models and drops stale Per
     apiKey: endpoint.apiKey, baseUrl: endpoint.baseUrl };
   await withUserSettings({ agent: { permissionPolicy: "auto", models: [configured, { ...configured, id: "chat", apiKind: "openai-completions" },
     { ...configured, id: "disabled" }, { model, source: "system", id: "admin-disabled", name: "Built-in", credentialId: "plan" },
+    { model, source: "system", id: "unknown", name: "Legacy", credentialId: "plan" },
     { model: "astra-alias", source: "system", id: "alias", name: "Gateway", credentialId: "plan" }], modelAttributes: {
       disabled: { thinkingLevelMap: { persistent: null } }, "admin-disabled": { thinkingLevelMap: { persistent: null } },
       alias: { thinkingLevelMap: { persistent: "persistent" } },
@@ -99,7 +100,7 @@ test("the Bot resolver hides the mode on incompatible models and drops stale Per
     const resolve = createAgentProjectParamResolver();
     assert.equal((await resolve({})).params?.effort?.options?.persistent?.visible, true);
     assert.equal((await resolve({ paramValues: { model: "alias" } })).params?.effort?.options?.persistent?.visible, true);
-    for (const selected of ["disabled", "chat", "admin-disabled"]) {
+    for (const selected of ["disabled", "chat", "admin-disabled", "unknown"]) {
       const result = await resolve({ paramValues: { model: selected, effort: "persistent" } });
       assert.equal(result.params?.effort?.options?.persistent?.visible, false);
       assert.equal(result.params?.effort?.value, "high");
@@ -227,6 +228,34 @@ for (const status of [400, 403]) test("a gateway refusing Persistent is terminal
   t.after(() => runtime.close());
   await assert.rejects(async () => { for await (const _ of runtime.run(input("unavailable"))) {} }, /hosted clock/);
   assert.equal(count, 1);
+});
+
+test("clock and mode rejections are actionable and never resubmitted as a different effort", async t => {
+  const responses = [
+    { status: 400, data: { error: { message: "Unsupported tool type: clock", type: "invalid_request_error", extra: "private" } }, expected: /hosted clock required by Persistent/ },
+    { status: 400, data: { error: { code: "PERSISTENT_CLOCK_UNSUPPORTED", message: "private" } }, expected: /hosted clock required by Persistent/ },
+    { status: 403, data: { errCode: 403, data: { code: "PERSISTENT_REASONING_UNSUPPORTED" } }, expected: /does not support Persistent reasoning/ },
+    { status: 422, data: { error: { code: "unknown_parameter", param: "reasoning.experimental" } }, expected: /does not support Persistent reasoning/ },
+  ];
+  let active = responses[0]!;
+  let count = 0;
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    count++;
+    assert.equal(JSON.parse(String(init?.body)).reasoning.experimental.persistent.deadline, "24h");
+    return Response.json(active.data, { status: active.status });
+  });
+  for (const [index, response] of responses.entries()) {
+    active = response;
+    const runtime = await createAgentRuntime({ ...endpoint, effort: "persistent", retryDelayMs: 0 });
+    try {
+      await assert.rejects(async () => { for await (const _ of runtime.run(input("clock"))) {} }, (error: Error) => {
+        assert.match(error.message, response.expected);
+        assert.doesNotMatch(error.message, /private/);
+        return true;
+      });
+      assert.equal(count, index + 1);
+    } finally { await runtime.close(); }
+  }
 });
 
 test("an expired deadline is terminal even when the provider returns a partial result", async t => {

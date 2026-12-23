@@ -96,6 +96,21 @@ test("LLM Bots opt into Effort and preserve native Persistent output across loca
   assert.equal(bodies.length, 3);
 });
 
+test("LLM Bot reports an unsupported Persistent clock without exposing provider diagnostics", async t => {
+  const model = "gpt-6.3-astra";
+  const bot = defineBot({ engine: "llm", llm: { effort: "persistent" } });
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    requests++;
+    return Response.json({ error: { type: "invalid_request_error", message: "Unsupported tool type: clock", private: "not-for-clients" } }, { status: 400 });
+  });
+  await withProjectConfiguration({ ...snapshot, values: { [AGENT_MODELS_CONFIGURATION_KEY]: [{ ...endpoint, model }] } }, async () => {
+    await assert.rejects(async () => bot.workflow.run(input("clock"), context("clock")), (error: Error) =>
+      /hosted clock required by Persistent/.test(error.message) && !error.message.includes("not-for-clients"));
+  });
+  assert.equal(requests, 1);
+});
+
 test("LLM Bot recovers from a failed system AI catalogue read without replaying the turn", async t => {
   const ai = { serverUrl: "https://bot-ai.example.test", accessToken: "account-token" };
   const selected = { id: "system-model", name: "System model", model: "test-model", source: "system", credentialId: "provider:4" } satisfies ConfiguredAgentModel;

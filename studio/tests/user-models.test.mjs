@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createUserModelCatalogProvider } from '../extensions/studio-workstation/src/services/user-model-catalog.ts';
 import { verifyAssistantReasoning } from '../scripts/release/desktop.mjs';
 import inventory from '../config/capabilities.json' with { type: 'json' };
 import { createRequire } from 'node:module';
@@ -192,6 +193,21 @@ test('Windows and macOS workbench verification requires the Persistent option wi
   assert.throws(() => verifyAssistantReasoning(inventory, { params: [{ ...field, defaultValue: 'persistent' }] }), /reasoning/);
   field.options.pop();
   assert.throws(() => verifyAssistantReasoning(inventory, { params: [field] }), /reasoning/);
+});
+
+test('the system catalogue never infers hosted clock support from a model name or fixed efforts', async () => {
+  const id = 'gpt-6.3-astra';
+  for (const [persistent, expected, providerType = 'openai-responses', reasoning = true] of [
+    [undefined, false], [null, false], ['persistent', true], ['invalid', false],
+    ['persistent', false, 'anthropic'], ['persistent', false, 'openai-responses', false],
+  ]) {
+    const provider = createUserModelCatalogProvider({ getAiConnection: () => ({ serverUrl: 'https://example.test', accessToken: 'private' }) },
+      'en', async () => Response.json({ errCode: 0, data: { credentials: [{ id: 'plan', name: 'Plan', providerType, models: [id],
+        modelDetails: [{ id, reasoning, thinkingLevelMap: { max: 'max', persistent } }] }] } }));
+    const result = await provider.load(signal());
+    assert.equal(result.entries[0].models[0].details.persistent, expected);
+    assert.doesNotMatch(JSON.stringify(result), /private|thinkingLevelMap/);
+  }
 });
 
 test('admin Persistent hints follow the account catalogue without entering editable model attributes', async t => {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Api, AssistantMessage, Context, Model, MutableModels, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { HarnessError } from "../workflow/errors";
-import { isPersistent, PersistentResponse, supportsPersistentModel, unsupportedPersistent, type PersistentTurn } from "./persistent-reasoning";
+import { isPersistent, persistentFailure, PersistentResponse, supportsPersistentModel, unsupportedPersistent, type PersistentTurn } from "./persistent-reasoning";
 import type { AgentSearchSource, AgentWebSearch } from "./types";
 import { createAssistantErrorMessage, providerParameterError } from "./stream-error";
 
@@ -131,7 +131,11 @@ export function withAgentProviderTools(ai: PiAi, models: MutableModels, settings
               last = message;
               await collector.finish(message);
               collector.attach(message);
-              response?.attach(message);
+              if (response) {
+                response.attach(message);
+                const failure = persistentFailure(message);
+                if (failure) message.errorMessage = failure;
+              }
               if (message.stopReason === "error" || message.stopReason === "aborted") stream.push({ type: "error", reason: message.stopReason, error: message });
               else stream.push({ type: "done", reason: message.stopReason as "stop" | "length" | "toolUse" | "deferred", message });
               stream.end(message);

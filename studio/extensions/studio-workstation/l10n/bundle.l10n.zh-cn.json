@@ -707,6 +707,8 @@
   "Refresh Account": "刷新账号资料",
   "Refreshing Account...": "正在刷新账号...",
   "Workflow run": "工作流运行",
+  "This endpoint does not support the hosted clock required by Persistent.": "当前接口不支持 Persistent 所需的托管 clock 工具。",
+  "This endpoint does not support Persistent reasoning.": "当前接口不支持持续推理（Persistent）。",
   "Model quota exhausted. Check your plan or balance.": "模型额度已用完，请检查套餐或余额。",
   "Daily model quota exhausted. Try again after it resets.": "今日模型额度已用完，请在额度重置后再试。",
   "Weekly model quota exhausted. Try again after it resets.": "本周模型额度已用完，请在额度重置后再试。",
