@@ -147,6 +147,60 @@ async function renderConversation() {
   return { project, sessions, emit };
 }
 
+it('shows and positions the Bot folder picker outside the composer clipping box', async () => {
+  const { project, sessions, emit } = await renderConversation();
+  project.conversation = {
+    folderSelection: {
+      enabled: true,
+      options: [
+        { id: '/workspace', name: 'Workspace', path: '/workspace' },
+        { id: '/other', name: 'Other project', path: '/other' },
+      ],
+    },
+  };
+  sessions[0].messages = [];
+  sessions[0].activeRunId = undefined;
+  emit();
+
+  const composer = document.querySelector<HTMLElement>('.composer')!;
+  const folderSelection = document.querySelector<HTMLElement>('#folder-selection')!;
+  const current = document.querySelector<HTMLButtonElement>('#folder-selection-current')!;
+  const more = document.querySelector<HTMLButtonElement>('#folder-selection-more')!;
+  const popover = document.querySelector<HTMLElement>('#folder-selection-popover')!;
+  const search = document.querySelector<HTMLInputElement>('#folder-selection-search')!;
+  const list = document.querySelector<HTMLElement>('#folder-selection-list')!;
+
+  expect(folderSelection.hidden).toBe(false);
+  expect(current.disabled).toBe(false);
+  expect(popover.hidden).toBe(true);
+  expect(getComputedStyle(composer).overflow).not.toMatch(/hidden|clip/);
+
+  current.click();
+  expect(popover.hidden).toBe(false);
+  expect(current.getAttribute('aria-expanded')).toBe('true');
+  expect(more.getAttribute('aria-expanded')).toBe('true');
+  expect(list.querySelectorAll('.folder-selection-row')).toHaveLength(4);
+  expect(document.activeElement).toBe(search);
+
+  search.value = 'other';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  expect([...list.querySelectorAll<HTMLButtonElement>('.folder-selection-row')].map(row => row.textContent)).toEqual([
+    'Other project',
+    'New project',
+    "Don't work in a project",
+  ]);
+
+  list.querySelector<HTMLButtonElement>('.folder-selection-row')!.click();
+  expect(popover.hidden).toBe(true);
+  expect(current.getAttribute('aria-expanded')).toBe('false');
+  expect(more.getAttribute('aria-expanded')).toBe('false');
+
+  more.click();
+  expect(popover.hidden).toBe(false);
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  expect(popover.hidden).toBe(true);
+});
+
 it('groups the assistant name and running count beside the workspace while preserving the conversation title', async () => {
   const { project, sessions, emit } = await renderConversation();
   const identity = document.querySelector<HTMLElement>('#project-identity')!, counter = document.querySelector<HTMLElement>('#running-count')!;
