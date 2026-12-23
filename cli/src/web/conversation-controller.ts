@@ -1,3 +1,4 @@
+import { MODEL_THINKING_LEVELS } from '@steamharness/project-configuration';
 import { t } from './localization';
 import { hydrateUserSettings } from './user-settings';
 import { createHash } from 'node:crypto';
@@ -871,7 +872,7 @@ export class ConversationController {
     if (input.states?.[field.name]?.visible === false) return true;
     const value = projectParamValue(field, input.params[field.name]);
     const effort = value === '' ? 'off' : value === 'ultra' ? 'max' : value;
-    if (typeof effort !== 'string' || !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) return false;
+    if (typeof effort !== 'string' || !MODEL_THINKING_LEVELS.some(level => level === effort)) return false;
     const key = createHash('sha256').update(requestId).digest('hex');
     let configuration = owner.agent?.contexts.find(context => context.conversationId === fork.id)?.configuration;
     if (!configuration) {

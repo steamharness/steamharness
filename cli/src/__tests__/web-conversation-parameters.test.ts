@@ -831,6 +831,29 @@ it.each([['', 'High'], ['off', 'High'], ['low', 'Low']] as const)('restores effo
   expect(projectParamArgs([field], { effort: saved })).toEqual(['--effort', label.toLowerCase()]);
 });
 
+it('shows Persistent for supported models during a run and clears it when an admin disables the mode', async () => {
+  const f = await fixture({ requiredModel: true });
+  const descriptor: Project = { ...f.project, fields: f.project.fields.map(field => field.name === 'model'
+    ? { ...field, userSetting: { key: 'agent.model', mode: 'default' } } : field) };
+  descriptor.fields.push({ name: 'effort', flag: '--effort', type: 'string', control: 'select', panel: 'quick', defaultValue: 'high',
+    options: [{ value: 'high', label: 'High' }, { value: 'persistent', label: 'Persistent', description: '24 h' }] });
+  descriptor.paramLayout!.actions.push({ kind: 'quick', id: 'effort', label: 'Effort', params: ['effort'], summary: ['effort'] });
+  const model = { id: 'astra', model: 'gpt-6.3-astra', name: 'Astra', source: 'system' as const, credentialId: 'plan' };
+  const project = (enabled: boolean) => projectWithUserSettings(descriptor, { agent: { permissionPolicy: 'auto', models: [model],
+    modelAttributes: { astra: { thinkingLevelMap: { persistent: enabled ? 'persistent' : null } } } } });
+  f.receive({ project: project(true), running: true, parameterRevision: 2 });
+  f.action('effort').click();
+  const mode = () => document.querySelector<HTMLButtonElement>('#parameter-popover [data-focus-key="option:persistent"]');
+  expect(mode()?.textContent).toContain('24 h');
+  mode()!.click();
+  expect(f.action('effort').textContent).toContain('Persistent');
+  expect(projectParamArgs(descriptor.fields, { effort: 'persistent' })).toContain('persistent');
+  f.receive({ project: project(false), running: true, parameterRevision: 3 });
+  expect(f.action('effort').textContent).toContain('High');
+  f.action('effort').click();
+  expect(mode()).toBeNull();
+});
+
 it('opens Studio permissions from Auto approve without changing the current policy', async () => {
   const f = await fixture({ dynamic: false });
   f.project.fields.push({ name: 'permissionPolicy', flag: '--permission-policy', type: 'string', control: 'select', panel: 'quick',

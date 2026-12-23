@@ -1,6 +1,7 @@
 {
   "projectDependencyModes": { "default": "studio", "choices": ["studio", "fixed", "npm"] },
   "schemaVersion": 1,
+  "botReasoning": { "default": "high", "modes": ["max", "persistent"] },
   "launchpadLibrary": { "layouts": ["cards", "list"], "fullPathsInList": true, "groupJoinedOnce": true },
   "launchpadDownloads": { "sidebarActiveCount": true, "operations": ["install", "update", "package", "source"], "actions": ["cancel", "install", "retry", "open", "dismiss"] },
   "windowsUpdate": { "backgroundStaging": true, "restartProgress": true, "relaunchAfterSuccess": true },

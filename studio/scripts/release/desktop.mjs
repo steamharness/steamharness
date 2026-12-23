@@ -27,6 +27,14 @@ export async function stageDesktopWorkbench(source, destination) {
   }
 }
 
+export function verifyAssistantReasoning(inventory, main) {
+  const effort = main?.params?.find(field => field.name === 'effort' && field.flag === '--effort');
+  if (effort?.defaultValue !== inventory.botReasoning.default ||
+    inventory.botReasoning.modes.some(mode => !effort.options?.some(option => option.value === mode))) {
+    throw new Error('Missing or misconfigured assistant reasoning modes.');
+  }
+}
+
 export function verifyAssistantStoreTools(inventory, main, control) {
   for (const [name, autoApprove] of Object.entries(inventory.assistantStoreTools)) {
     const tools = main?.tools?.filter(tool => tool.name === `workflow-studio_${name}`);
@@ -77,7 +85,9 @@ export async function verifyDesktopWorkbench(app) {
   }
   const assistant = path.join(extension, 'dist/developer-assistant/project');
   const { readReleaseStructureSync } = await releaseCompiler();
-  verifyAssistantStoreTools(inventory, readReleaseStructureSync(assistant, 'main')?.report, readReleaseStructureSync(assistant, 'studio-control')?.report);
+  const main = readReleaseStructureSync(assistant, 'main')?.report;
+  verifyAssistantReasoning(inventory, main);
+  verifyAssistantStoreTools(inventory, main, readReleaseStructureSync(assistant, 'studio-control')?.report);
   for (const item of await readdir(extension, {recursive:true,withFileTypes:true})) {
     if (item.isSymbolicLink() || /^(?:server-internal|uni_modules|uniCloud|\.env(?:\..*)?|\.npmrc|extension-layer\.mjs|extension-internal\.cjs|.*\.(?:vue|uvue|uts|map|pem|key|pfx|sqlite))$/i.test(item.name)) {
       throw new Error(`Unexpected Studio payload: ${item.name}`);

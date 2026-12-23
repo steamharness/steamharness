@@ -1241,6 +1241,8 @@
   "Output cost": "Output cost",
   "Cache read cost": "Cache read cost",
   "Cache write cost": "Cache write cost",
+  "Persistent reasoning (24 h)": "Persistent reasoning (24 h)",
+  "Requires OpenAI Responses with the hosted clock tool.": "Requires OpenAI Responses with the hosted clock tool.",
   "Thinking level mapping": "Thinking level mapping",
   "Thinking level {0}": "Thinking level {0}",
   "Value for thinking level {0}": "Value for thinking level {0}",

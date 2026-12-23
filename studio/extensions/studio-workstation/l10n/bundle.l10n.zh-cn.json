@@ -1241,6 +1241,8 @@
   "Output cost": "输出成本",
   "Cache read cost": "缓存读取成本",
   "Cache write cost": "缓存写入成本",
+  "Persistent reasoning (24 h)": "持续推理（24 小时）",
+  "Requires OpenAI Responses with the hosted clock tool.": "需要支持托管 clock 工具的 OpenAI Responses 接口。",
   "Thinking level mapping": "思考档位映射",
   "Thinking level {0}": "思考档位 {0}",
   "Value for thinking level {0}": "思考档位 {0} 的值",

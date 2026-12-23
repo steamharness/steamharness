@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { verifyAssistantReasoning } from '../scripts/release/desktop.mjs';
+import inventory from '../config/capabilities.json' with { type: 'json' };
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
@@ -182,6 +184,28 @@ test('all built-in models load without saving and only the default reference is 
   assert.equal(f.store.models()[0].source, 'system');
   registration.dispose(); assert.equal(f.store.models().length, 0);
   f.store.dispose(); other.dispose();
+});
+
+test('Windows and macOS workbench verification requires the Persistent option without changing the default', () => {
+  const field = { name: 'effort', flag: '--effort', defaultValue: 'high', options: ['max', 'persistent'].map(value => ({ value })) };
+  verifyAssistantReasoning(inventory, { params: [field] });
+  assert.throws(() => verifyAssistantReasoning(inventory, { params: [{ ...field, defaultValue: 'persistent' }] }), /reasoning/);
+  field.options.pop();
+  assert.throws(() => verifyAssistantReasoning(inventory, { params: [field] }), /reasoning/);
+});
+
+test('admin Persistent hints follow the account catalogue without entering editable model attributes', async t => {
+  const f = fixture(); t.after(() => f.store.dispose());
+  let persistent = false;
+  f.store.registerCatalogProvider({ load: async () => catalog([{ id: system.model, name: 'Astra', details: { persistent } }]) });
+  await f.store.refreshCatalog();
+  const id = f.store.models()[0].id;
+  assert.equal(f.store.attributes()[id].thinkingLevelMap.persistent, null);
+  persistent = true;
+  await f.store.refreshCatalog();
+  assert.equal(f.store.attributes()[id].thinkingLevelMap.persistent, 'persistent');
+  assert.equal(f.store.state().customModelAttributes, undefined);
+  assert.equal(f.writes(), 0);
 });
 
 test('refresh is deduplicated, keeps selected models and details on failure, and updates them from the catalogue', async () => {

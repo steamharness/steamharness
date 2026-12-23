@@ -21,6 +21,7 @@ const script = bundled.outputFiles[0].text + `
   const parameters = ${JSON.stringify({ fields: report.params, paramLayout: report.paramLayout })};
   const state = { values: { model: 'long', provider: 'fixture', effort: parameters.fields.find(field => field.name === 'effort').defaultValue, permissionPolicy: '' }, states: {
     model: { resolvedOptions: [{ value: 'long', label: 'MiniMax-M3.1-Flash-Preview' }, { value: 'short', label: 'Short' }] },
+    effort: { options: { persistent: { visible: false } } },
     provider: { visible: false, resolvedOptions: [{ value: 'fixture', label: 'Fixture' }] }
   }, disabled: false, loading: false };
   parameters.fields.find(field => field.name === 'permissionPolicy').userSettingValue = 'auto';
@@ -191,6 +192,19 @@ try {
     ['Minimal', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
   assert.equal(await page.locator('#parameter-popover [aria-selected=true]').innerText(), 'High');
   await page.locator('#parameter-popover').screenshot({ path: path.join(proofDir, 'effort.png') });
+  await page.evaluate(() => {
+    const { state, controls } = window.quick;
+    state.states.model.resolvedOptions[1].description = 'gpt-6.3-astra';
+    state.states.effort.options.persistent.visible = true;
+    controls.update();
+  });
+  const persistent = page.locator('#parameter-popover [data-focus-key="option:persistent"]');
+  assert.match(await persistent.innerText(), /24 h/);
+  await persistent.click();
+  assert.equal(await page.locator('[data-action-id=effort]').innerText(), 'Persistent');
+  assert.equal(await page.evaluate(() => window.quick.state.values.effort), 'persistent');
+  await page.locator('[data-action-id=effort]').click();
+  await page.locator('#parameter-popover').screenshot({ path: path.join(proofDir, 'persistent.png') });
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 375, height: 700 });
   await page.locator('[data-action-id=effort]').click();

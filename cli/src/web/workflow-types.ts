@@ -1,4 +1,5 @@
 import { t } from './localization';
+import { supportsPersistentReasoning } from '@steamharness/project-configuration';
 import type { KanbanArtifactConfig, KanbanBridgeCall } from '@steamharness/kanban-project';
 import type { ProjectInfoContract } from '@steamharness/project-info';
 import type { LLMBotModelRequestSnapshot } from 'steamharness';
@@ -23,6 +24,7 @@ export interface Field {
   userSettingValue?: string;
   /** Public display metadata only. Model credentials never enter parameter fields. */
   userModelSources?: Record<string, 'system' | 'third-party'>;
+  userPersistentModels?: string[];
   multiple?: boolean;
   resolveOnInput?: boolean;
   options?: { value: string; label?: string; description?: string; command?: string }[];
@@ -427,17 +429,22 @@ export function projectParamOptions(field: Field, state?: ParamState) {
 export function projectWithUserSettings(project: Project, settings: import('steamharness').UserSettings): Project {
   const models = (settings.agent.models ?? []).filter(model => project.agentModelPolicy?.allowThirdParty !== false || model.source === 'system');
   const sources = Object.fromEntries(models.map(model => [model.id, model.source]));
+  const persistentModels = models.filter(model => supportsPersistentReasoning(
+    model.source === 'system' ? 'openai-responses' : model.apiKind, model.model, settings.agent.modelAttributes?.[model.id],
+  )).map(model => model.id);
   // The composer can open during a run, when background parameter resolution is paused.
   const modelOptions = models.map(model => ({ value: model.id, label: model.name, description: model.model }));
   const fields = (parameters: Parameters) => parameters.fields.map(field => {
     if (!field.userSetting) return field;
     if (field.userSetting.key === 'agent.model' && settings.agent.models === undefined) {
       // Standalone CLI Web has no settings editor. The resolver supplies project models.
-      const { userSetting: _binding, userSettingValue: _value, userModelSources: _sources, ...fallback } = field;
+      const { userSetting: _binding, userSettingValue: _value, userModelSources: _sources, userPersistentModels: _persistent, ...fallback } = field;
       return fallback;
     }
     return field.userSetting.key === 'agent.model'
-      ? { ...field, options: modelOptions, userModelSources: sources, userSettingValue: models[0]?.id ?? '' }
+      ? { ...field, options: modelOptions, userModelSources: sources, userSettingValue: models[0]?.id ?? '',
+        ...(parameters.fields.some(f => isEffortSelector(f) && f.options?.some(o => o.value === 'persistent'))
+          && { userPersistentModels: persistentModels }) }
       : { ...field, userSettingValue: settings.agent.permissionPolicy };
   });
   return { ...project, fields: fields(project), entrypoints: project.entrypoints.map(entry => ({ ...entry, fields: fields(entry) })) };
