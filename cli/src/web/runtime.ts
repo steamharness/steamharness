@@ -201,9 +201,9 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
       signal.throwIfAborted();
       try {
         const report = await invoke<Report>({ method: 'run', ...request }, onEvent, onModelRequest);
-        if (disposed || !request.resumeConfiguration && !request.resumeAgent || !agentOwnerConflict(report) || Date.now() >= deadline) return report;
+        if (disposed || !request.resumeConfiguration && !request.resumeAgent || !agentResumeRecoveryFailure(report) || Date.now() >= deadline) return report;
       } catch (error) {
-        if (disposed || !request.resumeConfiguration && !request.resumeAgent || !agentOwnerConflict(error) || Date.now() >= deadline) throw error;
+        if (disposed || !request.resumeConfiguration && !request.resumeAgent || !agentResumeRecoveryFailure(error) || Date.now() >= deadline) throw error;
       }
       await delay(500, undefined, { signal });
     }
@@ -279,6 +279,16 @@ function agentOwnerConflict(value: unknown, depth = 0): boolean {
   if (!value || typeof value !== 'object' || depth > 4) return false;
   const error = value as Record<string, any>;
   return error.code === 'RUNTIME_STORAGE_OWNER_CONFLICT' || error.metadata?.code === 'RUNTIME_STORAGE_OWNER_CONFLICT' || error.metadata?.agentFailure === 'owner_conflict' || ['cause', 'error', 'result'].some(key => agentOwnerConflict(error[key], depth + 1));
+}
+
+/** A resumed durable worker can lose the previous local lease during handoff. */
+export function agentResumeRecoveryFailure(value: unknown, depth = 0): boolean {
+  if (!value || typeof value !== 'object' || depth > 4) return false;
+  const error = value as Record<string, any>;
+  return agentOwnerConflict(error)
+    || error.code === 'RUNTIME_STORAGE_LEASE_LOST'
+    || error.metadata?.code === 'RUNTIME_STORAGE_LEASE_LOST'
+    || ['cause', 'error', 'result'].some(key => agentResumeRecoveryFailure(error[key], depth + 1));
 }
 
 /**
