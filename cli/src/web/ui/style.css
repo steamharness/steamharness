@@ -284,8 +284,8 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .process-log-card[data-status=running] .process-log-icon > .codicon { color: var(--focus); animation: spin 1s linear infinite; }
 .process-log-card[data-status=success] .process-log-icon > .codicon { color: var(--vscode-testing-iconPassed); }
 .process-log-card[data-status=failed] .process-log-icon > .codicon { color: var(--vscode-errorForeground); }
-.process-log-title { font-weight: 500; color: var(--vscode-editor-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.process-log-command { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 4px; background: var(--subtle); font-family: var(--vscode-editor-font-family); font-size: 11px; color: var(--muted); }
+.process-log-title { flex: 0 0 auto; max-width: 55%; font-weight: 500; color: var(--vscode-editor-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.process-log-command { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 4px; background: var(--subtle); font-family: var(--vscode-editor-font-family); font-size: 11px; color: var(--muted); }
 .process-log-status { flex: none; font-size: 11px; color: var(--muted); }
 .process-log-card[data-status=running] .process-log-status { color: var(--focus); }
 .process-log-urls { display: flex; flex-wrap: wrap; gap: 6px; padding: 7px 12px; border-bottom: 1px solid var(--border); background: var(--vscode-editor-background); }

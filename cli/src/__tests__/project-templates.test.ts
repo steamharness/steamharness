@@ -60,7 +60,7 @@ describe('project templates', () => {
       'workflow-starter', 'bot-starter', 'bot-llm', 'kanban-starter',
     ]);
     expect(templates.filter(template => template.projectType === 'bot').map(template => template.id)).toEqual(['bot-starter', 'bot-llm']);
-    expect(templates.filter(template => template.kind === 'example').map(template => template.id)).toEqual(['workflow-hello']);
+    expect(templates.filter(template => template.kind === 'example').map(template => template.id)).toEqual(['workflow-hello', 'workflow-dev-server']);
     expect(templates.every(template => template.name.en && template.name['zh-CN'] && template.description.en && template.description['zh-CN'])).toBe(true);
   });
 
@@ -109,6 +109,32 @@ describe('project templates', () => {
         expect(project.entries.find(entry => entry.entryId === project.defaultEntry)?.folderContext).toBe(folderContext);
         expect(project.aggregateProjectCard).toMatchObject(card);
         if (template.projectType === 'kanban') { continue; }
+        if (template.id === 'workflow-dev-server') {
+          let detectedUrl = '';
+          let settled: { status?: string; error?: unknown; logs?: string } | undefined;
+          const running = runtime.run({ project: { ...project, conversation: undefined }, conversationId: 'dev-server-demo', runId: 'dev-server-run',
+            entrypointId: project.defaultEntrypoint, args: ['--port', '0'] }, event => {
+            const chunk = event.type === 'node_chunk' ? event.chunk as { type?: string; delta?: unknown } | undefined : undefined;
+            if (chunk?.type === 'output_item_delta' && typeof chunk.delta === 'string') {
+              const match = chunk.delta.match(/http:\/\/localhost:\d+\//);
+              if (match && !detectedUrl) detectedUrl = match[0];
+            }
+          }).then(report => { settled = report; return report; }, error => { settled = { error: String(error) }; throw error; });
+          const deadline = Date.now() + 10_000;
+          while (!detectedUrl && !settled && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 40));
+          expect(detectedUrl, JSON.stringify(settled)).toMatch(/^http:\/\/localhost:\d+\/$/);
+          const ping = await fetch(`${detectedUrl}api/ping`).then(res => res.json()) as { ok: boolean };
+          expect(ping.ok).toBe(true);
+          runtime.cancel('dev-server-run');
+          await running.catch(() => undefined);
+          let closed = false;
+          for (let attempt = 0; attempt < 30; attempt++) {
+            try { await fetch(`${detectedUrl}api/ping`); await new Promise(resolve => setTimeout(resolve, 50)); }
+            catch { closed = true; break; }
+          }
+          expect(closed).toBe(true);
+          continue;
+        }
         const execute = (round: number) => runtime.run({ project: { ...project, conversation: undefined }, conversationId: 'persistent-chat', runId: `round-${round}`,
           entrypointId: project.defaultEntrypoint, args: template.projectType === 'bot' ? ['--message', 'Local reply'] : [] }, () => {});
         const first = await execute(1); expect(first.status).toBe('success');
@@ -127,7 +153,7 @@ describe('project templates', () => {
         }
       } finally { runtime.dispose(); }
     }
-    expect(ids.size).toBe(5);
+    expect(ids.size).toBe(6);
     } finally { await connection.close(); await model.close(); }
   }, 60_000);
 

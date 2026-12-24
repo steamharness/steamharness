@@ -234,7 +234,7 @@ test('the shipped template runtime uses the host locale and exact bundled versio
   await writeFile(path.join(extension, 'dist/project-template-versions.json'), JSON.stringify({ harness: harness.version, cli: cli.version }));
   const runtime = projectTemplatesRuntime(extension, 'zh-cn');
   const templates = await runtime.templates();
-  assert.deepEqual(templates.map(template => template.id), ['workflow-starter', 'bot-starter', 'bot-llm', 'kanban-starter', 'workflow-hello']);
+  assert.deepEqual(templates.map(template => template.id), ['workflow-starter', 'bot-starter', 'bot-llm', 'kanban-starter', 'workflow-hello', 'workflow-dev-server']);
   await t.test('every template persists the high-contrast pair drawn for that creation', async t => {
     const random = t.mock.method(Math, 'random');
     const cards = new Map();

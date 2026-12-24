@@ -89,5 +89,24 @@
       "README.md"
     ],
     "entryFile": "index.ts"
+  },
+  {
+    "id": "workflow-dev-server",
+    "projectType": "workflow",
+    "kind": "example",
+    "name": {
+      "en": "Dev Server Workflow",
+      "zh-CN": "本地开发服务工作流"
+    },
+    "description": {
+      "en": "Runs a persistent local web dev server with live streaming logs until stopped.",
+      "zh-CN": "持久运行本地 Web 开发服务，持续输出实时日志并支持一键停止释放端口。"
+    },
+    "files": [
+      "index.ts",
+      "dev-server.mjs",
+      "README.md"
+    ],
+    "entryFile": "index.ts"
   }
 ]
