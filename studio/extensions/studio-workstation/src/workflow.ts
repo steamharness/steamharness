@@ -606,7 +606,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
             void (async () => {
               const owner = account.workspace?.()?.owner ?? null;
               const uri = folder.toString();
-              let imported = await Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalAddToWorkbench', owner, uri, true)).catch(() => false);
+              let imported = await Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalAddToWorkbench', owner, uri, false)).catch(() => false);
               if (!imported) {
                 imported = await Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalEditWorkspaceHistory', owner, 'import', [uri])).catch(() => false);
                 if (imported) await Promise.resolve(vscode.commands.executeCommand('studio.refreshProjects')).catch(() => undefined);

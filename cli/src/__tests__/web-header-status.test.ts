@@ -199,6 +199,8 @@ it.each([
   search.dispatchEvent(new Event('input', { bubbles: true }));
   expect(list.querySelectorAll('.folder-selection-row')).toHaveLength(0);
   expect(empty.hidden).toBe(false);
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  expect(popover.hidden).toBe(false);
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   expect(popover.hidden).toBe(true);
   expect(current.getAttribute('aria-expanded')).toBe('false');
@@ -207,12 +209,15 @@ it.each([
   expect(popover.hidden).toBe(false);
   search.value = 'other';
   search.dispatchEvent(new Event('input', { bubbles: true }));
-  list.querySelector<HTMLButtonElement>('.folder-selection-row')!.click();
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+  expect(popover.hidden).toBe(false);
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   expect(folderSelection.hidden).toBe(false);
   expect(popover.hidden).toBe(true);
   expect(current.getAttribute('aria-expanded')).toBe('false');
 
   const input = document.querySelector<HTMLTextAreaElement>('#message')!;
+  expect(document.activeElement).toBe(input);
   input.value = 'hello';
   input.dispatchEvent(new Event('input', { bubbles: true }));
   host.postMessage.mockClear();

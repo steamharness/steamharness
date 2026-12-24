@@ -369,10 +369,12 @@ function initialize(): void {
     }
   }
   function selectFolderSelection(workdir: string | undefined): void {
+    const returnToComposer = folderSelectionPopover.contains(document.activeElement);
     folderSelectionRequest = undefined;
     selectedWorkdir = workdir;
     closeFolderSelectionPopover(false);
     renderFolderSelection();
+    if (returnToComposer) textarea.focus({ preventScroll: true });
   }
   function closeFolderSelectionPopover(restoreFocus = true): void {
     const wasOpen = !folderSelectionPopover.hidden;
@@ -1832,9 +1834,12 @@ function initialize(): void {
   folderSelectionCurrent.addEventListener('click', toggleFolderSelectionPopover);
   folderSelectionSearch.addEventListener('input', renderFolderSelectionPopover);
   folderSelectionSearch.addEventListener('keydown', event => {
-    if (event.key !== 'ArrowDown') return;
+    if (event.isComposing || event.keyCode === 229 || (event.key !== 'ArrowDown' && event.key !== 'Enter')) return;
     const first = folderSelectionList.querySelector<HTMLButtonElement>('.folder-selection-row');
-    if (first) { event.preventDefault(); first.focus(); }
+    if (!first || folderSelectionCurrent.disabled) return;
+    event.preventDefault();
+    if (event.key === 'Enter') first.click();
+    else first.focus();
   });
   folderSelectionList.addEventListener('keydown', event => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
