@@ -171,6 +171,7 @@ it.each([
   const composerWithFolderSelection = document.querySelector<HTMLElement>('.composer-with-folder-selection')!;
   const folderSelection = document.querySelector<HTMLElement>('#folder-selection')!;
   const current = document.querySelector<HTMLButtonElement>('#folder-selection-current')!;
+  const clear = document.querySelector<HTMLButtonElement>('#folder-selection-clear')!;
   const popover = document.querySelector<HTMLElement>('#folder-selection-popover')!;
   const search = document.querySelector<HTMLInputElement>('#folder-selection-search')!;
   const list = document.querySelector<HTMLElement>('#folder-selection-list')!;
@@ -185,6 +186,8 @@ it.each([
   expect(composerWithFolderSelection.contains(composer)).toBe(true);
   expect(importProject.textContent).toContain(importLabel);
   expect(current.disabled).toBe(false);
+  expect(clear.hidden).toBe(true);
+  expect(clear.ariaLabel).toBe(language === 'en' ? 'Clear working folder' : '清除工作目录');
   expect(popover.hidden).toBe(true);
   expect(getComputedStyle(composer).overflow).not.toMatch(/hidden|clip/);
 
@@ -213,6 +216,7 @@ it.each([
   expect(popover.hidden).toBe(false);
   search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   expect(folderSelection.hidden).toBe(false);
+  expect(clear.hidden).toBe(false);
   expect(popover.hidden).toBe(true);
   expect(current.getAttribute('aria-expanded')).toBe('false');
 
@@ -325,6 +329,15 @@ it('ranks folder matches, keeps search focus during Arrow navigation, and confir
   const reopenedRows = [...list.querySelectorAll<HTMLButtonElement>('.folder-selection-row')];
   expect(reopenedRows[1].dataset.active).toBe('true');
   expect(search.getAttribute('aria-activedescendant')).toBe('folder-selection-option-1');
+
+  // Clicking the trailing clear button resets back to the unselected default state.
+  const clear = document.querySelector<HTMLButtonElement>('#folder-selection-clear')!;
+  expect(clear.hidden).toBe(false);
+  clear.click();
+  expect(clear.hidden).toBe(true);
+  expect(popover.hidden).toBe(true);
+  expect(label.textContent).toBe('Bot default working folder');
+  expect(document.activeElement).toBe(current);
 });
 
 it('groups the assistant name and running count beside the workspace while preserving the conversation title', async () => {

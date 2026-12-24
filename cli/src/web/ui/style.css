@@ -744,11 +744,18 @@ body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot
 .composer { position: relative; }
 .folder-selection { position: relative; z-index: 2; display: flex; width: 100%; min-width: 0; padding: 0 18px; color: var(--vscode-input-foreground); font-size: 13px; }
 .folder-selection-bar { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 7px 10px 8px; margin-bottom: -1px; border: 1px solid color-mix(in srgb, var(--control-border) 55%, transparent); border-bottom: 0; border-radius: 14px 14px 0 0; background: color-mix(in srgb, var(--focus) 4%, var(--surface)); }
-.folder-selection-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: min(320px, 100%); height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--focus) 7%, transparent); color: var(--vscode-input-foreground); font: inherit; font-size: 12.5px; line-height: 1; cursor: pointer; }
-.folder-selection-chip:hover:not(:disabled), .folder-selection-chip[aria-expanded=true] { background: color-mix(in srgb, var(--focus) 11%, transparent); }
+.folder-selection-chip-group { display: inline-flex; align-items: center; min-width: 0; max-width: min(320px, 100%); height: 28px; border-radius: 8px; background: color-mix(in srgb, var(--focus) 7%, transparent); }
+.folder-selection-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; height: 100%; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--vscode-input-foreground); font: inherit; font-size: 12.5px; line-height: 1; cursor: pointer; }
+.folder-selection-chip-group:has(.folder-selection-clear:not([hidden])) .folder-selection-chip { padding-inline-end: 4px; border-start-end-radius: 0; border-end-end-radius: 0; }
+.folder-selection-chip:hover:not(:disabled), .folder-selection-chip[aria-expanded=true] { background: color-mix(in srgb, var(--focus) 6%, transparent); }
 .folder-selection-chip > .codicon { flex: none; font-size: 14px; }
 .folder-selection-chip > span:not(.codicon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-selection-chip:disabled { opacity: .55; cursor: default; }
+.folder-selection-clear { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; margin-inline: 0 3px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.folder-selection-clear[hidden] { display: none; }
+.folder-selection-clear:hover:not(:disabled), .folder-selection-clear:focus-visible { background: color-mix(in srgb, var(--focus) 10%, transparent); color: var(--vscode-input-foreground); }
+.folder-selection-clear > .codicon { font-size: 12px; }
+.folder-selection-clear:disabled { opacity: .55; cursor: default; }
 .folder-selection-popover { position: absolute; z-index: 20; left: 0; bottom: calc(100% + 6px); display: flex; flex-direction: column; width: min(248px, calc(100vw - 40px)); max-height: min(280px, calc(100vh - 24px)); overflow: hidden; padding: 5px; border: 1px solid var(--vscode-widget-border, var(--border)); border-radius: 10px; background: var(--vscode-menu-background, var(--vscode-editor-background)); box-shadow: 0 12px 32px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 6%); }
 .folder-selection-search { display: flex; flex: none; align-items: center; gap: 6px; min-height: 30px; margin: 0 3px 3px; padding: 2px 5px 4px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent); color: var(--muted); }
 .folder-selection-search .codicon { flex: none; font-size: 14px; }
