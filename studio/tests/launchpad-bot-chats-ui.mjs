@@ -31,8 +31,8 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const state={recent:[source,release,folder],builtinProjects:[assistant],windows:[],platform:false,notices:[],notificationUnread:false,canCreate:false};
   const groups=[{key:'project',uris:[source.uri,release.uri],projectId:source.projectId,entryId:'main',sessions:[
     {id:second,title:'IM discussion',im:true,pinnedAt:Date.now(),updatedAt:Date.now()-120000},
-    {id:first,title:'Review the proposal',updatedAt:Date.now(),status:'running',executingUri:release.uri,workdir:'/Documents/Selected folder'},
-    {id:crypto.randomUUID(),title:'Compare the proposal with the previous version',updatedAt:Date.now()-19*3600000}]},
+    {id:first,title:'Review the proposal',createdAt:Date.now()-45000,updatedAt:Date.now()-5000,activeSince:Date.now()-5000,durationMs:10000,messageCount:2,status:'running',executingUri:release.uri,workdir:'/Documents/Selected folder'},
+    {id:crypto.randomUUID(),title:'Compare the proposal with the previous version',createdAt:Date.now()-19*3600000-67000,endedAt:Date.now()-19*3600000,updatedAt:Date.now()-19*3600000,durationMs:67000,messageCount:4}]},
     {key:'instance',uris:[folder.uri],projectId:source.projectId,entryId:'main',sessions:[{id:third,title:'Update documents',status:'waiting',updatedAt:1}]},
     {key:'assistant',uris:[assistant.uri],projectId:assistant.projectId,entryId:'main',sessions:[]}];
   const storage=new InMemoryStorageService();
@@ -946,8 +946,13 @@ try {
     await link.hover();
     assert.equal(await comparison.locator('.lp-row-tools').evaluate(el=>getComputedStyle(el).opacity),'1');
     assert.equal(await comparison.locator('.lp-row-tools > button').count(),2);
-    await page.locator('.lp-workbench-tip:popover-open').getByText('Research',{exact:true}).waitFor();
-    assert.equal(await page.locator('.lp-workbench-tip:popover-open time').count(),0);
+    const tip = page.locator('.lp-workbench-tip:popover-open');
+    await tip.getByText('Research',{exact:true}).waitFor();
+    assert.equal(await tip.locator('time').count(),0);
+    assert.deepEqual(await tip.locator('.lp-tip-meta dt').allTextContents(),
+      lang==='zh-cn' ? ['开始时间','结束时间','运行时长','消息数'] : ['Started','Ended','Duration','Messages']);
+    assert.equal(await tip.locator('.lp-tip-meta dd').nth(2).textContent(), lang==='zh-cn' ? '1分 7秒' : '1m 7s');
+    assert.equal(await tip.locator('.lp-tip-meta dd').nth(3).textContent(), lang==='zh-cn' ? '4 条' : '4');
     if(lang==='zh-cn' && process.env.STUDIO_CHAT_TIP_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_CHAT_TIP_SCREENSHOT});
     assert.equal(await variant('release').getAttribute('aria-current'),null);
     assert.ok(await variant('release').getAttribute('aria-expanded'));

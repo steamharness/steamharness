@@ -120,3 +120,83 @@ test('Bot tree separates instances and entries, deduplicates shared copies and i
   assert.equal(refresh[0].sessions[1].status, undefined, 'stale lease changes the summary even when the database is unchanged');
   assert.equal(refresh[1].sessions, undefined, 'unmodified entries do not need another query');
 });
+
+test('readBotChats exposes start time, end time, active duration and message count for chats and workflow runs', async t => {
+  const storage = await mkdtemp(path.join(tmpdir(), 'studio-chat-timing-'));
+  t.after(() => rm(storage, { recursive: true, force: true }));
+  const projectId = randomUUID(), chatDone = randomUUID(), chatLive = randomUUID(), runDone = randomUUID(), runLive = randomUUID();
+  const botSource = { projectId, entryId: 'main', directory: '/src', uri: 'file:///src' };
+  const flowSource = { projectId, entryId: 'build', kind: 'workflow', directory: '/src', uri: 'file:///src' };
+  const botRoot = localEntryDirectory(storage, projectId, 'main');
+  const flowRoot = localEntryDirectory(storage, projectId, 'build');
+  await mkdir(path.join(botRoot, 'runtime'), { recursive: true });
+  await mkdir(path.join(flowRoot, 'runtime'), { recursive: true });
+
+  const botDb = new DatabaseSync(path.join(botRoot, 'runtime', 'history.sqlite'));
+  botDb.exec('CREATE TABLE history(kind TEXT,key TEXT,deleted INTEGER,record TEXT)');
+  botDb.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation', chatDone, 0, JSON.stringify({
+    state: { title: 'Finished chat', createdAt: 1_700_000_000_000, updatedAt: 1_700_000_060_000 },
+    messages: [
+      { value: { role: 'user', content: 'first', createdAt: 1_700_000_000_000 } },
+      { value: { role: 'assistant', content: 'ok', status: 'success', createdAt: 1_700_000_000_000, durationMs: 24_000 } },
+      { value: { role: 'user', content: 'second', createdAt: 1_700_000_060_000 } },
+      { value: { role: 'assistant', content: 'done', status: 'success', createdAt: 1_700_000_060_000, durationMs: 16_000 } },
+    ],
+  }));
+  botDb.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation', chatLive, 0, JSON.stringify({
+    state: { title: 'Running chat', createdAt: 1_700_000_100_000, updatedAt: 1_700_000_130_000 },
+    messages: [
+      { value: { role: 'assistant', content: 'turn 1', status: 'success', createdAt: 1_700_000_100_000, durationMs: 12_000 } },
+      { value: { role: 'assistant', content: 'turn 2', status: 'running', createdAt: 1_700_000_130_000 } },
+    ],
+  }));
+  botDb.close();
+
+  const flowDb = new DatabaseSync(path.join(flowRoot, 'runtime', 'history.sqlite'));
+  flowDb.exec('CREATE TABLE history(kind TEXT,key TEXT,deleted INTEGER,record TEXT)');
+  flowDb.prepare('INSERT INTO history VALUES(?,?,?,?)').run('run', runDone, 0, JSON.stringify({
+    state: { title: 'Finished run', createdAt: 1_700_000_200_000, updatedAt: 1_700_000_245_000, durationMs: 45_000, status: 'success' },
+  }));
+  flowDb.prepare('INSERT INTO history VALUES(?,?,?,?)').run('run', runLive, 0, JSON.stringify({
+    state: { title: 'Live run', createdAt: 1_700_000_300_000, updatedAt: 1_700_000_310_000, status: 'running' },
+  }));
+  flowDb.close();
+
+  const now = Date.now();
+  await mkdir(path.join(botRoot, 'activity'), { recursive: true });
+  await writeFile(path.join(botRoot, 'activity', `${randomUUID()}.json`), JSON.stringify({
+    version: 1, projectId, entryId: 'main', pid: process.pid, projectDirectory: '/src', updatedAt: now,
+    runs: [{ id: 'live-turn', sessionId: chatLive, status: 'running', changedAt: now }],
+  }));
+  await mkdir(path.join(flowRoot, 'activity'), { recursive: true });
+  await writeFile(path.join(flowRoot, 'activity', `${randomUUID()}.json`), JSON.stringify({
+    version: 1, projectId, entryId: 'build', pid: process.pid, projectDirectory: '/src', updatedAt: now,
+    runs: [{ id: runLive, status: 'running', changedAt: now }],
+  }));
+
+  const [botGroup, flowGroup] = await readBotChats({ storage, sources: [botSource, flowSource] });
+  const doneChat = botGroup.sessions.find(s => s.id === chatDone);
+  assert.equal(doneChat.createdAt, 1_700_000_000_000);
+  assert.equal(doneChat.endedAt, 1_700_000_076_000);
+  assert.equal(doneChat.durationMs, 40_000);
+  assert.equal(doneChat.messageCount, 4);
+  assert.equal(doneChat.activeSince, undefined);
+
+  const liveChat = botGroup.sessions.find(s => s.id === chatLive);
+  assert.equal(liveChat.createdAt, 1_700_000_100_000);
+  assert.equal(liveChat.endedAt, undefined);
+  assert.equal(liveChat.durationMs, 12_000);
+  assert.equal(liveChat.activeSince, 1_700_000_130_000);
+  assert.equal(liveChat.messageCount, 2);
+
+  const doneFlow = flowGroup.sessions.find(s => s.id === runDone);
+  assert.equal(doneFlow.createdAt, 1_700_000_200_000);
+  assert.equal(doneFlow.endedAt, 1_700_000_245_000);
+  assert.equal(doneFlow.durationMs, 45_000);
+  assert.equal(doneFlow.messageCount, undefined);
+
+  const liveFlow = flowGroup.sessions.find(s => s.id === runLive);
+  assert.equal(liveFlow.createdAt, 1_700_000_300_000);
+  assert.equal(liveFlow.endedAt, undefined);
+  assert.equal(liveFlow.activeSince, 1_700_000_300_000);
+});
