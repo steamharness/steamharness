@@ -22,4 +22,5 @@ title: "CLI v0.2.23"
 
 - Improved search, keyboard selection and clear controls in the working-folder picker. Fixed losing the selection before the first message, folder imports not staying in the conversation, and the last folder being forgotten after a restart. {/* note: cli-folder-selection-fixes */}
 - A resumed Agent restarts and continues recovery after losing its local execution lease instead of failing immediately. {/* note: cli-resume-recovery */}
+- Fixed Workflow graphs leaving nodes marked as running after a run stops, is terminated or the host closes. Affected nodes now become aborted or interrupted with a recorded duration, and reloading a stopped or interrupted run settles stale nodes. {/* note: cli-workflow-graph-settled */}
 - Removed the extra border around reply images in CLI Web. {/* note: cli-reply-image-style */}

@@ -22,4 +22,5 @@ title: "CLI v0.2.23"
 
 - 工作目录选择器改进了搜索、键盘选择和清除操作，并修复首条消息发送前切换目录时丢失选择、文件夹导入后会话未保留目录或重启后忘记目录的问题。 {/* note: cli-folder-selection-fixes */}
 - 恢复中的 Agent 在本地执行租约丢失后会重新启动并继续恢复流程，不再直接失败结束。 {/* note: cli-resume-recovery */}
+- 修复工作流停止、终止或宿主关闭后，运行图仍显示节点为运行中的问题：相关节点会标记为已中止或已中断并记录耗时，重新加载已停止或中断的运行也会同步收敛。 {/* note: cli-workflow-graph-settled */}
 - 移除了 CLI Web Bot 回复图片的多余边框。 {/* note: cli-reply-image-style */}
