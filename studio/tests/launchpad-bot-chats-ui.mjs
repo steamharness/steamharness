@@ -393,16 +393,25 @@ async function checkProjectAlignment(page) {
 }
 
 async function checkSidebarScroll(page) {
+  const sidebar = page.locator('.lp-sidebar');
   const rail = page.locator('.lp-chat-rail');
   const actions = rail.locator('.lp-chat-actions');
   const scroll = rail.locator('.lp-sidebar-scroll');
   const navigation = scroll.locator('.lp-tabs');
   const projects = scroll.locator('.lp-index-projects');
   await scroll.evaluate(node => { node.scrollTop = 0; });
-  const [toolbar, task, importButton, nav, list] = await Promise.all([
+  const [sidebarBox, scrollBox, toolbar, task, importButton, nav, list] = await Promise.all([
+    sidebar.boundingBox(), scroll.boundingBox(),
     actions.boundingBox(), actions.locator('.lp-workbench-new').boundingBox(), actions.locator('.lp-chat-add').boundingBox(),
     navigation.boundingBox(), projects.boundingBox(),
   ]);
+  const borderEnd = await sidebar.evaluate(node => parseFloat(getComputedStyle(node).borderInlineEndWidth) || 0);
+  assert.ok(Math.abs((sidebarBox.x + sidebarBox.width - borderEnd) - (scrollBox.x + scrollBox.width)) <= 1,
+    `sidebar scroll area should sit flush against the sidebar resize border: sidebar=${JSON.stringify(sidebarBox)} scroll=${JSON.stringify(scrollBox)}`);
+  assert.ok(Math.abs(nav.x - toolbar.x) <= 1,
+    `sidebar scroll content should align with the fixed toolbar on the left: nav=${JSON.stringify(nav)} toolbar=${JSON.stringify(toolbar)}`);
+  assert.ok((scrollBox.x + scrollBox.width) - (nav.x + nav.width) <= 14,
+    `sidebar list items should not reserve redundant right gutter outside the scrollbar: scroll=${JSON.stringify(scrollBox)} nav=${JSON.stringify(nav)}`);
   assert.ok(task.x < importButton.x && Math.abs(importButton.x + importButton.width - toolbar.x - toolbar.width) < 1);
   await scroll.hover({position:{x:12,y:18}});
   await page.mouse.wheel(0,240);
