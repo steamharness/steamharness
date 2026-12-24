@@ -1,0 +1,25 @@
+---
+title: "CLI v0.2.23"
+---
+
+# CLI v0.2.23
+
+#### New Features
+
+- CLI Web and the command line can select Persistent reasoning on supported models through the **Effort** menu or `--effort persistent`. Tool calls within one task share a deadline of up to 24 hours, and unsupported models or APIs explain why. {/* note: cli-persistent-reasoning */}
+- Bot conversations can choose a working folder before the first message. You can select a registered local project or folder, or a desktop host can import an ordinary folder, and the selection stays fixed to the conversation as the Bot's execution directory. {/* note: cli-bot-working-folder */}
+- Bot conversations show the working folder's name and path and can reopen it from history. Each project remembers its last chosen folder across restarts and can clear it explicitly. {/* note: cli-bot-folder-history */}
+- CLI Web Markdown replies, links, code blocks and formulas have a context menu to open links and copy text, links, paths, code, formulas or Markdown, or select all. Studio shows a native menu and browsers show an equivalent menu. {/* note: cli-markdown-context-menu */}
+- The CLI Web project toolbar shows a versioned update badge when a Store project has an update, with download, install, retry and error states. {/* note: cli-versioned-project-updates */}
+- The CLI Web Workflow run page shows a live process-log card that streams stdout and stderr, displays run duration and turns local HTTP URLs into clickable buttons; you can stop a running process and release its process tree. {/* note: cli-workflow-live-process-logs */}
+- Added the **Dev Server Workflow** CLI project template, which starts a bundled web dev server by default or accepts a custom port, command and working directory, streams logs while running and supports stopping. {/* note: cli-workflow-dev-server-template */}
+
+#### Changed
+
+- File read paths in CLI Web Bot activity records are plain text rather than clickable links. File paths in reply text remain clickable. {/* note: cli-read-paths-plain-text */}
+
+#### Fixed
+
+- Improved search, keyboard selection and clear controls in the working-folder picker. Fixed losing the selection before the first message, folder imports not staying in the conversation, and the last folder being forgotten after a restart. {/* note: cli-folder-selection-fixes */}
+- A resumed Agent restarts and continues recovery after losing its local execution lease instead of failing immediately. {/* note: cli-resume-recovery */}
+- Removed the extra border around reply images in CLI Web. {/* note: cli-reply-image-style */}
