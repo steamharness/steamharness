@@ -37,9 +37,17 @@ export function startPageLabels(): Record<string, string> {
     'dependencyHint.studio': t('Use the Core and CLI bundled with the current Studio.'),
     'dependencyHint.fixed': t('Save the current Core and CLI archives in the project.'),
     'dependencyHint.npm': t('Pin the latest stable version available for both packages on npm.'),
-    projectName: t('Project Name'), parentDirectory: t('Project Parent Folder'), browse: t('Choose Folder'),
+    projectName: t('Project Name'), projectNamePlaceholder: t('e.g. my-project'),
+    parentDirectory: t('Project Parent Folder'), parentDirectoryPlaceholder: t('Choose or enter an existing folder path'),
+    browse: t('Choose Folder'), createLocation: t('Will create in {0}'),
     confirmCreate: t('Create'), cancel: t('Cancel'), requiredName: t('Enter a project name.'),
     requiredParent: t('Choose an existing parent folder.'),
+    invalidName: t('Choose a valid folder name without path separators or reserved characters.'),
+    nameLeadingDot: t('Project name cannot start with a dot (.).'),
+    nameTrailingDot: t('Project name cannot end with a dot (.).'),
+    nameInvalidChars: t('Project name cannot contain path separators or reserved characters (<>:"/\\|?*).'),
+    nameReserved: t('Project name cannot use a reserved system name (such as CON, NUL, or AUX).'),
+    nameTooLong: t('Project name is too long (maximum 120 characters).'),
     'type.workflow': t('Workflow'), 'type.bot': t('Bot'), 'type.conversation': t('Conversation'), 'type.kanban': t('Kanban'),
     'type.aggregate': t('Aggregate Project'),
   };
@@ -162,7 +170,10 @@ export class StudioStartController implements vscode.Disposable {
         await this.launcher.validateProjectCreation?.(input);
         return {};
       }
-      catch (error) { return { error: this.errorMessage(error) }; }
+      catch (error) {
+        const code = (error as { code?: string } | null)?.code;
+        return { error: this.errorMessage(error), ...(code ? { code } : {}) };
+      }
     });
     register('studio.showProjectSetupLog', async (setupId?: string) => {
       await this.flushInstallationLog();

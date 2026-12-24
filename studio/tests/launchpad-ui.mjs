@@ -300,11 +300,22 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     }
     if (id === 'studio.createProject') {
       const labels = zh ? { create:'新建项目', cancel:'取消', confirmCreate:'创建', projectType:'项目类型', template:'项目模板',
-        starter:'最小项目', projectName:'项目名称', parentDirectory:'项目父目录', browse:'选择文件夹', 'type.workflow':'工作流', 'type.kanban':'看板' }
+        starter:'最小项目', examples:'示例', dependencyMode:'依赖方式', 'dependency.studio':'跟随 Studio', 'dependency.fixed':'固定版本', 'dependency.npm':'npm',
+        'dependencyHint.studio':'使用当前 Studio 自带的 Core 和 CLI。', 'dependencyHint.fixed':'在项目中保存当前 Core 和 CLI 的归档。',
+        'dependencyHint.npm':'使用 npm 上 Core 和 CLI 共同发布的最新稳定版本。',
+        projectName:'项目名称', projectNamePlaceholder:'例如：my-project', parentDirectory:'项目存放目录',
+        browse:'选择文件夹', createLocation:'将创建于 {0}', 'type.workflow':'工作流', 'type.kanban':'看板' }
         : { create:'New Project', cancel:'Cancel', confirmCreate:'Create', projectType:'Project Type', template:'Project Template',
-          starter:'Minimal Project', projectName:'Project Name', parentDirectory:'Project Parent Folder', browse:'Choose Folder', 'type.workflow':'Workflow', 'type.kanban':'Kanban' };
+          starter:'Minimal Project', examples:'Examples', dependencyMode:'Dependency mode', 'dependency.studio':'Follow Studio', 'dependency.fixed':'Fixed version', 'dependency.npm':'npm',
+          'dependencyHint.studio':'Use the Core and CLI bundled with the current Studio.', 'dependencyHint.fixed':'Save the current Core and CLI archives in the project.',
+          'dependencyHint.npm':'Pin the latest stable version available for both packages on npm.',
+          projectName:'Project Name', projectNamePlaceholder:'e.g. my-project', parentDirectory:'Project Parent Folder',
+          browse:'Choose Folder', createLocation:'Will create in {0}', 'type.workflow':'Workflow', 'type.kanban':'Kanban' };
       const dialog = new StudioProjectCreateDialog({ labels:{...labels,'type.bot':'Bot'},
-        templates:[{id:'starter',name:zh?'基础工作流':'Starter workflow',description:'',projectType:'workflow',kind:'starter'}],parentDirectory:'/projects' }, commands,
+        templates:[
+          {id:'starter',name:zh?'工作流':'Workflow',description:zh?'最小工作流项目':'Minimal workflow project',projectType:'workflow',kind:'starter'},
+          {id:'hello',name:zh?'Hello 工作流':'Hello Workflow',description:zh?'流式输出 Hello':'Streams Hello output',projectType:'workflow',kind:'example'},
+        ],parentDirectory:'/projects' }, commands,
         {softDispatch:()=>({kind:0})}, layout, {setWindowDimmed(){}});
       try { await dialog.show(); } finally { dialog.dispose(); }
     }
