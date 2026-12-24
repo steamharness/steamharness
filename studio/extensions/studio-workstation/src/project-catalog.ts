@@ -9,8 +9,10 @@ export async function readProjectDocument(uri: vscode.Uri): Promise<unknown> {
 }
 export async function resourceProjectDirectories(context: Pick<vscode.ExtensionContext, 'globalState'>, readLocalId?: (directory: string) => Promise<string>): Promise<string[]> {
   // Store provenance describes a local copy; it grants no cross-project resource access.
-  const resources = readProjectHistory(context).imported.filter(project => !project.storeRelease);
-  const directories = await Promise.all(resources.map(async project => {
+  const history = readProjectHistory(context);
+  const imported = history.imported.filter(project => !project.storeRelease);
+  const recent = history.recent.filter(project => project.kind === 'folder');
+  const importedDirectories = await Promise.all(imported.map(async project => {
     try {
       const uri = vscode.Uri.parse(project.uri);
       if (uri.scheme !== 'file') return undefined;
@@ -19,7 +21,14 @@ export async function resourceProjectDirectories(context: Pick<vscode.ExtensionC
       return id === project.id ? uri.fsPath : undefined;
     } catch { return undefined; }
   }));
-  return [...new Set(directories.filter((value): value is string => !!value))];
+  const recentDirectories = await Promise.all(recent.map(async project => {
+    try {
+      const uri = vscode.Uri.parse(project.uri);
+      if (uri.scheme !== 'file') return undefined;
+      return (await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory ? uri.fsPath : undefined;
+    } catch { return undefined; }
+  }));
+  return [...new Set([...importedDirectories, ...recentDirectories].filter((value): value is string => !!value))];
 }
 export async function rememberDownloadedProjects(context: Pick<vscode.ExtensionContext, 'globalState'>, projects: DownloadedServerProject[], replacedRoot?: string): Promise<void> {
   const incoming = projects.map(project => ({ id: project.id, name: project.name, version: project.version, uri: vscode.Uri.file(project.directory).toString() }));

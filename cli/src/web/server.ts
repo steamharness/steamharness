@@ -1834,7 +1834,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       await configurations.refresh().catch(() => undefined);
       broadcast();
     },
-    setHostResourceProjects: (value: string[]) => { resourceProjects = value; resources.clear(); },
+    setHostResourceProjects: (value: string[]) => {
+      resourceProjects = value;
+      resources.clear();
+      if (project.conversation?.folderSelection?.enabled) broadcast();
+    },
     setHostWebApps: async (value: Record<string, WebAppBinding>) => {
       webApps = value;
       await kanbanController?.setWebAppBinding(value[project.entryId]);

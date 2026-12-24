@@ -1317,7 +1317,9 @@
   "Choose a working folder": "选择工作目录",
   "Choose a working folder from Studio or an available workspace list.": "请在 Studio 中选择工作目录，或从可用工作区列表中选择。",
   "Working folders": "工作目录",
+  "Search projects": "搜索项目",
   "More working folders": "更多工作目录",
+  "Import Project": "导入项目",
   "Don't work in a project": "不在项目中工作",
   "No matching working folders": "没有匹配的工作目录"
 }

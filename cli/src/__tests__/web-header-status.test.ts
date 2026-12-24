@@ -163,17 +163,22 @@ it('shows the folder picker only for a new conversation and records the selected
   emit();
 
   const composer = document.querySelector<HTMLElement>('.composer')!;
+  const composerWithFolderSelection = document.querySelector<HTMLElement>('.composer-with-folder-selection')!;
   const folderSelection = document.querySelector<HTMLElement>('#folder-selection')!;
   const current = document.querySelector<HTMLButtonElement>('#folder-selection-current')!;
   const popover = document.querySelector<HTMLElement>('#folder-selection-popover')!;
-  const close = document.querySelector<HTMLButtonElement>('#folder-selection-close')!;
   const search = document.querySelector<HTMLInputElement>('#folder-selection-search')!;
   const list = document.querySelector<HTMLElement>('#folder-selection-list')!;
   const empty = document.querySelector<HTMLElement>('#folder-selection-empty')!;
+  const importProject = document.querySelector<HTMLButtonElement>('#folder-selection-import-project')!;
 
   expect(document.querySelector('#folder-selection-computer')).toBeNull();
   expect(document.querySelector('#folder-selection-more')).toBeNull();
+  expect(document.querySelector('#folder-selection-close')).toBeNull();
   expect(folderSelection.hidden).toBe(false);
+  expect(composerWithFolderSelection.contains(folderSelection)).toBe(true);
+  expect(composerWithFolderSelection.contains(composer)).toBe(true);
+  expect(importProject.textContent).toContain('Import Project');
   expect(current.disabled).toBe(false);
   expect(popover.hidden).toBe(true);
   expect(getComputedStyle(composer).overflow).not.toMatch(/hidden|clip/);
@@ -189,20 +194,23 @@ it('shows the folder picker only for a new conversation and records the selected
   search.dispatchEvent(new Event('input', { bubbles: true }));
   expect(list.querySelectorAll('.folder-selection-row')).toHaveLength(0);
   expect(empty.hidden).toBe(false);
-  close.click();
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   expect(popover.hidden).toBe(true);
   expect(current.getAttribute('aria-expanded')).toBe('false');
 
   current.click();
+  expect(popover.hidden).toBe(false);
   search.value = 'other';
   search.dispatchEvent(new Event('input', { bubbles: true }));
   list.querySelector<HTMLButtonElement>('.folder-selection-row')!.click();
-  expect(folderSelection.hidden).toBe(true);
+  expect(folderSelection.hidden).toBe(false);
   expect(popover.hidden).toBe(true);
   expect(current.getAttribute('aria-expanded')).toBe('false');
 
-  expect(folderSelection.hidden).toBe(true);
   expect(document.querySelector('#session-list .conversation-folder-marker')).not.toBeNull();
+  sessions[0].messages = [{ id: 'first-message', role: 'user', content: 'hello', createdAt: Date.now() }] as never;
+  emit();
+  expect(folderSelection.hidden).toBe(true);
 });
 
 it('groups the assistant name and running count beside the workspace while preserving the conversation title', async () => {

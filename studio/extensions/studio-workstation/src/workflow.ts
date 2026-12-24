@@ -598,12 +598,29 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         if (message?.type === 'workflow-workspace-folder' && message.version === 1 && project.projectType === 'bot'
           && typeof message.requestId === 'string' && message.requestId.length <= 128) {
           void vscode.window.showOpenDialog({
-            title: t('Choose a working folder'),
+            title: t('Import Project'), openLabel: t('Import'),
             canSelectFiles: false, canSelectFolders: true, canSelectMany: false,
           }).then(selected => {
-            if (!closed) void panel.webview.postMessage({ type: 'workflow-host', workspaceFolder: {
-              version: 1, requestId: message.requestId, path: selected?.[0]?.fsPath,
-            } });
+            const folder = selected?.[0];
+            if (!folder) return;
+            void (async () => {
+              const owner = account.workspace?.()?.owner ?? null;
+              const uri = folder.toString();
+              let imported = await Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalAddToWorkbench', owner, uri, true)).catch(() => false);
+              if (!imported) {
+                imported = await Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalEditWorkspaceHistory', owner, 'import', [uri])).catch(() => false);
+                if (imported) await Promise.resolve(vscode.commands.executeCommand('studio.refreshProjects')).catch(() => undefined);
+              }
+              if (!imported) throw new Error(t('Could not import the selected folder into the Workbench.'));
+              await refreshResources().catch(() => undefined);
+              if (!closed) void panel.webview.postMessage({ type: 'workflow-host', workspaceFolder: {
+                version: 1, requestId: message.requestId, path: folder.fsPath,
+              } });
+            })().catch(error => {
+              if (!closed) void panel.webview.postMessage({ type: 'workflow-host', workspaceFolder: {
+                version: 1, requestId: message.requestId, error: error instanceof Error ? error.message : String(error),
+              } });
+            });
           }, error => {
             if (!closed) void panel.webview.postMessage({ type: 'workflow-host', workspaceFolder: {
               version: 1, requestId: message.requestId, error: error instanceof Error ? error.message : String(error),

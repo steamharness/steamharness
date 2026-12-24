@@ -492,6 +492,7 @@
   "Generated file": "生成文件",
   "Hide password": "隐藏密码",
   "Import Project": "导入项目",
+  "Could not import the selected folder into the Workbench.": "无法将所选文件夹导入工作台。",
   "Incorrect email or password.": "邮箱或密码不正确。",
   "Information": "信息",
   "Input": "输入",
