@@ -493,6 +493,7 @@
   "Hide password": "Hide password",
   "Import Project": "Import Project",
   "Could not import the selected folder into the Workbench.": "Could not import the selected folder into the Workbench.",
+  "The conversation folder is already fixed. Start a new conversation to choose another folder.": "The conversation folder is already fixed. Start a new conversation to choose another folder.",
   "Incorrect email or password.": "Incorrect email or password.",
   "Information": "Information",
   "Input": "Input",
