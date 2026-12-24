@@ -26,8 +26,8 @@ const devServerNode = steamharness.createProcessNode<DevServerInput>({
   persistent: true,
 });
 
-const devServerWorkflow = steamharness.defineProject({
-  name: 'dev-server-workflow',
+const devServerProject = steamharness.defineProject({
+  name: 'dev-server',
   async run(input: DevServerInput, context) {
     const { output } = await steamharness.runStreamNode(devServerNode, input, context);
     return output ?? steamharness.createOutputPayload({ items: [] });
@@ -42,7 +42,7 @@ export const executor = steamharness.defineExecutor({
       id: 'dev',
       title: 'Start Local Web Dev Server',
       description: 'Continuously runs a local web dev server (built-in demo or custom npm run dev) with live streaming logs until stopped.',
-      workflow: devServerWorkflow,
+      workflow: devServerProject,
       params: [
         {
           name: 'port',
