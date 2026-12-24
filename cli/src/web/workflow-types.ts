@@ -516,7 +516,19 @@ export function applyOutputChunk(items: OutputItem[], value: unknown): void {
         Object.assign(item, patch);
         if (metadata !== undefined) { item.metadata = { ...item.metadata, ...metadata }; }
       }
-      if (typeof chunk.delta === 'string') { item.content = `${typeof item.content === 'string' ? item.content : ''}${chunk.delta}`; }
+      if (typeof chunk.delta === 'string') {
+        const combined = `${typeof item.content === 'string' ? item.content : ''}${chunk.delta}`;
+        const maxLength = item.metadata?.maxContentLength;
+        if (typeof maxLength === 'number' && Number.isSafeInteger(maxLength) && maxLength > 0 && combined.length > maxLength) {
+          const start = combined.length - maxLength;
+          const newline = combined.indexOf('\n', start);
+          item.content = newline >= start && newline - start <= Math.min(2048, Math.floor(maxLength / 4))
+            ? combined.slice(newline + 1)
+            : combined.slice(start);
+        } else {
+          item.content = combined;
+        }
+      }
       else if (Array.isArray(item.content) && Array.isArray(chunk.delta)) { item.content = [...item.content, ...chunk.delta]; }
       else if (item.content !== null && typeof item.content === 'object' && chunk.delta !== null && typeof chunk.delta === 'object') {
         item.content = { ...item.content, ...chunk.delta };

@@ -28,6 +28,7 @@ import type { Draft, RunRecord } from '../workflow-workspace';
 import type { AccountState } from '../workflow-auth-client';
 import { layoutProjectGraph } from '../workflow-graph';
 import { StateRevisions } from './state-revisions';
+import { extractLocalUrls, formatRunDuration, stripAnsi } from './process-log';
 
 interface State { parameterRevision?: number;
   project: Project;
@@ -52,9 +53,9 @@ app.innerHTML = `
   <aside id="project-menu" class="project-menu" aria-label="${t("Runs")}"><div class="menu-heading"><span>${t("Runs")}</span><div class="menu-actions"><button id="history-toggle" class="icon-button" aria-label="${t("Search runs")}" title="${t("Search runs")}">${iconHtml('search')}</button><button id="new" class="icon-button" aria-label="${t("New run")}" title="${t("New run")}">${iconHtml('add')}</button><button id="hide-menu" class="icon-button" aria-label="${t("Hide runs")}" title="${t("Hide runs")}">${iconHtml('chevron-left')}</button></div></div><section id="run-history"><nav id="run-list"></nav><div id="empty-history" class="no-history">${t("No runs")}</div><div id="history-paging"></div></section></aside>
   <main><div id="error" class="error" role="alert" hidden></div><div id="active-run" class="workflow-active" hidden><button id="show-active" class="workflow-active-link"></button><button id="stop-active" class="icon-button" title="${t("Stop run")}" aria-label="${t("Stop run")}">${iconHtml('debug-stop')}</button></div>
     <div id="workspace-scroll" class="workspace-scroll"><section id="entrypoints" class="workflow-entrypoints" aria-label="${t("Workflow entrypoint")}"></section>
-      <section id="run-detail" class="workflow-run" hidden><header class="run-heading"><div><h2 id="run-title"></h2><div id="run-meta"></div></div><div class="run-heading-actions"><button id="rerun" class="icon-button" title="${t("Rerun")}" aria-label="${t("Rerun")}">${iconHtml('debug-restart')}</button><button id="export-run" class="icon-button" title="${t("Export record")}" aria-label="${t("Export record")}">${iconHtml('export')}</button><button id="delete-run" class="icon-button" title="${t("Delete record")}" aria-label="${t("Delete record")}">${iconHtml('trash')}</button></div></header>
+      <section id="run-detail" class="workflow-run" hidden><header class="run-heading"><div><h2 id="run-title"></h2><div id="run-meta"></div></div><div class="run-heading-actions"><button id="stop-run" class="workflow-stop-button" title="${t("Stop run")}" aria-label="${t("Stop run")}" hidden>${iconHtml('debug-stop')}<span>${t("Stop")}</span></button><button id="rerun" class="icon-button" title="${t("Rerun")}" aria-label="${t("Rerun")}">${iconHtml('debug-restart')}</button><button id="export-run" class="icon-button" title="${t("Export record")}" aria-label="${t("Export record")}">${iconHtml('export')}</button><button id="delete-run" class="icon-button" title="${t("Delete record")}" aria-label="${t("Delete record")}">${iconHtml('trash')}</button></div></header>
       <nav class="workflow-tabs" role="tablist"><button id="tab-result" role="tab" aria-controls="result-view" aria-selected="true">${t("Result")}</button><button id="tab-flow" role="tab" aria-controls="flow-view" aria-selected="false">${t("Graph")}</button><button id="tab-logs" role="tab" aria-controls="logs-view" aria-selected="false">${t("Logs")}</button></nav><div id="run-error" class="error" hidden></div>
-      <div id="result-view" role="tabpanel" aria-labelledby="tab-result"><nav id="output-pagination" hidden></nav><div id="run-output" class="message-content"></div><div id="run-files" class="attachments"></div><div id="run-prompt"></div></div>
+      <div id="result-view" role="tabpanel" aria-labelledby="tab-result"><nav id="output-pagination" hidden></nav><div id="run-output" class="message-content"></div><section id="run-live-logs" class="process-log-card workflow-live-logs" hidden><header class="process-log-header"><span class="process-log-caption"><span id="live-logs-icon" class="process-log-icon"></span><span id="live-logs-title" class="process-log-title">${t("Live logs")}</span></span><span id="live-logs-status" class="process-log-status"></span><button id="copy-live-logs" class="icon-button" title="${t("Copy logs")}" aria-label="${t("Copy logs")}">${iconHtml('copy')}</button></header><div id="live-logs-urls" class="process-log-urls" hidden></div><pre id="live-logs-output" class="process-log-output"></pre></section><div id="run-files" class="attachments"></div><div id="run-prompt"></div></div>
       <div id="flow-view" role="tabpanel" aria-labelledby="tab-flow" hidden><div class="graph-toolbar"><button id="zoom-out" class="icon-button" title="${t("Zoom out")}" aria-label="${t("Zoom out")}">${iconHtml('zoom-out')}</button><span id="graph-scale">100%</span><button id="zoom-in" class="icon-button" title="${t("Zoom in")}" aria-label="${t("Zoom in")}">${iconHtml('zoom-in')}</button><button id="fit-graph" class="icon-button" title="${t("Fit graph")}" aria-label="${t("Fit graph")}">${iconHtml('screen-full')}</button></div><div id="graph-viewport"><div id="graph-size"><div id="graph-surface"></div></div></div><div id="graph-diagnostics"></div></div>
       <pre id="logs-view" role="tabpanel" aria-labelledby="tab-logs" hidden></pre></section>
     </div>
@@ -98,8 +99,9 @@ const drafts: Record<string, Draft> = {};
 const saved = (host.getState() ?? {}) as { menuOpen?: boolean; entrypointId?: string; tab?: string };
 let menuOpen = !workbench && (saved.menuOpen ?? true), tab = 'result', scale = 1, graphWidth = 400, graphHeight = 160, graphSignature = '';
 if (workbench) document.querySelector('.toolbar-actions')!.prepend(element('new'));
-let editTimer: ReturnType<typeof setTimeout> | undefined, searchTimer: ReturnType<typeof setTimeout> | undefined;
+let editTimer: ReturnType<typeof setTimeout> | undefined, searchTimer: ReturnType<typeof setTimeout> | undefined, durationTimer: ReturnType<typeof setInterval> | undefined;
 let prompt: InputPrompt | undefined, promptKey = '';
+let renderedLogsText = '', renderedLiveLogsText = '', renderedLiveLogsIcon = '', renderedLiveLogsUrls = '';
 const narrow = matchMedia('(max-width: 680px)'), dialogs = new ConversationTools({
   path: target => post({ type: 'open-path', ...target }),
   checkPaths: host.checkOutputPaths,
@@ -122,10 +124,14 @@ const output = new ConversationOutput(element('run-output'), {
 });
 let outputPage: WorkflowOutputPage | undefined;
 const outputFollow = new OutputFollow(element('workspace-scroll'), element('run-detail'), element<HTMLButtonElement>('follow-output'));
+const syncOutputFollow = (): void => {
+  const runId = state?.run?.id ?? '';
+  outputFollow.setScope(runId, !!runId && (tab === 'logs' || (outputPager.followingLatest && tab === 'result')));
+};
 const outputPager = new WorkflowOutputPager(element('output-pagination'), {
   request: input => post({ type: 'workflow-output-page', ...input }),
   render: page => { outputPage = page; renderRun(); },
-  followChanged: following => { outputFollow.setScope(state?.run?.id ?? '', following && tab === 'result'); if (following) outputFollow.resume(); },
+  followChanged: following => { syncOutputFollow(); if (following) outputFollow.resume(); },
 });
 const parameters = () => state ? projectParameters(state.project, entrypointId) : { fields: [] };
 const draft = (): Draft => drafts[entrypointId ?? ''] ??= { scopeId: '', values: {}, rawArgs: '[]', inputMode: 'form', policies: {} };
@@ -237,6 +243,9 @@ function controls(): void {
   if (workbench) element<HTMLButtonElement>('new').disabled = !historyReady || !connected || submitting;
   element<HTMLButtonElement>('run').disabled = disabled() || resolving;
   element<HTMLButtonElement>('rerun').disabled = disabled();
+  const runStoppable = !!state?.run && (state.run.status === 'running' || state.run.status === 'waiting_for_input') && (!state.occupiedId || state.run.id === state.occupiedId);
+  element('stop-run').hidden = !runStoppable;
+  element<HTMLButtonElement>('stop-run').disabled = !connected;
   element<HTMLButtonElement>('delete-run').disabled = !connected || state?.run?.id === state?.occupiedId;
   element<HTMLButtonElement>('stop-active').disabled = !connected;
   element<HTMLButtonElement>('refresh-params').disabled = disabled() || resolving;
@@ -262,11 +271,15 @@ function renderHistory(reveal: boolean): void {
   histories.render(element('search-results'), histories.visible(runs, true), run?.id);
   element('search-more').hidden = !history.hasMore;
 }
+function applyTabVisibility(): void {
+  syncOutputFollow();
+  for (const name of ['result', 'flow', 'logs']) { element(`${name}-view`).hidden = tab !== name; element(`tab-${name}`).setAttribute('aria-selected', String(tab === name)); }
+  if (tab === 'flow') { renderGraph(); }
+}
 function changeTab(value: string): void {
   tab = value;
-  outputFollow.setScope(state?.run?.id ?? '', outputPager.followingLatest && tab === 'result');
-  for (const name of ['result', 'flow', 'logs']) { element(`${name}-view`).hidden = tab !== name; element(`tab-${name}`).setAttribute('aria-selected', String(tab === name)); }
-  if (value === 'flow') { renderGraph(); } persist();
+  applyTabVisibility();
+  persist();
 }
 function renderGraph(): void {
   if (!state?.run || tab !== 'flow') { return; }
@@ -297,24 +310,84 @@ function zoom(value: number): void {
   element('graph-size').style.width = `${graphWidth * scale}px`; element('graph-size').style.height = `${graphHeight * scale}px`; element('graph-scale').textContent = `${Math.round(scale * 100)}%`;
 }
 function fitGraph(): void { zoom(Math.min(1, (element('graph-viewport').clientWidth - 16) / graphWidth, (element('graph-viewport').clientHeight - 16) / graphHeight)); }
+function renderRunMeta(run: RunRecord): void {
+  const usage = run.tokenUsage?.display ? run.tokenUsage.run : undefined;
+  const tokens = usage && (usage.totalTokens ?? (Number(usage.inputTokens ?? 0) + Number(usage.outputTokens ?? 0)));
+  const duration = run.status === 'running'
+    ? formatRunDuration(Date.now() - run.createdAt, true)
+    : run.durationMs === undefined ? '' : formatRunDuration(run.durationMs);
+  element('run-meta').textContent = [statusLabels[run.status] ?? run.status, new Date(run.createdAt).toLocaleString(locale()),
+    duration, tokens === undefined ? '' : `${tokens} tokens`].filter(Boolean).join(' \u00b7 ');
+}
+function syncDurationTimer(run?: RunRecord): void {
+  if (run?.status === 'running') {
+    if (!durationTimer) {
+      durationTimer = setInterval(() => {
+        if (state?.run?.status === 'running') renderRunMeta(state.run);
+        else syncDurationTimer(undefined);
+      }, 1_000);
+    }
+  } else if (durationTimer) {
+    clearInterval(durationTimer);
+    durationTimer = undefined;
+  }
+}
+function renderLiveLogs(run: RunRecord, cleanedLogs: string, hasStructuredOutput: boolean): boolean {
+  const panel = element('run-live-logs');
+  const visible = cleanedLogs.length > 0 && (run.status === 'running' || !hasStructuredOutput);
+  panel.hidden = !visible;
+  if (!visible) return false;
+  const statusKey = run.status === 'running' ? 'running' : run.status === 'failed' || run.status === 'timed_out' ? 'failed'
+    : run.status === 'aborted' || run.status === 'interrupted' ? 'stopped' : 'success';
+  panel.dataset.status = statusKey;
+  panel.setAttribute('aria-busy', String(run.status === 'running'));
+  const iconName = statusKey === 'running' ? 'loading' : statusKey === 'failed' ? 'error' : statusKey === 'stopped' ? 'debug-stop' : 'pass';
+  if (iconName !== renderedLiveLogsIcon) {
+    renderedLiveLogsIcon = iconName;
+    element('live-logs-icon').innerHTML = iconHtml(iconName);
+  }
+  element('live-logs-status').textContent = statusLabels[run.status] ?? run.status;
+  if (cleanedLogs !== renderedLiveLogsText) {
+    renderedLiveLogsText = cleanedLogs;
+    element('live-logs-output').textContent = cleanedLogs;
+  }
+  const urls = extractLocalUrls(cleanedLogs);
+  const urlsSignature = JSON.stringify(urls);
+  if (urlsSignature !== renderedLiveLogsUrls) {
+    renderedLiveLogsUrls = urlsSignature;
+    const urlsRow = element('live-logs-urls');
+    urlsRow.hidden = urls.length === 0;
+    urlsRow.replaceChildren(...urls.map(url => {
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'process-log-url';
+      link.title = t('Open {0}', url);
+      link.innerHTML = `${iconHtml('globe')}<span>${escapeHtml(url)}</span>`;
+      link.onclick = () => post({ type: 'open-url', url });
+      return link;
+    }));
+  }
+  return true;
+}
 function renderRun(): void {
   const run = state?.run;
   element('run-detail').hidden = !run;
-  if (!run) { outputFollow.setScope('', false); outputPager.update('', 0, 0); outputPage = undefined; if (renderedRun) { fields.close(); } renderedRun = ''; controls(); return; }
-  if (renderedRun !== run.id) { outputPage = undefined; renderedRun = run.id; tab = 'result'; graphSignature = ''; prompt = undefined; promptKey = ''; element('run-prompt').replaceChildren(); }
+  syncDurationTimer(run);
+  if (!run) { outputFollow.setScope('', false); outputPager.update('', 0, 0); outputPage = undefined; if (renderedRun) { fields.close(); } renderedRun = ''; renderedLogsText = ''; renderedLiveLogsText = ''; renderedLiveLogsUrls = ''; controls(); return; }
+  if (renderedRun !== run.id) { outputPage = undefined; renderedRun = run.id; tab = 'result'; graphSignature = ''; prompt = undefined; promptKey = ''; renderedLogsText = ''; renderedLiveLogsText = ''; renderedLiveLogsIcon = ''; renderedLiveLogsUrls = ''; element('run-prompt').replaceChildren(); }
   element('run-title').textContent = run.title;
-  const usage = run.tokenUsage?.display ? run.tokenUsage.run : undefined;
-  const tokens = usage && (usage.totalTokens ?? (Number(usage.inputTokens ?? 0) + Number(usage.outputTokens ?? 0)));
-  element('run-meta').textContent = [statusLabels[run.status] ?? run.status, new Date(run.createdAt).toLocaleString(locale()),
-    run.durationMs === undefined ? '' : `${(run.durationMs / 1000).toFixed(1)}s`, tokens === undefined ? '' : `${tokens} tokens`].filter(Boolean).join(' \u00b7 ');
+  renderRunMeta(run);
   renderRequestError(element('run-error'), run.error);
-  outputFollow.setScope(run.id, outputPager.followingLatest && tab === 'result');
+  syncOutputFollow();
   outputPager.update(run.id, run.outputSummary?.total ?? run.items.length, run.outputSummary?.revision ?? run.updatedAt);
-  outputFollow.setScope(run.id, outputPager.followingLatest && tab === 'result');
+  syncOutputFollow();
   const page = outputPage?.runId === run.id ? outputPage : undefined;
   const files = page?.files ?? run.files;
   const items = page?.items ?? [];
-  element('run-output').hidden = !page && (run.outputSummary?.total ?? 0) > 0;
+  const hasStructuredOutput = (run.outputSummary?.total ?? items.length) > 0 || run.report?.result?.data !== undefined;
+  const cleanedLogs = stripAnsi(run.logs || '');
+  const showingLiveLogs = renderLiveLogs(run, cleanedLogs, hasStructuredOutput);
+  element('run-output').hidden = (!page && (run.outputSummary?.total ?? 0) > 0) || (showingLiveLogs && !hasStructuredOutput);
   output.update({ id: run.id, role: 'assistant', content: (run.outputSummary?.total ?? 0) || run.report?.result?.data === undefined ? '' : JSON.stringify(run.report.result.data, null, 2),
     items, status: run.status, pendingInput: run.pendingInput, resolvedInputs: run.resolvedInputs, submittingInput: run.submittingInput,
     events: run.events, timers: run.timers }, state!.project.id, state!.project.entryId, run.scopeId, files, 'local');
@@ -335,7 +408,16 @@ function renderRun(): void {
       }); element('run-prompt').append(prompt.root);
     }
   }
-  element('logs-view').textContent = run.logs || t("No logs"); changeTab(tab); controls();
+  const processLogs = !cleanedLogs
+    ? items.filter(item => item.metadata?.kind === 'process-log' && typeof item.content === 'string' && item.content)
+      .map(item => stripAnsi(String(item.content))).join('\n\n')
+    : '';
+  const nextLogs = cleanedLogs || processLogs || t("No logs");
+  if (nextLogs !== renderedLogsText) {
+    renderedLogsText = nextLogs;
+    element('logs-view').textContent = nextLogs;
+  }
+  applyTabVisibility(); controls();
 }
 function applyState(next: State): void {
   const previous = state;
@@ -373,6 +455,8 @@ function newRun(): void {
 element('new').onclick = newRun;
 element('show-active').onclick = () => post({ type: 'workflow-select', id: state?.occupiedId });
 element('stop-active').onclick = () => post({ type: 'workflow-stop' });
+element('stop-run').onclick = () => post({ type: 'workflow-stop' });
+element('copy-live-logs').onclick = () => { if (renderedLiveLogsText) host.postMessage({ type: 'copy', text: renderedLiveLogsText }); };
 element('search-more').onclick = () => post({ type: 'workflow-history', query: state?.history.query, more: true });
 element('history-toggle').onclick = () => { element<HTMLDialogElement>('history-dialog').showModal(); element<HTMLInputElement>('search-history').focus(); };
 element('close-history').onclick = () => element<HTMLDialogElement>('history-dialog').close();

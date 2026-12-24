@@ -44,10 +44,61 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
   const builtWorker = path.join(root, 'dist/web/worker.mjs');
   const worker = existsSync(builtWorker) ? builtWorker : path.join(root, 'src/web/worker.mjs');
   const children = new Set<ChildProcess>();
+  const detachedChildren = new Set<ChildProcess>();
+  const cancelledChildren = new WeakSet<ChildProcess>();
   const active = new Map<string, ChildProcess>();
   const controls = new Map<string, (command: AgentSessionCommand, scopeId: string, attachments?: unknown[]) => Promise<AgentSessionReceipt>>();
   const runCancellation = new Map<string, AbortController>();
   let disposed = false;
+  const terminateWorkerTree = (child: ChildProcess, signal: 'SIGTERM' | 'SIGKILL', includeGroup: boolean) => {
+    const pid = child.pid;
+    if (!pid) {
+      try { child.kill(signal); } catch {}
+      return;
+    }
+    if (process.platform === 'win32') {
+      if (signal === 'SIGKILL') {
+        const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        killer.on('error', () => undefined);
+      }
+      try { child.kill(signal); } catch {}
+      return;
+    }
+    if (includeGroup) {
+      try { process.kill(-pid, signal); return; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
+      }
+    }
+    try { child.kill(signal); } catch {}
+  };
+  const cancelWorker = (child: ChildProcess) => {
+    cancelledChildren.add(child);
+    const grouped = detachedChildren.has(child);
+    if (child.connected) {
+      try { child.send({ type: 'cancel' }, () => undefined); } catch {}
+    }
+    if (process.platform === 'win32') {
+      const softTimer = setTimeout(() => {
+        if (children.has(child)) terminateWorkerTree(child, 'SIGKILL', grouped);
+      }, child.connected ? 1_500 : 0);
+      softTimer.unref();
+      child.once('close', () => clearTimeout(softTimer));
+      return;
+    }
+    terminateWorkerTree(child, 'SIGTERM', grouped);
+    const forceTimer = setTimeout(() => {
+      if (children.has(child)) terminateWorkerTree(child, 'SIGKILL', grouped);
+    }, 5_000);
+    forceTimer.unref();
+    child.once('close', () => clearTimeout(forceTimer));
+  };
+  const cleanupDetachedOnExit = () => {
+    for (const child of detachedChildren) {
+      if (child.pid) terminateWorkerTree(child, 'SIGKILL', true);
+    }
+  };
+  process.once('exit', cleanupDetachedOnExit);
   const configurationStores = new Map<string, ReturnType<typeof createLocalProjectConfigurationStore>>();
   const configurations = (entryId = options.entryId) => {
     const key = entryId ?? "default";
@@ -95,8 +146,10 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     }
     env.STEAMHARNESS_LOCAL_ACCOUNT_KEY = options.accountKey ?? 'local';
     env.STEAMHARNESS_PROJECT_WORKDIR = cwd;
-    const child = spawn(process.execPath, [worker], { cwd: childProcessWorkingDirectory(cwd), env, shell: false, stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });
+    const detached = request.method === 'run' && process.platform !== 'win32';
+    const child = spawn(process.execPath, [worker], { cwd: childProcessWorkingDirectory(cwd), env, shell: false, detached, stdio: ['pipe', 'pipe', 'pipe', 'ipc'], windowsHide: true });
     children.add(child);
+    if (detached) detachedChildren.add(child);
     if (request.method === 'run') { active.set(String(request.runId), child); }
     const pending = new Map<string, { resolve(value: AgentSessionReceipt): void; reject(error: Error): void }>();
     if (request.method === 'run') controls.set(String(request.runId), (command, scopeId, attachments) => new Promise((resolve, reject) => {
@@ -149,11 +202,33 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     const forcedExit = request.method === 'run' ? undefined : setTimeout(() => child.kill('SIGKILL'), requestTimeout + 5_000);
     child.stdout!.setEncoding('utf8'); child.stderr!.setEncoding('utf8');
     const redactStderr = createSecretStreamRedactor(secrets);
+    const redactStdout = createSecretStreamRedactor(secrets);
+    const appendRuntimeLog = (text: string) => {
+      if (!text) return;
+      stderr = (stderr + text).slice(-200_000);
+      onEvent?.({ type: 'runtime_log', text, runId: request.runId });
+    };
     const emitStderr = (chunk: string, final = false) => {
       const text = String(redactProjectData(redactStderr(chunk, final), secrets));
-      if (!text) return;
-      stderr = (stderr + text).slice(-100_000);
-      onEvent?.({ type: 'runtime_log', text, runId: request.runId });
+      appendRuntimeLog(text);
+    };
+    const emitStdout = (chunk: string, final = false) => {
+      const text = String(redactProjectData(redactStdout(chunk, final), secrets));
+      appendRuntimeLog(text);
+    };
+    const PROTOCOL_PREFIX = '__STEAMHARNESS_WEB__';
+    const parseProtocolFrame = (payload: string): boolean => {
+      try {
+        const message = redactProjectData(JSON.parse(payload), secrets, false) as { kind: string; value: T & Record<string, unknown>; error?: string; code?: string; metadata?: Record<string, unknown> };
+        if (!message || typeof message !== 'object' || !['event', 'model-request', 'result', 'error'].includes(message.kind)) return false;
+        if (message.kind === 'event') { onEvent?.(message.value); }
+        if (message.kind === 'model-request') { onModelRequest?.(message.value as unknown as LLMBotModelRequestSnapshot); }
+        if (message.kind === 'result') { result = message.value; }
+        if (message.kind === 'error') { failure = message.error; failureMetadata = message.metadata; failureCode = typeof message.code === 'string' ? message.code : undefined; }
+        return true;
+      } catch {
+        return false;
+      }
     };
     child.stderr!.on('data', (chunk: string) => emitStderr(chunk));
     child.stdout!.on('data', (chunk: string) => {
@@ -161,25 +236,46 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
       let newline: number;
       while ((newline = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
-        if (!line.startsWith('__STEAMHARNESS_WEB__')) { continue; }
-        try {
-          const message = redactProjectData(JSON.parse(line.slice('__STEAMHARNESS_WEB__'.length)), secrets, false) as { kind: string; value: T & Record<string, unknown>; error?: string; code?: string; metadata?: Record<string, unknown> };
-          if (message.kind === 'event') { onEvent?.(message.value); }
-          if (message.kind === 'model-request') { onModelRequest?.(message.value as unknown as LLMBotModelRequestSnapshot); }
-          if (message.kind === 'result') { result = message.value; }
-          if (message.kind === 'error') { failure = message.error; failureMetadata = message.metadata; failureCode = typeof message.code === 'string' ? message.code : undefined; }
-        } catch { failure = 'Invalid workflow runtime response.'; }
+        if (line.startsWith(PROTOCOL_PREFIX)) {
+          if (!parseProtocolFrame(line.slice(PROTOCOL_PREFIX.length))) { failure = 'Invalid workflow runtime response.'; }
+          continue;
+        }
+        const marker = line.indexOf(PROTOCOL_PREFIX);
+        if (marker > 0 && parseProtocolFrame(line.slice(marker + PROTOCOL_PREFIX.length))) {
+          if (request.method === 'run') emitStdout(`${line.slice(0, marker)}\n`);
+          continue;
+        }
+        if (request.method === 'run') emitStdout(`${line}\n`);
+      }
+      if (request.method === 'run' && buffer.length > 4096 && !buffer.includes(PROTOCOL_PREFIX)) {
+        const keep = PROTOCOL_PREFIX.length;
+        emitStdout(buffer.slice(0, -keep));
+        buffer = buffer.slice(-keep);
       }
     });
     const cleanup = () => {
-      clearTimeout(timeout); clearTimeout(forcedExit); children.delete(child);
+      clearTimeout(timeout); clearTimeout(forcedExit); children.delete(child); detachedChildren.delete(child);
       if (active.get(String(request.runId)) === child) { active.delete(String(request.runId)); controls.delete(String(request.runId)); }
       for (const waiter of pending.values()) waiter.reject(Object.assign(new Error('The agent owner disconnected.'), { code: 'STEAMHARNESS_WORKER_INTERRUPTED' }));
       pending.clear();
     };
     child.once('error', (error) => { cleanup(); reject(error); });
     child.once('close', (code, signal) => {
+      if (buffer) {
+        if (buffer.startsWith(PROTOCOL_PREFIX)) {
+          if (!parseProtocolFrame(buffer.slice(PROTOCOL_PREFIX.length))) { failure = 'Invalid workflow runtime response.'; }
+        } else if (request.method === 'run') {
+          emitStdout(buffer);
+        }
+        buffer = '';
+      }
+      emitStdout('', true);
       emitStderr('', true);
+      if (detached && child.pid && (cancelledChildren.has(child) || disposed)) {
+        terminateWorkerTree(child, 'SIGTERM', true);
+        const strayTimer = setTimeout(() => terminateWorkerTree(child, 'SIGKILL', true), 300);
+        strayTimer.unref();
+      }
       cleanup();
       if (failure) { reject(Object.assign(new Error(failure), { code: failureCode, metadata: failureMetadata })); }
       else if (result !== undefined) { if (request.method === 'run') { (result as Report).logs = String(redactProjectData(stderr, secrets)); } resolve(result); }
@@ -210,11 +306,12 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     }
   };
   const suspendWorker = (child: ChildProcess) => {
+    const grouped = detachedChildren.has(child);
     // Let the worker close IPC after parking. Closing both ends concurrently
     // can leave ChildProcess's close event pending.
-    if (child.connected) child.send({ type: 'shutdown' }, error => { if (error) child.kill('SIGTERM'); });
-    else child.kill('SIGTERM');
-    const timer = setTimeout(() => { if (children.has(child)) child.kill('SIGKILL'); }, 5_000); timer.unref();
+    if (child.connected) child.send({ type: 'shutdown' }, error => { if (error) terminateWorkerTree(child, 'SIGTERM', grouped); });
+    else terminateWorkerTree(child, 'SIGTERM', grouped);
+    const timer = setTimeout(() => { if (children.has(child)) terminateWorkerTree(child, 'SIGKILL', grouped); }, 5_000); timer.unref();
     child.once('close', () => clearTimeout(timer));
   };
   return {
@@ -241,7 +338,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
       const { abortSignal, ...serializable } = request;
       const stop = () => { cancellation.abort(abortSignal?.reason);
         const child = active.get(runId);
-        if (child) { child.kill('SIGTERM'); const timer = setTimeout(() => { if (children.has(child)) child.kill('SIGKILL'); }, 5_000); timer.unref(); }
+        if (child) cancelWorker(child);
       };
       abortSignal?.addEventListener('abort', stop, { once: true });
       try {
@@ -261,7 +358,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     cancel: (runId) => {
       for (const cancellation of runId ? [runCancellation.get(runId)] : runCancellation.values()) cancellation?.abort(new Error('Stopped.'));
       const running = runId ? [active.get(runId)].filter((child): child is ChildProcess => !!child) : [...active.values()];
-      for (const child of running) { child.kill('SIGTERM'); const timer = setTimeout(() => { if (children.has(child)) { child.kill('SIGKILL'); } }, 5_000); timer.unref(); }
+      for (const child of running) cancelWorker(child);
     },
     suspend: runId => {
       const child = active.get(runId);
@@ -270,6 +367,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      process.off('exit', cleanupDetachedOnExit);
       for (const cancellation of runCancellation.values()) cancellation.abort(new Error('Web runtime has stopped.'));
       for (const child of children) suspendWorker(child);
     },

@@ -27,6 +27,7 @@ export class Controller {
   private outputWrites: Promise<void> = Promise.resolve();
   private outputFailure?: Error;
   private eventSave?: ReturnType<typeof setTimeout>;
+  private eventSaveUrgent = false;
 
   constructor(readonly project: Project, private readonly runtime: Runtime, saved: Partial<WorkspaceContract>, private readonly options: Options, observing = false) {
     this.workspace = { version: 1, runs: [], drafts: {}, ...saved };
@@ -62,12 +63,18 @@ export class Controller {
     await this.options.save(JSON.parse(JSON.stringify({ ...this.workspace, runs: this.runs.map(({ submittingInput: _, ...record }) => record) }, userSettingsJsonReplacer)));
   }
   private changed(): void { if (!this.disposed) { this.options.changed(); } }
-  private scheduleSave(): void {
-    if (this.eventSave) { return; }
+  private scheduleSave(delayMs = 100): void {
+    const urgent = delayMs <= 100;
+    if (this.eventSave) {
+      if (!urgent || this.eventSaveUrgent) { return; }
+      clearTimeout(this.eventSave);
+    }
+    this.eventSaveUrgent = urgent;
     this.eventSave = setTimeout(() => {
       this.eventSave = undefined;
+      this.eventSaveUrgent = false;
       void this.persist().catch(error => this.options.log(String(error)));
-    }, 100);
+    }, delayMs);
   }
   async select(id?: string, persist = true): Promise<void> {
     if (id && !this.runs.some(record => record.id === id)) { throw new Error('Run no longer exists.'); }
@@ -174,6 +181,55 @@ export class Controller {
         await this.persist();
       }
       if (task.cancelled || this.disposed) { throw new Error('Stopped.'); }
+      const pendingJournalEvents: Record<string, unknown>[] = [];
+      let journalFlushing = false;
+      const flushJournal = (): void => {
+        if (journalFlushing || !pendingJournalEvents.length || !this.options.journal) return;
+        journalFlushing = true;
+        this.outputWrites = this.outputWrites.then(async () => {
+          try {
+            while (pendingJournalEvents.length) {
+              if (this.outputFailure) { pendingJournalEvents.length = 0; return; }
+              const batch = pendingJournalEvents.splice(0, pendingJournalEvents.length);
+              record.outputSummary = await this.options.journal!.append(record.id, { events: batch });
+              this.changed(); this.scheduleSave();
+            }
+          } catch (error) {
+            pendingJournalEvents.length = 0;
+            this.outputFailure = error instanceof Error ? error : new Error(String(error));
+            this.runtime.cancel(record.id);
+          } finally {
+            journalFlushing = false;
+          }
+        });
+      };
+      const queueJournalEvent = (event: Record<string, unknown>): void => {
+        const previous = pendingJournalEvents.at(-1);
+        const prevChunk = previous?.type === 'node_chunk' ? previous.chunk as { type?: string; itemId?: string; delta?: unknown; item?: Record<string, unknown> } | undefined : undefined;
+        const nextChunk = event.type === 'node_chunk' ? event.chunk as { type?: string; itemId?: string; delta?: unknown; item?: Record<string, unknown> } | undefined : undefined;
+        if (prevChunk?.type === 'output_item_delta' && nextChunk?.type === 'output_item_delta'
+          && typeof prevChunk.itemId === 'string' && prevChunk.itemId === nextChunk.itemId
+          && typeof prevChunk.delta === 'string' && typeof nextChunk.delta === 'string') {
+          const mergedItem = prevChunk.item || nextChunk.item ? {
+            ...prevChunk.item,
+            ...nextChunk.item,
+            ...(prevChunk.item?.metadata || nextChunk.item?.metadata
+              ? { metadata: { ...(prevChunk.item?.metadata as object), ...(nextChunk.item?.metadata as object) } }
+              : {}),
+          } : undefined;
+          pendingJournalEvents[pendingJournalEvents.length - 1] = {
+            ...event,
+            chunk: {
+              ...nextChunk,
+              delta: `${prevChunk.delta}${nextChunk.delta}`,
+              ...(mergedItem ? { item: mergedItem } : {}),
+            },
+          };
+        } else {
+          pendingJournalEvents.push(event);
+        }
+        flushJournal();
+      };
       const result = await this.runtime.run({
         project: this.project, conversationId: record.scopeId, args: record.args, entrypointId: record.entrypointId,
         runId: record.id, toolPermissionPolicies: record.policies,
@@ -182,17 +238,19 @@ export class Controller {
         resumeAfterRequestId: record.submittingInput?.requestId,
       }, event => {
         if (task.cancelled || this.disposed || this.task !== task) { return; }
+        if (event.type === 'runtime_log') {
+          if (typeof event.text === 'string' && event.text) {
+            record.logs = (record.logs + event.text).slice(-200_000);
+            record.updatedAt = Date.now();
+            this.changed();
+            this.scheduleSave(1_000);
+          }
+          return;
+        }
         record.events.push(event);
         if (this.options.journal) {
           record.events = record.events.slice(-100);
-          this.outputWrites = this.outputWrites.then(async () => {
-            if (this.outputFailure) return;
-            record.outputSummary = await this.options.journal!.append(record.id, { events: [event] });
-            this.changed(); this.scheduleSave();
-          }).catch(error => {
-            this.outputFailure = error instanceof Error ? error : new Error(String(error));
-            this.runtime.cancel(record.id);
-          });
+          queueJournalEvent(event);
         }
         if (event.type === 'node_chunk') { applyOutputChunk(record.items, event.chunk); if (this.options.journal) record.items = record.items.slice(-100); }
         if (event.type === 'node_started' || event.type === 'node_finished') {
@@ -200,7 +258,6 @@ export class Controller {
           const node = { ...(index >= 0 ? record.nodes[index] : {}), ...event, name: event.nodeName, status: event.status ?? 'running' };
           if (index >= 0) { record.nodes[index] = node; } else { record.nodes.push(node); }
         }
-        if (event.type === 'runtime_log' && typeof event.text === 'string') { record.logs = (record.logs + event.text).slice(-100_000); }
         if (event.type === 'user_input_requested') { record.pendingInput = event as unknown as RunRecord['pendingInput']; }
         if (event.type === 'user_input_resolved') {
           this.confirmInput(record, event as unknown as ResolvedInput);
@@ -260,7 +317,7 @@ export class Controller {
       delete record.submittingInput;
       if (!record.pendingInput || this.disposed) { delete this.workspace.occupiedId; }
       if (record.status !== 'running') { this.clearTimers(record); }
-      clearTimeout(this.eventSave); this.eventSave = undefined;
+      clearTimeout(this.eventSave); this.eventSave = undefined; this.eventSaveUrgent = false;
       record.updatedAt = Date.now(); this.task = undefined; this.changed(); await this.persist();
     }
   }
@@ -365,7 +422,7 @@ export class Controller {
   }
   async idle(): Promise<void> { if (this.task) { await this.task.finished; } }
   dispose(): void {
-    this.disposed = true; clearTimeout(this.eventSave);
+    this.disposed = true; clearTimeout(this.eventSave); this.eventSave = undefined; this.eventSaveUrgent = false;
     if (this.task) { this.task.cancelled = true; this.runtime.cancel(this.task.record.id); }
     else if (this.occupied) { this.occupied.status = 'interrupted'; this.occupied.error = 'Host closed.'; this.clearTimers(this.occupied); delete this.workspace.occupiedId; }
   }

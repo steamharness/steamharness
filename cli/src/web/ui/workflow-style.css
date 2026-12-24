@@ -38,7 +38,12 @@
 .run-heading > div:first-child { min-width: 0; }
 .run-heading h2 { font-size: 16px; margin: 0 0 8px; overflow-wrap: anywhere; }
 #run-meta { color: var(--muted); font-size: 11px; line-height: 1.6; }
-.run-heading-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.run-heading-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.workflow-stop-button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 1px solid var(--vscode-errorForeground); border-radius: var(--control-radius); background: transparent; color: var(--vscode-errorForeground); font-size: 12px; font-weight: 500; cursor: pointer; }
+.workflow-stop-button[hidden] { display: none; }
+.workflow-stop-button:hover:not(:disabled) { background: color-mix(in srgb, var(--vscode-errorForeground) 12%, transparent); }
+.workflow-stop-button:disabled { opacity: 0.5; cursor: default; }
+.workflow-live-logs { margin-top: 8px; }
 #delete-run:hover:not(:disabled) { color: var(--vscode-errorForeground); }
 .workflow-tabs { margin-bottom: 18px; overflow-x: auto; }
 .workflow-app main > .error { padding: 8px 16px 0; }

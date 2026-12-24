@@ -94,7 +94,8 @@ process.on('message', message => {
     waiting?.finish(message.error ? new Error(message.error) : undefined, message.value);
     return;
   }
-  if (message?.type === 'shutdown') disconnectOwner();
+  if (message?.type === 'cancel') shutdown(false);
+  else if (message?.type === 'shutdown') disconnectOwner();
   else if (message?.type === 'agent-control') {
     if (handleAgentControl) dispatchAgentControl(message);
     else pendingAgentControls.push(message);

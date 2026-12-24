@@ -7,7 +7,8 @@ const fileOptions = vi.hoisted(() => ({ current: undefined as { pasteFile(name: 
 vi.mock('../web/ui/aggregate', () => ({ mountAggregateToolbar: () => ({ update() {} }) }));
 vi.mock('../web/ui/host', () => ({ acquireProjectHost: () => host }));
 vi.mock('../web/ui/workflow-fields', () => ({ Fields: class { constructor(_root: unknown, _actions: unknown, options: { pasteFile(name: string): void }) { fileOptions.current = options; } close() {} render() {} update() {} } }));
-vi.mock('../web/ui/output-follow', () => ({ OutputFollow: class { setScope() {} resume() {} dispose() {} } }));
+const follow = vi.hoisted(() => ({ setScope: vi.fn(), resume: vi.fn(), dispose: vi.fn() }));
+vi.mock('../web/ui/output-follow', () => ({ OutputFollow: class { setScope = follow.setScope; resume = follow.resume; dispose = follow.dispose; } }));
 vi.mock('../web/ui/conversation-output', () => ({ ConversationOutput: class { update() {} } }));
 vi.mock('../web/ui/conversation-tools', () => ({ ConversationTools: class { closeUsage() {} close() {} skillsResult() {} } }));
 vi.mock('../web/ui/project-configurations', () => ({ projectConfigurationsButton: () => '', mountProjectConfigurations: () => {} }));
@@ -340,5 +341,48 @@ describe('Workflow history indicators', () => {
     expect(element('running-count').hidden).toBe(false); expect(element('running-count').lastElementChild!.textContent).toBe('1');
     emit({ ...previousState, occupiedRun: record('waiting_for_input') }); expect(element('running-count').hidden).toBe(true);
     emit(previousState); expect(element('running-count').hidden).toBe(true);
+  });
+
+  it('streams live logs directly in the Result view, detects clickable URLs, follows Logs tab, and exposes a Stop button', async () => {
+    const { element, emit, request } = await fixture();
+    const active = {
+      ...record('running'),
+      logs: '\u001b[32mVITE v6 ready\u001b[0m\n  ➜  Local: http://localhost:5173/\n',
+    };
+    emit({ ...state(active), occupiedId: active.id, occupiedRun: active, running: true, runningCount: 1 });
+
+    expect(element('stop-run').hidden).toBe(false);
+    expect(element('run-live-logs').hidden).toBe(false);
+    expect(element('run-live-logs').dataset.status).toBe('running');
+    expect(element('live-logs-output').textContent).toBe('VITE v6 ready\n  ➜  Local: http://localhost:5173/\n');
+    expect(element('live-logs-urls').hidden).toBe(false);
+    expect(element('live-logs-urls').children).toHaveLength(1);
+
+    element('live-logs-urls').children[0].click();
+    expect(request('open-url')).toMatchObject({ url: 'http://localhost:5173/' });
+
+    const wrapper = element('run-list').children[0];
+    const row = wrapper.firstElementChild!;
+    const spinner = row.children[1].firstElementChild;
+    expect(spinner.className).toContain('codicon-loading');
+
+    const updated = { ...active, logs: `${active.logs}HMR update /src/App.tsx\n` };
+    emit({ ...state(updated), occupiedId: updated.id, occupiedRun: updated, running: true, runningCount: 1 });
+    expect(element('live-logs-output').textContent).toContain('HMR update /src/App.tsx');
+    expect(row.children[1].firstElementChild).toBe(spinner);
+
+    follow.setScope.mockClear();
+    element('tab-logs').click();
+    expect(follow.setScope).toHaveBeenLastCalledWith(updated.id, true);
+
+    element('stop-run').click();
+    expect(request('workflow-stop')).toMatchObject({ type: 'workflow-stop' });
+
+    const stopped = { ...updated, status: 'aborted' as const, durationMs: 4200 };
+    emit({ ...state(stopped), running: false, runningCount: 0 });
+    expect(element('stop-run').hidden).toBe(true);
+    expect(element('run-live-logs').hidden).toBe(false);
+    expect(element('run-live-logs').dataset.status).toBe('stopped');
+    expect(row.children[1].textContent).toBe('Stopped');
   });
 });

@@ -5,7 +5,7 @@ import { temporaryRuntimePersistence } from "./web-test-storage";
 import { writeProjectFixture } from '../../scripts/test-project-fixture.mjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile, symlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,7 +17,7 @@ import { createWebRuntime } from '../web/runtime';
 import { startEntryWebServer as startWebServer } from './web-test-storage';
 import { startEntryWebServer as startDiskWebServer } from '../web/server';
 import type { Project, Runtime, Report, InputRequest, ConversationSession, ParamState } from '../web/workflow-types';
-import { resolveHarnessRoot } from './harness-source';
+import { resolveHarnessRoot, resolveHarnessVersion } from './harness-source';
 
 const services: Awaited<ReturnType<typeof startWebServer>>[] = [], folders: string[] = [];
 afterEach(async () => { for (const service of services.splice(0)) { await service.close(); } for (const directory of folders.splice(0)) { await rm(directory, { force: true, recursive: true }); } vi.unstubAllEnvs(); vi.restoreAllMocks(); });
@@ -560,4 +560,171 @@ it('persists nested conversation state on the Server while preserving authored f
     expect(report.output?.items?.find(item => item.id === 'agent-answer')?.content).toBe('manifest-workflow');
     expect(await readFile(path.join(directory, 'config.json'), 'utf8')).toBe(config);
   } finally { executor.dispose(); await connection.close(); await model.close(); }
+}, 30_000);
+
+it('runs a persistent createProcessNode workflow continuously, streams logs, reports live activity, and frees the port on stop', async () => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'workflow-persistent-process-'))); folders.push(directory);
+  const dataDir = testDataDirectory(directory);
+  await mkdir(path.join(directory, 'node_modules'));
+  await symlink(await resolveHarnessRoot(), path.join(directory, 'node_modules/steamharness'), process.platform === 'win32' ? 'junction' : 'dir');
+  await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({
+    id: project.id, name: 'Persistent dev workflow', type: 'module', version: '0.1.0',
+    devDependencies: { steamharness: await resolveHarnessVersion() },
+    defaultEntry: 'main', entries: [{ entryId: 'main', name: 'Main', type: 'workflow', root: '.', entry: 'index.ts' }],
+  }));
+  const serverFile = path.join(directory, 'dev-server.mjs');
+  await writeFile(serverFile, `
+    import { createServer } from 'node:http';
+    const server = createServer((_req, res) => res.end('dev-ok'));
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      console.log('VITE ready at http://127.0.0.1:' + port);
+      setInterval(() => console.log('hmr-log-tick'), 100);
+    });
+  `);
+  await writeFile(path.join(directory, 'index.ts'), `
+    const dev = steamharness.createProcessNode({
+      name: 'dev-server',
+      title: 'Web Dev Server',
+      command: process.execPath,
+      args: [${JSON.stringify(serverFile)}],
+      persistent: true,
+      flushIntervalMs: 20,
+      gracefulStopMs: 500,
+    });
+    const flow = steamharness.defineProject({
+      name: 'web-dev',
+      async run(input, context) {
+        const result = await steamharness.runStreamNode(dev, input, context);
+        return result.output!;
+      },
+    });
+    export const executor = steamharness.defineExecutor({
+      projectType: 'workflow',
+      defaultEntrypoint: 'dev',
+      entrypoints: [steamharness.defineEntrypoint({ id: 'dev', title: 'Start Dev Server', workflow: flow, params: [], createInput: () => ({}) })],
+    });
+  `);
+  const app = await startDiskWebServer({ projectDir: directory, dataDir }); services.push(app);
+  const token = new URL(app.url).hash.slice('#session='.length);
+  const post = (message: object) => fetch(`${app.origin}/api/message`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(message),
+  }).then(response => response.json());
+  const readState = async () => (await post({ type: 'ready' })).messages[0];
+
+  await post({ type: 'workflow-run', entrypointId: 'dev', params: {} });
+  let serverUrl = '';
+  let runId = '';
+  await vi.waitFor(async () => {
+    const current = await readState();
+    expect(current.running).toBe(true);
+    expect(current.runningCount).toBe(1);
+    expect(current.runs[0]?.status).toBe('running');
+    runId = current.run.id;
+    const page = (await post({ type: 'workflow-output-page', runId, requestId: 1 })).messages[0];
+    const item = page.items?.[0];
+    expect(item?.metadata?.kind).toBe('process-log');
+    const content = String(item?.content ?? '');
+    const match = content.match(/http:\/\/127\.0\.0\.1:\d+/);
+    expect(match).toBeTruthy();
+    expect(content).toContain('hmr-log-tick');
+    serverUrl = match![0];
+  }, { timeout: 15_000, interval: 100 });
+
+  expect(await (await fetch(serverUrl)).text()).toBe('dev-ok');
+
+  const activityDir = path.join(dataDir, 'projects', project.id, 'entries', 'main', 'activity');
+  await vi.waitFor(async () => {
+    const files = (await readdir(activityDir)).filter(name => name.endsWith('.json'));
+    expect(files.length).toBeGreaterThan(0);
+    const leases = await Promise.all(files.map(async name => JSON.parse(await readFile(path.join(activityDir, name), 'utf8'))));
+    expect(leases.some(lease => lease.runs?.some((run: { id: string; status: string }) => run.id === runId && run.status === 'running'))).toBe(true);
+  }, { timeout: 5_000, interval: 50 });
+
+  await post({ type: 'workflow-stop' });
+  await app.projectController!.idle();
+
+  const stopped = await readState();
+  expect(stopped.running).toBe(false);
+  expect(stopped.runningCount).toBe(0);
+  expect(stopped.runs[0]?.status).toBe('aborted');
+  const finalPage = (await post({ type: 'workflow-output-page', runId, requestId: 2 })).messages[0];
+  expect(String(finalPage.items?.[0]?.content ?? '')).toContain('hmr-log-tick');
+
+  await vi.waitFor(async () => {
+    await expect(fetch(serverUrl)).rejects.toThrow();
+  }, { timeout: 5_000, interval: 50 });
+}, 30_000);
+
+it('streams stdout logs from plain stdio:inherit spawn workflows and kills the full child process tree on stop', async () => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'workflow-persistent-spawn-'))); folders.push(directory);
+  const dataDir = testDataDirectory(directory);
+  await mkdir(path.join(directory, 'node_modules'));
+  await symlink(await resolveHarnessRoot(), path.join(directory, 'node_modules/steamharness'), process.platform === 'win32' ? 'junction' : 'dir');
+  await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({
+    id: project.id, name: 'Plain spawn workflow', type: 'module', version: '0.1.0',
+    devDependencies: { steamharness: await resolveHarnessVersion() },
+    defaultEntry: 'main', entries: [{ entryId: 'main', name: 'Main', type: 'workflow', root: '.', entry: 'index.ts' }],
+  }));
+  const serverFile = path.join(directory, 'plain-server.mjs');
+  await writeFile(serverFile, `
+    import { createServer } from 'node:http';
+    const server = createServer((_req, res) => res.end('plain-ok'));
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      process.stdout.write('PLAIN_READY http://127.0.0.1:' + port + '\\n');
+      setInterval(() => process.stdout.write('plain-tick\\n'), 100);
+    });
+  `);
+  await writeFile(path.join(directory, 'index.ts'), `
+    import { spawn } from 'node:child_process';
+    const flow = steamharness.defineProject({
+      name: 'plain-dev',
+      async run() {
+        await new Promise((resolve, reject) => {
+          const child = spawn(process.execPath, [${JSON.stringify(serverFile)}], { stdio: 'inherit' });
+          child.on('error', reject);
+          child.on('exit', () => resolve(undefined));
+        });
+        return steamharness.createOutputPayload({ items: [] });
+      },
+    });
+    export const executor = steamharness.defineExecutor({
+      projectType: 'workflow',
+      defaultEntrypoint: 'dev',
+      entrypoints: [steamharness.defineEntrypoint({ id: 'dev', title: 'Plain Dev Server', workflow: flow, params: [], createInput: () => ({}) })],
+    });
+  `);
+  const app = await startDiskWebServer({ projectDir: directory, dataDir }); services.push(app);
+  const token = new URL(app.url).hash.slice('#session='.length);
+  const post = (message: object) => fetch(`${app.origin}/api/message`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(message),
+  }).then(response => response.json());
+  const readState = async () => (await post({ type: 'ready' })).messages[0];
+
+  await post({ type: 'workflow-run', entrypointId: 'dev', params: {} });
+  let serverUrl = '';
+  await vi.waitFor(async () => {
+    const current = await readState();
+    expect(current.running).toBe(true);
+    const logs = String(current.run?.logs ?? '');
+    const match = logs.match(/http:\/\/127\.0\.0\.1:\d+/);
+    expect(match).toBeTruthy();
+    expect(logs).toContain('plain-tick');
+    serverUrl = match![0];
+  }, { timeout: 15_000, interval: 100 });
+
+  expect(await (await fetch(serverUrl)).text()).toBe('plain-ok');
+
+  await post({ type: 'workflow-stop' });
+  await app.projectController!.idle();
+
+  const stopped = await readState();
+  expect(stopped.running).toBe(false);
+  expect(stopped.runs[0]?.status).toBe('aborted');
+  expect(stopped.run?.logs).toContain('plain-tick');
+
+  await vi.waitFor(async () => {
+    await expect(fetch(serverUrl)).rejects.toThrow();
+  }, { timeout: 5_000, interval: 50 });
 }, 30_000);

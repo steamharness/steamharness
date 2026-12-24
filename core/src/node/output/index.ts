@@ -497,10 +497,15 @@ export function createOutputStreamAccumulator(chunks: OutputStreamChunk[]): Outp
         continue;
       }
 
+      const nextMetadata = chunk.item?.metadata !== undefined
+        ? { ...existing.metadata, ...chunk.item.metadata }
+        : existing.metadata;
+      const merged = mergeOutputItemContent(existing.content, chunk.delta, nextMetadata);
       upsertItem({
         ...existing,
-        content: mergeOutputItemContent(existing.content, chunk.delta),
+        content: merged,
         ...normalizeOutputItemPatch(chunk.item),
+        ...(nextMetadata !== undefined ? { metadata: nextMetadata } : {}),
       });
     }
   }
@@ -595,9 +600,23 @@ function inferOutputContentType(value: unknown): OutputContentType {
   return "markdown";
 }
 
-function mergeOutputItemContent(current: unknown, delta: unknown): unknown {
+function mergeOutputItemContent(
+  current: unknown,
+  delta: unknown,
+  metadata?: Record<string, unknown>,
+): unknown {
   if (typeof current === "string" || typeof delta === "string") {
-    return `${stringifyStreamContent(current)}${stringifyStreamContent(delta)}`;
+    const combined = `${stringifyStreamContent(current)}${stringifyStreamContent(delta)}`;
+    const maxLength = metadata?.maxContentLength;
+    if (typeof maxLength === "number" && Number.isSafeInteger(maxLength) && maxLength > 0 && combined.length > maxLength) {
+      const start = combined.length - maxLength;
+      const newline = combined.indexOf("\n", start);
+      if (newline >= start && newline - start <= Math.min(2048, Math.floor(maxLength / 4))) {
+        return combined.slice(newline + 1);
+      }
+      return combined.slice(start);
+    }
+    return combined;
   }
 
   if (Array.isArray(current) && Array.isArray(delta)) {

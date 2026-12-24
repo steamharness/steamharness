@@ -12,6 +12,7 @@ import { ConversationSubagents, type ConversationSubagentsState } from './conver
 import { ConversationPlan, conversationPlan, type ConversationPlanState } from './conversation-plan';
 import { renderResultCard } from './result-card';
 import { imageKey, ReplyImages, reuseMarkdownImages, type LoadReplyImage } from './reply-images';
+import { extractLocalUrls, stripAnsi } from './process-log';
 
 interface OutputOptions {
   composer?: boolean;
@@ -69,6 +70,7 @@ export class ConversationOutput {
   private readonly replyImages: ReplyImages;
   private readonly displays = new Map<HTMLElement, RingOutput>();
   private readonly planCards = new Map<HTMLElement, { update(text: string, streaming: boolean): void; observer?: ResizeObserver }>();
+  private readonly processCards = new Map<HTMLElement, { update(item: OutputItem, runStatus?: string): void }>();
   private pending?: HTMLDivElement;
   private activeRetry?: ActiveRetry;
   private subagents?: ConversationSubagents;
@@ -131,6 +133,7 @@ export class ConversationOutput {
     for (const display of this.displays.values()) { display.dispose(); } this.displays.clear();
     for (const card of this.planCards.values()) card.observer?.disconnect();
     this.planCards.clear();
+    this.processCards.clear();
   }
 
   private syncProcessToggle(): void {
@@ -142,6 +145,7 @@ export class ConversationOutput {
   private release(root: HTMLElement): void {
     this.displays.get(root)?.dispose(); this.displays.delete(root);
     this.planCards.get(root)?.observer?.disconnect(); this.planCards.delete(root);
+    this.processCards.delete(root);
   }
 
   update(message: ConversationMessage, projectId: string, entryId: string, conversationId: string, files: Attachment[], storageSource: 'local' | 'server' = 'local', filesSignature = attachmentSignature(files), collapseIntermediate = false, displaySignature = '', progressMessage = message): void {
@@ -202,11 +206,12 @@ export class ConversationOutput {
       // Don't stringify megabytes of image bytes again on every following text delta.
       const images = activity?.images, previous = images && this.activities.get(entry.key)?.images;
       const imageChanged = images && (images.length !== previous?.length || images.some(({ src, path }, i) => src !== previous[i].src || path !== previous[i].path));
-      const signature = JSON.stringify([images ? [activity.title, activity.sections] : content, activity?.status, message.submittingInput?.requestId === entry.answer?.requestId, displaySignature]);
+      const signature = JSON.stringify([images ? [activity.title, activity.sections] : content, activity?.status, message.status, message.submittingInput?.requestId === entry.answer?.requestId, displaySignature]);
       let view = this.views.get(entry.key);
       const entryFilesSignature = entry.item && activityRecord(entry.item) ? attachmentSignature(activityRecordFiles(entry.item, files)) : filesSignature;
       const changed = !view || imageChanged || view.signature !== signature || view.filesSignature !== entryFilesSignature;
       const display = view && this.displays.get(view.root);
+      const processLog = entry.item?.metadata?.kind === 'process-log' && !activity && !entry.card;
       if (plan && entry.item) {
         if (!view) {
           view = { root: this.planCard(), signature, filesSignature: entryFilesSignature };
@@ -214,6 +219,15 @@ export class ConversationOutput {
         }
         if (changed) {
           this.planCards.get(view.root)!.update(String(entry.item.content ?? ''), entry.item.metadata?.status === 'running');
+          view.signature = signature;
+        }
+      } else if (processLog && entry.item) {
+        if (!view) {
+          view = { root: this.processCard(), signature, filesSignature: entryFilesSignature };
+          this.views.set(entry.key, view);
+        }
+        if (changed) {
+          this.processCards.get(view.root)!.update(entry.item, message.status);
           view.signature = signature;
         }
       } else if (view && display && entry.item && !activity && !entry.card && ringOutputContent(entry.item)) {
@@ -617,6 +631,72 @@ export class ConversationOutput {
       for (const link of article.querySelectorAll('a')) link.removeAttribute('href');
       for (const summary of article.querySelectorAll('summary')) summary.tabIndex = -1;
     } });
+    return card;
+  }
+
+  private processCard(): HTMLElement {
+    let text = '', urlsSignature = '', iconName = '';
+    const card = document.createElement('section'); card.className = 'process-log-card';
+    const header = document.createElement('header'); header.className = 'process-log-header';
+    const caption = document.createElement('span'); caption.className = 'process-log-caption';
+    const icon = document.createElement('span'); icon.className = 'process-log-icon';
+    const title = document.createElement('span'); title.className = 'process-log-title';
+    const command = document.createElement('code'); command.className = 'process-log-command'; command.hidden = true;
+    caption.append(icon, title, command);
+    const statusLabel = document.createElement('span'); statusLabel.className = 'process-log-status';
+    const copy = iconButton('copy', t('Copy logs'), () => this.options.copy(text, copy));
+    header.append(caption, statusLabel, copy);
+    const urlsRow = document.createElement('div'); urlsRow.className = 'process-log-urls'; urlsRow.hidden = true;
+    const pre = document.createElement('pre'); pre.className = 'process-log-output';
+    card.append(header, urlsRow, pre);
+    this.processCards.set(card, {
+      update: (item, runStatus) => {
+        const meta = item.metadata ?? {};
+        const rawStatus = typeof meta.status === 'string' ? meta.status : undefined;
+        let effective = rawStatus ?? (runStatus === 'running' ? 'running' : 'success');
+        if (effective === 'running' && runStatus && runStatus !== 'running') {
+          effective = runStatus === 'failed' || runStatus === 'timed_out' ? 'failed'
+            : runStatus === 'aborted' || runStatus === 'interrupted' ? 'stopped' : 'success';
+        }
+        card.dataset.status = effective;
+        card.setAttribute('aria-busy', String(effective === 'running'));
+        const nextIcon = effective === 'running' ? 'loading' : effective === 'failed' ? 'error' : effective === 'stopped' ? 'debug-stop' : 'pass';
+        if (nextIcon !== iconName) {
+          iconName = nextIcon;
+          icon.innerHTML = iconHtml(nextIcon);
+        }
+        const nextTitle = item.title || t('Live logs');
+        if (title.textContent !== nextTitle) title.textContent = nextTitle;
+        const nextCommand = typeof meta.command === 'string' ? meta.command : '';
+        command.hidden = !nextCommand || nextCommand === nextTitle;
+        if (command.textContent !== nextCommand) command.textContent = command.title = nextCommand;
+        const nextStatus = effective === 'running' ? t('Running') : effective === 'stopped' ? t('Stopped')
+          : effective === 'failed' ? t('Failed') : t('Completed');
+        if (statusLabel.textContent !== nextStatus) statusLabel.textContent = nextStatus;
+        const nextText = stripAnsi(typeof item.content === 'string' ? item.content : JSON.stringify(item.content, null, 2) ?? '');
+        if (nextText !== text) {
+          text = nextText;
+          pre.textContent = nextText || (effective === 'running' ? t('Running...') : t('No logs'));
+          pre.classList.toggle('is-empty', !nextText);
+        }
+        const metaUrls = Array.isArray(meta.urls) ? meta.urls.filter((entry): entry is string => typeof entry === 'string' && /^https?:\/\//i.test(entry)) : [];
+        const urls = metaUrls.length ? metaUrls : extractLocalUrls(nextText);
+        const nextUrlsSignature = JSON.stringify(urls);
+        if (nextUrlsSignature !== urlsSignature) {
+          urlsSignature = nextUrlsSignature;
+          urlsRow.hidden = urls.length === 0;
+          urlsRow.replaceChildren(...urls.map(url => {
+            const link = document.createElement('button');
+            link.type = 'button';
+            link.className = 'process-log-url';
+            link.title = t('Open {0}', url);
+            link.innerHTML = `${iconHtml('globe')}<span>${escapeHtml(url)}</span>`;
+            link.onclick = () => this.options.browser?.(url);
+            return link;
+          }));
+        }
+      },
+    });
     return card;
   }
 

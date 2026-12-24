@@ -276,6 +276,25 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .plan-preview.clipped:not(:has(.current-match)) { mask-image: linear-gradient(black 62%, transparent); }
 .plan-card[aria-busy=true] .plan-preview { overflow-y: auto; cursor: text; mask-image: none; scrollbar-width: thin; }
 .plan-card[aria-busy=true] > header .icon-button { visibility: hidden; }
+.process-log-card { min-width: 0; margin-block: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--vscode-editor-background); overflow: hidden; }
+.process-log-card[hidden] { display: none; }
+.process-log-header { display: flex; align-items: center; gap: 8px; padding: 7px 10px 7px 12px; border-bottom: 1px solid var(--border); background: var(--vscode-sideBar-background); color: var(--muted); font-size: 12px; }
+.process-log-caption { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.process-log-icon { display: inline-flex; align-items: center; flex: none; }
+.process-log-card[data-status=running] .process-log-icon > .codicon { color: var(--focus); animation: spin 1s linear infinite; }
+.process-log-card[data-status=success] .process-log-icon > .codicon { color: var(--vscode-testing-iconPassed); }
+.process-log-card[data-status=failed] .process-log-icon > .codicon { color: var(--vscode-errorForeground); }
+.process-log-title { font-weight: 500; color: var(--vscode-editor-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.process-log-command { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 4px; background: var(--subtle); font-family: var(--vscode-editor-font-family); font-size: 11px; color: var(--muted); }
+.process-log-status { flex: none; font-size: 11px; color: var(--muted); }
+.process-log-card[data-status=running] .process-log-status { color: var(--focus); }
+.process-log-urls { display: flex; flex-wrap: wrap; gap: 6px; padding: 7px 12px; border-bottom: 1px solid var(--border); background: var(--vscode-editor-background); }
+.process-log-urls[hidden] { display: none; }
+.process-log-url { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--subtle); color: var(--focus); font-size: 12px; cursor: pointer; }
+.process-log-url:hover { background: var(--hover); }
+.process-log-url > span:not(.codicon) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.process-log-output { margin: 0; padding: 12px 14px; background: var(--subtle); color: var(--vscode-editor-foreground); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 var(--vscode-editor-font-family); }
+.process-log-output.is-empty { color: var(--muted); }
 .plan-preview:has(.current-match) { max-height: none; }
 .plan-preview > article { display: flow-root; padding-block: 9px 16px; }
 .message-content.plan-markdown { font-size: 14px; line-height: 1.7; }

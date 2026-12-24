@@ -61,27 +61,44 @@ export function createLocalOutputJournal(database: () => DatabaseSync) {
       .run(runId, file.id, JSON.stringify(file));
     references(runId, file);
   };
-  const chunk = (runId: string, event: Record<string, unknown>, state: { total: number }) => {
+  const trimRolling = (text: string, metadata: unknown): string => {
+    const maxLength = metadata && typeof metadata === "object" ? (metadata as Record<string, unknown>).maxContentLength : undefined;
+    if (typeof maxLength !== "number" || !Number.isSafeInteger(maxLength) || maxLength <= 0 || text.length <= maxLength) return text;
+    const start = text.length - maxLength;
+    const newline = text.indexOf("\n", start);
+    if (newline >= start && newline - start <= Math.min(2048, Math.floor(maxLength / 4))) return text.slice(newline + 1);
+    return text.slice(start);
+  };
+  const chunk = (runId: string, event: Record<string, unknown>, state: { total: number }): boolean => {
     const value = event.chunk;
-    if (!value || typeof value !== "object") return;
+    if (!value || typeof value !== "object") return false;
     const chunk = value as { type?: string; item?: Record<string, unknown>; itemId?: string; delta?: unknown };
     if (chunk.type === "output_item_start" && chunk.item) {
-      upsert(runId, chunk.item, state, `stream:${event.executionId ?? "output"}:${event.chunkOrder ?? state.total}`);
+      const next = typeof chunk.item.content === "string"
+        ? { ...chunk.item, content: trimRolling(chunk.item.content, chunk.item.metadata) }
+        : chunk.item;
+      upsert(runId, next, state, `stream:${event.executionId ?? "output"}:${event.chunkOrder ?? state.total}`);
+      return false;
     } else if (chunk.type === "output_item_delta" && chunk.itemId) {
       const row = db().prepare("SELECT record FROM run_output_items WHERE run_id=? AND item_id=?").get(runId, chunk.itemId);
-      if (!row) return;
+      if (!row) return false;
       const item = JSON.parse(row.record as string) as Record<string, unknown>;
       if (chunk.item) {
         const { metadata, ...patch } = chunk.item;
         Object.assign(item, patch);
         if (metadata !== undefined) item.metadata = { ...(item.metadata as object), ...(metadata as object) };
       }
-      if (typeof chunk.delta === "string") item.content = `${typeof item.content === "string" ? item.content : ""}${chunk.delta}`;
+      const rolling = !!(item.metadata && typeof item.metadata === "object"
+        && ((item.metadata as Record<string, unknown>).rolling === true
+          || typeof (item.metadata as Record<string, unknown>).maxContentLength === "number"));
+      if (typeof chunk.delta === "string") item.content = trimRolling(`${typeof item.content === "string" ? item.content : ""}${chunk.delta}`, item.metadata);
       else if (Array.isArray(item.content) && Array.isArray(chunk.delta)) item.content = [...item.content, ...chunk.delta];
       else if (item.content && typeof item.content === "object" && chunk.delta && typeof chunk.delta === "object") item.content = { ...item.content, ...chunk.delta };
       else if (chunk.delta !== undefined) item.content = chunk.delta;
       upsert(runId, item, state, chunk.itemId);
+      return rolling;
     }
+    return false;
   };
   return {
     append(runId: string, input: RuntimeOutputAppend): RuntimeOutputSummary {
@@ -91,8 +108,10 @@ export function createLocalOutputJournal(database: () => DatabaseSync) {
         const previous = summary(runId) ?? { total: 0, revision: 0, event_count: 0 };
         const state = { ...previous };
         for (const event of input.events ?? []) {
-          database.prepare("INSERT INTO run_output_events(run_id,position,record) VALUES(?,?,?)").run(runId, state.event_count++, JSON.stringify(event));
-          if (event.type === "node_chunk") chunk(runId, event, state);
+          const skipEventLog = event.type === "node_chunk" ? chunk(runId, event, state) : false;
+          if (!skipEventLog) {
+            database.prepare("INSERT INTO run_output_events(run_id,position,record) VALUES(?,?,?)").run(runId, state.event_count++, JSON.stringify(event));
+          }
           if (event.type === "file_created" && event.file && typeof event.file === "object") putFile(runId, event.file as Record<string, unknown>);
         }
         for (const [index, item] of (input.items ?? []).entries()) upsert(runId, item, state, `final:${index}`);
