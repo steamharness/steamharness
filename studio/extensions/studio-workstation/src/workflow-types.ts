@@ -90,7 +90,7 @@ export interface Project extends Parameters {
     footer?: ConversationFooterItem[];
     attachments?: { images?: boolean; videos?: boolean; files?: boolean };
     inputQueue?: { enabled?: boolean };
-    folderSelection?: { enabled: true; options?: ConversationWorkspaceOption[] };
+    folderSelection?: { enabled: true; options?: ConversationWorkspaceOption[]; lastWorkdir?: string | null };
   };
 }
 

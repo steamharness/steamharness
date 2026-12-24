@@ -227,24 +227,36 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const paths = [...new Set([project.folderPath, ...resourceProjects])].filter(value => typeof value === 'string' && path.isAbsolute(value));
     return paths.map(value => ({ id: value, name: path.basename(value) || value, path: value }));
   };
+  let rememberedWorkdir: string | null | undefined;
+  let resolvedRememberedWorkdir: string | undefined;
+  let rememberedWorkdirEpoch = 0;
   const publicProject = () => project.conversation?.folderSelection?.enabled
-    ? { ...project, conversation: { ...project.conversation, folderSelection: { enabled: true as const, options: conversationWorkspaceOptions() } } }
+    ? { ...project, conversation: { ...project.conversation, folderSelection: { enabled: true as const, options: conversationWorkspaceOptions(), lastWorkdir: resolvedRememberedWorkdir ?? null } } }
     : project;
   const importedWorkspaceRoot = path.join(localProjectDirectory(storageDir, project.id), 'workspace-folders');
+  const isManagedWorkspaceFolder = async (candidate: string): Promise<boolean> => {
+    const managedRoot = await realpath(importedWorkspaceRoot).catch(() => undefined);
+    if (!managedRoot) return false;
+    const relative = path.relative(managedRoot, candidate);
+    return relative === '' || (!path.isAbsolute(relative) && !relative.startsWith('..' + path.sep));
+  };
+  const matchWorkspaceOption = async (value: string, candidate: string): Promise<string | undefined> => {
+    const options = conversationWorkspaceOptions();
+    const exact = options.find(option => option.id === value || option.path === value || option.id === candidate || option.path === candidate);
+    if (exact) return exact.id;
+    for (const option of options) {
+      if (await realpath(option.path).catch(() => undefined) === candidate) return option.id;
+    }
+    return undefined;
+  };
   const resolveConversationWorkdir = async (value: unknown): Promise<string | undefined> => {
     if (!project.conversation?.folderSelection?.enabled || value === undefined) return;
     if (typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) throw new Error(t('Choose a valid folder.'));
     const candidate = await realpath(value);
     if (!(await stat(candidate)).isDirectory()) throw new Error(t('Choose a folder.'));
-    const options = conversationWorkspaceOptions();
-    if (options.some(option => option.id === value || option.path === value || option.id === candidate || option.path === candidate)) return candidate;
-    for (const option of options) {
-      if (await realpath(option.path).catch(() => undefined) === candidate) return candidate;
-    }
+    if (await matchWorkspaceOption(value, candidate)) return candidate;
     await mkdir(importedWorkspaceRoot, { recursive: true, mode: 0o700 });
-    const managedRoot = await realpath(importedWorkspaceRoot);
-    const relative = path.relative(managedRoot, candidate);
-    if (relative === '' || (!path.isAbsolute(relative) && !relative.startsWith('..' + path.sep))) return candidate;
+    if (await isManagedWorkspaceFolder(candidate)) return candidate;
     const destination = path.join(importedWorkspaceRoot, `${globalThis.crypto.randomUUID()}-${path.basename(candidate) || 'folder'}`);
     await cp(candidate, destination, { recursive: true, verbatimSymlinks: true, errorOnExist: true });
     return await realpath(destination);
@@ -253,12 +265,51 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (!project.conversation?.folderSelection?.enabled || typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) return;
     const candidate = await realpath(value).catch(() => undefined);
     if (!candidate || !(await stat(candidate).catch(() => undefined))?.isDirectory()) return;
-    const options = conversationWorkspaceOptions();
-    if (options.some(option => option.id === value || option.path === value || option.id === candidate || option.path === candidate)) return candidate;
-    for (const option of options) {
-      if (await realpath(option.path).catch(() => undefined) === candidate) return candidate;
-    }
+    if (await matchWorkspaceOption(value, candidate)) return candidate;
+    if (await isManagedWorkspaceFolder(candidate)) return candidate;
     return;
+  };
+  const resolveAllowedRememberedWorkdir = async (value: unknown): Promise<string | undefined> => {
+    if (!project.conversation?.folderSelection?.enabled || typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) return;
+    const candidate = await realpath(value).catch(() => undefined);
+    if (!candidate || !(await stat(candidate).catch(() => undefined))?.isDirectory()) return;
+    const matched = await matchWorkspaceOption(value, candidate);
+    if (matched) return matched;
+    if (await isManagedWorkspaceFolder(candidate)) return candidate;
+    return;
+  };
+  const computeRememberedWorkdir = async (value: string | null | undefined): Promise<string | undefined> => {
+    if (!project.conversation?.folderSelection?.enabled || value === null) return undefined;
+    if (typeof value === 'string') return resolveAllowedRememberedWorkdir(value);
+    const sessions = [...(conversationController?.sessions ?? [])]
+      .filter(session => !session.origin && typeof session.workdir === 'string' && session.workdir)
+      .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0));
+    for (const session of sessions) {
+      const resolved = await resolveAllowedRememberedWorkdir(session.workdir);
+      if (resolved) return resolved;
+    }
+    return undefined;
+  };
+  const syncRememberedWorkdir = async (notify = false): Promise<boolean> => {
+    const epoch = ++rememberedWorkdirEpoch;
+    const resolved = await computeRememberedWorkdir(rememberedWorkdir);
+    if (epoch !== rememberedWorkdirEpoch) return false;
+    const changed = resolved !== resolvedRememberedWorkdir;
+    resolvedRememberedWorkdir = resolved;
+    if (changed && notify) broadcast();
+    return changed;
+  };
+  const updateRememberedWorkdir = async (next: string | null): Promise<void> => {
+    const epoch = ++rememberedWorkdirEpoch;
+    rememberedWorkdir = next;
+    const resolved = await computeRememberedWorkdir(next);
+    if (epoch !== rememberedWorkdirEpoch) return;
+    resolvedRememberedWorkdir = resolved;
+    if (storageReady && conversationHistory) {
+      pendingSave = conversationHistory.saveLastWorkdir(next);
+      await pendingSave;
+    }
+    broadcast();
   };
   const remoteCredentialHost = options.remoteViewer?.credentialOperations?.length && project.projectType === 'bot' ? options.botCredentialHost : undefined;
   const credentialHost = remoteCredentialHost ?? (hostKind === 'studio' && options.host?.localBotCredentials === true && !options.host?.backgroundBotCredentials && !folderBot?.background && !projectOnline && project.projectType === 'bot'
@@ -535,8 +586,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       return session;
     });
     for (const session of controller.sessions) if (!merged.some(item => item.id === session.id) && ownership!.owns(session.id)) merged.push(session);
-    if (!merged.length) return;
+    rememberedWorkdir = history.lastWorkdir;
+    if (!merged.length) { if (await syncRememberedWorkdir()) broadcast(); return; }
     controller.sessions.splice(0, controller.sessions.length, ...merged);
+    await syncRememberedWorkdir();
+    if (epoch !== storageEpoch) return;
     const reloaded = merged.filter(session => session !== local.get(session.id));
     controller.restoreAgentState(reloaded);
     if (!merged.some(session => session.id === controller.activeId)) controller.activeId = merged[0].id;
@@ -596,6 +650,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (epoch !== storageEpoch) return;
       if (history) {
         conversationController!.replace(history);
+        rememberedWorkdir = history.lastWorkdir;
+        await syncRememberedWorkdir();
+        if (epoch !== storageEpoch) return;
         // The local account directory is already fixed by the host. Remote
         // verification must not block local edits or reload over them later.
         storageIdentity = localStorageIdentity;
@@ -622,7 +679,13 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const history = await conversationHistory?.read();
       const runs = await workflowHistory?.read();
       if (epoch !== storageEpoch) return;
-      if (history) { saved = history; conversationController?.replace(history); }
+      if (history) {
+        saved = history;
+        conversationController?.replace(history);
+        rememberedWorkdir = history.lastWorkdir;
+        await syncRememberedWorkdir();
+        if (epoch !== storageEpoch) return;
+      }
       if (runs) projectController?.replace(runs, { observing: !!workflowAccess });
       storageIdentity = localStorageIdentity; storageReady = true; storageError = undefined;
     } catch (error) {
@@ -847,6 +910,22 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const value = await loadAgentModelCatalog(runtimeConnection());
       if (epoch !== authEpoch || revision !== authRevision) throw new Error('Account changed. Refresh AI models.');
       return [{ type: 'project-ai-catalog-result', requestId: message.requestId, value }];
+    }
+    if (message.type === 'set-last-workdir') {
+      if (!project.conversation?.folderSelection?.enabled || options.remoteViewer || folderBot?.background || pinnedId) return [];
+      if (message.workdir !== null && (typeof message.workdir !== 'string' || !path.isAbsolute(message.workdir) || message.workdir.length > 4096)) {
+        throw new Error(t('Choose a valid folder.'));
+      }
+      if (message.workdir === null) {
+        await updateRememberedWorkdir(null);
+      } else {
+        const candidate = await realpath(message.workdir).catch(() => undefined);
+        if (!candidate || !(await stat(candidate).catch(() => undefined))?.isDirectory()) throw new Error(t('Choose a valid folder.'));
+        const matched = await matchWorkspaceOption(message.workdir, candidate);
+        const managed = matched ? undefined : (await isManagedWorkspaceFolder(candidate) ? candidate : undefined);
+        await updateRememberedWorkdir(matched ?? managed ?? message.workdir);
+      }
+      return [replyState(), { type: 'last-workdir-updated', projectUri: project.uri, requestId: message.requestId, workdir: resolvedRememberedWorkdir ?? null }];
     }
     if (message.type === 'project-mention-files') {
       if (project.projectType !== 'bot' || typeof message.requestId !== 'string' || message.requestId.length > 256
@@ -1141,11 +1220,17 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (message.requestId !== undefined && (typeof message.requestId !== 'string' || !sessionIdPattern.test(message.requestId))) throw new Error('Invalid input identity.');
         if (message.editingQueueId !== undefined && typeof message.editingQueueId !== 'string') throw new Error('Invalid queued input identity.');
         const references = command ? [] : pathReferences(message.references);
+        const hadMessages = current.messages.length > 0;
+        const hadWorkdir = current.workdir;
         const workdir = current.workdir ?? (current.messages.length ? undefined : await resolveConversationWorkdir(message.workdir));
         const configurationSelection=await configurations.selection();
         if(revision!==authRevision)throw new Error('Workflow login changed. Send the message again.');
         await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(workdir && { workdir }), ...(allowDelivery && { allowBotArtifactPublish: true }),
           ...(allowCredentials && credentialInput && { allowBotCredentialInput: true }), ...(references.length ? { references } : {}) }, current, !!command || message.preserveDraft === true, message.requestId, message.mode, message.editingQueueId);
+        if (project.conversation?.folderSelection?.enabled && !hadMessages && !hadWorkdir && !options.remoteViewer && !folderBot?.background && !pinnedId) {
+          if (workdir) await updateRememberedWorkdir(workdir);
+          else if (rememberedWorkdir !== null && (rememberedWorkdir !== undefined || resolvedRememberedWorkdir !== undefined)) await updateRememberedWorkdir(null);
+        }
         replies.push(replyState(), { type: command ? 'command-executed' : 'sent', ...(command ? { command: command.command } : {}), projectUri: project.uri, sessionId: current.id, requestId: message.requestId }); break;
       }
       case 'stop': {
@@ -1217,6 +1302,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const previous = controller.sessions.map(session => session.id);
           await controller.remove(session.id);
           await Promise.all(previous.filter(id => !controller.sessions.some(session => session.id === id)).map(id => rm(path.join(storageDir, key, 'conversation-imports', path.basename(id)), { recursive: true, force: true })));
+          if (rememberedWorkdir === undefined) void syncRememberedWorkdir(true);
         }
         else if (message.action === 'export') { replies.push({ type: 'download', name: `conversation-${session.id}.json`, content: exportSession(session) }); }
         else { throw new Error(t('Invalid conversation action.')); }
@@ -1874,7 +1960,10 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     setHostResourceProjects: (value: string[]) => {
       resourceProjects = value;
       resources.clear();
-      if (project.conversation?.folderSelection?.enabled) broadcast();
+      if (project.conversation?.folderSelection?.enabled) {
+        void syncRememberedWorkdir(true);
+        broadcast();
+      }
     },
     setHostWebApps: async (value: Record<string, WebAppBinding>) => {
       webApps = value;

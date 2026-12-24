@@ -140,8 +140,12 @@ async function renderConversation(localWorkingFolders = false) {
     { id: 'active', title: 'Find game information', activeRunId: 'run-one', messages: [{ id: 'input', role: 'user', content: 'Find information' }] },
     { id: 'other', title: 'Other conversation', activeRunId: 'run-two', messages: [] },
   ];
-  const emit = () => {
-    window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', project, sessions, localWorkingFolders, activeId: 'active', running: !!sessions[0].activeRunId } }));
+  const emit = (override: { project?: Project; sessions?: ConversationSession[]; activeId?: string; running?: boolean } = {}) => {
+    const nextProject = override.project ?? project;
+    const nextSessions = override.sessions ?? sessions;
+    const activeId = override.activeId ?? 'active';
+    const running = override.running ?? !!nextSessions.find(entry => entry.id === activeId)?.activeRunId;
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', project: nextProject, sessions: nextSessions, localWorkingFolders, activeId, running } }));
     for (const frame of frames.splice(0)) frame(0);
   };
   emit();
@@ -338,6 +342,110 @@ it('ranks folder matches, keeps search focus during Arrow navigation, and confir
   expect(popover.hidden).toBe(true);
   expect(label.textContent).toBe('Bot default working folder');
   expect(document.activeElement).toBe(current);
+});
+
+it('remembers the last selected working folder per project across new conversations and clears it on reset', async () => {
+  const { project, sessions, emit } = await renderConversation(true);
+  const options = [
+    { id: '/workspace', name: 'Workspace', path: '/workspace' },
+    { id: '/other', name: 'Other project', path: '/other' },
+  ];
+  project.conversation = { folderSelection: { enabled: true, options, lastWorkdir: '/workspace' } };
+  sessions[0].messages = [];
+  sessions[0].activeRunId = undefined;
+  emit();
+
+  const current = document.querySelector<HTMLButtonElement>('#folder-selection-current')!;
+  const clear = document.querySelector<HTMLButtonElement>('#folder-selection-clear')!;
+  const label = document.querySelector<HTMLElement>('#folder-selection-label')!;
+  const list = document.querySelector<HTMLElement>('#folder-selection-list')!;
+  const newButton = document.querySelector<HTMLButtonElement>('#new')!;
+
+  // Restores the server-remembered working folder on an empty conversation.
+  expect(label.textContent).toBe('Workspace');
+  expect(clear.hidden).toBe(false);
+
+  // Selecting another folder notifies the server and carries over into a new conversation in the same project.
+  host.postMessage.mockClear();
+  current.click();
+  const rows = [...list.querySelectorAll<HTMLButtonElement>('.folder-selection-row')];
+  rows[1].click();
+  expect(label.textContent).toBe('Other project');
+  expect(clear.hidden).toBe(false);
+  const savedCall = host.postMessage.mock.calls.find(([message]) => message.type === 'set-last-workdir')?.[0];
+  expect(savedCall).toMatchObject({ type: 'set-last-workdir', workdir: '/other' });
+
+  // Stale server broadcast with the previous lastWorkdir must not override the pending selection.
+  emit();
+  expect(label.textContent).toBe('Other project');
+  project.conversation.folderSelection!.lastWorkdir = '/other';
+  emit();
+
+  // Starting a new conversation in the same project automatically pre-selects /other.
+  newButton.click();
+  expect(label.textContent).toBe('Other project');
+  expect(clear.hidden).toBe(false);
+
+  // Switching to a different project must not leak the first project's remembered folder.
+  const otherProject: Project = {
+    ...project,
+    id: 'different-bot',
+    uri: 'file:///different-bot',
+    folderPath: '/different-bot',
+    name: 'Different Bot',
+    conversation: { folderSelection: { enabled: true, options, lastWorkdir: null } },
+  };
+  const otherSessions: ConversationSession[] = [{ id: 'diff-1', title: 'New conversation', messages: [] }];
+  emit({ project: otherProject, sessions: otherSessions, activeId: 'diff-1', running: false });
+  expect(label.textContent).toBe('Bot default working folder');
+  expect(clear.hidden).toBe(true);
+
+  // Returning to the original project restores /other on an empty conversation, while existing conversations keep their own workdir.
+  sessions[0].messages = [{ id: 'm1', role: 'user', content: 'Old message' }];
+  sessions[0].workdir = undefined;
+  sessions[1].messages = [];
+  sessions[1].activeRunId = undefined;
+  sessions[1].workdir = undefined;
+  emit({ project, sessions, activeId: 'other', running: false });
+  expect(label.textContent).toBe('Other project');
+  expect(clear.hidden).toBe(false);
+  expect(clear.disabled).toBe(false);
+
+  // Clearing via the trailing x resets the remembered folder and prevents new conversations from reviving it.
+  host.postMessage.mockClear();
+  clear.click();
+  expect(label.textContent).toBe('Bot default working folder');
+  expect(clear.hidden).toBe(true);
+  expect(host.postMessage.mock.calls.find(([message]) => message.type === 'set-last-workdir')?.[0]).toMatchObject({
+    type: 'set-last-workdir', workdir: null,
+  });
+
+  // Even if a stale state with the old lastWorkdir arrives before confirmation, the cleared state stays cleared.
+  emit({ project, sessions, activeId: 'other', running: false });
+  expect(label.textContent).toBe('Bot default working folder');
+  host.postMessage.mockClear();
+  newButton.click();
+  expect(label.textContent).toBe('Bot default working folder');
+  expect(clear.hidden).toBe(true);
+
+  // After clearing, sending in the new conversation omits workdir instead of reusing the cleared folder.
+  const navigated = host.postMessage.mock.calls.find(([message]) => message.type === 'navigate')?.[0];
+  expect(navigated?.id).toEqual(expect.any(String));
+  window.dispatchEvent(new MessageEvent('message', { data: { type: 'navigated', requestId: navigated.requestId, activeId: navigated.id } }));
+  emit({
+    project: { ...project, conversation: { folderSelection: { enabled: true, options, lastWorkdir: null } } },
+    sessions: [...sessions, { id: navigated.id, title: 'New conversation', messages: [] }],
+    activeId: navigated.id,
+    running: false,
+  });
+  const input = document.querySelector<HTMLTextAreaElement>('#message')!;
+  input.value = 'default folder check';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  host.postMessage.mockClear();
+  document.querySelector<HTMLButtonElement>('#send')!.click();
+  const sent = host.postMessage.mock.calls.find(([message]) => message.type === 'send')?.[0];
+  expect(sent).toMatchObject({ type: 'send', sessionId: navigated.id, text: 'default folder check' });
+  expect(sent.workdir).toBeUndefined();
 });
 
 it('resolves relative output file links against the selected conversation workdir', async () => {

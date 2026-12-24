@@ -127,7 +127,7 @@ export interface Project extends Parameters {
         params: ParamValues;
       }[];
     };
-    folderSelection?: { enabled: true; options?: ConversationWorkspaceOption[] };
+    folderSelection?: { enabled: true; options?: ConversationWorkspaceOption[]; lastWorkdir?: string | null };
     attachments?: { images?: boolean; videos?: boolean; files?: boolean };
     inputQueue?: { enabled?: boolean };
     recovery?: { enabled: true; startup?: "automatic" | "manual" };

@@ -317,10 +317,16 @@ function initialize(): void {
   const fields = new Map<string, FieldView>();
   const messages = new Map<string, MessageView>();
   let subagentOutput: ConversationOutput | undefined;
-  const saved = (vscode.getState() ?? {}) as { drafts?: Record<string, string>; params?: Record<string, ParamValues>; parameterEdits?: Record<string, Record<string, string | null>>; panelOpen?: boolean; projectUri?: string; navigation?: SavedNavigation; submissions?: ConversationSubmission[] };
+  const saved = (vscode.getState() ?? {}) as { drafts?: Record<string, string>; params?: Record<string, ParamValues>; parameterEdits?: Record<string, Record<string, string | null>>; panelOpen?: boolean; projectUri?: string; navigation?: SavedNavigation; submissions?: ConversationSubmission[]; lastWorkdirs?: Record<string, string | null> };
   let collapseEnabled = false;
   const drafts = saved.drafts ?? {};
   const paramValues = saved.params ?? {};
+  const lastWorkdirs: Record<string, string | null> = saved.lastWorkdirs && typeof saved.lastWorkdirs === 'object' ? { ...saved.lastWorkdirs } : {};
+  let serverLastWorkdirProject: string | undefined;
+  let serverLastWorkdir: string | null | undefined;
+  let pendingLastWorkdir: { projectKey: string; value: string | null; requestId: string } | undefined;
+  let selectedWorkdirTouched = false;
+  let folderSelectionEnabled = false;
   const submissions = new ConversationSubmissions(saved.submissions, t('Message delivery was not confirmed. Retry to check or send it again.'));
   const timeline = new ConversationTimeline();
   const parameterEdits = saved.parameterEdits ?? {};
@@ -328,7 +334,7 @@ function initialize(): void {
   const markParameterEdited = (name: string): void => { editedParams()[name] = currentSession()?.parameterRevisions?.[entrypoint.value]?.[name] ?? null; };
   const narrow = window.matchMedia('(max-width: 680px)');
   let panelOpen = saved.panelOpen ?? document.body.dataset.surface !== 'assistant';
-  const persist = (): void => { vscode.setState({ drafts, params: paramValues, parameterEdits, panelOpen, submissions: submissions.list(), projectUri: state?.project.uri ?? saved.projectUri,
+  const persist = (): void => { vscode.setState({ drafts, params: paramValues, parameterEdits, panelOpen, lastWorkdirs, submissions: submissions.list(), projectUri: state?.project.uri ?? saved.projectUri,
     navigation: state ? (conversationView || navigationNeeded || draftUpdates.size) ? { projectUri: state.project.uri, activeId: preferredSessionId ?? state.activeId, updates: [...draftUpdates.values()] } : undefined : saved.navigation }); };
   const post = (message: Record<string, unknown>): void => { if (state) { vscode.postMessage({ projectUri: state.project.uri, sessionId: state.activeId, ...message }); } };
   const beginAgentNavigation = (type: 'fork' | 'open'): string => {
@@ -370,6 +376,50 @@ function initialize(): void {
       return new Set(mapped.filter(([, resolved]) => available.has(resolved)).map(([raw]) => raw));
     }
     : undefined;
+  const folderSelectionProjectKey = (project: Project): string =>
+    `${project.id || project.uri || project.folderPath}:${project.entryId || ''}:${project.uri || ''}`;
+  function setRememberedWorkdir(project: Project, value: string | null): string {
+    const key = folderSelectionProjectKey(project);
+    delete lastWorkdirs[key];
+    lastWorkdirs[key] = value;
+    for (const oldKey of Object.keys(lastWorkdirs).slice(0, -64)) delete lastWorkdirs[oldKey];
+    return key;
+  }
+  function rememberedWorkdirForProject(project: Project): string | undefined {
+    const folder = project.conversation?.folderSelection;
+    if (project.projectType !== 'bot' || folder?.enabled !== true) return undefined;
+    const key = folderSelectionProjectKey(project);
+    if (Object.hasOwn(lastWorkdirs, key)) {
+      const local = lastWorkdirs[key];
+      return typeof local === 'string' && local ? local : undefined;
+    }
+    return typeof folder.lastWorkdir === 'string' && folder.lastWorkdir ? folder.lastWorkdir : undefined;
+  }
+  function syncRememberedWorkdirFromServer(project: Project, session: ConversationSession, switching: boolean): void {
+    const folder = project.conversation?.folderSelection;
+    if (project.projectType !== 'bot' || folder?.enabled !== true || !Object.hasOwn(folder, 'lastWorkdir')) return;
+    const key = folderSelectionProjectKey(project);
+    const incoming = typeof folder.lastWorkdir === 'string' && folder.lastWorkdir ? folder.lastWorkdir : null;
+    if (pendingLastWorkdir && pendingLastWorkdir.projectKey === key) {
+      if (incoming === pendingLastWorkdir.value) {
+        pendingLastWorkdir = undefined;
+        serverLastWorkdirProject = key;
+        serverLastWorkdir = incoming;
+        setRememberedWorkdir(project, incoming);
+        persist();
+      }
+      return;
+    }
+    const changed = serverLastWorkdirProject !== key || serverLastWorkdir !== incoming;
+    serverLastWorkdirProject = key;
+    serverLastWorkdir = incoming;
+    if (!changed) return;
+    setRememberedWorkdir(project, incoming);
+    persist();
+    if (!switching && !session.messages.length && !session.workdir && !selectedWorkdirTouched) {
+      selectedWorkdir = incoming ?? undefined;
+    }
+  }
   function renderFolderSelection(): void {
     const session = currentSession();
     const enabled = state?.project.projectType === 'bot' && state.project.conversation?.folderSelection?.enabled === true;
@@ -460,6 +510,17 @@ function initialize(): void {
     const returnToComposer = folderSelectionPopover.contains(document.activeElement);
     folderSelectionRequest = undefined;
     selectedWorkdir = workdir;
+    selectedWorkdirTouched = true;
+    if (state?.project.projectType === 'bot' && state.project.conversation?.folderSelection?.enabled === true) {
+      const value = workdir ?? null;
+      const projectKey = setRememberedWorkdir(state.project, value);
+      persist();
+      if (connectionAvailable && !readOnly()) {
+        const requestId = crypto.randomUUID();
+        pendingLastWorkdir = { projectKey, value, requestId };
+        post({ type: 'set-last-workdir', requestId, workdir: value });
+      }
+    }
     closeFolderSelectionPopover(false);
     renderFolderSelection();
     if (returnToComposer) textarea.focus({ preventScroll: true });
@@ -634,6 +695,11 @@ function initialize(): void {
     onChange: (name, value) => setFieldValue(name, value),
     onCommand: (command) => {
       if (!state || !connectionAvailable || !navigationReady() || busy() || parametersLoading() || uploading || editingQueueId || state.running || currentSession()?.messages.some(message => message.pendingInput)) { return false; }
+      const session = currentSession();
+      if (session && !session.messages.length && !session.workdir && state.project.conversation?.folderSelection?.enabled === true) {
+        setRememberedWorkdir(state.project, selectedWorkdir ?? null);
+        persist();
+      }
       clearTimeout(draftTimer); saveDraft(); submitting = true;
       post({ type: 'command', command, params: values(), workdir: selectedWorkdir }); updateControls(); return true;
     },
@@ -1665,6 +1731,10 @@ function initialize(): void {
       if (signature !== mentionSignature) { mentionSignature = signature; displayMentions = mentionLabelFormatter(mentionGroups); }
     }
     if (conversation) textarea.placeholder = next.conversationUi?.placeholder ?? t('Write anything');
+    const previousHadMessages = !!previous?.sessions.find(entry => entry.id === previous.activeId)?.messages.length;
+    const wasFolderSelectionEnabled = folderSelectionEnabled;
+    folderSelectionEnabled = next.project.projectType === 'bot' && next.project.conversation?.folderSelection?.enabled === true;
+    if (fromServer) { syncRememberedWorkdirFromServer(next.project, session, switching); }
     if (switching) {
       fileMenu.close();
       pendingParameterTrigger = undefined;
@@ -1676,7 +1746,8 @@ function initialize(): void {
       clearTimeout(inputTimer);
       clearTimeout(draftTimer); draftTimer = undefined; uploading = 0; dropGeneration++; pendingDrops.clear(); dialogs.close(); contentSearch.close();
       conversationMentions.setText(session.draft?.text ?? drafts[`${next.project.uri}:${next.activeId}`] ?? '');
-      selectedWorkdir = session.workdir;
+      selectedWorkdirTouched = false;
+      selectedWorkdir = session.workdir ?? (!session.messages.length ? rememberedWorkdirForProject(next.project) : undefined);
       folderSelectionRequest = undefined;
       draftFiles = session.draft?.attachments ?? []; draftReferences = session.draft?.references ?? [];
       editingQueueId = session.draft?.editingQueueId;
@@ -1687,6 +1758,8 @@ function initialize(): void {
       promptDock.replaceChildren();
       operationError.show();
       sizeComposer();
+    } else if (!session.messages.length && !session.workdir && !selectedWorkdirTouched && !selectedWorkdir && (!wasFolderSelectionEnabled && folderSelectionEnabled || previousHadMessages)) {
+      selectedWorkdir = rememberedWorkdirForProject(next.project);
     }
     const editingChanged = editingQueueId !== session.draft?.editingQueueId;
     const observingDraft = fromServer && !switching && !draftUpdates.has(session.id)
@@ -1844,6 +1917,9 @@ function initialize(): void {
     stopRequests.delete(`${state.project.uri}:${state.activeId}`);
     if (state.project.projectType === 'bot') {
       const session = currentSession()!;
+      if (!session.messages.length && !session.workdir && state.project.conversation?.folderSelection?.enabled === true) {
+        setRememberedWorkdir(state.project, selectedWorkdir ?? null);
+      }
       const input = { id: crypto.randomUUID(), text: conversationMentions.text(), params: structuredClone(values()), entrypointId: entrypoint.value,
         attachments: structuredClone(draftFiles), ...(draftReferences.length ? { references: structuredClone(draftReferences) } : {}),
         ...(selectedWorkdir ? { workdir: selectedWorkdir } : {}), createdAt: Date.now() };
@@ -2296,6 +2372,24 @@ function initialize(): void {
       if (state) render(state, false);
       conversationMentions.update(); return;
     }
+    if (message.type === 'last-workdir-updated' && state && message.projectUri === state.project.uri) {
+      if (pendingLastWorkdir && pendingLastWorkdir.requestId === message.requestId) {
+        const resolved = typeof message.workdir === 'string' && message.workdir ? message.workdir : null;
+        if (pendingLastWorkdir.value === null || resolved !== null) {
+          const key = pendingLastWorkdir.projectKey;
+          pendingLastWorkdir = undefined;
+          serverLastWorkdirProject = key;
+          serverLastWorkdir = resolved;
+          setRememberedWorkdir(state.project, resolved);
+          if (resolved && selectedWorkdir && selectedWorkdir !== resolved && !currentSession()?.messages.length && !currentSession()?.workdir) {
+            selectedWorkdir = resolved;
+            renderFolderSelection();
+          }
+          persist();
+        }
+      }
+      return;
+    }
     if (message.type === 'workspace-folder-selected' && state && message.projectUri === state.project.uri && message.sessionId === state.activeId) {
       if (typeof message.path === 'string') {
         if (!currentSession()?.messages.length) selectFolderSelection(message.path);
@@ -2410,6 +2504,10 @@ function initialize(): void {
       if (message.requestType === 'bot-credential-input') {
         const prompt = messages.get(message.messageId)?.prompt;
         if (prompt && prompt.request.requestId === message.requestId) prompt.credentialFailed(message.message);
+        return;
+      }
+      if (message.requestType === 'set-last-workdir') {
+        if (pendingLastWorkdir && pendingLastWorkdir.requestId === message.requestId) pendingLastWorkdir = undefined;
         return;
       }
       if ((['select-paths', 'resolve-paths', 'import-drop'].includes(message.requestType) || message.requestType === 'upload' && message.requestId && !message.messageId && !message.paramName) && !pendingDrops.delete(message.requestId)) return;
