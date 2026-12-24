@@ -113,6 +113,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
     async writeResources(uris){window.copiedFiles=uris.map(uri=>uri.path);},
     async writeText(text){window.copiedText=text;}
   };
+  window.folderReads=[];
   const folderFiles={
     hasCapability:()=>false,hasProvider:()=>true,
     async activateProvider(){}, async realpath(uri){return uri.path.endsWith('/escape') ? URI.file('/unrelated') : uri;},
@@ -1012,9 +1013,37 @@ try {
     await page.evaluate(() => { window.original = pages.get('file:///release'); original.surface.dataset.draft='pending draft'; });
     assert.equal(await page.evaluate(() => previewChat('not-a-page')), undefined);
     assert.equal(await page.locator('.lp-chat-editors').count(), 0, 'no editor surface until a foreground preview request');
+    const toolsToggle = page.locator('.lp-titlebar .lp-chat-tools-toggle');
+    await toolsToggle.waitFor();
+    assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false');
+    await toolsToggle.click();
+    assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'true');
+    const toolsPane = botPanel.locator('.lp-chat-tools:visible');
+    await toolsPane.locator('.lp-tools-home:visible').waitFor();
+    assert.equal(await toolsPane.locator('.lp-tools-home h2').textContent(), lang === 'zh-cn' ? '打开工具' : 'Open Tools');
+    assert.deepEqual(await toolsPane.locator('.lp-tools-card').evaluateAll(cards => cards.map(c => c.dataset.tool)), ['editor', 'settings', 'browser']);
+    if (lang === 'zh-cn' && process.env.STUDIO_TOOLS_HOME_SCREENSHOT) await page.screenshot({ path: process.env.STUDIO_TOOLS_HOME_SCREENSHOT });
+    // Opening the Editor tool card opens the Editor tab with its empty state and embedded folder browser.
+    await toolsPane.locator('.lp-tools-card[data-tool=editor]').click();
+    await toolsPane.locator('.lp-tools-tab.active[data-tool=editor]').waitFor();
+    await toolsPane.locator('.lp-tools-empty:visible').waitFor();
+    const filesToggle = toolsPane.locator('.lp-tools-files');
+    await filesToggle.waitFor();
+    assert.equal(await filesToggle.getAttribute('aria-pressed'), 'true');
+    await toolsPane.locator('.lp-tools-files-pane .sf-label').first().waitFor();
+    if (lang === 'zh-cn' && process.env.STUDIO_TOOLS_EDITOR_SCREENSHOT) await page.screenshot({ path: process.env.STUDIO_TOOLS_EDITOR_SCREENSHOT });
+    await filesToggle.click();
+    assert.equal(await filesToggle.getAttribute('aria-pressed'), 'false');
+    assert.equal(await toolsPane.locator('.lp-tools-files-pane').isVisible(), false);
+    // Closing the empty Editor tab hides the tools pane.
+    await toolsPane.locator('.lp-tools-tab[data-tool=editor] .lp-tools-tab-close').click();
+    await toolsPane.waitFor({ state: 'hidden' });
+    assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false');
+
     assert.equal(await page.evaluate(() => previewChat(original.request)), 2);
     const tools = page.locator('.lp-chat-editors:visible');
     await tools.waitFor();
+    assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'true');
     assert.equal(await tools.getAttribute('aria-label'), lang === 'zh-cn' ? '对话预览' : 'Chat preview');
     assert.deepEqual(await page.evaluate(() => [previewParts[0].options.persist,previewParts[0].activeGroup.editors[0].options.selection]),
       [false,{startLineNumber:12,startColumn:3}]);
@@ -1029,15 +1058,29 @@ try {
     await page.locator('.lp-chat-tools:visible > .monaco-sash').dblclick();
     assert.equal((await tools.boundingBox()).width,initial.width);
     await page.evaluate(() => integratedPreview(original.request));
-    assert.equal(await page.evaluate(() => previewParts[0].activeGroup.editors[1].options.viewState.url),'https://example.com/');
+    assert.deepEqual(await toolsPane.locator('.lp-tools-tab').evaluateAll(tabs => tabs.map(t => t.dataset.tool)), ['editor', 'browser']);
+    assert.equal(await toolsPane.locator('.lp-tools-tab.active').getAttribute('data-tool'), 'browser');
+    assert.equal(await page.evaluate(() => previewParts[1].activeGroup.editors[0].options.viewState.url),'https://example.com/');
+    // Switching category tabs switches the visible embedded editor part, and collapsing retains open tabs.
+    await toolsPane.locator('.lp-tools-tab[data-tool=editor] .lp-tools-tab-select').click();
+    assert.equal(await tools.getAttribute('data-tool'), 'editor');
+    await toolsPane.locator('.lp-tools-add').click();
+    assert.ok(await page.evaluate(() => chatMenu.some(a => a.id === 'studio.launchpadTools.open.editor' && a.checked === true)));
+    await toolsPane.locator('.lp-tools-close').click();
+    await toolsPane.waitFor({ state: 'hidden' });
+    assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false');
+    await toolsToggle.click();
+    await tools.waitFor();
+    assert.equal(await tools.getAttribute('data-tool'), 'editor');
     await selectRecord(variant('source'),'Compare the proposal');
     await pins.getByText('IM discussion',{exact:true}).click();
     assert.equal(await tools.count(),0);
+    assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false');
     assert.equal(await page.evaluate(() => previewChat(original.request)),undefined,'parked pages cannot target the current Bot');
-    assert.equal(await page.evaluate(() => previewChat(pages.get('file:///source').request,'browser')),3);
+    assert.equal(await page.evaluate(() => previewChat(pages.get('file:///source').request,'browser')),4);
     await tools.waitFor();
-    assert.deepEqual(await page.evaluate(() => simpleBrowser),['simpleBrowser.show','https://example.com/',{forceNew:true,viewColumn:3}]);
-    await page.evaluate(() => previewParts[1].activeGroup.close());
+    assert.deepEqual(await page.evaluate(() => simpleBrowser),['simpleBrowser.show','https://example.com/',{forceNew:true,viewColumn:4}]);
+    await page.evaluate(() => previewParts[2].activeGroup.close());
     await tools.waitFor({state:'hidden'});
     assert.equal((await body.boundingBox()).width,1280-chatRect.x);
     assert.deepEqual(await page.evaluate(() => [original.token.isCancellationRequested, original.visible, original.surface.isConnected, original.surface.inert]),
@@ -1055,7 +1098,8 @@ try {
     assert.equal(await page.evaluate(() => actions.filter(a => a[0] === 'mount').length), 2, 'reselecting the Bot keeps the native page');
     await selectRecord(variant('release'),'Review the proposal');
     await tools.waitFor();
-    assert.equal(await page.evaluate(() => previewParts[0].activeGroup.editors.length),2);
+    assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(await page.evaluate(() => [previewParts[0].activeGroup.editors.length, previewParts[1].activeGroup.editors.length]), [1, 1]);
     assert.deepEqual(await page.evaluate(() => [pages.get('file:///release')===original,original.visible,original.surface.dataset.draft,original.surface.dataset.chunk]),
       [true,true,'pending draft','next']);
     assert.equal(await page.locator('.lp-chat-surface:not([inert])').count(), 1);

@@ -160,7 +160,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       sessionSources.set(session, [previous[0], ...directories]);
     }
   };
-  const sidebarProjects = new WeakSet<Project>();
+  const sidebarProjects = new Set<Project>();
   const findProject = (uri: string, entryId?: string): Project | undefined => {
     const candidates = [...provider.projects, ...externalProjects.values()].filter(project => project.uri === uri);
     return candidates.find(project => project.entryId === (entryId ?? project.defaultEntry));
@@ -189,9 +189,9 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   };
   const projectAvailable = (project: Project): boolean => {
     const roots = vscode.workspace.workspaceFolders ?? [];
-    return !disposed && vscode.workspace.isTrusted && (project.assistant
+    return !disposed && vscode.workspace.isTrusted && (sidebarProjects.has(project) || (project.assistant
       ? assistantWorkspaceAvailable(project.assistant, roots.filter(folder => folder.uri.scheme === 'file').map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name })))
-      : project.builtin === 'analysis' || sidebarProjects.has(project) || externalProjects.get(projectWindowKey(project)) === project || roots.some(root => project.uri === root.uri.toString() || project.uri.startsWith(`${root.uri.toString()}/`)));
+      : project.builtin === 'analysis' || externalProjects.get(projectWindowKey(project)) === project || roots.some(root => project.uri === root.uri.toString() || project.uri.startsWith(`${root.uri.toString()}/`))));
   };
   const updateEntry = (): void => {
     clearTimeout(entryTimer); entryTimer = undefined;
@@ -205,8 +205,9 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     appearanceChanges.fire();
     projectWindows.update(provider.projects, activeProject());
     const target = currentProject();
-    trace.update(provider.projects, target);
-    toolInstances.update(provider.projects, target);
+    const traceProjects = [...new Map([...provider.projects, ...sidebarProjects].map(project => [projectWindowKey(project), project])).values()];
+    trace.update(traceProjects, target);
+    toolInstances.update(traceProjects, target);
     updateRuntimeDependencyStatus?.();
     void vscode.commands.executeCommand('setContext', 'studio.projectAvailable', !!target);
     const workspace = target ? findWorkspace(target) : undefined;
@@ -858,12 +859,14 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, 'restore'), true, context.subscriptions, false);
   const mountBot = async (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create = false, chatPreview?: BotChatPreview) => {
     sidebarProjects.add(project);
+    updateEntry();
     try {
       const running = await createWorkspace(project, undefined, view, undefined, signal, false, create ? 'new' : project.projectType === 'bot' ? 'restore' : undefined, conversationId, undefined, chatPreview);
-      void running.closed.then(() => sidebarProjects.delete(project));
+      void running.closed.then(() => { sidebarProjects.delete(project); updateEntry(); });
       return running;
     } catch (error) {
       sidebarProjects.delete(project);
+      updateEntry();
       throw error;
     }
   };
@@ -912,14 +915,27 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       return release;
     } catch (error) { release.dispose(); throw error; }
   };
-  const toolInstances = new ToolInstances(context, (kind, subscriptions, restored) => {
+  const toolInstances = new ToolInstances(context, (kind, subscriptions, restored, options) => {
     if (kind === 'trace') {
       const instance = new TraceView(context, openProject, output, trace, subscriptions);
       return { update: (projects, preferred) => instance.update(projects, preferred), resolve: view => instance.resolve(view) };
     }
     if (kind === 'assistant') {
+      const fixedFolder = options?.folderPath
+        ? { uri: vscode.Uri.file(options.folderPath).toString(), folderPath: options.folderPath, name: options.folderName || options.folderPath.split(/[\\/]/).filter(Boolean).pop() || options.folderPath }
+        : undefined;
       const instance = new AssistantViewProvider(context, launcher, output,
-        (project, view, signal) => createWorkspace(project, undefined, view, undefined, signal, false, restored ? 'restore' : 'new'), false, subscriptions);
+        async (project, view, signal) => {
+          if (fixedFolder) { sidebarProjects.add(project); }
+          try {
+            const running = await createWorkspace(project, undefined, view, undefined, signal, false, restored ? 'restore' : 'new');
+            if (fixedFolder) { void running.closed.then(() => sidebarProjects.delete(project)); }
+            return running;
+          } catch (error) {
+            if (fixedFolder) { sidebarProjects.delete(project); }
+            throw error;
+          }
+        }, false, subscriptions, false, fixedFolder);
       return { update() {}, resolve: view => instance.resolveWebviewView(view) };
     }
     throw new Error(t('The project entry has changed or is no longer available.'));
