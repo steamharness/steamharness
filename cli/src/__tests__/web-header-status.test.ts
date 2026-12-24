@@ -258,6 +258,75 @@ it.each([
   expect(conversationRow.ariaDescription).toBeNull();
 });
 
+it('ranks folder matches, keeps search focus during Arrow navigation, and confirms the highlighted item on Enter', async () => {
+  const { project, sessions, emit } = await renderConversation(true);
+  project.conversation = {
+    folderSelection: {
+      enabled: true,
+      options: [
+        { id: '/users/demo/files/sub', name: 'sub', path: '/users/demo/files/sub' },
+        { id: '/users/demo/my-files', name: 'my-files', path: '/users/demo/my-files' },
+        { id: '/users/demo/files-extra', name: 'files-extra', path: '/users/demo/files-extra' },
+        { id: '/users/demo/files', name: 'files', path: '/users/demo/files' },
+      ],
+    },
+  };
+  sessions[0].messages = [];
+  sessions[0].activeRunId = undefined;
+  emit();
+
+  const current = document.querySelector<HTMLButtonElement>('#folder-selection-current')!;
+  const label = document.querySelector<HTMLElement>('#folder-selection-label')!;
+  const popover = document.querySelector<HTMLElement>('#folder-selection-popover')!;
+  const search = document.querySelector<HTMLInputElement>('#folder-selection-search')!;
+  const list = document.querySelector<HTMLElement>('#folder-selection-list')!;
+  const input = document.querySelector<HTMLTextAreaElement>('#message')!;
+
+  current.click();
+  expect(search.getAttribute('aria-expanded')).toBe('true');
+  expect(search.getAttribute('aria-activedescendant')).toBe('folder-selection-option-0');
+
+  search.value = 'files';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  const rows = [...list.querySelectorAll<HTMLButtonElement>('.folder-selection-row')];
+  expect(rows.map(row => row.textContent)).toEqual(['files', 'files-extra', 'my-files', 'sub']);
+  expect(rows[0].dataset.active).toBe('true');
+  expect(search.getAttribute('aria-activedescendant')).toBe('folder-selection-option-0');
+
+  // ArrowDown and ArrowUp cycle the highlighted option while keeping focus in the search input.
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  expect(document.activeElement).toBe(search);
+  expect(rows[1].dataset.active).toBe('true');
+  expect(search.getAttribute('aria-activedescendant')).toBe('folder-selection-option-1');
+
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+  expect(document.activeElement).toBe(search);
+  expect(rows[3].dataset.active).toBe('true');
+  expect(search.getAttribute('aria-activedescendant')).toBe('folder-selection-option-3');
+
+  // Pointer hover syncs the highlighted item, and modifier/IME Enter does not confirm prematurely.
+  rows[2].dispatchEvent(new Event('pointermove', { bubbles: true }));
+  expect(rows[2].dataset.active).toBe('true');
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
+  expect(popover.hidden).toBe(false);
+  search.dispatchEvent(new Event('compositionstart', { bubbles: true }));
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  expect(popover.hidden).toBe(false);
+  search.dispatchEvent(new Event('compositionend', { bubbles: true }));
+
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  expect(popover.hidden).toBe(true);
+  expect(label.textContent).toBe('my-files');
+  expect(document.activeElement).toBe(input);
+
+  // Reopening highlights the currently selected folder by default.
+  current.click();
+  const reopenedRows = [...list.querySelectorAll<HTMLButtonElement>('.folder-selection-row')];
+  expect(reopenedRows[1].dataset.active).toBe('true');
+  expect(search.getAttribute('aria-activedescendant')).toBe('folder-selection-option-1');
+});
+
 it('groups the assistant name and running count beside the workspace while preserving the conversation title', async () => {
   const { project, sessions, emit } = await renderConversation();
   const identity = document.querySelector<HTMLElement>('#project-identity')!, counter = document.querySelector<HTMLElement>('#running-count')!;
