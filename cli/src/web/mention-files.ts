@@ -10,8 +10,8 @@ const excluded = new Set(['.git', 'node_modules', 'dist', 'build', 'coverage', '
 const visible = (name: string) => !name.split('/').some(part => excluded.has(part) || /^\.env(?:\.|$)/.test(part) && !part.endsWith('.example'));
 
 /** A bounded, read-only catalog; no client-supplied paths are opened. */
-export async function projectMentionFiles(project: Project, query: string): Promise<MentionFiles> {
-  const root = await realpath(project.assistant?.workdir ?? project.folderPath);
+export async function projectMentionFiles(project: Project, query: string, workdir?: string): Promise<MentionFiles> {
+  const root = await realpath(workdir ?? project.assistant?.workdir ?? project.folderPath);
   let names: string[] = [], truncated = false;
   try {
     const { stdout } = await execute('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.'],

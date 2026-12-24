@@ -234,15 +234,25 @@ try {
     const dataDir = runtimeDataDirectory(request.storageDir, request.project, request.folderBot?.id);
     if (request.project.assistant) {
       const assistant = request.project.assistant;
-      const primary = assistant.roots.find(root => root.folderPath === assistant.workdir);
-      if (!primary) { throw new Error('steamharness assistant working directory is not an opened workspace folder.'); }
+      const requestedWorkdir = typeof request.workdir === 'string' && path.isAbsolute(request.workdir) ? request.workdir : undefined;
+      const selectedWorkdir = requestedWorkdir ?? assistant.workdir;
+      const matchingRoot = assistant.roots.find(root => root.folderPath === selectedWorkdir);
+      if (!requestedWorkdir && !matchingRoot) { throw new Error('steamharness assistant working directory is not an opened workspace folder.'); }
       await mkdir(dataDir, { recursive: true });
       assistantScopeDirectory = await createTempDirectory(dataDir, 'scope-');
       const manifestPath = path.join(assistantScopeDirectory, 'workspace.json');
-      await writeFile(manifestPath, JSON.stringify({ schemaVersion: 2, primaryTarget: { kind: 'folder', folderId: primary.uri }, warnings: [],
-        roots: assistant.roots.map(root => ({ target: { kind: 'folder', folderId: root.uri }, name: root.name, rootPath: root.folderPath, role: root === primary ? 'primary' : 'linked', depth: root === primary ? 0 : 1 })) }));
+      const useAssistantRoots = !!matchingRoot && selectedWorkdir === assistant.workdir;
+      const manifest = useAssistantRoots
+        ? { schemaVersion: 2, primaryTarget: { kind: 'folder', folderId: matchingRoot.uri }, warnings: [],
+          roots: assistant.roots.map(root => ({ target: { kind: 'folder', folderId: root.uri }, name: root.name, rootPath: root.folderPath, role: root === matchingRoot ? 'primary' : 'linked', depth: root === matchingRoot ? 0 : 1 })) }
+        : (() => {
+          const target = { kind: 'folder', folderId: pathToFileURL(selectedWorkdir).href };
+          return { schemaVersion: 2, primaryTarget: target, warnings: [],
+            roots: [{ target, name: path.basename(selectedWorkdir) || selectedWorkdir, rootPath: selectedWorkdir, role: 'primary', depth: 0 }] };
+        })();
+      await writeFile(manifestPath, JSON.stringify(manifest));
       process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_HOST = 'vscode';
-      process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_WORKDIR = assistant.workdir;
+      process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_WORKDIR = selectedWorkdir;
       process.env.STEAMHARNESS_DEVELOPER_ASSISTANT_WORKSPACE_MANIFEST = manifestPath;
     }
     const runtimeWorkspace = { kind: request.project.assistant ? 'assistant' : 'local', projectId: request.project.id, entryId: request.project.entryId,
