@@ -6,6 +6,7 @@ import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runInNewContext, Script } from 'node:vm';
+import { inflateSync } from 'node:zlib';
 import { build, transform } from 'esbuild';
 import { JSDOM } from 'jsdom';
 
@@ -81,6 +82,44 @@ test('the tray uses the embedded 2x Vortex Core artwork for both platform famili
     assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [size, size]);
     assert.ok(bytes.includes(Buffer.from('IEND')), 'embedded tray image is a complete PNG');
   }
+});
+
+// Alpha mask of Vortex Core (24), rendered independently from the selected
+// six-blade design. It guards the actual silhouette, not just PNG validity.
+const vortexSilhouette = 'eNpjYBjyQNHMRZcdnwLV2if/geDPTj/capgYOEt+glT9n8EoLIBNBVd4qjQDQzhYzf8ohkYtTCVxb////+LPwHAYYhCD9SNZdCXVYKkfugz1YEYTg9z/w4yoSoL+QexYxpAPpk0YHP7/T0JRwvsKouT/S4YpIGoOA8Oi//+voxhU/x8GOF+AlLAypIM4lkhKGB88aYspALn2i8qFh6schZzWgDXkIqkx2s0PohK//9/LYGDAMBFmaCeSGh8hBlYLTy2GjL9uS/7/X+wJU1OApEaEIRLk6Kt+2gYgKf1GiJJf6shu1v4NEW2AqNH1uwzyYyiDKJKaEpjpnov//1/k9S+dQdPNjIVB2AdJTS9MzQQGfX2Gg/+/J4JEBfcZIKkpACtYaS/gsv7JFdVvQPbRovjOZ/eQ3WMFFP2XzMAGDNz/z3ngAVqNrIbxxv//CxgYFoAkJjK8gSp5zo0SYcn//9symINlchiWQ5T89UGNd8Yj/2UYmsFSNQx6P0D0vzL09CP7yIphFljNQQYG/y///7+KwEyHWo0MMRA7whgYpBJCOLClZwFhxhlgNT9LuRiYcecMn21/QKoe1ariy2PsWg7GckO/LGEAAOMtSqY=';
+function decodeAlpha(bytes) {
+  const chunks = []; let offset = 8;
+  while (offset < bytes.length) {
+    const length = bytes.readUInt32BE(offset), type = bytes.toString('ascii', offset + 4, offset + 8);
+    if (type === 'IDAT') chunks.push(bytes.subarray(offset + 8, offset + 8 + length));
+    offset += length + 12;
+  }
+  const data = inflateSync(Buffer.concat(chunks));
+  const pixels = Buffer.alloc(36 * 36 * 4), bpp = 4, stride = 36 * bpp;
+  for (let y = 0; y < 36; y++) {
+    const filter = data[y * (stride + 1)], row = y * stride, prior = row - stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? pixels[row + x - bpp] : 0, b = y ? pixels[prior + x] : 0;
+      const c = y && x >= bpp ? pixels[prior + x - bpp] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      const predictor = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      const filters = [0, a, b, (a + b) >> 1, predictor];
+      pixels[row + x] = (data[y * (stride + 1) + x + 1] + filters[filter]) & 255;
+    }
+  }
+  return pixels;
+}
+
+test('the macOS menu bar template matches the six-blade Vortex Core silhouette and uses only alpha ink', async () => {
+  const source = await readFile(new URL('../upstream/vscode/src/vs/platform/windows/electron-main/studioTray.ts', import.meta.url), 'utf8');
+  const bytes = Buffer.from(/const templatePng = '([^']+)'/.exec(source)[1], 'base64');
+  const rgba = decodeAlpha(bytes), expected = inflateSync(Buffer.from(vortexSilhouette, 'base64'));
+  const alpha = Buffer.alloc(36 * 36);
+  for (let i = 0; i < alpha.length; i++) {
+    assert.deepEqual([...rgba.subarray(i * 4, i * 4 + 3)], [0, 0, 0], 'macOS recolors the template using alpha alone');
+    alpha[i] = rgba[i * 4 + 3];
+  }
+  assert.equal(alpha.compare(expected), 0, 'menu bar artwork is the selected Vortex Core, with six curved blades and a solid hub');
 });
 
 test('the macOS menu bar shows a localized tooltip and clears its title at zero unread', () => {
