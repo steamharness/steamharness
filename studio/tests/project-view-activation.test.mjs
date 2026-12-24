@@ -53,7 +53,10 @@ test('importing the Bot working folder leaves the conversation open and returns 
   });
   receive({ type: 'workflow-workspace-folder', version: 1, requestId: 'folder-request' });
   const result = await reply.promise;
-  assert.deepEqual(calledCommands, [['studio.internalAddToWorkbench', 'test-owner', folder.toString(), false]]);
+  assert.deepEqual(structuredClone(calledCommands), [
+    ['studio.internalEditWorkspaceHistory', 'test-owner', 'import', [folder.toString()]],
+    ['studio.internalAddToWorkbench', 'test-owner', folder.toString(), false],
+  ]);
   assert.equal(result.requestId, 'folder-request');
   assert.equal(result.path, folder.fsPath);
   assert.equal(refreshed, true);

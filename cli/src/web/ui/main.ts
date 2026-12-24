@@ -342,6 +342,34 @@ function initialize(): void {
     if (sourceId) navigate(sourceId);
   });
   const currentSession = () => state?.sessions.find((session) => session.id === state?.activeId);
+  const activeSessionWorkdir = (): string | undefined => currentSession()?.workdir ?? selectedWorkdir;
+  function resolveSessionPath(targetPath: string, workdir = activeSessionWorkdir()): string {
+    if (!workdir || !targetPath || /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(targetPath)
+      || !/^[a-z]:[\\/]/i.test(targetPath) && /^[a-z][a-z\d+.-]*:/i.test(targetPath)) {
+      return targetPath;
+    }
+    const windows = /^[a-z]:[\\/]|^\\\\/i.test(workdir);
+    const separator = windows ? '\\' : '/';
+    const normalizedBase = workdir.replace(/[\\/]+$/, '');
+    const prefix = windows
+      ? (/^[a-z]:/i.exec(normalizedBase)?.[0] ?? (/^\\\\[^\\/]+\\[^\\/]+/.exec(normalizedBase)?.[0] ?? ''))
+      : '';
+    const baseParts = (prefix ? normalizedBase.slice(prefix.length) : normalizedBase).split(/[\\/]+/).filter(Boolean);
+    for (const part of targetPath.split(/[\\/]+/)) {
+      if (!part || part === '.') continue;
+      if (part === '..') { if (baseParts.length) baseParts.pop(); }
+      else baseParts.push(part);
+    }
+    return `${prefix}${separator}${baseParts.join(separator)}`;
+  }
+  const checkSessionOutputPaths = vscode.checkOutputPaths
+    ? async (paths: readonly string[]): Promise<ReadonlySet<string>> => {
+      const workdir = activeSessionWorkdir();
+      const mapped = paths.map(raw => [raw, resolveSessionPath(raw, workdir)] as const);
+      const available = await vscode.checkOutputPaths!(mapped.map(([, resolved]) => resolved));
+      return new Set(mapped.filter(([, resolved]) => available.has(resolved)).map(([raw]) => raw));
+    }
+    : undefined;
   function renderFolderSelection(): void {
     const session = currentSession();
     const enabled = state?.project.projectType === 'bot' && state.project.conversation?.folderSelection?.enabled === true;
@@ -526,7 +554,7 @@ function initialize(): void {
     }
   }
   const dialogs = new ConversationTools({
-    path: target => post({ type: 'open-path', ...target }), checkPaths: vscode.checkOutputPaths,
+    path: target => post({ type: 'open-path', ...target, path: resolveSessionPath(target.path) }), checkPaths: checkSessionOutputPaths,
     browser: url => post({ type: 'open-url', url }),
     copyText: vscode.copyText, embeddedConversation: !!embeddedConversation,
     account: () => post({ type: 'open-account' }),
@@ -611,10 +639,11 @@ function initialize(): void {
     },
   });
   const conversationMentions = new ConversationMentions(textarea, {
-    current: () => state ? { scope: JSON.stringify([formKey, state.serverInstanceId]), project: state.project,
+    current: () => state ? { scope: JSON.stringify([formKey, state.serverInstanceId, activeSessionWorkdir() ?? '']), project: state.project,
       enabled: state.project.projectType === 'bot', disabled: readOnly() || busy(), groups: state.conversationUi?.mentions } : undefined,
     load: (type, requestId, query) => state && vscode.postMessage({ type, requestId, query,
-      projectUri: state.project.uri, sessionId: state.activeId, entrypointId: entrypoint.value || undefined }),
+      projectUri: state.project.uri, sessionId: state.activeId, entrypointId: entrypoint.value || undefined,
+      ...(type === 'project-mention-files' && selectedWorkdir ? { workdir: selectedWorkdir } : {}) }),
   });
 
   if (embeddedConversation) {
@@ -1383,7 +1412,7 @@ function initialize(): void {
         artifact: item => library.card(item, !hostHistory() && !embeddedConversation),
         loadImage: !embeddedConversation && !hostHistory() && state?.project.projectType === 'bot' && !document.body.dataset.remoteViewer ? requestConversationImage : undefined,
         copy, plan: (text) => dialogs.plan(text), downloadPlan: vscode.downloadPlan, file: (id) => post({ type: 'open-file', id }),
-        path: target => post({ type: 'open-path', ...target }), checkPaths: vscode.checkOutputPaths,
+        path: target => post({ type: 'open-path', ...target, path: resolveSessionPath(target.path) }), checkPaths: checkSessionOutputPaths,
         browser: url => post({ type: 'open-url', url }),
         subagent: (conversationId, ownerId) => post({ type: 'agent-open', conversationId, agentOwner: ownerId, requestId: beginAgentNavigation('open') }),
         image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => post({ type: 'resource', messageId: view.message.id, cardId: card.id, action, requestId }),

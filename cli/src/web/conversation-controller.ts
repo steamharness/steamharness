@@ -420,7 +420,7 @@ export class ConversationController {
     if (this.project.projectType !== 'bot' && input.text) { this.rawArgs(input.text); }
     if (this.project.projectType === 'bot' && !input.text.trim() && !input.attachments.length && !input.references?.length) { return; }
     if (this.project.conversation?.folderSelection?.enabled) {
-      if (entry.messages.length && input.workdir && entry.workdir && input.workdir !== entry.workdir) {
+      if (entry.messages.length && input.workdir && input.workdir !== entry.workdir) {
         throw new Error(t('The conversation folder is already fixed. Start a new conversation to choose another folder.'));
       }
       if (!entry.messages.length && input.workdir) entry.workdir = input.workdir;
@@ -562,7 +562,7 @@ export class ConversationController {
       configurationSelection,
       resumeConfiguration,
       configurationRunId: this.project.conversation?.durable?.enabled ? `${answer.runId}:configuration:${entry.agentParameters?.configurationRevision ?? 0}${configurationSelection ? ':'+configurationSelection.id : ''}` : undefined,
-      workdir: entry.workdir ?? input.workdir,
+      workdir: entry.workdir,
       project: this.project, conversationId: entry.id, args: resumeAgent && entry.agentParameters && answer.args?.includes('--message')
         ? [...entry.agentParameters.args, ...answer.args.slice(answer.args.indexOf('--message'))] : answer.args ?? args, runId: answer.runId,
       entrypointId: answer.entrypointId, toolPermissionPolicies: entry.toolPermissionPolicies,
@@ -805,6 +805,7 @@ export class ConversationController {
     });
     const fork: ConversationSession = {
       ...this.blank(id), title: `${source.title} · ${t('Fork')}`, forkSource: { sessionId: source.id },
+      ...(source.workdir && { workdir: source.workdir }),
       parameterValues: structuredClone(source.parameterValues ?? {}), toolPermissionPolicies: structuredClone(source.toolPermissionPolicies ?? {}),
     };
     const release = await this.options.independent?.(fork);
@@ -933,7 +934,9 @@ export class ConversationController {
   }
   private createAgentView(owner: ConversationSession, source: ConversationSession, info: AgentSessionSnapshot['conversations'][number]): ConversationSession {
     const id = this.runtime.isolateAgentConversation && info.forkEntryId !== undefined ? forkSessionId([owner.id, info.id]) : undefined;
+    const inheritedWorkdir = source.workdir ?? owner.workdir;
     const child = { ...this.blank(id), origin: owner.origin, title: info.title, agentOwnerId: owner.id, agentConversationId: info.id, agent: owner.agent,
+      ...(inheritedWorkdir && { workdir: inheritedWorkdir }),
       parameterValues: JSON.parse(JSON.stringify(source.parameterValues ?? {})), toolPermissionPolicies: JSON.parse(JSON.stringify(source.toolPermissionPolicies ?? {})) };
     if (info.forkEntryId !== undefined) {
       child.forkSource = { sessionId: source.id, entryId: info.forkEntryId };

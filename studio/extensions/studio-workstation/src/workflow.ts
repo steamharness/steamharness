@@ -150,7 +150,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
     const epoch = ++resourceEpoch;
     if (!sessions.size || disposed || !vscode.workspace.isTrusted) return;
     const scope = account.workspace?.();
-    const imported = await resourceProjectDirectories(context, launcher.readLocalProjectId);
+    const imported = await resourceProjectDirectories(context, launcher.readLocalProjectId, !scope);
     if (disposed || epoch !== resourceEpoch || account.workspace?.() !== scope || !vscode.workspace.isTrusted) return;
     const directories = [...new Set([...provider.projects.map(project => project.folderPath), ...imported])];
     for (const session of sessions) {
@@ -283,7 +283,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       controller.signal.throwIfAborted();
       const scope = account.workspace?.();
       scopeListener = account.onDidChange?.(() => { if (account.workspace?.() !== scope) controller.abort(); });
-      const resourceProjects = [...new Set([...provider.projects.map(project => project.folderPath), ...await waitForStartup(resourceProjectDirectories(context, launcher.readLocalProjectId))])];
+      const resourceProjects = [...new Set([...provider.projects.map(project => project.folderPath), ...await waitForStartup(resourceProjectDirectories(context, launcher.readLocalProjectId, !scope))])];
       controller.signal.throwIfAborted();
       sources = [project.folderPath, ...resourceProjects];
       assertNotUpgrading(sources);
@@ -606,10 +606,14 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
             void (async () => {
               const owner = account.workspace?.()?.owner ?? null;
               const uri = folder.toString();
+              const label = folder.fsPath.split(/[\\/]/).filter(Boolean).at(-1) || folder.fsPath;
+              const persisted = owner
+                ? await Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalEditWorkspaceHistory', owner, 'import', [uri])).catch(() => false)
+                : await Promise.resolve(vscode.commands.executeCommand('_workbench.addToRecentlyOpened', { type: 'folder', uri: folder, label })).then(() => true, () => false);
               let imported = await Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalAddToWorkbench', owner, uri, false)).catch(() => false);
-              if (!imported) {
-                imported = await Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalEditWorkspaceHistory', owner, 'import', [uri])).catch(() => false);
-                if (imported) await Promise.resolve(vscode.commands.executeCommand('studio.refreshProjects')).catch(() => undefined);
+              if (!imported && persisted) {
+                imported = true;
+                await Promise.resolve(vscode.commands.executeCommand('studio.refreshProjects')).catch(() => undefined);
               }
               if (!imported) throw new Error(t('Could not import the selected folder into the Workbench.'));
               await refreshResources().catch(() => undefined);

@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { updateRunningCount } from '../web/ui/history-status';
 import type { ConversationSession, Project } from '../web/workflow-types';
 
-const host = vi.hoisted(() => ({ postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn(), reloadProject: vi.fn() }));
+const host = vi.hoisted(() => ({ postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn(), reloadProject: vi.fn(), checkOutputPaths: vi.fn(async (paths: readonly string[]) => new Set(paths)) }));
 vi.mock('../web/ui/host', () => ({ acquireProjectHost: () => host }));
 const listeners: { target: EventTarget; type: string; listener: EventListenerOrEventListenerObject; options?: boolean | AddEventListenerOptions }[] = [];
 
@@ -338,6 +338,35 @@ it('ranks folder matches, keeps search focus during Arrow navigation, and confir
   expect(popover.hidden).toBe(true);
   expect(label.textContent).toBe('Bot default working folder');
   expect(document.activeElement).toBe(current);
+});
+
+it('resolves relative output file links against the selected conversation workdir', async () => {
+  const { project, sessions, emit } = await renderConversation(true);
+  project.conversation = {
+    folderSelection: {
+      enabled: true,
+      options: [{ id: '/other', name: 'Other project', path: '/other' }],
+    },
+  };
+  sessions[0].workdir = '/other';
+  sessions[0].messages = [
+    { id: 'user-1', role: 'user', content: 'list files', createdAt: Date.now() },
+    { id: 'assistant-1', role: 'assistant', content: 'See [note.md](note.md) and `sub/app.ts`', items: [{ id: 'agent-answer', kind: 'text', label: 'Response', content: 'See [note.md](note.md) and `sub/app.ts`' }], status: 'success', createdAt: Date.now() },
+  ] as never;
+  host.checkOutputPaths.mockClear();
+  emit();
+  await vi.waitFor(() => {
+    expect(host.checkOutputPaths).toHaveBeenCalled();
+  });
+  const checked = host.checkOutputPaths.mock.calls.flatMap(([paths]) => paths);
+  expect(checked).toContain('/other/note.md');
+  expect(checked).toContain('/other/sub/app.ts');
+
+  const link = [...document.querySelectorAll<HTMLAnchorElement>('.message a')].find(anchor => anchor.textContent === 'note.md')!;
+  await vi.waitFor(() => expect(link.getAttribute('href')).toBe('#'));
+  host.postMessage.mockClear();
+  link.click();
+  expect(host.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'open-path', path: '/other/note.md' }));
 });
 
 it('groups the assistant name and running count beside the workspace while preserving the conversation title', async () => {

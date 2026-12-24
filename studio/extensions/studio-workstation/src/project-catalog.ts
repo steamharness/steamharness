@@ -7,11 +7,21 @@ import { readProjectHistory, updateProjectHistory } from './project-history';
 export async function readProjectDocument(uri: vscode.Uri): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(uri, 'steamharness.json'))));
 }
-export async function resourceProjectDirectories(context: Pick<vscode.ExtensionContext, 'globalState'>, readLocalId?: (directory: string) => Promise<string>): Promise<string[]> {
+export async function resourceProjectDirectories(
+  context: Pick<vscode.ExtensionContext, 'globalState'>,
+  readLocalId?: (directory: string) => Promise<string>,
+  includeNativeHistory = false,
+): Promise<string[]> {
   // Store provenance describes a local copy; it grants no cross-project resource access.
   const history = readProjectHistory(context);
   const imported = history.imported.filter(project => !project.storeRelease);
-  const recent = history.recent.filter(project => project.kind === 'folder');
+  const nativeHistory = includeNativeHistory
+    ? await Promise.resolve(vscode.commands?.executeCommand?.<string[]>('studio.internalSidebarHistory')).catch(() => [])
+    : [];
+  const recent = [
+    ...history.recent.filter(project => project.kind === 'folder').map(project => project.uri),
+    ...(Array.isArray(nativeHistory) ? nativeHistory : []),
+  ];
   const importedDirectories = await Promise.all(imported.map(async project => {
     try {
       const uri = vscode.Uri.parse(project.uri);
@@ -21,10 +31,10 @@ export async function resourceProjectDirectories(context: Pick<vscode.ExtensionC
       return id === project.id ? uri.fsPath : undefined;
     } catch { return undefined; }
   }));
-  const recentDirectories = await Promise.all(recent.map(async project => {
+  const recentDirectories = await Promise.all([...new Set(recent)].map(async raw => {
     try {
-      const uri = vscode.Uri.parse(project.uri);
-      if (uri.scheme !== 'file') return undefined;
+      const uri = vscode.Uri.parse(raw);
+      if (uri.scheme !== 'file' || uri.query || uri.fragment) return undefined;
       return (await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory ? uri.fsPath : undefined;
     } catch { return undefined; }
   }));

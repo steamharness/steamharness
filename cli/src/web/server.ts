@@ -236,8 +236,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) throw new Error(t('Choose a valid folder.'));
     const candidate = await realpath(value);
     if (!(await stat(candidate)).isDirectory()) throw new Error(t('Choose a folder.'));
-    const registered = conversationWorkspaceOptions().find(option => option.id === value || option.path === value);
-    if (registered) return candidate;
+    const options = conversationWorkspaceOptions();
+    if (options.some(option => option.id === value || option.path === value || option.id === candidate || option.path === candidate)) return candidate;
+    for (const option of options) {
+      if (await realpath(option.path).catch(() => undefined) === candidate) return candidate;
+    }
     await mkdir(importedWorkspaceRoot, { recursive: true, mode: 0o700 });
     const managedRoot = await realpath(importedWorkspaceRoot);
     const relative = path.relative(managedRoot, candidate);
@@ -245,6 +248,17 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const destination = path.join(importedWorkspaceRoot, `${globalThis.crypto.randomUUID()}-${path.basename(candidate) || 'folder'}`);
     await cp(candidate, destination, { recursive: true, verbatimSymlinks: true, errorOnExist: true });
     return await realpath(destination);
+  };
+  const resolveRegisteredConversationWorkdir = async (value: unknown): Promise<string | undefined> => {
+    if (!project.conversation?.folderSelection?.enabled || typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) return;
+    const candidate = await realpath(value).catch(() => undefined);
+    if (!candidate || !(await stat(candidate).catch(() => undefined))?.isDirectory()) return;
+    const options = conversationWorkspaceOptions();
+    if (options.some(option => option.id === value || option.path === value || option.id === candidate || option.path === candidate)) return candidate;
+    for (const option of options) {
+      if (await realpath(option.path).catch(() => undefined) === candidate) return candidate;
+    }
+    return;
   };
   const remoteCredentialHost = options.remoteViewer?.credentialOperations?.length && project.projectType === 'bot' ? options.botCredentialHost : undefined;
   const credentialHost = remoteCredentialHost ?? (hostKind === 'studio' && options.host?.localBotCredentials === true && !options.host?.backgroundBotCredentials && !folderBot?.background && !projectOnline && project.projectType === 'bot'
@@ -837,9 +851,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (message.type === 'project-mention-files') {
       if (project.projectType !== 'bot' || typeof message.requestId !== 'string' || message.requestId.length > 256
         || typeof message.query !== 'string' || message.query.length > 256 || /[\0\r\n]/.test(message.query)) throw new Error('Invalid file reference search.');
-      const sessionWorkdir = typeof message.sessionId === 'string'
-        ? conversationController?.sessions.find(item => !item.origin && item.id === message.sessionId)?.workdir
+      const session = typeof message.sessionId === 'string'
+        ? conversationController?.sessions.find(item => !item.origin && item.id === message.sessionId)
         : undefined;
+      const sessionWorkdir = session?.workdir
+        ?? (!session?.messages.length ? await resolveRegisteredConversationWorkdir(message.workdir) : undefined);
       return [{ type: 'project-mention-files-result', requestId: message.requestId, value: await projectMentionFiles(project, message.query, sessionWorkdir) }];
     }
     if (message.type === 'project-skills') {
@@ -1125,7 +1141,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (message.requestId !== undefined && (typeof message.requestId !== 'string' || !sessionIdPattern.test(message.requestId))) throw new Error('Invalid input identity.');
         if (message.editingQueueId !== undefined && typeof message.editingQueueId !== 'string') throw new Error('Invalid queued input identity.');
         const references = command ? [] : pathReferences(message.references);
-        const workdir = current.workdir ?? await resolveConversationWorkdir(message.workdir);
+        const workdir = current.workdir ?? (current.messages.length ? undefined : await resolveConversationWorkdir(message.workdir));
         const configurationSelection=await configurations.selection();
         if(revision!==authRevision)throw new Error('Workflow login changed. Send the message again.');
         await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(workdir && { workdir }), ...(allowDelivery && { allowBotArtifactPublish: true }),

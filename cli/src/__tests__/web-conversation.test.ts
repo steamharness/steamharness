@@ -46,7 +46,8 @@ it('updates an LLM Bot snapshot only when a retry dispatches another model call'
 });
 
 it('fixes an opt-in folder selection on the first message and reuses it for later turns', async () => {
-  const { controller, runtime } = fixture({}, { folderSelection: { enabled: true } });
+  const { controller, runtime } = fixture({}, { folderSelection: { enabled: true }, durable: { enabled: true } });
+  runtime.isolateAgentConversation = vi.fn(async () => ({ replacements: [], files: [], empty: true as const }));
   vi.mocked(runtime.run).mockResolvedValue({ status: 'success' });
   await controller.send({ text: 'First', params: {}, attachments: [], workdir: '/selected' });
   await controller.idle();
@@ -56,6 +57,17 @@ it('fixes an opt-in folder selection on the first message and reuses it for late
   await controller.idle();
   expect(vi.mocked(runtime.run).mock.calls[1][0]).toMatchObject({ workdir: '/selected' });
   await expect(controller.send({ text: 'Wrong folder', params: {}, attachments: [], workdir: '/other' })).rejects.toThrow(/folder is already fixed/);
+
+  const forkedId = await controller.forkConversation(controller.current, 'fork-workdir', () => {});
+  expect(controller.sessions.find(session => session.id === forkedId)?.workdir).toBe('/selected');
+
+  // Once a conversation starts in the default folder, later turns cannot bind a different workdir.
+  await controller.create(true);
+  await controller.send({ text: 'Default first', params: {}, attachments: [] });
+  await controller.idle();
+  expect(controller.current.workdir).toBeUndefined();
+  await expect(controller.send({ text: 'Late folder', params: {}, attachments: [], workdir: '/selected' })).rejects.toThrow(/folder is already fixed/);
+  controller.dispose();
 });
 
 it('automatically resumes the same recoverable run after project readiness is restored', async () => {
