@@ -8,7 +8,7 @@ import { register } from 'tsx/esm/api';
 import * as XLSX from 'xlsx';
 register();
 const require = createRequire(import.meta.url);
-const { documentPreviewKind, documentPreviewView, samePreviewBytes } = await import('../extensions/studio-workstation/src/document-preview-types.ts');
+const { documentPreviewKind, documentPreviewView, htmlPreviewKind, samePreviewBytes } = await import('../extensions/studio-workstation/src/document-preview-types.ts');
 const { parseSpreadsheet } = await import('../extensions/studio-workstation/webview/document-preview/spreadsheet-model.ts');
 const compiled = await build({ entryPoints: ['extensions/studio-workstation/src/document-preview.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const latexHost = await build({ entryPoints: ['extensions/professional-preview/latex/extension.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
@@ -33,9 +33,11 @@ class Uri {
 class FileSystemError extends Error { constructor(code) { super(code); this.code = code; } }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(t, language = 'en', latex = false) {
+function fixture(t, language = 'en', mode = 'document') {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const watchers = [], providers = new Map(), commands = new Map(), copied = [], panels = [];
+  const latex = mode === true || mode === 'latex';
+  const html = mode === 'html';
+  const watchers = [], providers = new Map(), commands = new Map(), executed = [], copied = [], panels = [];
   let bytes = Buffer.from([1, 2, 3]), size, reads = 0, failure, pending;
   const vscode = { Uri, EventEmitter: Emitter, RelativePattern: class { constructor(base, pattern) { this.base = base; this.pattern = pattern; } },
     CancellationError: class extends Error {}, FileSystemError, FileType: { Directory: 2 },
@@ -49,23 +51,24 @@ function fixture(t, language = 'en', latex = false) {
         watchers.push(watcher); return watcher;
       },
     }, window: { registerCustomEditorProvider: (id, provider) => { providers.set(id, provider); return { dispose() {} }; } },
-    commands: { registerCommand: (id, fn) => { commands.set(id, fn); return { dispose() {} }; } } };
+    commands: { registerCommand: (id, fn) => { commands.set(id, fn); return { dispose() {} }; }, executeCommand: async (...args) => { executed.push(args); } } };
   const module = { exports: {} };
   runInNewContext((latex ? latexHost : compiled).outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name),
     crypto: globalThis.crypto, setTimeout, clearTimeout });
   const context = { extensionUri: new Uri('/extension'), subscriptions: [] };
   if (latex) module.exports.activate(context);
   else module.exports.activateDocumentPreviews(context);
-  const id = latex ? 'steamharness.latexPreview' : 'studio.documentPreview';
-  assert.deepEqual([...providers.keys()], [id]);
-  const provider = providers.get(id); t.after(() => provider.dispose());
-  const open = async (name = '/workspace/book.xlsx', scheme = 'file') => {
+  assert.deepEqual([...providers.keys()], latex ? ['steamharness.latexPreview'] : ['studio.documentPreview', 'studio.htmlPreview']);
+  const id = latex ? 'steamharness.latexPreview' : html ? 'studio.htmlPreview' : 'studio.documentPreview';
+  const provider = providers.get(id);
+  t.after(() => { for (const p of providers.values()) p.dispose(); });
+  const open = async (name = html ? '/workspace/pelican-bike.html' : '/workspace/book.xlsx', scheme = 'file') => {
     const document = await provider.openCustomDocument(new Uri(name, scheme), {}, { isCancellationRequested: false });
     const panel = attach(document); await panel.send({ type: 'ready' }); return { document, panel };
   };
   const attach = document => {
     const messages = [], changed = new Emitter(), closed = new Emitter(); let receive;
-    const panel = { visible: true, active: true, messages, changed, closed,
+    const panel = { visible: true, active: true, viewColumn: 2, messages, changed, closed,
       webview: { cspSource: 'vscode-resource:', asWebviewUri: uri => uri, postMessage: async message => {
         const serialized = serializeWebviewMessage(message, { serializeBuffersForPostMessage: true });
         messages.push(deserializeWebviewMessage(serialized.message, serialized.buffers).message); return true;
@@ -79,21 +82,46 @@ function fixture(t, language = 'en', latex = false) {
     t.mock.timers.tick(150); await tick();
     t.mock.timers.tick(150); await tick();
   };
-  return { open, attach, watchers, copied, panels, commands, provider, debounce,
+  return { open, attach, watchers, copied, executed, panels, commands, provider, debounce,
     update: next => { bytes = next; }, size: value => { size = value; }, failure: value => { failure = value; }, pending: fn => { pending = fn; },
     reads: () => reads, latest: panel => panel.messages.at(-1) };
 }
 
-test('built-in previews exclude LaTeX and only resolve the optional editor when installed', () => {
+test('built-in previews include HTML via its dedicated editor, exclude LaTeX, and only resolve LaTeX when installed', () => {
   assert.equal(documentPreviewKind('/files/IMG_0895.HEIC'), 'image');
   for (const extension of ['pdf', 'docx', 'pptx', 'xlsx', 'svg', 'heif']) { assert.ok(documentPreviewKind(`file.${extension}`)); }
-  for (const extension of ['tex', 'latex', 'exe', 'constructor', '__proto__']) { assert.equal(documentPreviewKind(`file.${extension}`), undefined); }
+  for (const extension of ['html', 'htm', 'tex', 'latex', 'exe', 'constructor', '__proto__']) { assert.equal(documentPreviewKind(`file.${extension}`), undefined); }
+  for (const file of ['pelican-bike.html', 'PAGE.HTM']) {
+    assert.equal(htmlPreviewKind(file), 'html');
+    assert.equal(documentPreviewView(file, { getExtension: () => undefined }), 'studio.htmlPreview');
+  }
   for (const file of ['file.tex', 'file.LATEX']) {
     assert.equal(documentPreviewView(file, { getExtension: () => undefined }), undefined);
     assert.equal(documentPreviewView(file, { getExtension: id => id === 'steamharness.latex-preview' }), 'steamharness.latexPreview');
   }
   assert.equal(samePreviewBytes(new Uint8Array([1]), new Uint8Array([1])), true);
   assert.equal(samePreviewBytes(new Uint8Array([1]), new Uint8Array([2])), false);
+});
+
+test('the HTML preview provider renders local HTML safely, supports opening source, and enforces the 10 MB limit', async t => {
+  const f = fixture(t, 'en', 'html');
+  f.update(Buffer.from('<!doctype html><html><body><svg></svg><script>1+1</script></body></html>', 'utf8'));
+  const { document, panel } = await f.open('/workspace/pelican-bike.html');
+  assert.deepEqual(Array.from(panel.webview.options.localResourceRoots, uri => uri.path), [
+    '/extension/dist/document-preview', '/extension/dist/codicons',
+  ]);
+  assert.match(panel.webview.html, /script-src vscode-resource: 'unsafe-inline'/);
+  assert.doesNotMatch(panel.webview.html, /script-src 'nonce-/);
+  assert.equal(f.latest(panel).type, 'document');
+  assert.equal(f.latest(panel).kind, 'html');
+  await panel.send({ type: 'open-source' });
+  assert.deepEqual(f.executed, [['vscode.openWith', document.uri, 'default', 2]]);
+  await f.commands.get('studio.refreshDocumentPreview')();
+  assert.equal(f.latest(panel).generation, 3);
+  f.size(11 * 1024 * 1024);
+  await panel.send({ type: 'refresh' });
+  assert.match(f.latest(panel).error, /10 MB/);
+  await assert.rejects(f.open('/workspace/report.pdf'));
 });
 
 test('the standalone LaTeX provider accepts both file extensions and refreshes its own panels', async t => {

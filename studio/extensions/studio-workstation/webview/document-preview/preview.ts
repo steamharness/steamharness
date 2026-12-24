@@ -14,7 +14,7 @@ const app = document.getElementById('preview-app')!;
 const toolbar = element('header', 'preview-toolbar'), format = element('span', 'preview-format');
 const tools = element('div', 'preview-tools'); tools.id = 'format-tools';
 const readonly = element('span', 'preview-readonly', t('Read-only'));
-const refresh = button('refresh', t('Refresh Preview'), () => vscode.postMessage({ type: 'refresh' }));
+const refresh = button('refresh', t('Refresh Preview'), () => { bytes = undefined; vscode.postMessage({ type: 'refresh' }); });
 const status = element('div', 'preview-status'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
 const content = element('main', 'preview-content'); content.id = 'preview-content';
 toolbar.append(format, tools, readonly, refresh); app.append(toolbar, status, content);
@@ -26,7 +26,9 @@ const showError = (error: unknown): void => {
   status.replaceChildren(element('strong', '', t('Unable to preview file')), element('span', '', error instanceof Error ? error.message : String(error)));
 };
 const context: PreviewContext = { state, width: () => content.clientWidth, save: () => vscode.setState(state),
-  copy: text => vscode.postMessage({ type: 'copy', text }), error: showError };
+  copy: text => vscode.postMessage({ type: 'copy', text }),
+  openSource: () => vscode.postMessage({ type: 'open-source' }),
+  error: showError };
 
 type RendererLoader = () => Promise<{ default: PreviewRenderer }>;
 

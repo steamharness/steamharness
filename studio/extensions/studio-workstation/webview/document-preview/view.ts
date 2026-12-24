@@ -14,6 +14,7 @@ export interface PreviewContext {
   width(): number;
   save(): void;
   copy(text: string): void;
+  openSource?(): void;
   error(error: unknown): void;
 }
 

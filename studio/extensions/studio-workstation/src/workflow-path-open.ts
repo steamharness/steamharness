@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { t } from './localization';
 import type { BotChatPreview } from './bot-chat-view';
-import { DOCUMENT_PREVIEW_LIMIT, LATEX_PREVIEW_LIMIT, LATEX_PREVIEW_VIEW, documentPreviewView } from './document-preview-types';
+import { documentPreviewLimit, documentPreviewView } from './document-preview-types';
 
 function resolvePathUri(path: unknown, baseUri?: vscode.Uri): vscode.Uri {
   if (typeof path !== 'string' || !path || path.length > 4096 || /[\0-\x1f\x7f]/.test(path)
@@ -61,7 +61,7 @@ export function bindProjectPathOpen(webview: vscode.Webview, baseUri?: vscode.Ur
             else if (!await vscode.env.openExternal(uri)) throw new Error(t('Unable to open the folder in the file manager.'));
           } else if (stat.type & vscode.FileType.File) {
             const view = documentPreviewView(uri.path, vscode.extensions);
-            const canPreviewAttachment = view && stat.size <= (view === LATEX_PREVIEW_VIEW ? LATEX_PREVIEW_LIMIT : DOCUMENT_PREVIEW_LIMIT);
+            const canPreviewAttachment = view && stat.size <= documentPreviewLimit(view);
             if (preview && (attachment !== true || typeof line === 'number' || canPreviewAttachment)) {
               await preview({ kind: 'file', uri, view: line ? undefined : view, line, column });
             } else if (typeof line === 'number') {
