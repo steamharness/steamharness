@@ -1023,18 +1023,18 @@ try {
     assert.equal(await toolsPane.locator('.lp-tools-home h2').textContent(), lang === 'zh-cn' ? '打开工具' : 'Open Tools');
     assert.deepEqual(await toolsPane.locator('.lp-tools-card').evaluateAll(cards => cards.map(c => c.dataset.tool)), ['editor', 'settings', 'browser']);
     if (lang === 'zh-cn' && process.env.STUDIO_TOOLS_HOME_SCREENSHOT) await page.screenshot({ path: process.env.STUDIO_TOOLS_HOME_SCREENSHOT });
-    // Opening the Editor tool card opens the Editor tab with its empty state and embedded folder browser.
+    // Opening the Editor tool card opens the Editor tab with its embedded folder browser at full width.
     await toolsPane.locator('.lp-tools-card[data-tool=editor]').click();
     await toolsPane.locator('.lp-tools-tab.active[data-tool=editor]').waitFor();
-    await toolsPane.locator('.lp-tools-empty:visible').waitFor();
     const filesToggle = toolsPane.locator('.lp-tools-files');
     await filesToggle.waitFor();
     assert.equal(await filesToggle.getAttribute('aria-pressed'), 'true');
-    await toolsPane.locator('.lp-tools-files-pane .sf-label').first().waitFor();
+    await toolsPane.locator('.lp-tools-files-pane.lp-tools-files-full .sf-label').first().waitFor();
     if (lang === 'zh-cn' && process.env.STUDIO_TOOLS_EDITOR_SCREENSHOT) await page.screenshot({ path: process.env.STUDIO_TOOLS_EDITOR_SCREENSHOT });
     await filesToggle.click();
     assert.equal(await filesToggle.getAttribute('aria-pressed'), 'false');
     assert.equal(await toolsPane.locator('.lp-tools-files-pane').isVisible(), false);
+    await toolsPane.locator('.lp-tools-empty:visible').waitFor();
     // Closing the empty Editor tab hides the tools pane.
     await toolsPane.locator('.lp-tools-tab[data-tool=editor] .lp-tools-tab-close').click();
     await toolsPane.waitFor({ state: 'hidden' });
@@ -1302,11 +1302,16 @@ try {
     const [groupedFolderBox, groupedTextBox]=await Promise.all([groupedFolder.boundingBox(),projectUpdate.locator('.lp-chat-text').boundingBox()]);
     assert.ok(groupedFolderBox.x + groupedFolderBox.width <= groupedTextBox.x);
     await groupedFolder.press('Enter');
+    await toolsPane.locator('.lp-tools-files-pane .sf-crumbs').getByText('Project', { exact: true }).waitFor();
     await recentFolder.click();
+    await toolsPane.locator('.lp-tools-files-pane .sf-crumbs').getByText('Project', { exact: true }).waitFor();
     await topFolder.click();
-    assert.deepEqual(await page.evaluate(()=>folderOpens),['/Documents/Project','/Documents/Project','/Documents/Selected folder']);
+    await toolsPane.locator('.lp-tools-files-pane .sf-crumbs').getByText('Selected folder', { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => folderOpens), [], 'opening folders from Workbench opens them in the right tools pane');
     assert.notEqual(await recentUpdate.getAttribute('aria-current'),'true','opening a folder does not select its conversation');
     await page.locator('#lp-tab-library').click();
+    await recentFolder.click();
+    assert.deepEqual(await page.evaluate(() => folderOpens), ['/Documents/Project'], 'outside the Workbench page, sidebar folder buttons fall back to the host opener');
     await recentUpdate.click();
     await checkHistorySelection(rail,recentUpdate,projectUpdate);
     assert.equal(await topFolder.getAttribute('aria-label'),`${folderLabel} · /Documents/Project`);
