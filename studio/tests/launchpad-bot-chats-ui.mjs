@@ -1202,6 +1202,15 @@ try {
     const groupedFolder=projectUpdate.locator('..').getByRole('button',{name:`${folderLabel} · /Documents/Project`});
     const recentFolder=recentUpdate.locator('..').getByRole('button',{name:`${folderLabel} · /Documents/Project`});
     assert.equal(await topFolder.getAttribute('aria-label'),`${folderLabel} · /Documents/Selected folder`);
+    assert.ok(await topFolder.locator('.codicon-folder').isVisible());
+    assert.equal(await topFolder.locator('.lp-chat-working-folder-name').textContent(),'Selected folder');
+    for (const target of [recentUpdate, groupedFolder]) {
+      await target.scrollIntoViewIfNeeded();
+      await page.mouse.move(700, 160);
+      await target.hover({position:{x:10,y:10}});
+      await page.locator('.lp-workbench-tip:popover-open').getByText('/Documents/Project',{exact:true}).waitFor();
+      await page.keyboard.press('Escape');
+    }
     const [markBox, folderBox, recentTextBox]=await Promise.all([
       recentUpdate.locator('.lp-chat-project-mark').boundingBox(), recentFolder.boundingBox(), recentUpdate.locator('.lp-chat-text').boundingBox(),
     ]);
@@ -1217,6 +1226,7 @@ try {
     await recentUpdate.click();
     await checkHistorySelection(rail,recentUpdate,projectUpdate);
     assert.equal(await topFolder.getAttribute('aria-label'),`${folderLabel} · /Documents/Project`);
+    assert.equal(await topFolder.locator('.lp-chat-working-folder-name').textContent(),'Project');
     await projectUpdate.click();
     await checkHistorySelection(rail,projectUpdate,recentUpdate);
     await recentUpdate.click();

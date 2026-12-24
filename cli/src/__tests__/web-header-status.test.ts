@@ -237,7 +237,10 @@ it.each([
   const open = document.querySelector<HTMLButtonElement>('#session-list .conversation-folder-action')!;
   expect(open.ariaLabel).toBe(openLabel);
   expect(open.closest('.session')).toBeNull();
-  expect(open.nextElementSibling?.querySelector('.session-title')?.textContent).toBe(sessions[0].title);
+  const conversationRow = open.nextElementSibling as HTMLButtonElement;
+  expect(conversationRow.querySelector('.session-title')?.textContent).toBe(sessions[0].title);
+  expect(conversationRow.title).toBe(`${sessions[0].title}\n/other`);
+  expect(conversationRow.ariaDescription).toBe('/other');
   host.postMessage.mockClear();
   open.click();
   expect(host.postMessage.mock.calls).toEqual([[{ type: 'conversation-open-folder', id: 'active', sessionId: 'active', projectUri: project.uri }]]);
@@ -246,6 +249,8 @@ it.each([
   emit();
   expect(transcript.firstElementChild?.classList.contains('message')).toBe(true);
   expect(document.querySelector('#session-list .conversation-folder-action')).toBeNull();
+  expect(conversationRow.title).toBe(sessions[0].title);
+  expect(conversationRow.ariaDescription).toBeNull();
 });
 
 it('groups the assistant name and running count beside the workspace while preserving the conversation title', async () => {

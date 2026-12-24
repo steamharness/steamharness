@@ -280,6 +280,8 @@ function initialize(): void {
         ? t('Finish pending work and clear drafts before archiving.') : undefined;
     },
     extra: (button, entry) => {
+      if (entry.workdir) button.title = `${entry.title}\n${entry.workdir}`;
+      button.ariaDescription = entry.workdir ?? null;
       const title = button.querySelector<HTMLElement>('.session-title')!;
       let folder = button.parentElement!.querySelector<HTMLButtonElement>('.conversation-folder-action');
       if (entry.workdir && (!embeddedConversation && state?.localWorkingFolders || vscode.canRevealAttachments)) {
