@@ -241,15 +241,35 @@ describe('Workflow workspace controller', () => {
     await next.controller!.resume(record.id, request.requestId, { approved: 'true' }); await next.controller!.idle(); expect(next.controller!.runs[0].status).toBe('success');
   });
 
-  it('cancels an active worker and ignores its late events and final success', async () => {
+  it('cancels an active worker, settles running nodes as aborted, and ignores late events and final success', async () => {
     const { controller: c, runtime: r } = controller();
     let finish!: (report: Report) => void, emit!: (event: Record<string, unknown>) => void;
     vi.mocked(r.run).mockImplementationOnce((_request, event) => { emit = event; return new Promise(resolve => { finish = resolve; }); });
     const record = await c.start({ entrypointId: 'main', params: { subject: 'Main' } });
     await vi.waitFor(() => expect(r.run).toHaveBeenCalled());
+    emit({ type: 'node_started', executionId: 'active-node', nodeName: 'dev-server', startedAt: new Date(Date.now() - 500).toISOString() });
+    expect(record.nodes[0]).toMatchObject({ executionId: 'active-node', status: 'running' });
     const stopping = c.stop(); expect(r.cancel).toHaveBeenCalledWith(record.id);
     emit({ type: 'node_started', executionId: 'late', nodeName: 'late' }); finish({ status: 'success', output: { items: [{ content: 'Late output' }] } }); await stopping;
-    expect(record.status).toBe('aborted'); expect(record.events).toEqual([]); expect(record.items).toEqual([]); expect(c.running).toBe(false);
+    expect(record.status).toBe('aborted'); expect(record.events).toHaveLength(1); expect(record.items).toEqual([]); expect(c.running).toBe(false);
+    expect(record.nodes).toHaveLength(1);
+    expect(record.nodes[0]).toMatchObject({ executionId: 'active-node', status: 'aborted' });
+    expect(typeof record.nodes[0].endedAt).toBe('string');
+    expect(typeof record.durationMs).toBe('number');
+  });
+
+  it('settles stale running nodes on persisted stopped or interrupted runs upon reload', () => {
+    const stale = controller({
+      runs: [
+        { id: 'stopped-run', scopeId: 'stopped-run', title: 'Stopped', createdAt: 1000, updatedAt: 2500, status: 'aborted', args: [], params: {}, policies: {}, items: [], events: [], files: [], logs: '', resolvedInputs: [],
+          nodes: [{ executionId: 'n1', name: 'dev-server', status: 'running', startedAt: new Date(1000).toISOString() }] },
+        { id: 'crashed-run', scopeId: 'crashed-run', title: 'Crashed', createdAt: 1000, updatedAt: 3000, status: 'running', args: [], params: {}, policies: {}, items: [], events: [], files: [], logs: '', resolvedInputs: [],
+          nodes: [{ executionId: 'n2', name: 'dev-server', status: 'running', startedAt: new Date(1000).toISOString() }] },
+      ],
+    });
+    expect(stale.controller!.runs[0].nodes[0]).toMatchObject({ executionId: 'n1', status: 'aborted', durationMs: 1500 });
+    expect(stale.controller!.runs[1].status).toBe('interrupted');
+    expect(stale.controller!.runs[1].nodes[0]).toMatchObject({ executionId: 'n2', status: 'interrupted', durationMs: 2000 });
   });
 
   it('does not remove files or scopes shared by drafts, other runs or legacy history', async () => {
@@ -485,6 +505,10 @@ describe('Workflow graph layout', () => {
     expect(graph.nodes.every(node => Number.isFinite(node.x) && Number.isFinite(node.y))).toBe(true);
     const fallback = layoutProjectGraph(project, 'main', { nodes: [{ executionId: 'existing', name: 'Existing', status: 'success' }] });
     expect(fallback.nodes[0].executionId).toBe('existing'); expect(fallback.diagnostics.length).toBeGreaterThan(0);
+    const settled = layoutProjectGraph(descriptor, undefined, { status: 'aborted', nodes: [{ executionId: 'one', name: 'step', status: 'running' }] });
+    const settledNode = settled.nodes.find(node => node.executionId === 'one');
+    expect(settledNode?.status).toBe('aborted');
+    expect((settledNode?.detail as Record<string, unknown>)?.status).toBe('aborted');
   });
 });
 

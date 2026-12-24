@@ -283,7 +283,7 @@ function changeTab(value: string): void {
 }
 function renderGraph(): void {
   if (!state?.run || tab !== 'flow') { return; }
-  const signature = JSON.stringify([state.run.id, state.run.nodes, state.run.entrypointId]);
+  const signature = JSON.stringify([state.run.id, state.run.status, state.run.nodes, state.run.entrypointId]);
   if (signature === graphSignature) { return; }
   const first = !graphSignature; graphSignature = signature;
   const graph = layoutProjectGraph(state.project, state.run.entrypointId, state.run); graphWidth = graph.width; graphHeight = graph.height;
@@ -298,7 +298,15 @@ function renderGraph(): void {
   for (const node of graph.nodes) {
     const button = document.createElement('button'); button.className = `graph-node graph-${node.kind}`; button.dataset.status = node.status ?? 'idle'; button.dataset.executionId = node.executionId ?? '';
     button.style.left = `${node.x - node.width / 2}px`; button.style.top = `${node.y - node.height / 2}px`; button.style.width = `${node.width}px`; button.style.height = `${node.height}px`;
-    button.innerHTML = `${iconHtml(node.kind === 'branch' ? 'git-compare' : node.kind === 'loop' ? 'sync' : node.status === 'success' ? 'pass' : node.status === 'running' ? 'loading' : 'symbol-method')}<span>${escapeHtml(node.label)}</span><small>${escapeHtml(statusLabels[node.status ?? ''] ?? '')}</small>`;
+    const nodeIcon = node.kind === 'branch' ? 'git-compare'
+      : node.kind === 'loop' ? 'sync'
+      : node.status === 'success' ? 'pass'
+      : node.status === 'running' ? 'loading'
+      : node.status === 'failed' || node.status === 'timed_out' ? 'error'
+      : node.status === 'aborted' || node.status === 'interrupted' ? 'debug-stop'
+      : node.status === 'waiting_for_input' ? 'question'
+      : 'symbol-method';
+    button.innerHTML = `${iconHtml(nodeIcon)}<span>${escapeHtml(node.label)}</span><small>${escapeHtml(statusLabels[node.status ?? ''] ?? '')}</small>`;
     button.title = node.label; button.onclick = () => {
       element('node-title').textContent = node.label; element('node-detail').textContent = JSON.stringify(node.detail ?? {}, null, 2); element<HTMLDialogElement>('node-dialog').showModal();
     }; surface.append(button);

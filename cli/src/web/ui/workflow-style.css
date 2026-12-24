@@ -63,8 +63,10 @@
 .graph-node > small { grid-column: 2; color: var(--muted); font-size: 10px; }
 .graph-node[data-status=success] { border-left: 3px solid var(--vscode-testing-iconPassed); }
 .graph-node[data-status=running] { border-left: 3px solid var(--focus); }
+.graph-node[data-status=waiting_for_input] { border-left: 3px solid var(--vscode-editorWarning-foreground, var(--focus)); }
+.graph-node[data-status=aborted], .graph-node[data-status=interrupted] { border-left: 3px solid var(--muted); }
 .graph-node:hover { box-shadow: 0 0 0 1px var(--muted); }
-.graph-node[data-status=failed] { border-left: 3px solid var(--vscode-errorForeground); }
+.graph-node[data-status=failed], .graph-node[data-status=timed_out] { border-left: 3px solid var(--vscode-errorForeground); }
 .graph-node[data-status=running] > .codicon { animation: spin 1s linear infinite; }
 .graph-branch, .graph-loop { background: var(--vscode-sideBar-background); border-style: dashed; }
 #graph-diagnostics { padding-top: 12px; color: var(--muted); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }

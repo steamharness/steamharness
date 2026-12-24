@@ -38,6 +38,9 @@ export class Controller {
         if (record.status === 'interrupted') record.error = t("Run interrupted");
         this.clearTimers(record);
       }
+      if (record.status !== 'running' && record.status !== 'waiting_for_input') {
+        this.settleNodes(record);
+      }
     }
     this.workspace.occupiedId = this.workspace.runs.find(record => record.id === saved.occupiedId && record.pendingInput)?.id
       ?? this.workspace.runs.find(record => !!record.pendingInput)?.id;
@@ -316,7 +319,13 @@ export class Controller {
       if (this.outputFailure) { record.status = 'failed'; record.error = this.outputFailure.message; delete record.pendingInput; }
       delete record.submittingInput;
       if (!record.pendingInput || this.disposed) { delete this.workspace.occupiedId; }
-      if (record.status !== 'running') { this.clearTimers(record); }
+      if (record.status !== 'running') {
+        if (record.status !== 'waiting_for_input' && record.durationMs === undefined) {
+          record.durationMs = Math.max(0, Date.now() - record.createdAt);
+        }
+        this.clearTimers(record);
+        this.settleNodes(record);
+      }
       clearTimeout(this.eventSave); this.eventSave = undefined; this.eventSaveUrgent = false;
       record.updatedAt = Date.now(); this.task = undefined; this.changed(); await this.persist();
     }
@@ -324,6 +333,27 @@ export class Controller {
   private clearTimers(record: RunRecord): void {
     record.timers = record.timers?.map(timer => timer.status === 'running'
       ? { ...timer, status: 'cleared', endedAt: new Date().toISOString(), durationMs: Math.max(0, Date.now() - Date.parse(timer.startedAt)) } : timer);
+  }
+  private settleNodes(record: RunRecord): void {
+    if (record.status === 'running' || record.status === 'waiting_for_input' || !record.nodes?.length) { return; }
+    const terminalStatus = record.status === 'aborted' ? 'aborted'
+      : record.status === 'interrupted' ? 'interrupted'
+      : record.status === 'timed_out' ? 'timed_out'
+      : record.status === 'failed' ? 'failed'
+      : 'success';
+    const endedMs = record.updatedAt || Date.now();
+    const endedAt = new Date(endedMs).toISOString();
+    record.nodes = record.nodes.map(node => {
+      if (node.status !== 'running') { return node; }
+      const startedAt = typeof node.startedAt === 'string' ? Date.parse(node.startedAt) : NaN;
+      const durationMs = Number.isFinite(startedAt) ? Math.max(0, endedMs - startedAt) : undefined;
+      return {
+        ...node,
+        status: terminalStatus,
+        endedAt: node.endedAt ?? endedAt,
+        ...(node.durationMs === undefined && durationMs !== undefined ? { durationMs } : {}),
+      };
+    });
   }
   private confirmInput(record: RunRecord, resolved: ResolvedInput): void {
     const previous = record.resolvedInputs.find(input => input.requestId === resolved.requestId)
@@ -351,8 +381,10 @@ export class Controller {
     if (!record) { return; }
     if (this.task) { this.task.cancelled = true; this.runtime.cancel(record.id); await this.task.finished; }
     if (!this.outputFailure) { record.status = 'aborted'; record.error = reason; }
+    if (record.durationMs === undefined) { record.durationMs = Math.max(0, Date.now() - record.createdAt); }
     delete record.pendingInput; delete this.workspace.occupiedId;
-    this.clearTimers(record); this.changed(); await this.persist();
+    record.updatedAt = Date.now();
+    this.clearTimers(record); this.settleNodes(record); this.changed(); await this.persist();
   }
   remove(id: string): Promise<void> {
     return this.historyUpdates.run(() => this.removeRun(id));
@@ -424,7 +456,7 @@ export class Controller {
   dispose(): void {
     this.disposed = true; clearTimeout(this.eventSave); this.eventSave = undefined; this.eventSaveUrgent = false;
     if (this.task) { this.task.cancelled = true; this.runtime.cancel(this.task.record.id); }
-    else if (this.occupied) { this.occupied.status = 'interrupted'; this.occupied.error = 'Host closed.'; this.clearTimers(this.occupied); delete this.workspace.occupiedId; }
+    else if (this.occupied) { this.occupied.status = 'interrupted'; this.occupied.error = 'Host closed.'; this.occupied.updatedAt = Date.now(); this.clearTimers(this.occupied); this.settleNodes(this.occupied); delete this.workspace.occupiedId; }
   }
 }
 
