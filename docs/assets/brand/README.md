@@ -1,21 +1,17 @@
-# SteamHarness Icon
+# SteamHarness Studio Icon
 
-This folder contains the canonical application icon for SteamHarness.
+This folder contains the shared SteamHarness Studio brand artwork for the selected Vortex Core design.
 
-- `steamharness-icon.svg` is the canonical full-color app icon source.
-- `steamharness-icon-mark.svg` is the transparent full-color mark for surfaces that already provide a container.
-- `steamharness-icon-template.svg` is the single-color template mark for macOS menu bar, Windows tray, compact controls, and monochrome contexts.
+- `steamharness-icon.svg` and the size-suffixed PNG files are the full-color application icon, with its deep-space rounded tile.
+- `steamharness-icon-mark.svg` is the transparent full-color six-blade mark for headers, titles and surfaces that already provide a container.
+- `steamharness-icon-template.svg` is its single-color `currentColor` variant for menu bars, trays and compact controls.
+- `steamharness-tray-template-18.png` and `steamharness-tray-template-36.png` are alpha-only raster masks for the tray. The macOS menu bar tints the 36 px mask with its native template color.
+- `steamharness-icon-preview.svg` and `steamharness-icon-preview.png` show the shared variants together.
 
-Design intent for v5:
+Keep the six curved blades and central hub intact. Use the transparent mark beside a visible product name, so the artwork can remain decorative to assistive technology. Give the icon an accessible label when it is the only way a control is identified. Preserve at least 3:1 contrast for meaningful icons.
 
-- Remove code brackets, terminal cues, and developer-only symbols.
-- Express workflow as a soft continuous flow shape that reads like a friendly app icon.
-- Use teal as the main consumer-facing brand color without a separate triangle marker.
-- Keep the mark simple enough for favicon, dock, docs, and tray contexts.
+## Derived copies
 
-Consumer assets are derived from these files:
-
-- Docs: [`docs/images/brand/`](../../images/brand/).
-- Server Web assets are maintained with the private Server implementation.
-
-When changing the icon, update this folder first and coordinate the derived asset updates in each affected repository.
+- Documentation site: the derived header logos and favicon under [`docs/images/brand/`](../../images/brand/).
+- Studio desktop and Web resources are generated in the same source change and pinned in the public repository.
+- Server Web, auth mail and Store copies in the private workspace come from this same artwork. Update their copies together and run their asset checks.

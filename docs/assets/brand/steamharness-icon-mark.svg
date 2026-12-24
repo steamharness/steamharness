@@ -1,14 +1,6 @@
-<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
-  <title id="title">SteamHarness icon mark</title>
-  <desc id="desc">A soft flowing loop that represents tasks moving smoothly.</desc>
-  <defs>
-    <linearGradient id="flow" x1="294" y1="336" x2="742" y2="710" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#14B8A6"/>
-      <stop offset="0.58" stop-color="#0D9488"/>
-      <stop offset="1" stop-color="#EA580C"/>
-    </linearGradient>
-  </defs>
-  <path d="M312 520C312 414.514 397.514 329 503 329H629C666.555 329 697 359.445 697 397C697 434.555 666.555 465 629 465H488C448.235 465 416 497.235 416 537C416 576.765 448.235 609 488 609H700" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round" stroke-width="142"/>
-  <path d="M312 520C312 414.514 397.514 329 503 329H629C666.555 329 697 359.445 697 397C697 434.555 666.555 465 629 465H488C448.235 465 416 497.235 416 537C416 576.765 448.235 609 488 609H700" stroke="url(#flow)" stroke-linecap="round" stroke-linejoin="round" stroke-width="96"/>
-  <circle cx="342" cy="520" r="34" fill="#F0FDFA" fill-opacity="0.82"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 120 120" fill="none" role="img" aria-labelledby="title desc">
+<title id="title">SteamHarness Studio · Vortex Core · transparent icon mark</title>
+<desc id="desc">Six curved blades circle a bright hub, representing a shared agent harness.</desc>
+
+<defs><linearGradient id="color0" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#D6FCFF"/><stop offset="0.500" stop-color="#4EEFFF"/><stop offset="1.000" stop-color="#1178EA"/></linearGradient><linearGradient id="color1" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#DFFCFF"/><stop offset="0.500" stop-color="#9A91FF"/><stop offset="1.000" stop-color="#6055F7"/></linearGradient><linearGradient id="color2" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#CCFFFA"/><stop offset="0.500" stop-color="#40EAF9"/><stop offset="1.000" stop-color="#04AAAB"/></linearGradient><linearGradient id="color3" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#FFFFFF"/><stop offset="0.500" stop-color="#E4F8FF"/><stop offset="1.000" stop-color="#A9EAFF"/></linearGradient></defs><g transform="translate(60 60) scale(0.76364) translate(-60.0 -60.0)"><g transform="rotate(-3.0 60 60)"><path fill="url(#color0)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(57.0 60 60)"><path fill="url(#color1)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(117.0 60 60)"><path fill="url(#color2)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(177.0 60 60)"><path fill="url(#color0)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(237.0 60 60)"><path fill="url(#color1)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(297.0 60 60)"><path fill="url(#color2)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><circle cx="60" cy="60" r="10" fill="url(#color3)"/></g>
 </svg>
