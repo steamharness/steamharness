@@ -131,7 +131,7 @@ function initialize(): void {
   });
   mountAggregateToolbar();
 
-  interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; localWorkingFolders?: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
+  interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
   interface FieldView {
     field: Field; root: HTMLDivElement;
     controls: (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement)[];
@@ -193,7 +193,6 @@ function initialize(): void {
   let draftFiles: Attachment[] = [];
   let draftReferences: PathReference[] = [];
   let selectedWorkdir: string | undefined;
-  let folderSelectionRequest: string | undefined;
   const draftAttachments = document.querySelector<HTMLElement>('#draft-attachments')!;
   let dropGeneration = 0;
   let advertisedDropTarget: string | undefined;
@@ -218,11 +217,6 @@ function initialize(): void {
   const promptDock = document.querySelector<HTMLElement>('.prompt-dock')!;
   const transcript = document.querySelector<HTMLDivElement>('#transcript')!;
   const transcriptContent = document.querySelector<HTMLDivElement>('#transcript-content')!;
-  const openedFolder = document.createElement('div');
-  openedFolder.className = 'conversation-opened-folder';
-  openedFolder.innerHTML = icon('folder');
-  const openedFolderLabel = document.createElement('span');
-  openedFolder.append(openedFolderLabel);
   const sendButton = document.querySelector<HTMLButtonElement>('#send')!;
   const composerOutput = new ComposerOutput();
   sendButton.before(composerOutput.root);
@@ -280,22 +274,16 @@ function initialize(): void {
         ? t('Finish pending work and clear drafts before archiving.') : undefined;
     },
     extra: (button, entry) => {
-      const title = button.querySelector<HTMLElement>('.session-title')!;
-      let folder = button.parentElement!.querySelector<HTMLButtonElement>('.conversation-folder-action');
-      if (entry.workdir && (!embeddedConversation && state?.localWorkingFolders || vscode.canRevealAttachments)) {
-        const label = t('Open working folder: {0}', entry.workdir);
-        if (!folder) {
-          folder = iconButton('folder', label, () => {
-            const workdir = state?.sessions.find(session => session.id === entry.id)?.workdir;
-            if (!workdir) return;
-            if (vscode.canRevealAttachments) post({ type: 'open-path', path: workdir });
-            else if (!embeddedConversation && state?.localWorkingFolders) post({ type: 'conversation-open-folder', id: entry.id });
-          });
-          folder.classList.add('conversation-folder-action');
-          button.before(folder);
-        }
-        folder.title = folder.ariaLabel = label;
-      } else folder?.remove();
+      const title = button.querySelector<HTMLElement>('.session-title') ?? button.firstElementChild as HTMLElement;
+      let folder = button.querySelector<HTMLElement>('.conversation-folder-marker');
+      if (entry.workdir && !folder) {
+        folder = document.createElement('span');
+        folder.className = 'conversation-folder-marker';
+        folder.setAttribute('role', 'img');
+        folder.innerHTML = icon('folder');
+        title.before(folder);
+      } else if (!entry.workdir) folder?.remove();
+      if (folder) { folder.title = folder.ariaLabel = t('Open working folder'); }
       let marker = button.querySelector<HTMLElement>('.bot-invocation');
       if (entry.origin === 'host' && !marker) {
         marker = document.createElement('span');
@@ -367,10 +355,12 @@ function initialize(): void {
     }
   }
   function selectFolderSelection(workdir: string | undefined): void {
-    folderSelectionRequest = undefined;
     selectedWorkdir = workdir;
+    const session = currentSession();
+    if (session) session.workdir = workdir;
     closeFolderSelectionPopover(false);
     renderFolderSelection();
+    renderHistory();
   }
   function closeFolderSelectionPopover(restoreFocus = true): void {
     const wasOpen = !folderSelectionPopover.hidden;
@@ -538,7 +528,7 @@ function initialize(): void {
     onCommand: (command) => {
       if (!state || !connectionAvailable || !navigationReady() || busy() || parametersLoading() || uploading || editingQueueId || state.running || currentSession()?.messages.some(message => message.pendingInput)) { return false; }
       clearTimeout(draftTimer); saveDraft(); submitting = true;
-      post({ type: 'command', command, params: values(), workdir: selectedWorkdir }); updateControls(); return true;
+      post({ type: 'command', command, params: values() }); updateControls(); return true;
     },
   });
   const conversationMentions = new ConversationMentions(textarea, {
@@ -1579,7 +1569,6 @@ function initialize(): void {
       clearTimeout(draftTimer); draftTimer = undefined; uploading = 0; dropGeneration++; pendingDrops.clear(); dialogs.close(); contentSearch.close();
       conversationMentions.setText(session.draft?.text ?? drafts[`${next.project.uri}:${next.activeId}`] ?? '');
       selectedWorkdir = session.workdir;
-      folderSelectionRequest = undefined;
       draftFiles = session.draft?.attachments ?? []; draftReferences = session.draft?.references ?? [];
       editingQueueId = session.draft?.editingQueueId;
       renderedSession = next.activeId;
@@ -1607,12 +1596,6 @@ function initialize(): void {
     document.querySelector<HTMLElement>('#editing-queue')!.hidden = !editingQueueId;
     renderDraftAttachments();
     const indexedMessages: IndexedUserMessage[] = [];
-    const folderPath = conversation && session.messages.length ? session.workdir : undefined;
-    if (folderPath) {
-      const label = t('Opened folder: {0}', folderPath);
-      if (openedFolderLabel.textContent !== label) openedFolderLabel.textContent = label;
-      if (transcriptContent.firstElementChild !== openedFolder) transcriptContent.prepend(openedFolder);
-    } else openedFolder.remove();
     if (!session.messages.length) {
       if (!transcriptContent.querySelector('.empty')) { transcriptContent.innerHTML = `<div class="empty">${icon(conversation ? 'comment-discussion' : 'run-all')}</div>`; }
     } else {
@@ -1639,7 +1622,7 @@ function initialize(): void {
         if (!view) { view = createMessage(message); transcriptContent.append(view.root); }
         view.root.dataset.messageId = id;
         messages.set(id, view);
-        const current = transcriptContent.children[index + (folderPath ? 1 : 0)] ?? null;
+        const current = transcriptContent.children[index] ?? null;
         if (current !== view.root) transcriptContent.insertBefore(view.root, current);
         const cardRequests = new Set([message.sessionRequestId, message.input?.requestId, message.agentAnchorRequestId, message.id, id].filter((value): value is string => !!value));
         updateMessage(view, message, files, filesSignature, previous ? [] : [...cardRequests].flatMap(requestId => cardsByRequest.get(requestId) ?? []), progress);
@@ -1846,8 +1829,7 @@ function initialize(): void {
   });
   folderSelectionImportProject.addEventListener('click', () => {
     closeFolderSelectionPopover(false);
-    folderSelectionRequest = crypto.randomUUID();
-    post({ type: 'select-workspace-folder', requestId: folderSelectionRequest });
+    vscode.postMessage({ type: 'select-workspace-folder', requestId: crypto.randomUUID() });
   });
   folderSelectionNoProject.addEventListener('click', () => selectFolderSelection(undefined));
   document.addEventListener('pointerdown', event => {
@@ -2174,16 +2156,17 @@ function initialize(): void {
     }
     if (message.type === 'workspace-folder-selected' && state && message.projectUri === state.project.uri && message.sessionId === state.activeId) {
       if (typeof message.path === 'string') {
-        if (!currentSession()?.messages.length) selectFolderSelection(message.path);
+        selectedWorkdir = message.path;
+        renderFolderSelection();
       } else if (message.message) showError(String(message.message));
       return;
     }
     if (message.type === 'workflow-host' && message.workspaceFolder && state) {
       const folder = message.workspaceFolder;
-      if (folder.version !== 1 || !folderSelectionRequest || folder.requestId !== folderSelectionRequest) return;
-      folderSelectionRequest = undefined;
-      if (typeof folder.path === 'string' && !currentSession()?.messages.length) selectFolderSelection(folder.path);
-      else if (folder.error) showError(String(folder.error));
+      if (folder.version === 1 && typeof folder.path === 'string') {
+        selectedWorkdir = folder.path;
+        renderFolderSelection();
+      } else if (folder.error) showError(String(folder.error));
       return;
     }
     if (message.type === 'state') {

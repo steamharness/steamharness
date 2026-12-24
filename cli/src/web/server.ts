@@ -221,7 +221,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (!['bot', 'workflow', 'kanban'].includes(descriptor.projectType)) throw new Error('Unsupported Workflow project type.');
   } catch (error) { unsubscribeLogin(); runtime.dispose(); throw error; }
   const project: Project = projectWithUserSettings(descriptor, userSettings);
-  const localWorkingFolders = project.projectType === 'bot' && !options.host && !options.remoteViewer;
   const conversationWorkspaceOptions = (): ConversationWorkspaceOption[] => {
     if (!project.conversation?.folderSelection?.enabled) return [];
     const paths = [...new Set([project.folderPath, ...resourceProjects])].filter(value => typeof value === 'string' && path.isAbsolute(value));
@@ -381,7 +380,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     // LLM Bots have no Workflow diagram. Static call definitions can contain the authored system prompt.
     const stateProject = project.conversation?.engine === 'llm' ? { ...publicProject(), definitions: undefined } : publicProject();
     const result = publicState({ type: 'state', serverInstanceId, runtimeStorage: { ready: storageReady, error: storageError }, aggregate: options.mount?.catalog(), project: stateProject, configurationError: configurations.error,
-    ...(isKanban ? { kanban: kanbanController!.state() } : isProject ? projectActions!.state() : { sessions: conversationState.sessions(controller.sessions), localWorkingFolders }),
+    ...(isKanban ? { kanban: kanbanController!.state() } : isProject ? projectActions!.state() : { sessions: conversationState.sessions(controller.sessions) }),
     account: platformUi || aiConnection ? { ...account, signInPending: browserLogin.busy || undefined, user: account.user && { userId: account.user.userId, email: account.user.email, displayName: account.user.displayName, avatarUrl: account.user.avatarUrl } } : undefined,
     authenticationRevision: authRevision, parameterRevision, resourceRevision: resources.revision, botCredentials: !!credentialHost,
     ...(settingsHost && { botSettings: settingsAvailable ? 'ready' : 'upgrade', botSettingsChildren: descriptor.runtime?.botSettingsChildVersion === 1 }),
@@ -778,23 +777,6 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (message.type === 'project-reload') {
       if (!options.mount?.reloadProject) throw new Error(t('Project reload is unavailable.'));
       return [{ type: 'project-reloaded', entryId: await options.mount.reloadProject() }];
-    }
-    if (message.type === 'conversation-open-folder') {
-      const unavailable = () => new Error(t('Unable to open the working folder.'));
-      if (!localWorkingFolders || pinnedId || typeof message.id !== 'string') throw unavailable();
-      await refreshHistory();
-      checkPage();
-      const directory = conversationController?.sessions.find(session => session.id === message.id && !session.origin)?.workdir;
-      if (!directory || !path.isAbsolute(directory) || !(await stat(directory).catch(() => undefined))?.isDirectory()) throw unavailable();
-      checkPage();
-      const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
-      const child = spawn(command, [directory], { detached: true, shell: false, stdio: 'ignore' });
-      await new Promise<void>((resolve, reject) => {
-        child.once('error', () => reject(unavailable()));
-        child.once('spawn', resolve);
-      });
-      child.unref();
-      return [];
     }
     if (message.type === 'login' || message.type === 'cancel-login') {
       if (!projectOnline) throw new Error('Run workspace login, then start web with --online project.');

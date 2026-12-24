@@ -31,7 +31,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const state={recent:[source,release,folder],builtinProjects:[assistant],windows:[],platform:false,notices:[],notificationUnread:false,canCreate:false};
   const groups=[{key:'project',uris:[source.uri,release.uri],projectId:source.projectId,entryId:'main',sessions:[
     {id:second,title:'IM discussion',im:true,pinnedAt:Date.now(),updatedAt:Date.now()-120000},
-    {id:first,title:'Review the proposal',updatedAt:Date.now(),status:'running',executingUri:release.uri,workdir:'/Documents/Selected folder'},
+    {id:first,title:'Review the proposal',updatedAt:Date.now(),status:'running',executingUri:release.uri},
     {id:crypto.randomUUID(),title:'Compare the proposal with the previous version',updatedAt:Date.now()-19*3600000}]},
     {key:'instance',uris:[folder.uri],projectId:source.projectId,entryId:'main',sessions:[{id:third,title:'Update documents',status:'waiting',updatedAt:1}]},
     {key:'assistant',uris:[assistant.uri],projectId:assistant.projectId,entryId:'main',sessions:[]}];
@@ -132,9 +132,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
         {onDidFileIconThemeChange:Event.None,getFileIconTheme:()=>({})},{getModel:()=>undefined},{guessLanguageIdByFilepathOrFirstLine:()=>''},
         contextMenu,clipboard,commands,{},{getUriLabel:uri=>uri.path},{error:e=>events.push(['folderError',e.message])},instantiation)
   };
-  const folderOpens=window.folderOpens=[];
   const botChats={storage,instantiation,localUri:p=>p.uri.replace('vscode-remote://host','file://'), workspace:(p,entry,id)=>events.push(['workspace',p.uri,entry,id]),
-    openFolder:path=>folderOpens.push(path),
     keys:{createScoped(){return {dispose(){}};}},webviews:{createWebviewElement({providedViewType}){
       const emitter=new Emitter(); let id, uri;
       if(providedViewType==='studio.launchpadKanban'){
@@ -1195,28 +1193,9 @@ try {
     const projectUpdate=reviewerRow.locator('..').locator('.lp-chat-link').filter({hasText:'Update documents'});
     await setRecents(page,true);
     await recentUpdate.waitFor();
-    assert.ok(inventory.conversationWorkingFolders.historyButton && inventory.conversationWorkingFolders.recentProjectIcon
-      && inventory.conversationWorkingFolders.workbenchTitlebar && inventory.conversationWorkingFolders.transcriptNotice);
-    const folderLabel = lang==='zh-cn' ? '打开工作文件夹' : 'Open working folder';
-    const topFolder=page.locator('.lp-titlebar .lp-chat-working-folder');
-    const groupedFolder=projectUpdate.locator('..').getByRole('button',{name:`${folderLabel} · /Documents/Project`});
-    const recentFolder=recentUpdate.locator('..').getByRole('button',{name:`${folderLabel} · /Documents/Project`});
-    assert.equal(await topFolder.getAttribute('aria-label'),`${folderLabel} · /Documents/Selected folder`);
-    const [markBox, folderBox, recentTextBox]=await Promise.all([
-      recentUpdate.locator('.lp-chat-project-mark').boundingBox(), recentFolder.boundingBox(), recentUpdate.locator('.lp-chat-text').boundingBox(),
-    ]);
-    assert.ok(markBox.x + markBox.width <= folderBox.x && folderBox.x + folderBox.width <= recentTextBox.x);
-    const [groupedFolderBox, groupedTextBox]=await Promise.all([groupedFolder.boundingBox(),projectUpdate.locator('.lp-chat-text').boundingBox()]);
-    assert.ok(groupedFolderBox.x + groupedFolderBox.width <= groupedTextBox.x);
-    await groupedFolder.press('Enter');
-    await recentFolder.click();
-    await topFolder.click();
-    assert.deepEqual(await page.evaluate(()=>folderOpens),['/Documents/Project','/Documents/Project','/Documents/Selected folder']);
-    assert.notEqual(await recentUpdate.getAttribute('aria-current'),'true','opening a folder does not select its conversation');
     await page.locator('#lp-tab-library').click();
     await recentUpdate.click();
     await checkHistorySelection(rail,recentUpdate,projectUpdate);
-    assert.equal(await topFolder.getAttribute('aria-label'),`${folderLabel} · /Documents/Project`);
     await projectUpdate.click();
     await checkHistorySelection(rail,projectUpdate,recentUpdate);
     await recentUpdate.click();

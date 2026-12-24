@@ -762,9 +762,8 @@ body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot
 .folder-selection-empty { padding: 12px 10px; color: var(--muted); font-size: 12.5px; text-align: center; }
 .folder-selection-actions { display: flex; flex-direction: column; gap: 2px; margin: 4px 4px 0; padding-top: 5px; border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent); }
 .folder-selection-actions .folder-selection-action { margin-inline: -4px; width: calc(100% + 8px); }
-.conversation-folder-action.icon-button { width: 23px; height: 24px; margin-inline-start: 5px; color: var(--muted); }
-.conversation-folder-action .codicon { font-size: 14px; }
-.conversation-opened-folder { display: flex; align-items: baseline; gap: 7px; margin-block: 0 16px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.conversation-folder-marker { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--muted); }
+.conversation-folder-marker .codicon { font-size: 13px; }
 @media (max-width: 700px) {
   .folder-selection { padding: 0 12px; }
   .folder-selection-popover { width: min(300px, calc(100vw - 40px)); }

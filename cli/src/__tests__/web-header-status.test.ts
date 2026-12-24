@@ -32,7 +32,6 @@ afterEach(() => {
   for (const { target, type, listener, options } of listeners.splice(0)) target.removeEventListener(type, listener, options);
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers();
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
-  document.documentElement.removeAttribute('lang');
   document.body.replaceChildren(); document.head.replaceChildren();
 });
 
@@ -116,7 +115,7 @@ it.each(['main', 'workflow-main'])('keeps the %s running count in the page heade
   updateRunningCount(counter, 0, 'Running: 0'); expect(counter.hidden).toBe(true);
 });
 
-async function renderConversation(localWorkingFolders = false) {
+async function renderConversation() {
   vi.resetModules(); vi.useFakeTimers(); host.getState.mockReturnValue(undefined);
   for (const target of [window, document]) {
     const add = target.addEventListener.bind(target);
@@ -141,19 +140,15 @@ async function renderConversation(localWorkingFolders = false) {
     { id: 'other', title: 'Other conversation', activeRunId: 'run-two', messages: [] },
   ];
   const emit = () => {
-    window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', project, sessions, localWorkingFolders, activeId: 'active', running: !!sessions[0].activeRunId } }));
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', project, sessions, activeId: 'active', running: !!sessions[0].activeRunId } }));
     for (const frame of frames.splice(0)) frame(0);
   };
   emit();
   return { project, sessions, emit };
 }
 
-it.each([
-  ['en', 'Import Project', 'Opened folder: /other', 'Open working folder: /other'],
-  ['zh-CN', '导入项目', '已打开文件夹：/other', '打开工作文件夹：/other'],
-])('shows the selected folder in the transcript and opens it from history (%s)', async (language, importLabel, notice, openLabel) => {
-  document.documentElement.lang = language;
-  const { project, sessions, emit } = await renderConversation(true);
+it('shows the folder picker only for a new conversation and records the selected folder in history', async () => {
+  const { project, sessions, emit } = await renderConversation();
   project.conversation = {
     folderSelection: {
       enabled: true,
@@ -183,7 +178,7 @@ it.each([
   expect(folderSelection.hidden).toBe(false);
   expect(composerWithFolderSelection.contains(folderSelection)).toBe(true);
   expect(composerWithFolderSelection.contains(composer)).toBe(true);
-  expect(importProject.textContent).toContain(importLabel);
+  expect(importProject.textContent).toContain('Import Project');
   expect(current.disabled).toBe(false);
   expect(popover.hidden).toBe(true);
   expect(getComputedStyle(composer).overflow).not.toMatch(/hidden|clip/);
@@ -212,30 +207,10 @@ it.each([
   expect(popover.hidden).toBe(true);
   expect(current.getAttribute('aria-expanded')).toBe('false');
 
-  expect(document.querySelector('.conversation-opened-folder')).toBeNull();
-  sessions[0].workdir = '/other';
-  sessions[0].messages = [{ id: 'first-message', role: 'user', content: 'hello', createdAt: Date.now() }];
+  expect(document.querySelector('#session-list .conversation-folder-marker')).not.toBeNull();
+  sessions[0].messages = [{ id: 'first-message', role: 'user', content: 'hello', createdAt: Date.now() }] as never;
   emit();
   expect(folderSelection.hidden).toBe(true);
-  const transcript = document.getElementById('transcript-content')!;
-  const openedFolder = transcript.firstElementChild!;
-  expect(openedFolder.textContent).toBe(notice);
-  expect(openedFolder.nextElementSibling?.querySelector('.message-content')?.textContent).toBe('hello');
-  emit();
-  expect(transcript.firstElementChild).toBe(openedFolder);
-  expect(transcript.querySelectorAll('.conversation-opened-folder')).toHaveLength(1);
-  const open = document.querySelector<HTMLButtonElement>('#session-list .conversation-folder-action')!;
-  expect(open.ariaLabel).toBe(openLabel);
-  expect(open.closest('.session')).toBeNull();
-  expect(open.nextElementSibling?.querySelector('.session-title')?.textContent).toBe(sessions[0].title);
-  host.postMessage.mockClear();
-  open.click();
-  expect(host.postMessage.mock.calls).toEqual([[{ type: 'conversation-open-folder', id: 'active', sessionId: 'active', projectUri: project.uri }]]);
-
-  delete sessions[0].workdir;
-  emit();
-  expect(transcript.firstElementChild?.classList.contains('message')).toBe(true);
-  expect(document.querySelector('#session-list .conversation-folder-action')).toBeNull();
 });
 
 it('groups the assistant name and running count beside the workspace while preserving the conversation title', async () => {
