@@ -1047,7 +1047,7 @@ function initialize(): void {
       const { input } = entry;
       vscode.postMessage({ type: 'send', projectUri: entry.projectUri, sessionId: entry.sessionId, requestId: input.id,
         mode: entry.mode ?? 'followUp', text: input.text, params: input.params, entrypointId: input.entrypointId, attachments: input.attachments, ...(input.references?.length ? { references: input.references } : {}),
-        preserveDraft: true, editingQueueId: entry.replacesId });
+        workdir: input.workdir, preserveDraft: true, editingQueueId: entry.replacesId });
     }
     if (changed) persist();
   }

@@ -212,9 +212,19 @@ it.each([
   expect(popover.hidden).toBe(true);
   expect(current.getAttribute('aria-expanded')).toBe('false');
 
+  const input = document.querySelector<HTMLTextAreaElement>('#message')!;
+  input.value = 'hello';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  host.postMessage.mockClear();
+  document.querySelector<HTMLButtonElement>('#send')!.click();
+  const sent = host.postMessage.mock.calls.find(([message]) => message.type === 'send')?.[0];
+  expect(sent).toMatchObject({
+    type: 'send', sessionId: 'active', text: 'hello', workdir: '/other',
+  });
+
   expect(document.querySelector('.conversation-opened-folder')).toBeNull();
-  sessions[0].workdir = '/other';
-  sessions[0].messages = [{ id: 'first-message', role: 'user', content: 'hello', createdAt: Date.now() }];
+  sessions[0].workdir = sent.workdir;
+  sessions[0].messages = [{ id: sent.requestId, role: 'user', content: sent.text, createdAt: Date.now() }];
   emit();
   expect(folderSelection.hidden).toBe(true);
   const transcript = document.getElementById('transcript-content')!;
