@@ -51,7 +51,7 @@ try {
       const common = { $, icon: name => $(`span.codicon.codicon-${name}`, { 'aria-hidden': 'true' }), studioBotIcon: 'steamharness-bot',
         append: (parent, child) => parent.appendChild(child), getWindow: () => window, Emitter, Disposable, DisposableStore,
         addDisposableListener: (target, name, fn) => { target.addEventListener(name, fn); return { dispose: () => target.removeEventListener(name, fn) }; },
-        toDisposable: dispose => ({ dispose }), onDidChangeFullscreen: event, onDidChangeZoomLevel: event, CommandsRegistry: { registerCommand: (id, fn) => { registered.set(id, fn); return { dispose() { registered.delete(id); } }; } }, getDefaultHoverDelegate: () => ({}), Parts: { AUXILIARYBAR_PART: 'tools' }, studioLocaleStrings: { loadingProject: 'Loading project...', showTools: 'Show Tools', hideTools: 'Hide Tools' } };
+        toDisposable: dispose => ({ dispose }), onDidChangeFullscreen: event, onDidChangeZoomLevel: event, CommandsRegistry: { registerCommand: (id, fn) => { registered.set(id, fn); return { dispose() { registered.delete(id); } }; } }, getDefaultHoverDelegate: () => ({}), Parts: { AUXILIARYBAR_PART: 'tools' }, studioLocaleStrings: { loadingProject: 'Loading project...', showTools: 'Show Tools', hideTools: 'Hide Tools' }, StudioStartInput: class {} };
       window.runNativeCommand = (id, ...args) => registered.get(id)?.({}, ...args);
       const module = { exports: {} }, require = () => new Proxy(common, { get: (values, key) => key in values ? values[key] : () => {} });
       new Function('module', 'exports', 'require', nativeCode)(module, module.exports, require);
@@ -60,12 +60,59 @@ try {
         onDidChangePartVisibility: visibility.event, onDidChangePanelPosition: event, onDidChangePanelAlignment: event, onDidLayoutMainContainer: event };
       const commands = { executeCommand: async (command, value) => { if (command === 'studio.internalUpdateWindowChrome') document.querySelector('iframe').contentWindow.chromeFixture.update(value); else if (command === 'workbench.action.toggleAuxiliaryBar') { visible = !visible; visibility.fire(); } } };
       if (release) native.initializeStudioReleaseProject({ projectUri: 'file:///release', name: '三角洲', avatarUrl: avatar });
-      else native.studioModeState.state = { available: true, labels: {} };
-      window.switcher = new native.StudioModeSwitcher(document.querySelector('#left'), document.querySelector('#right'), commands, { error: error => { throw error; } }, layout, { setupManagedHover: () => ({ update() {}, dispose() {} }) },
-        { lookupKeybinding: () => undefined, onDidUpdateKeybindings: event });
+      else {
+        native.studioWindowChrome.projectUri = 'file:///dev';
+        native.studioModeState.state = { available: true, projectUri: 'file:///dev', project: { name: '资源部长', avatarUrl: avatar }, labels: {} };
+      }
+      window.switcher = new native.StudioModeSwitcher(document.querySelector('#left'), document.querySelector('#right'), commands, { error: error => { throw error; } }, layout, { setupManagedHover: () => ({ update() {}, dispose() {} }) });
       if (!release) native.studioModeState.setMode(true, false);
     }, { nativeCode, release, avatar });
     await frame.locator('#app[data-studio-window-chrome]').waitFor();
+    assert.equal(await page.locator('.studio-project-search').count(), 0, 'Files & Commands search bar must not be rendered');
+    assert.equal(await page.locator('.studio-steam-tools-chrome .studio-project-account').count(), 0, 'Top-right Steam tools bar must not render account');
+    if (!release) {
+      await frame.evaluate(() => {
+        const app = document.querySelector('#app');
+        const menu = document.createElement('aside');
+        menu.id = 'project-menu';
+        menu.className = 'project-menu';
+        menu.innerHTML = '<div class="menu-heading"><span>对话列表</span></div><div id="chats"><div id="session-list"><button class="session active">新对话</button><button class="session">你读取一下当前电脑可以连接 ssh 的设备</button></div></div>';
+        app.prepend(menu);
+        app.classList.add('menu-open');
+      });
+      await page.evaluate(avatar => {
+        const host = document.createElement('div');
+        host.className = 'studio-project-account';
+        host.innerHTML = `<div class="monaco-action-bar"><ul class="actions-container"><li class="action-item studio-profile-item"><a class="action-label codicon codicon-account has-avatar" role="button"><img class="accounts-avatar" src="${avatar}" alt=""><span class="studio-profile-name">gaoruicheng</span></a></li></ul></div>`;
+        window.switcher.accountDock.append(host);
+        window.runNativeCommand('studio.internalProjectMenuWidth', 'file:///dev', 264);
+      }, avatar);
+      await page.waitForFunction(() => !document.querySelector('.studio-steam-account-chrome').hidden);
+      const steamRail = await page.evaluate(() => {
+        const dock = document.querySelector('.studio-steam-window-chrome').getBoundingClientRect();
+        const account = document.querySelector('.studio-steam-account-chrome').getBoundingClientRect();
+        const label = document.querySelector('.studio-steam-account-chrome .action-label').getBoundingClientRect();
+        const avatarBox = document.querySelector('.studio-steam-account-chrome .accounts-avatar').getBoundingClientRect();
+        const name = document.querySelector('.studio-steam-account-chrome .studio-profile-name');
+        return { dockHeight: dock.height, accountWidth: account.width, accountHeight: account.height, labelHeight: label.height, avatarWidth: avatarBox.width, nameText: name.textContent, nameVisible: getComputedStyle(name).display !== 'none' };
+      });
+      const footerReserved = await frame.evaluate(() => document.querySelector('#project-menu > .studio-window-footer-slot')?.getBoundingClientRect().height ?? 0);
+      assert.ok(Math.abs(steamRail.dockHeight - 108 * zoom) < 2, JSON.stringify(steamRail));
+      assert.ok(Math.abs(steamRail.accountHeight - 52 * zoom) < 2, JSON.stringify(steamRail));
+      assert.ok(Math.abs(steamRail.accountWidth - 263 * zoom) < 2, JSON.stringify(steamRail));
+      assert.ok(Math.abs(steamRail.avatarWidth - 26 * zoom) < 2, JSON.stringify(steamRail));
+      assert.ok(Math.abs(footerReserved - 52) < 2, JSON.stringify({ footerReserved }));
+      assert.equal(steamRail.nameVisible, true);
+      assert.equal(steamRail.nameText, 'gaoruicheng');
+      await page.screenshot({ path: path.join(proof, 'steam-bottom-account.png') });
+      await frame.evaluate(() => {
+        document.querySelector('#app').classList.remove('menu-open');
+        document.querySelector('#project-menu')?.remove();
+      });
+      await page.evaluate(() => window.runNativeCommand('studio.internalProjectMenuWidth', 'file:///dev', 0));
+      await page.waitForFunction(() => document.querySelector('.studio-steam-account-chrome').hidden === true);
+      assert.equal(await frame.locator('.studio-window-footer-slot').count(), 0);
+    }
     if (release) {
       assert.equal(await page.locator('.studio-mode-toggle').isVisible(), false, 'The first release shell must not show an IDE switch before inspection');
       assert.equal(await page.locator('.studio-release-project-name').textContent(), '三角洲');

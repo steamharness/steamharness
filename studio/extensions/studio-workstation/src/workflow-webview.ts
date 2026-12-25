@@ -1,6 +1,6 @@
 import type { WindowAppearance } from './project-window-appearance';
 import { markdownMenuActions } from './webview-context-menu-types.ts';
-export interface ProjectWindowChrome { active: boolean; projectUri?: string; height: number; left: number; right: number; revision: number; railHeight?: number }
+export interface ProjectWindowChrome { active: boolean; projectUri?: string; height: number; left: number; right: number; revision: number; railHeight?: number; footerHeight?: number }
 interface ConversationSelection { id: string; revision: string }
 interface ProjectFrameDetails { version: 1; revision: string; localUsage: boolean; webCredentials?: boolean }
 const projectConversationPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;

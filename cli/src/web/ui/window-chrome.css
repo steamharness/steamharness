@@ -30,6 +30,11 @@
   flex-basis: var(--studio-window-rail-height, var(--studio-window-chrome-height));
   width: 100%;
 }
+#app[data-studio-window-chrome] > .project-menu > .studio-window-footer-slot {
+  flex: 0 0 var(--studio-window-footer-height, 0px);
+  width: 100%;
+  margin-top: auto;
+}
 #app[data-studio-window-chrome] > .project-menu > .menu-heading { border-top: 1px solid var(--border); }
 #app[data-studio-window-chrome] > .toolbar { border-bottom: 1px solid var(--border); }
 /* Give actions their own row when the system buttons and the project caption would squeeze them out. */
