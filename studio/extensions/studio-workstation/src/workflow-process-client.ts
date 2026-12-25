@@ -81,7 +81,7 @@ export class ProjectProcessManager {
     throw new Error(t('Could not connect to the local project manager. Reopen the project to try again.'));
   }
 
-  async launch(launch: ProcessLaunch, signal: AbortSignal) {
+  async launch(launch: ProcessLaunch, signal: AbortSignal, focused = false) {
     const events = new EventEmitter<{ error: [Error]; close: [number | null, NodeJS.Signals | null]; retired: [] }>();
     const stdout = new PassThrough(), stderr = new PassThrough();
     let exit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
@@ -107,7 +107,7 @@ export class ProjectProcessManager {
       write(chunk, _encoding, callback) {
         try {
           const message = JSON.parse(String(chunk));
-          if (configure) { configure = false; send(socket, { type: 'attach', launch, configuration: message }); }
+          if (configure) { configure = false; send(socket, { type: 'attach', launch, configuration: message, focused }); }
           else if (message.type !== 'close') send(socket, { type: 'input', message });
           callback();
         } catch (error) { callback(error as Error); }

@@ -142,6 +142,7 @@ export async function startProjectCli(options: {
   userSettings?: StudioUserSettings;
   runtime?: NodeRuntime;
   managed?: { manager: ProjectProcessManager; key: string; sources: ProjectProcessSources; release: boolean; entries: readonly { entryId: string }[] };
+  windowFocus?: { focused(): boolean; onDidFocus(listener: () => void): () => void };
 }): Promise<WebSession> {
   const { entry, version, studio, revision } = await resolveProjectCli(options.projectDir, options.signal);
   options.signal?.throwIfAborted();
@@ -156,7 +157,7 @@ export async function startProjectCli(options: {
   const transport = managed && await managed.manager.launch({ key: digest(JSON.stringify([managed.key, entry, version, ...(revision ? [revision] : [])])), command: options.nodePath,
     args, env, directory: cwd, entryId: options.entryId, projectId: options.expectedProjectId, sources: managed.sources, activityRoots,
     controlUnavailable: options.studioControl && t('Open the project in Studio to use Studio Control.') },
-    options.signal ?? new AbortController().signal);
+    options.signal ?? new AbortController().signal, options.windowFocus?.focused() === true);
   const child: ChildProcess | NonNullable<typeof transport> = transport || spawn(options.nodePath, args,
     { cwd, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'], signal: options.signal });
   const events = new EventEmitter();
@@ -374,7 +375,15 @@ export async function startProjectCli(options: {
         for (const settle of pendingTrace.values()) settle();
       });
     }
-    return { ready, closed, close, retired, workflowScheduleKey: transport?.getScheduleKey() ?? options.workflowScheduleKey,
+    const focus = !transport ? undefined : () => {
+      if (!closing && !finished && child.stdin?.writable) child.stdin.write(`${JSON.stringify({ type: 'focus' })}\n`);
+    };
+    if (focus && options.windowFocus) {
+      if (options.windowFocus.focused()) focus();
+      const stopFocus = options.windowFocus.onDidFocus(focus);
+      void closed.then(stopFocus);
+    }
+    return { ready, closed, close, retired, focus, workflowScheduleKey: transport?.getScheduleKey() ?? options.workflowScheduleKey,
       botCredentialPreviewKey: ready.botCredentialPreviewVersion === 1 ? options.botCredentialPreviewKey : undefined,
       hostTurn: ready.hostConversationProtocolVersion !== 1 ? undefined : (entryId, input) => new Promise((resolve,reject) => {
         const id = globalThis.crypto.randomUUID(), line = JSON.stringify({ type:'host-turn', requestId:id, entryId, input });

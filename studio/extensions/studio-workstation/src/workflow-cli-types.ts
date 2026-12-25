@@ -58,6 +58,7 @@ export interface WebSession {
   botCredentialPreviewKey?: string;
   close(): Promise<void>;
   updateAuth(connection?: Connection, ai?: Connection): void;
+  focus?(): void;
   connectPlatform?(purpose: 'project' | 'ai' | 'web-app', entryId: string, interactive?: boolean): Promise<void>;
   connectWebApp?(entryId?: string, connection?: Connection, options?: { interactive?: boolean; serverUrl?: string }): Promise<void>;
   onWebAppLogin?(callback: (entryId: string, isCurrent: () => boolean) => void): { dispose(): void };

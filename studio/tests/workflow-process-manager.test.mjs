@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -18,6 +19,8 @@ const { ProjectProcessManager } = await import('../extensions/studio-workstation
 const { processDirectory, processProtocol, proof, readFrames, send } = await import('../extensions/studio-workstation/src/workflow-process-ipc.ts');
 const { startProjectCli } = await import('../extensions/studio-workstation/src/workflow-cli-process.ts');
 const { startStudioControlBridge } = await import('../extensions/studio-workstation/src/studio-control-bridge.ts');
+const { ProjectGrants } = await import('../extensions/studio-workstation/src/project-grants.ts');
+const { projectAccess } = await import('../extensions/studio-workstation/src/project-access-node.ts');
 
 test('a detached project survives a host exit, shares compatible leases, and refreshes user models on reattach', { timeout: 30_000 }, async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-process-manager-')));
@@ -259,4 +262,244 @@ test('a manager from an older Studio build never receives a broad hold for a run
   const hold = await manager.hold(data, signal);
   hold.dispose();
   assert.deepEqual(operations, ['hold']);
+});
+
+test('shared managed CLI routes projectAccess prompts, credentials, and control to the focused window and survives first-window close', { timeout: 30_000 }, async t => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-process-multi-window-')));
+  const service = path.join(root, 'service.cjs');
+  const project = path.join(root, 'project'), cli = path.join(project, 'node_modules', '@steamharness', 'cli');
+  const data = path.join(root, 'owner-a');
+  const manager = new ProjectProcessManager(data, service);
+  const signal = AbortSignal.timeout(25_000);
+  const cleanups = [];
+  t.after(async () => {
+    for (const cleanup of cleanups.reverse()) await Promise.resolve(cleanup()).catch(() => undefined);
+    await manager.stop(AbortSignal.timeout(10_000)).catch(() => undefined);
+    const wait = AbortSignal.timeout(15_000);
+    const endpoint = path.join(data, '.studio-processes', 'endpoint.json');
+    while (await stat(endpoint).then(() => true, error => error.code !== 'ENOENT')) await delay(50, undefined, { signal: wait });
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await Promise.all([
+    build({ entryPoints: [path.join(source, 'workflow-process-service.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: service }),
+    mkdir(cli, { recursive: true }),
+  ]);
+  await writeFile(path.join(cli, 'package.json'), JSON.stringify({ name: '@steamharness/cli', version: '1.0.0', bin: './fixture.cjs' }));
+  const id = '9b22f4d4-68d0-4f7c-8290-9f5c2d96c8d1', entries = [{ entryId: 'main', type: 'bot', name: 'Bot' }];
+  await writeFile(path.join(cli, 'fixture.cjs'), `const { createServer } = require('node:http'), { randomUUID } = require('node:crypto');
+    let auth, userSettings, authUpdates = 0, settingsUpdates = 0;
+    const pendingCredentials = new Map();
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      if (url.pathname === '/state') return res.end(JSON.stringify({ pid: process.pid, auth, userSettings, authUpdates, settingsUpdates }));
+      if (url.pathname === '/me') {
+        const reply = await fetch(auth.connection.serverUrl + '/api/auth/me', { headers: { Authorization: 'Bearer ' + auth.connection.accessToken } });
+        res.statusCode = reply.status;
+        return res.end(await reply.text());
+      }
+      if (url.pathname === '/catalog') {
+        const reply = await fetch(auth.systemAiConnection.serverUrl + '/api/ai/catalog', { headers: { Authorization: 'Bearer ' + auth.systemAiConnection.accessToken } });
+        res.statusCode = reply.status;
+        return res.end(await reply.text());
+      }
+      if (url.pathname === '/system-call') {
+        const token = url.searchParams.get('token');
+        const reply = await fetch(auth.systemAiConnection.serverUrl + '/system/v1/responses', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'deepseek-v4', stream: true }),
+        });
+        res.statusCode = reply.status;
+        return res.end(await reply.text());
+      }
+      if (url.pathname === '/custom-call') {
+        const model = userSettings.agent.models.find(m => m.source === 'third-party');
+        const reply = await fetch(model.baseUrl + '/chat/completions', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + model.apiKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: model.model }),
+        });
+        res.statusCode = reply.status;
+        return res.end(await reply.text());
+      }
+      if (url.pathname === '/control') {
+        const reply = await fetch(process.env.STEAMHARNESS_STUDIO_CONTROL_BRIDGE_URL, {
+          method: 'POST', headers: { Authorization: 'Bearer ' + process.env.STEAMHARNESS_STUDIO_CONTROL_BRIDGE_TOKEN, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ operation: 'test', input: {} }),
+        });
+        return res.end(await reply.text());
+      }
+      if (url.pathname === '/bot-credential') {
+        const cid = randomUUID();
+        const result = await new Promise(resolve => {
+          pendingCredentials.set(cid, resolve);
+          console.log(JSON.stringify({ type: 'bot-credential-request', id: cid, entryId: 'main', action: 'manage' }));
+        });
+        return res.end(JSON.stringify({ result }));
+      }
+      res.statusCode = 404; res.end();
+    });
+    const lines = require('node:readline').createInterface({ input: process.stdin });
+    lines.once('line', () => server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({
+      type: 'ready', protocolVersion: 1, hostProtocolVersion: 1, localStorageVersion: 2, accountProtocolVersion: 1,
+      entriesProtocolVersion: 1, userSettingsProtocolVersion: 1, systemAiConnectionProtocolVersion: 2,
+      projectAuthorizationProtocolVersion: 1, botCredentialProtocolVersion: 1, studioDetachProtocolVersion: 1,
+      url: 'http://127.0.0.1:' + server.address().port + '/entries/main/#session=' + 'a'.repeat(64),
+      project: { id: ${JSON.stringify(id)}, name: 'Tech Lead', entries: ${JSON.stringify(entries)} },
+    }))));
+    lines.on('line', line => {
+      const msg = JSON.parse(line);
+      if (msg.type === 'auth') { auth = msg; authUpdates++; }
+      if (msg.type === 'user-settings') { userSettings = msg.userSettings; settingsUpdates++; }
+      if (msg.type === 'bot-credential-result') { const resolve = pendingCredentials.get(msg.id); pendingCredentials.delete(msg.id); resolve?.(msg.status ?? msg.result); }
+      if (msg.type === 'close') { server.close(); lines.close(); process.stdin.pause(); }
+    });`);
+
+  const target = { id, directory: project, name: 'Tech Lead', source: 'local' };
+  const serverConnection = { serverUrl: 'https://server.invalid', accessToken: 'server-secret' };
+  const customModel = { id: 'custom-1', source: 'third-party', name: 'Custom', apiKind: 'openai-completions', model: 'custom-v1', baseUrl: 'https://custom.invalid/v1', apiKey: 'custom-secret' };
+  const rawSettings = { agent: { permissionPolicy: 'auto', models: [customModel] } };
+  const digest = value => createHash('sha256').update(value).digest('hex');
+
+  const createWindow = async (label, initiallyFocused) => {
+    let focused = initiallyFocused;
+    const focusListeners = new Set();
+    let savedGrants;
+    const prompts = [];
+    const credentialPrompts = [];
+    const life = new AbortController();
+    const grants = new ProjectGrants(
+      { onDidChange: () => ({ dispose() {} }), get: async () => savedGrants, store: async (_k, value) => { savedGrants = value; } },
+      () => 'owner-a', digest,
+      { showWarningMessage: async message => { prompts.push(message); return 'Allow once'; } },
+      () => {},
+    );
+    const bridge = await startStudioControlBridge(async () => label, signal);
+    const session = await startProjectCli({
+      projectDir: project, dataDir: data, nodePath: process.execPath, theme: 'dark', surface: 'editor',
+      expectedProjectId: id, entryId: 'main', signal, studioControl: bridge,
+      botCredentials: async () => { credentialPrompts.push(label); return 'managed'; },
+      windowFocus: {
+        focused: () => focused,
+        onDidFocus: listener => { focusListeners.add(listener); return () => focusListeners.delete(listener); },
+      },
+      managed: { manager, key: 'multi-window/editor', sources: [project], release: false, entries },
+    });
+    const relay = await projectAccess({
+      target, grants, trustedBuiltin: false, background: false, signal: life.signal,
+      current: async () => true,
+      onRotation: (_capability, connections) => { session.updateAuth(...connections); },
+      fetcher: async (url, init) => {
+        if (url.pathname === '/api/auth/me') return Response.json({ errCode: 0, data: { profile: { userId: 'u1', email: null, displayName: label } } });
+        if (url.pathname === '/api/ai/catalog') {
+          return Response.json({ errCode: 0, data: { credentials: [{
+            id: 'sys', name: 'System', models: ['deepseek-v4'], modelDetails: [], platform: 'steamharness',
+            providerType: 'openai-responses', proxyPath: '/api/ai/proxy/v1', credentialToken: `upstream-${label}`, expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          }] } });
+        }
+        if (url.pathname === '/api/ai/proxy/v1/responses') {
+          return new Response(`data: {"window":"${label}","auth":"${init.headers.Authorization}"}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+        }
+        return Response.json({ window: label });
+      },
+    });
+    const [projectAuth, aiAuth] = relay.auth(serverConnection, serverConnection);
+    session.updateAuth(projectAuth, aiAuth);
+    session.updateUserSettings(relay.settings(rawSettings));
+    const close = async () => {
+      life.abort(); grants.dispose(); relay.close(); await session.close(); await bridge.close();
+    };
+    cleanups.push(close);
+    return {
+      label, session, relay, grants, prompts, credentialPrompts, close,
+      focus: () => { focused = true; for (const listener of focusListeners) listener(); },
+      blur: () => { focused = false; },
+    };
+  };
+
+  const dev = await createWindow('dev-window', true);
+  const until = async read => {
+    for (;;) {
+      signal.throwIfAborted();
+      const value = await read();
+      if (value) return value;
+      await delay(25, undefined, { signal });
+    }
+  };
+  const api = async route => {
+    const response = await fetch(new URL(route, dev.session.ready.url), { signal });
+    return { status: response.status, text: await response.text() };
+  };
+  const state0 = await until(async () => {
+    const s = JSON.parse((await api('/state')).text);
+    return s.auth?.systemAiConnection && s.userSettings?.agent?.models?.length ? s : undefined;
+  });
+
+  // Workbench opens second while focused — shares the exact same CLI process without churning CLI auth/settings.
+  dev.blur();
+  const workbench = await createWindow('workbench-window', true);
+  assert.equal(new URL(workbench.session.ready.url).origin, new URL(dev.session.ready.url).origin);
+  await delay(80, undefined, { signal });
+  const state1 = JSON.parse((await api('/state')).text);
+  assert.equal(state1.pid, state0.pid);
+  assert.equal(state1.authUpdates, state0.authUpdates);
+  assert.equal(state1.settingsUpdates, state0.settingsUpdates);
+
+  // System AI catalog + streaming model call prompt ONLY the focused workbench window, never the background dev window.
+  const catalog1 = await api('/catalog');
+  assert.equal(catalog1.status, 200);
+  assert.equal(dev.prompts.length, 0);
+  assert.equal(workbench.prompts.length, 1);
+  const cred1 = JSON.parse(catalog1.text).data.credentials[0].credentialToken;
+  const stream1 = await api(`/system-call?token=${cred1}`);
+  assert.equal(stream1.status, 200);
+  assert.match(stream1.text, /"window":"workbench-window"/);
+  assert.equal(dev.prompts.length, 0);
+
+  // Bot credential prompts and Studio Control also follow the focused workbench window.
+  assert.equal(JSON.parse((await api('/control')).text).value, 'workbench-window');
+  assert.equal(JSON.parse((await api('/bot-credential')).text).result, 'managed');
+  assert.deepEqual(dev.credentialPrompts, []);
+  assert.deepEqual(workbench.credentialPrompts, ['workbench-window']);
+
+  // Custom model requests also prompt ONLY the focused workbench window.
+  const custom1 = await api('/custom-call');
+  assert.equal(custom1.status, 200);
+  assert.deepEqual(JSON.parse(custom1.text), { window: 'workbench-window' });
+  assert.equal(dev.prompts.length, 0);
+  assert.equal(workbench.prompts.length, 2);
+
+  // Focusing the dev window redirects subsequent prompts without churning CLI auth/settings.
+  workbench.blur();
+  dev.focus();
+  await delay(50, undefined, { signal });
+  const catalog2 = await api('/catalog');
+  assert.equal(catalog2.status, 200);
+  assert.equal(dev.prompts.length, 1);
+  assert.equal(JSON.parse((await api('/state')).text).authUpdates, state0.authUpdates);
+  assert.equal(JSON.parse((await api('/control')).text).value, 'dev-window');
+
+  // Closing the first-attached dev window leaves workbench fully functional (never hitting dev's closed relay port).
+  await dev.close();
+  await delay(50, undefined, { signal });
+  const catalogAfterClose = await api('/catalog');
+  assert.equal(catalogAfterClose.status, 200);
+  const credAfterClose = JSON.parse(catalogAfterClose.text).data.credentials[0].credentialToken;
+  const streamAfterClose = await api(`/system-call?token=${credAfterClose}`);
+  assert.equal(streamAfterClose.status, 200);
+  assert.match(streamAfterClose.text, /"window":"workbench-window"/);
+  const customAfterClose = await api('/custom-call');
+  assert.equal(customAfterClose.status, 200);
+  assert.deepEqual(JSON.parse(customAfterClose.text), { window: 'workbench-window' });
+  // Project account lookup requires explicit account grant on workbench (Allow once does not leak from dev).
+  assert.equal((await api('/me')).status, 403);
+  assert.equal(await workbench.relay.allowed('account', true), true);
+  const meAfterGrant = await api('/me');
+  assert.equal(meAfterGrant.status, 200);
+  assert.equal(JSON.parse(meAfterGrant.text).data.profile.displayName, 'workbench-window');
+
+  // Revoking System AI in workbench rotates the relay and immediately rejects the previously minted credential token.
+  const systemGrant = (await workbench.grants.list()).find(row => row.capability === 'system');
+  assert.ok(systemGrant);
+  await workbench.grants.revoke(systemGrant.id);
+  await delay(50, undefined, { signal });
+  assert.equal((await api(`/system-call?token=${credAfterClose}`)).status, 403);
 });

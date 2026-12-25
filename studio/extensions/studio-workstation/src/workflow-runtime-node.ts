@@ -102,6 +102,17 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
     syncUserSettings();
   });
   const userModelsChanged = account.onDidChangeUserModels?.(syncUserSettings);
+  const focusListeners = new Set<() => void>();
+  const windowFocusChanged = vscode.window?.onDidChangeWindowState?.(state => {
+    if (state.focused) for (const listener of focusListeners) listener();
+  });
+  const windowFocus = {
+    focused: () => vscode.window?.state?.focused === true,
+    onDidFocus: (listener: () => void) => {
+      focusListeners.add(listener);
+      return () => { focusListeners.delete(listener); };
+    },
+  };
   const permissionTarget = (directory:string, id:string, name:string, instance?:Project['folderBot']) =>
     identifyProject(directory,id,name,instance,root => {
       const uri = vscode.Uri.file(root).toString();
@@ -717,7 +728,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
           dataDir: scope.data,
           theme: theme === vscode.ColorThemeKind.Light || theme === vscode.ColorThemeKind.HighContrastLight ? 'light' : 'dark',
           surface: assistant ? 'assistant' : surface, platform: account.platform, authRoot, locale: vscode.env.language, assistant,
-          studioControl, userSettings: readUserSettings([]), signal: runSignal, port,
+          studioControl, userSettings: readUserSettings([]), signal: runSignal, port, windowFocus,
           managed: manager && { manager, key: JSON.stringify([key, assistant, studioControl ? desktop : null, ...(previewKey ? [previewKey] : [])]), release: project.distribution === 'release', entries: project.entries,
             sources: [projectDirectory, ...(options?.resourceProjects ?? []), ...assistant?.roots.map(root => root.folderPath) ?? [], ...(project.folderBot ? [project.folderBot.directory] : [])] } });
         if (runSignal.aborted || !vscode.workspace.isTrusted) {
@@ -858,6 +869,7 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
         return session;
       } catch (error) { await bridge?.close(); throw error; }
     }, scopeSignal);
+      if (windowFocus.focused()) lease.focus?.();
       // Opening or recovering a tab only checks its scope; sign-in needs a click.
       if (account.platform && project.entries.some(entry => entry.entryId === project.entryId && entry.webApp)) {
         void lease.connectPlatform?.('web-app', project.entryId, false).catch(() => {
@@ -867,6 +879,6 @@ export function createProjectRuntime(context: vscode.ExtensionContext, account: 
       return lease;
     },
     cliEntry: async folder => { assertAvailable(); return (await resolveProjectCli(folder)).entry; },
-    dispose: () => { controller.abort(); retireScope(); accountScopeChanged?.dispose(); userSettingsChanged.dispose(); userModelsChanged?.dispose(); clearTimeout(settingsTimer); clearTimeout(runtimeRefresh); },
+    dispose: () => { controller.abort(); retireScope(); accountScopeChanged?.dispose(); userSettingsChanged.dispose(); userModelsChanged?.dispose(); windowFocusChanged?.dispose(); focusListeners.clear(); clearTimeout(settingsTimer); clearTimeout(runtimeRefresh); },
   };
 }

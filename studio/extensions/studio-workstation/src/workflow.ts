@@ -571,6 +571,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           return;
         }
         if (message?.type === 'workflow-frame-ready') {
+          if (panel.visible && vscode.window?.state?.focused) session.focus?.();
           if ('viewType' in panel && panel.viewType === 'studio.project' && panel.visible) {
             void vscode.commands.executeCommand('studio.internalProjectMenuWidth', project.uri);
           }
@@ -689,11 +690,16 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         workspaces.set(panel, { panel, project, session, running: true, loaded: false, ready, close, openConversation, openBotPanel });
         let wasVisible = panel.visible;
         listeners.push(panel.onDidChangeViewState(() => {
+          if (panel.visible && vscode.window?.state?.focused) session.focus?.();
           if (wasVisible !== panel.visible && windowChrome.active && panel.viewType === 'studio.project') {
             syncPanelChrome(panel, project.uri);
           }
           wasVisible = panel.visible;
           scheduleEntry();
+        }));
+      } else if (typeof panel.onDidChangeVisibility === 'function') {
+        listeners.push(panel.onDidChangeVisibility(() => {
+          if (panel.visible && vscode.window?.state?.focused) session.focus?.();
         }));
       }
       if (session.onReconnect) listeners.push(session.onReconnect(() => {

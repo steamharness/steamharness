@@ -77,6 +77,7 @@ export class RecoverableWebSession implements WebSession {
     return this.restarting;
   }
   updateAuth(connection?: Connection, ai?: Connection): void { if (!this.exited) this.current.updateAuth(connection, ai); }
+  focus(): void { if (!this.exited && !this.closing) this.current.focus?.(); }
   async connectPlatform(purpose: 'project' | 'ai' | 'web-app', entryId: string, interactive = true): Promise<void> {
     if (purpose === 'web-app' && !this.closing) this.hostedEntry = entryId;
     if (!this.exited && !this.closing) await this.current.connectPlatform?.(purpose, entryId, interactive);
