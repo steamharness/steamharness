@@ -1,7 +1,7 @@
 import type { WindowAppearance } from './project-window-appearance';
 import { markdownMenuActions } from './webview-context-menu-types.ts';
 export interface ProjectWindowChrome { active: boolean; projectUri?: string; height: number; left: number; right: number; revision: number; railHeight?: number; footerHeight?: number; toolsOnly?: boolean }
-interface ConversationSelection { id: string; revision: string }
+interface ConversationSelection { id: string; revision: string; linked?: boolean }
 interface ProjectFrameDetails { version: 1; revision: string; localUsage: boolean; webCredentials?: boolean }
 const projectConversationPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const projectConversationId = (value: unknown): value is string => typeof value === 'string' && projectConversationPattern.test(value);
@@ -138,7 +138,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
       ${features?.botChats ? "address.searchParams.set('studioBotChats','1');" : ''}
       ${features?.workflowWorkbench ? "address.searchParams.set('studioProjectWorkbench','1');" : ''}
       ${tracksConversation ? `
-      const previous=select?{id:selection.id,linked:true}:state.conversationView?.conversation;
+      const previous=select?{id:selection.id,linked:selection.linked!==false}:state.conversationView?.conversation;
       state.conversationView={id:viewId,conversation:validId(previous?.id)?previous:${conversationView === 'new' ? '{id:viewId,create:true}' : 'undefined'}};
       const target=state.conversationView.conversation;
       if(target){

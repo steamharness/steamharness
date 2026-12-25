@@ -7,7 +7,7 @@ import { projectConversationId } from './workflow-webview';
 
 export type BotChatPreview = (target: { kind: 'file'; uri: vscode.Uri; line?: number; column?: number; view?: string }
   | { kind: 'browser'; url: string } | { kind: 'panel' }) => Promise<vscode.ViewColumn>;
-type Mount = (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create?: boolean, preview?: BotChatPreview) => Promise<AssistantConversation>;
+type Mount = (project: Project, view: vscode.WebviewView, signal: AbortSignal, conversationId?: string, create?: boolean, preview?: BotChatPreview, explicitConversation?: boolean) => Promise<AssistantConversation>;
 
 export class ChatUpgradeRequired extends Error {}
 
@@ -24,7 +24,7 @@ export function registerBotChatView(launcher: Launcher, mount: Mount, kind: Proj
     ...(kind === 'bot' && runtime.search ? [vscode.commands.registerCommand('studio.internalSearchBotChats', runtime.search)] : []),
     vscode.window.registerWebviewViewProvider(config.view, {
       async resolveWebviewView(view, context, token) {
-        const input = context.state as Parameters<typeof runtime.resolve>[0] & { request: string; conversationId?: string; create?: boolean };
+        const input = context.state as Parameters<typeof runtime.resolve>[0] & { request: string; conversationId?: string; create?: boolean; explicitConversation?: boolean };
         if (!projectConversationId(input?.request)) return;
         const lifetime = new AbortController();
         let running: AssistantConversation | undefined;
@@ -53,7 +53,7 @@ export function registerBotChatView(launcher: Launcher, mount: Mount, kind: Proj
             if (!column || lifetime.signal.aborted || !view.visible) throw new Error(t('Unable to open the resource.'));
             return column;
           };
-          running = await mount(target.project, view, lifetime.signal, kind === 'bot' ? input.conversationId : undefined, kind === 'bot' && input.create === true && !input.conversationId, preview);
+          running = await mount(target.project, view, lifetime.signal, kind === 'bot' ? input.conversationId : undefined, kind === 'bot' && input.create === true && !input.conversationId, preview, input.explicitConversation);
           if (lifetime.signal.aborted) { await running.dispose(); return; }
           void running.closed.then(() => fail('closed'));
           const recheck = async () => {

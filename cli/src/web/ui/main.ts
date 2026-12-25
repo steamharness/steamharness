@@ -84,6 +84,7 @@ function initialize(): void {
   const linkedConversation = viewQuery.get('studioConversation');
   let waitingForLinkedConversation = linkedConversation && linkedConversation === initialConversation && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(linkedConversation) ? linkedConversation : undefined;
   const createInitialConversation = viewQuery.get('createConversation') === '1';
+  let avoidOccupiedOnOpen = !embeddedConversation && !linkedConversation && !createInitialConversation;
   app.dataset.initialized = 'true';
   app.innerHTML = `
     <header class="toolbar">
@@ -369,11 +370,14 @@ function initialize(): void {
     return `${prefix}${separator}${baseParts.join(separator)}`;
   }
   const checkSessionOutputPaths = vscode.checkOutputPaths
-    ? async (paths: readonly string[]): Promise<ReadonlySet<string>> => {
+    ? (paths: readonly string[]): Promise<ReadonlySet<string>> => {
       const workdir = activeSessionWorkdir();
       const mapped = paths.map(raw => [raw, resolveSessionPath(raw, workdir)] as const);
-      const available = await vscode.checkOutputPaths!(mapped.map(([, resolved]) => resolved));
-      return new Set(mapped.filter(([, resolved]) => available.has(resolved)).map(([raw]) => raw));
+      if (mapped.every(([raw, resolved]) => raw === resolved)) {
+        return vscode.checkOutputPaths!(paths);
+      }
+      return vscode.checkOutputPaths!(mapped.map(([, resolved]) => resolved))
+        .then(available => new Set(mapped.filter(([, resolved]) => available.has(resolved)).map(([raw]) => raw)));
     }
     : undefined;
   const folderSelectionProjectKey = (project: Project): string =>
@@ -1058,7 +1062,7 @@ function initialize(): void {
     invocation.hidden = !hostHistory();
     invocation.querySelector('span')!.textContent = waitingForLinkedConversation && waitingForLinkedConversation === state.activeId
       ? t('Waiting for Bot conversation') : t('Bot invocation · Read-only');
-    accessNotice.hidden = !readOnly() || !oldEngine() && (hostHistory() || state.conversationAccess?.reason === 'pending');
+    accessNotice.hidden = !readOnly() || !oldEngine() && (hostHistory() || state.conversationAccess?.reason === 'pending' || avoidOccupiedOnOpen && (navigationNeeded || !!navigationRequest));
     takeOver.hidden = accessNotice.hidden || !!embeddedConversation || oldEngine() || !state.conversationAccess?.canTakeOver;
     const accessReason = state.conversationAccess?.reason;
     forkAccess.hidden = accessNotice.hidden || !!embeddedConversation || oldEngine() || !state.project.conversation?.durable?.enabled
@@ -1153,14 +1157,22 @@ function initialize(): void {
     return { id, engine: state?.project.conversation?.engine, title: t("New conversation"), createdAt: now, updatedAt: now, messages: [], parameterValues: {}, toolPermissionPolicies: {}, queuedInputs: [], draft: { text: '', attachments: [] } };
   }
 
-  function navigate(id?: string): void {
+  function navigate(id?: string, options?: { avoidOccupied?: boolean }): void {
     if (!state) { return; }
+    avoidOccupiedOnOpen = options?.avoidOccupied === true && state.project.projectType === 'bot' && !embeddedConversation;
     if (waitingForLinkedConversation && id !== waitingForLinkedConversation) waitingForLinkedConversation = undefined;
     agentNavigation = undefined;
     saveDraft(false);
     let session = id ? state.sessions.find(entry => entry.id === id) : undefined;
     if (!session && id) { return; }
+    if (avoidOccupiedOnOpen && session && session.id === state.activeId
+      && state.conversationAccess?.readOnly === true
+      && (state.conversationAccess.reason === 'opened' || state.conversationAccess.reason === 'running')) {
+      avoidOccupiedOnOpen = false;
+      session = undefined;
+    }
     if (!session) {
+      avoidOccupiedOnOpen = false;
       session = blankSession(crypto.randomUUID());
       localSessions.set(session.id, session);
       draftUpdates.set(session.id, { id: session.id, create: true, draft: session.draft! });
@@ -1185,7 +1197,7 @@ function initialize(): void {
   let flushId: string | undefined;
   let notified = '';
   function reportChat(): void {
-    if (!launchpad || !state || !navigationReady() || navigationRequest || state.conversationAccess?.reason === 'pending') return;
+    if (!launchpad || !state || !navigationReady() || navigationRequest || avoidOccupiedOnOpen || state.conversationAccess?.reason === 'pending') return;
     const session = currentSession();
     if (!session) return;
     const flushed = flushId && !draftUpdates.size && !uploading && !submitting && !pendingSend() ? flushId : undefined;
@@ -1648,6 +1660,33 @@ function initialize(): void {
     if (embeddedConversation) next = { ...next, conversationUi: embeddedUi };
     const previous = state;
     if (fromServer) { next = mergeNavigation(next); }
+    let autoStartedFresh = false;
+    if (fromServer && avoidOccupiedOnOpen) {
+      if (next.project.projectType !== 'bot' || embeddedConversation) {
+        avoidOccupiedOnOpen = false;
+      } else if (!navigationNeeded && !navigationRequest) {
+        const access = next.conversationAccess;
+        if (access?.reason !== 'pending') {
+          avoidOccupiedOnOpen = false;
+          if (access?.readOnly === true && (access.reason === 'opened' || access.reason === 'running')) {
+            const fresh = blankSession(crypto.randomUUID());
+            localSessions.set(fresh.id, fresh);
+            draftUpdates.set(fresh.id, { id: fresh.id, create: true, draft: fresh.draft! });
+            preferredSessionId = fresh.id;
+            navigationNeeded = true;
+            autoStartedFresh = true;
+            next = {
+              ...next,
+              sessions: [...next.sessions, fresh],
+              activeId: fresh.id,
+              running: false,
+              parameterValues: {},
+              conversationAccess: undefined,
+            };
+          }
+        }
+      }
+    }
     const submissionCount = submissions.list().length;
     if (fromServer) submissions.retain(next.project.uri, new Set(next.sessions.map(session => session.id)));
     next = { ...next, sessions: next.sessions.map(session => submissions.project(next.project.uri, session, fromServer)) };
@@ -1888,7 +1927,7 @@ function initialize(): void {
     revealArtifact();
     if (switching) { transcriptScrollTop = transcript.scrollTop; }
     syncTranscriptLayout();
-    if (conversationView && switching) { persist(); }
+    if (conversationView && switching || autoStartedFresh) { persist(); }
     if (fromServer) { syncNavigation(); dispatchSubmissions(); reportChat(); }
   }
 
@@ -2200,6 +2239,7 @@ function initialize(): void {
     const message = event.data;
     if (conversationView && !embeddedConversation && event.source === window.parent && message?.type === 'workflow-host'
       && typeof message.revealConversation === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(message.revealConversation)) {
+      avoidOccupiedOnOpen = false;
       const id = message.revealConversation;
       if (state?.sessions.some(item => item.id === id)) { navigate(id); }
       else {
@@ -2215,6 +2255,15 @@ function initialize(): void {
         flushId = request.requestId;
         if (draftTimer !== undefined) saveDraft();
         reportChat();
+      } else if (request.action === 'avoid-occupied') {
+        if (state?.project.projectType === 'bot' && !embeddedConversation) {
+          const reason = state.conversationAccess?.reason;
+          if (!navigationNeeded && !navigationRequest && state.conversationAccess?.readOnly === true && (reason === 'opened' || reason === 'running')) {
+            navigate();
+          } else if (navigationNeeded || navigationRequest || reason === 'pending') {
+            avoidOccupiedOnOpen = true;
+          }
+        }
       } else if (request.action === 'draft' && request.id === state?.activeId && state && !readOnly() && !currentSession()?.messages.length
         && !conversationMentions.text() && typeof request.text === 'string' && request.text.length <= 100000) {
         conversationMentions.setText(request.text); sizeComposer(); saveDraft(); updateControls(); textarea.focus();
@@ -2222,7 +2271,7 @@ function initialize(): void {
       else if (typeof request.id === 'string') {
         const session = state?.sessions.find(item => item.id === request.id);
         if (!session) return;
-        if (request.action === 'open') navigate(session.id);
+        if (request.action === 'open') navigate(session.id, { avoidOccupied: request.avoidOccupied === true });
         else if (request.action === 'export' || !session.origin && ['rename', 'pin', 'delete'].includes(request.action)) {
           historyAction(request.action, session.id, session, typeof request.pinned === 'boolean' ? request.pinned : undefined);
         }
@@ -2325,6 +2374,18 @@ function initialize(): void {
       }
       navigationRequest = undefined; serverSessionId = message.activeId;
       navigationNeeded = state?.activeId !== message.activeId || !!state && localSessions.has(state.activeId);
+      if (avoidOccupiedOnOpen && !pendingState && !navigationNeeded && state) {
+        if (state.project.projectType !== 'bot' || embeddedConversation) {
+          avoidOccupiedOnOpen = false;
+        } else if (state.conversationAccess?.reason !== 'pending') {
+          avoidOccupiedOnOpen = false;
+          if (state.conversationAccess?.readOnly === true
+            && (state.conversationAccess.reason === 'opened' || state.conversationAccess.reason === 'running')) {
+            navigate();
+            return;
+          }
+        }
+      }
       persist(); syncNavigation(); dispatchSubmissions(); updateControls(); updateConnectionFeedback(); reportChat();
       if ((refreshParameters || paramsNeedInit) && navigationReady()) { paramsNeedInit = true; requestParams(pendingParameterTrigger ?? { kind: 'init' }); }
       return;
@@ -2340,6 +2401,7 @@ function initialize(): void {
         persist();
       }
       navigationRequest = undefined;
+      if (!message.connectionError) { avoidOccupiedOnOpen = false; }
       updateControls(); updateConnectionFeedback();
       if (!message.connectionError) { showError(message.message); }
       else if (connectionAvailable) { syncNavigation(); }

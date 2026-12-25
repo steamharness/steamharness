@@ -160,12 +160,19 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       }
       return {setContextKeyService(){}, onFatalError:Event.None,onDidDispose:Event.None,onMessage:emitter.event,
         mountTo(surface){ const input=JSON.parse(this.state);events.push(['mount',input.uri,!!input.create,input.conversationId]);id=input.conversationId||crypto.randomUUID();
+          if(input.explicitConversation===false && window.occupiedChats?.has(id)) id=crypto.randomUUID();
           uri=input.uri;surface.dataset.uri=uri;
           const ready=()=>emitter.fire({message:{type:'workflow-bot-chat',id,busy:uri===window.busyBot}});
-          pages.set(uri,{ready, request:input.request,surface,chrome:[]});
+          pages.set(uri,{ready, request:input.request,surface,chrome:[],explicitConversation:input.explicitConversation,avoidOccupied:0,get id(){return id;}});
           if(uri!==window.delayPage)queueMicrotask(ready); },
         postMessage(msg){if(msg?.windowChrome){pages.get(uri)?.chrome.push(msg.windowChrome);return;}
-          const b=msg.botChat;events.push([b.action,b.id,b.pinned]);if(b.action==='open')id=b.id;
+          const b=msg.botChat;
+          if(b.action==='avoid-occupied'){
+            const entry=pages.get(uri);if(entry)entry.avoidOccupied++;
+            if(window.occupiedChats?.has(id)){id=crypto.randomUUID();queueMicrotask(()=>emitter.fire({message:{type:'workflow-bot-chat',id,busy:uri===window.busyBot}}));}
+            return;
+          }
+          events.push([b.action,b.id,b.pinned]);if(b.action==='open')id=b.id;
           if(b.action==='flush' && uri===window.unsaved){
             window.finishSave=()=>emitter.fire({message:{type:'workflow-bot-chat',id,flushed:b.requestId}});return;
           }
@@ -1151,7 +1158,9 @@ try {
     await page.evaluate(() => pinFromBot(runningId, false));
     await pins.getByText('Review the proposal', {exact:true}).waitFor({state:'detached'});
     await page.locator('.lp-titlebar .lp-chat-workspace').click();
-    assert.equal(await page.evaluate(() => actions.at(-1)[1]), 'file:///release');
+    assert.deepEqual(await page.evaluate(() => actions.at(-1)), ['workspace', 'file:///release', 'main', undefined]);
+    assert.equal(await page.evaluate(() => pages.get('file:///release').explicitConversation), false, 'implicit project opens avoid occupied conversations');
+    assert.equal(await page.evaluate(() => pages.get('file:///source').explicitConversation), true, 'direct conversation clicks preserve the clicked conversation');
     const path = page.locator('.lp-location');
     assert.ok(inventory.launchpadWorkbench.titlebarDetailNavigation);
     const back = path.locator('.lp-back-home');
