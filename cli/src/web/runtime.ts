@@ -1,13 +1,16 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { copyFile, link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { localEntryDirectory, localProjectDirectory, localAccountDirectory, prepareLocalDirectory, resolveProjectDeclarationEntrySync } from '@steamharness/project-manifest/node';
 import path from 'node:path';
 import type { LLMBotModelRequestSnapshot, UserSettings } from 'steamharness';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { STEAMHARNESS_RUNTIME_LOCALE_ENV, createLocalProjectConfigurationStore, type ProjectConfigurationSnapshot } from 'steamharness';
+import { STEAMHARNESS_RUNTIME_LOCALE_ENV, createLocalProjectConfigurationStore, createServerProjectFileStore, type ProjectConfigurationSnapshot } from 'steamharness';
+import { createLocalRuntimePersistence, type RuntimePersistence } from 'steamharness/runtime-storage';
 import { locale } from './localization';
-import { redactProjectData, type Runtime, type Report, type Project } from './workflow-types';
+import { redactProjectData, type Runtime, type Report, type Project, type Attachment } from './workflow-types';
 
 import type { AgentSessionCommand, AgentSessionReceipt } from 'steamharness/agent';
 import { createSecretStreamRedactor } from './runtime-log';
@@ -15,7 +18,7 @@ import { KANBAN_FILE_BRIDGE_REQUEST_TIMEOUT_MS } from '@steamharness/kanban-proj
 import type { AggregateEntryCall } from './entry-conversations';
 import { CLI_VERSION } from '../version';
 import type { FolderBotHost } from './host-config';
-import { childProcessWorkingDirectory } from './project-data-directory';
+import { childProcessWorkingDirectory, runtimeDataDirectory } from './project-data-directory';
 
 // Set by the Studio launcher for its private stdio host, not by page requests.
 export const WEB_HOST_ENV = 'STEAMHARNESS_WEB_HOST';
@@ -38,7 +41,7 @@ export function cliRoot(): string {
 }
 
 export function createWebRuntime(projectDir: string, storageDir: string, connection: () => Partial<WebConnection> | undefined,
-  options: { entryId?: string; accountKey?: string; workdir?: string; hostKind?: 'cli-web' | 'studio'; allowSystemAi?: boolean; actor?: () => import('@steamharness/project-access').AccessActor; userSettings?: () => UserSettings | undefined; entryRuntime?(call: AggregateEntryCall): Promise<unknown>; folderBot?: FolderBotHost } = {}): Runtime {
+  options: { entryId?: string; accountKey?: string; workdir?: string; hostKind?: 'cli-web' | 'studio'; allowSystemAi?: boolean; actor?: () => import('@steamharness/project-access').AccessActor; userSettings?: () => UserSettings | undefined; entryRuntime?(call: AggregateEntryCall): Promise<unknown>; folderBot?: FolderBotHost; persistence?(runtimeDirectory: string): RuntimePersistence | undefined } = {}): Runtime {
   const runtimeHost = { kind: options.hostKind ?? 'cli-web', cliVersion: CLI_VERSION };
   const root = cliRoot();
   const builtWorker = path.join(root, 'dist/web/worker.mjs');
@@ -89,7 +92,7 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     terminateWorkerTree(child, 'SIGTERM', grouped);
     const forceTimer = setTimeout(() => {
       if (children.has(child)) terminateWorkerTree(child, 'SIGKILL', grouped);
-    }, 5_000);
+    }, 2_000);
     forceTimer.unref();
     child.once('close', () => clearTimeout(forceTimer));
   };
@@ -314,6 +317,39 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
     const timer = setTimeout(() => { if (children.has(child)) terminateWorkerTree(child, 'SIGKILL', grouped); }, 5_000); timer.unref();
     child.once('close', () => clearTimeout(timer));
   };
+  const assertOpen = () => { if (disposed) throw new Error('Web runtime has stopped.'); };
+  const projectDataDir = (project: Project) => runtimeDataDirectory(storageDir, project, options.folderBot?.id);
+  const readManagedFile = async (filesDir: string, id: string): Promise<{ reference: Attachment; path: string }> => {
+    if (typeof id !== 'string' || !/^wf_[a-f0-9]{32}$/.test(id)) { throw new Error('Invalid managed file id.'); }
+    const reference = JSON.parse(await readFile(path.join(filesDir, id, 'metadata.json'), 'utf8')) as Attachment;
+    return { reference, path: reference.path! };
+  };
+  const withLocalPersistence = async <T>(project: Project, action: (persistence: RuntimePersistence, dataDir: string) => Promise<T>, retryConflict = false): Promise<T> => {
+    assertOpen();
+    const dataDir = projectDataDir(project);
+    const runtimeDirectory = path.join(dataDir, 'runtime');
+    const run = async (persistence: RuntimePersistence) => {
+      if (!retryConflict) return action(persistence, dataDir);
+      const deadline = Date.now() + 2_500;
+      let retryDelay = 25;
+      while (true) {
+        assertOpen();
+        try { return await action(persistence, dataDir); }
+        catch (error) {
+          if ((error as { code?: string })?.code !== 'RUNTIME_STORAGE_OWNER_CONFLICT' || Date.now() >= deadline) throw error;
+          await delay(retryDelay);
+          retryDelay = Math.min(retryDelay * 2, 200);
+        }
+      }
+    };
+    const shared = options.persistence?.(runtimeDirectory);
+    if (shared) return run(shared);
+    const local = createLocalRuntimePersistence({ directory: runtimeDirectory });
+    try { return await run(local); }
+    finally { await local.close(); }
+  };
+  let agentStorageModule: Promise<typeof import('steamharness/agent')> | undefined;
+  const loadAgentStorage = () => agentStorageModule ??= import('steamharness/agent');
   return {
     available: true,
     listSkills: (project, entrypointId) => invoke({ method: 'skills', project, entrypointId }),
@@ -323,8 +359,42 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
       if (!control) throw Object.assign(new Error('The agent session is not ready.'), { code: 'AGENT_NOT_READY' });
       return control(command, scopeId, attachments);
     },
-    forkAgentConversation: (project, conversationId, command) => invoke({ method: 'fork-conversation', project, conversationId, command }),
-    isolateAgentConversation: (project, sourceConversationId, conversationId, targetId, retireSource, fileIds, allowEmptySource) => invoke({ method: 'isolate-conversation', project, sourceConversationId, conversationId, targetId, retireSource, fileIds, allowEmptySource }),
+    forkAgentConversation: async (project, conversationId, command) => {
+      if (!project?.folderPath) return invoke({ method: 'fork-conversation', project, conversationId, command });
+      const { forkStoredAgentConversation } = await loadAgentStorage();
+      return withLocalPersistence(project, persistence => forkStoredAgentConversation({ persistence, conversationId, command }));
+    },
+    isolateAgentConversation: async (project, sourceConversationId, conversationId, targetId, retireSource, fileIds, allowEmptySource) => {
+      if (!project?.folderPath) return invoke({ method: 'isolate-conversation', project, sourceConversationId, conversationId, targetId, retireSource, fileIds, allowEmptySource });
+      const { isolateStoredAgentConversation } = await loadAgentStorage();
+      return withLocalPersistence(project, async (persistence, dataDir) => {
+        if (allowEmptySource && !(await persistence.agentSessions(sourceConversationId)).length) {
+          return { replacements: [], files: [], empty: true as const };
+        }
+        const filesDir = path.join(dataDir, 'files');
+        const replacements: { from: string; to: string }[] = [], files: Attachment[] = [];
+        const includedFiles = new Set(fileIds ?? []);
+        for (const id of await readdir(filesDir).catch(() => [] as string[])) {
+          if (!/^wf_[a-f0-9]{32}$/.test(id) || !includedFiles.has(id)) continue;
+          const source = await readManagedFile(filesDir, id);
+          if (source.reference.conversationId !== sourceConversationId) continue;
+          const newId = `wf_${createHash('sha256').update(JSON.stringify([conversationId, id])).digest('hex').slice(0, 32)}`;
+          const directory = path.join(filesDir, newId), preview = path.join(directory, 'preview');
+          await mkdir(preview, { recursive: true });
+          const content = path.join(directory, 'content'), previewPath = path.join(preview, path.basename(source.reference.name));
+          await copyFile(path.join(filesDir, id, 'content'), content);
+          await link(content, previewPath).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; });
+          const reference: Attachment = { ...source.reference, id: newId, conversationId, path: previewPath, previewUrl: undefined, url: undefined };
+          const metadata = path.join(directory, `${globalThis.crypto.randomUUID()}.tmp`);
+          await writeFile(metadata, JSON.stringify(reference)); await rename(metadata, path.join(directory, 'metadata.json'));
+          files.push(reference);
+          if (source.reference.path) replacements.push({ from: source.reference.path, to: previewPath });
+          replacements.push({ from: id, to: newId });
+        }
+        await isolateStoredAgentConversation({ persistence, sourceConversationId, conversationId, targetId, replacements, retireSource: retireSource === true });
+        return { replacements, files };
+      });
+    },
     inspect: (paths, entryId) => invoke({ method: 'inspect', paths, entryId }),
     resolveParams: (project, request, entrypointId) => invoke({ method: 'resolve', project, request, entrypointId }),
     resolveLiveInput: (runId, { requestId, values, submittedAt }) => new Promise((resolve, reject) => {
@@ -350,11 +420,65 @@ export function createWebRuntime(projectDir: string, storageDir: string, connect
         return await invokeRun({...serializable,configuration},onEvent,cancellation.signal,onModelRequest);
       } finally { abortSignal?.removeEventListener('abort', stop); if (runCancellation.get(runId) === cancellation) runCancellation.delete(runId); }
     },
-    uploadFiles: (project, conversationId, files) => invoke({ method: 'upload', project, conversationId, files }),
-    readFile: (project, id) => invoke({ method: 'file', project, id }),
-    deleteFiles: async (project, conversationId, ids) => { await invoke({ method: 'delete-files', project, conversationId, ids }); },
-    deleteConversation: async (project, conversationId) => { await invoke({ method: 'delete-conversation', project, conversationId }); },
-    cancelConversation: async (project, conversationId) => { await invoke({ method: 'cancel-conversation', project, conversationId }); },
+    uploadFiles: async (project, conversationId, files) => {
+      assertOpen();
+      if (!project?.folderPath) return invoke({ method: 'upload', project, conversationId, files });
+      if (!Array.isArray(files) || files.length > 32) { throw new Error('Too many attachments.'); }
+      const filesDir = path.join(projectDataDir(project), 'files');
+      const managed = createServerProjectFileStore({ rootDir: filesDir, projectName: project.id, conversationId });
+      const references: Attachment[] = [];
+      for (const file of files) {
+        if (typeof file.name !== 'string') { throw new Error('Invalid attachment.'); }
+        if (typeof file.path === 'string') {
+          const info = await stat(file.path);
+          if (!info.isFile() || info.size > 50 * 1024 * 1024) { throw new Error('Attachment exceeds 50 MiB or is not a file.'); }
+        }
+        if (file.data && file.data.length > 70 * 1024 * 1024) { throw new Error('Attachment exceeds 50 MiB.'); }
+        const buffer = typeof file.path === 'string' ? await readFile(file.path) : Buffer.from(file.data ?? '', 'base64');
+        const created = await managed.createFile!({ name: file.name, mimeType: file.mimeType, buffer });
+        const previewDir = path.join(filesDir, created.id, 'preview');
+        await mkdir(previewDir);
+        const previewPath = path.join(previewDir, path.basename(created.name));
+        await link(path.join(filesDir, created.id, 'content'), previewPath);
+        const reference: Attachment = { ...created, storage: 'local', url: undefined, path: previewPath };
+        await writeFile(path.join(filesDir, created.id, 'metadata.json'), JSON.stringify(reference));
+        references.push(reference);
+      }
+      return references;
+    },
+    readFile: async (project, id) => {
+      assertOpen();
+      if (!project?.folderPath) return invoke({ method: 'file', project, id });
+      const filesDir = path.join(projectDataDir(project), 'files');
+      return readManagedFile(filesDir, id);
+    },
+    deleteFiles: async (project, conversationId, ids) => {
+      assertOpen();
+      if (!project?.folderPath) { await invoke({ method: 'delete-files', project, conversationId, ids }); return; }
+      const filesDir = path.join(projectDataDir(project), 'files');
+      for (const id of ids ?? []) {
+        const file = await readManagedFile(filesDir, id).catch(() => undefined);
+        if (file?.reference.conversationId === conversationId) { await rm(path.join(filesDir, id), { recursive: true, force: true }); }
+      }
+    },
+    deleteConversation: async (project, conversationId) => {
+      if (!project?.folderPath) { await invoke({ method: 'delete-conversation', project, conversationId }); return; }
+      const { deleteStoredAgentConversation } = await loadAgentStorage();
+      await withLocalPersistence(project, async (persistence, dataDir) => {
+        await deleteStoredAgentConversation({ persistence, conversationId });
+        const filesDir = path.join(dataDir, 'files');
+        for (const directory of await readdir(filesDir).catch(() => [] as string[])) {
+          if (!/^wf_[a-f0-9]{32}$/.test(directory)) continue;
+          const file = await readManagedFile(filesDir, directory).catch(() => undefined);
+          if (file?.reference.conversationId === conversationId) { await rm(path.join(filesDir, directory), { recursive: true, force: true }); }
+        }
+      }, true);
+    },
+    cancelConversation: async (project, conversationId) => {
+      if (!project?.folderPath) { await invoke({ method: 'cancel-conversation', project, conversationId }); return; }
+      const { cancelStoredAgentConversation } = await loadAgentStorage();
+      await withLocalPersistence(project, persistence => cancelStoredAgentConversation({ persistence, conversationId }), true);
+    },
     cancel: (runId) => {
       for (const cancellation of runId ? [runCancellation.get(runId)] : runCancellation.values()) cancellation?.abort(new Error('Stopped.'));
       const running = runId ? [active.get(runId)].filter((child): child is ChildProcess => !!child) : [...active.values()];

@@ -2436,3 +2436,51 @@ it('retains never-placed Core input after cancellation and manually resubmits it
   expect(owner.queuedInputs).toEqual([]);
   await f.finish();
 });
+
+it('keeps a healthy durable worker warm on clean Stop and reuses it on the next Send until removal', async () => {
+  const f = fixture(); await f.start('placed'); const owner = f.controller.current, initial = f.snapshot();
+  const runId = owner.activeRunId!;
+  vi.mocked(f.runtime.agentControl!).mockImplementation(async (_run, command) => {
+    if (command.type === 'cancel') {
+      f.emit({ ...initial, revision: 2, foreground: false, tasks: [],
+        turns: initial.turns.map(turn => ({ ...turn, status: 'unanswered', reason: 'aborted' })) });
+      return { requestId: command.requestId, conversationId: 1, status: 'accepted' };
+    }
+    return { requestId: command.requestId, conversationId: 1, status: 'accepted', submissionId: 2 };
+  });
+  await f.controller.stop(owner, 'warm-stop');
+  expect(f.runtime.cancel).not.toHaveBeenCalled();
+  expect(f.runtime.cancelConversation).not.toHaveBeenCalled();
+  expect(owner.activeRunId).toBe(runId);
+  expect(owner.agentInterrupted).toBeUndefined();
+  expect(f.controller.running).toBe(false);
+  expect(f.controller.reloadBusy).toBe(false);
+  expect(owner.messages[1].status).toBe('aborted');
+  expect(owner.messages[1].cancelRequested).toBeUndefined();
+
+  await f.controller.send({ text: 'Follow up right after stop', params: { model: 'one' }, attachments: [] }, owner, true, 'next-after-stop');
+  expect(f.runtime.run).toHaveBeenCalledOnce();
+  expect(f.runtime.agentControl).toHaveBeenLastCalledWith(runId,
+    expect.objectContaining({ type: 'submit', requestId: 'next-after-stop', prompt: 'Follow up right after stop' }), owner.id, []);
+
+  await f.controller.remove(owner.id);
+  expect(f.runtime.cancel).toHaveBeenCalledExactlyOnceWith(runId);
+  expect(f.runtime.deleteConversation).toHaveBeenCalledWith(f.controller.project, owner.id);
+});
+
+it('immediately interrupts a booting durable worker when Stop arrives before agentReady', async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  await f.controller.send({ text: 'Booting', params: { model: 'one' }, attachments: [] });
+  await vi.waitFor(() => expect(f.runs).toHaveLength(1));
+  const owner = f.controller.current;
+  // Simulate an older persisted agent snapshot on a newly booting replacement worker.
+  owner.agent = f.snapshot();
+  const runId = owner.activeRunId!;
+  await f.controller.stop(owner, 'boot-stop');
+  expect(f.runtime.agentControl).not.toHaveBeenCalled();
+  expect(f.runtime.cancel).toHaveBeenCalledExactlyOnceWith(runId);
+  expect(f.runtime.cancelConversation).toHaveBeenCalledWith(f.controller.project, owner.id);
+  expect(owner.activeRunId).toBeUndefined();
+  expect(owner.messages[1].status).toBe('aborted');
+});

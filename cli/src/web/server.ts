@@ -172,7 +172,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const hostKind = options.host && process.env[WEB_HOST_ENV] === 'studio' ? 'studio' : 'cli-web';
   // The stdio capability is issued only by the local desktop Bot host.
   const localBotManagement = hostKind === 'studio' && options.host?.localBotArtifacts === true && !folderBot?.background;
-  const executor = options.runtime ?? createWebRuntime(projectDir, storageDir, runtimeConnection, { entryId: options.entryId, accountKey: options.accountKey, workdir: options.workdir, hostKind, folderBot, actor: () => ({ userId: account.user?.userId, isSystemAdmin: false }), userSettings: () => userSettings, entryRuntime: call => {
+  let sharedRuntimePersistence: RuntimePersistence | undefined;
+  let sharedRuntimeDirectory = '';
+  const executor = options.runtime ?? createWebRuntime(projectDir, storageDir, runtimeConnection, { entryId: options.entryId, accountKey: options.accountKey, workdir: options.workdir, hostKind, folderBot, actor: () => ({ userId: account.user?.userId, isSystemAdmin: false }), userSettings: () => userSettings, persistence: dir => dir === sharedRuntimeDirectory ? sharedRuntimePersistence : undefined, entryRuntime: call => {
     if (!options.mount?.invokeEntry) throw new Error('Conversation entry control requires an aggregate host.');
     return options.mount.invokeEntry(call);
   } });
@@ -342,6 +344,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const runtimeDirectory = path.join(activityDirectory, 'runtime');
   const botScope = { projectId: project.id, entryId: project.entryId };
   const runtimePersistence = options.runtimePersistence ?? createLocalRuntimePersistence({ directory: runtimeDirectory, botScope });
+  sharedRuntimeDirectory = runtimeDirectory;
+  sharedRuntimePersistence = runtimePersistence;
   const localBot = localBotManagement && project.projectType === 'bot';
   const artifactStore = localBot && descriptor.tools?.some(tool => tool.name === 'bot_files_publish') ? runtimePersistence.botArtifacts?.(botScope) : undefined;
   const settingsHost = hostKind === 'studio' && !projectOnline && !folderBot?.background && project.conversation?.engine === 'agent' && (localBot || !!credentialHost);
@@ -393,6 +397,14 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const navigationSequences = new Map<string, number>();
   const selections = new Map<string, string>();
   const clientIds = new WeakMap<ServerResponse, string>();
+  const incrementalClients = new WeakSet<ServerResponse>();
+  const publicSessionCache = new WeakMap<ConversationSession, {
+    revision: number; tokenKey: string; value: ConversationSession;
+    msgCount: number; lastMsg: unknown; draft: unknown; pinnedAt: unknown;
+    updatedAt: unknown; title: string; activeRunId: unknown; agent: unknown; queueCount: number;
+  }>();
+  let dirtySessionIds: Set<string> | undefined;
+  let dirtySessionFull = false;
   const blockedClients = new Set<ServerResponse>();
   const pendingStates = new Set<ServerResponse>();
   const conversationState = new ConversationState();
@@ -427,18 +439,73 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     return page;
   };
   const publicFile = (file: Attachment) => ({ ...file, previewUrl: `${options.mount?.basePath ?? ""}/api/file/${encodeURIComponent(file.id)}` });
-  const publicValue = (value: unknown): any => {
-    if (Array.isArray(value)) { return value.map(publicValue); }
+  const redactText = (text: string, secrets: readonly string[]): string => {
+    let result = text;
+    for (const secret of secrets) result = result.replaceAll(secret, '[redacted]');
+    return result;
+  };
+  const publicTransform = (raw: unknown, secrets: readonly string[], key = '', sanitize = true): any => {
+    const value = sanitize ? userSettingsJsonReplacer(key, raw) : raw;
+    if (typeof value === 'string') return secrets.length ? redactText(value, secrets) : value;
+    if (Array.isArray(value)) {
+      return value.map((entry, index) => {
+        if (sanitize && (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol')) return null;
+        return publicTransform(entry, secrets, String(index), sanitize);
+      });
+    }
     if (value && typeof value === 'object') {
+      if (sanitize && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+        return publicTransform((value as { toJSON(k: string): unknown }).toJSON(key), secrets, key, sanitize);
+      }
       const record = value as Record<string, unknown>;
-      if (typeof record.url === 'string' && /^\/(?:kanban|resource)(?:s|[-/])/.test(record.url) && options.mount) record.url = options.mount.basePath + record.url;
-      if (typeof record.id === 'string' && /^wf_[a-f0-9]{32}$/.test(record.id) && typeof record.mimeType === 'string') { return publicFile(record as unknown as Attachment); }
-      return Object.fromEntries(Object.entries(record).map(([name, entry]) => [name, publicValue(entry)]));
+      const out: Record<string, unknown> = {};
+      for (const [name, entry] of Object.entries(record)) {
+        if (sanitize && (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol')) continue;
+        let transformed = publicTransform(entry, secrets, name, sanitize);
+        if (name === 'url' && typeof transformed === 'string' && /^\/(?:kanban|resource)(?:s|[-/])/.test(transformed) && options.mount) {
+          transformed = options.mount.basePath + transformed;
+        }
+        out[name] = transformed;
+      }
+      if (typeof out.id === 'string' && /^wf_[a-f0-9]{32}$/.test(out.id) && typeof out.mimeType === 'string') {
+        return publicFile(out as unknown as Attachment);
+      }
+      return out;
     }
     return value;
   };
+  const publicValue = (value: unknown): any => publicTransform(value, [], '', false);
   // Preserve project-owned data keys; remove host credentials by their actual values.
-  const publicState = (value: unknown) => publicValue(redactProjectData(JSON.parse(JSON.stringify(value, userSettingsJsonReplacer)), [...sensitiveTokens], false));
+  const publicState = (value: unknown) => {
+    const secrets = [...sensitiveTokens].filter(Boolean);
+    return publicTransform(value, secrets);
+  };
+  const publicSessionWith = (session: ConversationSession, build: () => ConversationSession): ConversationSession => {
+    const secrets = [...sensitiveTokens].filter(Boolean);
+    const tokenKey = secrets.join('\0');
+    const revision = controller.sessionRevision(session);
+    const cached = publicSessionCache.get(session);
+    if (revision > 0 && cached && cached.revision === revision && cached.tokenKey === tokenKey
+      && cached.msgCount === session.messages.length && cached.lastMsg === session.messages.at(-1)
+      && cached.draft === session.draft && cached.pinnedAt === session.pinnedAt
+      && cached.updatedAt === session.updatedAt && cached.title === session.title
+      && cached.activeRunId === session.activeRunId && cached.agent === session.agent
+      && cached.queueCount === (session.queuedInputs?.length ?? 0)) {
+      return cached.value;
+    }
+    const value = publicTransform(build(), secrets) as ConversationSession;
+    if (revision > 0) {
+      publicSessionCache.set(session, {
+        revision, tokenKey, value,
+        msgCount: session.messages.length, lastMsg: session.messages.at(-1),
+        draft: session.draft, pinnedAt: session.pinnedAt, updatedAt: session.updatedAt,
+        title: session.title, activeRunId: session.activeRunId, agent: session.agent,
+        queueCount: session.queuedInputs?.length ?? 0,
+      });
+    }
+    return value;
+  };
+  const publicSession = (session: ConversationSession): ConversationSession => publicSessionWith(session, () => conversationState.session(session));
   const exportData = (value: unknown) => JSON.stringify(redactProjectData(value, [...sensitiveTokens], false), userSettingsJsonReplacer, 2);
   const exportSession = (session: ConversationSession) => exportData({ ...session, messages: session.messages.map(withoutModelRequest),
     ...(session.agentParameters && { agentParameters: { ...session.agentParameters, folderBotProfile: undefined } }) });
@@ -446,7 +513,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     // LLM Bots have no Workflow diagram. Static call definitions can contain the authored system prompt.
     const stateProject = project.conversation?.engine === 'llm' ? { ...publicProject(), definitions: undefined } : publicProject();
     const result = publicState({ type: 'state', serverInstanceId, runtimeStorage: { ready: storageReady, error: storageError }, aggregate: options.mount?.catalog(), project: stateProject, configurationError: configurations.error,
-    ...(isKanban ? { kanban: kanbanController!.state() } : isProject ? projectActions!.state() : { sessions: conversationState.sessions(controller.sessions), localWorkingFolders }),
+    ...(isKanban ? { kanban: kanbanController!.state() } : isProject ? projectActions!.state() : { localWorkingFolders }),
     account: platformUi || aiConnection ? { ...account, signInPending: browserLogin.busy || undefined, user: account.user && { userId: account.user.userId, email: account.user.email, displayName: account.user.displayName, avatarUrl: account.user.avatarUrl } } : undefined,
     authenticationRevision: authRevision, parameterRevision, resourceRevision: resources.revision, botCredentials: !!credentialHost,
     ...(settingsHost && { botSettings: settingsAvailable ? 'ready' : 'upgrade', botSettingsChildren: descriptor.runtime?.botSettingsChildVersion === 1 }),
@@ -456,7 +523,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       botMemoryDirectories: memoryScope && { ...memoryScope, selectable: !!memoryDirectories },
       botArtifactScope: { instance: !!folderBot, label: folderBot ? options.host?.localBotArtifactLabel || project.name : project.name } } : {}) });
     // Configuration values are user-owned JSON, including explicitly entered credentials.
-    return { ...result, configurations: configurations.state };
+    return { ...result, ...(!isKanban && !isProject ? { sessions: conversationState.sessions(controller.sessions, publicSessionWith) } : {}), configurations: configurations.state };
   };
   const clientState = (clientId?: string, pinnedId?: string) => {
     const selectedId = pinnedId ?? selections.get(clientId ?? '');
@@ -484,10 +551,23 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const base = shared ?? JSON.stringify(sharedState()).slice(0, -1);
     writeFrame(client, `data: ${base},${JSON.stringify(clientState(clientIds.get(client))).slice(1)}\n\n`);
   };
-  const broadcast = () => {
+  const writeSessionUpdate = (client: ServerResponse, base: string) => {
+    if (blockedClients.has(client)) { pendingStates.add(client); return; }
+    writeFrame(client, `data: ${base},${JSON.stringify(clientState(clientIds.get(client))).slice(1)}\n\n`);
+  };
+  const broadcast = (changedSessionId?: string) => {
+    if (typeof changedSessionId === 'string' && !dirtySessionFull && !isKanban && !isProject) {
+      (dirtySessionIds ??= new Set()).add(changedSessionId);
+    } else {
+      dirtySessionFull = true;
+      dirtySessionIds = undefined;
+    }
     if (broadcastTimer) { return; }
     broadcastTimer = setTimeout(() => {
       broadcastTimer = undefined;
+      const changedIds = dirtySessionFull ? undefined : dirtySessionIds;
+      dirtySessionIds = undefined;
+      dirtySessionFull = false;
       conversationRevision++;
       for (const listener of entryObservers) listener();
       if (ownership && conversationController) ownership.update(conversationController.executingIds,
@@ -498,9 +578,23 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (blockedClients.has(client)) { pendingStates.add(client); return false; }
         return !client.destroyed;
       });
-      if (writable.length) {
+      if (!writable.length) return;
+      const incremental = !isKanban && !isProject && changedIds && changedIds.size > 0
+        ? writable.filter(client => incrementalClients.has(client)) : [];
+      const full = incremental.length ? writable.filter(client => !incrementalClients.has(client)) : writable;
+      if (incremental.length) {
+        const updatedSessions = controller.sessions.filter(session =>
+          changedIds!.has(session.id) || !!session.agentOwnerId && changedIds!.has(session.agentOwnerId));
+        if (updatedSessions.length) {
+          const base = JSON.stringify({ type: 'session-update', serverInstanceId, sessions: updatedSessions.map(publicSession) }).slice(0, -1);
+          for (const client of incremental) writeSessionUpdate(client, base);
+        } else {
+          full.push(...incremental);
+        }
+      }
+      if (full.length) {
         const shared = JSON.stringify(sharedState()).slice(0, -1);
-        for (const client of writable) writeState(client, shared);
+        for (const client of full) writeState(client, shared);
       }
     }, 30);
   };
@@ -635,7 +729,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         // saved Agent state or isolate a fork owned by another window.
         const pending = ownership?.owns(session.id) && (sessionRunning(session) || session.agentCommands?.length
           || session.messages.some(message => !messageSettled(message) || message.recovering));
-        if (executing.has(session.id) || pending) await conversationController.stop(session);
+        if (executing.has(session.id) || pending) await conversationController.stop(session, undefined, { terminateWorker: true });
       }
     }
     if (projectController) { await projectController.stop('Workflow login changed.'); }
@@ -1541,6 +1635,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           if (tracked) conversationPages.touch(clientId, url.searchParams.get('conversationPage') === '1' ? 'heartbeat' : 'socket');
           const disconnectKanban = kanbanController?.methods.connect(clientId);
           clientIds.set(response, clientId);
+          if (url.searchParams.get('incremental') === '1') incrementalClients.add(response);
           const heartbeat = setInterval(() => { if (!blockedClients.has(response)) writeFrame(response, 'event: heartbeat\ndata: {}\n\n'); }, 20_000);
           response.once('close', () => {
             clearInterval(heartbeat); clients.delete(response); blockedClients.delete(response); pendingStates.delete(response); disconnectKanban?.();

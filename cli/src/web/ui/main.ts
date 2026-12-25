@@ -1634,7 +1634,15 @@ function initialize(): void {
       messageIndex.syncLayout();
     });
   }
-  setInterval(() => { for (const view of messages.values()) { view.output?.tick(); if (view.message.status === 'running') { updateMessageMetadata(view); } } }, 200);
+  setInterval(() => {
+    for (const view of messages.values()) {
+      const running = view.message.status === 'running';
+      if (running || view.message.status === 'waiting_for_input' || view.message.timers?.some(timer => timer.status === 'running') || view.output?.needsTick()) {
+        view.output?.tick();
+      }
+      if (running) { updateMessageMetadata(view); }
+    }
+  }, 200);
 
   function render(next: State, fromServer = true): void {
     if (embeddedConversation) next = { ...next, conversationUi: embeddedUi };
@@ -1662,11 +1670,13 @@ function initialize(): void {
       const promoting = queueView.promotedInputs(request.projectUri, request.sessionId).length > 0;
       if (request.projectUri !== next.project.uri || !target || replaced || request.phase === 'accepted' && promoting) {
         clearTimeout(request.timer); stopRequests.delete(key);
-      } else if (fromServer && request.serverInstanceId === next.serverInstanceId && request.phase === 'pending' && request.runId && !target.activeRunId && !sessionRunning(target)
+      } else if (fromServer && request.serverInstanceId === next.serverInstanceId && request.phase === 'pending' && request.runId
+        && (!target.activeRunId || !!request.agentOwner && target.agent?.ownerId === request.agentOwner && !target.agent.foreground && !target.agent.tasks.length)
+        && !sessionRunning(target)
         && !target.recoveryPaused && !target.messages.some(message => message.cancelRequested || message.recovering
           || message.pendingInput || message.submittingInput || message.status === 'running')) {
-        // Worker completion can reach the event stream before its final history
-        // checkpoint and HTTP receipt. It already proves execution has stopped.
+        // Worker completion or a warm durable cancel can reach the event stream
+        // before its final history checkpoint and HTTP receipt.
         clearTimeout(request.timer); request.phase = 'accepted';
       }
     }

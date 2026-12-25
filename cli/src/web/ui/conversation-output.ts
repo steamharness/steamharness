@@ -453,6 +453,10 @@ export class ConversationOutput {
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
   }
 
+  needsTick(): boolean {
+    return !!this.subagents || !!this.activeRetry;
+  }
+
   tick(): void {
     this.subagents?.tick();
     if (this.activeRetry) {

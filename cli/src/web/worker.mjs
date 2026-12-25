@@ -4,7 +4,6 @@ import { createTempDirectory } from '@steamharness/project-manifest/filesystem';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
-import { register } from 'tsx/esm/api';
 import { resolve } from 'import-meta-resolve';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createWorkerTransport } from './worker-transport.mjs';
@@ -14,6 +13,7 @@ let assistantScopeDirectory;
 let agentHost;
 let runtimePersistence;
 let ownerDisconnected = false;
+let forceStopped = false;
 let shutdownTimer;
 let handleAgentControl;
 const pendingAgentControls = [];
@@ -71,7 +71,12 @@ const shutdown = (suspend = false) => {
   // Uncooperative project tools must not keep a dead owner's worker, sockets
   // or execution lease alive forever. Normal cleanup gets a bounded grace period.
   for (const waiting of [...pendingEntryCalls.values()]) waiting.finish(new Error('The entry caller disconnected.'));
-  shutdownTimer ??= setTimeout(() => process.exit(1), 5_000).unref();
+  const graceMs = suspend ? 5_000 : 1_500;
+  if (!suspend) {
+    forceStopped = true;
+    if (shutdownTimer) { clearTimeout(shutdownTimer); shutdownTimer = undefined; }
+  }
+  shutdownTimer ??= setTimeout(() => process.exit(1), graceMs).unref();
   if (suspend && agentHost) agentHost.suspend();
   else { agentHost?.close(); controller.abort(new Error(suspend ? 'Owner disconnected.' : 'Stopped.')); }
 };
@@ -103,13 +108,14 @@ process.on('message', message => {
 });
 
 
-async function requiresSystemAi(directory) {
+async function requiresSystemAi(directory, coreUrl) {
   const skipped = new Set(['node_modules', 'vendor', 'dist', 'out', 'build', 'test', 'tests', '__tests__', 'fixtures']);
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (entry.name.startsWith('.') || skipped.has(entry.name.toLowerCase())) { continue; }
     const file = path.join(directory, entry.name);
-    if (entry.isDirectory()) { if (await requiresSystemAi(file)) { return true; } continue; }
+    if (entry.isDirectory()) { if (await requiresSystemAi(file, coreUrl)) { return true; } continue; }
     if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name) || /(?:\.d|\.test|\.spec)\.[cm]?[jt]sx?$/.test(entry.name) || (await stat(file)).size > 1024 * 1024) { continue; }
+    ts ??= (await import(resolve('typescript', coreUrl))).default;
     const source = ts.createSourceFile(file, await readFile(file, 'utf8'), ts.ScriptTarget.Latest, true);
     let required = false;
     const visit = (node) => {
@@ -153,10 +159,12 @@ try {
     manifestDir = parent;
   }
   if (!coreManifest) { throw new Error('Cannot identify the project steamharness version.'); }
-  ts = (await import(resolve('typescript', coreUrl))).default;
-  const tsconfig = path.join(projectDir, 'tsconfig.json');
-  register({ tsconfig: await stat(tsconfig).then(() => tsconfig, () => false) });
-  registerStudioRuntime();
+  if (['inspect', 'run', 'resolve', 'skills'].includes(request.method) || import.meta.url.includes('/src/web/')) {
+    const { register } = await import('tsx/esm/api');
+    const tsconfig = path.join(projectDir, 'tsconfig.json');
+    register({ tsconfig: await stat(tsconfig).then(() => tsconfig, () => false) });
+    registerStudioRuntime();
+  }
   const {  inspectLocalProjectStructure, resolveLocalProjectParams, runLocalProjectWithReport, createKanbanArtifactEntryPath,
   createLocalProjectFileStore, createServerProjectFileStore, createProjectFileStore,
 } = await import(coreUrl);
@@ -221,7 +229,7 @@ try {
           kanban: structure.kanban ? { artifactDir: structure.kanban.artifactDir, entry: structure.kanban.entry } : undefined,
           projectInfo: readProjectInfo(registration),
           conversation: structure.conversation,
-          requiresLogin: await requiresSystemAi(path.resolve(folderPath, registration.root)),
+          requiresLogin: await requiresSystemAi(path.resolve(folderPath, registration.root), coreUrl),
         });
         }
       } catch (error) {
@@ -272,12 +280,14 @@ try {
     if (runtimePersistence && request.method === 'run' && request.resumeAgent) {
       const deadline = Date.now() + 35_000;
       const acquire = async operation => {
+        let retryDelay = 25;
         while (true) {
           controller.signal.throwIfAborted();
           try { return await operation(); }
           catch (error) {
             if (error.code !== 'RUNTIME_STORAGE_OWNER_CONFLICT' || Date.now() >= deadline) throw error;
-            await wait(250, undefined, { signal: controller.signal });
+            await wait(retryDelay, undefined, { signal: controller.signal });
+            retryDelay = Math.min(retryDelay * 2, 250);
           }
         }
       };
@@ -533,10 +543,19 @@ try {
 } finally {
   // Startup failures still owe receipts to controls admitted during loading.
   // Flush those replies before closing IPC, so callers get the real failure.
-  while (activeAgentControls.size) await Promise.all([...activeAgentControls]);
+  if (activeAgentControls.size) {
+    const flush = (async () => { while (activeAgentControls.size) await Promise.all([...activeAgentControls]); })();
+    if (forceStopped) {
+      let timer;
+      await Promise.race([flush, new Promise(resolve => { timer = setTimeout(resolve, 300); timer.unref?.(); })]);
+      clearTimeout(timer);
+    } else {
+      await flush;
+    }
+  }
   agentHost?.close();
   await runtimePersistence?.close();
-  if (assistantScopeDirectory) { await rm(assistantScopeDirectory, { recursive: true, force: true }); }
+  if (assistantScopeDirectory) { await rm(assistantScopeDirectory, { recursive: true, force: true }).catch(() => undefined); }
   // Cleanup has joined the durable scheduler and released its storage owner.
   // A disconnected worker has no further jobs; an unfinished HTTP body must
   // not keep this orphan alive and prevent the next owner from taking over.
