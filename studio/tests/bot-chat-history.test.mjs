@@ -200,3 +200,33 @@ test('readBotChats exposes start time, end time, active duration and message cou
   assert.equal(liveFlow.endedAt, undefined);
   assert.equal(liveFlow.activeSince, 1_700_000_300_000);
 });
+
+test('readBotChats uses the Folder Bot bound workspace directory instead of the Bot source directory', async t => {
+  const storage = await mkdtemp(path.join(tmpdir(), 'studio-folder-bot-workdir-'));
+  t.after(() => rm(storage, { recursive: true, force: true }));
+  const projectId = randomUUID(), instanceId = randomUUID(), chatNoWorkdir = randomUUID(), chatStaleWorkdir = randomUUID();
+  const root = localEntryDirectory(storage, projectId, 'main', { instanceId });
+  await mkdir(path.join(root, 'runtime'), { recursive: true });
+  const db = new DatabaseSync(path.join(root, 'runtime', 'history.sqlite'));
+  db.exec('CREATE TABLE history(kind TEXT,key TEXT,deleted INTEGER,record TEXT)');
+  db.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation', chatNoWorkdir, 0, JSON.stringify({
+    state: { title: 'Default folder bot chat', updatedAt: 200 },
+  }));
+  db.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation', chatStaleWorkdir, 0, JSON.stringify({
+    state: { title: 'Stale source path', updatedAt: 100, workdir: '/bot-source-dir' },
+  }));
+  db.close();
+
+  const [group] = await readBotChats({
+    storage,
+    sources: [{ projectId, entryId: 'main', instanceId, directory: '/bot-source-dir', workdir: '/target-workspace', uri: 'file:///folder-bot.code-workspace' }],
+  });
+  assert.equal(group.sessions.find(s => s.id === chatNoWorkdir)?.workdir, '/target-workspace');
+  assert.equal(group.sessions.find(s => s.id === chatStaleWorkdir)?.workdir, '/target-workspace');
+
+  const [withoutBound] = await readBotChats({
+    storage,
+    sources: [{ projectId, entryId: 'main', instanceId, directory: '/bot-source-dir', uri: 'file:///folder-bot.code-workspace' }],
+  });
+  assert.equal(withoutBound.sessions.find(s => s.id === chatNoWorkdir)?.workdir, undefined);
+});

@@ -226,7 +226,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const localWorkingFolders = project.projectType === 'bot' && !options.host && !options.remoteViewer;
   const conversationWorkspaceOptions = (): ConversationWorkspaceOption[] => {
     if (!project.conversation?.folderSelection?.enabled) return [];
-    const paths = [...new Set([project.folderPath, ...resourceProjects])].filter(value => typeof value === 'string' && path.isAbsolute(value));
+    const paths = [...new Set([folderBot?.directory ?? project.folderPath, ...resourceProjects])].filter(value => typeof value === 'string' && path.isAbsolute(value));
     return paths.map(value => ({ id: value, name: path.basename(value) || value, path: value }));
   };
   let rememberedWorkdir: string | null | undefined;
@@ -955,7 +955,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (!localWorkingFolders || pinnedId || typeof message.id !== 'string') throw unavailable();
       await refreshHistory();
       checkPage();
-      const directory = conversationController?.sessions.find(session => session.id === message.id && !session.origin)?.workdir;
+      const directory = folderBot?.directory ?? conversationController?.sessions.find(session => session.id === message.id && !session.origin)?.workdir;
       if (!directory || !path.isAbsolute(directory) || !(await stat(directory).catch(() => undefined))?.isDirectory()) throw unavailable();
       checkPage();
       const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';

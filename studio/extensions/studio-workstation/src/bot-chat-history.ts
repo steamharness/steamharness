@@ -6,7 +6,7 @@ import { directoryKey, readEntryActivity } from './library-activity';
 import { projectConversationId } from './workflow-webview';
 
 export interface BotChatSource {
-  uri: string; directory: string; projectId: string; entryId: string; instanceId?: string;
+  uri: string; directory: string; workdir?: string; projectId: string; entryId: string; instanceId?: string;
   kind?: 'bot' | 'workflow';
 }
 export interface ChatSummary {
@@ -191,8 +191,10 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
             ? (workflow ? createdAt ?? updated : lastMessageAt ?? updated ?? createdAt)
             : undefined;
           const messageCount = !workflow ? nonNegativeNumber(row.messageCount) : undefined;
-          const workdir = typeof row.workdir === 'string' && path.isAbsolute(row.workdir)
-            ? row.workdir : instanceId ? copies[0].directory : undefined;
+          const boundWorkdir = instanceId && typeof copies[0].workdir === 'string' && path.isAbsolute(copies[0].workdir)
+            ? copies[0].workdir : undefined;
+          const storedWorkdir = typeof row.workdir === 'string' && path.isAbsolute(row.workdir) ? row.workdir : undefined;
+          const workdir = boundWorkdir ?? (instanceId ? undefined : storedWorkdir);
           return [{ ...(row.revision ? { revision: Number(row.revision) } : {}),
             ...(row.protected || workflow && (!terminal || row.submitting === 'object') ? { protected: true } : {}), id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
             pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,

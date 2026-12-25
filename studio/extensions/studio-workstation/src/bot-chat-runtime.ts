@@ -33,7 +33,7 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
   const searchable = new WeakMap<Scope, Map<string, ChatSearchTarget>>();
   const stillBound = async (source: BotChatSource) => {
     const binding = await readBinding(source, options, 'bot').catch(() => undefined);
-    return !!binding && binding !== 'untrusted' && binding.canonical === source.directory &&
+    return !!binding && binding !== 'untrusted' && binding.canonical === source.directory && binding.directory === source.workdir &&
       binding.instanceId === source.instanceId && binding.bot.projectId === source.projectId && binding.bot.entryId === source.entryId;
   };
   let pending: AbortController | undefined;
@@ -78,7 +78,7 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
           const binding = await readBinding(target, options, kind).catch(() => undefined);
           if (!binding || binding === 'untrusted') { blocked.push(target); return; }
           names.set(JSON.stringify([kind, binding.bot.projectId, binding.bot.entryId, binding.instanceId]), binding.name);
-          sources.push({ uri: target.uri, directory: binding.canonical, ...binding.bot, instanceId: binding.instanceId, kind: kind === 'workflow' ? 'workflow' : 'bot' });
+          sources.push({ uri: target.uri, directory: binding.canonical, ...(binding.directory ? { workdir: binding.directory } : {}), ...binding.bot, instanceId: binding.instanceId, kind: kind === 'workflow' ? 'workflow' : 'bot' });
         }));
       }
       sources.sort((a, b) => a.uri.localeCompare(b.uri) || a.entryId.localeCompare(b.entryId));
