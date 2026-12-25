@@ -33,7 +33,8 @@ export async function cleanArchivedChats({ storage, source, expired }: CleanupJo
               AND json_extract(record,'$.state.status') IN ('success','failed','aborted','timed_out','interrupted')
               AND json_extract(record,'$.state.pendingInput') IS NULL AND json_extract(record,'$.state.submittingInput') IS NULL
               AND NOT EXISTS (SELECT 1 FROM history WHERE kind='workflow' AND key='workspace' AND deleted=0
-                AND json_extract(record,'$.state.occupiedId')=$id)
+                AND (json_extract(record,'$.state.occupiedId')=$id
+                  OR EXISTS (SELECT 1 FROM json_each(record,'$.state.occupiedIds') WHERE value=$id)))
           `).get({'$id':row.id}));
           if (run?.revision !== row.revision) continue;
           if (await index.deleteIfExpired(row, () => lease.delete({

@@ -20,7 +20,8 @@ export class EntryWorkflows {
     if (input.action === 'list') {
       const offset = Number(input.offset ?? 0), limit = Number(input.limit ?? 50);
       return { runs: this.controller.runs.slice(offset, offset + limit).map(run => this.summary(run)), total: this.controller.runs.length,
-        activeRunId: this.controller.occupied?.id, nextOffset: offset + limit < this.controller.runs.length ? offset + limit : undefined };
+        activeRunId: this.controller.occupied?.id, activeRunIds: this.controller.occupiedIds,
+        nextOffset: offset + limit < this.controller.runs.length ? offset + limit : undefined };
     }
     if (input.action === 'start') {
       const requestId = String(input.requestId), entrypointId = String(input.entrypointId), params = input.params as ParamValues;
@@ -37,7 +38,7 @@ export class EntryWorkflows {
     const run = this.controller.runs.find(run => run.id === input.runId);
     if (!run) throw new Error('Run no longer exists.');
     if (input.action === 'stop') {
-      if (this.controller.occupied?.id === run.id) await this.controller.stop();
+      if (this.controller.isOccupied(run.id)) await this.controller.stopRun(run.id);
       return this.summary(run);
     }
     if (input.action === 'page') {

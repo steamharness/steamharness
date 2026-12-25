@@ -36,6 +36,8 @@ interface State { parameterRevision?: number;
   run?: RunRecord;
   occupiedRun?: RunRecord;
   occupiedId?: string;
+  occupiedRuns?: RunRecord[];
+  occupiedIds?: string[];
   drafts: Record<string, Draft>;
   history: { total: number; hasMore: boolean; query: string };
   running: boolean;
@@ -51,7 +53,7 @@ app.classList.add('workflow-app');
 app.innerHTML = `
   <header class="toolbar"><div class="project-title"><button id="menu-toggle" class="icon-button" aria-label="${t("Show runs")}" title="${t("Show runs")}">${iconHtml('layout-sidebar-left')}</button><h1 id="workflow-title">Workflow</h1></div><div class="toolbar-actions"><span id="running-count" class="running-count" hidden></span>${projectToolbarButtons()}</div></header>
   <aside id="project-menu" class="project-menu" aria-label="${t("Runs")}"><div class="menu-heading"><span>${t("Runs")}</span><div class="menu-actions"><button id="history-toggle" class="icon-button" aria-label="${t("Search runs")}" title="${t("Search runs")}">${iconHtml('search')}</button><button id="new" class="icon-button" aria-label="${t("New run")}" title="${t("New run")}">${iconHtml('add')}</button><button id="hide-menu" class="icon-button" aria-label="${t("Hide runs")}" title="${t("Hide runs")}">${iconHtml('chevron-left')}</button></div></div><section id="run-history"><nav id="run-list"></nav><div id="empty-history" class="no-history">${t("No runs")}</div><div id="history-paging"></div></section></aside>
-  <main><div id="error" class="error" role="alert" hidden></div><div id="active-run" class="workflow-active" hidden><button id="show-active" class="workflow-active-link"></button><button id="stop-active" class="icon-button" title="${t("Stop run")}" aria-label="${t("Stop run")}">${iconHtml('debug-stop')}</button></div>
+  <main><div id="error" class="error" role="alert" hidden></div><div id="active-run" class="workflow-active" hidden><div id="active-run-list" class="workflow-active-list"></div></div>
     <div id="workspace-scroll" class="workspace-scroll"><section id="entrypoints" class="workflow-entrypoints" aria-label="${t("Workflow entrypoint")}"></section>
       <section id="run-detail" class="workflow-run" hidden><header class="run-heading"><div><h2 id="run-title"></h2><div id="run-meta"></div></div><div class="run-heading-actions"><button id="stop-run" class="workflow-stop-button" title="${t("Stop run")}" aria-label="${t("Stop run")}" hidden>${iconHtml('debug-stop')}<span>${t("Stop")}</span></button><button id="rerun" class="icon-button" title="${t("Rerun")}" aria-label="${t("Rerun")}">${iconHtml('debug-restart')}</button><button id="export-run" class="icon-button" title="${t("Export record")}" aria-label="${t("Export record")}">${iconHtml('export')}</button><button id="delete-run" class="icon-button" title="${t("Delete record")}" aria-label="${t("Delete record")}">${iconHtml('trash')}</button></div></header>
       <nav class="workflow-tabs" role="tablist"><button id="tab-result" role="tab" aria-controls="result-view" aria-selected="true">${t("Result")}</button><button id="tab-flow" role="tab" aria-controls="flow-view" aria-selected="false">${t("Graph")}</button><button id="tab-logs" role="tab" aria-controls="logs-view" aria-selected="false">${t("Logs")}</button></nav><div id="run-error" class="error" hidden></div>
@@ -74,11 +76,26 @@ const element = <T extends HTMLElement = HTMLElement>(id: string) => document.ge
 const traceButton = iconButton('history', t("Trace"), () => post({ type: 'trace', runId: state?.run?.id }));
 traceButton.id = 'open-trace'; document.querySelector('.run-heading-actions')!.prepend(traceButton);
 let state: State | undefined, entrypointId: string | undefined, entrySignature = '', renderedRun = '';
+function activeRuns(current: State | undefined = state): RunRecord[] {
+  if (!current) return [];
+  if (Array.isArray(current.occupiedRuns)) return current.occupiedRuns;
+  return current.occupiedRun ? [current.occupiedRun] : [];
+}
+function activeRunIds(current: State | undefined = state): Set<string> {
+  const ids = new Set<string>();
+  for (const id of current?.occupiedIds ?? []) ids.add(id);
+  if (current?.occupiedId) ids.add(current.occupiedId);
+  for (const run of activeRuns(current)) ids.add(run.id);
+  return ids;
+}
+function isRunOccupied(id: string | undefined, current: State | undefined = state): boolean {
+  return !!id && activeRunIds(current).has(id);
+}
 const histories = new HistoryList<State['runs'][number]>({
   kind: 'workflow',
   select: id => { fields.close(); post({ type: 'workflow-select', id }); element<HTMLDialogElement>('history-dialog').close(); },
   status: run => run.status,
-  protectedReason: run => run.id === state?.occupiedId || historyBusy(run.status) ? t('Only finished runs can be archived.') : undefined,
+  protectedReason: run => isRunOccupied(run.id) || historyBusy(run.status) ? t('Only finished runs can be archived.') : undefined,
   refresh: () => renderHistory(false),
   action: (action, id, run) => {
     switch (action) {
@@ -101,7 +118,7 @@ let menuOpen = !workbench && (saved.menuOpen ?? true), tab = 'result', scale = 1
 if (workbench) document.querySelector('.toolbar-actions')!.prepend(element('new'));
 let editTimer: ReturnType<typeof setTimeout> | undefined, searchTimer: ReturnType<typeof setTimeout> | undefined, durationTimer: ReturnType<typeof setInterval> | undefined;
 let prompt: InputPrompt | undefined, promptKey = '';
-let renderedLogsText = '', renderedLiveLogsText = '', renderedLiveLogsIcon = '', renderedLiveLogsUrls = '';
+let renderedLogsText = '', renderedLiveLogsText = '', renderedLiveLogsIcon = '', renderedLiveLogsUrls = '', renderedActiveSignature = '';
 const narrow = matchMedia('(max-width: 680px)'), dialogs = new ConversationTools({
   path: target => post({ type: 'open-path', ...target }),
   checkPaths: host.checkOutputPaths,
@@ -135,7 +152,7 @@ const outputPager = new WorkflowOutputPager(element('output-pagination'), {
 });
 const parameters = () => state ? projectParameters(state.project, entrypointId) : { fields: [] };
 const draft = (): Draft => drafts[entrypointId ?? ''] ??= { scopeId: '', values: {}, rawArgs: '[]', inputMode: 'form', policies: {} };
-const disabled = () => !connected || !historyReady || !!state?.running || submitting;
+const disabled = () => !connected || !historyReady || submitting;
 const fields = new Fields(element('main-fields'), element('parameter-actions'), {
   openUserSetting: key => host.postMessage({ type: 'open-user-setting', key }),
   values: () => draft().values, states: () => paramStates, disabled, loading: () => resolving,
@@ -178,7 +195,7 @@ function scheduleResolve(trigger: Record<string, unknown>): void {
 function resolve(trigger: Record<string, unknown> = { kind: 'init' }): void {
   if (!state || !connected || !historyReady) { return; }
   // Resolving parameters writes a draft. Viewing history must not take another window's run lease.
-  if (workbench && trigger.kind === 'init' && (state.run || state.running)) return;
+  if (workbench && trigger.kind === 'init' && state.run) return;
   resolving = true; controls();
   post({ type: 'resolve', requestId: ++requestId, params: draft().values, rawArgs: draft().rawArgs, inputMode: draft().inputMode, trigger });
 }
@@ -243,11 +260,11 @@ function controls(): void {
   if (workbench) element<HTMLButtonElement>('new').disabled = !historyReady || !connected || submitting;
   element<HTMLButtonElement>('run').disabled = disabled() || resolving;
   element<HTMLButtonElement>('rerun').disabled = disabled();
-  const runStoppable = !!state?.run && (state.run.status === 'running' || state.run.status === 'waiting_for_input') && (!state.occupiedId || state.run.id === state.occupiedId);
+  const runStoppable = !!state?.run && (state.run.status === 'running' || state.run.status === 'waiting_for_input' || isRunOccupied(state.run.id));
   element('stop-run').hidden = !runStoppable;
   element<HTMLButtonElement>('stop-run').disabled = !connected;
-  element<HTMLButtonElement>('delete-run').disabled = !connected || state?.run?.id === state?.occupiedId;
-  element<HTMLButtonElement>('stop-active').disabled = !connected;
+  element<HTMLButtonElement>('delete-run').disabled = !connected || isRunOccupied(state?.run?.id) || historyBusy(state?.run?.status);
+  for (const button of Array.from(element('active-run-list').querySelectorAll<HTMLButtonElement>('.workflow-active-stop'))) { button.disabled = !connected; }
   element<HTMLButtonElement>('refresh-params').disabled = disabled() || resolving;
   element<HTMLTextAreaElement>('raw-args').disabled = disabled();
   element('raw-args').hidden = draft().inputMode !== 'raw'; element('main-fields').hidden = draft().inputMode !== 'form';
@@ -411,7 +428,7 @@ function renderRun(): void {
     if (run.pendingInput) {
       prompt = new InputPrompt(run.pendingInput, {
         submit: values => { submitting = true; controls(); post({ type: 'workflow-resume', id: run.id, requestId: run.pendingInput!.requestId, values }); },
-        stop: () => post({ type: 'workflow-stop' }),
+        stop: () => post({ type: 'workflow-stop', id: run.id }),
         files: name => post({ type: 'attach', runId: run.id, requestId: run.pendingInput!.requestId, paramName: name, entrypointId: run.entrypointId, ...fileSelectionOptions(run.pendingInput!.params.find(field => field.name === name)) }),
       }); element('run-prompt').append(prompt.root);
     }
@@ -427,6 +444,32 @@ function renderRun(): void {
   }
   applyTabVisibility(); controls();
 }
+function renderActiveRuns(next: State): void {
+  const active = activeRuns(next);
+  const bar = element('active-run');
+  bar.hidden = active.length === 0;
+  const signature = JSON.stringify([next.run?.id ?? '', connected, active.map(run => [run.id, run.title, run.status])]);
+  if (signature === renderedActiveSignature) return;
+  renderedActiveSignature = signature;
+  const list = element('active-run-list');
+  list.replaceChildren(...active.map(run => {
+    const item = document.createElement('div');
+    item.className = 'workflow-active-item';
+    item.dataset.runId = run.id;
+    item.dataset.status = run.status;
+    item.dataset.current = String(run.id === next.run?.id);
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'workflow-active-link';
+    link.innerHTML = `${iconHtml(run.status === 'waiting_for_input' ? 'question' : 'loading')}<span>${escapeHtml(`${run.title} \u00b7 ${statusLabels[run.status] ?? run.status}`)}</span>`;
+    link.onclick = () => post({ type: 'workflow-select', id: run.id });
+    const stop = iconButton('debug-stop', t('Stop run'), () => post({ type: 'workflow-stop', id: run.id }));
+    stop.classList.add('workflow-active-stop');
+    stop.disabled = !connected;
+    item.append(link, stop);
+    return item;
+  }));
+}
 function applyState(next: State): void {
   const previous = state;
   // State can arrive before the current request finishes, including a save failure.
@@ -438,20 +481,23 @@ function applyState(next: State): void {
     Object.assign(drafts, structuredClone(next.drafts)); draftsLoaded = true;
   }
   element('workflow-title').textContent = next.project.name;
-  const runningCount = next.runningCount ?? Number(next.occupiedRun?.status === 'running');
+  const active = activeRuns(next);
+  const runningCount = next.runningCount ?? active.filter(run => run.status === 'running').length;
   updateRunningCount(element('running-count'), runningCount, t('Running workflows: {0}', runningCount));
   renderHistory(previous?.run?.id !== next.run?.id || (!!previous?.history.query && !next.history.query));
-  element('active-run').hidden = !next.occupiedRun;
-  if (next.occupiedRun) { element('show-active').textContent = `${next.occupiedRun.title} \u00b7 ${statusLabels[next.occupiedRun.status] ?? next.occupiedRun.status}`; }
+  renderActiveRuns(next);
   // Draft writes can broadcast state before the submitted run even exists.
-  if (!workbench || next.running || previous?.run?.id !== next.run?.id) submitting = false;
-  app.dataset.runState = next.running ? next.occupiedRun?.pendingInput ? 'waiting' : 'running' : 'idle';
+  const hasNewRun = next.runs.some(run => !previous?.runs.some(prev => prev.id === run.id));
+  if (previous?.run?.id !== next.run?.id || hasNewRun || (!workbench && !previous?.running && next.running)) submitting = false;
+  app.dataset.runState = next.running
+    ? active.some(run => !!run.pendingInput) && !active.some(run => run.status === 'running') ? 'waiting' : 'running'
+    : 'idle';
   const rebuilt = renderEntrypoints();
   renderRun();
   const returnedToForm = workbench && !next.run && !!previous?.run;
   if (workbench && !next.run && (rebuilt || returnedToForm)) revealForm();
   if (authChanged) { ++requestId; resolving = false; paramStates = {}; }
-  if (authChanged || rebuilt || returnedToForm || workbench && previous?.running && !next.running) { resolve(); controls(); }
+  if (authChanged || (rebuilt && (!workbench || !next.running)) || returnedToForm || workbench && previous?.running && !next.running) { resolve(); controls(); }
 }
 element('menu-toggle').onclick = () => menu(true); element('hide-menu').onclick = () => menu(false);
 document.querySelector('main')!.addEventListener('click', narrowMenuDismiss(narrow, () => menuOpen, () => menu(false)));
@@ -461,9 +507,7 @@ function newRun(): void {
   post({ type: 'workflow-select' }); fields.close();
 }
 element('new').onclick = newRun;
-element('show-active').onclick = () => post({ type: 'workflow-select', id: state?.occupiedId });
-element('stop-active').onclick = () => post({ type: 'workflow-stop' });
-element('stop-run').onclick = () => post({ type: 'workflow-stop' });
+element('stop-run').onclick = () => post({ type: 'workflow-stop', id: state?.run?.id });
 element('copy-live-logs').onclick = () => { if (renderedLiveLogsText) host.postMessage({ type: 'copy', text: renderedLiveLogsText }); };
 element('search-more').onclick = () => post({ type: 'workflow-history', query: state?.history.query, more: true });
 element('history-toggle').onclick = () => { element<HTMLDialogElement>('history-dialog').showModal(); element<HTMLInputElement>('search-history').focus(); };
@@ -542,6 +586,7 @@ addEventListener('message', event => {
   if (message?.type === 'project-skills-result' || message?.type === 'error' && message.requestType === 'project-skills') {
     dialogs.skillsResult(message.requestId, message.value, message.type === 'error' ? message.message : undefined); return;
   }
+  if (message?.type === 'workflow-started') { submitting = false; controls(); reportWorkbench(); return; }
   if (message?.type === 'state' && message.project?.projectType === 'workflow') {
     if (!stateRevisions.accept(message)) return;
     if (workbench && message.runtimeStorage?.ready === false) {
