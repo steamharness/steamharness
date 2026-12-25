@@ -1,98 +1,50 @@
 <svg width="1400" height="900" viewBox="0 0 1400 900" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
-  <title id="title">SteamHarness icon preview sheet</title>
-  <desc id="desc">Preview sheet for a friendly consumer-facing SteamHarness icon.</desc>
-  <defs>
-    <linearGradient id="surface" x1="83" y1="58" x2="429" y2="454" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#F0FDFA"/>
-      <stop offset="1" stop-color="#CCFBF1"/>
-    </linearGradient>
-    <linearGradient id="flow" x1="147" y1="168" x2="371" y2="355" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#14B8A6"/>
-      <stop offset="0.58" stop-color="#0D9488"/>
-      <stop offset="1" stop-color="#EA580C"/>
-    </linearGradient>
-    <filter id="shadow" x="-14" y="-16" width="540" height="550" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
-      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
-      <feColorMatrix in="SourceAlpha" result="hardAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0"/>
-      <feOffset dy="14"/>
-      <feGaussianBlur stdDeviation="14"/>
-      <feComposite in2="hardAlpha" operator="out"/>
-      <feColorMatrix type="matrix" values="0 0 0 0 0.0745098 0 0 0 0 0.305882 0 0 0 0 0.290196 0 0 0 0.16 0"/>
-      <feBlend in2="BackgroundImageFix" mode="normal" result="effect1_dropShadow"/>
-      <feBlend in="SourceGraphic" in2="effect1_dropShadow" mode="normal" result="shape"/>
-    </filter>
-    <symbol id="icon" viewBox="0 0 512 512">
-      <g filter="url(#shadow)">
-        <rect x="72" y="60" width="368" height="368" rx="92" fill="url(#surface)"/>
-        <rect x="85" y="73" width="342" height="342" rx="79" stroke="#FFFFFF" stroke-opacity="0.84" stroke-width="26"/>
-        <path d="M156 260C156 207.257 198.757 164.5 251.5 164.5H314.5C333.277 164.5 348.5 179.723 348.5 198.5C348.5 217.277 333.277 232.5 314.5 232.5H244C224.118 232.5 208 248.618 208 268.5C208 288.382 224.118 304.5 244 304.5H350" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round" stroke-width="71"/>
-        <path d="M156 260C156 207.257 198.757 164.5 251.5 164.5H314.5C333.277 164.5 348.5 179.723 348.5 198.5C348.5 217.277 333.277 232.5 314.5 232.5H244C224.118 232.5 208 248.618 208 268.5C208 288.382 224.118 304.5 244 304.5H350" stroke="url(#flow)" stroke-linecap="round" stroke-linejoin="round" stroke-width="48"/>
-        <circle cx="171" cy="260" r="17" fill="#F0FDFA" fill-opacity="0.82"/>
-      </g>
-    </symbol>
-    <symbol id="mark" viewBox="0 0 512 512">
-      <path d="M156 260C156 207.257 198.757 164.5 251.5 164.5H314.5C333.277 164.5 348.5 179.723 348.5 198.5C348.5 217.277 333.277 232.5 314.5 232.5H244C224.118 232.5 208 248.618 208 268.5C208 288.382 224.118 304.5 244 304.5H350" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round" stroke-width="71"/>
-      <path d="M156 260C156 207.257 198.757 164.5 251.5 164.5H314.5C333.277 164.5 348.5 179.723 348.5 198.5C348.5 217.277 333.277 232.5 314.5 232.5H244C224.118 232.5 208 248.618 208 268.5C208 288.382 224.118 304.5 244 304.5H350" stroke="url(#flow)" stroke-linecap="round" stroke-linejoin="round" stroke-width="48"/>
-      <circle cx="171" cy="260" r="17" fill="#F0FDFA" fill-opacity="0.82"/>
-    </symbol>
-    <symbol id="template" viewBox="0 0 512 512">
-      <path d="M156 260C156 207.257 198.757 164.5 251.5 164.5H314.5C333.277 164.5 348.5 179.723 348.5 198.5C348.5 217.277 333.277 232.5 314.5 232.5H244C224.118 232.5 208 248.618 208 268.5C208 288.382 224.118 304.5 244 304.5H350" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="48"/>
-    </symbol>
-  </defs>
-  <rect width="1400" height="900" fill="#F8FAFC"/>
-  <text x="80" y="86" fill="#134E4A" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="38" font-weight="700">SteamHarness icon draft v5</text>
-  <text x="80" y="125" fill="#475569" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="18">Consumer-facing direction: no code brackets or triangle marker, just a soft continuous flow.</text>
-  <g transform="translate(80 180)">
-    <rect x="0" y="0" width="420" height="500" rx="28" fill="#FFFFFF" stroke="#D8F3EF"/>
-    <use href="#icon" x="32" y="24" width="356" height="356"/>
-    <text x="32" y="428" fill="#134E4A" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="20" font-weight="700">Full app icon</text>
-    <text x="32" y="459" fill="#475569" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="15">Dock, installer, docs hero, web app icon</text>
-  </g>
-  <g transform="translate(540 180)">
-    <rect x="0" y="0" width="360" height="236" rx="24" fill="#FFFFFF" stroke="#D8F3EF"/>
-    <use href="#mark" x="48" y="-16" width="264" height="264"/>
-    <text x="28" y="196" fill="#134E4A" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="18" font-weight="700">Transparent mark</text>
-    <text x="28" y="220" fill="#475569" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="14">Header lockup / in-product chrome</text>
-  </g>
-  <g transform="translate(540 444)">
-    <rect x="0" y="0" width="360" height="236" rx="24" fill="#134E4A"/>
-    <g color="#FFFFFF">
-      <use href="#template" x="48" y="-16" width="264" height="264"/>
-    </g>
-    <text x="28" y="196" fill="#FFFFFF" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="18" font-weight="700">Template mark</text>
-    <text x="28" y="220" fill="#CCFBF1" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="14">Menu bar / tray / monochrome UI</text>
-  </g>
-  <g transform="translate(940 180)">
-    <rect x="0" y="0" width="380" height="500" rx="28" fill="#FFFFFF" stroke="#D8F3EF"/>
-    <text x="32" y="52" fill="#134E4A" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="20" font-weight="700">Small-size checks</text>
-    <text x="32" y="82" fill="#475569" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="15">Readable without developer-only symbols.</text>
-    <g transform="translate(32 122)">
-      <use href="#icon" x="0" y="0" width="64" height="64"/>
-      <text x="86" y="40" fill="#334155" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="16">64 px</text>
-    </g>
-    <g transform="translate(32 216)">
-      <use href="#icon" x="0" y="0" width="32" height="32"/>
-      <text x="86" y="22" fill="#334155" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="16">32 px</text>
-    </g>
-    <g transform="translate(32 290)">
-      <use href="#icon" x="0" y="0" width="18" height="18"/>
-      <text x="86" y="16" fill="#334155" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="16">18 px</text>
-    </g>
-    <g transform="translate(32 356)">
-      <rect x="0" y="0" width="220" height="42" rx="21" fill="#134E4A"/>
-      <g color="#FFFFFF">
-        <use href="#template" x="12" y="7" width="28" height="28"/>
-      </g>
-      <circle cx="62" cy="21" r="5" fill="#14B8A6"/>
-      <circle cx="84" cy="21" r="5" fill="#CCFBF1"/>
-      <circle cx="106" cy="21" r="5" fill="#CCFBF1"/>
-      <text x="132" y="27" fill="#CCFBF1" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="14">status bar</text>
-    </g>
-  </g>
-  <text x="80" y="770" fill="#134E4A" font-family="Plus Jakarta Sans, Inter, Arial, sans-serif" font-size="18" font-weight="700">Palette</text>
-  <g transform="translate(80 796)">
-    <rect x="0" y="0" width="90" height="32" rx="16" fill="#0D9488"/>
-    <rect x="104" y="0" width="90" height="32" rx="16" fill="#14B8A6"/>
-    <rect x="208" y="0" width="90" height="32" rx="16" fill="#134E4A"/>
-  </g>
+<title id="title">SteamHarness Studio · Vortex Core icon preview</title>
+<desc id="desc">The selected Vortex Core six-blade application icon, transparent icon mark and monochrome template.</desc>
+<rect width="1400" height="900" fill="#F7F9FC"/>
+<rect x="72" y="174" width="488" height="613" rx="28" fill="#EDF2F7"/>
+<rect x="590" y="174" width="738" height="273" rx="24" fill="#FFFFFF" stroke="#DCE4ED" stroke-width="2"/>
+<rect x="590" y="474" width="738" height="313" rx="24" fill="#0B2530"/>
+<g transform="translate(136 230) scale(3)">
+<defs><linearGradient id="b4bg" x1="0.5" y1="0" x2="0.5" y2="1"><stop offset="0.000" stop-color="#082528"/><stop offset="0.500" stop-color="#090C16"/><stop offset="1.000" stop-color="#04060D"/></linearGradient><linearGradient id="b4rim" x1="0.36" y1="0" x2="0.63" y2="1"><stop offset="0.000" stop-color="#758294"/><stop offset="0.250" stop-color="#1C2633"/><stop offset="0.500" stop-color="#151C2B"/><stop offset="0.750" stop-color="#273348"/><stop offset="1.000" stop-color="#172136"/></linearGradient><radialGradient id="b4glow" cx="0.5" cy="0.5" r="0.6"><stop offset="0" stop-color="#00665D" stop-opacity="0.4100"/><stop offset="0.3" stop-color="#00665D" stop-opacity="0.2542"/><stop offset="0.65" stop-color="#00665D" stop-opacity="0.0656"/><stop offset="1" stop-color="#00665D" stop-opacity="0.0000"/></radialGradient><radialGradient id="b4glint" cx="0.43" cy="-0.25" r="0.68"><stop offset="0" stop-color="#27FBD1" stop-opacity="0.1400"/><stop offset="0.3" stop-color="#27FBD1" stop-opacity="0.0868"/><stop offset="0.65" stop-color="#27FBD1" stop-opacity="0.0224"/><stop offset="1" stop-color="#27FBD1" stop-opacity="0.0000"/></radialGradient><radialGradient id="b4gloss" cx="0.5" cy="1.05" r="0.54"><stop offset="0" stop-color="#00665D" stop-opacity="0.1800"/><stop offset="0.3" stop-color="#00665D" stop-opacity="0.1116"/><stop offset="0.65" stop-color="#00665D" stop-opacity="0.0288"/><stop offset="1" stop-color="#00665D" stop-opacity="0.0000"/></radialGradient><radialGradient id="b4neon" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#27FBD1" stop-opacity="0.5500"/><stop offset="0.3" stop-color="#27FBD1" stop-opacity="0.3410"/><stop offset="0.65" stop-color="#27FBD1" stop-opacity="0.0880"/><stop offset="1" stop-color="#27FBD1" stop-opacity="0.0000"/></radialGradient><linearGradient id="b4g0" x1="0.7" y1="0" x2="0.33" y2="1"><stop offset="0.000" stop-color="#D8FFF4"/><stop offset="0.500" stop-color="#27FAD8"/><stop offset="1.000" stop-color="#00A895"/></linearGradient><linearGradient id="b4g1" x1="0.7" y1="0" x2="0.33" y2="1"><stop offset="0.000" stop-color="#9CFFE6"/><stop offset="0.500" stop-color="#0BE5A4"/><stop offset="1.000" stop-color="#019170"/></linearGradient><linearGradient id="b4g2" x1="0.7" y1="0" x2="0.33" y2="1"><stop offset="0.000" stop-color="#ABFFF6"/><stop offset="0.500" stop-color="#3BDBC2"/><stop offset="1.000" stop-color="#007976"/></linearGradient><linearGradient id="b4g3" x1="0.7" y1="0" x2="0.33" y2="1"><stop offset="0.000" stop-color="#F1FFFF"/><stop offset="0.500" stop-color="#7FFFFB"/><stop offset="1.000" stop-color="#0BF2AD"/></linearGradient><linearGradient id="color0" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#D6FCFF"/><stop offset="0.500" stop-color="#4EEFFF"/><stop offset="1.000" stop-color="#1178EA"/></linearGradient><linearGradient id="color1" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#DFFCFF"/><stop offset="0.500" stop-color="#9A91FF"/><stop offset="1.000" stop-color="#6055F7"/></linearGradient><linearGradient id="color2" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#CCFFFA"/><stop offset="0.500" stop-color="#40EAF9"/><stop offset="1.000" stop-color="#04AAAB"/></linearGradient><linearGradient id="color3" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#FFFFFF"/><stop offset="0.500" stop-color="#E4F8FF"/><stop offset="1.000" stop-color="#A9EAFF"/></linearGradient></defs><path fill="url(#b4rim)" d="M60 0C90 0 99 0 109.5 10.5S120 30 120 60S120 99 109.5 109.5S90 120 60 120S21 120 10.5 109.5S0 90 0 60S0 21 10.5 10.5S30 0 60 0Z"/><g transform="translate(60 60) scale(0.982) translate(-60 -60)"><path fill="url(#b4bg)" d="M60 0C90 0 99 0 109.5 10.5S120 30 120 60S120 99 109.5 109.5S90 120 60 120S21 120 10.5 109.5S0 90 0 60S0 21 10.5 10.5S30 0 60 0Z"/><path fill="url(#b4glow)" d="M60 0C90 0 99 0 109.5 10.5S120 30 120 60S120 99 109.5 109.5S90 120 60 120S21 120 10.5 109.5S0 90 0 60S0 21 10.5 10.5S30 0 60 0Z"/><path fill="url(#b4glint)" d="M60 0C90 0 99 0 109.5 10.5S120 30 120 60S120 99 109.5 109.5S90 120 60 120S21 120 10.5 109.5S0 90 0 60S0 21 10.5 10.5S30 0 60 0Z"/><path fill="url(#b4gloss)" d="M60 0C90 0 99 0 109.5 10.5S120 30 120 60S120 99 109.5 109.5S90 120 60 120S21 120 10.5 109.5S0 90 0 60S0 21 10.5 10.5S30 0 60 0Z"/></g><g transform="translate(60 60) scale(0.7363) translate(-60.0 -60.0)"><g transform="rotate(-3.0 60 60)"><path fill="url(#color0)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(57.0 60 60)"><path fill="url(#color1)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(117.0 60 60)"><path fill="url(#color2)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(177.0 60 60)"><path fill="url(#color0)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(237.0 60 60)"><path fill="url(#color1)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(297.0 60 60)"><path fill="url(#color2)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><circle cx="60" cy="60" r="10" fill="url(#color3)"/></g>
+</g>
+<g transform="translate(620 194) scale(1.75)">
+
+
+<defs><linearGradient id="mark-color0" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#D6FCFF"/><stop offset="0.500" stop-color="#4EEFFF"/><stop offset="1.000" stop-color="#1178EA"/></linearGradient><linearGradient id="mark-color1" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#DFFCFF"/><stop offset="0.500" stop-color="#9A91FF"/><stop offset="1.000" stop-color="#6055F7"/></linearGradient><linearGradient id="mark-color2" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#CCFFFA"/><stop offset="0.500" stop-color="#40EAF9"/><stop offset="1.000" stop-color="#04AAAB"/></linearGradient><linearGradient id="mark-color3" x1="0.76" y1="0" x2="0.3" y2="1"><stop offset="0.000" stop-color="#FFFFFF"/><stop offset="0.500" stop-color="#E4F8FF"/><stop offset="1.000" stop-color="#A9EAFF"/></linearGradient></defs><g transform="translate(60 60) scale(0.76364) translate(-60.0 -60.0)"><g transform="rotate(-3.0 60 60)"><path fill="url(#mark-color0)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(57.0 60 60)"><path fill="url(#mark-color1)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(117.0 60 60)"><path fill="url(#mark-color2)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(177.0 60 60)"><path fill="url(#mark-color0)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(237.0 60 60)"><path fill="url(#mark-color1)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(297.0 60 60)"><path fill="url(#mark-color2)" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><circle cx="60" cy="60" r="10" fill="url(#mark-color3)"/></g>
+</g>
+<g transform="translate(660 510) scale(1.5)" color="#F3FBFF">
+<title>SteamHarness Studio · Vortex Core · monochrome icon</title>
+<desc>Single-color Vortex Core mark for status bars, trays and compact controls.</desc>
+<g transform="translate(60 60) scale(0.76364) translate(-60.0 -60.0)"><g transform="rotate(-3.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(57.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(117.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(177.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(237.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(297.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><circle cx="60" cy="60" r="10" fill="currentColor"/></g>
+</g>
+<g transform="translate(1000 540) scale(0.5333333333333333)" color="#F3FBFF">
+<title>SteamHarness Studio · Vortex Core · monochrome icon</title>
+<desc>Single-color Vortex Core mark for status bars, trays and compact controls.</desc>
+<g transform="translate(60 60) scale(0.76364) translate(-60.0 -60.0)"><g transform="rotate(-3.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(57.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(117.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(177.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(237.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(297.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><circle cx="60" cy="60" r="10" fill="currentColor"/></g>
+</g>
+<g transform="translate(1130 556) scale(0.26666666666666666)" color="#F3FBFF">
+<title>SteamHarness Studio · Vortex Core · monochrome icon</title>
+<desc>Single-color Vortex Core mark for status bars, trays and compact controls.</desc>
+<g transform="translate(60 60) scale(0.76364) translate(-60.0 -60.0)"><g transform="rotate(-3.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(57.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(117.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(177.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(237.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(297.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><circle cx="60" cy="60" r="10" fill="currentColor"/></g>
+</g>
+<g transform="translate(1240 564) scale(0.15)" color="#F3FBFF">
+<title>SteamHarness Studio · Vortex Core · monochrome icon</title>
+<desc>Single-color Vortex Core mark for status bars, trays and compact controls.</desc>
+<g transform="translate(60 60) scale(0.76364) translate(-60.0 -60.0)"><g transform="rotate(-3.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(57.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(117.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(177.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(237.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><g transform="rotate(297.0 60 60)"><path fill="currentColor" d="M55 44C68 25 53 6 36 11C57 0 91 9 86 28C83 44 60 51 55 44Z"/></g><circle cx="60" cy="60" r="10" fill="currentColor"/></g>
+</g>
+<text x="74" y="68" fill="#101C26" font-family="Helvetica Neue, Arial, sans-serif" font-size="42" font-weight="600">SteamHarness Studio</text>
+<text x="74" y="124" fill="#536A7D" font-family="Helvetica Neue, Arial, sans-serif" font-size="20" font-weight="400">Vortex Core · application icon and icon mark</text>
+<text x="90" y="710" fill="#142431" font-family="Helvetica Neue, Arial, sans-serif" font-size="26" font-weight="600">Full app icon</text>
+<text x="90" y="750" fill="#526778" font-family="Helvetica Neue, Arial, sans-serif" font-size="17" font-weight="400">Dock, installer, docs hero, web app icon</text>
+<text x="880" y="226" fill="#142431" font-family="Helvetica Neue, Arial, sans-serif" font-size="27" font-weight="600">Transparent mark</text>
+<text x="880" y="270" fill="#526778" font-family="Helvetica Neue, Arial, sans-serif" font-size="18" font-weight="400">Header and in-product brand</text>
+<text x="620" y="690" fill="#F3FBFF" font-family="Helvetica Neue, Arial, sans-serif" font-size="27" font-weight="600">Template mark</text>
+<text x="620" y="732" fill="#B7D0DE" font-family="Helvetica Neue, Arial, sans-serif" font-size="18" font-weight="400">Menu bar · tray · monochrome UI</text>
+<text x="78" y="842" fill="#37566A" font-family="Helvetica Neue, Arial, sans-serif" font-size="22" font-weight="600">24 · Vortex Core</text>
+<text x="1328" y="842" fill="#526778" font-family="Helvetica Neue, Arial, sans-serif" font-size="18" font-weight="400" text-anchor="end">Same mark across Studio, web, docs and Store</text>
+<rect x="78" y="850" width="136" height="28" rx="14" fill="#4EEFFF"/>
+<rect x="235" y="850" width="136" height="28" rx="14" fill="#9A91FF"/>
+<rect x="392" y="850" width="136" height="28" rx="14" fill="#40EAF9"/>
+<rect x="549" y="850" width="136" height="28" rx="14" fill="#0E2630"/>
 </svg>

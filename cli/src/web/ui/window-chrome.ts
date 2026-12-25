@@ -45,7 +45,7 @@ export class ProjectWindowChrome {
     const menu = !this.narrow.matches && this.app.classList.contains('menu-open') ? this.app.querySelector('#project-menu') : null;
     const parent = menu ?? this.app.querySelector('.toolbar > .project-title');
     if (parent && this.slot.parentElement !== parent) { parent.prepend(this.slot); }
-    this.drag?.update(true, this.railHeight && menu ? menu : undefined);
+    this.drag?.update(true, menu ?? undefined);
   };
 
   dispose(): void {

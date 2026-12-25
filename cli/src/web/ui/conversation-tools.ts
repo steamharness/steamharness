@@ -267,6 +267,7 @@ export class ConversationTools {
       if (narrow?.matches) selected.tab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     };
     navigation.onkeydown = event => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       const current = tabs.findIndex(item => item.tab === document.activeElement);
       const forward = narrow?.matches ? 'ArrowRight' : 'ArrowDown', backward = narrow?.matches ? 'ArrowLeft' : 'ArrowUp';
       const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1

@@ -7,7 +7,8 @@ const fileOptions = vi.hoisted(() => ({ current: undefined as { pasteFile(name: 
 vi.mock('../web/ui/aggregate', () => ({ mountAggregateToolbar: () => ({ update() {} }) }));
 vi.mock('../web/ui/host', () => ({ acquireProjectHost: () => host }));
 vi.mock('../web/ui/workflow-fields', () => ({ Fields: class { constructor(_root: unknown, _actions: unknown, options: { pasteFile(name: string): void }) { fileOptions.current = options; } close() {} render() {} update() {} } }));
-vi.mock('../web/ui/output-follow', () => ({ OutputFollow: class { setScope() {} resume() {} dispose() {} } }));
+const follow = vi.hoisted(() => ({ setScope: vi.fn(), resume: vi.fn(), dispose: vi.fn() }));
+vi.mock('../web/ui/output-follow', () => ({ OutputFollow: class { setScope = follow.setScope; resume = follow.resume; dispose = follow.dispose; } }));
 vi.mock('../web/ui/conversation-output', () => ({ ConversationOutput: class { update() {} } }));
 vi.mock('../web/ui/conversation-tools', () => ({ ConversationTools: class { closeUsage() {} close() {} skillsResult() {} } }));
 vi.mock('../web/ui/project-configurations', () => ({ projectConfigurationsButton: () => '', mountProjectConfigurations: () => {} }));
@@ -120,15 +121,19 @@ it('reveals the active form on first open and reopens its collapsed group on New
   expect(element('raw-args').value).toBe('["draft"]');
 });
 
-it('waits for Workflow storage before opening a run and never resolves a hidden or occupied form', async () => {
+it('waits for Workflow storage before opening a run, never resolves a hidden form, and allows starting concurrent runs', async () => {
   const { emit, request, element } = await fixture(true, { ...state(), runtimeStorage: { ready: false } });
   expect(window.parent.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-workbench' }), '*');
   const run = { ...record('running'), id: crypto.randomUUID() };
-  emit({ ...state(run), occupiedId: run.id, running: true });
+  emit({ ...state(run), occupiedId: run.id, occupiedIds: [run.id], occupiedRun: run, occupiedRuns: [run], running: true });
   expect(window.parent.postMessage).toHaveBeenCalledWith(expect.objectContaining({ id: run.id, busy: true }), '*');
-  emit({ ...state(), occupiedId: run.id, running: true });
-  expect(element('run').disabled).toBe(true);
+  emit({ ...state(), occupiedId: run.id, occupiedIds: [run.id], occupiedRun: run, occupiedRuns: [run], running: true });
+  const formResolve = request('resolve');
+  expect(formResolve).toMatchObject({ entrypointId: 'theme' });
+  emit({ type: 'params', entrypointId: formResolve.entrypointId, requestId: formResolve.requestId, params: {} });
+  expect(element('run').disabled).toBe(false);
   emit(state({ ...run, status: 'success' }));
+  host.postMessage.mockClear();
   emit({ type: 'connection', status: 'disconnected' }); emit({ type: 'connection', status: 'connected' });
   expect(request('resolve')).toBeUndefined();
   element('new').click(); emit(state());
@@ -340,5 +345,75 @@ describe('Workflow history indicators', () => {
     expect(element('running-count').hidden).toBe(false); expect(element('running-count').lastElementChild!.textContent).toBe('1');
     emit({ ...previousState, occupiedRun: record('waiting_for_input') }); expect(element('running-count').hidden).toBe(true);
     emit(previousState); expect(element('running-count').hidden).toBe(true);
+  });
+
+  it('streams live logs directly in the Result view, detects clickable URLs, follows Logs tab, and exposes a Stop button', async () => {
+    const { element, emit, request } = await fixture();
+    const active = {
+      ...record('running'),
+      logs: '\u001b[32mVITE v6 ready\u001b[0m\n  ➜  Local: http://localhost:5173/\n',
+    };
+    emit({ ...state(active), occupiedId: active.id, occupiedRun: active, running: true, runningCount: 1 });
+
+    expect(element('stop-run').hidden).toBe(false);
+    expect(element('run-live-logs').hidden).toBe(false);
+    expect(element('run-live-logs').dataset.status).toBe('running');
+    expect(element('live-logs-output').textContent).toBe('VITE v6 ready\n  ➜  Local: http://localhost:5173/\n');
+    expect(element('live-logs-urls').hidden).toBe(false);
+    expect(element('live-logs-urls').children).toHaveLength(1);
+
+    element('live-logs-urls').children[0].click();
+    expect(request('open-url')).toMatchObject({ url: 'http://localhost:5173/' });
+
+    const wrapper = element('run-list').children[0];
+    const row = wrapper.firstElementChild!;
+    const spinner = row.children[1].firstElementChild;
+    expect(spinner.className).toContain('codicon-loading');
+
+    const updated = { ...active, logs: `${active.logs}HMR update /src/App.tsx\n` };
+    emit({ ...state(updated), occupiedId: updated.id, occupiedRun: updated, running: true, runningCount: 1 });
+    expect(element('live-logs-output').textContent).toContain('HMR update /src/App.tsx');
+    expect(row.children[1].firstElementChild).toBe(spinner);
+
+    follow.setScope.mockClear();
+    element('tab-logs').click();
+    expect(follow.setScope).toHaveBeenLastCalledWith(updated.id, true);
+
+    element('stop-run').click();
+    expect(request('workflow-stop')).toMatchObject({ type: 'workflow-stop', id: updated.id });
+
+    const stopped = { ...updated, status: 'aborted' as const, durationMs: 4200 };
+    emit({ ...state(stopped), running: false, runningCount: 0 });
+    expect(element('stop-run').hidden).toBe(true);
+    expect(element('run-live-logs').hidden).toBe(false);
+    expect(element('run-live-logs').dataset.status).toBe('stopped');
+    expect(row.children[1].textContent).toBe('Stopped');
+  });
+
+  it('keeps the form enabled while another run is active and lets users switch or stop each concurrent run individually', async () => {
+    const { element, emit, request } = await fixture();
+    const run1 = { ...record('running'), id: 'run-1', title: 'Server Dev' };
+    const run2 = { ...record('running'), id: 'run-2', title: 'Studio Dev' };
+
+    emit({ ...state(), runs: [run1], occupiedId: run1.id, occupiedIds: [run1.id], occupiedRun: run1, occupiedRuns: [run1], running: true, runningCount: 1 });
+    expect(element('run').disabled).toBe(false);
+    expect(element('active-run').hidden).toBe(false);
+    expect(element('active-run-list').children).toHaveLength(1);
+
+    element('run').click();
+    expect(element('run').disabled).toBe(true);
+    emit({ ...state(), runs: [{ ...run1, logs: 'tick\n' }], occupiedId: run1.id, occupiedIds: [run1.id], occupiedRun: run1, occupiedRuns: [run1], running: true, runningCount: 1 });
+    expect(element('run').disabled).toBe(true);
+
+    emit({ ...state(run2), runs: [run2, run1], occupiedId: run2.id, occupiedIds: [run2.id, run1.id], occupiedRun: run2, occupiedRuns: [run2, run1], running: true, runningCount: 2 });
+    expect(element('run').disabled).toBe(false);
+    expect(element('running-count').lastElementChild!.textContent).toBe('2');
+    expect(element('active-run-list').children).toHaveLength(2);
+
+    const firstChip = element('active-run-list').children[1];
+    firstChip.children[0].click();
+    expect(request('workflow-select')).toMatchObject({ id: run1.id });
+    firstChip.children[1].click();
+    expect(request('workflow-stop')).toMatchObject({ type: 'workflow-stop', id: run1.id });
   });
 });

@@ -1,0 +1,17 @@
+---
+title: "Core v0.2.23"
+---
+
+# Core v0.2.23
+
+#### Added
+
+- Agents and LLM Bots support Persistent reasoning. On GPT-6.3 Astra over OpenAI Responses, set `effort: "persistent"` so one task can share a deadline of up to 24 hours across tool calls, retries and recovery. The account and gateway must support the hosted `clock` tool, and the mode is experimental. {/* note: core-persistent-reasoning */}
+- Model attributes accept a `persistent` level in `thinkingLevelMap` to enable or disable Persistent reasoning for alias models. System models also require explicit server support. {/* note: core-persistent-model-attributes */}
+- A Bot can declare `conversation.folderSelection: { enabled: true }` to offer a working-folder selector before the first message of a new conversation. The chosen folder stays fixed to the conversation and becomes the execution working directory without changing the Bot's project identity. {/* note: core-conversation-folder-selection */}
+- Added `createProcessNode` to run local commands and stream stdout and stderr in real time. With `persistent: true` it runs a long-lived service without a wall-clock limit, cleans up the full process tree on stop, detects local HTTP URLs, strips ANSI escapes, and keeps the latest 200,000 characters of rolling logs by default. {/* note: core-process-node */}
+
+#### Fixed
+
+- With the local `bash` tool enabled, Agents and LLM Bots now see the execution host's operating system, CPU architecture and shell in the system prompt. With `session.environment`, local host details are no longer treated as the remote environment. {/* note: core-local-shell-prompt */}
+- When the model or API does not support Persistent reasoning or rejects the hosted `clock` tool, Core reports a clear error instead of retrying automatically at another effort level. {/* note: core-persistent-rejection */}

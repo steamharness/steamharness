@@ -19,7 +19,7 @@ import { locale } from './localization';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { mkdtemp, mkdir, readFile, rename, writeFile, realpath, rm } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readFile, rename, writeFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { assertLocalCliCoreCompatible, readInstalledProjectCoreVersion } from '../local';
@@ -32,7 +32,7 @@ import { KanbanController } from './kanban-controller';
 import { createProjectActions } from './workflow-actions';
 import { migrateProjectHistory, type WorkspaceContract } from './workflow-workspace';
 import { createWebRuntime, cliRoot, WEB_HOST_ENV, type WebConnection } from './runtime';
-import { redactProjectData, projectWithUserSettings, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, archivedConversation, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState } from './workflow-types';
+import { redactProjectData, projectWithUserSettings, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, archivedConversation, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState, type ConversationWorkspaceOption } from './workflow-types';
 import { conversationResourceCards, inspectedCardDirectory, type ResourceCardReference } from './resource-cards';
 import type { AccountState } from './workflow-auth-client';
 import { sharedWebLogin, signOutCliAccount } from './account-auth';
@@ -172,7 +172,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const hostKind = options.host && process.env[WEB_HOST_ENV] === 'studio' ? 'studio' : 'cli-web';
   // The stdio capability is issued only by the local desktop Bot host.
   const localBotManagement = hostKind === 'studio' && options.host?.localBotArtifacts === true && !folderBot?.background;
-  const executor = options.runtime ?? createWebRuntime(projectDir, storageDir, runtimeConnection, { entryId: options.entryId, accountKey: options.accountKey, workdir: options.workdir, hostKind, folderBot, actor: () => ({ userId: account.user?.userId, isSystemAdmin: false }), userSettings: () => userSettings, entryRuntime: call => {
+  let sharedRuntimePersistence: RuntimePersistence | undefined;
+  let sharedRuntimeDirectory = '';
+  const executor = options.runtime ?? createWebRuntime(projectDir, storageDir, runtimeConnection, { entryId: options.entryId, accountKey: options.accountKey, workdir: options.workdir, hostKind, folderBot, actor: () => ({ userId: account.user?.userId, isSystemAdmin: false }), userSettings: () => userSettings, persistence: dir => dir === sharedRuntimeDirectory ? sharedRuntimePersistence : undefined, entryRuntime: call => {
     if (!options.mount?.invokeEntry) throw new Error('Conversation entry control requires an aggregate host.');
     return options.mount.invokeEntry(call);
   } });
@@ -221,6 +223,96 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (!['bot', 'workflow', 'kanban'].includes(descriptor.projectType)) throw new Error('Unsupported Workflow project type.');
   } catch (error) { unsubscribeLogin(); runtime.dispose(); throw error; }
   const project: Project = projectWithUserSettings(descriptor, userSettings);
+  const localWorkingFolders = project.projectType === 'bot' && !options.host && !options.remoteViewer;
+  const conversationWorkspaceOptions = (): ConversationWorkspaceOption[] => {
+    if (!project.conversation?.folderSelection?.enabled) return [];
+    const paths = [...new Set([folderBot?.directory ?? project.folderPath, ...resourceProjects])].filter(value => typeof value === 'string' && path.isAbsolute(value));
+    return paths.map(value => ({ id: value, name: path.basename(value) || value, path: value }));
+  };
+  let rememberedWorkdir: string | null | undefined;
+  let resolvedRememberedWorkdir: string | undefined;
+  let rememberedWorkdirEpoch = 0;
+  const publicProject = () => project.conversation?.folderSelection?.enabled
+    ? { ...project, conversation: { ...project.conversation, folderSelection: { enabled: true as const, options: conversationWorkspaceOptions(), lastWorkdir: resolvedRememberedWorkdir ?? null } } }
+    : project;
+  const importedWorkspaceRoot = path.join(localProjectDirectory(storageDir, project.id), 'workspace-folders');
+  const isManagedWorkspaceFolder = async (candidate: string): Promise<boolean> => {
+    const managedRoot = await realpath(importedWorkspaceRoot).catch(() => undefined);
+    if (!managedRoot) return false;
+    const relative = path.relative(managedRoot, candidate);
+    return relative === '' || (!path.isAbsolute(relative) && !relative.startsWith('..' + path.sep));
+  };
+  const matchWorkspaceOption = async (value: string, candidate: string): Promise<string | undefined> => {
+    const options = conversationWorkspaceOptions();
+    const exact = options.find(option => option.id === value || option.path === value || option.id === candidate || option.path === candidate);
+    if (exact) return exact.id;
+    for (const option of options) {
+      if (await realpath(option.path).catch(() => undefined) === candidate) return option.id;
+    }
+    return undefined;
+  };
+  const resolveConversationWorkdir = async (value: unknown): Promise<string | undefined> => {
+    if (!project.conversation?.folderSelection?.enabled || value === undefined) return;
+    if (typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) throw new Error(t('Choose a valid folder.'));
+    const candidate = await realpath(value);
+    if (!(await stat(candidate)).isDirectory()) throw new Error(t('Choose a folder.'));
+    if (await matchWorkspaceOption(value, candidate)) return candidate;
+    await mkdir(importedWorkspaceRoot, { recursive: true, mode: 0o700 });
+    if (await isManagedWorkspaceFolder(candidate)) return candidate;
+    const destination = path.join(importedWorkspaceRoot, `${globalThis.crypto.randomUUID()}-${path.basename(candidate) || 'folder'}`);
+    await cp(candidate, destination, { recursive: true, verbatimSymlinks: true, errorOnExist: true });
+    return await realpath(destination);
+  };
+  const resolveRegisteredConversationWorkdir = async (value: unknown): Promise<string | undefined> => {
+    if (!project.conversation?.folderSelection?.enabled || typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) return;
+    const candidate = await realpath(value).catch(() => undefined);
+    if (!candidate || !(await stat(candidate).catch(() => undefined))?.isDirectory()) return;
+    if (await matchWorkspaceOption(value, candidate)) return candidate;
+    if (await isManagedWorkspaceFolder(candidate)) return candidate;
+    return;
+  };
+  const resolveAllowedRememberedWorkdir = async (value: unknown): Promise<string | undefined> => {
+    if (!project.conversation?.folderSelection?.enabled || typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096) return;
+    const candidate = await realpath(value).catch(() => undefined);
+    if (!candidate || !(await stat(candidate).catch(() => undefined))?.isDirectory()) return;
+    const matched = await matchWorkspaceOption(value, candidate);
+    if (matched) return matched;
+    if (await isManagedWorkspaceFolder(candidate)) return candidate;
+    return;
+  };
+  const computeRememberedWorkdir = async (value: string | null | undefined): Promise<string | undefined> => {
+    if (!project.conversation?.folderSelection?.enabled || value === null) return undefined;
+    if (typeof value === 'string') return resolveAllowedRememberedWorkdir(value);
+    const sessions = [...(conversationController?.sessions ?? [])]
+      .filter(session => !session.origin && typeof session.workdir === 'string' && session.workdir)
+      .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0));
+    for (const session of sessions) {
+      const resolved = await resolveAllowedRememberedWorkdir(session.workdir);
+      if (resolved) return resolved;
+    }
+    return undefined;
+  };
+  const syncRememberedWorkdir = async (notify = false): Promise<boolean> => {
+    const epoch = ++rememberedWorkdirEpoch;
+    const resolved = await computeRememberedWorkdir(rememberedWorkdir);
+    if (epoch !== rememberedWorkdirEpoch) return false;
+    const changed = resolved !== resolvedRememberedWorkdir;
+    resolvedRememberedWorkdir = resolved;
+    if (changed && notify) broadcast();
+    return changed;
+  };
+  const updateRememberedWorkdir = async (next: string | null): Promise<void> => {
+    const epoch = ++rememberedWorkdirEpoch;
+    rememberedWorkdir = next;
+    const resolved = await computeRememberedWorkdir(next);
+    if (epoch !== rememberedWorkdirEpoch) return;
+    resolvedRememberedWorkdir = resolved;
+    if (storageReady && conversationHistory) {
+      pendingSave = conversationHistory.saveLastWorkdir(next);
+      await pendingSave;
+    }
+    broadcast();
+  };
   const remoteCredentialHost = options.remoteViewer?.credentialOperations?.length && project.projectType === 'bot' ? options.botCredentialHost : undefined;
   const credentialHost = remoteCredentialHost ?? (hostKind === 'studio' && options.host?.localBotCredentials === true && !options.host?.backgroundBotCredentials && !folderBot?.background && !projectOnline && project.projectType === 'bot'
     ? options.botCredentialHost : undefined);
@@ -252,6 +344,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const runtimeDirectory = path.join(activityDirectory, 'runtime');
   const botScope = { projectId: project.id, entryId: project.entryId };
   const runtimePersistence = options.runtimePersistence ?? createLocalRuntimePersistence({ directory: runtimeDirectory, botScope });
+  sharedRuntimeDirectory = runtimeDirectory;
+  sharedRuntimePersistence = runtimePersistence;
   const localBot = localBotManagement && project.projectType === 'bot';
   const artifactStore = localBot && descriptor.tools?.some(tool => tool.name === 'bot_files_publish') ? runtimePersistence.botArtifacts?.(botScope) : undefined;
   const settingsHost = hostKind === 'studio' && !projectOnline && !folderBot?.background && project.conversation?.engine === 'agent' && (localBot || !!credentialHost);
@@ -303,6 +397,14 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const navigationSequences = new Map<string, number>();
   const selections = new Map<string, string>();
   const clientIds = new WeakMap<ServerResponse, string>();
+  const incrementalClients = new WeakSet<ServerResponse>();
+  const publicSessionCache = new WeakMap<ConversationSession, {
+    revision: number; tokenKey: string; value: ConversationSession;
+    msgCount: number; lastMsg: unknown; draft: unknown; pinnedAt: unknown;
+    updatedAt: unknown; title: string; activeRunId: unknown; agent: unknown; queueCount: number;
+  }>();
+  let dirtySessionIds: Set<string> | undefined;
+  let dirtySessionFull = false;
   const blockedClients = new Set<ServerResponse>();
   const pendingStates = new Set<ServerResponse>();
   const conversationState = new ConversationState();
@@ -337,26 +439,81 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     return page;
   };
   const publicFile = (file: Attachment) => ({ ...file, previewUrl: `${options.mount?.basePath ?? ""}/api/file/${encodeURIComponent(file.id)}` });
-  const publicValue = (value: unknown): any => {
-    if (Array.isArray(value)) { return value.map(publicValue); }
+  const redactText = (text: string, secrets: readonly string[]): string => {
+    let result = text;
+    for (const secret of secrets) result = result.replaceAll(secret, '[redacted]');
+    return result;
+  };
+  const publicTransform = (raw: unknown, secrets: readonly string[], key = '', sanitize = true): any => {
+    const value = sanitize ? userSettingsJsonReplacer(key, raw) : raw;
+    if (typeof value === 'string') return secrets.length ? redactText(value, secrets) : value;
+    if (Array.isArray(value)) {
+      return value.map((entry, index) => {
+        if (sanitize && (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol')) return null;
+        return publicTransform(entry, secrets, String(index), sanitize);
+      });
+    }
     if (value && typeof value === 'object') {
+      if (sanitize && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+        return publicTransform((value as { toJSON(k: string): unknown }).toJSON(key), secrets, key, sanitize);
+      }
       const record = value as Record<string, unknown>;
-      if (typeof record.url === 'string' && /^\/(?:kanban|resource)(?:s|[-/])/.test(record.url) && options.mount) record.url = options.mount.basePath + record.url;
-      if (typeof record.id === 'string' && /^wf_[a-f0-9]{32}$/.test(record.id) && typeof record.mimeType === 'string') { return publicFile(record as unknown as Attachment); }
-      return Object.fromEntries(Object.entries(record).map(([name, entry]) => [name, publicValue(entry)]));
+      const out: Record<string, unknown> = {};
+      for (const [name, entry] of Object.entries(record)) {
+        if (sanitize && (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol')) continue;
+        let transformed = publicTransform(entry, secrets, name, sanitize);
+        if (name === 'url' && typeof transformed === 'string' && /^\/(?:kanban|resource)(?:s|[-/])/.test(transformed) && options.mount) {
+          transformed = options.mount.basePath + transformed;
+        }
+        out[name] = transformed;
+      }
+      if (typeof out.id === 'string' && /^wf_[a-f0-9]{32}$/.test(out.id) && typeof out.mimeType === 'string') {
+        return publicFile(out as unknown as Attachment);
+      }
+      return out;
     }
     return value;
   };
+  const publicValue = (value: unknown): any => publicTransform(value, [], '', false);
   // Preserve project-owned data keys; remove host credentials by their actual values.
-  const publicState = (value: unknown) => publicValue(redactProjectData(JSON.parse(JSON.stringify(value, userSettingsJsonReplacer)), [...sensitiveTokens], false));
+  const publicState = (value: unknown) => {
+    const secrets = [...sensitiveTokens].filter(Boolean);
+    return publicTransform(value, secrets);
+  };
+  const publicSessionWith = (session: ConversationSession, build: () => ConversationSession): ConversationSession => {
+    const secrets = [...sensitiveTokens].filter(Boolean);
+    const tokenKey = secrets.join('\0');
+    const revision = controller.sessionRevision(session);
+    const cached = publicSessionCache.get(session);
+    if (revision > 0 && cached && cached.revision === revision && cached.tokenKey === tokenKey
+      && cached.msgCount === session.messages.length && cached.lastMsg === session.messages.at(-1)
+      && cached.draft === session.draft && cached.pinnedAt === session.pinnedAt
+      && cached.updatedAt === session.updatedAt && cached.title === session.title
+      && cached.activeRunId === session.activeRunId && cached.agent === session.agent
+      && cached.queueCount === (session.queuedInputs?.length ?? 0)) {
+      return cached.value;
+    }
+    const value = publicTransform(build(), secrets) as ConversationSession;
+    if (revision > 0) {
+      publicSessionCache.set(session, {
+        revision, tokenKey, value,
+        msgCount: session.messages.length, lastMsg: session.messages.at(-1),
+        draft: session.draft, pinnedAt: session.pinnedAt, updatedAt: session.updatedAt,
+        title: session.title, activeRunId: session.activeRunId, agent: session.agent,
+        queueCount: session.queuedInputs?.length ?? 0,
+      });
+    }
+    return value;
+  };
+  const publicSession = (session: ConversationSession): ConversationSession => publicSessionWith(session, () => conversationState.session(session));
   const exportData = (value: unknown) => JSON.stringify(redactProjectData(value, [...sensitiveTokens], false), userSettingsJsonReplacer, 2);
   const exportSession = (session: ConversationSession) => exportData({ ...session, messages: session.messages.map(withoutModelRequest),
     ...(session.agentParameters && { agentParameters: { ...session.agentParameters, folderBotProfile: undefined } }) });
   const sharedState = () => {
     // LLM Bots have no Workflow diagram. Static call definitions can contain the authored system prompt.
-    const publicProject = project.conversation?.engine === 'llm' ? { ...project, definitions: undefined } : project;
-    const result = publicState({ type: 'state', serverInstanceId, runtimeStorage: { ready: storageReady, error: storageError }, aggregate: options.mount?.catalog(), project: publicProject, configurationError: configurations.error,
-    ...(isKanban ? { kanban: kanbanController!.state() } : isProject ? projectActions!.state() : { sessions: conversationState.sessions(controller.sessions) }),
+    const stateProject = project.conversation?.engine === 'llm' ? { ...publicProject(), definitions: undefined } : publicProject();
+    const result = publicState({ type: 'state', serverInstanceId, runtimeStorage: { ready: storageReady, error: storageError }, aggregate: options.mount?.catalog(), project: stateProject, configurationError: configurations.error,
+    ...(isKanban ? { kanban: kanbanController!.state() } : isProject ? projectActions!.state() : { localWorkingFolders }),
     account: platformUi || aiConnection ? { ...account, signInPending: browserLogin.busy || undefined, user: account.user && { userId: account.user.userId, email: account.user.email, displayName: account.user.displayName, avatarUrl: account.user.avatarUrl } } : undefined,
     authenticationRevision: authRevision, parameterRevision, resourceRevision: resources.revision, botCredentials: !!credentialHost,
     ...(settingsHost && { botSettings: settingsAvailable ? 'ready' : 'upgrade', botSettingsChildren: descriptor.runtime?.botSettingsChildVersion === 1 }),
@@ -366,7 +523,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       botMemoryDirectories: memoryScope && { ...memoryScope, selectable: !!memoryDirectories },
       botArtifactScope: { instance: !!folderBot, label: folderBot ? options.host?.localBotArtifactLabel || project.name : project.name } } : {}) });
     // Configuration values are user-owned JSON, including explicitly entered credentials.
-    return { ...result, configurations: configurations.state };
+    return { ...result, ...(!isKanban && !isProject ? { sessions: conversationState.sessions(controller.sessions, publicSessionWith) } : {}), configurations: configurations.state };
   };
   const clientState = (clientId?: string, pinnedId?: string) => {
     const selectedId = pinnedId ?? selections.get(clientId ?? '');
@@ -394,10 +551,23 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const base = shared ?? JSON.stringify(sharedState()).slice(0, -1);
     writeFrame(client, `data: ${base},${JSON.stringify(clientState(clientIds.get(client))).slice(1)}\n\n`);
   };
-  const broadcast = () => {
+  const writeSessionUpdate = (client: ServerResponse, base: string) => {
+    if (blockedClients.has(client)) { pendingStates.add(client); return; }
+    writeFrame(client, `data: ${base},${JSON.stringify(clientState(clientIds.get(client))).slice(1)}\n\n`);
+  };
+  const broadcast = (changedSessionId?: string) => {
+    if (typeof changedSessionId === 'string' && !dirtySessionFull && !isKanban && !isProject) {
+      (dirtySessionIds ??= new Set()).add(changedSessionId);
+    } else {
+      dirtySessionFull = true;
+      dirtySessionIds = undefined;
+    }
     if (broadcastTimer) { return; }
     broadcastTimer = setTimeout(() => {
       broadcastTimer = undefined;
+      const changedIds = dirtySessionFull ? undefined : dirtySessionIds;
+      dirtySessionIds = undefined;
+      dirtySessionFull = false;
       conversationRevision++;
       for (const listener of entryObservers) listener();
       if (ownership && conversationController) ownership.update(conversationController.executingIds,
@@ -408,9 +578,23 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (blockedClients.has(client)) { pendingStates.add(client); return false; }
         return !client.destroyed;
       });
-      if (writable.length) {
+      if (!writable.length) return;
+      const incremental = !isKanban && !isProject && changedIds && changedIds.size > 0
+        ? writable.filter(client => incrementalClients.has(client)) : [];
+      const full = incremental.length ? writable.filter(client => !incrementalClients.has(client)) : writable;
+      if (incremental.length) {
+        const updatedSessions = controller.sessions.filter(session =>
+          changedIds!.has(session.id) || !!session.agentOwnerId && changedIds!.has(session.agentOwnerId));
+        if (updatedSessions.length) {
+          const base = JSON.stringify({ type: 'session-update', serverInstanceId, sessions: updatedSessions.map(publicSession) }).slice(0, -1);
+          for (const client of incremental) writeSessionUpdate(client, base);
+        } else {
+          full.push(...incremental);
+        }
+      }
+      if (full.length) {
         const shared = JSON.stringify(sharedState()).slice(0, -1);
-        for (const client of writable) writeState(client, shared);
+        for (const client of full) writeState(client, shared);
       }
     }, 30);
   };
@@ -496,8 +680,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       return session;
     });
     for (const session of controller.sessions) if (!merged.some(item => item.id === session.id) && ownership!.owns(session.id)) merged.push(session);
-    if (!merged.length) return;
+    rememberedWorkdir = history.lastWorkdir;
+    if (!merged.length) { if (await syncRememberedWorkdir()) broadcast(); return; }
     controller.sessions.splice(0, controller.sessions.length, ...merged);
+    await syncRememberedWorkdir();
+    if (epoch !== storageEpoch) return;
     const reloaded = merged.filter(session => session !== local.get(session.id));
     controller.restoreAgentState(reloaded);
     if (!merged.some(session => session.id === controller.activeId)) controller.activeId = merged[0].id;
@@ -542,7 +729,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         // saved Agent state or isolate a fork owned by another window.
         const pending = ownership?.owns(session.id) && (sessionRunning(session) || session.agentCommands?.length
           || session.messages.some(message => !messageSettled(message) || message.recovering));
-        if (executing.has(session.id) || pending) await conversationController.stop(session);
+        if (executing.has(session.id) || pending) await conversationController.stop(session, undefined, { terminateWorker: true });
       }
     }
     if (projectController) { await projectController.stop('Workflow login changed.'); }
@@ -557,6 +744,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (epoch !== storageEpoch) return;
       if (history) {
         conversationController!.replace(history);
+        rememberedWorkdir = history.lastWorkdir;
+        await syncRememberedWorkdir();
+        if (epoch !== storageEpoch) return;
         // The local account directory is already fixed by the host. Remote
         // verification must not block local edits or reload over them later.
         storageIdentity = localStorageIdentity;
@@ -583,7 +773,13 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const history = await conversationHistory?.read();
       const runs = await workflowHistory?.read();
       if (epoch !== storageEpoch) return;
-      if (history) { saved = history; conversationController?.replace(history); }
+      if (history) {
+        saved = history;
+        conversationController?.replace(history);
+        rememberedWorkdir = history.lastWorkdir;
+        await syncRememberedWorkdir();
+        if (epoch !== storageEpoch) return;
+      }
       if (runs) projectController?.replace(runs, { observing: !!workflowAccess });
       storageIdentity = localStorageIdentity; storageReady = true; storageError = undefined;
     } catch (error) {
@@ -754,6 +950,23 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (!options.mount?.reloadProject) throw new Error(t('Project reload is unavailable.'));
       return [{ type: 'project-reloaded', entryId: await options.mount.reloadProject() }];
     }
+    if (message.type === 'conversation-open-folder') {
+      const unavailable = () => new Error(t('Unable to open the working folder.'));
+      if (!localWorkingFolders || pinnedId || typeof message.id !== 'string') throw unavailable();
+      await refreshHistory();
+      checkPage();
+      const directory = folderBot?.directory ?? conversationController?.sessions.find(session => session.id === message.id && !session.origin)?.workdir;
+      if (!directory || !path.isAbsolute(directory) || !(await stat(directory).catch(() => undefined))?.isDirectory()) throw unavailable();
+      checkPage();
+      const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+      const child = spawn(command, [directory], { detached: true, shell: false, stdio: 'ignore' });
+      await new Promise<void>((resolve, reject) => {
+        child.once('error', () => reject(unavailable()));
+        child.once('spawn', resolve);
+      });
+      child.unref();
+      return [];
+    }
     if (message.type === 'login' || message.type === 'cancel-login') {
       if (!projectOnline) throw new Error('Run workspace login, then start web with --online project.');
       if (hostManaged) { throw new Error(t('Manage this account through Studio.')); }
@@ -792,10 +1005,31 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (epoch !== authEpoch || revision !== authRevision) throw new Error('Account changed. Refresh AI models.');
       return [{ type: 'project-ai-catalog-result', requestId: message.requestId, value }];
     }
+    if (message.type === 'set-last-workdir') {
+      if (!project.conversation?.folderSelection?.enabled || options.remoteViewer || folderBot?.background || pinnedId) return [];
+      if (message.workdir !== null && (typeof message.workdir !== 'string' || !path.isAbsolute(message.workdir) || message.workdir.length > 4096)) {
+        throw new Error(t('Choose a valid folder.'));
+      }
+      if (message.workdir === null) {
+        await updateRememberedWorkdir(null);
+      } else {
+        const candidate = await realpath(message.workdir).catch(() => undefined);
+        if (!candidate || !(await stat(candidate).catch(() => undefined))?.isDirectory()) throw new Error(t('Choose a valid folder.'));
+        const matched = await matchWorkspaceOption(message.workdir, candidate);
+        const managed = matched ? undefined : (await isManagedWorkspaceFolder(candidate) ? candidate : undefined);
+        await updateRememberedWorkdir(matched ?? managed ?? message.workdir);
+      }
+      return [replyState(), { type: 'last-workdir-updated', projectUri: project.uri, requestId: message.requestId, workdir: resolvedRememberedWorkdir ?? null }];
+    }
     if (message.type === 'project-mention-files') {
       if (project.projectType !== 'bot' || typeof message.requestId !== 'string' || message.requestId.length > 256
         || typeof message.query !== 'string' || message.query.length > 256 || /[\0\r\n]/.test(message.query)) throw new Error('Invalid file reference search.');
-      return [{ type: 'project-mention-files-result', requestId: message.requestId, value: await projectMentionFiles(project, message.query) }];
+      const session = typeof message.sessionId === 'string'
+        ? conversationController?.sessions.find(item => !item.origin && item.id === message.sessionId)
+        : undefined;
+      const sessionWorkdir = session?.workdir
+        ?? (!session?.messages.length ? await resolveRegisteredConversationWorkdir(message.workdir) : undefined);
+      return [{ type: 'project-mention-files-result', requestId: message.requestId, value: await projectMentionFiles(project, message.query, sessionWorkdir) }];
     }
     if (message.type === 'project-skills') {
       if (typeof message.requestId !== 'string' || message.requestId.length > 256
@@ -1080,10 +1314,17 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (message.requestId !== undefined && (typeof message.requestId !== 'string' || !sessionIdPattern.test(message.requestId))) throw new Error('Invalid input identity.');
         if (message.editingQueueId !== undefined && typeof message.editingQueueId !== 'string') throw new Error('Invalid queued input identity.');
         const references = command ? [] : pathReferences(message.references);
+        const hadMessages = current.messages.length > 0;
+        const hadWorkdir = current.workdir;
+        const workdir = current.workdir ?? (current.messages.length ? undefined : await resolveConversationWorkdir(message.workdir));
         const configurationSelection=await configurations.selection();
         if(revision!==authRevision)throw new Error('Workflow login changed. Send the message again.');
-        await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(allowDelivery && { allowBotArtifactPublish: true }),
+        await controller.send({ text, params, states, entrypointId, attachments, configurationSelection, ...(workdir && { workdir }), ...(allowDelivery && { allowBotArtifactPublish: true }),
           ...(allowCredentials && credentialInput && { allowBotCredentialInput: true }), ...(references.length ? { references } : {}) }, current, !!command || message.preserveDraft === true, message.requestId, message.mode, message.editingQueueId);
+        if (project.conversation?.folderSelection?.enabled && !hadMessages && !hadWorkdir && !options.remoteViewer && !folderBot?.background && !pinnedId) {
+          if (workdir) await updateRememberedWorkdir(workdir);
+          else if (rememberedWorkdir !== null && (rememberedWorkdir !== undefined || resolvedRememberedWorkdir !== undefined)) await updateRememberedWorkdir(null);
+        }
         replies.push(replyState(), { type: command ? 'command-executed' : 'sent', ...(command ? { command: command.command } : {}), projectUri: project.uri, sessionId: current.id, requestId: message.requestId }); break;
       }
       case 'stop': {
@@ -1155,6 +1396,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           const previous = controller.sessions.map(session => session.id);
           await controller.remove(session.id);
           await Promise.all(previous.filter(id => !controller.sessions.some(session => session.id === id)).map(id => rm(path.join(storageDir, key, 'conversation-imports', path.basename(id)), { recursive: true, force: true })));
+          if (rememberedWorkdir === undefined) void syncRememberedWorkdir(true);
         }
         else if (message.action === 'export') { replies.push({ type: 'download', name: `conversation-${session.id}.json`, content: exportSession(session) }); }
         else { throw new Error(t('Invalid conversation action.')); }
@@ -1264,7 +1506,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
               const message = session?.messages.find(item => item.id === messageId && item.role === 'assistant');
               if (message && typeof messageId === 'string' && typeof target === 'string' && target.length <= 4096) {
                 const image = await readConversationImage(message, target, { projectDir, storageDir, projectData: localProjectDirectory(storageDir, project.id),
-                  workdir: folderBot?.directory ?? project.assistant?.workdir ?? options.workdir, files: runtimePersistence.botFiles?.(botScope) });
+                  workdir: session?.workdir ?? folderBot?.directory ?? project.assistant?.workdir ?? options.workdir, files: runtimePersistence.botFiles?.(botScope) });
                 if (image) {
                   response.writeHead(200, { 'Content-Type': image.mime, 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox" });
                   response.end(image.bytes); return;
@@ -1393,6 +1635,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           if (tracked) conversationPages.touch(clientId, url.searchParams.get('conversationPage') === '1' ? 'heartbeat' : 'socket');
           const disconnectKanban = kanbanController?.methods.connect(clientId);
           clientIds.set(response, clientId);
+          if (url.searchParams.get('incremental') === '1') incrementalClients.add(response);
           const heartbeat = setInterval(() => { if (!blockedClients.has(response)) writeFrame(response, 'event: heartbeat\ndata: {}\n\n'); }, 20_000);
           response.once('close', () => {
             clearInterval(heartbeat); clients.delete(response); blockedClients.delete(response); pendingStates.delete(response); disconnectKanban?.();
@@ -1809,7 +2052,14 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       await configurations.refresh().catch(() => undefined);
       broadcast();
     },
-    setHostResourceProjects: (value: string[]) => { resourceProjects = value; resources.clear(); },
+    setHostResourceProjects: (value: string[]) => {
+      resourceProjects = value;
+      resources.clear();
+      if (project.conversation?.folderSelection?.enabled) {
+        void syncRememberedWorkdir(true);
+        broadcast();
+      }
+    },
     setHostWebApps: async (value: Record<string, WebAppBinding>) => {
       webApps = value;
       await kanbanController?.setWebAppBinding(value[project.entryId]);

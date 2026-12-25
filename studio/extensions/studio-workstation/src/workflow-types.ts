@@ -90,8 +90,11 @@ export interface Project extends Parameters {
     footer?: ConversationFooterItem[];
     attachments?: { images?: boolean; videos?: boolean; files?: boolean };
     inputQueue?: { enabled?: boolean };
+    folderSelection?: { enabled: true; options?: ConversationWorkspaceOption[]; lastWorkdir?: string | null };
   };
 }
+
+export interface ConversationWorkspaceOption { id: string; name: string; path: string; managed?: true }
 
 export interface ConversationFooterItem {
   text?: string;
@@ -158,6 +161,7 @@ export interface Run {
   resolvedInputs?: ResolvedInput[];
   resumeAfterRequestId?: string;
   toolPermissionPolicies?: ToolPolicies;
+  workdir?: string;
 }
 
 export interface Runtime {
@@ -198,7 +202,7 @@ export interface ConversationMessage {
   timers?: TimerRecord[];
 }
 
-export interface ConversationQueuedInput { id: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; createdAt: number }
+export interface ConversationQueuedInput { id: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; workdir?: string; createdAt: number }
 
 export interface ConversationSession {
   id: string;
@@ -212,6 +216,7 @@ export interface ConversationSession {
   draft?: { text: string; attachments: Attachment[]; editingQueueId?: string };
   titleLocked?: boolean;
   activeRunId?: string;
+  workdir?: string;
 }
 
 export const projectTypeLabels: Record<ProjectKind, string> = {

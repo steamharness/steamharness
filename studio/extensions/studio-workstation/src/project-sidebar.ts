@@ -206,6 +206,14 @@ export class ProjectSidebar implements vscode.Disposable {
       for (const [id, provider] of this.providers) {
         if (!retained.has(id)) { this.mounts.get(id)?.close(); this.providers.delete(id); provider.dispose(); }
       }
+      const tabs = items.map(item => ({ id: tabId(item.id), viewId: this.builtin.get(item.id)?.viewId ?? viewId(item.id), title: item.title,
+        icon: item.id === 'assistant' ? projectTypeIcons.bot : item.builtin ? 'comment-discussion' : projectTypeIcons[item.type] }));
+      const signature = JSON.stringify(tabs);
+      if (signature !== this.visibleTabs) {
+        await vscode.commands.executeCommand('studio.internalSyncSidebarTabs', tabs);
+        this.visibleTabs = signature;
+      }
+      if (this.disposed) return;
       for (const item of items) {
         if (this.providers.has(item.id)) continue;
         const builtin = this.builtin.get(item.id);
@@ -217,13 +225,6 @@ export class ProjectSidebar implements vscode.Disposable {
             else if (saved) this.bindProject(view, saved);
           },
         }, { webviewOptions: { retainContextWhenHidden: true } }));
-      }
-      const tabs = items.map(item => ({ id: tabId(item.id), viewId: this.builtin.get(item.id)?.viewId ?? viewId(item.id), title: item.title,
-        icon: item.id === 'assistant' ? projectTypeIcons.bot : item.builtin ? 'comment-discussion' : projectTypeIcons[item.type] }));
-      const signature = JSON.stringify(tabs);
-      if (signature !== this.visibleTabs) {
-        await vscode.commands.executeCommand('studio.internalSyncSidebarTabs', tabs);
-        this.visibleTabs = signature;
       }
       this.change.fire();
     });

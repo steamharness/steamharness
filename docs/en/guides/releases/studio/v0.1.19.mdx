@@ -1,0 +1,32 @@
+---
+title: "Studio v0.1.19"
+---
+
+# Studio v0.1.19
+
+#### New Features
+
+- Added **HTML preview**. Opening a local `.html` or `.htm` link from CLI Web Markdown now shows Studio's HTML preview by default. You can also open the preview from the Explorer context menu or editor title bar, view the source or refresh, with a 10 MB file limit and rendering in a sandboxed iframe. {/* note: studio-html-preview */}
+- The library uses responsive card and list layouts with full paths in list view. It adds an update filter and count, shows installable Store update versions on project rows and details, and supports single or batch updates. {/* note: studio-project-library-updates */}
+- The sidebar has a Downloads entry for install, update, packaging and source operations with real byte progress, cancel, retry, install and open actions. Completed records stay isolated by account and can be cleared. {/* note: studio-downloads */}
+- Bot conversations can choose a working folder before the first message, and a desktop host can import an ordinary folder. The Workbench shows the folder name and path, opens it from the sidebar, title bar or conversation, and remembers the last folder for each project. {/* note: studio-bot-working-folders */}
+- Workbench Bot conversations and folders can open file previews, Trace and assistant tool instances in the right tools workspace, and open working folders from the title bar and sidebar. {/* note: studio-workbench-right-tools */}
+- The Bot Effort menu shows Persistent (24 h) for supported models, and model settings show and configure Persistent reasoning. System models require explicit server support, and APIs that lack the hosted `clock` tool explain the limitation. {/* note: studio-persistent-reasoning */}
+- Project permissions use a searchable dialog grouped by project name and directory, showing always-allowed and session counts with per-grant revocation. {/* note: studio-project-access-dialog */}
+- The New Project dialog now validates names and folders as you type, explains leading and trailing dots, path separators, reserved system names and the 120-character limit, previews the destination path, avoids premature errors, focuses the offending name or folder field for backend error codes, pauses validation during IME composition and submits on Enter. {/* note: studio-new-project-dialog-validation */}
+- Added the **Dev Server Workflow** example to New Project templates. It runs a bundled local web dev server without extra dependencies, accepts a port, custom command and working directory, streams logs while running and frees the port after stopping. {/* note: studio-workflow-dev-server-template */}
+
+#### Changed
+
+- Updated the **Vortex Core brand mark** on Studio's macOS, Windows and Linux app icons, tray icons and browser icons, plus the start page, Settings, the documentation site, Server sign-in and email, the Store and the official website. The macOS menu bar uses its matching monochrome silhouette. {/* note: studio-vortex-core-brand */}
+- Windows updates download in the background. During restart the installer shows progress and takes over, and Studio reopens with the current session only after the file swap succeeds. If the installer is unavailable or preparation fails, the workspace stays open. {/* note: studio-windows-update-restart */}
+- The installer bundles [Core v0.2.23](/en/guides/releases/core/v0.2.23/) and [CLI v0.2.23](/en/guides/releases/cli/v0.2.23/). {/* note: studio-bundled-runtime-0-2-23 */}
+
+#### Fixed
+
+- Switching history in the Workbench sidebar no longer jumps rows, selects text accidentally or loses focus. Running conversations stay mounted, recent conversations use one line, project rows omit redundant type labels, and the New Task and Import actions stay above the scrolling area. {/* note: studio-workbench-sidebar-fixes */}
+- Removing a Workbench project keeps its confirmation step and asks again only when the project is still running. Stopped projects no longer prompt again. {/* note: studio-workbench-remove-confirm */}
+- Conversation hover cards show the start time, end time or update time and duration, and running conversations update their duration live. {/* note: studio-workbench-hover-timing */}
+- During Store project updates the target session stays in its transition state and other running conversations are protected. Cancelling or failing returns to the original conversation without switching projects. {/* note: studio-store-install-transition */}
+- Shared history rows in Studio Workbench and CLI Web now show running Bot and Workflow indicators. {/* note: studio-shared-history-indicators */}
+- Fixed downloads and installs using the previous selection after an account or project switch, inaccurate byte progress, and completed records affected by another account. Transfers stay bound to the project and account that started them. {/* note: studio-transfer-account-scope */}

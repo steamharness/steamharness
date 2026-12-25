@@ -17,7 +17,7 @@ export interface TraceSnapshot {
   capturedAt?: number;
   running?: boolean; sessions?: TraceSession[]; activeId?: string;
   durable?: boolean; agents?: Record<string, TraceAgentSnapshot>;
-  runs?: TraceRunSummary[]; selectedId?: string; run?: TraceRun; occupiedRun?: TraceRun;
+  runs?: TraceRunSummary[]; selectedId?: string; run?: TraceRun; occupiedRun?: TraceRun; occupiedRuns?: TraceRun[];
   history?: { total: number; hasMore: boolean; query: string };
   errors?: { id: string; sessionId?: string; messageId?: string; runId?: string; message: string; timestamp?: number | string }[];
 }

@@ -1427,3 +1427,37 @@ for (const adapter of ["agent", "native"] as const) for (const failure of ["thro
     assert.equal(f.snapshot().turns.find(turn => turn.requestId === f.instance.requestId)?.status, "done");
   });
 }
+
+test("warm session stays reusable after cancelling a retrying first turn and settles snapshot on receipt", { timeout: 5000 }, async t => {
+  const f = session({ compaction: { enabled: false } });
+  let calls = 0;
+  const streamSimple = f.instance.models.streamSimple.bind(f.instance.models);
+  f.instance.models.streamSimple = (...args) => {
+    calls++;
+    if (calls === 1) {
+      throw Object.assign(new Error("Too many requests"), { status: 429, headers: new Headers({ "Retry-After": "60" }) });
+    }
+    return streamSimple(...args);
+  };
+  f.faux.setResponses([ai.fauxAssistantMessage("Recovered cleanly")]);
+  f.instance.requestId = "warm-cancel-retry";
+  const run = f.instance.prompt("First attempt");
+  t.after(async () => { f.lease.resolve(); await run; await f.instance.close(); });
+  await until(() => !!f.snapshot()?.records.some(record => record.kind === "project.retry"));
+  const started = Date.now();
+  const receipt = await f.instance.control({ type: "cancel", scope: "all", requestId: "stop-during-retry" });
+  const elapsed = Date.now() - started;
+  assert.equal(receipt.status, "accepted");
+  assert.ok(elapsed < 1000, `Expected cancel during retry to settle promptly, took ${elapsed}ms`);
+  assert.equal(calls, 1);
+  assert.equal(f.snapshot()?.foreground, false);
+  assert.deepEqual(f.snapshot()?.tasks, []);
+  const followUp = await f.instance.control({ type: "submit", requestId: "after-warm-cancel", prompt: "Second try", mode: "followUp" });
+  assert.equal(followUp.status, "accepted");
+  await until(() => f.snapshot()?.turns.some(turn => turn.requestId === "after-warm-cancel" && turn.status === "done"));
+  assert.equal(f.snapshot().turns.find(turn => turn.requestId === "after-warm-cancel")?.items.map(item => item.content).join(""), "Recovered cleanly");
+  assert.equal(f.instance.state.errorMessage, undefined);
+  f.lease.resolve();
+  await run;
+  assert.equal(f.instance.state.errorMessage, undefined);
+});

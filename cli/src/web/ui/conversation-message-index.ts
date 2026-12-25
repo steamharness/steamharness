@@ -48,6 +48,7 @@ export class ConversationMessageIndex {
       if (marker) { jump(marker.root); this.closePreview(); }
     });
     this.list.addEventListener('keydown', event => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.closePreview(); return; }
       const marker = this.markerFor(event.target);
       if (!marker || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;

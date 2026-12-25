@@ -481,6 +481,7 @@ const NODE_FACTORY_DEFAULT_NAMES = {
   createLLMNode: "llm",
   createLLMStreamNode: "llm-stream",
   createOutputNode: "output",
+  createProcessNode: "process",
   createQuestionClassifierNode: "question-classifier",
   createUserInputNode: "user-input",
   createTimerNode: "timer",

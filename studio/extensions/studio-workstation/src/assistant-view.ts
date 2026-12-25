@@ -28,6 +28,7 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
     private readonly openConversation: (project: Project, view: vscode.WebviewView, signal: AbortSignal) => Promise<AssistantConversation>,
     private readonly register = true, subscriptions: vscode.Disposable[] = context.subscriptions,
     registerView = register,
+    private readonly fixedFolder?: AssistantWorkspaceFolder,
   ) {
     subscriptions.push(this,
       ...(registerView ? [vscode.window.registerWebviewViewProvider('studio.developerAssistant', this, { webviewOptions: { retainContextWhenHidden: true } })] : []),
@@ -87,12 +88,14 @@ export class AssistantViewProvider implements vscode.WebviewViewProvider, vscode
   }
 
   private scope() {
-    const folders: AssistantWorkspaceFolder[] = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file')
-      .map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name }));
-    const active = vscode.window.activeTextEditor?.document.uri;
+    const folders: AssistantWorkspaceFolder[] = this.fixedFolder
+      ? [this.fixedFolder]
+      : (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file')
+        .map(folder => ({ uri: folder.uri.toString(), folderPath: folder.uri.fsPath, name: folder.name }));
+    const active = this.fixedFolder ? undefined : vscode.window.activeTextEditor?.document.uri;
     const activeFolder = active && vscode.workspace.getWorkspaceFolder(active);
     const previous = folders.find(folder => folder.uri === this.targetUri);
-    const target = (this.register ? undefined : previous) ?? folders.find(folder => folder.uri === activeFolder?.uri.toString()) ?? previous ?? folders[0];
+    const target = this.fixedFolder ?? (this.register ? undefined : previous) ?? folders.find(folder => folder.uri === activeFolder?.uri.toString()) ?? previous ?? folders[0];
     const available = this.runtime.available, trusted = vscode.workspace.isTrusted;
     return { key: JSON.stringify([available, trusted, target?.uri, folders]), target, folders, available, trusted };
   }

@@ -12,9 +12,10 @@ const { startWebServer } = await import('../../cli/src/web/server.ts');
 const { projectFrameHtml } = await import('../extensions/studio-workstation/src/workflow-webview.ts');
 
 const directory = await mkdtemp(path.join(os.tmpdir(), 'studio-keyboard-ui-'));
+const projectDir = path.join(directory, 'project');
 const previousAuth = process.env.STEAMHARNESS_CLI_AUTH_DIR;
 process.env.STEAMHARNESS_CLI_AUTH_DIR = path.join(directory, 'auth');
-const entries = ['workflow', 'bot', 'kanban'].map(type => ({ entryId: type, type, name: type, root: type, entry: type === 'kanban' ? 'index.html' : 'index.ts', configuration: 'configuration.json' }));
+const entries = ['workflow', 'bot', 'kanban'].map(type => ({ entryId: type, type, name: type, root: type, entry: type === 'kanban' ? 'kanban/index.html' : 'index.ts', configuration: 'configuration.json' }));
 const id = randomUUID();
 let app, browser;
 const errors = [];
@@ -22,18 +23,19 @@ const shell = createServer((request, response) => {
   const entryId = new URL(request.url, 'http://localhost').pathname.slice(1);
   const bootstrap = `<script nonce="keyboard">window.studioKeys=[];window.acquireVsCodeApi=()=>({getState:()=>({}),setState(){},postMessage(){}});for(const type of ['keydown','keyup'])addEventListener(type,event=>window.studioKeys.push({type:event.type,key:event.key,code:event.code,ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey,keyCode:event.keyCode}));</script>`;
   response.setHeader('Content-Type', 'text/html');
-  response.end(projectFrameHtml(app.entryUrl(entryId), entryId, directory, 'light', 'keyboard').replace('</head>', `${bootstrap}</head>`));
+  response.end(projectFrameHtml(app.entryUrl(entryId), entryId, projectDir, 'light', 'keyboard').replace('</head>', `${bootstrap}</head>`));
 });
 try {
-  await writeProjectFixture(path.join(directory, 'package.json'), JSON.stringify({ id, name: 'Keyboard regression', version: '0.1.0', entries, defaultEntry: 'conversation' }));
+  await mkdir(projectDir, { recursive: true });
+  await writeProjectFixture(path.join(projectDir, 'package.json'), JSON.stringify({ id, name: 'Keyboard regression', version: '0.1.0', entries, defaultEntry: 'bot' }));
   for (const entry of entries) {
-    await mkdir(path.join(directory, entry.root), { recursive: true });
-    await writeFile(path.join(directory, entry.root, entry.entry), entry.type === 'kanban' ? '<!doctype html><title>Board</title><input id="board-input"><button id="board-action">Board</button>' : 'export {};');
-    await writeFile(path.join(directory, entry.root, 'configuration.json'), JSON.stringify({ version: 1, fields: [] }));
+    await mkdir(path.join(projectDir, entry.root), { recursive: true });
+    await writeFile(entry.type === 'kanban' ? path.join(projectDir, entry.entry) : path.join(projectDir, entry.root, entry.entry), entry.type === 'kanban' ? '<!doctype html><title>Board</title><input id="board-input"><button id="board-action">Board</button>' : 'export {};');
+    await writeFile(path.join(projectDir, entry.root, 'configuration.json'), JSON.stringify({ version: 1, fields: [] }));
   }
-  const projects = entries.map(entry => ({ id, name: entry.name, aggregateName: 'Keyboard regression', entries, entryId: entry.entryId, defaultEntry: 'conversation', entryRoot: path.join(directory, entry.root), folderPath: directory, uri: '', projectType: entry.type, fields: [], entrypoints: entry.type === 'workflow' ? [{ id: 'main', title: 'Main', fields: [] }] : [] }));
+  const projects = entries.map(entry => ({ id, name: entry.name, aggregateName: 'Keyboard regression', entries, entryId: entry.entryId, defaultEntry: 'bot', entryRoot: path.join(projectDir, entry.root), folderPath: projectDir, uri: '', projectType: entry.type, fields: [], entrypoints: entry.type === 'workflow' ? [{ id: 'main', title: 'Main', fields: [] }] : [] }));
   const runtime = { available: true, inspect: async () => ({ projects, errors: [] }), resolveParams: async () => ({}), run: async () => ({ status: 'success' }), cancel() {}, dispose() {}, uploadFiles: async () => [], readFile() {}, deleteFiles() {}, readResource() {}, cancelConversation() {}, deleteConversation() {} };
-  app = await startWebServer({ projectDir: directory, dataDir: path.join(directory, 'history'), runtime, host: { surface: 'editor' } });
+  app = await startWebServer({ projectDir, dataDir: path.join(directory, 'history'), runtime, host: { surface: 'editor' } });
   await new Promise(resolve => shell.listen(0, '127.0.0.1', resolve));
   browser = await chromium.launch({ channel: process.env.STEAMHARNESS_UI_BROWSER ?? 'chrome', headless: true });
   const page = await browser.newPage(); page.setDefaultTimeout(10_000); page.on('pageerror', error => errors.push(error.message));
@@ -57,6 +59,15 @@ try {
     // A modifier key itself is forwarded too; check the requested key below.
     await target.press('Control+p');
     await page.waitForFunction(() => window.studioKeys.some(event => event.type === 'keydown' && event.key === 'p' && event.ctrlKey && event.keyCode === 80));
+    await page.evaluate(() => { window.studioKeys = []; });
+    await target.press('Control+Meta+f');
+    await page.waitForFunction(() => window.studioKeys.some(event => event.type === 'keydown' && event.key.toLowerCase() === 'f' && event.ctrlKey && event.metaKey));
+    if (entry.type !== 'kanban') {
+      assert.equal(await project.locator('.content-search').isVisible(), false, `${entry.type}: Ctrl+Cmd+F must not open content search`);
+      await target.press('Meta+Shift+f');
+      await target.press('Meta+Alt+f');
+      assert.equal(await project.locator('.content-search').isVisible(), false, `${entry.type}: modified Cmd+F must not open content search`);
+    }
     await page.evaluate(() => { window.studioKeys = []; });
     await press(target, 'F1', 1);
     if (entry.type !== 'workflow') {

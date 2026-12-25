@@ -370,7 +370,7 @@ function initialize(): void {
         button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-controls', sessionMenu.id); button.setAttribute('aria-expanded', 'false');
         button.addEventListener('contextmenu', (event) => { event.preventDefault(); openSessionMenu(entry.id, event.currentTarget as HTMLButtonElement, event); });
         button.addEventListener('keydown', (event) => {
-          if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') {
+          if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.key === 'ContextMenu' && !event.shiftKey || event.shiftKey && event.key === 'F10')) {
             event.preventDefault(); openSessionMenu(entry.id, event.currentTarget as HTMLButtonElement);
           }
         });
@@ -788,11 +788,15 @@ function initialize(): void {
   transcript.addEventListener('scroll', updateLatest, { passive: true });
   latest.addEventListener('click', () => { transcript.scrollTop = transcript.scrollHeight; updateLatest(); });
   window.addEventListener('resize', () => { closeSessionMenu(); sizeComposer(); updateLatest(); positionHistory(); });
+  const isFindShortcut = (event: KeyboardEvent) => !event.isComposing && event.ctrlKey !== event.metaKey && !event.altKey && !event.shiftKey
+    && !(/mac/i.test(navigator.platform || navigator.userAgent || '') && !event.metaKey) && event.key.toLowerCase() === 'f';
+  const isPlainEscape = (event: KeyboardEvent) => event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
   document.addEventListener('keydown', (event) => {
     if (sessionMenu.matches(':popover-open')) {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSessionMenu(true); }
+      if (event.ctrlKey || event.metaKey || event.altKey) { return; }
+      if (event.key === 'Escape' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); closeSessionMenu(true); }
       else if (event.key === 'Tab') { closeSessionMenu(true); }
-      else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      else if (!event.shiftKey && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
         event.preventDefault();
         const index = sessionActions.indexOf(document.activeElement as HTMLButtonElement);
         focusSessionAction(event.key === 'Home' ? 0 : event.key === 'End' ? sessionActions.length - 1
@@ -801,12 +805,12 @@ function initialize(): void {
       return;
     }
     if (historyPopover.matches(':popover-open')) {
-      if (event.key === 'Escape') { event.preventDefault(); closeHistory(true); }
-      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); allHistorySearch.focus(); }
+      if (isPlainEscape(event)) { event.preventDefault(); closeHistory(true); }
+      else if (isFindShortcut(event)) { event.preventDefault(); allHistorySearch.focus(); }
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !dialogs.open) { event.preventDefault(); contentSearch.open(); }
-    if (event.key === 'Escape') { contentSearch.close(); if (panelOpen && narrow.matches && !dialogs.open) { showMenu(false); } }
+    if (isFindShortcut(event) && !dialogs.open) { event.preventDefault(); contentSearch.open(); }
+    if (isPlainEscape(event)) { contentSearch.close(); if (panelOpen && narrow.matches && !dialogs.open) { showMenu(false); } }
   });
   textarea.addEventListener('paste', (event) => {
     const files = Array.from(event.clipboardData?.files ?? []); if (files.length) { event.preventDefault(); void uploadFiles(files); }

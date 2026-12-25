@@ -183,7 +183,8 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
   };
   addEventListener('pagehide', () => clipboard.dispose());
   addEventListener('keydown', event => {
-    if (!editHost || event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) { return; }
+    const mac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '');
+    if (!editHost || event.defaultPrevented || event.isComposing || event.ctrlKey === event.metaKey || (mac && !event.metaKey) || event.altKey || event.shiftKey) { return; }
     if (event.key.toLowerCase() === 'c') {
       const text = selectedText(event.target instanceof Element ? event.target : document.activeElement);
       if (text) { event.preventDefault(); event.stopPropagation(); contextText = undefined; contextInput = undefined; void copyText(text); }
@@ -510,6 +511,21 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
       }
       if (message.type === 'open-project-upload') {
         if (projectSetupHost) window.parent.postMessage({ type: 'workflow-project-upload', version: 1 }, '*');
+        return;
+      }
+      if (message.type === 'select-workspace-folder') {
+        if (pathPickerHost) {
+          window.parent.postMessage({ type: 'workflow-workspace-folder', version: 1, requestId: message.requestId }, '*');
+        } else {
+          emit({ type: 'error', requestType: 'select-workspace-folder', projectUri: message.projectUri, sessionId: message.sessionId,
+            message: t('Choose a working folder from Studio or an available workspace list.') });
+        }
+        return;
+      }
+      if (message.type === 'select-workspace-new-project') {
+        if (pathPickerHost) window.parent.postMessage({ type: 'workflow-new-project', version: 1 }, '*');
+        else emit({ type: 'error', requestType: 'select-workspace-new-project', projectUri: message.projectUri, sessionId: message.sessionId,
+          message: t('Create a new project from Studio.') });
         return;
       }
       if (message.type === 'file-icons') {

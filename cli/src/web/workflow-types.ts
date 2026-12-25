@@ -127,11 +127,19 @@ export interface Project extends Parameters {
         params: ParamValues;
       }[];
     };
+    folderSelection?: { enabled: true; options?: ConversationWorkspaceOption[]; lastWorkdir?: string | null };
     attachments?: { images?: boolean; videos?: boolean; files?: boolean };
     inputQueue?: { enabled?: boolean };
     recovery?: { enabled: true; startup?: "automatic" | "manual" };
     durable?: { enabled: true };
   };
+}
+
+export interface ConversationWorkspaceOption {
+  id: string;
+  name: string;
+  path: string;
+  managed?: true;
 }
 
 export interface ConversationCommandDefinition {
@@ -240,6 +248,8 @@ export interface Run {
   botCredentialUseOperations?: readonly import('steamharness').BotCredentialUseOperation[];
   botCredentialScopedOperations?: readonly import('steamharness').BotCredentialUseOperation[];
   folderBotProfile?: import('steamharness').FolderBotProfile;
+  /** Host-resolved execution directory for a folder-selection session. */
+  workdir?: string;
 }
 
 export interface Runtime {
@@ -312,12 +322,14 @@ export interface ConversationMessage {
   timers?: TimerRecord[];
 }
 
-export interface ConversationQueuedInput { entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; createdAt: number }
+export interface ConversationQueuedInput { entrySubmission?: { params: ParamValues; fileKeys?: string[] }; configurationSelection?: Run['configurationSelection']; configurationPending?: boolean; hostQueued?: boolean; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; id: string; requestId?: string; text: string; params: ParamValues; states?: Record<string, ParamState>; entrypointId?: string; attachments: Attachment[]; references?: PathReference[]; workdir?: string; createdAt: number }
 
 export interface ConversationSession {
   origin?: 'host';
   engine?: NonNullable<Project['conversation']>['engine'];
   agentParameters?: { userSettings?: import('steamharness').UserSettings; folderBotProfile?: Run['folderBotProfile']; allowBotArtifactPublish?: true; allowBotCredentialInput?: true; configurationRevision?: number; configurationSelection?: Run['configurationSelection']; args: string[]; entrypointId?: string; policies: unknown };
+  /** Fixed after the first message when folder selection is enabled. */
+  workdir?: string;
   agent?: AgentSessionSnapshot;
   agentOwnerId?: string;
   agentConversationId?: number;
@@ -504,7 +516,19 @@ export function applyOutputChunk(items: OutputItem[], value: unknown): void {
         Object.assign(item, patch);
         if (metadata !== undefined) { item.metadata = { ...item.metadata, ...metadata }; }
       }
-      if (typeof chunk.delta === 'string') { item.content = `${typeof item.content === 'string' ? item.content : ''}${chunk.delta}`; }
+      if (typeof chunk.delta === 'string') {
+        const combined = `${typeof item.content === 'string' ? item.content : ''}${chunk.delta}`;
+        const maxLength = item.metadata?.maxContentLength;
+        if (typeof maxLength === 'number' && Number.isSafeInteger(maxLength) && maxLength > 0 && combined.length > maxLength) {
+          const start = combined.length - maxLength;
+          const newline = combined.indexOf('\n', start);
+          item.content = newline >= start && newline - start <= Math.min(2048, Math.floor(maxLength / 4))
+            ? combined.slice(newline + 1)
+            : combined.slice(start);
+        } else {
+          item.content = combined;
+        }
+      }
       else if (Array.isArray(item.content) && Array.isArray(chunk.delta)) { item.content = [...item.content, ...chunk.delta]; }
       else if (item.content !== null && typeof item.content === 'object' && chunk.delta !== null && typeof chunk.delta === 'object') {
         item.content = { ...item.content, ...chunk.delta };

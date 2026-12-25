@@ -1,0 +1,17 @@
+---
+title: "Core v0.2.23"
+---
+
+# Core v0.2.23
+
+#### 新增
+
+- Agent 和 LLM Bot 支持持续推理（Persistent），使用 OpenAI Responses 的 GPT-6.3 Astra 时可设置 `effort: "persistent"`，同一任务在多次工具调用、重试和恢复间共用最长 24 小时的期限，账号和网关需支持托管的 `clock` 工具，该模式目前为实验性功能。 {/* note: core-persistent-reasoning */}
+- 模型属性的 `thinkingLevelMap` 新增 `persistent` 档位，可为别名模型开启或关闭持续推理，系统模型还需要服务端明确声明支持。 {/* note: core-persistent-model-attributes */}
+- Bot 声明 `conversation.folderSelection: { enabled: true }` 后可在新会话首条消息前选择工作目录，选定目录固定到当前会话并作为执行工作目录，不改变 Bot 项目身份。 {/* note: core-conversation-folder-selection */}
+- 新增 `createProcessNode`，用于运行本地命令并实时流式输出 stdout 与 stderr；设置 `persistent: true` 可运行持续服务而不设实际耗时上限，支持在停止时清理整个进程树、识别本地 HTTP 地址、去除 ANSI 转义，并默认保留最近 200,000 个字符的滚动日志。 {/* note: core-process-node */}
+
+#### 修复
+
+- 启用本机 `bash` 工具时，Agent 和 LLM Bot 的系统提示词会写明执行机器的操作系统、CPU 架构和 Shell，配置 `session.environment` 后不再把本机信息当作远端环境。 {/* note: core-local-shell-prompt */}
+- 模型或接口不支持持续推理，或接口拒绝托管 `clock` 工具时，Core 会给出明确错误，不会自动改用其他推理档位重发请求。 {/* note: core-persistent-rejection */}

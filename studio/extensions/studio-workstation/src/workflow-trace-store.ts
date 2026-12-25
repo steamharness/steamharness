@@ -63,10 +63,12 @@ export class TraceStore {
             this.assistants.add(projectWindowKey(project));
             if (!this.selection.projectUri) { this.select(projectWindowKey(project)); }
           }
-          for (const run of [snapshot.run, snapshot.occupiedRun]) { if (run) { source.runs.set(run.id, run); } }
+          const activeRuns = [snapshot.run, snapshot.occupiedRun, ...(snapshot.occupiedRuns ?? [])].filter((run): run is TraceRun => !!run);
+          for (const run of activeRuns) { source.runs.set(run.id, run); }
+          const activeIds = new Set(activeRuns.map(run => run.id));
           const ids = new Set((snapshot.runs ?? []).map(run => run.id));
           if (snapshot.history && !snapshot.history.query && !snapshot.history.hasMore) {
-            for (const id of source.runs.keys()) { if (!ids.has(id) && id !== snapshot.run?.id && id !== snapshot.occupiedRun?.id) { source.runs.delete(id); } }
+            for (const id of source.runs.keys()) { if (!ids.has(id) && !activeIds.has(id)) { source.runs.delete(id); } }
           }
           const selectedId = this.selection.projectUri === projectWindowKey(project) ? this.selection.runId : undefined;
           if (selectedId && !source.runs.has(selectedId) && !source.requested.has(selectedId) && !source.failed.has(selectedId)) { this.request('run', selectedId); }

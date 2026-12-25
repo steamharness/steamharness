@@ -15,9 +15,13 @@ const chinese = JSON.parse(await readFile(new URL('../extensions/studio-workstat
 
 const source = ts.createSourceFile('workflow.ts', await readFile(new URL('../extensions/studio-workstation/src/workflow.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
 const initializers = new Map();
+let workspaceFolderHandler;
 function visit(node) {
   if (ts.isVariableDeclaration(node) && ['findProject', 'findWorkspace', 'currentProject', 'chromeFor', 'syncPanelChrome', 'projectSerializer', 'revealProject', 'createProjectPanel', 'trackProjectOpening', 'createWorkspace', 'openProject', 'openProjectWindow', 'openCard', 'refreshResources', 'resolveProjectTab'].includes(node.name.getText(source))) {
     initializers.set(node.name.getText(source), node.initializer.getText(source));
+  }
+  if (ts.isIfStatement(node) && node.expression.getText(source).startsWith("message?.type === 'workflow-workspace-folder'")) {
+    workspaceFolderHandler = node.getText(source);
   }
   ts.forEachChild(node, visit);
 }
@@ -31,6 +35,32 @@ function load(name, bindings = {}) {
     projectEntryCatalog, usesProjectIdentity: p => !p.assistant && !p.folderBot && !p.builtin, appearanceChanges: { event: () => ({ dispose() {} }) }, projectWindowKey: p => `${p.uri}#entry=${p.entryId}`, provider:{projects:[]},resourceProjectDirectories:async()=>[],context:{}, account: { platform: false }, ...bindings });
 }
 const revealProject = load('revealProject');
+
+test('importing the Bot working folder leaves the conversation open and returns the chosen path', async () => {
+  assert.ok(workspaceFolderHandler);
+  const code = ts.transpileModule(`(message => { ${workspaceFolderHandler} })`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const folder = { fsPath: '/projects/selected', toString: () => 'file:///projects/selected' };
+  const calledCommands = [], reply = Promise.withResolvers();
+  let refreshed = false;
+  const receive = runInNewContext(code, {
+    project: { projectType: 'bot' }, account: { workspace: () => ({ owner: 'test-owner' }) }, closed: false,
+    t: text => text, refreshResources: async () => { refreshed = true; },
+    vscode: {
+      window: { showOpenDialog: async () => [folder] },
+      commands: { executeCommand: async (...args) => { calledCommands.push(args); return true; } },
+    },
+    panel: { webview: { postMessage: message => reply.resolve(message.workspaceFolder) } },
+  });
+  receive({ type: 'workflow-workspace-folder', version: 1, requestId: 'folder-request' });
+  const result = await reply.promise;
+  assert.deepEqual(structuredClone(calledCommands), [
+    ['studio.internalEditWorkspaceHistory', 'test-owner', 'import', [folder.toString()]],
+    ['studio.internalAddToWorkbench', 'test-owner', folder.toString(), false],
+  ]);
+  assert.equal(result.requestId, 'folder-request');
+  assert.equal(result.path, folder.fsPath);
+  assert.equal(refreshed, true);
+});
 
 test('running conversations retain imported resources across rescans and reject late or cross-account updates', async () => {
   const owner = {}, updates = [], delayed = Promise.withResolvers();

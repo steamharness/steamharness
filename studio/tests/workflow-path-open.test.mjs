@@ -37,16 +37,18 @@ test('Bot previews use the resolved working directory, coordinates and attachmen
   const opened = [];
   const f = fixture({ basePath: '/bot', nativeFileManager: false, preview: async target => opened.push(target),
     stat: async uri => ({ type: 1, size: uri.path.includes('huge') ? 60 * 1024 * 1024 : 1024 }) });
-  for (const input of [{ path: 'src/app.ts', line: 42, column: 8 }, { path: './report.pdf', attachment: true }, { path: 'notes.md' },
-    { path: 'huge.pdf', attachment: true }, { path: 'command:bad' }, { path: 'file.ts', line: 0 }]) {
+  for (const input of [{ path: 'src/app.ts', line: 42, column: 8 }, { path: './report.pdf', attachment: true }, { path: 'pelican-bike.html' },
+    { path: 'pelican-bike.html', line: 12 }, { path: 'notes.md' }, { path: 'huge.pdf', attachment: true }, { path: 'command:bad' }, { path: 'file.ts', line: 0 }]) {
     f.binding.receive({ ...request(), ...input }); await tick();
   }
   assert.deepEqual(opened.map(p => [p.kind, p.uri.path, p.view, p.line, p.column]), [
     ['file', '/bot/src/app.ts', undefined, 42, 8], ['file', '/bot/report.pdf', 'studio.documentPreview', undefined, undefined],
+    ['file', '/bot/pelican-bike.html', 'studio.htmlPreview', undefined, undefined],
+    ['file', '/bot/pelican-bike.html', undefined, 12, undefined],
     ['file', '/bot/notes.md', undefined, undefined, undefined],
   ]);
-  assert.equal(f.replies[3].pathOpened.previewUnavailable, true);
-  assert.ok(f.replies.slice(4).every(reply => reply.pathOpened.error));
+  assert.equal(f.replies[5].pathOpened.previewUnavailable, true);
+  assert.ok(f.replies.slice(6).every(reply => reply.pathOpened.error));
   assert.deepEqual([f.commands, f.editors, f.external], [[], [], []]);
 });
 
@@ -79,18 +81,20 @@ test('validates editor coordinates and local paths even when a project base is a
   assert.equal(f.stats.length, 0); assert.equal(f.editors.length, 0); assert.equal(f.commands.length, 0);
 });
 
-test('opens document references with Studio previews and code references with the editor', async () => {
+test('opens document and HTML references with Studio previews and code references with the editor', async () => {
   const f = fixture();
-  for (const [index, name] of ['a b.DOCX', '报告.pdf', 'table.xlsx', 'slides.pptx', 'image.heic', 'formula.tex', 'main.ts', 'README.md'].entries()) {
+  for (const [index, name] of ['a b.DOCX', '报告.pdf', 'table.xlsx', 'slides.pptx', 'image.heic', 'pelican-bike.html', 'demo.HTM', 'formula.tex', 'main.ts', 'README.md'].entries()) {
     const message = request(name, `open-${index}`); assert.equal(f.binding.receive(message), true); await tick();
     const [command, uri, view] = f.commands.at(-1);
     assert.equal(uri.fsPath, message.path);
     if (index < 5) {
       assert.equal(command, 'vscode.openWith'); assert.equal(view, 'studio.documentPreview');
+    } else if (index < 7) {
+      assert.equal(command, 'vscode.openWith'); assert.equal(view, 'studio.htmlPreview');
     } else { assert.equal(command, 'vscode.open'); assert.equal(view, undefined); }
     assert.deepEqual(f.replies.at(-1), { type: 'workflow-host', pathOpened: { version: 1, requestId: message.requestId } });
   }
-  assert.equal(f.external.length, 0); assert.equal(f.stats.length, 8);
+  assert.equal(f.external.length, 0); assert.equal(f.stats.length, 10);
 });
 
 test('LaTeX links and attachments use the optional provider only while installed', async () => {
@@ -105,11 +109,13 @@ test('LaTeX links and attachments use the optional provider only while installed
 });
 
 test('clicking an attachment opens the matching preview or reveals the original in the system file manager', async () => {
-  const f = fixture({ stat: async uri => ({ type: 1, size: uri.path.includes('large') ? 51 * 1024 * 1024 : 128 }),
+  const f = fixture({ stat: async uri => ({ type: 1, size: uri.path.includes('large-html') ? 11 * 1024 * 1024 : uri.path.includes('large') ? 51 * 1024 * 1024 : 128 }),
     executeCommand: async (command, uri) => { if (command === 'vscode.openWith' && uri.path.includes('broken')) throw new Error('Cannot open editor'); } });
   for (const [name, command, editor] of [
     ['table.XLSX', 'vscode.openWith', 'studio.documentPreview'],
     ['report.pdf', 'vscode.openWith', 'studio.documentPreview'],
+    ['pelican-bike.html', 'vscode.openWith', 'studio.htmlPreview'],
+    ['large-html.html', 'revealFileInOS'],
     ['formula.tex', 'revealFileInOS'],
     ['archive.zip', 'revealFileInOS'],
     ['large.xlsx', 'revealFileInOS'],

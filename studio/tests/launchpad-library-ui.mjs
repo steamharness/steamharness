@@ -821,6 +821,7 @@ export async function checkLibraryExperience({ page, language, hasAccountService
     });
   }
   await detail.locator('.lp-detail-actions').getByRole('button',{name:t('Remove from Workbench','从工作台移除')}).click();
+  await page.locator('.lp-dialog[open]').getByRole('button',{name:t('Remove','移除'),exact:true}).click();
   await detail.locator('[data-key^="removeWorkbench:"]').waitFor({state:'detached'});
   await tab('library').click();
   assert.equal(await library.locator('.lp-recent .lp-library-card',{hasText:'Imported folder'}).count(),0);

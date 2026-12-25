@@ -27,7 +27,11 @@ export class TraceView {
     return {
       receive: (message: Record<string, any>) => {
         const open = binding.receive(message); this.schedule();
-        if (open) { void vscode.commands.executeCommand('studio.trace.focus'); }
+        if (open) {
+          void Promise.resolve(vscode.commands.executeCommand<boolean>('studio.internalOpenLaunchpadTrace', projectWindowKey(project)))
+            .then(handled => { if (!handled) { return vscode.commands.executeCommand('studio.trace.focus'); } return undefined; },
+              () => vscode.commands.executeCommand('studio.trace.focus'));
+        }
       },
       dispose: () => { binding.dispose(); this.publish(); },
     };

@@ -48,6 +48,7 @@ export class ParameterActions {
       if (this.active && !this.popup.contains(event.target as Node) && !this.active.button.contains(event.target as Node)) { this.close(); }
     });
     this.popup.addEventListener('keydown', (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) { return; }
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.close(true); return; }
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || this.active?.action.kind !== 'quick') { return; }
       const buttons = Array.from(this.popup.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled), [role=option]:not(:disabled)'))

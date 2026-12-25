@@ -133,8 +133,8 @@ export class HistoryList<Row extends RecordItem> {
       existing.delete(entry.id);
       button.classList.toggle('active', entry.id === active);
       button.setAttribute('aria-current', String(entry.id === active));
-      this.options.extra?.(button, entry);
       this.menu.renderRow(button, entry, this.options.status(entry));
+      this.options.extra?.(button, entry);
       placeHistoryRow(root, button, index);
     }
     for (const button of existing.values()) button.parentElement!.remove();

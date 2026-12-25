@@ -38,7 +38,7 @@ function request(input: BotPanelRequest, signal?: AbortSignal): Promise<Response
 window.addEventListener('pagehide', () => viewLifetime.abort(), { once: true });
 const close = () => { viewLifetime.abort(); host.postMessage({ type: 'close' }); };
 window.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !document.querySelector('dialog:modal')) {
+  if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.defaultPrevented && !event.isComposing && !document.querySelector('dialog:modal')) {
     event.preventDefault(); close();
   }
 });

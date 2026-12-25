@@ -146,4 +146,18 @@ it('provides immediate Retry feedback and confirms or retries a scoped stop whil
   expect(document.querySelector('.message-metadata')?.textContent).toContain('Stopped');
   expect(document.querySelector('.pending')).toBeNull();
   expect(feedback.textContent).toBe('Stop request accepted.');
+
+  // Warm durable cancel keeps activeRunId alive while settling tasks to empty.
+  const warmRunning = { ...restored, activeRunId: 'warm-run', agent: { ...restored.agent, ownerId: 'warm-owner', foreground: true,
+    tasks: [{ id: 77, conversationId: 1, kind: 'pi.generation', label: 'Model', status: 'running' as const, background: false, stopping: false, blockedOn: [] }] },
+    messages: [{ ...session.messages[0], status: 'running' as const }] };
+  await render([warmRunning], warmRunning.id, { serverInstanceId: 'restored', stateRevision: 5 });
+  send.click();
+  expect(send.disabled).toBe(true); expect(feedback.textContent).toBe('Stopping...');
+  const warmIdle = { ...warmRunning, agent: { ...warmRunning.agent, foreground: false, tasks: [] },
+    messages: [{ ...session.messages[0], status: 'aborted' as const }] };
+  emit({ type: 'state', project, sessions: [warmIdle], activeId: warmIdle.id, running: false, serverInstanceId: 'restored', stateRevision: 6 });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(send.getAttribute('aria-busy')).toBe('false');
+  expect(feedback.textContent).toBe('Stop request accepted.');
 });

@@ -66,7 +66,7 @@ export function bindStoreUpdate(): void {
     send(!install, install);
   };
   button.onkeydown = event => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing || event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     if (!event.repeat) button.click();
   };

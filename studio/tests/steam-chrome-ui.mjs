@@ -47,10 +47,12 @@ try {
       class Disposable { items = []; _register(item) { this.items.push(item); return item; } dispose() { for (const item of this.items.reverse()) item.dispose(); } }
       class DisposableStore extends Disposable { add(item) { return this._register(item); } clear() { this.dispose(); this.items = []; } }
       const $ = (selector, attributes, ...children) => { const [tag, ...classes] = selector.split('.'); const node = document.createElement(tag || 'div'); node.className = classes.join(' '); for (const [key, value] of Object.entries(attributes ?? {})) { if (key === 'hidden') node.hidden = value; else node.setAttribute(key, value); } node.append(...children); return node; };
+      const registered = new Map();
       const common = { $, icon: name => $(`span.codicon.codicon-${name}`, { 'aria-hidden': 'true' }), studioBotIcon: 'steamharness-bot',
         append: (parent, child) => parent.appendChild(child), getWindow: () => window, Emitter, Disposable, DisposableStore,
         addDisposableListener: (target, name, fn) => { target.addEventListener(name, fn); return { dispose: () => target.removeEventListener(name, fn) }; },
-        toDisposable: dispose => ({ dispose }), onDidChangeFullscreen: event, onDidChangeZoomLevel: event, CommandsRegistry: { registerCommand: event }, getDefaultHoverDelegate: () => ({}), Parts: { AUXILIARYBAR_PART: 'tools' }, studioLocaleStrings: { loadingProject: 'Loading project...', showTools: 'Show Tools', hideTools: 'Hide Tools' } };
+        toDisposable: dispose => ({ dispose }), onDidChangeFullscreen: event, onDidChangeZoomLevel: event, CommandsRegistry: { registerCommand: (id, fn) => { registered.set(id, fn); return { dispose() { registered.delete(id); } }; } }, getDefaultHoverDelegate: () => ({}), Parts: { AUXILIARYBAR_PART: 'tools' }, studioLocaleStrings: { loadingProject: 'Loading project...', showTools: 'Show Tools', hideTools: 'Hide Tools' } };
+      window.runNativeCommand = (id, ...args) => registered.get(id)?.({}, ...args);
       const module = { exports: {} }, require = () => new Proxy(common, { get: (values, key) => key in values ? values[key] : () => {} });
       new Function('module', 'exports', 'require', nativeCode)(module, module.exports, require);
       const native = module.exports, visibility = new Emitter(); let visible = false;
@@ -82,6 +84,67 @@ try {
     assert.equal(value.webIcon, '16px');
     assert.equal(value.nativeIcon, value.webIcon);
     if (release) assert.ok(Math.abs(value.logo - 20 * zoom) < 1, JSON.stringify(value));
+    if (release && zoom === 1) {
+      // Long release titles must truncate cleanly inside the dock and never cross the sidebar border or overlap the toolbar heading.
+      await page.evaluate(uri => {
+        const longName = 'Supervisor 科研助手与路线图';
+        window.runNativeCommand('studio.internalUpdateModeState', {
+          kind: 'project', releaseOnly: true, available: true, ready: true, projectUri: uri,
+          project: { name: longName, avatarUrl: document.querySelector('.studio-release-project-logo').getAttribute('src') },
+          labels: {},
+        });
+      }, 'file:///release');
+      await frame.evaluate(() => {
+        const app = document.querySelector('#app');
+        const menu = document.createElement('aside');
+        menu.id = 'project-menu';
+        menu.className = 'project-menu';
+        menu.innerHTML = '<div class="menu-heading"><span>对话列表</span></div>';
+        app.prepend(menu);
+        app.classList.add('menu-open');
+        document.querySelector('.project-title h1').textContent = '你好';
+      });
+      const checkClipped = async (expectedDockMax) => {
+        const bounds = await page.evaluate(() => {
+          const box = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { x: r.x, right: r.right, width: r.width }; };
+          const name = document.querySelector('.studio-release-project-name');
+          return { dock: box('.studio-steam-window-chrome'), caption: box('.studio-release-caption'), label: box('.studio-release-project-name'),
+            overflowing: name.scrollWidth > name.clientWidth };
+        });
+        const innerHeading = await frame.evaluate(() => {
+          const h1 = document.querySelector('.project-title h1').getBoundingClientRect();
+          const menu = document.querySelector('#project-menu').getBoundingClientRect();
+          return { headingLeft: h1.left, menuRight: menu.right };
+        });
+        assert.ok(bounds.dock.width <= expectedDockMax + 1, JSON.stringify(bounds));
+        assert.ok(bounds.caption.right <= bounds.dock.right + 0.5, JSON.stringify(bounds));
+        assert.ok(bounds.label.right <= bounds.dock.right + 0.5, JSON.stringify(bounds));
+        assert.ok(bounds.label.right < innerHeading.menuRight, JSON.stringify({ bounds, innerHeading }));
+        assert.ok(bounds.label.right < innerHeading.headingLeft, JSON.stringify({ bounds, innerHeading }));
+        assert.equal(bounds.overflowing, true, JSON.stringify(bounds));
+      };
+      // Legacy CLI (no menuWidth reported): stays inside 244px compact dock and sidebar border.
+      await checkClipped(244);
+      // Updated CLI reporting 264px sidebar width: expands cleanly to 263px and still truncates inside the sidebar border.
+      await page.evaluate(() => window.runNativeCommand('studio.internalProjectMenuWidth', 'file:///release', 264));
+      await page.waitForFunction(() => Math.round(document.querySelector('.studio-steam-window-chrome').getBoundingClientRect().width) === 263);
+      await checkClipped(263);
+      await page.screenshot({ path: path.join(proof, 'release-long-title.png') });
+      await frame.evaluate(() => {
+        document.querySelector('#app').classList.remove('menu-open');
+        document.querySelector('#project-menu')?.remove();
+        document.querySelector('.project-title h1').textContent = 'Agent';
+      });
+      await page.evaluate(() => window.runNativeCommand('studio.internalProjectMenuWidth', 'file:///release', 0));
+      await page.waitForFunction(() => Math.round(document.querySelector('.studio-steam-window-chrome').getBoundingClientRect().width) === 244);
+      const collapsedBounds = await page.evaluate(() => ({
+        dockRight: document.querySelector('.studio-steam-window-chrome').getBoundingClientRect().right,
+        labelRight: document.querySelector('.studio-release-project-name').getBoundingClientRect().right,
+      }));
+      const collapsedMenuLeft = await frame.evaluate(() => document.querySelector('#menu').getBoundingClientRect().left);
+      assert.ok(collapsedBounds.labelRight <= collapsedBounds.dockRight + 0.5, JSON.stringify(collapsedBounds));
+      assert.ok(collapsedBounds.labelRight <= collapsedMenuLeft + 0.5, JSON.stringify({ collapsedBounds, collapsedMenuLeft }));
+    }
     if (release && zoom === 1.5) await page.screenshot({ path: path.join(proof, 'after.png') });
     await frame.addStyleTag({ content: kanbanCss });
     await frame.evaluate(() => document.querySelector('#app').classList.add('kanban-app'));

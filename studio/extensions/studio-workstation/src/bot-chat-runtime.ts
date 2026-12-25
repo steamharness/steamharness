@@ -33,7 +33,7 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
   const searchable = new WeakMap<Scope, Map<string, ChatSearchTarget>>();
   const stillBound = async (source: BotChatSource) => {
     const binding = await readBinding(source, options, 'bot').catch(() => undefined);
-    return !!binding && binding !== 'untrusted' && binding.canonical === source.directory &&
+    return !!binding && binding !== 'untrusted' && binding.canonical === source.directory && binding.directory === source.workdir &&
       binding.instanceId === source.instanceId && binding.bot.projectId === source.projectId && binding.bot.entryId === source.entryId;
   };
   let pending: AbortController | undefined;
@@ -78,7 +78,7 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
           const binding = await readBinding(target, options, kind).catch(() => undefined);
           if (!binding || binding === 'untrusted') { blocked.push(target); return; }
           names.set(JSON.stringify([kind, binding.bot.projectId, binding.bot.entryId, binding.instanceId]), binding.name);
-          sources.push({ uri: target.uri, directory: binding.canonical, ...binding.bot, instanceId: binding.instanceId, kind: kind === 'workflow' ? 'workflow' : 'bot' });
+          sources.push({ uri: target.uri, directory: binding.canonical, ...(binding.directory ? { workdir: binding.directory } : {}), ...binding.bot, instanceId: binding.instanceId, kind: kind === 'workflow' ? 'workflow' : 'bot' });
         }));
       }
       sources.sort((a, b) => a.uri.localeCompare(b.uri) || a.entryId.localeCompare(b.entryId));
@@ -108,7 +108,12 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
         }
         searchable.set(scope, entries);
       }
-      return { groups: visible, blocked };
+      // Internal storage revisions are only used by archive filtering; strip them before returning
+      // so streaming writes that leave presentation fields unchanged do not thrash the sidebar.
+      const presented = visible.map(group => group.sessions
+        ? { ...group, sessions: group.sessions.map(({ revision: _, ...session }) => session) }
+        : group);
+      return { groups: presented, blocked };
     },
     async resolve(input, inspect, signal) {
       const scope = await captureScope();

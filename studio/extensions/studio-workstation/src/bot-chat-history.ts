@@ -6,17 +6,30 @@ import { directoryKey, readEntryActivity } from './library-activity';
 import { projectConversationId } from './workflow-webview';
 
 export interface BotChatSource {
-  uri: string; directory: string; projectId: string; entryId: string; instanceId?: string;
+  uri: string; directory: string; workdir?: string; projectId: string; entryId: string; instanceId?: string;
   kind?: 'bot' | 'workflow';
 }
 export interface ChatSummary {
   protected?: boolean; revision?: number;
   id: string; title: string; updatedAt: number; pinnedAt: number; im: boolean;
+  createdAt?: number; endedAt?: number; durationMs?: number; activeSince?: number; messageCount?: number;
   status?: 'waiting' | 'running' | 'background' | 'failed' | 'success' | 'aborted' | 'timed_out' | 'interrupted'; executingUri?: string;
+  workdir?: string;
 }
 
+const positiveTime = (value: unknown): number | undefined => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+
+const nonNegativeNumber = (value: unknown): number | undefined => {
+  if (value === null || value === undefined || value === '') return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+};
+
 export function compareWorkbenchHistory(a: ChatSummary, b: ChatSummary): number {
-  return b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt;
+  return b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id);
 }
 
 export function chatHistoryKey(source: BotChatSource): string {
@@ -115,6 +128,8 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
         const rows = workflow ? db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
           json_extract(record,'$.revision') AS revision, json_type(record,'$.state.submittingInput') AS submitting,
           json_extract(record,'$.state.pinnedAt') AS pinned, json_extract(record,'$.state.createdAt') AS created,
+          json_extract(record,'$.state.updatedAt') AS updated,
+          coalesce(json_extract(record,'$.state.durationMs'), json_extract(record,'$.state.report.durationMs')) AS durationMs,
           json_extract(record,'$.state.status') AS status, json_type(record,'$.state.pendingInput') AS pending
           FROM history WHERE kind='run' AND deleted=0 AND json_valid(record)`).all()
           : db.prepare(`SELECT key, json_extract(record,'$.state.title') AS title,
@@ -123,6 +138,13 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
            OR coalesce(json_array_length(record,'$.state.draft.references'),0)>0 OR coalesce(json_array_length(record,'$.queue'),0)>0
            OR coalesce(json_extract(record,'$.state.agent.backgroundCount'),0)>0 OR json_extract(record,'$.state.agentOwnerId') IS NOT NULL) AS protected, json_extract(record,'$.state.pinnedAt') AS pinned,
           json_extract(record,'$.state.updatedAt') AS updated, json_extract(record,'$.state.createdAt') AS created,
+          json_extract(record,'$.messages[0].value.createdAt') AS firstMessageAt,
+          json_extract(record,'$.messages[#-1].value.createdAt') AS lastMessageAt,
+          json_extract(record,'$.messages[#-1].value.durationMs') AS lastDurationMs,
+          json_array_length(record,'$.messages') AS messageCount,
+          (SELECT SUM(json_extract(m.value,'$.value.durationMs')) FROM json_each(record,'$.messages') AS m
+           WHERE json_type(m.value,'$.value.durationMs') IN ('integer','real') AND json_extract(m.value,'$.value.durationMs') >= 0) AS totalDurationMs,
+          json_extract(record,'$.state.workdir') AS workdir,
           json_extract(record,'$.messages[#-1].value.status') AS status,
           json_type(record,'$.messages[#-1].value.pendingInput') AS pending,
           json_extract(record,'$.state.agent.backgroundCount') AS background
@@ -136,11 +158,56 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
           // Stored 'running' alone can be left over from a closed process. Only a live lease proves activity.
           const terminal = row.status === 'failed' || workflow && (row.status === 'success' || row.status === 'aborted'
             || row.status === 'timed_out' || row.status === 'interrupted') ? row.status : undefined;
+          const status: ChatSummary['status'] = active?.waiting || row.pending === 'object' ? 'waiting'
+            : active ? Number(row.background) > 0 ? 'background' : 'running'
+            : terminal;
+          const isRunning = status === 'running' || status === 'waiting' || status === 'background';
+          const createdAt = positiveTime(row.created) ?? (workflow ? undefined : positiveTime(row.firstMessageAt));
+          const updated = positiveTime(row.updated);
+          const lastMessageAt = workflow ? undefined : positiveTime(row.lastMessageAt);
+          const lastDurationMs = workflow ? undefined : nonNegativeNumber(row.lastDurationMs);
+          const lastTurnEnd = lastMessageAt !== undefined ? lastMessageAt + (lastDurationMs ?? 0) : undefined;
+          const explicitDuration = workflow ? nonNegativeNumber(row.durationMs) : nonNegativeNumber(row.totalDurationMs);
+          let endedAt: number | undefined;
+          if (!isRunning) {
+            if (workflow) {
+              const fromDuration = createdAt !== undefined && explicitDuration !== undefined ? createdAt + explicitDuration : undefined;
+              if (updated !== undefined || fromDuration !== undefined) {
+                endedAt = Math.max(updated ?? 0, fromDuration ?? 0);
+              }
+            } else if (lastTurnEnd !== undefined) {
+              endedAt = Math.max(updated ?? 0, lastTurnEnd);
+            } else if (updated !== undefined && (createdAt === undefined || updated > createdAt)) {
+              endedAt = updated;
+            }
+            if (endedAt !== undefined && createdAt !== undefined && endedAt < createdAt) {
+              endedAt = createdAt;
+            }
+          }
+          const durationMs = explicitDuration !== undefined ? explicitDuration
+            : !isRunning && createdAt !== undefined && endedAt !== undefined && endedAt >= createdAt ? endedAt - createdAt
+            : undefined;
+          const activeSince = isRunning
+            ? (workflow ? createdAt ?? updated : lastMessageAt ?? updated ?? createdAt)
+            : undefined;
+          const messageCount = !workflow ? nonNegativeNumber(row.messageCount) : undefined;
+          const boundWorkdir = instanceId && typeof copies[0].workdir === 'string' && path.isAbsolute(copies[0].workdir)
+            ? copies[0].workdir : undefined;
+          const storedWorkdir = typeof row.workdir === 'string' && path.isAbsolute(row.workdir) ? row.workdir : undefined;
+          const workdir = boundWorkdir ?? (instanceId ? undefined : storedWorkdir);
+          // Workflow runs are individual executions ordered by start time so concurrent streaming logs
+          // never reorder them; endedAt and durationMs above still reflect row.updated.
+          const orderAt = workflow ? createdAt ?? updated ?? 0 : Number(row.updated || row.created) || 0;
           return [{ ...(row.revision ? { revision: Number(row.revision) } : {}),
-            ...(row.protected || workflow && (!terminal || row.submitting === 'object') ? { protected: true } : {}), id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
+            ...(row.protected || workflow && (!terminal || row.submitting === 'object') ? { protected: true } : {}), id: row.key, title: row.title.slice(0, 512), updatedAt: orderAt,
             pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,
-            status: active?.waiting || row.pending === 'object' ? 'waiting' : active ? Number(row.background) > 0 ? 'background' : 'running'
-              : terminal }];
+            ...(createdAt !== undefined ? { createdAt } : {}),
+            ...(endedAt !== undefined ? { endedAt } : {}),
+            ...(durationMs !== undefined ? { durationMs } : {}),
+            ...(activeSince !== undefined ? { activeSince } : {}),
+            ...(messageCount !== undefined && messageCount > 0 ? { messageCount } : {}),
+            ...(workdir ? { workdir } : {}),
+            status }];
         }).sort(compareWorkbenchHistory);
       });
       return { key, uris, projectId, entryId, sessions, revision };

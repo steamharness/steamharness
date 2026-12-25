@@ -109,6 +109,19 @@
             "filenamePattern": "*.svg"
           }
         ]
+      },
+      {
+        "viewType": "studio.htmlPreview",
+        "displayName": "%editor.htmlPreview%",
+        "priority": "option",
+        "selector": [
+          {
+            "filenamePattern": "*.html"
+          },
+          {
+            "filenamePattern": "*.htm"
+          }
+        ]
       }
     ],
     "authentication": [
@@ -332,6 +345,12 @@
         "title": "%command.refreshDocumentPreview%",
         "category": "Studio",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "studio.openHtmlSource",
+        "title": "%command.openHtmlSource%",
+        "category": "Studio",
+        "icon": "$(code)"
       },
       {
         "command": "studio.openFolder",
@@ -807,7 +826,7 @@
       "explorer/context": [
         {
           "command": "studio.openDocumentPreview",
-          "when": "!explorerResourceIsFolder && resourceExtname =~ /\\.(pdf|docx|pptx|xlsx|png|jpe?g|jfif|gif|webp|bmp|avif|svg|ico|heic|heif)$/i",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /\\.(pdf|docx|pptx|xlsx|html?|png|jpe?g|jfif|gif|webp|bmp|avif|svg|ico|heic|heif)$/i",
           "group": "navigation@2"
         }
       ],
@@ -958,7 +977,11 @@
         },
         {
           "command": "studio.refreshDocumentPreview",
-          "when": "activeCustomEditorId == studio.documentPreview"
+          "when": "activeCustomEditorId == studio.documentPreview || activeCustomEditorId == studio.htmlPreview"
+        },
+        {
+          "command": "studio.openHtmlSource",
+          "when": "activeCustomEditorId == studio.htmlPreview"
         },
         {
           "command": "studio.openProjectRelease",
@@ -985,8 +1008,18 @@
       ],
       "editor/title": [
         {
+          "command": "studio.openHtmlSource",
+          "when": "activeCustomEditorId == studio.htmlPreview",
+          "group": "navigation@0"
+        },
+        {
           "command": "studio.refreshDocumentPreview",
-          "when": "activeCustomEditorId == studio.documentPreview",
+          "when": "activeCustomEditorId == studio.documentPreview || activeCustomEditorId == studio.htmlPreview",
+          "group": "navigation@1"
+        },
+        {
+          "command": "studio.openDocumentPreview",
+          "when": "!activeCustomEditorId && (resourceExtname == .html || resourceExtname == .htm)",
           "group": "navigation@1"
         }
       ]

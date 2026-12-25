@@ -202,7 +202,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
               &&region.x+region.width<=width&&region.y+region.height<=Math.min(256,height));
             if(validSize&&validRegions){
               dragSurface={width,height,regions};drawLegacyStoreUpdate();
-              if(windowChrome.railHeight&&message.menuWidth!==undefined){
+              if(message.menuWidth!==undefined){
                 const menuWidth=Number.isInteger(message.menuWidth)&&message.menuWidth>=200&&message.menuWidth<=320&&width>680?message.menuWidth:0;
                 if(menuWidth!==lastMenuWidth){lastMenuWidth=menuWidth;vscode.postMessage({type:'workflow-window-menu',version:1,menuWidth});}
               }
@@ -250,7 +250,9 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
             const {type,version,target,requestId,files}=message;
             if(typeof target==='string'&&typeof requestId==='string'&&Array.isArray(files)&&files.length>0&&files.length<=32&&files.every(file=>file instanceof File))vscode.postMessage({type,version,target,requestId,files});
           }
-          else if(['workflow-open-entry','workflow-trace','workflow-clipboard','workflow-resource','workflow-reconnect','workflow-path-open','workflow-path-check','workflow-browser-open','workflow-user-settings','workflow-file-icons',...(${nativeDownload}?['workflow-download']:[]),...(${platform}?['workflow-server-project','workflow-account']:[]),...(${projectSetup}?['workflow-project-upload']:[])].includes(message?.type)&&message.version===1)vscode.postMessage(message.type==='workflow-project-upload'?{type:message.type,version:1}:message);
+          else if(message?.type==='select-workspace-folder'&&message.version===1&&typeof message.requestId==='string')vscode.postMessage({type:'workflow-workspace-folder',version:1,requestId:message.requestId});
+          else if(message?.type==='select-workspace-new-project'&&message.version===1)vscode.postMessage({type:'workflow-new-project',version:1});
+          else if(['workflow-open-entry','workflow-trace','workflow-clipboard','workflow-resource','workflow-reconnect','workflow-path-open','workflow-path-check','workflow-browser-open','workflow-user-settings','workflow-file-icons','workflow-workspace-folder',...(${nativeDownload}?['workflow-download']:[]),...(${platform}?['workflow-server-project','workflow-account']:[]),...(${projectSetup}?['workflow-project-upload']:[])].includes(message?.type)&&message.version===1)vscode.postMessage(message.type==='workflow-project-upload'?{type:message.type,version:1}:message);
           return;
         }
         if(event.data?.type==='studio-context-action'){

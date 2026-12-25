@@ -195,13 +195,13 @@ export class HistoryMenu<Row extends HistoryPin & { title: string }> {
   }
 
   private keydown(event: KeyboardEvent): void {
-    if (!this.open) return;
-    if (event.key === 'Escape' || event.key === 'Tab') {
+    if (!this.open || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Escape' && !event.shiftKey || event.key === 'Tab') {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
       this.close(true);
       return;
     }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    if (event.shiftKey || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const actions = this.availableActions();
     if (!actions.length) return;

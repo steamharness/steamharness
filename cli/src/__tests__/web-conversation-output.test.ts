@@ -503,3 +503,40 @@ it.each(['en', 'zh-CN'] as const)('labels the second resource action for a side 
   expect(button.getAttribute('aria-label')).toBe(button.title);button.click();expect(resource).toHaveBeenCalledWith(expect.objectContaining({kind:'project'}),'window');
   initI18n({preference:'en'});
 });
+
+it('updates process-log cards in place with live logs, clickable URLs, and stopped state on run abort', () => {
+  const root = document.createElement('div'); document.body.append(root);
+  const browser = vi.fn();
+  const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image() {}, resource() {}, browser }); outputs.push(output);
+  const item: OutputItem = {
+    id: 'dev-1',
+    title: 'Dev Server',
+    contentType: 'text',
+    collapsed: false,
+    content: '\u001b[32mStarting Vite...\u001b[0m\n',
+    metadata: { kind: 'process-log', command: 'npm run dev', status: 'running', persistent: true, urls: [] },
+  };
+  output.update({ role: 'assistant', status: 'running', content: '', items: [item] }, 'project', 'main', 'run-1', []);
+  const card = root.querySelector<HTMLElement>('.process-log-card')!;
+  expect(card).not.toBeNull();
+  expect(card.dataset.status).toBe('running');
+  expect(card.querySelector('.process-log-command')?.textContent).toBe('npm run dev');
+  expect(card.querySelector('.process-log-output')?.textContent).toBe('Starting Vite...\n');
+
+  const updated: OutputItem = {
+    ...item,
+    content: `${item.content}Local: http://localhost:5173/\n`,
+    metadata: { ...item.metadata, urls: ['http://localhost:5173/'] },
+  };
+  output.update({ role: 'assistant', status: 'running', content: '', items: [updated] }, 'project', 'main', 'run-1', []);
+  expect(root.querySelector('.process-log-card')).toBe(card);
+  expect(card.querySelector('.process-log-output')?.textContent).toContain('http://localhost:5173/');
+  const urlButton = card.querySelector<HTMLButtonElement>('.process-log-url')!;
+  expect(urlButton.textContent).toContain('http://localhost:5173/');
+  urlButton.click();
+  expect(browser).toHaveBeenCalledWith('http://localhost:5173/');
+
+  output.update({ role: 'assistant', status: 'aborted', content: '', items: [updated] }, 'project', 'main', 'run-1', []);
+  expect(root.querySelector('.process-log-card')).toBe(card);
+  expect(card.dataset.status).toBe('stopped');
+});

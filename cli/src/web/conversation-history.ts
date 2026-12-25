@@ -4,7 +4,7 @@ import { userSettingsJsonReplacer } from './user-settings';
 import type { ConversationSession } from './workflow-types';
 import type { ConversationOwnership } from './conversation-ownership';
 
-interface History { sessions?: ConversationSession[]; activeId?: string; selectionVersion?: number }
+interface History { sessions?: ConversationSession[]; activeId?: string; selectionVersion?: number; lastWorkdir?: string | null }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value, userSettingsJsonReplacer)).digest('hex');
 
 /** Memory projection of persisted history. Every changed session is fenced and versioned. */
@@ -33,17 +33,38 @@ export class ConversationHistory {
   }
   read(): Promise<History> { return this.enqueue(async () => {
     const history = await this.load();
-    const selection = (await this.backend().list('workflow')).find(record => record.key === 'conversation-selection');
+    const workflow = await this.backend().list('workflow');
+    const selection = workflow.find(record => record.key === 'conversation-selection');
     if (typeof selection?.state.activeId === 'string') { history.activeId = selection.state.activeId; history.selectionVersion = 1; }
+    const folder = workflow.find(record => record.key === 'conversation-folder-selection');
+    if (folder && (typeof folder.state.lastWorkdir === 'string' || folder.state.lastWorkdir === null)) history.lastWorkdir = folder.state.lastWorkdir;
     for (const session of history.sessions ?? []) this.versions.set(session.id, digest(session)); return history;
   }); }
   refresh(acquired: Set<string> = new Set()): Promise<History | undefined> {
     return this.enqueue(async () => {
-      const history = await this.load(), stamp = digest([...this.records.values()].map(record => [record.key, record.revision]));
+      const history = await this.load();
+      const folder = (await this.backend().list('workflow')).find(record => record.key === 'conversation-folder-selection');
+      if (folder && (typeof folder.state.lastWorkdir === 'string' || folder.state.lastWorkdir === null)) history.lastWorkdir = folder.state.lastWorkdir;
+      const stamp = digest([...[...this.records.values()].map(record => [record.key, record.revision]), ['conversation-folder-selection', folder?.revision ?? null]]);
       if (stamp === this.stamp && !acquired.size) return;
       this.stamp = stamp;
       for (const session of history.sessions ?? []) if (!this.ownership.owns(session.id) || acquired.has(this.ownership.scope(session.id))) this.versions.set(session.id, digest(session));
       return history;
+    });
+  }
+  saveLastWorkdir(lastWorkdir: string | null): Promise<void> {
+    const epoch = this.epoch;
+    return this.enqueue(async () => {
+      if (epoch !== this.epoch) return;
+      let lease;
+      try { lease = await this.backend().acquire('conversation-folder-selection'); }
+      catch (error) { if ((error as { code?: string }).code !== 'RUNTIME_STORAGE_OWNER_CONFLICT') throw error; }
+      if (lease) try {
+        const previous = (await this.backend().list('workflow')).find(record => record.key === 'conversation-folder-selection');
+        if (previous?.state.lastWorkdir !== lastWorkdir) {
+          await lease.write({ ...emptyRuntimeRecord('workflow', 'conversation-folder-selection'), revision: previous?.revision ?? 0, state: { lastWorkdir } });
+        }
+      } finally { await lease.close(); }
     });
   }
   save(sessions: ConversationSession[], _activeId: string): Promise<void> {

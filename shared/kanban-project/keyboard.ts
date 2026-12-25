@@ -20,8 +20,17 @@ export function installProjectKeyboardBridge(target: Window, enabled: () => bool
     const id = event.code || event.key;
     if (event.type === 'keyup' && !pressed.delete(id)) return;
     const key = event.key.toLowerCase();
+    const mac = /mac/i.test(target.navigator?.platform || target.navigator?.userAgent || '');
+    const letter = /^[a-z]$/.test(key) ? key : /^Key([A-Z])$/.exec(event.code)?.[1].toLowerCase();
+    // Preserve OS-managed shortcuts so the host OS/menu handles them without preventDefault().
+    if (mac && event.metaKey && (
+      !event.ctrlKey && !event.shiftKey && (event.altKey ? letter === 'h' : letter === 'h' || letter === 'm')
+      || !event.ctrlKey && !event.altKey && (event.code === 'Backquote' || event.key === '`' || event.key === '~')
+      || event.ctrlKey && !event.altKey && !event.shiftKey && (event.code === 'Space' || event.key === ' ')
+    )) return;
+    if (!mac && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === 'F4') return;
     // Native editing belongs to the focused document, including readonly selections.
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && (
+    if (event.ctrlKey !== event.metaKey && !event.altKey && (
       !event.shiftKey && ['a', 'c', 'x'].includes(key) || ['v', 'z'].includes(key)
       || key === 'y' && event.ctrlKey && !event.metaKey && !event.shiftKey
     )) return;

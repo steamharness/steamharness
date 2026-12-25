@@ -141,6 +141,7 @@ export class DurableAgent {
   private readonly approvedCalls = new Set<string>();
   private readonly searchStates = new Map<string, string>();
   private seeded = false;
+  private rootContextVersion?: string;
   private fatalFailure?: unknown;
   private failActive?: (error: unknown) => void;
   private removeStorageFailureListener?: () => void;
@@ -225,7 +226,7 @@ export class DurableAgent {
           retry: { enabled: true, allErrors: true, maxRetries: AGENT_PROVIDER_MAX_RETRIES,
             baseDelayMs: this.options.retryDelayMs ?? 500, maxAgentDelayMs: 8_000 },
           stream: { maxRetries: 0 }, get compaction() { return compactionPolicy(); },
-          progress: { partialIntervalMs: 50, outputIntervalMs: 100 },
+          progress: { partialIntervalMs: 120, outputIntervalMs: 150 },
           toolExecution: "sequential",
         },
       }, context);
@@ -233,8 +234,13 @@ export class DurableAgent {
       await this.resources.restore(this.harness, this.root.id, context);
       if (this.options.session) {
         this.session = new DurableAgentSession(this.harness, this.root, this.options.session,
-          async snapshot => {
-            await this.refresh();
+          async (snapshot, rootContextVersion) => {
+            if (rootContextVersion === undefined || rootContextVersion !== this.rootContextVersion) {
+              await this.refresh();
+              this.rootContextVersion = rootContextVersion;
+            } else if (this.root && this.harness) {
+              this.state.streamingMessage = (await this.harness.snapshot(LiveDoc, this.root.id, context))?.generation?.message as unknown as AssistantMessage | undefined;
+            }
             this.state.model = this.models.getModel(snapshot.configuration.provider, snapshot.configuration.model) ?? this.state.model;
             this.state.thinkingLevel = snapshot.configuration.effort;
             await this.emit({ type: "project_session", snapshot } as unknown as AgentEvent);
@@ -496,11 +502,13 @@ export class DurableAgent {
           return continuation === undefined ? undefined : { continue: continuation };
         },
         beforeRequest: async (request, api, requestContext) => {
+          requestContext.abortSignal?.throwIfAborted();
           const root = (await harness.conversation(api.conversationId, context))!;
           const logicalRequestId = this.session ? await this.session.requestIdFor(root.id) : requestId;
           const notifications = await root.commit(tx => deliverAgentNotifications(tx, root.id), context);
           await this.authorizeConfiguration(api, requestContext);
           await this.session?.authorizeChild(api.conversationId);
+          requestContext.abortSignal?.throwIfAborted();
           const history = await root.context(context);
           const last = [...history.entries].reverse().find(entry => entry.model?.[0]?.role === "assistant");
           const message = last?.model?.[0] as InterruptedMessage | undefined;
@@ -588,6 +596,7 @@ export class DurableAgent {
               await this.session?.authorizeChild(api.conversationId);
             }
           }
+          requestContext.abortSignal?.throwIfAborted();
           const compacted = await this.compactBeforeRequest(root, api, requestContext);
           const replaced = notifications || compacted || partials.length > 0;
           let messages = replaced ? (await root.context(context)).messages : request.messages;
@@ -716,7 +725,11 @@ export class DurableAgent {
         await this.refresh();
         await this.close();
       } else if (settled?.status === "unanswered") {
-        this.state.errorMessage = typeof settled.detail === "string" ? settled.detail : settled.reason;
+        // Keep a long-lived session worker reusable after an explicit cancel;
+        // a later turn or clean lease release must not inherit a stale abort error.
+        if (!this.options.sessionLease || settled.reason !== "aborted") {
+          this.state.errorMessage = typeof settled.detail === "string" ? settled.detail : settled.reason;
+        }
       }
       if (!parked && !resuming) {
         if (!run.end) await root.commit(async tx => { (await tx.doc(RunDoc, root.id, requestId, null)).end = Math.max(0, ...final.entries.map(entry => entry.id)); }, context);
@@ -1022,11 +1035,16 @@ export class DurableAgent {
         // Persist the response span with the transcript, before usage/storage
         // work and tool execution. Task lifetimes also include the tool round.
         message = { ...message, ...observed.hint, projectTiming: { startedAt, endedAt: Date.now() } } as AssistantMessage;
-        const usage = json(message.usage);
-        await this.root!.commit(async tx => {
-          (await tx.doc(RunDoc, this.root!.id, requestId, null)).usage[recordId] = usage;
-        }, context);
-        if (this.options.session) await this.emitUsage(recordId, usage);
+        const abortedWithoutUsage = args[2]?.signal?.aborted && message.stopReason === "aborted"
+          && !message.usage.totalTokens && !message.usage.input && !message.usage.output
+          && !message.usage.cacheRead && !message.usage.cacheWrite && !message.usage.reasoning;
+        if (!abortedWithoutUsage) {
+          const usage = json(message.usage);
+          await this.root!.commit(async tx => {
+            (await tx.doc(RunDoc, this.root!.id, requestId, null)).usage[recordId] = usage;
+          }, context);
+          if (this.options.session) await this.emitUsage(recordId, usage);
+        }
         if (message.stopReason === "error" || message.stopReason === "aborted") stream.push({ type: "error", reason: message.stopReason, error: message });
         else stream.push({ type: "done", reason: message.stopReason as "stop" | "length" | "toolUse" | "deferred", message });
         stream.end(message);
@@ -1182,7 +1200,9 @@ export class DurableAgent {
   private async observe(event: DurableEvent, cutoff: number): Promise<void> {
     // Nested calls live in the durable task tree; only transcript calls become main tool rows.
     if ("parentTaskId" in event && event.parentTaskId !== undefined) return;
-    await this.refresh();
+    if (event.type !== "message_start" && event.type !== "message_update" && event.type !== "tool_execution_update") {
+      await this.refresh();
+    }
     switch (event.type) {
       case "compaction_start":
         await this.projectCompaction(event.taskId, "start", event.reason !== "manual");

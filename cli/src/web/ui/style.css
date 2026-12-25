@@ -276,6 +276,25 @@ html:has(#app[data-conversation-presentation=composer]),body:has(#app[data-conve
 .plan-preview.clipped:not(:has(.current-match)) { mask-image: linear-gradient(black 62%, transparent); }
 .plan-card[aria-busy=true] .plan-preview { overflow-y: auto; cursor: text; mask-image: none; scrollbar-width: thin; }
 .plan-card[aria-busy=true] > header .icon-button { visibility: hidden; }
+.process-log-card { min-width: 0; margin-block: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--vscode-editor-background); overflow: hidden; }
+.process-log-card[hidden] { display: none; }
+.process-log-header { display: flex; align-items: center; gap: 8px; padding: 7px 10px 7px 12px; border-bottom: 1px solid var(--border); background: var(--vscode-sideBar-background); color: var(--muted); font-size: 12px; }
+.process-log-caption { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.process-log-icon { display: inline-flex; align-items: center; flex: none; }
+.process-log-card[data-status=running] .process-log-icon > .codicon { color: var(--focus); animation: spin 1s linear infinite; }
+.process-log-card[data-status=success] .process-log-icon > .codicon { color: var(--vscode-testing-iconPassed); }
+.process-log-card[data-status=failed] .process-log-icon > .codicon { color: var(--vscode-errorForeground); }
+.process-log-title { flex: 0 0 auto; max-width: 55%; font-weight: 500; color: var(--vscode-editor-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.process-log-command { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 4px; background: var(--subtle); font-family: var(--vscode-editor-font-family); font-size: 11px; color: var(--muted); }
+.process-log-status { flex: none; font-size: 11px; color: var(--muted); }
+.process-log-card[data-status=running] .process-log-status { color: var(--focus); }
+.process-log-urls { display: flex; flex-wrap: wrap; gap: 6px; padding: 7px 12px; border-bottom: 1px solid var(--border); background: var(--vscode-editor-background); }
+.process-log-urls[hidden] { display: none; }
+.process-log-url { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--subtle); color: var(--focus); font-size: 12px; cursor: pointer; }
+.process-log-url:hover { background: var(--hover); }
+.process-log-url > span:not(.codicon) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.process-log-output { margin: 0; padding: 12px 14px; background: var(--subtle); color: var(--vscode-editor-foreground); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 var(--vscode-editor-font-family); }
+.process-log-output.is-empty { color: var(--muted); }
 .plan-preview:has(.current-match) { max-height: none; }
 .plan-preview > article { display: flow-root; padding-block: 9px 16px; }
 .message-content.plan-markdown { font-size: 14px; line-height: 1.7; }
@@ -731,7 +750,7 @@ body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot
 #parameters > .parameter-feedback, #parameters > .error, .composer-footer { flex-shrink: 0; }
 #parameters > .error > .request-error-content { max-height: min(200px, 25vh); overflow: auto; }
 .parameter-login { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; padding: 6px 0; border: none; background: transparent; color: var(--vscode-textLink-foreground); font-size: 12px; }
-.composer { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--control-border); border-radius: 18px; background: var(--vscode-input-background); overflow: hidden; box-shadow: 0 2px 8px #00000008; }
+.composer { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--control-border); border-radius: 18px; background: var(--vscode-input-background); overflow: visible; box-shadow: 0 2px 8px #00000008; }
 .composer-body { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: auto; }
 .composer-body > .mention-input { min-height: 50px; }
 .composer-body > :not(#message):not(.mention-input) { flex-shrink: 0; }
@@ -739,6 +758,43 @@ body:is([data-account-host=true]:not([data-remote-viewer]), .studio-embedded-bot
 .composer:focus-within { border-color: color-mix(in srgb, var(--focus) 25%, var(--border)); }
 .composer-footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; min-width: 0; padding: 7px 14px 0; color: var(--muted); font-size: 12px; line-height: 1.5; user-select: text; }
 .composer-footer span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.composer-with-folder-selection { display: flex; flex-direction: column; align-items: stretch; gap: 0; min-width: 0; }
+.composer-with-folder-selection > .composer { position: relative; z-index: 1; min-width: 0; flex: none; }
+.composer { position: relative; }
+.folder-selection { position: relative; z-index: 2; display: flex; width: 100%; min-width: 0; padding: 0 18px; color: var(--vscode-input-foreground); font-size: 13px; }
+.folder-selection-bar { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 7px 10px 8px; margin-bottom: -1px; border: 1px solid color-mix(in srgb, var(--control-border) 55%, transparent); border-bottom: 0; border-radius: 14px 14px 0 0; background: color-mix(in srgb, var(--focus) 4%, var(--surface)); }
+.folder-selection-chip-group { display: inline-flex; align-items: center; min-width: 0; max-width: min(320px, 100%); height: 28px; border-radius: 8px; background: color-mix(in srgb, var(--focus) 7%, transparent); }
+.folder-selection-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; height: 100%; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--vscode-input-foreground); font: inherit; font-size: 12.5px; line-height: 1; cursor: pointer; }
+.folder-selection-chip-group:has(.folder-selection-clear:not([hidden])) .folder-selection-chip { padding-inline-end: 4px; border-start-end-radius: 0; border-end-end-radius: 0; }
+.folder-selection-chip:hover:not(:disabled), .folder-selection-chip[aria-expanded=true] { background: color-mix(in srgb, var(--focus) 6%, transparent); }
+.folder-selection-chip > .codicon { flex: none; font-size: 14px; }
+.folder-selection-chip > span:not(.codicon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-selection-chip:disabled { opacity: .55; cursor: default; }
+.folder-selection-clear { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; margin-inline: 0 3px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.folder-selection-clear[hidden] { display: none; }
+.folder-selection-clear:hover:not(:disabled), .folder-selection-clear:focus-visible { background: color-mix(in srgb, var(--focus) 10%, transparent); color: var(--vscode-input-foreground); }
+.folder-selection-clear > .codicon { font-size: 12px; }
+.folder-selection-clear:disabled { opacity: .55; cursor: default; }
+.folder-selection-popover { position: absolute; z-index: 20; left: 0; bottom: calc(100% + 6px); display: flex; flex-direction: column; width: min(248px, calc(100vw - 40px)); max-height: min(280px, calc(100vh - 24px)); overflow: hidden; padding: 5px; border: 1px solid var(--vscode-widget-border, var(--border)); border-radius: 10px; background: var(--vscode-menu-background, var(--vscode-editor-background)); box-shadow: 0 12px 32px rgb(0 0 0 / 12%), 0 2px 6px rgb(0 0 0 / 6%); }
+.folder-selection-search { display: flex; flex: none; align-items: center; gap: 6px; min-height: 30px; margin: 0 3px 3px; padding: 2px 5px 4px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent); color: var(--muted); }
+.folder-selection-search .codicon { flex: none; font-size: 14px; }
+.folder-selection-search input { width: 100%; min-width: 0; min-height: 24px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--vscode-input-foreground); font: inherit; font-size: 13px; }
+.folder-selection-list { display: flex; flex-direction: column; gap: 1px; min-height: 0; max-height: 176px; overflow: auto; padding: 1px 0; }
+.folder-selection-row, .folder-selection-action { display: flex; flex: none; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 3px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--vscode-menu-foreground, var(--vscode-foreground)); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
+.folder-selection-row:hover, .folder-selection-row:focus-visible, .folder-selection-row[data-active=true], .folder-selection-action:hover, .folder-selection-action:focus-visible { background: var(--vscode-list-hoverBackground, var(--hover)); }
+.folder-selection-row > .codicon, .folder-selection-action > .codicon { flex: none; font-size: 14px; color: var(--muted); }
+.folder-selection-row > .codicon:last-child:not(:first-child) { margin-left: auto; }
+.folder-selection-row span:not(.codicon), .folder-selection-action span:not(.codicon) { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-selection-empty { padding: 8px 6px; color: var(--muted); font-size: 12.5px; text-align: center; }
+.folder-selection-actions { display: flex; flex-direction: column; flex: none; gap: 1px; margin-top: 3px; padding-top: 3px; border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent); }
+.conversation-folder-action.icon-button { width: 23px; height: 24px; margin-inline-start: 5px; color: var(--muted); }
+.conversation-folder-action .codicon { font-size: 14px; }
+.conversation-opened-folder { display: flex; align-items: flex-start; gap: 7px; margin-block: 0 16px; color: var(--muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.conversation-opened-folder > .codicon { display: inline-flex; align-items: center; flex: none; block-size: 18px; }
+@media (max-width: 700px) {
+  .folder-selection { padding: 0 12px; }
+}
+
 .slash-menu {
   --menu-inset: 6px;
   position: fixed; z-index: 100; overflow-x: hidden;

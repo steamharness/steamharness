@@ -1,0 +1,104 @@
+diff --git a/src/vs/workbench/browser/studioLaunchpadBotChats.ts b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+index 7dc9adc1aa9d15b1041dbe83e45526a9fd3ea86d..3d158df753edff2d3b216940540d7f8dc6ecdd4c 100644
+--- a/src/vs/workbench/browser/studioLaunchpadBotChats.ts
++++ b/src/vs/workbench/browser/studioLaunchpadBotChats.ts
+@@ -145,6 +145,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 	private linked = new Set<string>();
+ 	private readonly projects = new Map<string, LaunchpadProject>();
+ 	readonly workspace: HTMLButtonElement;
++	readonly workingFolder: HTMLButtonElement;
+ 	readonly folderBot: HTMLButtonElement;
+ 	private folderBotsAvailable = false;
+ 	readonly currentName = button('', '', () => this.showCurrentMenu(), 'lp-current-project');
+@@ -211,6 +212,12 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		});
+ 		this.workspace.classList.add('lp-chat-workspace');
+ 		this.workspace.hidden = true;
++		this.workingFolder = this.tool(t('Open working folder', '打开工作文件夹'), 'folder', () => {
++			const folder = this.selectedFolderPath();
++			if (folder) { this.actions.openFolder(folder); }
++		});
++		this.workingFolder.classList.add('lp-chat-workspace');
++		this.workingFolder.hidden = true;
+ 		const label = t('Open folder with Bot', '用 Bot 打开文件夹');
+ 		this.folderBot = button('', studioBotIcon, () => this.chooseFolderBot(), 'lp-open-folder-bot');
+ 		this.folderBot.append(element('span', '', label));
+@@ -224,7 +231,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		this.addButton = this.tool(t('Import to Workbench', '导入到工作台'), 'folder-opened', importToWorkbench);
+ 		this.addButton.classList.add('lp-chat-add');
+ 		this.addButton.setAttribute('aria-haspopup', 'dialog');
+-		tools.append(this.homeButton, this.addButton);
++		tools.append(this.homeButton, this.addButton, this.workingFolder);
+ 		sidebarScroll.append(this.tree);
+ 		rail.append(tools, sidebarScroll);
+ 		this.transition.element.classList.add('lp-workbench-transition');
+@@ -1058,6 +1065,16 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		this.currentName.ariaLabel = preview ? name : `${name} · ${this.t('Project actions', '项目操作')}`;
+ 	}
+ 
++	private selectedFolderPath(): string | undefined {
++		const target = this.selected;
++		if (!target) { return; }
++		const project = this.projects.get(target.uri);
++		const group = this.groups.find(group => group.key === target.key);
++		if (!project || !group || group.kind !== 'bot') { return; }
++		const chat = group.sessions.find(item => item.id === target.id);
++		return chat?.workdir ?? (project.managed ? project.path : undefined);
++	}
++
+ 	private showCurrentMenu(): void {
+ 		const target = this.selected;
+ 		if (!target || this.currentName.disabled || !this.projects.has(target.uri)) { return; }
+@@ -1393,6 +1410,12 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		const copies = this.copies();
+ 		const selection = copies.find(p => this.isSelected(p));
+ 		this.workspace.hidden = !selection;
++		const folder = this.selectedFolderPath();
++		this.workingFolder.hidden = !folder;
++		if (folder) {
++			const label = this.t('Open working folder', '打开工作文件夹');
++			this.workingFolder.title = this.workingFolder.ariaLabel = `${label} · ${folder}`;
++		}
+ 		this.updateFolderBot();
+ 		this.updateCurrentName(selection?.name);
+ 		this.element.dataset.kind = selection?.group.kind ?? '';
+@@ -1503,10 +1526,16 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		open.setAttribute('aria-haspopup', 'menu');
+ 		const readOnly = chat.im ? t('IM · Read-only', 'IM · 只读') : undefined;
+ 		const projectLabel = readOnly ? `${copy.name} · ${readOnly}` : copy.name;
++		const folderPath = chat.workdir ?? (copy.managed ? copy.path : undefined);
+ 		const text = element('span', 'lp-chat-text');
+ 		text.append(element('span', '', title));
+ 		if (shortcut) {
+ 			open.append(projectMark(copy));
++			if (folderPath) {
++				const folder = icon('folder');
++				folder.title = folder.ariaLabel = `${t('Open working folder', '打开工作文件夹')} · ${folderPath}`;
++				open.append(folder);
++			}
+ 			if (!recent) { text.append(element('small', '', projectLabel)); }
+ 		}
+ 		open.append(text);
+@@ -1517,7 +1546,7 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 		} else {
+ 			renderHistoryResult(open, chat.status, t);
+ 		}
+-		const controls = chat.im ? undefined : element('div', 'lp-row-tools');
++		const controls = chat.im && !folderPath ? undefined : element('div', 'lp-row-tools');
+ 		const row = createHistoryRow(open, text, controls);
+ 		row.classList.add('lp-chat-row');
+ 		this.tips.bind(open, card => {
+@@ -1559,7 +1588,12 @@ export class LaunchpadEntryWorkbench extends Disposable {
+ 			open.focus({ preventScroll: true });
+ 			menu(open, event?.button === 2 ? { x: event.clientX, y: event.clientY } : undefined);
+ 		});
+-		if (controls) {
++		if (controls && folderPath) {
++			const folder = this.tool(`${this.t('Open working folder', '打开工作文件夹')} · ${folderPath}`, 'folder', () => this.actions.openFolder(folderPath));
++			folder.classList.add('lp-folder-link');
++			controls.append(folder);
++		}
++		if (controls && !chat.im) {
+ 			const pin = this.tool(chat.pinnedAt ? t('Unpin', '取消置顶') : t('Pin to top', '置顶'), chat.pinnedAt ? 'pinned' : 'pin', () => invoke('pin'));
+ 			const archive = this.tool(archiveLabel, 'archive', () => void this.archive(copy, chat));
+ 			archive.disabled = !this.archivable(chat);

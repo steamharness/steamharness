@@ -1,0 +1,26 @@
+---
+title: "CLI v0.2.23"
+---
+
+# CLI v0.2.23
+
+#### 新特性
+
+- CLI Web 和命令行可在支持的模型上选择持续推理（Effort 菜单中的 Persistent 或 `--effort persistent`），同一任务的多次工具调用共用最长 24 小时期限，模型或接口不支持时会提示原因。 {/* note: cli-persistent-reasoning */}
+- Bot 对话可在首条消息前选择工作目录，支持已登记的本地项目或文件夹，也可由桌面宿主导入普通文件夹，选定目录固定到当前会话并作为 Bot 的执行目录。 {/* note: cli-bot-working-folder */}
+- Bot 对话会显示工作目录名称和路径，可从历史记录重新打开目录，同一项目会记住上次选择的目录并在重启后恢复，也可显式清除。 {/* note: cli-bot-folder-history */}
+- CLI Web 的 Markdown 回复、链接、代码块和公式支持右键菜单，可打开链接，也可复制文本、链接、路径、代码、公式或 Markdown 以及全选，Studio 中显示原生菜单，浏览器中使用等效菜单。 {/* note: cli-markdown-context-menu */}
+- CLI Web 的项目工具栏会在 Store 项目有可用更新时显示版本号，并在下载、安装和失败时显示进度与恢复入口。 {/* note: cli-versioned-project-updates */}
+- CLI Web 的 Workflow 运行页面显示实时进程日志卡片，持续输出 stdout 与 stderr、显示运行时长，并识别本地 HTTP 地址为可点击按钮；运行中可停止并释放进程树。 {/* note: cli-workflow-live-process-logs */}
+- CLI 项目模板新增「本地开发服务工作流」，默认启动内置 Web 开发服务，也可配置端口、自定义命令和工作目录，运行期间持续输出日志并支持停止。 {/* note: cli-workflow-dev-server-template */}
+
+#### 变更
+
+- CLI Web Bot 执行记录中的文件读取路径改为纯文本显示，不再作为可点击链接，回复正文中的文件路径仍可打开。 {/* note: cli-read-paths-plain-text */}
+
+#### 修复
+
+- 工作目录选择器改进了搜索、键盘选择和清除操作，并修复首条消息发送前切换目录时丢失选择、文件夹导入后会话未保留目录或重启后忘记目录的问题。 {/* note: cli-folder-selection-fixes */}
+- 恢复中的 Agent 在本地执行租约丢失后会重新启动并继续恢复流程，不再直接失败结束。 {/* note: cli-resume-recovery */}
+- 修复工作流停止、终止或宿主关闭后，运行图仍显示节点为运行中的问题：相关节点会标记为已中止或已中断并记录耗时，重新加载已停止或中断的运行也会同步收敛。 {/* note: cli-workflow-graph-settled */}
+- 移除了 CLI Web Bot 回复图片的多余边框。 {/* note: cli-reply-image-style */}

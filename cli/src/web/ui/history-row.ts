@@ -77,7 +77,7 @@ export function bindHistoryMenu(row: HTMLElement, show: (event?: MouseEvent) => 
 		show(event);
 	});
 	row.addEventListener('keydown', event => {
-		if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) { return; }
+		if (event.ctrlKey || event.metaKey || event.altKey || (!event.shiftKey ? event.key !== 'ContextMenu' : event.key !== 'F10')) { return; }
 		event.preventDefault();
 		event.stopPropagation();
 		show();
