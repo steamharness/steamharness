@@ -104,6 +104,23 @@ try {
       assert.ok(Math.abs(footerReserved - 52) < 2, JSON.stringify({ footerReserved }));
       assert.equal(steamRail.nameVisible, true);
       assert.equal(steamRail.nameText, 'gaoruicheng');
+      const themeColors = await page.evaluate(() => {
+        const wb = document.querySelector('.monaco-workbench');
+        const read = () => ({
+          dock: getComputedStyle(document.querySelector('.studio-steam-window-chrome')).backgroundColor,
+          account: getComputedStyle(document.querySelector('.studio-steam-account-chrome')).backgroundColor,
+        });
+        wb.classList.add('vs');
+        const light = read();
+        wb.classList.replace('vs', 'vs-dark');
+        const dark = read();
+        wb.classList.remove('vs-dark');
+        return { light, dark };
+      });
+      assert.deepEqual(themeColors, {
+        light: { dock: 'rgb(248, 248, 248)', account: 'rgb(248, 248, 248)' },
+        dark: { dock: 'rgb(23, 24, 25)', account: 'rgb(23, 24, 25)' },
+      });
       await page.screenshot({ path: path.join(proof, 'steam-bottom-account.png') });
       await frame.evaluate(() => {
         document.querySelector('#app').classList.remove('menu-open');
