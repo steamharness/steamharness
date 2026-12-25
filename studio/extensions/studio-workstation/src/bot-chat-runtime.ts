@@ -108,7 +108,12 @@ export function createBotChatRuntime(worker: string, captureScope: () => Promise
         }
         searchable.set(scope, entries);
       }
-      return { groups: visible, blocked };
+      // Internal storage revisions are only used by archive filtering; strip them before returning
+      // so streaming writes that leave presentation fields unchanged do not thrash the sidebar.
+      const presented = visible.map(group => group.sessions
+        ? { ...group, sessions: group.sessions.map(({ revision: _, ...session }) => session) }
+        : group);
+      return { groups: presented, blocked };
     },
     async resolve(input, inspect, signal) {
       const scope = await captureScope();

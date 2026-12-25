@@ -29,7 +29,7 @@ const nonNegativeNumber = (value: unknown): number | undefined => {
 };
 
 export function compareWorkbenchHistory(a: ChatSummary, b: ChatSummary): number {
-  return b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt;
+  return b.pinnedAt - a.pinnedAt || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id);
 }
 
 export function chatHistoryKey(source: BotChatSource): string {
@@ -195,8 +195,11 @@ export async function readBotChats({ storage, sources, previous }: { storage: st
             ? copies[0].workdir : undefined;
           const storedWorkdir = typeof row.workdir === 'string' && path.isAbsolute(row.workdir) ? row.workdir : undefined;
           const workdir = boundWorkdir ?? (instanceId ? undefined : storedWorkdir);
+          // Workflow runs are individual executions ordered by start time so concurrent streaming logs
+          // never reorder them; endedAt and durationMs above still reflect row.updated.
+          const orderAt = workflow ? createdAt ?? updated ?? 0 : Number(row.updated || row.created) || 0;
           return [{ ...(row.revision ? { revision: Number(row.revision) } : {}),
-            ...(row.protected || workflow && (!terminal || row.submitting === 'object') ? { protected: true } : {}), id: row.key, title: row.title.slice(0, 512), updatedAt: Number(row.updated || row.created) || 0,
+            ...(row.protected || workflow && (!terminal || row.submitting === 'object') ? { protected: true } : {}), id: row.key, title: row.title.slice(0, 512), updatedAt: orderAt,
             pinnedAt: Number(row.pinned) || 0, im: row.origin === 'host', executingUri: active?.uri,
             ...(createdAt !== undefined ? { createdAt } : {}),
             ...(endedAt !== undefined ? { endedAt } : {}),

@@ -230,3 +230,58 @@ test('readBotChats uses the Folder Bot bound workspace directory instead of the 
   });
   assert.equal(withoutBound.sessions.find(s => s.id === chatNoWorkdir)?.workdir, undefined);
 });
+
+test('concurrent streaming workflow runs stay ordered by start time while Bot conversations still sort by updatedAt', async t => {
+  const storage = await mkdtemp(path.join(tmpdir(), 'studio-workflow-order-'));
+  t.after(() => rm(storage, { recursive: true, force: true }));
+  const projectId = randomUUID();
+  const pinnedRun = randomUUID(), olderRun = randomUUID(), newerRun = randomUUID(), doneRun = randomUUID();
+  const olderChat = randomUUID(), newerChat = randomUUID();
+  const flowSource = { projectId, entryId: 'dev', kind: 'workflow', directory: '/src', uri: 'file:///src' };
+  const botSource = { projectId, entryId: 'main', kind: 'bot', directory: '/src', uri: 'file:///src' };
+  const flowRoot = localEntryDirectory(storage, projectId, 'dev');
+  const botRoot = localEntryDirectory(storage, projectId, 'main');
+  await mkdir(path.join(flowRoot, 'runtime'), { recursive: true });
+  await mkdir(path.join(flowRoot, 'activity'), { recursive: true });
+  await mkdir(path.join(botRoot, 'runtime'), { recursive: true });
+
+  const flowDb = new DatabaseSync(path.join(flowRoot, 'runtime', 'history.sqlite'));
+  flowDb.exec('CREATE TABLE history(kind TEXT,key TEXT,deleted INTEGER,record TEXT)');
+  const insertRun = (id, state, revision = 1) => flowDb.prepare('INSERT INTO history VALUES(?,?,?,?)').run(
+    'run', id, 0, JSON.stringify({ revision, state }),
+  );
+  insertRun(pinnedRun, { title: 'Pinned', createdAt: 1_000, updatedAt: 1_500, pinnedAt: 50, status: 'success' });
+  insertRun(olderRun, { title: 'Web Dev Server', createdAt: 2_000, updatedAt: 9_000, status: 'running' }, 10);
+  insertRun(newerRun, { title: 'API Dev Server', createdAt: 3_000, updatedAt: 4_000, status: 'running' }, 5);
+  insertRun(doneRun, { title: 'Health Check', createdAt: 2_500, updatedAt: 8_000, durationMs: 5_500, status: 'success' }, 3);
+  flowDb.close();
+
+  const botDb = new DatabaseSync(path.join(botRoot, 'runtime', 'history.sqlite'));
+  botDb.exec('CREATE TABLE history(kind TEXT,key TEXT,deleted INTEGER,record TEXT)');
+  botDb.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation', olderChat, 0, JSON.stringify({
+    state: { title: 'Older chat with newer reply', createdAt: 1_000, updatedAt: 9_000 },
+  }));
+  botDb.prepare('INSERT INTO history VALUES(?,?,?,?)').run('conversation', newerChat, 0, JSON.stringify({
+    state: { title: 'Newer chat without reply', createdAt: 3_000, updatedAt: 3_000 },
+  }));
+  botDb.close();
+
+  const now = Date.now();
+  await writeFile(path.join(flowRoot, 'activity', `${randomUUID()}.json`), JSON.stringify({
+    version: 1, projectId, entryId: 'dev', pid: process.pid, projectDirectory: '/src', updatedAt: now,
+    runs: [
+      { id: olderRun, status: 'running', changedAt: now },
+      { id: newerRun, status: 'running', changedAt: now - 500 },
+    ],
+  }));
+
+  const [flowGroup, botGroup] = await readBotChats({ storage, sources: [flowSource, botSource] });
+  assert.deepEqual(flowGroup.sessions.map(s => s.id), [pinnedRun, newerRun, doneRun, olderRun]);
+  assert.equal(flowGroup.sessions.find(s => s.id === olderRun)?.updatedAt, 2_000);
+  assert.equal(flowGroup.sessions.find(s => s.id === newerRun)?.updatedAt, 3_000);
+  const finished = flowGroup.sessions.find(s => s.id === doneRun);
+  assert.equal(finished?.updatedAt, 2_500);
+  assert.equal(finished?.endedAt, 8_000);
+  assert.equal(finished?.durationMs, 5_500);
+  assert.deepEqual(botGroup.sessions.map(s => s.id), [olderChat, newerChat]);
+});

@@ -124,3 +124,75 @@ test('createBotChatRuntime reports the managed Folder Bot workspace directory ra
   assert.notEqual(listed.groups[0].sessions[0].workdir, botSourceDir);
   scope.lifetime.abort();
 });
+
+test('createBotChatRuntime strips internal revisions and keeps workflow payloads stable across streaming log updates', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-workflow-stable-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const worker = path.join(root, 'history.cjs');
+  await build({ ...common, entryPoints: [path.join(src, 'project-usage-worker.ts')], outfile: worker });
+  const { outputFiles: [bundle] } = await build({ ...common, write: false, stdin: {
+    resolveDir: src, contents: `export { createBotChatRuntime } from './bot-chat-runtime';
+      export { localEntryDirectory } from '@steamharness/project-manifest/node';`,
+  } });
+  const module = { exports: {} };
+  const vscode = { workspace: { isTrusted: true } };
+  runInNewContext(bundle.text, { module, exports: module.exports, Buffer, URL, process, setTimeout, clearTimeout,
+    AbortController, AbortSignal, require: name => name === 'vscode' ? vscode : require(name) });
+  const { createBotChatRuntime, localEntryDirectory } = module.exports;
+  const scope = { workspace: { owner: 'a' }, data: root, lifetime: new AbortController() };
+  const projectId = randomUUID(), webRun = randomUUID(), apiRun = randomUUID(), folder = path.join(root, 'workflow-dev');
+  await mkdir(folder);
+  await writeFile(path.join(folder, 'steamharness.json'), JSON.stringify({
+    id: projectId, name: 'workflow-dev', version: '1.0.0', defaultEntry: 'main',
+    entries: [{ entryId: 'main', type: 'workflow', name: 'workflow-dev', root: '.', entry: 'index.ts' }],
+  }));
+  const entryRoot = localEntryDirectory(root, projectId, 'main');
+  const data = path.join(entryRoot, 'runtime');
+  await mkdir(data, { recursive: true });
+  await mkdir(path.join(entryRoot, 'activity'), { recursive: true });
+  const dbPath = path.join(data, 'history.sqlite');
+  const writeRuns = (webUpdatedAt, webRev, apiUpdatedAt, apiRev) => {
+    const db = new DatabaseSync(dbPath);
+    db.exec('CREATE TABLE IF NOT EXISTS history(kind TEXT,key TEXT,deleted INTEGER,record TEXT); DELETE FROM history;');
+    db.prepare('INSERT INTO history VALUES(?,?,?,?)').run('run', webRun, 0, JSON.stringify({
+      revision: webRev, state: { title: 'Web Dev', createdAt: 10_000, updatedAt: webUpdatedAt, status: 'running' },
+    }));
+    db.prepare('INSERT INTO history VALUES(?,?,?,?)').run('run', apiRun, 0, JSON.stringify({
+      revision: apiRev, state: { title: 'API Dev', createdAt: 20_000, updatedAt: apiUpdatedAt, status: 'running' },
+    }));
+    db.close();
+  };
+  writeRuns(25_000, 3, 21_000, 2);
+  const now = Date.now();
+  await writeFile(path.join(entryRoot, 'activity', `${randomUUID()}.json`), JSON.stringify({
+    version: 1, projectId, entryId: 'main', pid: process.pid, projectDirectory: folder, updatedAt: now,
+    runs: [
+      { id: webRun, status: 'running', changedAt: now },
+      { id: apiRun, status: 'running', changedAt: now - 100 },
+    ],
+  }));
+  const seenArchiveRevisions = [];
+  const archive = {
+    filter: (_, groups) => {
+      seenArchiveRevisions.push(groups[0].sessions.map(session => session.revision));
+      return groups;
+    },
+  };
+  const runtime = createBotChatRuntime(worker, async () => scope, {
+    trusted: async () => true, isBuiltinProjectDirectory: () => false,
+  }, 'workflow', archive);
+  const targets = [{ uri: pathToFileURL(folder).href, projectId, entryId: 'main' }];
+
+  const first = await runtime.list('a', targets);
+  assert.deepEqual(first.groups[0].sessions.map(s => s.id), [apiRun, webRun]);
+  assert.equal('revision' in first.groups[0].sessions[0], false);
+  assert.deepEqual(seenArchiveRevisions[0], [2, 3]);
+
+  // Simulate another heartbeat log flush from both concurrent runs with flipped updatedAt timestamps.
+  writeRuns(30_000, 7, 35_000, 8);
+  const second = await runtime.list('a', targets);
+  assert.deepEqual(second.groups[0].sessions.map(s => s.id), [apiRun, webRun]);
+  assert.equal(JSON.stringify(second), JSON.stringify(first));
+  assert.deepEqual(seenArchiveRevisions[1], [8, 7]);
+  scope.lifetime.abort();
+});
