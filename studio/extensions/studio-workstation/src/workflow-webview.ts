@@ -202,7 +202,7 @@ export function projectFrameHtml(url: string, title: string, projectUri: string,
               &&region.x+region.width<=width&&region.y+region.height<=Math.min(256,height));
             if(validSize&&validRegions){
               dragSurface={width,height,regions};drawLegacyStoreUpdate();
-              if(windowChrome.railHeight&&message.menuWidth!==undefined){
+              if(message.menuWidth!==undefined){
                 const menuWidth=Number.isInteger(message.menuWidth)&&message.menuWidth>=200&&message.menuWidth<=320&&width>680?message.menuWidth:0;
                 if(menuWidth!==lastMenuWidth){lastMenuWidth=menuWidth;vscode.postMessage({type:'workflow-window-menu',version:1,menuWidth});}
               }
