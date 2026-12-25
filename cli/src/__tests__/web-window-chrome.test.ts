@@ -144,3 +144,22 @@ it.each([NaN, Infinity, -1, 1001])('ignores invalid native geometry (%s)', left 
   expect(f.root.toggleAttribute).not.toHaveBeenCalled();
   expect(f.style.size).toBe(0);
 });
+
+it('reserves only toolbar right inset for Launchpad toolsOnly chrome without touching menus or dialogs', () => {
+  const f = fixture();
+  f.menuOpen(true);
+  f.chrome.update({ active: true, height: 52, left: 0, right: 36, toolsOnly: true });
+  expect(f.app.toggleAttribute).toHaveBeenCalledWith('data-studio-toolbar-inset', true);
+  expect(f.app.toggleAttribute).toHaveBeenLastCalledWith('data-studio-window-chrome', false);
+  expect(f.root.toggleAttribute).toHaveBeenLastCalledWith('data-studio-window-chrome', false);
+  expect(f.style.get('--studio-window-chrome-height')).toBe('52px');
+  expect(f.style.get('--studio-window-chrome-left')).toBe('0px');
+  expect(f.style.get('--studio-window-chrome-right')).toBe('36px');
+  expect(f.slot.parentElement).toBeUndefined();
+  expect(f.footerSlot.parentElement).toBeUndefined();
+  f.chrome.update({ active: false, height: 52, left: 0, right: 0, toolsOnly: true });
+  expect(f.app.toggleAttribute).toHaveBeenCalledWith('data-studio-toolbar-inset', false);
+  expect(f.style.get('--studio-window-chrome-right')).toBe('0px');
+  f.chrome.dispose();
+  expect(f.app.removeAttribute).toHaveBeenCalledWith('data-studio-toolbar-inset');
+});
