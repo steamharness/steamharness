@@ -183,7 +183,8 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
   };
   addEventListener('pagehide', () => clipboard.dispose());
   addEventListener('keydown', event => {
-    if (!editHost || event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) { return; }
+    const mac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '');
+    if (!editHost || event.defaultPrevented || event.isComposing || event.ctrlKey === event.metaKey || (mac && !event.metaKey) || event.altKey || event.shiftKey) { return; }
     if (event.key.toLowerCase() === 'c') {
       const text = selectedText(event.target instanceof Element ? event.target : document.activeElement);
       if (text) { event.preventDefault(); event.stopPropagation(); contextText = undefined; contextInput = undefined; void copyText(text); }

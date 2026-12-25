@@ -143,11 +143,12 @@ export class SettingsDropdown {
   }
 
   private keydown(event: KeyboardEvent): void {
-    if (event.key === 'Tab' || event.key === 'Escape') {
+    if (event.ctrlKey || event.metaKey || event.altKey) { return; }
+    if (event.key === 'Tab' || event.key === 'Escape' && !event.shiftKey) {
       if (this.opened && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
       this.close(); return;
     }
-    if (['Enter', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    if (!event.shiftKey && ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
       if (!this.opened) { this.open(event.key === 'ArrowUp' || event.key === 'End'); return; }
       if (event.key === 'Enter' || event.key === ' ') { this.choose(this.active); return; }

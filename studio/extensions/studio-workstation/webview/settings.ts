@@ -521,7 +521,7 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
 
   search.value = view.query ?? '';
   search.addEventListener('input', () => { closeDropdowns(); restoredScroll = undefined; filter(); main.scrollTop = 0; persist(); });
-  search.addEventListener('keydown', event => { if (event.key === 'Escape') { search.value = ''; filter(); persist(); } });
+  search.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) { search.value = ''; filter(); persist(); } });
   navigation.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
@@ -533,7 +533,13 @@ export function createSettingsView(root: HTMLElement, vscode: WebviewApi): { acc
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (current + (forward ? 1 : -1) + buttons.length) % buttons.length;
     event.preventDefault(); buttons[next]?.focus(); buttons[next]?.click();
   });
-  root.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); search.focus(); search.select(); } });
+  root.addEventListener('keydown', event => {
+    if (!event.isComposing && event.ctrlKey !== event.metaKey && !event.altKey && !event.shiftKey
+      && !(/mac/i.test(navigator.platform || navigator.userAgent || '') && !event.metaKey)
+      && event.key.toLowerCase() === 'f') {
+      event.preventDefault(); search.focus(); search.select();
+    }
+  });
   main.addEventListener('scroll', () => { clearTimeout(scrollTimer); scrollTimer = setTimeout(persist, 100); }, { passive: true });
   for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
     main.addEventListener(event, () => { restoredScroll = undefined; }, { passive: true });

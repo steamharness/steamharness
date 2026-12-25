@@ -555,7 +555,7 @@ export class ConversationOutput {
     if (image.dataset.workflowImage || image.closest('.viewed-image-entry')) image.addEventListener('error', () => this.imageFallback(image), { once: true });
     const open = () => { if (image.src) this.options.image(image.src, image.alt); };
     image.addEventListener('click', open);
-    image.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
+    image.addEventListener('keydown', event => { if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(); } });
   }
 
   private imageFallback(image: HTMLImageElement): void {

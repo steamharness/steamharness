@@ -1,7 +1,8 @@
 export type TextEditCommand = 'selectAll' | 'undo' | 'redo';
 
 export function textEditShortcut(event: KeyboardEvent): TextEditCommand | undefined {
-  if (event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey) { return; }
+  const mac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '');
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey === event.metaKey || event.altKey || (mac && !event.metaKey)) { return; }
   const key = event.key.toLowerCase();
   if (key === 'a' && !event.shiftKey) { return 'selectAll'; }
   if (key === 'z') { return event.shiftKey ? 'redo' : 'undo'; }

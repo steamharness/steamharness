@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { pasteHostClipboard, selectedText } from '../web/ui/edit-commands';
+import { pasteHostClipboard, selectedText, textEditShortcut } from '../web/ui/edit-commands';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -75,4 +75,28 @@ it('copy reads rendered selections and input selections, including readonly valu
   expect(selectedText({ closest: () => null } as unknown as Element)).toBe('Rendered response\nError and log');
   vi.stubGlobal('window', { getSelection: () => null });
   expect(selectedText(null)).toBe('');
+});
+
+it('matches native text-editing shortcuts without hijacking multi-modifier or macOS Control chords', () => {
+  const key = (key: string, init: Partial<KeyboardEvent> = {}) => ({
+    key, defaultPrevented: false, isComposing: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...init,
+  }) as KeyboardEvent;
+
+  vi.stubGlobal('navigator', { platform: 'MacIntel', userAgent: 'Macintosh' });
+  expect(textEditShortcut(key('a', { metaKey: true }))).toBe('selectAll');
+  expect(textEditShortcut(key('z', { metaKey: true }))).toBe('undo');
+  expect(textEditShortcut(key('z', { metaKey: true, shiftKey: true }))).toBe('redo');
+  expect(textEditShortcut(key('a', { ctrlKey: true }))).toBeUndefined();
+  expect(textEditShortcut(key('z', { ctrlKey: true }))).toBeUndefined();
+  expect(textEditShortcut(key('y', { ctrlKey: true }))).toBeUndefined();
+  expect(textEditShortcut(key('a', { ctrlKey: true, metaKey: true }))).toBeUndefined();
+  expect(textEditShortcut(key('z', { ctrlKey: true, metaKey: true }))).toBeUndefined();
+
+  vi.stubGlobal('navigator', { platform: 'Win32', userAgent: 'Windows' });
+  expect(textEditShortcut(key('a', { ctrlKey: true }))).toBe('selectAll');
+  expect(textEditShortcut(key('z', { ctrlKey: true }))).toBe('undo');
+  expect(textEditShortcut(key('z', { ctrlKey: true, shiftKey: true }))).toBe('redo');
+  expect(textEditShortcut(key('y', { ctrlKey: true }))).toBe('redo');
+  expect(textEditShortcut(key('a', { ctrlKey: true, metaKey: true }))).toBeUndefined();
+  expect(textEditShortcut(key('y', { ctrlKey: true, metaKey: true }))).toBeUndefined();
 });

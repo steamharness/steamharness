@@ -22,6 +22,7 @@ export class ConversationFileMenu {
       if (!(event.relatedTarget instanceof Node) || !this.menu.contains(event.relatedTarget) && !trigger.contains(event.relatedTarget)) this.close();
     });
     this.menu.addEventListener('keydown', event => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       if (event.key === 'Escape') { event.preventDefault(); this.close(); trigger.focus(); }
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();

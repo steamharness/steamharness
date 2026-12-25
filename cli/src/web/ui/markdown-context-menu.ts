@@ -121,8 +121,10 @@ export class MarkdownContextMenu {
       return item;
     });
     popup.addEventListener('keydown', event => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       const index = items.indexOf(document.activeElement as HTMLButtonElement);
-      if (event.key === 'Escape' || event.key === 'Tab') this.close();
+      if (event.key === 'Escape' && !event.shiftKey || event.key === 'Tab') this.close();
+      else if (event.shiftKey) return;
       else if (event.key === 'Home') items[0].focus();
       else if (event.key === 'End') items.at(-1)!.focus();
       else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {

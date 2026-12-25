@@ -22,7 +22,8 @@ const { outputFiles } = await build({ stdin: { contents: `
   export { LifecycleMainService } from './src/vs/platform/lifecycle/electron-main/lifecycleMainService.ts';
   export { AuxiliaryWindowsMainService } from './src/vs/platform/auxiliaryWindow/electron-main/auxiliaryWindowsMainService.ts';
   export { chatTitlebarDragRegions } from './src/vs/workbench/electron-browser/studioChatTitlebarDrag.ts';
-  export { createStudioTray } from './src/vs/platform/windows/electron-main/studioTray.ts';`, resolveDir: fileURLToPath(kernel) },
+  export { createStudioTray } from './src/vs/platform/windows/electron-main/studioTray.ts';
+  export { WebviewMainService } from './src/vs/platform/webview/electron-main/webviewMainService.ts';`, resolveDir: fileURLToPath(kernel) },
   tsconfig: fileURLToPath(new URL('src/tsconfig.json', kernel)), bundle: true, packages: 'external', platform: 'node', format: 'cjs', write: false,
   define: { 'globalThis._VSCODE_FILE_ROOT': JSON.stringify(new URL('out/', kernel).href) } });
 const loadKernel = platform => {
@@ -433,4 +434,50 @@ test('the branded tray icon preserves launchpad and quit actions', async () => {
   assert.equal(templateImage, isMacintosh);
   statusIcon.emit('click'); items[0].click(); items.at(-1).click(); tray.dispose();
   assert.deepEqual(calls, ['show', 'show', 'quit', 'destroy']);
+});
+
+test('macOS webviews preserve native Hide, Hide Others, Minimize and nested-iframe Full Screen shortcuts', async t => {
+  const { WebviewMainService } = loadKernel('darwin');
+  const createFrame = (url, parent = null) => ({ url, parent });
+  const workbench = createFrame('vscode-file://vscode-app/workbench.html');
+  const webview = createFrame('vscode-webview://studio-webview/index.html', workbench);
+  const content = createFrame('vscode-webview://studio-webview/fake.html', webview);
+  const nested = createFrame('http://127.0.0.1:4173/store', content);
+  let focusedFrame = nested;
+  const ignoreCalls = [];
+  const contents = Object.assign(new EventEmitter(), {
+    id: 42,
+    isDestroyed: () => false,
+    setIgnoreMenuShortcuts: value => ignoreCalls.push(value),
+  });
+  Object.defineProperty(contents, 'focusedFrame', { get: () => focusedFrame });
+  const service = new WebviewMainService(
+    { createInstance: () => ({ dispose() {} }) },
+    { getWindowById: id => id === 1 ? { win: { isDestroyed: () => false, webContents: contents } } : undefined },
+    { trace() {}, error() {}, warn() {} },
+  );
+  t.after(() => service.dispose());
+  await service.setIgnoreMenuShortcuts({ windowId: 1 }, true);
+  const press = (key, code, modifiers = {}) => {
+    contents.emit('before-input-event', {}, { type: 'keyDown', key, code, meta: true, control: false, alt: false, shift: false, ...modifiers });
+    return ignoreCalls.at(-1);
+  };
+
+  assert.deepEqual([
+    press('h', 'KeyH'), // Cmd+H Hide in nested iframe
+    press('h', 'KeyH', { alt: true }), // Cmd+Option+H Hide Others in nested iframe
+    press('m', 'KeyM'), // Cmd+M Minimize in nested iframe
+    press('f', 'KeyF', { control: true }), // Cmd+Ctrl+F Full Screen in nested iframe (e.g. Store/IM)
+    press('f', 'KeyF', { shift: true }), // Cmd+Shift+F stays ignored
+    press('f', 'KeyF', { alt: true }), // Cmd+Option+F stays ignored
+    press('q', 'KeyA'), // Cmd+Q on AZERTY stays ignored
+  ], [false, false, false, false, true, true, true]);
+
+  focusedFrame = content;
+  assert.deepEqual([
+    press('h', 'KeyH'), // Cmd+H Hide in direct webview
+    press('h', 'KeyH', { alt: true }), // Cmd+Option+H Hide Others in direct webview
+    press('m', 'KeyM'), // Cmd+M Minimize in direct webview
+    press('f', 'KeyF', { control: true }), // Direct webview forwards Cmd+Ctrl+F to workbench
+  ], [false, false, false, true]);
 });

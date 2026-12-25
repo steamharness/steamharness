@@ -195,7 +195,7 @@ export class ConversationOutput {
     for (const image of Array.from(root.querySelectorAll('img'))) {
       image.loading = 'lazy'; image.tabIndex = 0; image.classList.add('preview-image');
       const open = () => this.options.image(image.src, image.alt);
-      image.addEventListener('click', open); image.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
+      image.addEventListener('click', open); image.addEventListener('keydown', (event) => { if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(); } });
     }
     for (const pre of Array.from(root.querySelectorAll('pre'))) {
       const block = document.createElement('div'); block.className = 'code-block';

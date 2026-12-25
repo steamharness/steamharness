@@ -42,7 +42,7 @@ export function renderActivityRecord(record: ActivityRecordContent, files: Attac
       if (['http:', 'https:'].includes(url.protocol)) {
         const image = document.createElement('img'); image.className = 'activity-record-image'; image.dataset.recordFile = imageFile.id; image.src = url.href; image.alt = record.title; image.loading = 'lazy'; image.tabIndex = 0; image.setAttribute('role', 'button');
         const open = () => options.image(image.src, record.title);
-        image.addEventListener('click', open); image.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
+        image.addEventListener('click', open); image.addEventListener('keydown', event => { if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(); } });
         const media = document.createElement('figure'); media.className = 'activity-record-media'; media.append(image);
         body.classList.add('has-image'); body.append(media);
       }

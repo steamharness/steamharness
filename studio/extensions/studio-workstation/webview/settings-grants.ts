@@ -66,7 +66,9 @@ export class SettingsGrants {
     };
     field.append(element('span', 'codicon codicon-search'), this.search);
     this.dialog.onkeydown = event => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+      if (!event.isComposing && event.ctrlKey !== event.metaKey && !event.altKey && !event.shiftKey
+        && !(/mac/i.test(navigator.platform || navigator.userAgent || '') && !event.metaKey)
+        && event.key.toLowerCase() === 'f') {
         event.preventDefault(); event.stopPropagation();
         this.search.focus(); this.search.select();
       }

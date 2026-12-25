@@ -58,15 +58,16 @@ export function botRowMenu(row: HTMLElement, name: string, actions: BotRowAction
   }
   menu.addEventListener('beforetoggle', event => { trigger.ariaExpanded = String((event as ToggleEvent).newState === 'open'); });
   menu.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     const visible = items.filter(item => !item.hidden);
     const index = visible.indexOf(document.activeElement as HTMLButtonElement);
-    if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+    if (!event.shiftKey && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
       event.preventDefault(); visible[event.key === 'Home' ? 0 : event.key === 'End' ? visible.length - 1 : (index + (event.key === 'ArrowUp' ? -1 : 1) + visible.length) % visible.length].focus();
-    } else if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); close(); }
+    } else if (event.key === 'Escape' && !event.shiftKey || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); close(); }
   });
   row.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); open(event.button === 2 ? event : undefined); });
   row.addEventListener('keydown', event => {
-    if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); event.stopPropagation(); open(); }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.key === 'ContextMenu' && !event.shiftKey || event.shiftKey && event.key === 'F10')) { event.preventDefault(); event.stopPropagation(); open(); }
   });
   menu.append(...items); row.append(menu);
   return trigger;

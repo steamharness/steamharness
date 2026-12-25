@@ -2008,7 +2008,7 @@ function initialize(): void {
   textarea.addEventListener('keydown', (event) => {
     if (conversationMentions.handleKeydown(event)) { return; }
     if (conversationComposer.handleKeydown(event)) { return; }
-    if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing && event.keyCode !== 229 && state?.project.projectType === 'bot') { event.preventDefault(); send(); }
+    if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !composing && !event.isComposing && event.keyCode !== 229 && state?.project.projectType === 'bot') { event.preventDefault(); send(); }
   });
   sendButton.addEventListener('click', () => { if (composerCanStop()) void stopCurrent(); else send(); });
   folderSelectionCurrent.addEventListener('click', toggleFolderSelectionPopover);
@@ -2043,7 +2043,7 @@ function initialize(): void {
     }
   });
   folderSelectionList.addEventListener('keydown', event => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     const rows = [...folderSelectionList.querySelectorAll<HTMLButtonElement>('.folder-selection-row')];
     const current = rows.indexOf(event.target as HTMLButtonElement);
     if (current < 0 || !rows.length) return;
@@ -2107,8 +2107,8 @@ function initialize(): void {
   });
   transcript.addEventListener('wheel', event => { if (event.deltaY < 0) { followingLatest = false; } }, { passive: true });
   transcript.addEventListener('keydown', event => {
-    if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]'))) { return; }
-    if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || event.key === ' ' && event.shiftKey) { followingLatest = false; }
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]'))) { return; }
+    if (!event.shiftKey && ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || event.key === ' ' && event.shiftKey) { followingLatest = false; }
   });
   transcript.addEventListener('touchstart', event => { transcriptTouchY = event.touches.length === 1 ? event.touches[0].clientY : undefined; }, { passive: true });
   transcript.addEventListener('touchmove', event => {
@@ -2145,19 +2145,22 @@ function initialize(): void {
   window.addEventListener('pageshow', event => {
     if (event.persisted) { transcriptResize.observe(transcript); transcriptResize.observe(transcriptContent); syncTranscriptLayout(); updateControls(); }
   });
+  const isFindShortcut = (event: KeyboardEvent) => !event.isComposing && event.ctrlKey !== event.metaKey && !event.altKey && !event.shiftKey
+    && !(/mac/i.test(navigator.platform || navigator.userAgent || '') && !event.metaKey) && event.key.toLowerCase() === 'f';
+  const isPlainEscape = (event: KeyboardEvent) => event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
   document.addEventListener('keydown', (event) => {
     if (sessionMenu.open || event.defaultPrevented) return;
     if (!folderSelectionPopover.hidden) {
-      if (event.key === 'Escape') { event.preventDefault(); closeFolderSelectionPopover(); }
+      if (isPlainEscape(event)) { event.preventDefault(); closeFolderSelectionPopover(); }
       return;
     }
     if (historyPopover.matches(':popover-open')) {
-      if (event.key === 'Escape') { event.preventDefault(); closeHistory(true); }
-      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); allHistorySearch.focus(); }
+      if (isPlainEscape(event)) { event.preventDefault(); closeHistory(true); }
+      else if (isFindShortcut(event)) { event.preventDefault(); allHistorySearch.focus(); }
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !dialogs.open) { event.preventDefault(); contentSearch.open(); }
-    if (event.key === 'Escape') { contentSearch.close(); dismissNarrowMenu(); }
+    if (isFindShortcut(event) && !dialogs.open) { event.preventDefault(); contentSearch.open(); }
+    if (isPlainEscape(event)) { contentSearch.close(); dismissNarrowMenu(); }
   });
   textarea.addEventListener('paste', (event) => {
     const transfer = event.clipboardData;

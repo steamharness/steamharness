@@ -90,3 +90,32 @@ it('rejects malformed relayed events', () => {
   expect(isProjectKeyboardEvent(event)).toBe(true);
   for (const invalid of [null, {}, { ...event, type: 'keypress' }, { ...event, key: 'x'.repeat(65) }, { ...event, keyCode: -1 }, { ...event, keyCode: 1.5 }, { ...event, ctrlKey: 1 }]) expect(isProjectKeyboardEvent(invalid)).toBe(false);
 });
+
+it('preserves OS-managed system shortcuts without calling preventDefault or swallowing them', () => {
+  const stubPlatform = (platform: string) => {
+    vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue(platform);
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(platform);
+  };
+  stubPlatform('MacIntel');
+  const { forwarded, send } = fixture();
+  for (const [key, init] of [
+    ['h', { metaKey: true, code: 'KeyH', keyCode: 72 }],
+    ['h', { metaKey: true, altKey: true, code: 'KeyH', keyCode: 72 }],
+    ['m', { metaKey: true, code: 'KeyM', keyCode: 77 }],
+    ['`', { metaKey: true, code: 'Backquote', keyCode: 192 }],
+    ['~', { metaKey: true, shiftKey: true, code: 'Backquote', keyCode: 192 }],
+    [' ', { metaKey: true, ctrlKey: true, code: 'Space', keyCode: 32 }],
+  ] as const) {
+    expect(send(key, init).defaultPrevented).toBe(false);
+  }
+  expect(forwarded).toEqual([]);
+  // Ctrl+Cmd+F (Full Screen) and Ctrl+Cmd+A are forwarded to the host rather than mistaken for native editing.
+  expect(send('f', { ctrlKey: true, metaKey: true, code: 'KeyF', keyCode: 70 }).defaultPrevented).toBe(true);
+  expect(send('a', { ctrlKey: true, metaKey: true, code: 'KeyA', keyCode: 65 }).defaultPrevented).toBe(true);
+  expect(forwarded.map(event => event.key)).toEqual(['f', 'a']);
+
+  stubPlatform('Win32');
+  forwarded.length = 0;
+  expect(send('F4', { altKey: true, code: 'F4', keyCode: 115 }).defaultPrevented).toBe(false);
+  expect(forwarded).toEqual([]);
+});
