@@ -275,6 +275,27 @@ test('an exclusive workspace shows only its project and stops its mount on inval
   assert.match(view.webview.html, /No longer trusted/);
 });
 
+test('sidebar startup syncs renamed tabs before registering new webview view providers', async t => {
+  const events = [];
+  const f = fixture(t);
+  const originalExecute = f.vscode.commands.executeCommand;
+  const originalRegister = f.vscode.window.registerWebviewViewProvider;
+  f.vscode.commands.executeCommand = async (id, ...args) => {
+    if (id === 'studio.internalSyncSidebarTabs') events.push(['syncTabs', args[0].map(tab => tab.title)]);
+    return originalExecute(id, ...args);
+  };
+  f.vscode.window.registerWebviewViewProvider = (id, provider, options) => {
+    events.push(['registerProvider', id]);
+    return originalRegister(id, provider, options);
+  };
+  f.sidebar.overrideAssistant({ title: 'supervisor · 项目小助手', load: async () => ({}), check: async () => {} }, { exclusive: true });
+  await f.start();
+  assert.deepEqual(clone(events), [
+    ['syncTabs', ['supervisor · 项目小助手']],
+    ['registerProvider', 'studio.developerAssistant'],
+  ]);
+});
+
 test('workspace projects follow the assistant, mount lazily and detach without changing global preferences', async t => {
   const prefs = { order: [projectId, 'builtin-chat', 'assistant'], projects: [{ ...board, id: projectId, visible: true }] };
   const f = fixture(t, prefs);
