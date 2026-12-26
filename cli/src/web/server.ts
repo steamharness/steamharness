@@ -466,6 +466,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
   const serverInstanceId = randomBytes(16).toString('hex');
   let authRevision = 0;
   let parameterRevision = 0;
+  // A live document belongs to the signed-in project and its configuration, not
+  // to a particular model catalogue, permission default or temporary AI key.
+  let viewRevision = 0;
   let activity: ReturnType<typeof createLocalActivityWriter> | undefined;
   const isProject = project.projectType === 'workflow';
   const isKanban = project.projectType === 'kanban';
@@ -590,7 +593,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     // LLM Bots have no Workflow diagram. Static call definitions can contain the authored system prompt.
     const stateProject = project.conversation?.engine === 'llm' ? { ...publicProject(), definitions: undefined } : publicProject();
     const result = publicState({ type: 'state', serverInstanceId, runtimeStorage: { ready: storageReady, error: storageError }, aggregate: options.mount?.catalog(), project: stateProject, configurationError: configurations.error,
-    ...(isKanban ? { kanban: kanbanController!.state() } : isProject ? projectActions!.state() : { localWorkingFolders }),
+    ...(isKanban ? { kanban: kanbanController!.state(), kanbanViewRevision: viewRevision } : isProject ? projectActions!.state() : { localWorkingFolders }),
     account: platformUi || aiConnection ? { ...account, signInPending: browserLogin.busy || undefined, user: account.user && { userId: account.user.userId, email: account.user.email, displayName: account.user.displayName, avatarUrl: account.user.avatarUrl } } : undefined,
     authenticationRevision: authRevision, parameterRevision, resourceRevision: resources.revision, botCredentials: !!credentialHost,
     ...(settingsHost && { botSettings: settingsAvailable ? 'ready' : 'upgrade', botSettingsChildren: descriptor.runtime?.botSettingsChildVersion === 1 }),
@@ -685,6 +688,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const signature=configurations.signature;
     if(signature!==configurationSignature) {
       configurationSignature=signature;
+      viewRevision++;
       project.agentModelPolicy = configurations.state.agentModelPolicy;
       applyUserSettings();
       parameterRevision++;
@@ -954,6 +958,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     if (changed) {
       resources.clear();
       connection = undefined;
+      viewRevision++;
       authRevision++;
       parameterStates.clear();
       projectActions?.invalidate();
@@ -972,13 +977,15 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         if (epoch !== authEpoch) { return; }
         const profile = result.data?.profile;
         if (!response.ok || result.errCode !== 0 || typeof profile?.userId !== 'string' || !profile.userId || (profile.email !== null && typeof profile.email !== 'string') || typeof profile.displayName !== 'string') { throw new Error('Workflow login is invalid or expired.'); }
-        if (!connection) {
+        // A successful recheck of the same principal must not discard live view proofs.
+        if (!connection || account.user?.userId !== profile.userId) {
+          viewRevision++;
           authRevision++;
           parameterStates.clear();
           projectActions?.invalidate();
+          kanbanController?.authenticationChanged(false);
         }
         connection = candidate;
-        kanbanController?.authenticationChanged(false);
         const next: AccountState = { ...account, status: 'authenticated', user: profile, expiresAt: result.data.principal?.expiresAt, error: undefined };
         if (JSON.stringify(next) !== JSON.stringify(account)) account = { ...next, revision: account.revision + 1 };
       } catch (error) {
@@ -988,6 +995,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         resources.clear();
         if (wasAuthenticated) kanbanController?.authenticationChanged();
         if (!changed && wasAuthenticated) {
+          viewRevision++;
           authRevision++; parameterStates.clear(); projectActions?.invalidate();
           if (!await prepareRuntimeForAuthentication(epoch, false)) return;
         }
@@ -1956,15 +1964,15 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         ? { requests: [...request.previous, request.snapshot] } : request.snapshot, [...sensitiveTokens], false);
     },
     openRunView: (async (source, target) => {
-      const epoch = authRevision, config = parameterRevision;
-      const current = () => !closing && !source.signal.aborted && storageReady && epoch === authRevision && config === parameterRevision
+      const owner = viewRevision;
+      const current = () => !closing && !source.signal.aborted && storageReady && owner === viewRevision
         && source.userId === account.user?.userId && source.projectId === project.id && target.entryId === project.entryId;
       if (!projectController || !current()) throw new Error('Workflow runtime unavailable.');
       await workflowAccess?.refresh();
       return createRunView({ project, controller: projectController, runtime, current, target,
         resolveEntryCard: options.remoteViewer ? undefined : resolveEntryCard,
         assets: path.join(cliRoot(), 'dist/web'), language: locale(), access: workflowAccess,
-        revision: () => authRevision, changed: broadcast, publicState, serverInstanceId });
+        revision: () => authRevision, parameters: () => parameterRevision, changed: broadcast, publicState, serverInstanceId });
     }) satisfies OpenRunView,
     invokeEntry: async (call: AggregateEntryCall): Promise<unknown> => {
       call.abortSignal?.throwIfAborted();
@@ -2157,7 +2165,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     },
     openConversationView: (async (source, target, emit) => {
       if (!controller || !entryConversations || !storageReady || options.remoteViewer || source.projectId !== project.id || source.userId !== account.user?.userId) throw new Error('Conversation runtime is unavailable.');
-      const epoch = authRevision, configuration = parameterRevision;
+      const owner = viewRevision;
       const sessionId = (key:string) => target.submit ? key : nativeBotId(key,`${project.id}:${project.entryId}`);
       let id = sessionId(target.conversationId), layout: 'workspace' | 'conversation' | undefined, revision = 0;
       // A group's composer and its focused Bot view belong to one page. They
@@ -2169,7 +2177,7 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const signal = source.signal ? AbortSignal.any([source.signal, lifetime.signal]) : lifetime.signal;
       let closed = false, bound = false;
       // Background profile checks advance authEpoch even when identity is unchanged.
-      const currentView = () => !closing && !signal.aborted && epoch === authRevision && configuration === parameterRevision
+      const currentView = () => !closing && !signal.aborted && storageReady && owner === viewRevision && source.userId === account.user?.userId
         && (!bound || !isHostConversation(id) && controller.sessions.some(session => session.id === id));
       const check = () => { if (!currentView()) throw Object.assign(new Error('The conversation view expired. Reopen it.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' }); };
       await refreshHistory();
@@ -2388,6 +2396,8 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       rememberModelKeys(settings);
       applyUserSettings();
       ++parameterRevision;
+      parameterStates.clear();
+      projectActions?.invalidate();
       conversationController?.configurationChanged();
       await configurations.refresh().catch(() => undefined);
       broadcast();

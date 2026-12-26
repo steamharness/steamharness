@@ -19,16 +19,22 @@ const writes = new Set(['workflow-run', 'workflow-stop', 'workflow-resume', 'wor
 /** The parent Kanban receives only a single-use navigation URL, never the native channel or its proof. */
 export function createRunView(options: {
   project: Project; controller: Controller; runtime: Runtime; target: WorkflowTarget; assets: string; language: string;
-  access?: StudioHistoryAccess; current(): boolean; revision(): number; changed(): void;
+  access?: StudioHistoryAccess; current(): boolean; revision(): number; parameters(): number; changed(): void;
   publicState(value: unknown): any; serverInstanceId: string;
   resolveEntryCard?(reference: { runId: string; cardId: string }, message:Message): Promise<Message>;
 }): WorkflowView {
   const { project, controller, runtime, target, access } = options;
-  const actions = createProjectActions(controller, runtime, project, options.revision, options.changed, true);
+  // A settings update invalidates pending parameter resolutions, not the selected run.
+  const actions = createProjectActions(controller, runtime, project, () => options.revision() + options.parameters(), options.changed, true);
+  let parameters = options.parameters();
   const pinned = target.mode === 'run';
   let selected = target.runId ?? controller.workspace.selectedId, revision = 0;
   const check = () => {
     if (!options.current()) throw Object.assign(new Error('Workflow view expired.'), { code: 'KANBAN_BRIDGE_SESSION_INVALID' });
+    if (parameters !== options.parameters()) {
+      parameters = options.parameters();
+      actions.invalidate();
+    }
   };
   check();
   if (target.runId && !controller.runs.some(run => run.id === target.runId)) throw new Error('Run no longer exists.');
@@ -37,7 +43,7 @@ export function createRunView(options: {
     if (pinned && !state.run) throw new Error('Run no longer exists.');
     const own = !!selected && state.occupiedIds.includes(selected);
     return options.publicState({ ...state, type: 'state', project, serverInstanceId: options.serverInstanceId,
-      stateRevision: ++revision, authenticationRevision: options.revision(), runtimeStorage: { ready: true },
+      stateRevision: ++revision, authenticationRevision: options.revision(), parameterRevision: parameters, runtimeStorage: { ready: true },
       ...(pinned && { runs: [], drafts: {}, history: { total: 0, hasMore: false }, running: own, runningCount: Number(own),
         occupiedId: own ? selected : undefined, occupiedRun: own ? state.run : undefined,
         occupiedIds: own ? [selected] : [], occupiedRuns: own ? [state.run] : [] }) });
@@ -50,7 +56,10 @@ export function createRunView(options: {
         check();
         if (message.type === 'open-entry-card' || message.type === 'preview-entry-card') {
           if (!options.resolveEntryCard || !selected || message.runId !== selected) throw new Error('Workflow view target changed.');
-          return [await options.resolveEntryCard({ runId: selected, cardId: message.cardId }, message)];
+          const reply = await options.resolveEntryCard({ runId: selected, cardId: message.cardId }, message);
+          check();
+          if (message.runId !== selected) throw new Error('Workflow view target changed.');
+          return [reply];
         }
         if (pinned && (!['ready','workflow-output-page','workflow-stop','workflow-resume','upload'].includes(message.type)
           || message.type === 'workflow-resume' && message.id !== selected

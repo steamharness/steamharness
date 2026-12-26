@@ -137,6 +137,14 @@ it('reveals the active form on first open and reopens its collapsed group on New
   expect(element('raw-args').value).toBe('["draft"]');
 });
 
+it('keeps preview read errors local, without replacing the running workspace alert',async()=>{
+  const {emit,element}=await fixture(false,state(),'embedded');
+  emit({type:'error',requestType:'preview-entry-card',requestId:'preview',message:'Unavailable preview'});
+  expect(element('error').textContent).not.toContain('Unavailable preview');
+  emit({type:'error',requestType:'open-entry-card',requestId:'open',message:'Missing run'});
+  expect(element('error').textContent).toContain('Missing run');
+});
+
 it('waits for Workflow storage before opening a run, never resolves a hidden form, and allows starting concurrent runs', async () => {
   const { emit, request, element } = await fixture(true, { ...state(), runtimeStorage: { ready: false } });
   expect(window.parent.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'workflow-workbench' }), '*');

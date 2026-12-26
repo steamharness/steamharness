@@ -28,7 +28,7 @@ it('scopes concurrent runs to the binding and never stops siblings from a pinned
     expect(await call('one','list')).toMatchObject({activeRunId:second,activeRunIds:[second,first],total:2});
     expect(await call('two','list')).toMatchObject({activeRunId:other,activeRunIds:[other],total:1});
     const view=createRunView({project,controller,runtime,target:{entryId:'jobs',mode:'run',viewId:'view',runId:first},
-      assets:'',language:'en',current:()=>true,revision:()=>1,changed(){},publicState:value=>value,serverInstanceId:'server'});
+      assets:'',language:'en',current:()=>true,revision:()=>1,parameters:()=>0,changed(){},publicState:value=>value,serverInstanceId:'server'});
     expect(await view.request({type:'ready'})).toMatchObject([{occupiedIds:[first],occupiedRuns:[{id:first}],runningCount:1}]);
     await expect(view.request({type:'workflow-stop',id:other})).rejects.toThrow('target changed');
     await view.request({type:'workflow-stop'});

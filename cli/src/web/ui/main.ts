@@ -2299,7 +2299,7 @@ function initialize(): void {
       return;
     }
     // ConversationOutput owns inline preview errors, including late replies from older cards.
-    if (message.type === 'error' && message.requestType === 'resource' && message.requestId) { return; }
+    if (message.type === 'error' && (message.requestType === 'resource' || message.requestType === 'preview-entry-card') && message.requestId) { return; }
     // Execution diagnostics belong to the run and Studio Trace, never the composer alert.
     if (isExecutionError(message)) { return; }
     if (['stopped', 'agent-receipt', 'error'].includes(message.type) && finishStop(message)) { return; }

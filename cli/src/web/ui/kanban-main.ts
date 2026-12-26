@@ -58,7 +58,7 @@ let sizes = { ...defaults, ...saved?.sizes }, mode: KanbanPresentationMode = sav
 if (!['fullscreen', 'phone', 'tablet', 'card'].includes(mode)) { mode = 'fullscreen'; }
 let menuOpen = false, state: KanbanState | undefined, project: Project | undefined;
 let usageAvailable = false;
-let connected = false, working = false, methodWorking = false, transitioning = false, dirty = false, editing = 0, signature = '', previewKey = '', configurationKey = '', authRevision = -1;
+let connected = false, working = false, methodWorking = false, transitioning = false, dirty = false, editing = 0, signature = '', previewKey = '', configurationKey = '', mountedViewRevision = -1;
 const stateRevisions = new StateRevisions();
 let serverInstanceId: string | undefined;
 let values: ParamValues = {}, saveTimer: ReturnType<typeof setTimeout> | undefined, readyTimer: ReturnType<typeof setTimeout> | undefined, pendingBridge = 0;
@@ -390,11 +390,12 @@ window.addEventListener('message', event => {
   if (message.requestId && pending.has(message.requestId)) { const waiting = pending.get(message.requestId)!; clearTimeout(waiting.timer); pending.delete(message.requestId); message.type === 'error' ? waiting.reject(Object.assign(new Error(message.message), { code: message.connectionError ? 'KANBAN_BRIDGE_UNAVAILABLE' : message.code })) : waiting.resolve(message); }
   if (message.type === 'state') {
     if (!stateRevisions.accept(message)) return;
-    if (message.serverInstanceId !== serverInstanceId) { state = undefined; previewKey = ''; authRevision = -1; }
+    if (message.serverInstanceId !== serverInstanceId) { state = undefined; previewKey = ''; mountedViewRevision = -1; }
     serverInstanceId = message.serverInstanceId;
     project = message.project; element('kanban-title').textContent = project!.name;
     updateProjectAvatar(element('project-info'), project!);
-    if (authRevision !== message.authenticationRevision) { authRevision = message.authenticationRevision; previewKey = ''; dialogs.close(); }
+    const viewRevision = message.kanbanViewRevision ?? message.authenticationRevision;
+    if (mountedViewRevision !== viewRevision) { mountedViewRevision = viewRevision; previewKey = ''; dialogs.close(); }
     usageAvailable = !!message.account?.aiConfigured; update(message.kanban);
   }
   if (message.type === 'usage') { dialogs.usageResult(message.requestId, message.usage); }

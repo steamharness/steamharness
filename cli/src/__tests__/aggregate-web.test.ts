@@ -328,6 +328,31 @@ it('announces restricted entries before account connection and restores Build on
   expect(f.app.restrictedConfigurationEntries).toEqual(['assistant']);
 });
 
+it('rechecking a signed-in board keeps its mounted view but changing account invalidates the proof', async () => {
+  const fetcher = globalThis.fetch;
+  const connection = { serverUrl:'https://settings-view.invalid',accessToken:'profile-one' };
+  vi.spyOn(globalThis,'fetch').mockImplementation((input,init)=>{
+    if (!String(input).startsWith(connection.serverUrl+'/')) return fetcher(input,init);
+    const userId = new Headers(init?.headers).get('authorization') === 'Bearer profile-one' ? 'alice' : 'bob';
+    return Promise.resolve(Response.json({errCode:0,data:{profile:{userId,email:null,displayName:userId}}}));
+  });
+  const f = await fixture({platform:true,connection});
+  const board = await f.state('board');
+  const viewId = randomUUID(), clientId = randomUUID();
+  const mounted = await f.call('board',{type:'kanban-bridge',clientId,nonce:board.kanban.preview.nonce,
+    call:{operation:'entries.workflow',requestId:randomUUID(),input:{action:'mount',entryId:'workflow',mode:'workspace',viewId}}});
+  const html = await (await fetch(new URL(mounted.value.url,f.app.url),{headers:{'sec-fetch-dest':'iframe'}})).text();
+  const proof = /"proof":"([a-f0-9-]+)"/.exec(html)![1];
+  const read = () => f.post('board',{type:'kanban-workflow-native',clientId,viewId,proof,requestId:randomUUID(),message:{type:'ready'}});
+  expect((await read()).status).toBe(200);
+  await f.call('board',{type:'verify'});
+  expect((await f.state('board')).kanbanViewRevision).toBe(board.kanbanViewRevision);
+  expect((await read()).status).toBe(200);
+  await f.app.setHostConnection({...connection,accessToken:'profile-two'});
+  expect((await f.state('board')).kanbanViewRevision).toBeGreaterThan(board.kanbanViewRevision);
+  expect((await read()).status).toBe(400);
+});
+
 it('shows the hosted recovery document in an iframe while keeping recovery APIs and foreign origins blocked', async () => {
   const f = await fixture({ fail: true, platform: true });
   const url = f.app.origin + '/entries/board/';
@@ -690,6 +715,21 @@ it('binds the native Workflow document to a page, one run and a one-use ticket',
     target: { projectId: board.project.id, entryId: 'agent', source: 'current' },
   } });
   const click = { type: 'open-entry-card', runId: run.id, cardId: 'review' };
+  // Visiting Studio settings refreshes model/permission snapshots even while this document is hidden.
+  await f.app.setHostUserSettings({agent:{permissionPolicy:'read-only',models:[]}});
+  const refreshed=await native(ready);
+  expect(refreshed.status,await refreshed.clone().text()).toBe(200);
+  const next=(await refreshed.json()).messages[0].messages[0];
+  expect(next.run.id).toBe(run.id);
+  expect(next.parameterRevision).toBeGreaterThan(state.parameterRevision);
+  const updatedBoard=await f.state('board');
+  expect(updatedBoard.kanban.preview.nonce).toBe(nonce);
+  // Studio can renew just the delegated AI credential without changing the project principal.
+  await f.app.setHostConnection(undefined,{serverUrl:'https://model.invalid',accessToken:'ai-refresh-fixture'});
+  const rotated=await f.state('board');
+  expect(rotated.authenticationRevision).toBeGreaterThan(updatedBoard.authenticationRevision);
+  expect(rotated.kanbanViewRevision).toBe(updatedBoard.kanbanViewRevision);
+  expect((await native(ready)).status).toBe(200);
   const inline=await native({...click,type:'preview-entry-card',requestId:randomUUID()});
   const preview=(await inline.json()).messages[0].messages[0].preview;
   expect(preview).toMatchObject({id:child,requestId,content:[{text:'First reply'}]});
@@ -790,9 +830,12 @@ it('discovers local entries and embeds one existing controller without exposing 
   expect(html).toContain('steamharness-conversation-view');
   expect(html).not.toContain(new URLSearchParams(new URL(f.app.url).hash.slice(1)).get('session'));
   expect((await fetch(url, { headers: { 'sec-fetch-dest': 'iframe' } })).status).toBe(404);
+  // Refreshing the host's model list must not close a mounted Bot or replace its draft.
+  await f.app.setHostUserSettings({agent:{permissionPolicy:'workspace',models:[]}});
   // A profile check advances the check epoch without changing the identity.
   await f.call('agent', { type: 'verify' });
   const ready = await bridge('conversations.viewMessage', { viewId, message: { type: 'ready' } });
+  expect(ready.ok,JSON.stringify(ready.error)).toBe(true);
   const snapshot = ready.value.find((message: any) => message.type === 'state');
   expect(snapshot.activeId).toBe(conversationId);
   expect(snapshot.sessions).toHaveLength(1);

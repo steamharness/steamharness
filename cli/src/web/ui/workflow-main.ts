@@ -493,6 +493,7 @@ function applyState(next: State): void {
   // State can arrive before the current request finishes, including a save failure.
   if (state?.project.uri !== next.project.uri || state?.run?.id !== next.run?.id) { clearError(false); }
   const authChanged = revision !== next.authenticationRevision; revision = next.authenticationRevision; state = next;
+  const parametersChanged = authChanged || previous?.parameterRevision !== next.parameterRevision;
   if (authChanged) { dialogs.close(); }
   if (!draftsLoaded) {
     for (const key of Object.keys(drafts)) { delete drafts[key]; }
@@ -515,8 +516,8 @@ function applyState(next: State): void {
   entryWindows?.rendered({projectId:next.project.id,entryId:next.project.entryId,runId:next.run?.id});
   const returnedToForm = workbench && !next.run && !!previous?.run;
   if (workbench && !next.run && (rebuilt || returnedToForm)) revealForm();
-  if (authChanged) { ++requestId; resolving = false; paramStates = {}; }
-  if (authChanged || (rebuilt && (!workbench || !next.running)) || returnedToForm || workbench && previous?.running && !next.running) { resolve(); controls(); }
+  if (parametersChanged) { ++requestId; resolving = false; paramStates = {}; }
+  if (parametersChanged || (rebuilt && (!workbench || !next.running)) || returnedToForm || workbench && previous?.running && !next.running) { resolve(); controls(); }
 }
 element('menu-toggle').onclick = () => menu(true); element('hide-menu').onclick = () => menu(false);
 document.querySelector('main')!.addEventListener('click', narrowMenuDismiss(narrow, () => menuOpen, () => menu(false)));
@@ -638,7 +639,7 @@ addEventListener('message', event => {
   } else if (message?.type === 'usage') { dialogs.usageResult(message.requestId, message.usage); }
   else if (message?.type === 'error') {
     if (message.requestType === 'workflow-output-page') { outputPager.fail(message.requestId, message.message); return; }
-    if (message.requestType === 'resource' && message.requestId) { return; }
+    if ((message.requestType === 'resource' || message.requestType === 'preview-entry-card') && message.requestId) { return; }
     if (message.requestType === 'usage') { dialogs.usageResult(message.requestId, undefined, message.message); return; }
     // Parameter replies have their own sequence. A preview failure must not acknowledge a pending draft or submission.
     if (message.requestType === 'resolve') {

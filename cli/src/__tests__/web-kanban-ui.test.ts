@@ -76,11 +76,11 @@ async function fixture(language: 'en' | 'zh-CN') {
   await import('../web/ui/kanban-main');
   await vi.waitFor(() => expect(sources).toHaveLength(1));
   const receive = (state: object) => sources.at(-1)!.onmessage!({ data: JSON.stringify(state) });
-  const sendState = (revision: number, nonce = 'first', serverDataIssue?: ProjectServerIssue, serverData?: ProjectServerState, serverInstanceId = 'kanban-process') => receive({
+  const sendState = (revision: number, nonce = 'first', serverDataIssue?: ProjectServerIssue, serverData?: ProjectServerState, serverInstanceId = 'kanban-process', authenticationRevision = 1, kanbanViewRevision?:number) => receive({
     type: 'state', project: { id: 'map', entryId: 'board', aggregateName: 'Map aggregate', name: 'Map 2D', projectType: 'kanban', folderPath: '/map', uri: 'file:///map', fields: [], entrypoints: [], entries: [{ entryId: 'board', type: 'kanban', name: 'Map 2D' }] },
     account: { status: 'authenticated', serverUrl: 'https://server.test', revision,
       user: { userId: 'user', email: 'user@example.com', displayName: 'User' } },
-    authenticationRevision: 1, stateRevision: revision, serverInstanceId,
+    authenticationRevision, kanbanViewRevision, stateRevision: revision, serverInstanceId,
     serverData,
     kanban: { revision, configuration: { id: 'profile', name: 'Default', params: {} },
       preview: { url: `/kanban/${nonce}/index.html`, nonce },
@@ -117,6 +117,18 @@ it.each(['en', 'zh-CN'] as const)('connects the real Kanban host without a sideb
   expect(status.hidden).toBe(true);
   await vi.advanceTimersByTimeAsync(10_001);
   expect(status.hidden).toBe(true); expect(status.dataset.error).toBe('false');
+});
+
+it('keeps the live board when only model access rotates, and remounts on project identity change', async () => {
+  const {sources,sendState}=await fixture('en');
+  sources[0].onopen!();
+  sendState(1,'first',undefined,undefined,'process',1,1);
+  const frame=document.querySelector<HTMLIFrameElement>('#kanban-preview')!;
+  const setSource=vi.spyOn(frame,'src','set');
+  sendState(2,'first',undefined,undefined,'process',2,1);
+  expect(setSource).not.toHaveBeenCalled();
+  sendState(3,'first',undefined,undefined,'process',3,2);
+  expect(setSource).toHaveBeenCalledTimes(1);
 });
 
 it('keeps local-only Kanban previews usable without unrelated Server guidance', async () => {
