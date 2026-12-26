@@ -15,6 +15,7 @@ import { BoardViews } from './board-views';
 import { validateBoardOperation, validateBotOperation, validateRunOperation } from '@steamharness/kanban-project';
 
 function validateOperation({kind, entryId, input}: ProjectOperation) {
+  if ((kind === 'bot' ? input.type : input.action) === 'mount') return;
   if (kind === 'bot') validateBotOperation(input);
   else if (kind === 'workflow') validateRunOperation(entryId,input);
   else validateBoardOperation(entryId,input);
@@ -70,7 +71,7 @@ export async function startAggregateWebServer(options: WebOptions) {
       const required = typeof alias === 'string' && manifest.imports && Object.hasOwn(manifest.imports,alias) ? manifest.imports[alias] : undefined;
       authorizeProjectOperation(request,required,required);
       const boardRequestId = source.type === 'kanban' && kind === 'bot' && input.type === 'send' ? input.requestId : undefined;
-      if (source.type === 'kanban' && kind === 'bot' && input.type !== 'list') {
+      if (source.type === 'kanban' && kind === 'bot' && !['list','mount'].includes(String(input.type))) {
         const id = nativeBotId(input.sessionId as string,`${manifest.projectId}:${alias}:${entryId}`);
         input.sessionId = id;
         if (input.requestId !== undefined) input.requestId = nativeBotId(input.requestId as string,id);
@@ -123,7 +124,12 @@ export async function startAggregateWebServer(options: WebOptions) {
     const pending = (async () => {
       try {
         const runtime = await startEntryWebServer({ ...options, runtimePersistence: options.runtimePersistenceForEntry?.(entryId) ?? options.runtimePersistence, host, projectDir: directory, entryId,
-          mount: { boards, observeEntries: notify => { entryObservers.add(notify); return () => entryObservers.delete(notify); }, entryChanged: () => {
+          mount: { boards, preview: async (target, input, actor) => {
+            if (closing || replacing || options.remoteViewer || target.source !== 'local') throw projectError('PROJECT_CAPABILITY_DENIED');
+            const entry = entries.get(target.entryId!);
+            if (!entry || entry.project.id !== manifest.projectId || entry.project.projectType !== input.kind) throw projectError('PROJECT_HOST_UNAVAILABLE');
+            return entry.invokeEntry({action:'preview',entryId:target.entryId!,input,sourceEntryId:entryId,projectId:manifest.projectId,actor});
+          }, observeEntries: notify => { entryObservers.add(notify); return () => entryObservers.delete(notify); }, entryChanged: () => {
             if (closing || replacing) return;
             for (const notify of entryObservers) notify(entryId);
             if (entries.get(entryId)?.project.projectType === 'workflow') for (const entry of entries.values()) entry.kanbanController?.workflowChanged(entryId);
@@ -290,7 +296,7 @@ document.querySelector('button').onclick=async event=>{event.target.disabled=tru
       const target = selectProjectEntry(manifest,entryId), runtime = entries.get(entryId);
       if (!runtime || target.type !== kind || target.webApp || runtime.project.id !== request.projectId) throw projectError('PROJECT_HOST_UNAVAILABLE');
       return trackCall(()=>runtime.invokeEntry({projectId:manifest.projectId,sourceEntryId,sourceConversationId,sourceRunId,entryId,
-        action:kind === 'workflow' ? 'workflow-control' : kind, input,entryChain,
+        action:(kind==='bot' ? input.type : input.action)==='mount' ? 'preview' : kind === 'workflow' ? 'workflow-control' : kind, input,entryChain,
         dependency:{sourceProjectId,bindingId,targetCopy:request.targetCopy,allow:access.allow},
         actor:{isSystemAdmin:false},abortSignal:signal}));
     },

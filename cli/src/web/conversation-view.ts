@@ -34,7 +34,7 @@ export function scopeConversationViewMessage(message: Record<string, any>, conve
 export const passiveConversationViewMessage = (type: string) => passive.has(type);
 
 const assetCache = new Map<string, Promise<{ js: string; css: string }>>();
-export function nativeViewAssets(assets: string, bundle: 'workflow-ui' | 'workflow-workspace') {
+export function nativeViewAssets(assets: string, bundle: 'workflow-ui' | 'workflow-workspace' | 'entry-view') {
   const key = path.join(assets, bundle);
   let pending = assetCache.get(key);
   if (!pending) {
@@ -54,7 +54,7 @@ export async function conversationViewHtml(assets: string, viewId: string, conve
   return `<!doctype html><html lang="${attribute(language)}" data-theme="light" data-bot-layout="conversation"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="steamharness-conversation-view" content="${attribute(conversationId)}"><meta name="steamharness-conversation-text-only" content="${textOnly}"><style>${css}\n.aggregate-toolbar,#project-info,#project-reload{display:none!important}html[data-bot-layout=conversation] :is(#app>.toolbar,#project-menu){display:none!important}html[data-bot-layout=conversation] #app{grid-template-rows:minmax(0,1fr)!important;grid-template-areas:'main'!important;grid-template-columns:minmax(0,1fr)!important;--toolbar-height:0px}html,body,#app{height:100%;min-height:0}</style></head><body data-surface="editor" data-account-host="true"><div id="app"></div><script nonce="__STEAMHARNESS_KANBAN_NONCE__">
 (()=>{let hostWindow=parent.parent;for(let i=0;i<${depth};i++)hostWindow=hostWindow.parent;
 const viewId=${json(viewId)};let saved,editHost=false,sequence=0;const copyDocument=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);const copies=new Map();const postMessage=message=>{
-if(message.type==='resume'||message.type==='tool-policy'||message.type==='open-entry-card'){
+if(message.type==='resume'||message.type==='tool-policy'||message.type==='open-entry-card'||message.type==='preview-entry-card'){
   hostWindow.postMessage({type:'steamharness:bot-native',proof:${json(proof)},viewId,message},location.origin);return;
 }
 if(message.type==='copy')return new Promise(resolve=>{const requestId='copy-'+copyDocument+'-'+(++sequence);const timer=setTimeout(()=>{copies.delete(requestId);resolve(false);},10000);copies.set(requestId,{resolve,timer});parent.postMessage({type:'steamharness:conversation-request',viewId,message:{type:'copy',requestId,text:String(message.text??'')}},'*');});
@@ -63,6 +63,7 @@ const copyBridge=(${installProjectCopyBridge.toString()})(window,{enabled:()=>ed
 addEventListener('message',event=>{if(event.source===hostWindow&&event.data?.type==='steamharness:native-result'&&event.data.viewId===viewId)dispatchEvent(new MessageEvent('message',{data:event.data.message}));});
 Object.defineProperty(globalThis,'acquireVsCodeApi',{value:()=>({postMessage,getState:()=>saved,setState:value=>{saved=value;}})});
 addEventListener('message',event=>{if(event.source!==parent||event.data?.viewId!==viewId||event.data.type!=='steamharness:conversation-message')return;const message=event.data.message;
+if(message?.type==='entry-preview'||message?.type==='entry-target')return;
 if(message?.type==='conversation-edit-host'){editHost=message.enabled===true;return;}
 if(message?.type==='conversation-edit'&&['copy','cut','paste','selectAll','undo','redo'].includes(message.command)){copyBridge.command(message.command,message.restoreFocus===true,message.clipboardData);return;}
 if(message?.type==='conversation-copy-result'){const pending=copies.get(message.requestId);if(pending){copies.delete(message.requestId);clearTimeout(pending.timer);pending.resolve(message.ok===true);if(!message.ok)dispatchEvent(new MessageEvent('message',{data:{type:'error',requestType:'copy',message:${json(language === 'zh-CN' ? '复制失败，请重试。' : 'Copy failed. Try again.')}}}));}return;}

@@ -20,7 +20,7 @@ import { KanbanPreview } from './kanban-preview';
 import { KanbanMethodHub } from './kanban-methods';
 import { KanbanDiagnostics, type KanbanReadAttempt } from './kanban-diagnostics';
 import { t, locale } from './localization';
-import { readLocalWorkflowResource } from './local-resource-reader';
+import { readLocalEntryResource } from './local-resource-reader';
 
 export interface ResourcePreviewData {
   card: ResourceCard;
@@ -354,7 +354,7 @@ export class ResourcePreviews {
     }
     if (call.operation === 'entries.workflow' && call.input.action === 'call') {
       if (data.card.target.source === 'server' || project.id !== this.owner.id) throw new Error('A local project is required.');
-      return readLocalWorkflowResource(this.runtime, project, String(call.input.entryId), { entrypointId: call.input.entrypointId }, this.entries.get(id)?.controller?.signal ?? this.lifetime.signal, call.input.params as Record<string, unknown>);
+      return readLocalEntryResource(this.runtime, project, String(call.input.entryId), { entrypointId: call.input.entrypointId }, this.entries.get(id)?.controller?.signal ?? this.lifetime.signal, call.input.params as Record<string, unknown>);
     }
     if (call.operation === 'entries.workflow') {
       if (data.card.target.source === 'server' || project.id !== this.owner.id || !['list','snapshot','page','timeline','file'].includes(String(call.input.action))) throw new Error(t('This resource preview is read-only.'));

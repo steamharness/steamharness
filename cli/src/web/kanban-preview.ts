@@ -25,7 +25,7 @@ function injectTheme(html: string, nonce: string): string {
 export class KanbanPreview {
   readonly nonce = randomBytes(24).toString('base64url');
   constructor(private readonly projectRoot: string, readonly artifact: KanbanArtifactConfig, private readonly configuration: () => KanbanInjectedConfiguration,
-    private readonly embedded?: EmbeddedBoardChannel, private readonly imports?: ProjectImports) {}
+    private readonly embedded?: EmbeddedBoardChannel, private readonly imports?: ProjectImports, private readonly card = false) {}
   get url(): string { return `/kanban/${this.nonce}/${encodeKanbanAssetUrlPath(this.artifact.entry)}`; }
   private redeemed = false;
   async asset(url: URL, frameNavigation = false): Promise<{ content: Buffer | string; headers: Record<string, string> } | undefined> {
@@ -35,7 +35,7 @@ export class KanbanPreview {
       const asset = decodeURIComponent(url.pathname.slice(prefix.length));
       if (asset.includes('\\') || !isSafeKanbanPublicAssetPath(asset, this.artifact.entry)) { return; }
       if (this.embedded && asset !== this.artifact.entry && asset.toLowerCase() === this.artifact.entry.toLowerCase()) return;
-      if (this.embedded && asset === this.artifact.entry) {
+      if ((this.embedded || this.card) && asset === this.artifact.entry) {
         if (this.redeemed || !frameNavigation) return;
         this.redeemed = true;
       }
@@ -51,10 +51,10 @@ export class KanbanPreview {
       const info = await stat(canonical);
       if (!info.isFile() || info.size > 20 * 1024 * 1024) { return; }
       const headers = { 'Content-Type': readKanbanAssetMimeType(asset), 'Content-Security-Policy': `${createKanbanContentSecurityPolicy(this.nonce)}; form-action 'none'; frame-ancestors 'self' vscode-webview: vscode-file: https://*.vscode-cdn.net https://*.vscode-webview.net http://127.0.0.1:* http://localhost:*`, 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
-      if (this.embedded && asset === this.artifact.entry) {
+      if ((this.embedded || this.card) && asset === this.artifact.entry) {
         // Opaque ancestors cannot match 'self'. Only a one-use sandbox navigation may load this document.
         headers['Content-Security-Policy'] = `${createKanbanContentSecurityPolicy(this.nonce)}; sandbox allow-scripts; form-action 'none'`;
-        return {headers, content: injectKanbanBridge(await readFile(canonical, 'utf8'), this.configuration(), this.nonce, this.embedded, this.imports, true)};
+        return {headers, content: injectKanbanBridge(injectTheme(await readFile(canonical, 'utf8'),this.nonce), this.configuration(), this.nonce, this.embedded, this.imports, !this.card)};
       }
       return { headers, content: asset === this.artifact.entry ? injectKanbanBridge(injectTheme(await readFile(canonical, 'utf8'), this.nonce), this.configuration(), this.nonce, undefined, this.imports, true) : await readFile(canonical) };
     } catch { return; }

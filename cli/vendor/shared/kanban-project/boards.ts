@@ -15,7 +15,7 @@ export interface KanbanOperations {
   invoke(target: Pick<KanbanInstance, 'instanceId' | 'configurationId'>, method: string, args?: Args): Promise<KanbanJsonValue>;
 }
 export interface KanbanClient extends KanbanOperations {
-  mount(container: HTMLElement, options?: { signal?: AbortSignal }): Promise<KanbanView>;
+  mount(container: HTMLElement, options?: { signal?: AbortSignal; mode?:'preview'|'workspace'; params?:Args }): Promise<KanbanView>;
 }
 
 /** Only the local execution host can describe a declared business method. No DOM controls over IPC. */
@@ -49,7 +49,8 @@ export function validateBoardCall(input: Record<string, unknown>) {
 }
 
 /** This factory runs inside the project sandbox. Only the host resolves the target. */
-export function createBoardClients(request: (operation: string, input: Record<string, unknown>) => Promise<any>, invalid: () => Error) {
+export function createBoardClients(request: (operation: string, input: Record<string, unknown>) => Promise<any>, invalid: () => Error,
+  preview?:ReturnType<typeof import('./preview').createPreviewMount>) {
   const views = new Map<string, { dispose(): Promise<void>; detach(): void }>();
   function kanban(entryId: string): KanbanClient {
     const send = (action: string, input?: object) => request('entries.kanban', { ...input, entryId, action });
@@ -58,7 +59,11 @@ export function createBoardClients(request: (operation: string, input: Record<st
     return Object.freeze({
       call: (method, params = {}, options = {}) => send('call', { method, params, requestId: options.requestId ?? crypto.randomUUID() }),
       instances: () => send('instances'), invoke,
-      async mount(container, { signal } = {}) {
+      async mount(container, { signal,mode,params } = {}) {
+        if (mode==='preview') {
+          if (!preview) throw invalid();
+          return preview(container,{entryId,kind:'kanban'},{signal,params});
+        }
         signal?.throwIfAborted();
         if (!(container instanceof HTMLElement)) throw invalid();
         const viewId = crypto.randomUUID(), frame = document.createElement('iframe');

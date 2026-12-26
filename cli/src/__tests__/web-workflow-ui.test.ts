@@ -5,7 +5,7 @@ import type { RunRecord } from '../web/workflow-workspace';
 const host = vi.hoisted(() => ({ postMessage: vi.fn(), getState: vi.fn(), setState: vi.fn(), reloadProject: vi.fn() }));
 const outputOptions = vi.hoisted(() => vi.fn());
 const fileOptions = vi.hoisted(() => ({ current: undefined as { pasteFile(name: string): void } | undefined }));
-vi.mock('../web/ui/aggregate', () => ({ mountAggregateToolbar: () => ({ update() {} }) }));
+vi.mock('../web/ui/aggregate', () => ({ mountAggregateToolbar: () => ({ update() {}, rendered() {} }) }));
 vi.mock('../web/ui/host', () => ({ acquireProjectHost: () => host }));
 vi.mock('../web/ui/workflow-fields', () => ({ Fields: class { constructor(_root: unknown, _actions: unknown, options: { pasteFile(name: string): void }) { fileOptions.current = options; } close() {} render() {} update() {} } }));
 const follow = vi.hoisted(() => ({ setScope: vi.fn(), resume: vi.fn(), dispose: vi.fn() }));
@@ -118,7 +118,7 @@ async function fixture(workbench = false, initial: ReturnType<typeof state> & { 
 it.each(['local','remote','embedded'] as const)('gates entry cards in the %s run surface', async surface => {
   await fixture(false, state(), surface);
   expect(outputOptions).toHaveBeenCalledWith(expect.objectContaining({
-    entryLinks: surface === 'embedded' ? 'open-only' : surface === 'local',
+    entryLinks: surface !== 'remote',
   }));
 });
 

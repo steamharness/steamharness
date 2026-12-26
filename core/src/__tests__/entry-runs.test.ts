@@ -38,7 +38,9 @@ test('only a local execution host can issue a presentable run and Bot callers ca
   await ui.present(run);assert.deepEqual(cards,['issued']);
   await assert.rejects(ui.present({...run}),/this execution/);
   await assert.rejects(fixture().ui.present(run),/this execution/);
-  await assert.rejects(ui.present(run,{preview:true}),/Invalid/);
+  await ui.present(run,{preview:true});
+  await ui.present(run,{preview:false});
+  await assert.rejects(ui.present(run,{params:{}}),/Invalid/);
 });
 test('a waiter can be cancelled without stopping the task and all observers detach with their owner',async()=>{
   const {api,inputs,observers,lifetime} = fixture();

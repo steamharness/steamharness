@@ -660,7 +660,7 @@ export class ConversationController {
         if (task.cancelled || this.disposed || this.tasks.get(answer.runId!) !== task) { return; }
         if (event.type === 'entry_presented') {
           if (entry.origin || event.runId !== request.runId || event.projectId !== this.project.id || event.entryId !== this.project.entryId) return;
-          const item = entryCardItem(this.project,event.card);
+          const item = entryCardItem(this.project,event.card,typeof event.requestId === "string" ? event.requestId : undefined);
           if (!item?.id || typeof event.requestId !== 'string' || event.requestId.length > 256) return;
           const cards = pendingCards.get(event.requestId) ?? new Map<string,OutputItem>();
           if ((!pendingCards.has(event.requestId) && pendingCards.size >= 32) || (!cards.has(item.id) && cards.size >= 32)) return;

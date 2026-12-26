@@ -34,6 +34,11 @@ import { createProjectActions } from './workflow-actions';
 import { migrateProjectHistory, type WorkspaceContract } from './workflow-workspace';
 import { createWebRuntime, cliRoot, WEB_HOST_ENV, type WebConnection } from './runtime';
 import { redactProjectData, projectWithUserSettings, validateProjectValues, validateConversationCommandStates, mergeProjectParamStates, projectParameters, projectParamArgs, messageSettled, archivedConversation, type Runtime, type Project, type ConversationSession, type ConversationDraftUpdate, type Attachment, type ParamValues, type ParamState, type ConversationWorkspaceOption } from './workflow-types';
+import { readLocalEntryResource } from './local-resource-reader';
+import { parseKanbanBridgeCall } from '@steamharness/kanban-project';
+import { previewRun, previewBot, type EntryPreview } from './entry-preview';
+import { EntryBoards, type BoardAssetReader } from './entry-boards';
+import { historyText } from './project-isolation';
 import { conversationResourceCards, inspectedCardDirectory, runResourceItems, type ResourceCardReference } from './resource-cards';
 import type { AccountState } from './workflow-auth-client';
 import { sharedWebLogin, signOutCliAccount } from './account-auth';
@@ -62,11 +67,12 @@ import { hostConversation } from './host-conversation';
 import { respondToBotArtifacts } from './bot-artifacts';
 import { credentialUnavailable, credentialUseSupported, type BotCredentialHost } from './bot-credential-host';
 
-import { conversationViewHtml, conversationViewClientId, scopeConversationViewMessage, passiveConversationViewMessage, type OpenConversationView } from './conversation-view';
+import { nativeViewAssets, conversationViewHtml, conversationViewClientId, scopeConversationViewMessage, passiveConversationViewMessage, type OpenConversationView } from './conversation-view';
 
 type Message = Record<string, any>;
 export interface WebOptions { entryId?: string; accountKey?: string; workdir?: string; mount?: { origin: string; basePath: string; catalog(): unknown; identityChanged?(): void;
   reloadProject?(): Promise<string | undefined>;
+  preview?(target:Record<string,string>,input:Record<string,unknown>,actor:AggregateEntryCall['actor']): Promise<unknown>;
   openConversationView?: OpenConversationView;
   invokeEntry?(call: AggregateEntryCall): Promise<unknown>;
   openRunView?: OpenRunView;
@@ -200,8 +206,41 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     },
     kanbanBridge: async (source, call, abortSignal, viaBoard) => {
       if (call.operation === 'entries.list') return (options.mount?.catalog() as { entries?: unknown[] } | undefined)?.entries ?? [];
+      if (call.operation==='entries.preview') {
+        const {kind,entryId,alias,bindingId,runId,sessionId,requestId,phase}=call.input;
+        if (!options.mount?.preview || !options.mount.invokeEntry || !kanbanController || !source.kanban || source.kanban.webApp
+          || source.id!==project.id || source.entryId!==project.entryId || options.remoteViewer || options.host?.assistant
+          || !alias && entryId===source.entryId) throw projectError('PROJECT_CAPABILITY_DENIED');
+        const actor={userId:account.user?.userId,isSystemAdmin:false};
+        const epoch=authRevision, current=kanbanController.preview;
+        let binding=bindingId;
+        const read=async (input:Message)=>{
+          if(closing || epoch!==authRevision || current!==kanbanController?.preview) throw projectError('PROJECT_BINDING_CHANGED');
+          if (!alias) return options.mount!.preview!({entryId:String(entryId),source:'local'},{...input,kind},actor);
+          const result=await options.mount!.invokeEntry!({entryId:String(entryId),projectId:project.id,sourceEntryId:source.entryId,
+            actor,action:'project',input:{kind,entryId,alias,bindingId:binding,input:{[kind==='bot'?'type':'action']:'mount',entryId,...input}}}) as import('@steamharness/project-manifest').ProjectResult;
+          if(!result.bindingId || binding && binding!==result.bindingId) throw projectError('PROJECT_BINDING_CHANGED');
+          binding=result.bindingId;
+          return result.value;
+        };
+        const mode=phase==='check' ? 'check' : 'preview';
+        const preview=await read({mode,runId,sessionId,requestId}) as EntryPreview;
+        abortSignal?.throwIfAborted();
+        if(!preview || epoch!==authRevision || current!==kanbanController.preview) throw projectError('PROJECT_BINDING_CHANGED');
+        if(phase==='check') return {bindingId:binding};
+        if(phase==='read') return {bindingId:binding,preview};
+        if(preview.board) {
+          const {nonce,path}=preview.board;
+          if(alias) entryBoards.bind(nonce,async(path,frame)=>await read({mode:'asset',path,frame}) as Awaited<ReturnType<BoardAssetReader>>);
+          return {bindingId:binding,nonce,url:'/entries/'+(alias ? project.entryId : entryId)+path};
+        }
+        const nonce=entryBoards.ticket(current.nonce);
+        return {bindingId:binding,nonce,preview,url:'/entries/'+project.entryId+'/kanban/'+current.nonce+'/.preview/'+nonce};
+      }
       if (call.operation === 'entries.project' && options.mount?.invokeEntry && source.id === project.id && source.entryId === project.entryId
         && source.projectType === 'kanban' && !source.kanban?.webApp && !options.remoteViewer && !options.host?.assistant) {
+        const operation=call.input.input as Message;
+        if (operation.type==='mount' || operation.action==='mount') throw projectError('PROJECT_CAPABILITY_DENIED');
         return options.mount.invokeEntry({ entryId:String(call.input.entryId),projectId:source.id,sourceEntryId:source.entryId,
           action:'project',input:call.input,actor:{userId:account.user?.userId,isSystemAdmin:false},abortSignal });
       }
@@ -362,6 +401,12 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
     const view = projectWithUserSettings({ ...descriptor, agentModelPolicy: project.agentModelPolicy }, userSettings);
     project.fields = view.fields;
     project.entrypoints = view.entrypoints?.map(entry => ({ ...entry, tools: entry.tools?.filter(toolVisible) }));
+  };
+  const entryBoards = new EntryBoards();
+  const previewDocument=async()=>{
+    const {css,js}=await nativeViewAssets(path.join(cliRoot(),'dist/web'),'entry-view');
+    return '<!doctype html><html lang="'+(locale()==='zh-CN'?'zh-CN':'en')+'"><meta charset="utf-8"><style>'+css+
+      'body{overflow:auto}.entry-preview{margin:0}</style><body><script nonce="__STEAMHARNESS_KANBAN_NONCE__">'+js+'</script></body></html>';
   };
   const resources = new ResourcePreviews(project, runtime, storageDir, () => connection, () => resourceProjects, () => broadcast(), options.mount?.basePath);
   const activityDirectory = runtimeDataDirectory(storageDir, project, folderBot?.id);
@@ -987,21 +1032,59 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       source = { runId: run.id, cardId: reference.cardId };
     } else {
       const current = reference.sessionId ? conversationController?.sessions.find(entry => entry.id === reference.sessionId) : conversationController?.current;
-      if (!current) { throw new Error(t('Conversation no longer exists.')); }
+      if (!current || purpose==='entry' && (current.origin || isHostConversation(current.id))) { throw new Error(t('Conversation no longer exists.')); }
       items = current.messages.find(answer => answer.id === reference.messageId)?.items ?? []; scopeId = current.id;
       source = { sessionId: current.id, messageId: reference.messageId, cardId: reference.cardId };
     }
     const card = conversationResourceCards(items, project.id, project.entryId, scopeId, 'local').find(card => card.id === reference.cardId);
-    if (!card || (purpose === 'entry' ? !card.entryLink || options.remoteViewer : card.entryLink && card.kind !== 'kanban')) {
+    if (!card || (purpose === 'entry' ? !card.entryLink || options.remoteViewer : card.entryLink && (card.kind !== 'kanban' || !!card.dependency))) {
       throw new Error(t('This resource no longer exists.'));
     }
     return { card, reference: source, inspectedDirectory: isLocalBuiltinAssistant(project) ? inspectedCardDirectory(items, card, project.id) : undefined };
   };
   // A native click supplies only the owner and card ID. Never take a destination
   // URL, project, conversation or child run from a project frame.
-  const resolveEntryCard = (reference: ResourceCardReference) => {
-    const { card } = findResourceCard(reference, 'entry');
-    return { type: 'entry-target', target: card.target };
+  const resolveEntryCard = async (reference: ResourceCardReference, message: Message) => {
+    const {card,reference:source} = findResourceCard(reference,'entry');
+    const {target,dependency} = card;
+    const epoch = authRevision;
+    const kind = card.kind === 'bot' ? 'bot' : card.kind === 'run' ? 'workflow' : 'kanban';
+    const entryId = target.entryId!;
+    const read = async (input:Record<string,unknown>) => {
+      if (!options.mount || options.remoteViewer || closing || epoch !== authRevision) throw projectError('PROJECT_HOST_UNAVAILABLE');
+      const actor = {userId:account.user?.userId,isSystemAdmin:false};
+      if (!dependency) return options.mount.preview?.(target,{kind,...input},actor);
+      const result = await options.mount.invokeEntry!({action:'project',actor,projectId:project.id,entryId,sourceEntryId:project.entryId,
+        sourceConversationId:source.sessionId ?? source.runId,sourceRunId:dependency.sourceRunId,
+        input:{entryId,kind,alias:dependency.alias,bindingId:dependency.bindingId,
+          input:{[kind==='bot'?'type':'action']:'mount',entryId,...input}}}) as import('@steamharness/project-manifest').ProjectResult;
+      if (result.bindingId !== dependency.bindingId) throw projectError('PROJECT_BINDING_CHANGED');
+      return result.value;
+    };
+    if (message.type==='preview-entry-card' && message.bridge) {
+      if (kind!=='kanban' || dependency) throw projectError('PROJECT_CAPABILITY_DENIED');
+      const call=parseKanbanBridgeCall(message.bridge);
+      if (call.operation!=='entries.workflow' || call.input.action!=='call') throw projectError('PROJECT_CAPABILITY_DENIED');
+      const value=await readLocalEntryResource(runtime,project,String(call.input.entryId),
+        {entrypointId:call.input.entrypointId},AbortSignal.timeout(30000),call.input.params as Record<string,unknown>);
+      if (epoch!==authRevision || closing || JSON.stringify(findResourceCard(source,'entry').card)!==JSON.stringify(card)) throw projectError('PROJECT_BINDING_CHANGED');
+      return {type:'entry-bridge',requestId:message.requestId,value:publicState(redactProjectData(value,[...sensitiveTokens]))};
+    }
+    const open = message.type === 'open-entry-card';
+    const preview = await read({mode:kind==='kanban' && (open || message.check) ? 'check' : 'preview',
+      sessionId:target.conversationId,requestId:target.requestId,runId:target.runId}) as EntryPreview;
+    if (closing || epoch!==authRevision || !preview || JSON.stringify(findResourceCard(source,'entry').card)!==JSON.stringify(card)) {
+      throw new Error(t('This resource no longer exists.'));
+    }
+    if (open) return {type:'entry-target',requestId:message.requestId,target,params:card.params,...(dependency && {dependency,reference:source,title:card.title}),...(message.workbench===true && {workbench:true})};
+    if (preview.board) {
+      if (dependency) {
+        const relay:BoardAssetReader = async (path,frame) => await read({mode:'asset',path,frame}) as Awaited<ReturnType<BoardAssetReader>>;
+        entryBoards.bind(preview.board.nonce,relay);
+      }
+      preview.board.path = '/entries/' + (dependency ? project.entryId : entryId) + preview.board.path;
+    }
+    return {type:'entry-preview',requestId:message.requestId,preview,params:card.params};
   };
   const handleMessage = async (message: Message, allowDelivery = false, allowCredentials = false, page?: AbortSignal, pinnedId?: string): Promise<Message[]> => {
     const checkPage = () => { if (page?.aborted) throw new Error(t('Connection changed.')); };
@@ -1116,6 +1199,9 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       const reference = await uploadConfigurationFile(project.id, field, message.file, connection, { entryId: project.entryId, target: current.template?.projectVersion });
       if (revision !== authRevision) throw new Error('Account changed. Select the file again.');
       return [{type:'project-configuration-upload-result',requestId:message.requestId,value:reference}];
+    }
+    if (['preview-entry-card','open-entry-card'].includes(message.type)) {
+      return [await resolveEntryCard(message as ResourceCardReference,message)];
     }
     if (message.type === 'resource-data') {
       try { return [{ type: 'resource-data', requestId: message.requestId, data: resources.get(String(message.id)) }]; }
@@ -1529,18 +1615,20 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
         json(response, 400, { message: 'Invalid sign-in return.' }); return;
       }
       if (resourceAsset && ['GET', 'HEAD'].includes(request.method ?? '')) {
-        const ticket = /^\/kanban\/([^/]+)\/\.(bot|workflow)\/([a-f0-9-]{36})$/.exec(url.pathname);
+        const ticket = /^\/kanban\/([^/]+)\/\.(bot|workflow|preview)\/([a-f0-9-]{36})$/.exec(url.pathname);
         if (ticket) {
           const html = request.method === 'GET' && request.headers['sec-fetch-dest'] === 'iframe' && ticket[1] === kanbanController?.preview.nonce
-            ? await (ticket[2] === 'workflow' ? kanbanController.workflowDocument(ticket[3]!) : kanbanController.botDocument(ticket[3]!)) : undefined;
+            ? ticket[2]==='preview' ? entryBoards.redeem(ticket[3]!,ticket[1]!) ? await previewDocument() : undefined
+              : await (ticket[2] === 'workflow' ? kanbanController.workflowDocument(ticket[3]!) : kanbanController.botDocument(ticket[3]!)) : undefined;
           if (!html) { response.writeHead(404); response.end(); return; }
           const nonce = randomBytes(24).toString('base64url');
           response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
-            'Content-Security-Policy': `sandbox allow-scripts; default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'` });
+            'Content-Security-Policy': `sandbox allow-scripts; default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; frame-src ${forwarded ? host.origin : origin}/; base-uri 'none'; form-action 'none'` });
           response.end(html.replaceAll('__STEAMHARNESS_KANBAN_NONCE__', nonce)); return;
         }
         const asset = await kanbanController?.preview.asset(url)
           ?? (kanbanController && await options.mount?.boards?.asset(kanbanController, url, request.method === 'GET' && request.headers['sec-fetch-dest'] === 'iframe'))
+          ?? await entryBoards.asset(url,request.method==='GET' && request.headers['sec-fetch-dest']==='iframe')
           ?? await resources.asset(url);
         if (!asset) { json(response, 404, { message: 'Kanban asset not found.' }); return; }
         response.writeHead(200, asset.headers); response.end(request.method === 'HEAD' ? undefined : asset.content); return;
@@ -1884,6 +1972,47 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
       if (call.projectId !== project.id || !call.dependency && call.actor.userId !== account.user?.userId) throw new Error('The entry caller identity changed.');
       if (!storageReady) throw new Error(storageError ?? 'Runtime storage is unavailable.');
       call.abortSignal?.throwIfAborted();
+      if (call.action === 'preview') {
+        const {input,dependency} = call;
+        const epoch = authRevision;
+        const check = () => {
+          call.abortSignal?.throwIfAborted();
+          if (closing || !storageReady || options.remoteViewer || epoch!==authRevision || project.kanban?.webApp || folderBot?.background)
+            throw projectError('PROJECT_HOST_UNAVAILABLE');
+        };
+        check();
+        if (input.mode==='check') return {id:project.entryId,status:'idle',entryId:project.entryId,kind:project.projectType};
+        if (kanbanController) {
+          if (input.mode==='asset') return entryBoards.read(String(input.path),input.frame===true,dependency?.bindingId);
+          return {kind:'kanban',status:'idle',id:project.entryId,entryId:project.entryId,
+            board:entryBoards.create(project,kanbanController,dependency?.bindingId)};
+        }
+        if (projectController) {
+          const read = async () => {
+            if (dependency && !input.runId) {
+              const latest=projectController.runs.find(run=>run.historyCopy===dependency.targetCopy && run.entryRequest?.bindingId===dependency.bindingId);
+              if (!latest) return {kind:'run',entryId:project.entryId,status:'idle',id:''};
+              input.runId=latest.id;
+            }
+            const run = projectController.runs.find(run=>run.id===input.runId);
+            if (!run) throw new Error(t('Run no longer exists.'));
+            const foreign = !!dependency && run.entryRequest?.bindingId!==dependency.bindingId;
+            if (dependency && (run.historyCopy!==dependency.targetCopy || !dependency.allow.includes('read') ||
+                foreign && !dependency.allow.includes('readAllHistory'))) throw projectError('PROJECT_HISTORY_DENIED');
+            const page = await projectController.outputPage(run.id);
+            check();
+            return publicState(redactProjectData(previewRun(project.entryId,run,(foreign ? historyText(page.items) : page.items) as import('./workflow-types').OutputItem[],foreign),[...sensitiveTokens]));
+          };
+          return workflowAccess ? workflowAccess.run('read',read) : read();
+        }
+        await refreshHistory(); check();
+        const session = controller.sessions.find(item=>item.id===input.sessionId);
+        if (!session || session.origin || isHostConversation(session.id) || archivedConversation(project,session)
+            || dependency && !dependencyConversationVisible(session,controller.sessions,dependency)) throw projectError('PROJECT_HISTORY_DENIED');
+        const state = botProjection(session,conversationRevision,true);
+        const visible = dependency ? dependencyBotState(state,session,{...call,input:{type:'snapshot',requestId:input.requestId}}) : state;
+        return previewBot(visible,typeof input.requestId==='string' ? input.requestId : undefined);
+      }
       if (call.action === 'runs') throw new Error('Run requests must be admitted by the aggregate host.');
       if (call.action === 'kanban') {
         if (!kanbanController || !options.mount?.invokeEntry || options.remoteViewer || call.readOnly || call.entryId !== project.entryId) {
@@ -2108,11 +2237,11 @@ async function startProjectWebServer(options: WebOptions, credentials: { capabil
           },
           request: async (input: Message, native = false): Promise<Message[]> => {
             check();
-            if (native && input.type === 'open-entry-card') {
+            if (native && (input.type === 'open-entry-card' || input.type === 'preview-entry-card')) {
               if (!layout || input.sessionId !== id || typeof input.messageId !== 'string' || !input.messageId) {
                 throw new Error(t('This resource no longer exists.'));
               }
-              return [resolveEntryCard({ sessionId: id, messageId: input.messageId, cardId: input.cardId })];
+              return [await resolveEntryCard({ sessionId: id, messageId: input.messageId, cardId: input.cardId },input)];
             }
             if (input.type === 'view-state') return [botState()];
             if (input.type === 'entry-send' || input.type === 'view-turn') {

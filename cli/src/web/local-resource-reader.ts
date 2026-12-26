@@ -7,7 +7,7 @@ import { parseWorkflowResourceReader } from './resource-reader-contract';
 export type { WorkflowResourceReader } from './resource-reader-contract';
 
 /** Reinspect on every request. Saved tool results never authorize an operation. */
-export async function readLocalWorkflowResource(runtime: Runtime, owner: Project, entryId: string, value: unknown, abortSignal?: AbortSignal, params?: Record<string, unknown>): Promise<unknown> {
+export async function readLocalEntryResource(runtime: Runtime, owner: Project, entryId: string, value: unknown, abortSignal?: AbortSignal, params?: Record<string, unknown>): Promise<unknown> {
   const reader = parseWorkflowResourceReader(value);
   abortSignal?.throwIfAborted();
   const inspected = await runtime.inspect([owner.folderPath], entryId);

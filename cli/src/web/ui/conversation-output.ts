@@ -1,3 +1,4 @@
+import { InlineEntry } from './entry-preview';
 import { activityRecord, activityRecordFiles, renderActivityRecord } from './activity-record';
 import { t, locale } from '../localization';
 import type { ConversationMessage, Attachment, OutputItem, ResolvedInput, TimerRecord } from '../workflow-types';
@@ -15,8 +16,7 @@ import { imageKey, ReplyImages, reuseMarkdownImages, type LoadReplyImage } from 
 import { extractLocalUrls, stripAnsi } from './process-log';
 
 interface OutputOptions {
-  /** Native embeds can open a saved entry, but do not host inline resource previews. */
-  entryLinks?: boolean | 'open-only';
+  entryLinks?: boolean;
   composer?: boolean;
   runningIconOnly?: boolean;
   neutralActivities?: boolean;
@@ -32,7 +32,7 @@ interface OutputOptions {
   subagent?(conversationId: number, ownerId: string): void;
   image(src: string, title: string): void;
   loadImage?: LoadReplyImage;
-  resource(card: ResourceCard, action?: 'open' | 'inline' | 'window' | 'project', requestId?: string): void;
+  resource(card: ResourceCard, action?: 'open' | 'inline' | 'window' | 'project' | 'check', requestId?: string, bridge?:object): void;
 }
 interface OutputView { root: HTMLElement; signature: string; filesSignature: string }
 interface OutputEntry { key: string; item?: OutputItem; answer?: ResolvedInput; card?: ResourceCard; text?: string; timer?: TimerRecord; activity?: AgentActivity }
@@ -79,6 +79,7 @@ export class ConversationOutput {
   private plan?: ConversationPlan;
   private planState?: ConversationPlanState;
   private connected = true;
+  private readonly entries = new Map<HTMLElement,InlineEntry>();
   private readonly inlineLoaders = new WeakMap<HTMLElement, () => void>();
   private readonly progressSummary = document.createElement('div');
   private process?: { root: HTMLDetailsElement; list: HTMLDivElement };
@@ -130,6 +131,8 @@ export class ConversationOutput {
     this.syncProcessToggle();
   }
   dispose(): void {
+    for (const view of this.entries.values()) view.dispose();
+    this.entries.clear();
     this.replyImages.dispose();
     window.removeEventListener('message', this.resourceReply); this.resourceTheme.disconnect();
     this.processToggle.remove();
@@ -148,6 +151,7 @@ export class ConversationOutput {
   }
 
   private release(root: HTMLElement): void {
+    this.entries.get(root)?.dispose(); this.entries.delete(root);
     this.displays.get(root)?.dispose(); this.displays.delete(root);
     this.planCards.get(root)?.observer?.disconnect(); this.planCards.delete(root);
     this.processCards.delete(root);
@@ -419,6 +423,7 @@ export class ConversationOutput {
   setConnected(connected: boolean): void {
     if (this.connected === connected) return;
     this.connected = connected;
+    for (const view of this.entries.values()) view.setConnected(connected);
     if (this.planState) this.plan?.update(this.planState, connected);
     // Only incomplete, still-open previews need a fresh read after recovery.
     if (connected) {
@@ -785,7 +790,13 @@ export class ConversationOutput {
       row.append(button); root.append(row); return root;
     }
     button.addEventListener('click', () => this.options.resource(card, 'open'));
-    if (card.kind === 'run' || card.kind === 'bot' || (card.entryLink && this.options.entryLinks === 'open-only')) {
+    if (card.entryLink) {
+      row.append(button);
+      const view = new InlineEntry(root,row,card,(action,id,bridge)=>this.options.resource(card,action,id,bridge));
+      this.entries.set(root,view); view.setConnected(this.connected);
+      return root;
+    }
+    if (card.kind === 'run' || card.kind === 'bot') {
       const open = iconButton('link-external',t('Open resource'),() => this.options.resource(card,'open'));
       open.dataset.action = `open-${card.kind}`; row.append(button,open); root.append(row); return root;
     }

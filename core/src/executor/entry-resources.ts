@@ -26,18 +26,19 @@ export function createExecutorResources(declaration: EntryDeclaration, options: 
   const workflows = runs ?? (canCall && registration.type === 'workflow' && (!options.runtimeHost || options.runtimeHost.kind === 'cli')
     ? localRunHost(projectDir,options) : undefined);
   const ui = createEntryUI(identity, (boards || runs || bots) && options.onRuntimeEvent && (async (ref, presentation) => {
-    const {entryId} = ref, target = selectProjectEntry(manifest,entryId);
+    const {entryId,dependency} = ref;
+    const target = dependency ? {type:manifest.imports?.[dependency.alias]?.entries[entryId]?.type,name:entryId} : selectProjectEntry(manifest,entryId);
     if (ref.kind === 'run' ? !runs || target.type !== 'workflow' : ref.kind === 'bot' ? !bots || target.type !== 'bot' : !boards || target.type !== 'kanban') throw new Error('Entry unavailable.');
-    await options.authorizeEntry?.(entryId, 'present', identity.actor);
+    if (!dependency) await options.authorizeEntry?.(entryId, 'present', identity.actor);
     const descriptor = await runPresentationCardAction(context(), {action:'upsert',kind:ref.kind === 'kanban' ? 'kanban' : 'project',
-      cardId:presentation.cardId ?? (ref.kind === 'run' ? `run:${ref.runId}` : ref.kind === 'bot' ? `bot:${ref.conversationId}` : `kanban:${entryId}`),
+      cardId:presentation.cardId ?? (ref.kind === 'run' ? `run:${ref.runId}` : ref.kind === 'bot' ? `bot:${ref.conversationId}:${ref.requestId ?? 'chat'}` : `kanban:${entryId}`),
       title:presentation.title ?? (ref.kind === 'kanban' ? target.name : ref.title || target.name).slice(0,200),
-      preview:presentation.preview ?? false, pinned:false, target:{source:'current',entryId}});
+      preview:presentation.preview ?? true, pinned:false, target:{source:'current',entryId}});
     const card = ref.kind === 'run' ? {...descriptor as object,kind:'run',runId:ref.runId}
-      : ref.kind === 'bot' ? {...descriptor as object,kind:'bot',conversationId:ref.conversationId} : descriptor;
+      : ref.kind === 'bot' ? {...descriptor as object,kind:'bot',conversationId:ref.conversationId,requestId:ref.requestId} : {...descriptor as object,params:presentation.params};
     identity.abortSignal?.throwIfAborted();
     await options.onRuntimeEvent!({type:'entry_presented', projectName:manifest.name, runId:options.runId!,
-      requestId:currentBotRequestId(identity.projectId,identity.sourceEntryId) ?? options.runId!,card});
+      requestId:currentBotRequestId(identity.projectId,identity.sourceEntryId) ?? options.runId!,card:{...card,...(dependency && {dependency})}});
   }));
   return {
     projectId: declaration.projectId,

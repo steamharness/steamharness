@@ -67,14 +67,15 @@ it.each([false, true])('respects entry card navigation boundaries in a Bot view 
     await vi.advanceTimersByTimeAsync(1);
     const button = document.querySelector<HTMLButtonElement>('.resource-target');
     expect(button?.disabled).toBe(false);
-    expect(document.querySelector('.resource-inline') === null).toBe(embedded);
-    const previews = host.postMessage.mock.calls.filter(([message]) => message.type === 'resource');
-    expect(previews).toHaveLength(embedded ? 0 : 1);
-    if (embedded) {
+    expect(document.querySelector('.entry-content')).not.toBeNull();
+    const previews = host.postMessage.mock.calls.filter(([message]) => message.type === 'preview-entry-card');
+    expect(previews).toHaveLength(1);
+    {
       expect(host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open-entry-card' }));
       button!.click();
       expect(host.postMessage).toHaveBeenLastCalledWith({
         type: 'open-entry-card', projectUri: project.uri, sessionId: viewId, messageId: 'reply', cardId: 'atlas',
+        requestId:expect.any(String),check:false,workbench:false,
       });
     }
   } finally { marker.remove(); }

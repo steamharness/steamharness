@@ -60,7 +60,9 @@ test('only an issued client can present a card on its own current turn',async ()
   const {identity,board} = fixture();
   const cards:string[] = [];
   const ui = createEntryUI(identity,async ref => { cards.push(ref.entryId); });
-  await ui.present(board,{preview:false});
+  await ui.present(board,{preview:false,params:{port:'EMB',tons:16}});
+  for(const params of [{apiKey:'secret'},{nested:{access_token:'x'}},{html:'<script>'},{payload:'x'.repeat(4097)},{value:Infinity}])
+    await assert.rejects(ui.present(board,{params}),/public JSON/);
   await assert.rejects(ui.present(fixture().board),/this execution/);
   await assert.rejects(ui.present({...board}),/this execution/);
   await assert.rejects(ui.present(board,{url:'https://example.invalid'} as any),/Invalid/);

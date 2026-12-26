@@ -1,6 +1,7 @@
 import { createRunClients, validateWorkflowCall, type WorkflowClient } from './workflow';
 import { createBoardClients, validateBoardCall, type KanbanClient } from './boards';
 import { createProjectLookup, type ImportedProject, type ProjectImports } from '@steamharness/project-manifest';
+import { createPreviewMount } from './preview';
 import { createDependencyClients } from './dependency-clients';
 export * from './boards';
 export * from './workflow';
@@ -61,6 +62,8 @@ export interface KanbanInjectedConfiguration {
 export type KanbanPresentationMode = "fullscreen" | "phone" | "tablet" | "card";
 
 export interface KanbanPresentation {
+  /** Ephemeral, per-view data. Never merged into the saved configuration. */
+  params?: Record<string, unknown>;
   mode: KanbanPresentationMode;
   /** Live entry only. A read-only resource preview is not an addressable board. */
   instanceId?: string;
@@ -108,6 +111,7 @@ export type KanbanJsonValue =
   | { [key: string]: KanbanJsonValue };
 
 export type KanbanBridgeOperation =
+  | 'entries.preview'
   | 'entries.project'
   | "entries.list"
   | "entries.workflow"
@@ -167,6 +171,7 @@ const KANBAN_BRIDGE_SAFE_ERRORS = {
 
 const KANBAN_BRIDGE_CALL_FIELDS = new Set(["requestId", "operation", "input"]);
 const KANBAN_BRIDGE_INPUT_FIELDS: Record<KanbanBridgeOperation, readonly string[]> = {
+  'entries.preview': ['alias','entryId','kind','bindingId','runId','sessionId','requestId','phase'],
   'entries.project': ['alias','entryId','kind','input','bindingId'],
   "entries.list": [],
   "entries.kanban": ["entryId", "action", "viewId", "method", "params", "requestId", "args", "instanceId", "configurationId"],
@@ -479,9 +484,10 @@ const request=(operation,input)=>{
 ${createKanbanMethodsBridgeScript(nonce)}
 // tsx decorates named callbacks in development. The serialized client has no module scope.
 const __name=fn=>fn;
-const workflows=(${createRunClients.toString()})(request,invalidRequest);
-const boards=(${createBoardClients.toString()})(request,invalidRequest);
-const project=(${createProjectLookup.toString()})(${JSON.stringify(imports ?? {}).replaceAll('<','\\u003c')},'kanban'${dependencies && imports ? `,(${createDependencyClients.toString()})(request,invalidRequest,(${createRunClients.toString()}),(${createBoardClients.toString()}),(${createBotClients.toString()}),(${createBoardBot.toString()}),(${botTurn.toString()}))` : ''});
+const mountPreview=(${createPreviewMount.toString()})(request,invalidRequest);
+const workflows=(${createRunClients.toString()})(request,invalidRequest,undefined,undefined,mountPreview);
+const boards=(${createBoardClients.toString()})(request,invalidRequest,mountPreview);
+const project=(${createProjectLookup.toString()})(${JSON.stringify(imports ?? {}).replaceAll('<','\\u003c')},'kanban'${dependencies && imports ? `,(${createDependencyClients.toString()})(request,invalidRequest,(${createRunClients.toString()}),(${createBoardClients.toString()}),(${createBotClients.toString()}),(${createBoardBot.toString()}),(${botTurn.toString()}),mountPreview)` : ''});
 const entries=Object.freeze({project,list:()=>request('entries.list',{}),bot:entryId=>(${createBoardBot.toString()})(entryId,bots.bot(entryId),(${botTurn.toString()})),workflow:workflows.workflow,kanban:boards.kanban});
 window.addEventListener('pagehide',boards.clear);
 window.addEventListener('pagehide',workflows.clear);
@@ -533,6 +539,11 @@ const bots=(${createBotClients.toString()})({request,connect:(target,receiveStat
   check();
   if(!(container instanceof HTMLElement))throw invalidRequest();
   renderer?.stop();
+  if(options.mode==='preview'){
+    const view=await mountPreview(container,{kind:'bot',entryId:target.entryId,sessionId:target.conversationId,requestId:options.requestId},options);
+    if(disposed){view.dispose();throw invalidRequest();}
+    renderer={stop:view.dispose,deliver:()=>{},reload:()=>Promise.resolve()};return view;
+  }
   let mode=options.mode??'conversation',mountId;
   target.ui=options.ui;
   const frame=document.createElement("iframe");
@@ -611,7 +622,7 @@ const bots=(${createBotClients.toString()})({request,connect:(target,receiveStat
 }});
 window.addEventListener("pagehide",clearConversations);
 window.addEventListener("pagehide",()=>{copyBridge.dispose();for(const item of copyRequests.values()){window.clearTimeout(item.timer);item.resolve(false);}copyRequests.clear();});
-Object.defineProperty(window,"steamHarnessKanban",{configurable:false,enumerable:true,value:Object.freeze({entries,getConfiguration:clone,getPresentation:()=>({...presentation}),getRuntimeLocale:()=>request("runtime.getLocale",{}),studio:Object.freeze({getLocalAnalysis:()=>request("studio.getLocalAnalysis",{})}),methods})});
+Object.defineProperty(window,"steamHarnessKanban",{configurable:false,enumerable:true,value:Object.freeze({entries,getConfiguration:clone,getPresentation:()=>structuredClone(presentation),getRuntimeLocale:()=>request("runtime.getLocale",{}),studio:Object.freeze({getLocalAnalysis:()=>request("studio.getLocalAnalysis",{})}),methods})});
 onHost(function(event){
   if(!event.data||event.data.nonce!==${safeNonce})return;
   if(event.data.type==="steamharness:kanban-edit-host"&&event.data.version===1){editHost=event.data.enabled===true;for(const view of conversationViews.values())view.deliver({type:"conversation-edit-host",enabled:editHost});return;}
@@ -632,9 +643,10 @@ onHost(function(event){
   if(event.data.type===${presentationMessage}){
     const mode=event.data.presentation?.mode;
     const instanceId=event.data.presentation?.instanceId;
-    if(!["fullscreen","phone","tablet","card"].includes(mode)||presentation.mode===mode&&presentation.instanceId===instanceId)return;
-    presentation={mode,...(typeof instanceId==='string'&&instanceId.length<=200?{instanceId}:{})};
-    window.dispatchEvent(new CustomEvent(${presentationEvent},{detail:{...presentation}}));
+    const params=event.data.presentation?.params;
+    if(!["fullscreen","phone","tablet","card"].includes(mode)||presentation.mode===mode&&presentation.instanceId===instanceId&&JSON.stringify(params)===JSON.stringify(presentation.params))return;
+    presentation={mode,...(params&&typeof params==="object"&&!Array.isArray(params)?{params:structuredClone(params)}:{}),...(typeof instanceId==='string'&&instanceId.length<=200?{instanceId}:{})};
+    window.dispatchEvent(new CustomEvent(${presentationEvent},{detail:structuredClone(presentation)}));
     return;
   }
   if(event.data.type==="steamharness:kanban-configuration"){
@@ -842,6 +854,11 @@ function validateKanbanBridgeInput(
     throw new Error(`Kanban bridge ${operation} input contains unsupported fields.`);
   }
   switch (operation) {
+    case 'entries.preview':
+      if (typeof input.entryId!=='string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(input.entryId)
+        || !['bot','workflow','kanban'].includes(String(input.kind)) || !['load','read','check'].includes(String(input.phase))
+        || Object.entries(input).some(([,value])=>typeof value!=='string' || !value || value.length>200)) throw new Error('Invalid preview target.');
+      return;
     case 'entries.project':
       if (typeof input.alias !== 'string' || typeof input.entryId !== 'string' || !isRecord(input.input) || !isKanbanJsonValue(input)
         || !['bot','workflow','kanban'].includes(String(input.kind))) throw new Error('Invalid project operation.');
@@ -883,7 +900,7 @@ function validateKanbanBridgeInput(
 }
 
 function isKanbanBridgeOperation(value: unknown): value is KanbanBridgeOperation {
-  if (value === 'entries.project') return true;
+  if (value === 'entries.project' || value === 'entries.preview') return true;
   return value === 'entries.kanban' || value === 'entries.workflow' || value === 'entries.list' || value === 'conversations.list' || value === 'conversations.openView' || value === 'conversations.viewMessage' || value === 'conversations.closeView' || value === "runtime.getLocale" ||
     value === "studio.getLocalAnalysis" ||
     value === "files.readFile";

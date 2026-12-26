@@ -37,7 +37,8 @@ export type DependencyOperation = ProjectEntryAccess & {
 
 /** Serialized for the Kanban sandbox too. Never resolve a dependency against the local entry registry. */
 export function createProjectLookup<B,R,K>(imports: ProjectImports = {}, surface:'executor'|'kanban',
-  invoke?: (operation:DependencyOperation, args:unknown[], scope:{bindingId?:string}) => Promise<unknown>) {
+  invoke?: (operation:DependencyOperation, args:unknown[], scope:{bindingId?:string}) => Promise<unknown>,
+  registerBoard?: (client:K,alias:string,entryId:string,scope:{bindingId?:string}) => void) {
   const declarations = structuredClone(imports);
   const fail = (code:string, message:string):never => { throw Object.assign(new Error(message),{code}); };
   return (alias:string): ImportedProject<B,R,K> => {
@@ -74,8 +75,10 @@ export function createProjectLookup<B,R,K>(imports: ProjectImports = {}, surface
       },
       kanban(entryId:string) {
         const method = select(entryId,'kanban');
-        return Object.freeze({call:method('call','call'),instances:method('instances','instances'),invoke:method('invoke','invoke'),
+        const client = Object.freeze({call:method('call','call'),instances:method('instances','instances'),invoke:method('invoke','invoke'),
           ...(surface === 'kanban' && {mount:method('mount','mount')})}) as K;
+        registerBoard?.(client,alias,entryId,scope);
+        return client;
       },
     });
   };

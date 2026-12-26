@@ -1,7 +1,7 @@
 import type { KanbanJsonValue } from './index';
 
 export type WorkflowParams = Record<string, KanbanJsonValue>;
-export type WorkflowMountOptions = { mode?: 'workspace'; runId?: string } | { mode: 'run'; runId: string };
+export type WorkflowMountOptions = { mode?: 'workspace'; runId?: string } | { mode: 'run' | 'preview'; runId: string };
 export interface WorkflowView { dispose(): void }
 export interface KanbanWorkflowRun {
   id: string; title: string; entrypointId?: string; createdAt: number; updatedAt: number;
@@ -53,7 +53,8 @@ export interface WorkflowClient extends RunOperations {
 /** Serialized into the sandbox. Only reads are refreshed on reconnect. */
 export function createRunClients(request: (operation: string, input: Record<string, unknown>) => Promise<any>, invalid: () => Error,
   observe?: (entryId: string, refresh: () => void) => () => void,
-  issued?: (handle: WorkflowRunHandle, state: KanbanWorkflowRun) => void) {
+  issued?: (handle: WorkflowRunHandle, state: KanbanWorkflowRun) => void,
+  preview?:ReturnType<typeof import('./preview').createPreviewMount>) {
   const subscriptions = new Map<string, Set<() => void>>();
   const active = new Set<() => void>();
   const views = new Set<() => Promise<void>>();
@@ -165,6 +166,10 @@ export function createRunClients(request: (operation: string, input: Record<stri
       async mount(container, options = {}) {
         if (!(container instanceof HTMLElement)) throw invalid();
         const epoch = generation, { mode = 'workspace', runId } = options;
+        if (mode==='preview') {
+          if (!runId || !preview) throw invalid();
+          return preview(container,{entryId,kind:'workflow',runId});
+        }
         let viewId = crypto.randomUUID();
         const frame = document.createElement('iframe');
         frame.title = 'Workflow'; frame.setAttribute('sandbox', 'allow-scripts');

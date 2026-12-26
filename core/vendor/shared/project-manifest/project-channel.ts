@@ -54,6 +54,13 @@ export function authorizeProjectOperation(request: ProjectOperation, grant?: Pro
   const allowed: readonly ProjectCapability[] = access.allow;
   const action = kind === 'bot' ? input.type : input.action;
   if (typeof action !== 'string' || kind !== 'bot' && input.entryId !== entryId) return deny();
+  if (action === 'mount') {
+    if (!allowed.includes('mount') || typeof input.mode!=='string' || !['check','preview','asset'].includes(input.mode)) return deny();
+    if (input.mode === 'asset' && kind !== 'kanban') return deny();
+    if (input.mode === 'preview' && kind !== 'kanban' && !allowed.includes('read')
+      && !(kind === 'bot' && typeof input.requestId === 'string' && (allowed.includes('send') || allowed.includes('ask')))) return deny();
+    return access;
+  }
   let needed: ProjectCapability[];
   if (kind === 'workflow') {
     if (action === 'call' || action === 'start' || action === 'stop') needed = [action];

@@ -1,0 +1,22 @@
+.entry-preview .resource-card-row { gap: 2px; min-height: 36px; }
+.entry-preview .resource-target { min-height: 30px; font-weight: 600; }
+.entry-preview .resource-target > .codicon { color: var(--vscode-textLink-foreground); }
+.entry-badge { color: var(--muted); font-size: 11px; margin-inline: 4px; white-space: nowrap; }
+.entry-badge[data-status=success] { color: var(--vscode-testing-iconPassed, var(--vscode-textLink-foreground)); }
+.entry-badge[data-status=running] { color: var(--vscode-textLink-foreground); }
+.entry-content { border-top: 1px solid var(--border); max-height: 360px; overflow: auto; overscroll-behavior: contain; min-height: 44px; }
+.entry-content.expanded { max-height: none; }
+.entry-content > iframe { display: block; width: 100%; height: 350px; border: none; }
+.entry-content.expanded > iframe { height: max(540px, 80vh); }
+.entry-sections { position: sticky; top: 0; display: flex; gap: 14px; overflow: auto; padding: 0 12px; background: var(--vscode-editor-background); z-index: 1; }
+.entry-sections button { border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 0; background: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.entry-sections button[aria-pressed=true] { border-color: var(--vscode-focusBorder); color: inherit; }
+.entry-content > progress { width: 100%; height: 3px; display: block; accent-color: var(--vscode-progressBar-background); }
+.entry-body { padding: 10px 14px 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.entry-body > * { margin: 0; }
+.entry-body > * + * { margin-top: 8px; }
+.entry-text, .entry-body pre, .entry-question { white-space: pre-wrap; }
+.entry-question { padding: 6px 10px; border-left: 2px solid var(--vscode-focusBorder); color: var(--muted); background: var(--vscode-textBlockQuote-background); }
+.entry-empty, .entry-step { color: var(--muted); font-size: 12px; }
+.entry-failure { color: var(--vscode-errorForeground); padding: 10px; }
+@container (max-width: 365px) { .entry-preview .resource-card-row { flex-wrap: wrap; } .entry-preview .resource-target { flex-basis: 100%; } }

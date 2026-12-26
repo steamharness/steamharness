@@ -206,7 +206,7 @@ export class KanbanController {
       const owner = this.viewOwners.get(message.viewId), view = this.conversationViews.get(message.viewId);
       const document = owner?.document;
       if (!view || !owner || !document || document.ticket || owner.clientId !== message.clientId || document.proof !== message.proof
-        || !['resume', 'tool-policy', 'open-entry-card'].includes(message.message?.type)) throw new Error('Invalid native Bot view.');
+        || !['resume', 'tool-policy', 'open-entry-card', 'preview-entry-card'].includes(message.message?.type)) throw new Error('Invalid native Bot view.');
       const replies = await view.request(message.message, true);
       if (owner.lifetime.signal.aborted || owner.document !== document) throw new Error('Invalid native Bot view.');
       return [{ type: 'kanban-native-result', requestId: message.requestId, messages: replies }];

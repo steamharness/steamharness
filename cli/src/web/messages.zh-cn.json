@@ -1,4 +1,11 @@
 {
+  "Flow": "流程",
+  "Expand preview": "展开预览",
+  "Compact preview": "收起预览",
+  "Go to workbench": "转到工作台",
+  "No content": "暂无内容",
+  "Back to source": "返回来源",
+  "The entry failed to open.": "入口未能打开，请重试。",
   "Upgrade": "升级",
   "Cancelled": "已取消",
   "Denied": "已拒绝",

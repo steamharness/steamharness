@@ -9,8 +9,11 @@ describe('custom tool resource cards', () => {
     const target = {entryId:'board',source:'current',projectId:'project'};
     const value = {action:'upsert',kind:'kanban',title:'Tasks',cardId:'sprint',target};
     const item = entryCardItem(project,{...value,target:{...target,url:'https://example.invalid',viewId:'temp'}})!;
-    expect(item.content).toEqual({cardId:'sprint',entryId:'board',title:'Tasks',preview:false});
+    expect(item.content).toEqual({cardId:'sprint',entryId:'board',title:'Tasks',preview:true});
     expect(conversationResourceCards([item],project.id,'chat','turn')).toMatchObject([{entryLink:true,target:{source:'local',entryId:'board',projectId:'project'}}]);
+    expect(entryCardItem(project,{...value,dependency:{alias:'inventory'}},'source')).toBeUndefined();
+    expect(entryCardItem(project,{...value,kind:'bot',conversationId:crypto.randomUUID(),requestId:'not-an-id',
+      target:{...target,entryId:'other'}})).toBeUndefined();
     for (const change of [{source:'server'},{projectId:'elsewhere'},{entryId:'other'},{entryId:'missing'}]) {
       expect(entryCardItem(project,{...value,target:{...target,...change}})).toBeUndefined();
     }

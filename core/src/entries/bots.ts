@@ -67,7 +67,7 @@ export function createBotEntry(manifest: ProjectManifest, entryId: string, ident
       sourceRunId:currentBotRequestId(identity.projectId,identity.sourceEntryId) ?? identity.sourceRunId}) as Promise<T>;
   };
   const sign = <T extends BotTurn | BotReceipt | EntryChat>(resource: T, title: string) => {
-    registerReference(resource,identity,{kind:'bot',entryId,conversationId:resource.conversationId,title});
+    registerReference(resource,identity,{kind:'bot',entryId,conversationId:resource.conversationId,title,requestId:"requestId" in resource ? resource.requestId : [...resource.snapshot().messages].reverse().find(message => message.requestId)?.requestId});
     return resource;
   };
   // Subscribe before the first read. Coalesce notifications while IPC is in flight.
@@ -157,6 +157,7 @@ export function createBotEntry(manifest: ProjectManifest, entryId: string, ident
       async send(text,options = {}) {
         const id = client.conversationId;
         const admitted = await client.send(text,{...options,requestId:nativeId(options.requestId ?? nextId('send',id),id)});
+        registerReference(chat,identity,{kind:'bot',entryId,conversationId:id,requestId:admitted.requestId,title:client.snapshot().title});
         return receipt(id,admitted.requestId,admitted.status,client.snapshot().title);
       },
     } satisfies EntryChat);

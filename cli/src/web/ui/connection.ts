@@ -466,7 +466,7 @@ export class BrowserConnection {
     board ||= ['kanban-bridge-result','kanban-conversation-view','kanban-native-result','kanban-workflow-result','kanban-board-event','kanban-board-result'].includes(value.type);
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
       if (key === 'previewUrl' && typeof entry === 'string' && entry.includes('/api/file/')) return [key, board ? undefined : this.fileUrl(entry)];
-      if (key === 'url' && studioMount() && typeof entry === 'string') {
+      if ((key === 'url' || key === 'path' && value.nonce && /^\/entries\/[a-z0-9_-]+\/kanban\//.test(String(entry))) && studioMount() && typeof entry === 'string') {
         if (/^(?:\/entries\/[a-z0-9_-]+)?\/(?:kanban|resource-assets|resource)\//.test(entry)) return [key, mountedPath(entry)];
         if (value.webApp === true && /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{32}\//.test(entry)) {
           const url = new URL(entry);

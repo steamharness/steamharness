@@ -1,6 +1,6 @@
 import type { KanbanConversationMountOptions, KanbanConversationUi } from './conversation';
 
-export type BotLayout = 'conversation' | 'workspace';
+export type BotLayout = 'conversation' | 'workspace' | 'preview';
 export type BotParams = Record<string, string | string[]>;
 export interface BotSummary { conversationId: string; title: string; pinned: boolean; running: boolean; updatedAt: number }
 export interface BotState extends BotSummary {
@@ -102,7 +102,7 @@ export interface BotClient {
   readonly conversationId: string;
   snapshot(): BotState;
   subscribe(listener: (state: BotState) => void, onError?: (error: Error) => void): () => void;
-  mount(container: HTMLElement, options?: KanbanConversationMountOptions & { mode?: BotLayout; ui?: KanbanConversationUi }): Promise<BotView>;
+  mount(container: HTMLElement, options?: KanbanConversationMountOptions & { mode?: BotLayout; requestId?:string; ui?: KanbanConversationUi }): Promise<BotView>;
   create(): Promise<void>;
   select(conversationId: string): Promise<void>;
   rename(title: string): Promise<void>;

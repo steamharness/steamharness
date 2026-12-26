@@ -308,7 +308,7 @@ export class Controller {
         }
         if (event.type === 'entry_presented') {
           if (event.runId !== record.id || event.requestId !== record.id) return;
-          const card = entryCardItem(this.project,event.card);
+          const card = entryCardItem(this.project,event.card,record.id);
           if (!card) return;
           // The journal can replace streamed output on completion or resume.
           // Store only the bounded set of links on the originating run.

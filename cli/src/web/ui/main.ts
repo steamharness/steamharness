@@ -132,6 +132,8 @@ function initialize(): void {
     isOpen: () => dialogs.activeSection === 'configurations',
   });
   const entryWindows = mountAggregateToolbar();
+  let onEntryNavigation:(()=>void)|undefined;
+  addEventListener('entry-navigation',()=>onEntryNavigation?.());
 
   interface State { conversationUi?: KanbanConversationUi; project: Project; sessions: ConversationSession[]; activeId: string; running: boolean; localWorkingFolders?: boolean; conversationAccess?: ConversationAccess; parameterValues?: Record<string, ParamValues>; account?: AccountState; authenticationRevision?: number; parameterRevision?: number; serverInstanceId?: string; botArtifacts?: ArtifactAvailability; botMemory?: MemoryAvailability; botMemoryDirectories?: MemoryDirectoryScope; botCredentials?: boolean; botSettings?: 'ready' | 'upgrade'; botSettingsChildren?: boolean; artifactRemovalRevision?: number; botArtifactScope?: { instance: boolean; label: string } }
   interface FieldView {
@@ -719,6 +721,7 @@ function initialize(): void {
       requestAnimationFrame(() => {
         scheduled = false;
         const composer = document.querySelector<HTMLElement>('.composer-area')!, menu = document.querySelector<HTMLElement>('#mention-menu');
+        if (!composer || !textarea.isConnected) return;
         const inputHeight = Math.max(0, (parseFloat(textarea.style.height) || 72) - textarea.getBoundingClientRect().height);
         const height = promptDock.hidden ? composer.getBoundingClientRect().height + inputHeight : promptDock.scrollHeight;
         const value = { type: 'view-layout', composerHeight: Math.max(40, Math.ceil(height)),
@@ -1448,7 +1451,7 @@ function initialize(): void {
       view.configureModel.setAttribute('aria-haspopup', 'dialog'); view.configureModel.setAttribute('aria-controls', 'project-information-dialog');
       view.feedback.append(view.configureModel);
       view.output = new ConversationOutput(view.content, {
-        entryLinks: embeddedConversation ? 'open-only' : true,
+        entryLinks: !document.body.dataset.remoteViewer && !hostHistory(),
         displayText: text => displayMentions(text),
         composer: true,
         runningIconOnly: state?.project.projectType === 'bot',
@@ -1459,14 +1462,12 @@ function initialize(): void {
         path: target => post({ type: 'open-path', ...target, path: resolveSessionPath(target.path) }), checkPaths: checkSessionOutputPaths,
         browser: url => post({ type: 'open-url', url }),
         subagent: (conversationId, ownerId) => post({ type: 'agent-open', conversationId, agentOwner: ownerId, requestId: beginAgentNavigation('open') }),
-        image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId) => {
-          if (embeddedConversation && card.entryLink && action === 'open') {
-            post({ type: 'open-entry-card', messageId: view.message.id, cardId: card.id });
+        image: (src, title) => dialogs.image(src, title), resource: (card, action, requestId, bridge) => {
+          if (card.entryLink) {
+            post({ type: action==='inline' || action==='check' ? 'preview-entry-card' : 'open-entry-card',
+              messageId:view.message.id,cardId:card.id,requestId:requestId ?? crypto.randomUUID(),check:action==='check',workbench:action==='project',...(bridge && {bridge}) });
             return;
           }
-          if (card.entryLink && card.target.source === 'local' && (action === 'open' || action === 'project')
-            && !embeddedConversation && !hostHistory() && !document.body.dataset.remoteViewer
-            && entryWindows?.openResource(card.target.projectId,card.target.entryId,card.target.runId,card.target.conversationId)) return;
           if (card.kind === 'run' || card.kind === 'bot') { showError(t('The resource project is unavailable.')); return; }
           post({ type: 'resource', messageId: view.message.id, cardId: card.id, action, requestId });
         },
@@ -1863,6 +1864,18 @@ function initialize(): void {
     if (!session.messages.length) promptDock.replaceChildren();
     promptDock.hidden = !promptDock.childElementCount;
     messageIndex.update(indexedMessages);
+    const confirmEntry=()=>{
+      const turnId=entryWindows?.navigation?.turnId;
+      const turn=turnId && session.messages.find(message=>message.role==='assistant' && (message.sessionRequestId ?? message.id)===turnId);
+      if(turn && turn.id && entryWindows?.navigation?.conversationId===session.id) {
+        const target=messages.get(turn.id)?.root;
+        if(target && target.dataset.entryTurn!==turnId) {
+          target.dataset.entryTurn=turnId!; requestAnimationFrame(()=>target.scrollIntoView({block:'nearest'}));
+        }
+      }
+      if (!session.origin) entryWindows?.rendered({projectId:next.project.id,entryId:next.project.entryId,conversationId:session.id,...(turn && {turnId})});
+    };
+    confirmEntry(); onEntryNavigation=confirmEntry;
     contentSearch.refresh();
     if (fromServer) { retryingMessage = undefined; }
     updateMessageRetries();

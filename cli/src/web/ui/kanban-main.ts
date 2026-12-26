@@ -101,7 +101,7 @@ function inject(): void {
   for (const message of [
     ...(configurationChanged ? [{ type: 'steamharness:kanban-configuration', configuration: state.configuration }] : []),
     { type: 'steamharness:kanban-theme', theme: document.documentElement.dataset.theme },
-    { type: 'steamharness:kanban-presentation', presentation: { mode, instanceId:methodSession?.instanceId } },
+    { type: 'steamharness:kanban-presentation', presentation: { mode, instanceId:methodSession?.instanceId,params:entryWindows?.navigation?.params } },
     { type: 'steamharness:kanban-keyboard-host', version: 1, enabled: host.keyboard?.enabled === true },
     { type: 'steamharness:kanban-edit-host', version: 1, enabled: host.editing?.enabled === true },
   ]) { frame.contentWindow?.postMessage({ ...message, nonce: state.preview.nonce }, '*'); }
@@ -133,6 +133,7 @@ function mountPreview(): void {
   frame.src = state.preview.url; frame.title = project?.name ?? 'Kanban'; layoutPreview();
 }
 frame.addEventListener('load', () => { configurationKey = ''; inject(); });
+addEventListener('entry-navigation',inject);
 addEventListener('workflow-keyboard-host-change', inject);
 addEventListener('workflow-edit-host-change', inject);
 addEventListener('pointerdown', event => { if (event.target !== frame) frameContextMenu = false; }, true);
@@ -198,11 +199,14 @@ const themeRunViews = () => {
 new MutationObserver(themeRunViews).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 // Consume only the reply to a proof-checked native click, never a message
 // sent by the project or a target extracted from the iframe's DOM.
-function openEntryCard(result: Message): void {
+function nativeReply(reply:Message) {
+  return reply.type==='entry-preview' ? {...reply,entryWorkbench:document.documentElement.dataset.entryWorkbench==='true'} : reply;
+}
+function openEntryCard(result: Message, read:(requestId:string,check:boolean)=>Promise<Message>): void {
   const reply = result.messages?.[0];
   const target = reply?.type === 'entry-target' && reply.target;
   if (!connected || document.body.dataset.remoteViewer || target?.source !== 'local'
-      || !entryWindows?.openResource(target.projectId, target.entryId, target.runId, target.conversationId)) {
+      || !entryWindows?.openResource({...reply,read})) {
     throw new Error(t('The resource project is unavailable.'));
   }
 }
@@ -231,10 +235,14 @@ function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message, 
         port.postMessage({ type: 'connection', status: 'connected' });
       }
       if (message.type === 'open-entry-card') {
-        if (workflowPorts.get(viewId)?.port === port) openEntryCard(result);
+        if (workflowPorts.get(viewId)?.port === port) openEntryCard(result,async(requestId,check)=>{
+          if(workflowPorts.get(viewId)?.port!==port) throw new Error(t('Connection changed.'));
+          return (await sendNative({type:'kanban-workflow-native',proof,viewId,
+            message:{...message,type:'preview-entry-card',requestId,check}})).messages[0];
+        });
         return;
       }
-      for (const reply of result.messages) port.postMessage(reply);
+      for (const reply of result.messages) port.postMessage(nativeReply(reply));
     } catch (error) {
       port.postMessage({ type: 'error', requestType: message.type, requestId: message.requestId, message: (error as Error).message });
       if (!active) close();
@@ -257,7 +265,7 @@ window.addEventListener('message', event => {
     connectRunView(event.ports[0], message, boardPorts.forNative(event.source as Window)); return;
   }
   if (message?.type === 'steamharness:bot-native' && event.source && event.source !== frame.contentWindow && event.source !== window.parent
-    && typeof message.proof === 'string' && typeof message.viewId === 'string' && ['resume', 'tool-policy', 'open-entry-card'].includes(message.message?.type)) {
+    && typeof message.proof === 'string' && typeof message.viewId === 'string' && ['resume', 'tool-policy', 'open-entry-card', 'preview-entry-card'].includes(message.message?.type)) {
     const source = event.source as Window, generation = methodSession;
     const reply = (value: Message) => {
       if (generation === methodSession) source.postMessage({ type: 'steamharness:native-result', viewId: message.viewId, message: value }, '*');
@@ -265,8 +273,12 @@ window.addEventListener('message', event => {
     void boardPorts.forNative(source)({ type: 'kanban-native', viewId: message.viewId, proof: message.proof, message: message.message })
       .then(result => {
         if (generation !== methodSession || source.closed) return;
-        if (message.message.type === 'open-entry-card') return openEntryCard(result);
-        for (const item of result.messages) reply(item);
+        if (message.message.type === 'open-entry-card') return openEntryCard(result,async(requestId,check)=>{
+          if(generation!==methodSession || source.closed) throw new Error(t('Connection changed.'));
+          return (await boardPorts.forNative(source)({type:'kanban-native',viewId:message.viewId,proof:message.proof,
+            message:{...message.message,type:'preview-entry-card',requestId,check}})).messages[0];
+        });
+        for (const item of result.messages) reply(nativeReply(item));
       })
       .catch(error => reply({ type: 'error', message: error.message, requestType: message.message.type, requestId: message.message.requestId, sessionId: message.message.sessionId }));
     return;
@@ -320,7 +332,8 @@ window.addEventListener('message', event => {
     }
     methodSession?.receive(message); controls();
     if (message.type === KANBAN_PREVIEW_READY_MESSAGE || message.type === 'steamharness:kanban-method-catalog') { publishMethods(); }
-    if (message.type === KANBAN_PREVIEW_READY_MESSAGE) { clearTimeout(readyTimer); element('preview-status').hidden = true; inject(); return; }
+    if (message.type === KANBAN_PREVIEW_READY_MESSAGE) { clearTimeout(readyTimer); element('preview-status').hidden = true; inject();
+      if(project) entryWindows?.rendered({projectId:project.id,entryId:project.entryId}); return; }
     if (message.type !== KANBAN_BRIDGE_REQUEST_MESSAGE) { return; }
     const nonce = state.preview.nonce, target = frame.contentWindow, generation = methodSession;
     const respond = (reply: Message) => { if (generation === methodSession && nonce === state?.preview.nonce) { target?.postMessage({ type: KANBAN_BRIDGE_RESPONSE_MESSAGE, nonce, requestId: message.requestId, ...reply }, '*'); } };

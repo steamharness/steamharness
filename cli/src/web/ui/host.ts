@@ -400,6 +400,12 @@ export function acquireProjectHost(options: { live?: boolean; connectionBanner?:
       if (!trace.active) { handleReply({ type: 'preview', title: t("Trace"), content: reply.run }); }
       return;
     }
+    if (reply.type==='entry-target' && reply.dependency) {
+      const read = async (requestId:string,check:boolean) => (await connection.request({
+        type:'preview-entry-card',...reply.reference,requestId,check,
+      }))[0];
+      emit({...reply,read}); return;
+    }
     if (reply.type === 'resource-preview') {
       reply.url = connection.fileUrl(reply.url);
       if (reply.action === 'inline') { emit(reply); }

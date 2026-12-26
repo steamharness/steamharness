@@ -1,3 +1,4 @@
+import { EntryPane,matchSelection,type Navigation } from './entry-pane';
 import { hostedAppearance } from './studio-project-appearance';
 import type { ProjectCardMetadata } from '@steamharness/project-card-metadata';
 import { projectAvatarDataUrl } from '@steamharness/project-card-metadata/avatar';
@@ -15,7 +16,19 @@ interface AggregateWindows { projectId: string; name: string; defaultEntry: stri
 /** Each entry opens an independent tab on the shared aggregate host. */
 export function mountEntryWindows(toolbar: Element) {
   const lifecycle = new AbortController();
-  let disposed = false;
+  let disposed = false, pane:EntryPane|undefined, navigation:Navigation|undefined;
+  let selected:Partial<Navigation>|undefined, confirmed='';
+  const ready = () => {
+    if(!navigation || !selected || !matchSelection(navigation,selected) || document.hidden || confirmed===navigation.requestId) return;
+    const request=navigation;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(navigation!==request || !selected || !matchSelection(request,selected) || disposed || document.hidden ||
+        !document.querySelector('#app')?.getClientRects().length || confirmed===request.requestId) return;
+      confirmed=request.requestId;
+      window.parent.postMessage({type:'workflow-entry-ready',version:1,...selected,requestId:confirmed},'*');
+    }));
+  };
+  document.addEventListener('visibilitychange',ready,{signal:lifecycle.signal});
   const trigger = iconButton('layout', t('Project windows'), () => {
     if (!dialog.open) { dialog.showModal(); trigger.setAttribute('aria-expanded', 'true'); }
   });
@@ -100,6 +113,22 @@ export function mountEntryWindows(toolbar: Element) {
   addEventListener('message', event => {
     if (event.source !== null && event.source !== window.parent) return;
     const message = event.data;
+    if(event.source===null && message?.type==='entry-target') {
+      if (!openResource(message)) window.dispatchEvent(new MessageEvent('message',{data:{type:'error',message:t('The entry failed to open.')}}));
+      return;
+    }
+    if(event.source===window.parent && message?.type==='workflow-host') {
+      if (message.entryNavigation) {
+        navigation=message.entryNavigation;
+        window.dispatchEvent(new CustomEvent('entry-navigation',{detail:navigation}));
+        ready();
+      }
+      if (message.entryWorkbench) {
+        document.documentElement.dataset.entryWorkbench='true';
+        window.dispatchEvent(new Event('entry-host-change'));
+      }
+      if(message.entryOpened?.error) window.dispatchEvent(new MessageEvent('message',{data:{type:'error',message:message.entryOpened.error}}));
+    }
     if (message?.type === 'state') {
       if (message.project) project = message.project;
       if (message.aggregate) aggregate = message.aggregate;
@@ -113,13 +142,35 @@ export function mountEntryWindows(toolbar: Element) {
     disposed = true; lifecycle.abort(); dialog.remove(); trigger.remove();
   };
   addEventListener('pagehide', event => { if (!event.persisted) dispose(); }, { signal: lifecycle.signal });
-  return { trigger, dispose, openResource(projectId: string, entryId: string, runId?: string, conversationId?: string) {
-    if (disposed || !aggregate || aggregate.projectId !== projectId || project?.id !== projectId) return false;
+  function openResource(reply:Record<string,any>) {
+    const {projectId,entryId,runId,conversationId,requestId:turnId}=reply.target ?? {};
+    if (document.body.dataset.remoteViewer || reply.target?.source!=='local') return false;
+    if (disposed || !aggregate || !project || aggregate.projectId !== projectId || project.id !== projectId) return false;
     if (runId !== undefined && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(runId)) return false;
     if (conversationId !== undefined && (runId || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(conversationId))) return false;
+    if(reply.dependency) {
+      if(typeof reply.read!=='function' || !/^[a-z][a-z0-9_-]{0,63}$/.test(entryId)) return false;
+      const kind=runId?'run':conversationId?'bot':'kanban';
+      (pane ??= new EntryPane(lifecycle.signal)).open(reply.title,{projectId,entryId,runId,conversationId,turnId,params:reply.params,
+        requestId:reply.requestId},{card:{id:reply.reference.cardId,title:reply.title,entryLink:true,target:reply.target,kind,
+          preview:true,dependency:reply.dependency},read:reply.read});
+      return true;
+    }
     const entry = aggregate.entries.find(item => item.type === (runId ? 'workflow' : conversationId ? 'bot' : 'kanban') && item.entryId === entryId);
     if (!entry) return false;
-    openNew(entry,runId,conversationId);
+    const target:Navigation={projectId,entryId,requestId:reply.requestId ?? crypto.randomUUID(),...(runId && {runId}),
+      ...(conversationId && {conversationId}),...(turnId && {turnId}),...(reply.params && {params:reply.params}),...(reply.workbench && {workbench:true})};
+    if (!hosted) {
+      const ancestors=[...(navigation?.ancestors ?? []),project.entryId];
+      if (ancestors.length>2 || ancestors.includes(entryId)) return false;
+      target.ancestors=ancestors;
+    }
+    if(hosted) window.parent.postMessage({type:'workflow-open-entry',version:1,...target},'*');
+    else (pane ??= new EntryPane(lifecycle.signal)).open(entry.name,target);
     return true;
-  } };
+  }
+  return {trigger,dispose,openResource,
+    get navigation(){return navigation;},
+    rendered(value:Partial<Navigation>) { selected=value; ready(); }
+  };
 }

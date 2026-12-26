@@ -2,6 +2,7 @@ import { compareProjectCapabilities, createProjectLookup, type DependencyOperati
   type ProjectCapabilities, type ProjectEntry, type ProjectManifest, type ProjectOperation, type ProjectResult, projectError } from "@steamharness/project-manifest";
 import type { AccessActor } from "@steamharness/project-access";
 import type { ToolPermissionContext } from "../tool-permissions/index";
+import { registerReference } from './presentation';
 import { currentBotRequestId } from '../agent/bot-lifecycle';
 import { createEntryKanban, type EntryKanbanClient, type EntryKanbanHost } from './kanban';
 import { createRunEntry, type EntryRunClient, type EntryRunHost } from './runs';
@@ -23,6 +24,7 @@ export interface EntryCallIdentity {
   sourceRunId?: string;
   abortSignal?: AbortSignal;
   toolPermissions?: ToolPermissionContext;
+  presentation?: {owner:EntryCallIdentity;alias:string;binding(entryId:string):Promise<string>};
 }
 export interface EntryHosts {
   caller?: EntryCallSource;
@@ -42,6 +44,18 @@ export type EntryProjectHost = {
     grant: ProjectCapabilities;
     invoke(operation:DependencyOperation,args:unknown[]):Promise<unknown>;
   } | undefined>;
+}
+
+function foreignOwner(owner:EntryCallIdentity, alias:string, scope:{bindingId?:string}, host:Extract<EntryProjectHost,{request:unknown}>,
+  kind:ProjectOperation['kind']='kanban'):EntryCallIdentity {
+  return {...owner,presentation:{owner,alias,async binding(entryId) {
+    const result = await host.request({alias,entryId,kind,bindingId:scope.bindingId,
+      input:{[kind==='bot'?'type':'action']:'mount',entryId,mode:'check'}},
+      {...owner,sourceRunId:currentBotRequestId(owner.projectId,owner.sourceEntryId) ?? owner.sourceRunId});
+    if (!result.bindingId || scope.bindingId && result.bindingId!==scope.bindingId) throw projectError('PROJECT_BINDING_CHANGED');
+    scope.bindingId = result.bindingId;
+    return scope.bindingId;
+  }}};
 }
 
 /** Clients and callbacks stay in the caller. Only validated operations go over IPC. */
@@ -72,7 +86,7 @@ function projectClients(manifest: ProjectManifest, identity: EntryCallIdentity, 
         },
       };
       // Give foreign handles a distinct reference owner. They must never present a local namesake.
-      const scope:EntryCallIdentity = {...identity};
+      const scope = foreignOwner(identity,alias,selection,host,kind);
       client = kind === 'bot' ? createBotEntry(manifest,entryId,scope,transport,alias,counters)
         : kind === 'workflow' ? createRunEntry(manifest,entryId,scope,transport,alias,counters)
         : createEntryKanban(manifest,entryId,scope,transport,alias);
@@ -96,7 +110,7 @@ export function createEntriesContext(manifest: ProjectManifest, identity: EntryC
   const runClients = new Map<string, EntryRunClient>();
   return {
     caller: caller && Object.freeze({ ...caller }),
-    project: createProjectLookup(manifest.imports,'executor',projects && 'request' in projects ? projectClients(manifest,identity,projects) : projects && (async (operation,args) => {
+    project: createProjectLookup<EntryBotClient,EntryRunClient,EntryKanbanClient>(manifest.imports,'executor',projects && 'request' in projects ? projectClients(manifest,identity,projects) : projects && (async (operation,args) => {
       const caller = {...identity,sourceRunId:currentBotRequestId(identity.projectId,identity.sourceEntryId) ?? identity.sourceRunId};
       caller.abortSignal?.throwIfAborted();
       const target = await projects.resolve(operation.alias,caller);
@@ -107,7 +121,9 @@ export function createEntriesContext(manifest: ProjectManifest, identity: EntryC
         throw Object.assign(new Error('The dependency does not export or grant the requested capabilities.'),{code:'PROJECT_CAPABILITY_DENIED'});
       }
       return target.invoke(operation,args);
-    })),
+    }), (client,alias,entryId,scope) => {
+      if (projects && 'request' in projects) registerReference(client,foreignOwner(identity,alias,scope,projects),{kind:'kanban',entryId});
+    }),
     bot(entryId) {
       let client = clients.get(entryId);
       if (!client) {

@@ -54,3 +54,19 @@ it('routes nested stdio requests, propagates aborts, scrubs failures and never r
     await expect(client.request('a'.repeat(1_600_000),new AbortController().signal)).rejects.toMatchObject({code:'PROJECT_HOST_UNAVAILABLE'});
   } finally { client.close();server.close(); }
 });
+
+it('separates view leases from history, mutations and binding access',()=>{
+  const grant:ProjectCapabilities={entries:{chat:{type:'bot',allow:['mount']},board:{type:'kanban',allow:['mount']},
+    run:{type:'workflow',allow:['mount','read']}}};
+  const check=(entryId:string,input:Record<string,unknown>)=>authorizeProjectOperation({entryId,alias:'tools',
+    kind:grant.entries[entryId]!.type,input:{...input,entryId}},grant,grant);
+  expect(()=>check('chat',{type:'mount',mode:['preview']})).toThrow(/authorized/);
+  expect(check('chat',{type:'mount',mode:'check'})).toBe(grant.entries.chat);
+  expect(()=>check('chat',{type:'mount',mode:'preview',requestId:crypto.randomUUID()})).toThrow(/authorized/);
+  expect(()=>check('chat',{type:'send'})).toThrow(/authorized/);
+  expect(()=>check('board',{action:'invoke'})).toThrow(/authorized/);
+  expect(check('board',{action:'mount',mode:'asset'})).toBe(grant.entries.board);
+  expect(check('run',{action:'mount',mode:'preview'})).toBe(grant.entries.run);
+  expect(()=>check('run',{action:'mount',mode:'asset'})).toThrow(/authorized/);
+  expect(()=>check('run',{action:'start'})).toThrow(/authorized/);
+});

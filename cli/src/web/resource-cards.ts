@@ -18,22 +18,30 @@ export interface ResourceCard {
   preview?: boolean;
   pinned?: boolean;
   entryLink?: true;
+  params?: Record<string,unknown>;
+  dependency?: {alias:string;bindingId:string;sourceRunId:string};
   kanban?: { mode: 'preview' | 'save'; values: ConfigurationValues };
 }
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const string = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value.trim() : undefined;
 
 // Persist an entry reference, never a browser address, preview ticket or page instance.
+const alias = (value:unknown) => typeof value==='string' && value!=='constructor' && /^[a-z][a-z0-9_-]{0,63}$/.test(value);
 const runId = (value:unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
-export function entryCardItem(project: Project, value: unknown): OutputItem | undefined {
+export function entryCardItem(project: Project, value: unknown, sourceRunId?:string): OutputItem | undefined {
   const card = record(value), target = record(card?.target);
+  const dependency = record(card?.dependency);
+  if (card?.dependency!==undefined && (!dependency || !runId(dependency.bindingId) || !alias(dependency.alias) || !sourceRunId)) return;
+  if (card?.requestId!==undefined && !runId(card.requestId)) return;
   const run = card?.kind === 'run', bot = card?.kind === 'bot';
   if (card?.action !== 'upsert' || (run ? !runId(card.runId) : bot ? !runId(card.conversationId) : card.kind !== 'kanban') || target?.source !== 'current' || target.projectId !== project.id
-    || !project.entries.some(entry => entry.type === (run ? 'workflow' : bot ? 'bot' : 'kanban') && entry.entryId === target.entryId)
+    || !dependency && !project.entries.some(entry => entry.type === (run ? 'workflow' : bot ? 'bot' : 'kanban') && entry.entryId === target.entryId)
     || typeof card.cardId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(card.cardId)
     || typeof card.title !== 'string' || !card.title.trim() || card.title.length > 200) return;
   return {id:`entry-card:${card.cardId}`,contentType:'application/json',metadata:{kind:'entry-card'},
-    content:{cardId:card.cardId,title:card.title,entryId:target.entryId,...(run ? {runId:card.runId} : bot ? {conversationId:card.conversationId} : {preview:card.preview === true})}};
+    content:{cardId:card.cardId,title:card.title,entryId:target.entryId,preview:card.preview !== false,
+      ...(dependency && {dependency:{alias:dependency.alias,bindingId:dependency.bindingId,sourceRunId}}),
+      ...(run ? {runId:card.runId} : bot ? {conversationId:card.conversationId,...(runId(card.requestId) && {requestId:card.requestId})} : record(card.params) && {params:card.params})}};
 }
 
 // Only the controller's saved references can supply entry links, never ordinary journal output.
@@ -70,10 +78,14 @@ export function conversationResourceCards(items: OutputItem[], projectId: string
     if (item.metadata?.kind === 'entry-card') {
       const ref = record(item.content);
       if (typeof ref?.cardId === 'string' && typeof ref.title === 'string' && typeof ref.entryId === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(ref.entryId)) {
+        if (ref.requestId!==undefined && (!ref.conversationId || !runId(ref.requestId))) continue;
+        const dependency=record(ref.dependency);
+        if (ref.dependency!==undefined && (!dependency || !runId(dependency.bindingId) || !alias(dependency.alias) || !string(dependency.sourceRunId))) continue;
         if (ref.runId !== undefined && !runId(ref.runId)) continue;
         if (ref.conversationId !== undefined && (ref.runId || !runId(ref.conversationId))) continue;
         cards.set(ref.cardId,{id:ref.cardId,kind:ref.runId ? 'run' : ref.conversationId ? 'bot' : 'kanban',title:ref.title.slice(0,200),itemId:item.id,entryLink:true,
-          target:{source:storageSource,projectId,entryId:ref.entryId,...(ref.runId && {runId:ref.runId}),...(ref.conversationId && {conversationId:ref.conversationId})},preview:!ref.runId && !ref.conversationId && ref.preview === true});
+          target:{source:storageSource,projectId,entryId:ref.entryId,...(ref.runId && {runId:ref.runId}),...(ref.conversationId && {conversationId:ref.conversationId}),...(runId(ref.requestId) && {requestId:ref.requestId})},preview:ref.preview !== false,
+          ...(record(ref.params) && {params:record(ref.params)}),...(record(ref.dependency) && {dependency:ref.dependency as ResourceCard["dependency"]})});
       }
       continue;
     }

@@ -40,10 +40,10 @@ test('Bot clients use host resources and cannot access raw approvals or present 
   assert.notEqual((await bot.ask('check')).conversationId,result.conversationId);
   await assert.rejects(fixture().ui.present(result),/execution context/);
   await assert.rejects(ui.present({...result}),/execution context/);
-  await assert.rejects(ui.present(result,{preview:true}),/Invalid/);
+  await assert.rejects(ui.present(result,{params:{}}),/Invalid/);
   const chat=await bot.open({conversationId:'task-001'});
   assert.ok(!('mount' in chat)&&!('resolveInput' in chat));
-  const receipt=await chat.send('continue');await ui.present(chat);await ui.present(receipt);
+  const receipt=await chat.send('continue');await ui.present(chat,{preview:false});await ui.present(receipt,{preview:true});
   assert.deepEqual(cards,[result.conversationId,chat.conversationId,chat.conversationId]);
   await chat.create();assert.notEqual(chat.conversationId,receipt.conversationId);
   await chat.select('task-001');assert.equal(chat.conversationId,receipt.conversationId);

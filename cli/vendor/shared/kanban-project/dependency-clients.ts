@@ -6,7 +6,8 @@ import type { createBoardBot, createBotClients, botTurn } from './bots';
 /** Serialized in a local board. Only structured operations cross the bridge, never session URLs. */
 export function createDependencyClients(request:(operation:string,input:Record<string,unknown>)=>Promise<any>, invalid:()=>Error,
   runs:typeof createRunClients, boards:typeof createBoardClients, bots:typeof createBotClients,
-  boardBot:typeof createBoardBot, turn:typeof botTurn) {
+  boardBot:typeof createBoardBot, turn:typeof botTurn,
+  preview:ReturnType<typeof import('./preview').createPreviewMount>) {
   const clients = new WeakMap<object,Map<string,object>>();
   const lifetime = new AbortController();
   window.addEventListener('pagehide',()=>lifetime.abort(),{once:true});
@@ -25,12 +26,16 @@ export function createDependencyClients(request:(operation:string,input:Record<s
       lifetime.signal.addEventListener('abort',stop,{once:true});
       return stop;
     };
-    const unsupported = async () => { throw Object.assign(new Error('Cross-project views are unavailable.'),{code:'PROJECT_HOST_UNAVAILABLE'}); };
-    if (kind === 'workflow') return {...runs((_,input)=>invoke(input),invalid,observe).workflow(entryId),mount:unsupported};
-    if (kind === 'kanban') return {...boards((_,input)=>invoke(input),invalid).kanban(entryId),mount:unsupported};
+    const mount = async (container:HTMLElement,options:Record<string,any>={},sessionId?:unknown) => {
+      if (!(allow as readonly string[]).includes('mount')) throw Object.assign(invalid(),{code:'PROJECT_CAPABILITY_DENIED'});
+      return preview(container,{alias,entryId,kind,runId:options.runId,sessionId,requestId:options.requestId},options,scope);
+    };
+    if (kind === 'workflow') return {...runs((_,input)=>invoke(input),invalid,observe).workflow(entryId),mount};
+    if (kind === 'kanban') return {...boards((_,input)=>invoke(input),invalid).kanban(entryId),mount};
     const client = bots({request:()=>invoke({type:'list'}),connect(target,receive,error,invalidate) {
       let id = target.conversationId, revision = 0, closed = false, busy = false;
       let dispose: (()=>void) | undefined;
+      let view:Awaited<ReturnType<typeof mount>>|undefined;
       const update = async (input:Record<string,unknown>) => {
         const sequence = ++revision;
         const result = await invoke(input);
@@ -48,7 +53,13 @@ export function createDependencyClients(request:(operation:string,input:Record<s
             void update({type:'snapshot',sessionId:id,requestId:target.receiptId}).catch(reason=>{ if(!closed){error(reason);invalidate();} }).finally(()=>{busy=false;});
           });
         },
-        close() { closed = true; dispose?.(); }, mount:unsupported,
+        close() { closed = true; dispose?.(); view?.dispose(); },
+        async mount(container,options) {
+          view?.dispose();
+          view=await mount(container,options,id);
+          if (closed) {view.dispose();throw invalid();}
+          return view;
+        },
         async command({trigger:_,...message}) {
           if (message.type === 'view-select') return (await update({type:message.create?'open':'snapshot',sessionId:message.id})).replies;
           if (message.type === 'view-turn') {

@@ -12,7 +12,7 @@ export interface WorkflowView {
 }
 export type OpenRunView = (source: { projectId: string; entryId: string; userId?: string; signal: AbortSignal }, target: WorkflowTarget) => Promise<WorkflowView>;
 
-const reads = new Set(['ready', 'workflow-output-page', 'workflow-history', 'workflow-select', 'open-entry-card']);
+const reads = new Set(['ready', 'workflow-output-page', 'workflow-history', 'workflow-select', 'open-entry-card', 'preview-entry-card']);
 const writes = new Set(['workflow-run', 'workflow-stop', 'workflow-resume', 'workflow-rerun', 'workflow-draft',
   'workflow-rename', 'workflow-delete', 'workflow-pin', 'resolve', 'upload']);
 
@@ -21,7 +21,7 @@ export function createRunView(options: {
   project: Project; controller: Controller; runtime: Runtime; target: WorkflowTarget; assets: string; language: string;
   access?: StudioHistoryAccess; current(): boolean; revision(): number; changed(): void;
   publicState(value: unknown): any; serverInstanceId: string;
-  resolveEntryCard?(reference: { runId: string; cardId: string }): Message;
+  resolveEntryCard?(reference: { runId: string; cardId: string }, message:Message): Promise<Message>;
 }): WorkflowView {
   const { project, controller, runtime, target, access } = options;
   const actions = createProjectActions(controller, runtime, project, options.revision, options.changed, true);
@@ -48,9 +48,9 @@ export function createRunView(options: {
       if (!message || !reads.has(message.type) && !writes.has(message.type)) throw new Error('Unsupported Workflow view action.');
       const execute = async () => {
         check();
-        if (message.type === 'open-entry-card') {
+        if (message.type === 'open-entry-card' || message.type === 'preview-entry-card') {
           if (!options.resolveEntryCard || !selected || message.runId !== selected) throw new Error('Workflow view target changed.');
-          return [options.resolveEntryCard({ runId: selected, cardId: message.cardId })];
+          return [await options.resolveEntryCard({ runId: selected, cardId: message.cardId }, message)];
         }
         if (pinned && (!['ready','workflow-output-page','workflow-stop','workflow-resume','upload'].includes(message.type)
           || message.type === 'workflow-resume' && message.id !== selected
@@ -79,7 +79,7 @@ export function createRunView(options: {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head>
 <body data-surface="editor" data-account-host="true"${options.resolveEntryCard ? '' : ' data-remote-viewer="true"'}><div id="app"></div><script nonce="__STEAMHARNESS_KANBAN_NONCE__">
 (()=>{const {port1,port2}=new MessageChannel();let saved;
-addEventListener('message',e=>{if(e.source!==null)e.stopImmediatePropagation()},true);
+addEventListener('message',e=>{if(e.source!==null && !['steamharness:kanban-ready','steamharness:kanban-bridge-request'].includes(e.data?.type))e.stopImmediatePropagation()},true);
 port1.onmessage=({data})=>{if(data.type==='theme'){document.documentElement.dataset.theme=data.theme;return;}
 dispatchEvent(new MessageEvent('message',{data}));};
 Object.defineProperty(globalThis,'acquireVsCodeApi',{value:()=>({getState:()=>saved,setState:value=>{saved=value},postMessage:message=>port1.postMessage(message)})});

@@ -652,7 +652,11 @@ it('routes nonce-bound Kanban operations to the aggregate Workflow and streams t
 
 
 it('binds the native Workflow document to a page, one run and a one-use ticket', async () => {
-  const f = await fixture(), board = await f.state('board');
+  const child=randomUUID(), requestId=randomUUID();
+  const f = await fixture({localHistory:[{id:child,title:'Pilot',messages:[
+    {id:requestId,role:'assistant',content:'First reply',status:'success'},
+    {id:randomUUID(),role:'assistant',content:'Later reply',status:'success'},
+  ]}]}), board = await f.state('board');
   const nonce = board.kanban.preview.nonce, clientId = randomUUID(), viewId = randomUUID();
   const bridge = (input: object, page = clientId) => f.call('board', { type: 'kanban-bridge', clientId: page, nonce,
     call: { requestId: randomUUID(), operation: 'entries.workflow', input: { entryId: 'workflow', ...input } } });
@@ -680,16 +684,19 @@ it('binds the native Workflow document to a page, one run and a one-use ticket',
   const state = (await (await native(ready)).json()).messages[0].messages[0];
   expect(state).toMatchObject({ run: { id: run.id }, runs: [], drafts: {} });
   expect(state.configurations).toBeUndefined(); expect(state.account).toBeUndefined();
-  const child = randomUUID();
   await vi.waitFor(() => expect(f.active.has('workflow')).toBe(true));
   f.active.get('workflow')!.emit({ type: 'entry_presented', runId: run.id, requestId: run.id, card: {
-    action: 'upsert', kind: 'bot', title: 'Pilot', conversationId: child, cardId: 'review',
+    action: 'upsert', kind: 'bot', title: 'Pilot', conversationId: child, requestId, cardId: 'review',
     target: { projectId: board.project.id, entryId: 'agent', source: 'current' },
   } });
   const click = { type: 'open-entry-card', runId: run.id, cardId: 'review' };
+  const inline=await native({...click,type:'preview-entry-card',requestId:randomUUID()});
+  const preview=(await inline.json()).messages[0].messages[0].preview;
+  expect(preview).toMatchObject({id:child,requestId,content:[{text:'First reply'}]});
+  expect(JSON.stringify(preview)).not.toContain('Later reply');
   const opened = await native({ ...click, entryId: 'assistant', conversationId: randomUUID() });
   expect((await opened.json()).messages[0].messages).toEqual([{ type: 'entry-target',
-    target: { source: 'local', projectId: board.project.id, entryId: 'agent', conversationId: child } }]);
+    target: { source: 'local', projectId: board.project.id, entryId: 'agent', conversationId: child,requestId } }]);
   expect((await native(click, { proof: randomUUID() })).status).toBe(400);
   for (const message of [{ ...click, runId: randomUUID() }, { ...click, cardId: 'missing' }, {type:'workflow-run'}, {type:'workflow-select'}, {type:'workflow-output-page',runId:'other'},
     {type:'workflow-resume',id:'other'}, {type:'tool-policy'}, {type:'project-configuration'}]) {
@@ -747,8 +754,9 @@ it('resolves a native Bot click from the saved reply only and rejects project me
   });
   expect((await send(click)).ok).toBe(false);
   const result = await native({ ...click, target: { entryId: 'board' } });
-  expect((await result.json()).messages[0].messages).toEqual([{ type: 'entry-target',
-    target: { source: 'local', projectId: board.project.id, entryId: 'workflow', runId } }]);
+  // A signed reference alone is not evidence that the record still exists.
+  expect(result.status).toBe(400);
+  expect((await native({...click,type:'preview-entry-card'})).status).toBe(400);
   expect((await native(click, randomUUID())).status).toBe(400);
   for (const change of [{ sessionId: randomUUID() }, { messageId: 'missing' }, { cardId: 'map' }, { cardId: 'missing' }]) {
     expect((await native({ ...click, ...change })).status).toBe(400);

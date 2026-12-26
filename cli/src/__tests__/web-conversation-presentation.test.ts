@@ -185,7 +185,7 @@ it('scopes identical board previews to their owner and keeps embedded run links 
   await Promise.resolve();
   const getCard = () => view.root.querySelector<HTMLElement>('.resource-card')!;
   const original = getCard();
-  expect(original.dataset.requestId).toBeTruthy();
+  expect(original.dataset.previewRequest).toBeTruthy();
   view.update({...first,status:'running'});
   expect(getCard()).toBe(original);
   view.update(first);
@@ -193,7 +193,7 @@ it('scopes identical board previews to their owner and keeps embedded run links 
   view.update({...first,id:'second'});
   await Promise.resolve();
   expect(original.isConnected).toBe(false);
-  expect(getCard().dataset.requestId).not.toBe(original.dataset.requestId);
+  expect(getCard().dataset.previewRequest).not.toBe(original.dataset.previewRequest);
   const root = document.createElement('div'), resource = vi.fn();
   document.body.append(root);
   const output = new ConversationOutput(root,{entryLinks:false,copy(){},plan(){},file(){},image(){},resource});
