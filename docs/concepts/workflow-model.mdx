@@ -387,7 +387,11 @@ export const executor = steamharness.defineExecutor<Input, OutputPayload>({
 }
 ```
 
-入口的 `projectCard` 可单独配置 `icon`、`iconColor`、`iconBackgroundColor`，两种颜色为 `#RRGGBB`。省略属性采用入口类型默认值；不会继承根项目头像。图标随入口清单用于窗口面板、标签和 Server／Store 展示。根 `steamharness.json.projectCard` 标识聚合项目。版本只属于根 `steamharness.json.version`，入口声明不接受 `version`。
+根 `steamharness.json.projectCard` 标识项目。每个入口可单独设置 `projectCard.icon`、`iconColor` 和 `iconBackgroundColor`，两种颜色都用 `#RRGGBB`。省略的属性使用入口类型的默认值，不继承项目头像。窗口面板、标签、Server 和 Store 都能显示入口图标。
+
+多入口项目加入 Studio 工作台后，左侧只列出已加入的入口，每行并排显示项目图标和入口图标。建议按职责选择不同的图形。例如，项目用 `boxes`，查询数据的 Workflow 用 `database`，生成报告的 Workflow 用 `file-text`。
+
+版本只属于根 `steamharness.json.version`，入口声明不接受 `version`。
 
 用 steamharness 助手新建项目时，steamharness 助手会根据项目用途选择图标和配色。只有一个入口时，项目和入口使用相同头像；多个入口则按用途区分。你也可以在创建时指定图标和颜色。
 
