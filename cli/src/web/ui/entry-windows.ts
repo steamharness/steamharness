@@ -13,12 +13,15 @@ interface EntryWindow {
   projectCard?: ProjectCardMetadata;
 }
 interface AggregateWindows { projectId: string; name: string; defaultEntry: string; entries: EntryWindow[] }
+type OpenError = { type: 'entry-open-error'; requestId: string; message: string };
+const reportOpenError = (data: OpenError) => window.dispatchEvent(new MessageEvent('message', { data }));
 
 /** Each entry opens an independent tab on the shared aggregate host. */
 export function mountEntryWindows(toolbar: Element) {
   const lifecycle = new AbortController();
   let disposed = false, pane:EntryPane|undefined, navigation:Navigation|undefined;
-  let selected:Partial<Navigation>|undefined, confirmed='', pendingOpen:string|undefined;
+  let selected:Partial<Navigation>|undefined, confirmed='';
+  let pendingOpen: { requestId: string; report(error: OpenError): void } | undefined;
   const ready = () => {
     if(!navigation || !selected || !matchSelection(navigation,selected) || document.hidden || confirmed===navigation.requestId) return;
     const request=navigation;
@@ -115,7 +118,7 @@ export function mountEntryWindows(toolbar: Element) {
     if (event.source !== null && event.source !== window.parent) return;
     const message = event.data;
     if(event.source===null && message?.type==='entry-target') {
-      if (!openResource(message)) window.dispatchEvent(new MessageEvent('message',{data:{type:'error',message:t('The entry failed to open.')}}));
+      if (!openResource(message)) reportOpenError({ type: 'entry-open-error', requestId: message.requestId, message: t('The entry failed to open.') });
       return;
     }
     if(event.source===window.parent && message?.type==='workflow-host') {
@@ -129,9 +132,10 @@ export function mountEntryWindows(toolbar: Element) {
         document.documentElement.dataset.entryWorkbench='true';
         window.dispatchEvent(new Event('entry-host-change'));
       }
-      if (pendingOpen && message.entryOpened?.requestId === pendingOpen) {
+      if (pendingOpen && message.entryOpened?.requestId === pendingOpen.requestId) {
+        const { requestId, report } = pendingOpen;
         pendingOpen = undefined;
-        if (message.entryOpened.error) window.dispatchEvent(new MessageEvent('message',{data:{type:'error',message:message.entryOpened.error}}));
+        if (message.entryOpened.error) report({ type: 'entry-open-error', requestId, message: message.entryOpened.error });
       }
     }
     if (message?.type === 'state') {
@@ -147,7 +151,7 @@ export function mountEntryWindows(toolbar: Element) {
     disposed = true; lifecycle.abort(); dialog.remove(); trigger.remove();
   };
   addEventListener('pagehide', event => { if (!event.persisted) dispose(); }, { signal: lifecycle.signal });
-  function openResource(reply:Record<string,any>) {
+  function openResource(reply: Record<string,any>, report: (error: OpenError) => void = reportOpenError) {
     const {projectId,entryId,runId,conversationId,requestId:turnId}=reply.target ?? {};
     if (document.body.dataset.remoteViewer || reply.target?.source!=='local') return false;
     if (disposed || !aggregate || !project || aggregate.projectId !== projectId || project.id !== projectId) return false;
@@ -171,7 +175,7 @@ export function mountEntryWindows(toolbar: Element) {
       target.ancestors=ancestors;
     }
     if(hosted) {
-      pendingOpen = target.requestId;
+      pendingOpen = { requestId: target.requestId, report };
       window.parent.postMessage({type:'workflow-open-entry',version:1,...target},'*');
     }
     else (pane ??= new EntryPane(lifecycle.signal)).open(entry.name,target,entryIconSource(entry.type,project,entry.entryId));

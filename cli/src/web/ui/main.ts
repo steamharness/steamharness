@@ -2226,15 +2226,18 @@ function initialize(): void {
       dialogs.skillsResult(event.data.requestId, event.data.value, event.data.type === 'error' ? event.data.message : undefined); return;
     }
     const message = event.data;
+    // Studio can already see a newly saved turn while a retained Bot page is
+    // still showing the preceding history snapshot. Use the same exact-ID
+    // handoff as a side tab instead of dropping the workbench selection.
+    const reveal = message?.revealConversation ?? (launchpad && message?.botChat?.action === 'open' && !message.botChat.avoidOccupied ? message.botChat.id : undefined);
     if (conversationView && !embeddedConversation && event.source === window.parent && message?.type === 'workflow-host'
-      && typeof message.revealConversation === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(message.revealConversation)) {
+      && typeof reveal === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(reveal)) {
       avoidOccupiedOnOpen = false;
-      const id = message.revealConversation;
-      if (state?.sessions.some(item => item.id === id)) { navigate(id); }
+      if (state?.sessions.some(item => item.id === reveal)) { navigate(reveal); }
       else {
         // The request can arrive before the first snapshot or the next history poll.
         if (state) saveDraft(false);
-        waitingForLinkedConversation = id;
+        waitingForLinkedConversation = reveal;
       }
       return;
     }

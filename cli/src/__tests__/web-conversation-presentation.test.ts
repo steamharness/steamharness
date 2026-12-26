@@ -200,6 +200,40 @@ it('shows the target entry, project or matching type icon even on collapsed titl
   expect(icons(plain.root).map(image=>image.src)).toEqual(['kanban','workflow','bot'].map(type=>projectAvatarDataUrl(undefined,type as Project['projectType'])));
 });
 
+it('keeps a failed open on the clicked entry, preserves its preview and clears it on retry', async () => {
+  const root = document.createElement('div'), resource = vi.fn();
+  document.body.append(root);
+  const output = new ConversationOutput(root, { copy() {}, plan() {}, file() {}, image() {}, resource });
+  outputs.push(output);
+  const conversationId = crypto.randomUUID();
+  const item = { id: 'entry-card:pilot', metadata: { kind: 'entry-card' }, content: {
+    entryId: 'pilot', cardId: 'pilot', title: 'Pilot', conversationId,
+  } };
+  output.update({ ...turn(), items: [item] }, 'project', 'main', 'session', []);
+  await Promise.resolve();
+  const card = root.querySelector<HTMLElement>('.entry-preview')!;
+  const reply = (data: object) => window.dispatchEvent(new MessageEvent('message', { data }));
+  reply({ type: 'entry-preview', requestId: card.dataset.previewRequest,
+    preview: { id: conversationId, entryId: 'pilot', kind: 'bot', status: 'success', content: [{ text: 'Pilot result' }] } });
+  const click = (selector: string) => {
+    card.querySelector<HTMLButtonElement>(selector)!.click();
+    const requestId = resource.mock.calls.at(-1)![2];
+    expect(requestId).toBeTruthy();
+    return requestId;
+  };
+  const fail = (requestId: string) => reply({ type: 'entry-open-error', requestId, message: 'Missing turn' });
+  const previous = click('.resource-target');
+  const current = click('[data-action=open-bot]');
+  fail(previous);
+  expect(card.querySelector('[role=alert]')).toBeNull();
+  fail(current);
+  expect(card.querySelector('[role=alert]')?.textContent).toBe('Missing turn');
+  expect(card.querySelector('.entry-content')?.textContent).toContain('Pilot result');
+  click('.resource-target');
+  fail(current);
+  expect(card.querySelector('[role=alert]')).toBeNull();
+});
+
 it('does not borrow a local namesake icon or load a URL from a dependency preview',async()=>{
   const view=setup({id:'project',entries:[{entryId:'pilot',type:'bot',projectCard:{icon:'code',iconBackgroundColor:'#efefef'}}]} as Project);
   const conversationId=crypto.randomUUID();

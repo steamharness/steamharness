@@ -72,6 +72,23 @@ it('keeps launchpad navigation external, follows another writer and flushes thro
   } finally { history.replaceState(null, '', '/'); }
 });
 
+it('opens a newly created workbench conversation when the retained Bot page receives its next snapshot', async () => {
+  vi.stubGlobal('parent', { postMessage: vi.fn() });
+  try {
+    const f = await fixture({ readOnly: false }, '?projectView=launchpad&studioBotChats=1');
+    const first = crypto.randomUUID(), id = crypto.randomUUID();
+    for (const target of [first, id]) {
+      window.dispatchEvent(new MessageEvent('message', { source: window.parent, data: {
+        type: 'workflow-host', botChat: { action: 'open', id: target },
+      } }));
+    }
+    expect(f.navigations()).toHaveLength(0);
+    const entries = [first, id].map(id => ({ id, title: 'Pilot', messages: [] }));
+    f.emit({ ...f.state, sessions: [...f.sessions, ...entries] });
+    expect(f.navigations()).toMatchObject([{ id, updates: [{ id: 'source', create: false }] }]);
+  } finally { history.replaceState(null, '', '/'); }
+});
+
 it('starts a new conversation on implicit open when the default conversation is occupied, but keeps explicit clicks on occupied conversations', async () => {
   try {
     // 1. Implicit project/browser open starts with pending then learns conversation is occupied -> switches to a brand-new blank conversation.

@@ -202,11 +202,11 @@ new MutationObserver(themeRunViews).observe(document.documentElement, { attribut
 function nativeReply(reply:Message) {
   return reply.type==='entry-preview' ? {...reply,entryWorkbench:document.documentElement.dataset.entryWorkbench==='true'} : reply;
 }
-function openEntryCard(result: Message, read:(requestId:string,check:boolean)=>Promise<Message>): void {
+function openEntryCard(result: Message, report: (error: Message) => void, read:(requestId:string,check:boolean)=>Promise<Message>): void {
   const reply = result.messages?.[0];
   const target = reply?.type === 'entry-target' && reply.target;
   if (!connected || document.body.dataset.remoteViewer || target?.source !== 'local'
-      || !entryWindows?.openResource({...reply,read})) {
+      || !entryWindows?.openResource({...reply,read}, report)) {
     throw new Error(t('The resource project is unavailable.'));
   }
 }
@@ -235,7 +235,9 @@ function connectRunView(port: MessagePort, { proof, viewId, entryId }: Message, 
         port.postMessage({ type: 'connection', status: 'connected' });
       }
       if (message.type === 'open-entry-card') {
-        if (workflowPorts.get(viewId)?.port === port) openEntryCard(result,async(requestId,check)=>{
+        if (workflowPorts.get(viewId)?.port === port) openEntryCard(result, error => {
+          if (session === methodSession && workflowPorts.get(viewId)?.port === port) port.postMessage(error);
+        }, async(requestId,check)=>{
           if(workflowPorts.get(viewId)?.port!==port) throw new Error(t('Connection changed.'));
           return (await sendNative({type:'kanban-workflow-native',proof,viewId,
             message:{...message,type:'preview-entry-card',requestId,check}})).messages[0];
@@ -268,12 +270,12 @@ window.addEventListener('message', event => {
     && typeof message.proof === 'string' && typeof message.viewId === 'string' && ['resume', 'tool-policy', 'open-entry-card', 'preview-entry-card'].includes(message.message?.type)) {
     const source = event.source as Window, generation = methodSession;
     const reply = (value: Message) => {
-      if (generation === methodSession) source.postMessage({ type: 'steamharness:native-result', viewId: message.viewId, message: value }, '*');
+      if (generation === methodSession && !source.closed) source.postMessage({ type: 'steamharness:native-result', viewId: message.viewId, message: value }, '*');
     };
     void boardPorts.forNative(source)({ type: 'kanban-native', viewId: message.viewId, proof: message.proof, message: message.message })
       .then(result => {
         if (generation !== methodSession || source.closed) return;
-        if (message.message.type === 'open-entry-card') return openEntryCard(result,async(requestId,check)=>{
+        if (message.message.type === 'open-entry-card') return openEntryCard(result,reply,async(requestId,check)=>{
           if(generation!==methodSession || source.closed) throw new Error(t('Connection changed.'));
           return (await boardPorts.forNative(source)({type:'kanban-native',viewId:message.viewId,proof:message.proof,
             message:{...message.message,type:'preview-entry-card',requestId,check}})).messages[0];

@@ -222,16 +222,46 @@ try {
       await native.locator('.entry-content.expanded').waitFor();
       const cardId = await native.locator('.resource-card').getAttribute('data-card-id');
       assert.equal(context.pages().length, 1);
-      await card.click();
+      const openCard = async button => {
+        const count = hosted ? await page.evaluate(() => window.opened.length) : 0;
+        await button.click();
+        if (!hosted) return;
+        await page.waitForFunction(value => window.opened.length > value, count);
+        return page.evaluate(() => window.opened.at(-1));
+      };
+      const nav = await openCard(card);
       if (hosted) {
-        await page.waitForFunction(count => window.opened.length > count, opened.size);
-        const nav = await page.evaluate(() => window.opened.at(-1));
+        const hostReply = value => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', {
+          data: { type: 'workflow-host', ...data },
+        })), value);
         assert.equal(nav.projectId, app.project.id);
         assert.equal(nav.entryId,entry);
         if(to==='workflow') assert.equal(nav.runId,cardId.slice(4));
         if(to==='bot') assert.equal(cardId,'bot:'+nav.conversationId+':'+nav.turnId);
         if(to==='kanban') assert.deepEqual(nav.params,{port:'EMB',tons:16});
         await verifyDestination(context,nav,to,id==='workflow-bot'?settingsRoundTrip:undefined);
+        await hostReply({ entryOpened: { requestId: nav.requestId } });
+        if (to === 'bot') {
+          // The native Workflow channel and the Bot channel must report back to
+          // their own card, not replace or pollute the outer board's status.
+          await hostReply({ entryWorkbench: true });
+          await project.locator('html[data-entry-workbench=true]').waitFor({ state: 'attached' });
+          await native.locator('.entry-preview [data-action=refresh]').click();
+          const workbench = await openCard(native.locator('.entry-preview [data-action=workbench]'));
+          assert.equal(workbench.workbench, true);
+          assert.equal(workbench.conversationId, nav.conversationId);
+          const error = locale === 'en' ? 'Unable to open the resource.' : '无法打开此资源。';
+          await hostReply({ entryOpened: { requestId: workbench.requestId, error } });
+          const alert = native.locator('.entry-preview [role=alert]');
+          await Promise.race([alert.waitFor(), project.locator('#error:visible').waitFor()]);
+          assert.equal(await project.locator('#error:visible').count(), 0);
+          assert.equal(await native.locator('#error:visible').count(), 0);
+          assert.equal(await alert.innerText(), error);
+          assert.match(await content.innerText(), /Pilot · 12 \+ 4 t/);
+          const retry = await openCard(native.locator('.entry-preview [data-action=open-bot]'));
+          await hostReply({ entryOpened: { requestId: retry.requestId, cancelled: true } });
+          await alert.waitFor({ state: 'detached' });
+        }
       } else {
         const pane=project.locator('.entry-pane');
         const tab=project.frameLocator('.entry-pane iframe');
@@ -271,6 +301,7 @@ try {
     }
     await el('back').click();
     await board.locator('#native iframe').waitFor({ state: 'detached' });
+    assert.equal(await project.locator('#error:visible').count(), 0);
   }
   const { sources, targets, action } = inventory.embeddedEntryCards;
   assert.equal(action, 'open');

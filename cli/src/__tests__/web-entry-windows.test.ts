@@ -129,8 +129,8 @@ it('rechecks a retained selection after Settings and ignores stale target failur
   emit(request,window);
   emit({...request,checkEntryVisibility:true},window);
   expect(parent.mock.calls.filter(([message])=>message.type==='workflow-entry-ready')).toHaveLength(2);
-  const failures:string[]=[];
-  const listener=(event:MessageEvent)=>{if(event.data?.type==='error') failures.push(event.data.message);};
+  const failures:unknown[]=[];
+  const listener=(event:MessageEvent)=>{if(['error','entry-open-error'].includes(event.data?.type)) failures.push(event.data);};
   addEventListener('message',listener);
   try {
     const target={projectId,entryId:'board',source:'local'};
@@ -143,6 +143,6 @@ it('rechecks a retained selection after Settings and ignores stale target failur
     expect(failures).toEqual([]);
     mounted.openResource({target,requestId:first});
     emit({type:'workflow-host',entryOpened:{requestId:first,error:'missing'}},window);
-    expect(failures).toEqual(['missing']);
+    expect(failures).toEqual([{ type: 'entry-open-error', requestId: first, message: 'missing' }]);
   } finally { removeEventListener('message',listener); }
 });

@@ -30,6 +30,8 @@ export class InlineEntry {
   private current?: EntryPreview;
   private params?: Record<string, unknown>;
   private request?: string;
+  private openRequest?: string;
+  private openError?: HTMLElement;
   private timer?: ReturnType<typeof setTimeout>;
   private timeout?: ReturnType<typeof setTimeout>;
   private frame?: HTMLIFrameElement;
@@ -64,11 +66,11 @@ export class InlineEntry {
       this.expand.setAttribute('aria-pressed', String(full));
     });
     this.expand.dataset.action = 'expand';
-    const open = iconButton('open-preview', t('Open beside'), () => send('open', crypto.randomUUID()));
+    const open = iconButton('open-preview', t('Open beside'), () => this.open('open'));
     open.dataset.action = 'open-' + card.kind;
     row.append(this.status, this.refresh, this.toggle, this.expand, open);
     if (window.parent !== window && !card.dependency) {
-      const workbench = iconButton('layout', t('Go to workbench'), () => send('project', crypto.randomUUID()));
+      const workbench = iconButton('layout', t('Go to workbench'), () => this.open('project'));
       workbench.dataset.action = 'workbench';
       workbench.hidden = true;
       const reveal = () => {
@@ -100,6 +102,12 @@ export class InlineEntry {
     document.addEventListener('visibilitychange', () => (document.hidden ? this.pause(false) : this.read()), {
       signal: this.lifetime.signal,
     });
+  }
+  open(action: 'open' | 'project') {
+    this.openError?.remove();
+    this.openError = undefined;
+    this.openRequest = crypto.randomUUID();
+    this.send(action, this.openRequest);
   }
   private controls() {
     const show = !this.content.hidden;
@@ -154,6 +162,15 @@ export class InlineEntry {
   }
   private readonly receive = (event: MessageEvent) => {
     const data = event.data;
+    // Opening the saved record and reading its inline preview are independent.
+    if (event.source === null && data?.type === 'entry-open-error') {
+      if (!this.openRequest || data.requestId !== this.openRequest) return;
+      this.openRequest = undefined;
+      this.openError = line('div', data.message, 'entry-failure');
+      this.openError.setAttribute('role', 'alert');
+      this.row.after(this.openError);
+      return;
+    }
     if (event.source && event.source === this.frame?.contentWindow && data?.nonce === this.current?.board?.nonce) {
       if (data.type === 'steamharness:kanban-ready') {
         clearTimeout(this.timeout);

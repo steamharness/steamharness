@@ -799,13 +799,14 @@ export class ConversationOutput {
       button.disabled = true; button.title = t('The resource project is unavailable.');
       row.append(button); root.append(row); return root;
     }
-    button.addEventListener('click', () => this.options.resource(card, 'open'));
     if (card.entryLink) {
       row.append(button);
       const view = new InlineEntry(root,row,card,(action,id,bridge)=>this.options.resource(card,action,id,bridge));
+      button.addEventListener('click', () => view.open('open'));
       this.entries.set(root,view); view.setConnected(this.connected);
       return root;
     }
+    button.addEventListener('click', () => this.options.resource(card, 'open'));
     if (card.kind === 'run' || card.kind === 'bot') {
       const open = iconButton('link-external',t('Open resource'),() => this.options.resource(card,'open'));
       open.dataset.action = `open-${card.kind}`; row.append(button,open); root.append(row); return root;
