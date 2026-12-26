@@ -100,6 +100,21 @@ test('a library selection opens the selected entry from the matching folder and 
   assert.equal(externalProjects.get('file:///board#entry=other'), selected);
 });
 
+test('inspecting another card does not invalidate a library tab while its runtime starts', async () => {
+  const uri = { scheme: 'file', fsPath: '/board', toString: () => 'file:///board' };
+  const project = { uri: uri.toString(), folderPath: uri.fsPath, entryId: 'pilot', id: 'orbit' };
+  const externalProjects = new Map([['file:///board#entry=pilot', project]]);
+  const resolve = load('resolveProjectTab', {
+    findProject: load('findProject', { externalProjects }), disposed: false, externalProjects,
+    findWorkspace: () => undefined, starting: new Map([[new AbortController(), project]]),
+    launcher: { inspect: async () => ({ projects: [project, { ...project, entryId: 'atlas' }], errors: [] }) },
+  });
+  const library = { id: project.id, current: () => true };
+  assert.equal((await resolve(uri, 'atlas', library)).entryId, 'atlas');
+  assert.equal(await resolve(uri, 'pilot', library), project);
+  assert.equal(externalProjects.get('file:///board#entry=pilot'), project);
+});
+
 test('Steam targets its primary project while a different tool has focus and restores IDE selection', () => {
   const root = { uri: 'file:///main', entryId: 'default', defaultEntry: 'default' };
   const entry = { ...root, entryId: 'second' }, other = { uri: 'file:///other' };
@@ -569,6 +584,63 @@ test('a workbench preview opens its project dock, waits for the visible run and 
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(confirmations()[1].entryOpened.requestId,again.requestId);
   } finally {for(const panel of f.panels) panel.dispose();}
+});
+
+async function boardPreview(t) {
+  const f = workspaceFixture({ language: 'zh-cn' }), project = f.projects[2];
+  const source = f.makePanel('studio.launchpadKanban');
+  delete source.reveal;
+  source.visible = true;
+  t.after(() => { for (const panel of f.panels) panel.dispose(); });
+  await f.createWorkspace(project, undefined, source, undefined, undefined, false, undefined, undefined, undefined, async () => 3);
+  const message = { type: 'workflow-open-entry', version: 1, projectId: project.id, entryId: 'agent',
+    requestId: crypto.randomUUID(), conversationId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+  const results = () => structuredClone(source.posted.filter(m => m.entryOpened).map(m => m.entryOpened));
+  const send = async value => { source.receive(value); await new Promise(resolve => setImmediate(resolve)); };
+  return { ...f, source, message, send, results };
+}
+
+test('closing a side preview before the destination acknowledges it cancels only that navigation', async t => {
+  const f = await boardPreview(t);
+  await f.send(f.message);
+  const target = f.panels[1];
+  target.visible = true;
+  target.receive({ type: 'workflow-frame-ready' });
+  target.dispose();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.results(), [{ requestId: f.message.requestId, cancelled: true }]);
+  assert.equal(f.leases[0].closes, 0);
+  assert.equal(f.leases[1].closes, 1);
+});
+
+test('opening the same card twice supersedes the first receipt without closing the reused tab', async t => {
+  const { message: first, send, panels, results } = await boardPreview(t);
+  const second = { ...first, requestId: crypto.randomUUID() };
+  await send(first);
+  const target = panels[1];
+  target.visible = true;
+  await send(second);
+  target.receive({ type: 'workflow-frame-ready' });
+  assert.deepEqual(target.posted.filter(m => m.entryNavigation).map(m => m.entryNavigation.requestId), [second.requestId]);
+  target.receive({ ...first, type: 'workflow-entry-ready' });
+  target.receive({ ...second, type: 'workflow-entry-ready' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(results(), [{ requestId: first.requestId, cancelled: true }, { requestId: second.requestId }]);
+  assert.equal(target.disposed, false);
+});
+
+test('the latest click still receives a real startup failure on a reused tab', async t => {
+  const { message: first, send, panels, results, bindings } = await boardPreview(t);
+  const starting = Promise.withResolvers();
+  bindings.launcher.start = () => starting.promise;
+  const second = { ...first, requestId: crypto.randomUUID() };
+  await send(first);
+  await send(second);
+  assert.equal(panels.length, 2);
+  starting.reject(new Error('Runtime unavailable'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(results(), [{ requestId: first.requestId, cancelled: true }, { requestId: second.requestId, error: 'Runtime unavailable' }]);
+  assert.equal(panels[1].disposed, true);
 });
 
 test('a Bot card restores only the registered conversation and never creates a replacement', async () => {

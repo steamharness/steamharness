@@ -34,7 +34,7 @@ import { SideResourcePreview } from './workflow-resource-preview';
 import type { ProjectSidebar } from './project-sidebar';
 import { findProjectCandidates, ignoredProjectDirectories } from './project-candidates';
 import { registerRuntimeDependencyIndicators } from './project-runtime-dependency-lenses';
-import { entryNavigation, revealEntry } from './entry-navigation';
+import { entryNavigation, revealEntry, type EntryNavigation } from './entry-navigation';
 import { ChatUpgradeRequired, registerBotChatView, type BotChatPreview } from './bot-chat-view';
 import { documentPreviewView } from './document-preview-types';
 import type { ProjectDependencyProgress } from './project-dependency-progress';
@@ -145,7 +145,7 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
   const assertNotUpgrading = (sources: ProjectProcessSources): void => {
     if ([...upgrading].some(([uri, scope]) => usesProject(sources, uri, scope))) { throw new Error(t('This project is being upgraded. Wait for the upgrade to finish.')); }
   };
-  const entryPanels = new Map<string,vscode.WebviewPanel>();
+  const entryPanels = new Map<string, { panel: vscode.WebviewPanel; startup: Promise<AssistantConversation> }>();
   const externalProjects = new Map<string, Project>();
   let resourceEpoch = 0;
   const refreshResources = async () => {
@@ -176,16 +176,21 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       }
       if (!library.current() || (known && library.id && known.id !== library.id)) throw new Error(t('The project entry has changed or is no longer available.'));
     }
-    if (known && (!library || findWorkspace(known)?.running)) return known;
+    // A second inspection must not retire the exact descriptor being used by
+    // an opening side tab, even before it registers in workspaces.
+    const inUse = (item: Project) => findWorkspace(item)?.running || [...starting.values()].includes(item);
+    if (known && (!library || inUse(known))) return known;
     const inspected = await launcher.inspect([uri.fsPath]);
     if (library && !library.current()) throw new Error(t('The project entry has changed or is no longer available.'));
     const candidates = inspected.projects.filter(project => project.folderPath === uri.fsPath && (!library?.id || project.id === library.id))
       .map(project => ({...project, uri: uri.toString()}));
-    const project = candidates.find(project => project.entryId === (entryId ?? project.defaultEntry));
+    let project = candidates.find(project => project.entryId === (entryId ?? project.defaultEntry));
     if (!project) throw new Error(inspected.errors.join("\n") || t("Select a SteamHarness project folder."));
     if (!disposed) for (const candidate of candidates) {
       const key = projectWindowKey(candidate);
-      if (!externalProjects.has(key) || !findWorkspace(candidate)?.running) externalProjects.set(key, candidate);
+      const existing = externalProjects.get(key);
+      if (!existing || !inUse(existing)) externalProjects.set(key, candidate);
+      else if (candidate === project && existing.id === project.id && existing.projectType === project.projectType) project = existing;
     }
     return project;
   };
@@ -403,11 +408,11 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
       });
       const currentDeclaration = () => usesProjectIdentity(project)
         ? provider.projects.find(item => item.uri === project.uri && item.id === project.id) ?? project : project;
-      const resolveHostedEntry = async (entryId: string): Promise<Project> => {
+      const resolveHostedEntry = async (entryId: string, isCurrent = () => !closed): Promise<Project> => {
         const current = currentDeclaration();
         if (!current.entries.some(entry => entry.entryId === entryId)) throw new Error('Unknown project entry.');
         if (!project.assistant && usesProjectIdentity(project)) {
-          const target = await resolveProjectTab(vscode.Uri.parse(project.uri), entryId, chatPreview ? {id:project.id,current:()=>!closed && projectAvailable(project)} : undefined);
+          const target = await resolveProjectTab(vscode.Uri.parse(project.uri), entryId, chatPreview ? {id:project.id,current:()=>isCurrent() && projectAvailable(project)} : undefined);
           if (target.id !== project.id || target.uri !== project.uri || target.entryId !== entryId) throw new Error('Unknown project entry.');
           return target;
         }
@@ -422,31 +427,45 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
         if (!closed) externalProjects.set(projectWindowKey(target), target);
         return target;
       };
-      const openPresented = async (message:import('./entry-navigation').EntryNavigation & {workbench?:boolean}) => {
-        if (closed || !panel.visible || project.folderBot || !projectAvailable(project)) throw new Error(t('Unable to open the resource.'));
-        const target=await resolveHostedEntry(message.entryId);
-        const selection=entryNavigation(message,target.projectType);
-        if(closed || !panel.visible || target.id!==project.id || target.uri!==project.uri || !projectAvailable(target)) throw new Error(t('Unable to open the resource.'));
+      let entryRequest = 0;
+      const openPresented = async (message: EntryNavigation & { workbench?: boolean }, current: () => boolean): Promise<void | 'cancelled'> => {
+        if (!current()) return 'cancelled';
+        if (project.folderBot || !projectAvailable(project)) throw new Error(t('Unable to open the resource.'));
+        const target = await resolveHostedEntry(message.entryId, current).catch(error => {
+          if (current()) throw error;
+        });
+        if (!target || !current()) return 'cancelled';
+        const selection = entryNavigation(message, target.projectType);
+        if (target.id !== project.id || target.uri !== project.uri || !projectAvailable(target)) throw new Error(t('Unable to open the resource.'));
         if (message.workbench && chatPreview) {
-          await chatPreview({kind:'workbench',target:selection});
+          await chatPreview({ kind: 'workbench', target: selection });
           return;
         }
         // Use the current frame's project tool part even when the tools dock is closed.
-        const column=chatPreview ? await chatPreview({kind:'project'}) : vscode.ViewColumn.Beside;
-        const key=JSON.stringify([projectWindowKey(project),projectWindowKey(target),column,selection.conversationId,selection.runId,selection.params]);
-        const previous=entryPanels.get(key);
+        const column = chatPreview ? await chatPreview({ kind: 'project' }) : vscode.ViewColumn.Beside;
+        if (!current()) return 'cancelled';
+        const key = JSON.stringify([projectWindowKey(project), projectWindowKey(target), column, selection.conversationId, selection.runId, selection.params]);
+        const previous = entryPanels.get(key);
+        const destination = previous?.panel ?? createProjectPanel(target, column, true);
         if (previous) {
-          previous.reveal(previous.viewColumn ?? column);
-          return revealEntry(previous,selection,workspaces.get(previous)?.loaded===true);
+          destination.reveal(destination.viewColumn ?? column);
+        } else {
+          destination.onDidDispose(() => {
+            if (entryPanels.get(key)?.panel === destination) entryPanels.delete(key);
+          });
         }
-        const destination=createProjectPanel(target,column,true);
-        entryPanels.set(key,destination);
-        destination.onDidDispose(()=>{if(entryPanels.get(key)===destination) entryPanels.delete(key);});
-        const confirmed=revealEntry(destination,selection,false);
+        // A reused tab shares its startup failure, but never another click's selection receipt.
+        const confirmed = revealEntry(destination, selection, workspaces.get(destination)?.loaded === true);
+        const startup = previous?.startup ?? createWorkspace(target, destination, undefined, column, undefined, true,
+          selection.conversationId ? 'restore' : undefined, selection.conversationId, undefined, undefined, true, selection.runId);
+        if (!previous) entryPanels.set(key, { panel: destination, startup });
         try {
-          await Promise.all([confirmed,createWorkspace(target,destination,undefined,column,undefined,true,
-            selection.conversationId?'restore':undefined,selection.conversationId,undefined,undefined,true,selection.runId)]);
-        } catch(error) { destination.dispose(); throw error; }
+          const [result] = await Promise.all([confirmed, startup]);
+          return result;
+        } catch (error) {
+          if (!previous) destination.dispose();
+          throw error;
+        }
       };
       const openHostedEntry = (entryId: string, runId?: string, chatId?: string) => resolveHostedEntry(entryId).then(target => {
         if (runId !== undefined && (target.projectType !== 'workflow' || typeof runId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(runId))) throw new Error(t('Unable to open the resource.'));
@@ -589,9 +608,19 @@ export async function activateProject(context: vscode.ExtensionContext, launcher
           return;
         }
         if (message?.type === 'workflow-open-entry' && message.version === 1 && message.projectId === project.id && typeof message.entryId === 'string') {
-          if (message.requestId!==undefined) {
-            const respond=(error?:string)=>!closed && panel.webview.postMessage({type:'workflow-host',entryOpened:{requestId:message.requestId,error}});
-            void openPresented(message).then(()=>{respond();},error=>{respond(error instanceof Error?error.message:t('Unable to open the resource.'));});
+          if (message.requestId !== undefined) {
+            const request = ++entryRequest;
+            const current = () => !closed && panel.visible && request === entryRequest;
+            const respond = (result: { cancelled?: true; error?: string }) => {
+              if (closed) return;
+              const status = request === entryRequest ? result : { cancelled: true };
+              void panel.webview.postMessage({ type: 'workflow-host', entryOpened: { requestId: message.requestId, ...status } });
+            };
+            void openPresented(message, current).then(
+              result => respond(result === 'cancelled' ? { cancelled: true } : {}),
+              error => respond(error instanceof Error && error.name === 'AbortError'
+                ? { cancelled: true } : { error: error instanceof Error ? error.message : t('Unable to open the resource.') })
+            );
             return;
           }
           void openHostedEntry(message.entryId,message.runId,message.conversationId).catch(error => {

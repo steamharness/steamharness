@@ -33,26 +33,34 @@ export function entryNavigation(message: EntryNavigation, kind: string): EntryNa
   return { requestId, projectId, entryId, runId, conversationId, turnId, params };
 }
 
+// One document can only acknowledge its latest selection. Retire the previous
+// listener before sending another request to an already opening tab.
+const pending = new WeakMap<vscode.WebviewPanel, () => void>();
+
 /** The wrapper loading is not a selection receipt. Trust only the destination webview. */
-export function revealEntry(panel: vscode.WebviewPanel, target: EntryNavigation, loaded: boolean): Promise<void> {
+export function revealEntry(panel: vscode.WebviewPanel, target: EntryNavigation, loaded: boolean): Promise<void | 'cancelled'> {
+  pending.get(panel)?.();
   return new Promise((resolve, reject) => {
     const listeners: vscode.Disposable[] = [];
     let timer: ReturnType<typeof setTimeout> | undefined;
     let visible = panel.visible;
     let settled = false;
-    const finish = (ok = false) => {
+    const finish = (result: 'opened' | 'cancelled' | 'failed') => {
       if (settled) return;
       settled = true;
+      pending.delete(panel);
       clearTimeout(timer);
       for (const listener of listeners.splice(0)) listener.dispose();
-      if (ok) resolve();
-      else reject(new Error(t('Unable to open the resource.')));
+      if (result === 'failed') reject(new Error(t('Unable to open the resource.')));
+      else resolve(result === 'cancelled' ? result : undefined);
     };
+    const cancel = () => finish('cancelled');
+    pending.set(panel, cancel);
     // Studio parks retained editor groups while Settings is in front. No visible
     // selection can be acknowledged there, so time only the foreground wait.
     const arm = () => {
       clearTimeout(timer);
-      if (visible) timer = setTimeout(() => finish(), 30000);
+      if (visible) timer = setTimeout(() => finish('failed'), 30000);
     };
     const send = (probe = false) => {
       const request = {
@@ -64,11 +72,11 @@ export function revealEntry(panel: vscode.WebviewPanel, target: EntryNavigation,
         }),
       };
       void Promise.resolve(panel.webview.postMessage(request)).catch(() => {
-        if (panel.visible) finish();
+        if (panel.visible) finish('failed');
       });
     };
     listeners.push(
-      panel.onDidDispose(() => finish()),
+      panel.onDidDispose(cancel),
       panel.onDidChangeViewState(() => {
         if (visible === panel.visible) return;
         visible = panel.visible;
@@ -94,7 +102,7 @@ export function revealEntry(panel: vscode.WebviewPanel, target: EntryNavigation,
           (!target.turnId || message.turnId === target.turnId) &&
           panel.visible
         )
-          finish(true);
+          finish('opened');
       })
     );
     arm();

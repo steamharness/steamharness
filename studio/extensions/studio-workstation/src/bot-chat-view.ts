@@ -49,7 +49,10 @@ export function registerBotChatView(launcher: Launcher, mount: Mount, kind: Proj
           if (!target || target.project.projectType !== kind || lifetime.signal.aborted) { fail('missing'); return; }
           const preview: BotChatPreview = async resource => {
             if (lifetime.signal.aborted || !view.visible) throw new Error(t('Unable to open the resource.'));
-            const column = await vscode.commands.executeCommand<number>(config.preview, input.request, resource);
+            const column = await vscode.commands.executeCommand<number | 'cancelled'>(config.preview, input.request, resource);
+            if (column === 'cancelled' || resource.kind === 'project' && !view.visible) {
+              throw new DOMException('Navigation cancelled.', 'AbortError');
+            }
             if (!column || lifetime.signal.aborted || resource.kind!=='workbench' && !view.visible) throw new Error(t('Unable to open the resource.'));
             return column;
           };

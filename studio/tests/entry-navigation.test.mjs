@@ -98,3 +98,13 @@ test('a parked target waits for a fresh visibility acknowledgement without repla
   await opened;
   assert.equal(f.callbacks.size,0);
 });
+
+test('a visible target without a matching receipt still fails and releases its listeners', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture();
+  f.setVisible(true);
+  const opened = revealEntry(f.panel, { projectId: crypto.randomUUID(), entryId: 'atlas', requestId: crypto.randomUUID() }, true);
+  t.mock.timers.tick(30000);
+  await assert.rejects(opened, /Unable to open the resource/);
+  assert.equal(f.callbacks.size + f.changes.size, 0);
+});

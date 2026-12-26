@@ -79,6 +79,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       if (workflow) group.sessions.sort((a,b)=>b.pinnedAt-a.pinnedAt || b.updatedAt-a.updatedAt);
       return group.uris.length;
     });
+    if (!workflow && window.delayPilotList) {
+      window.delayPilotList=false;
+      await new Promise(resolve=>{window.resumePilotList=resolve;});
+    }
     return {groups:joined,blocked:[]};
   }}};
   const contextMenu={showContextMenu(menu){window.chatMenu=menu.getActions().filter(item=>item.label);}};
@@ -175,7 +179,12 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
           pages.set(uri,{ready, request:input.request,surface,chrome:[],explicitConversation:input.explicitConversation,avoidOccupied:0,get id(){return id;}});
           if(uri!==window.delayPage)queueMicrotask(()=>{emitter.fire({message:{type:'workflow-frame-ready'}});ready();}); },
         postMessage(msg){if(msg?.windowChrome){pages.get(uri)?.chrome.push(msg.windowChrome);return;}
-          if(msg.entryNavigation){emitter.fire({message:{...msg.entryNavigation,type:'workflow-entry-ready',version:1}});return;}
+          if(msg.entryNavigation){
+            const confirm=()=>emitter.fire({message:{...msg.entryNavigation,type:'workflow-entry-ready',version:1}});
+            if(window.delayPilotReady)window.confirmPilot=confirm;
+            else confirm();
+            return;
+          }
           const b=msg.botChat;
           if(b.action==='avoid-occupied'){
             const entry=pages.get(uri);if(entry)entry.avoidOccupied++;
@@ -295,8 +304,19 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       }
       view.update({...state,account:{workspaceOwner:owner},workbenchScope:owner,recent:[orbit],builtinProjects:[helper]});
     };
-    window.followEntry=entryId=>CommandsRegistry.getCommand('studio.internalKanbanPreview').handler({},boardPages.get(orbit.uri+'#main').request,
-      {kind:'workbench',target:{requestId:crypto.randomUUID(),projectId:orbit.projectId,entryId,conversationId:entryId==='pilot'?first:undefined}});
+    window.followEntry=(entryId,conversationId=first)=>CommandsRegistry.getCommand('studio.internalKanbanPreview').handler({},boardPages.get(orbit.uri+'#main').request,
+      {kind:'workbench',target:{requestId:crypto.randomUUID(),projectId:orbit.projectId,entryId,conversationId:entryId==='pilot'?conversationId:undefined}});
+    window.refreshPilot=()=>{
+      window.delayPilotList=true;
+      CommandsRegistry.getCommand('studio.internalRefreshArchivedChats').handler({});
+    };
+    window.followNewPilot=()=>{
+      const id=crypto.randomUUID();
+      groups.find(group=>group.key===orbit.uri+'#pilot').sessions.push({id,title:'AZR · 16 t',updatedAt:20});
+      const result=followEntry('pilot',id);
+      resumePilotList();
+      return result;
+    };
     window.orbitCache=()=>storage.getObject('studio.launchpad.workbench.preview.v2',StorageScope.PROFILE);
     window.restartOrbit=owner=>{
       view.dispose();view.element.remove();
@@ -815,6 +835,37 @@ try {
         await page.locator('.lp-titlebar .lp-entry-return').click();
         await main.waitFor();
       }
+      // A catalogue read started before the new pilot turn must not reject its link.
+      await page.evaluate(()=>refreshPilot());
+      await page.waitForFunction(()=>!!window.resumePilotList);
+      assert.equal(await page.evaluate(()=>followNewPilot()),1);
+      await page.locator('.lp-titlebar .lp-entry-return').click();
+      await main.waitFor();
+      // Leaving during the catalogue lookup must not resurrect the abandoned target.
+      await page.evaluate(()=>{
+        window.delayPilotList=true;
+        window.resumePilotList=undefined;
+        followEntry('pilot').then(result=>{window.catalogueResult=result;});
+      });
+      await page.waitForFunction(()=>!!window.resumePilotList);
+      await page.locator('.lp-titlebar .lp-entry-return').click();
+      await main.waitFor();
+      assert.equal(await page.evaluate(()=>{resumePilotList();return window.catalogueResult;}),'cancelled');
+      // A missing conversation in a fresh list is still a failure, not a cancellation.
+      assert.equal(await page.evaluate(()=>followEntry('pilot',crypto.randomUUID())),undefined);
+      await page.locator('.lp-titlebar .lp-entry-return').click();
+      await main.waitFor();
+      // Back before the destination paints is a cancellation, not a failure 20 seconds later.
+      await page.evaluate(()=>{
+        window.delayPilotReady=true;
+        followEntry('pilot').then(result=>{window.pilotResult=result;});
+      });
+      await page.waitForFunction(()=>!!window.confirmPilot);
+      await page.locator('.lp-titlebar .lp-entry-return').click();
+      await main.waitFor();
+      await page.waitForFunction(()=>window.pilotResult==='cancelled');
+      await page.evaluate(()=>{window.delayPilotReady=false;confirmPilot();});
+      await checkEntries(members);
       await page.waitForFunction(()=>orbitCache()?.rows.some(r=>r.selected && r.uri==='file:///orbit'));
       assert.deepEqual(await page.evaluate(()=>orbitCache().rows.filter(r=>r.uri==='file:///orbit').map(r=>r.entryId)),['main']);
       await page.evaluate(()=>restartOrbit('console'));
