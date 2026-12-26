@@ -1,0 +1,39 @@
+{
+  "id": "c78844aa-c823-49a7-ada4-3a4cf59bb3fd",
+  "name": "Orbit Dispatch",
+  "version": "0.1.0",
+  "projectInfo": {
+    "localizedNames": { "zh-CN": "星港调度台", "en": "Orbit Dispatch" },
+    "platformSupport": { "mode": "agnostic" }
+  },
+  "projectCard": { "icon": "boxes", "iconBackgroundColor": "#115e59" },
+  "defaultEntry": "main",
+  "release": { "build": ["node", "build.mjs"] },
+  "entries": [
+    {
+      "entryId": "main", "type": "kanban", "root": ".", "name": "Dispatch console",
+      "projectInfo": { "localizedNames": { "zh-CN": "调度台 · 九种互调", "en": "Dispatch console" } }
+    },
+    {
+      "entryId": "atlas", "type": "kanban", "root": ".", "name": "Port atlas",
+      "projectInfo": { "localizedNames": { "zh-CN": "星港图鉴", "en": "Port atlas" } },
+      "businessMethods": { "ports.lookup": { "entryId": "navigation", "entrypointId": "lookup" } }
+    },
+    {
+      "entryId": "planner", "type": "workflow", "root": ".", "entry": "planner.ts", "name": "Flight planner",
+      "projectInfo": { "localizedNames": { "zh-CN": "航班计划", "en": "Flight planner" } }
+    },
+    {
+      "entryId": "navigation", "type": "workflow", "root": ".", "entry": "navigation.ts", "name": "Navigation",
+      "projectInfo": { "localizedNames": { "zh-CN": "航程计算", "en": "Navigation" } }
+    },
+    {
+      "entryId": "captain", "type": "bot", "root": ".", "entry": "captain.ts", "name": "Captain",
+      "projectInfo": { "localizedNames": { "zh-CN": "值班船长", "en": "Captain" } }
+    },
+    {
+      "entryId": "pilot", "type": "bot", "root": ".", "entry": "pilot.ts", "name": "Pilot",
+      "projectInfo": { "localizedNames": { "zh-CN": "领航员", "en": "Pilot" } }
+    }
+  ]
+}

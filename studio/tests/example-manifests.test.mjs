@@ -21,7 +21,7 @@ test('the inventory example has compatible declarations, not a machine binding',
   assert.notEqual(consumer.projectId,provider.projectId);
   assert.deepEqual(compareProjectCapabilities(consumer.imports.inventory,provider.exports),[]);
 });
-for (const relative of ['examples/bot', 'examples/workflow', 'examples/kanban', 'examples/kanban-bot', 'examples/kanban-workflow', 'examples/kanban-kanban', 'examples/bot-kanban', 'examples/bot-workflow', 'examples/bot-bot', 'examples/workflow-workflow', 'examples/workflow-bot', 'examples/workflow-kanban', 'tests/fixtures/conversation-features', 'tests/fixtures/parameter-layout']) {
+for (const relative of ['examples/bot', 'examples/workflow', 'examples/kanban', 'examples/kanban-bot', 'examples/kanban-workflow', 'examples/kanban-kanban', 'examples/bot-kanban', 'examples/bot-workflow', 'examples/bot-bot', 'examples/workflow-workflow', 'examples/workflow-bot', 'examples/workflow-kanban', 'examples/orbit-dispatch', 'tests/fixtures/conversation-features', 'tests/fixtures/parameter-layout']) {
   test(`${relative} declares a runnable entry`, async () => {
     const directory = path.join(root, relative);
     const manifest = await readProjectManifestFromDirectory(directory, {});
