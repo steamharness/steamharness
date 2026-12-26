@@ -46,6 +46,7 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   const workflows=window.workflows=[],workflowRequests=window.workflowRequests=[],workflowPages=window.workflowPages=new Map();
   const boardPages=window.boardPages=new Map(),boardRequests=window.boardRequests=[];
   const commands={async executeCommand(id,owner,targets,ids){
+    if(id==='studio.internalResolveFolderBotUsage')return window.botSourceTarget;
     if (id==='studio.internalArchiveBotChats' || id==='studio.internalArchiveProjectRuns') {
       const group=(id==='studio.internalArchiveProjectRuns'?workflows:groups).find(g=>g.key===targets);
       if(!group) throw Error('Invalid history key');
@@ -201,6 +202,41 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
   }};
   const newView=()=>new StudioLaunchpadView(document.documentElement.lang,{botChats, contextMenu, hoverService:{setupDelayedHover:()=>({dispose(){}})}}, quickInput, commands, {warn:msg=>events.push(['warn',msg])});
   let view=newView();
+  window.orderFixture=()=>{
+    const plain={kind:'folder',uri:'file:///notes',name:'Notes',path:'/notes',artwork:{}};
+    const mixed={...source,entries:[...source.entries,{entryId:'board',type:'kanban',name:'Board'}]};
+    const instance={...folder,parentUri:plain.uri,path:plain.path,entries:undefined,botSource:{name:'Research',entryName:'Research bot'},
+      avatarUrl:projectAvatarDataUrl(assistantManifest.projectCard,'bot')};
+    window.botSourceTarget={projectDirectory:'/source',projectId:source.projectId,entryId:'main'};
+    groups[0].sessions=[{id:first,title:'Pinned chat',pinnedAt:6,updatedAt:11},{id:third,title:'Notes chat',pinnedAt:0,updatedAt:90}];
+    groups[1].sessions=[{id:second,title:'Instance chat',pinnedAt:9,updatedAt:1},{id:crypto.randomUUID(),title:'Active chat',updatedAt:105}];
+    workflows.push({key:'project',projectId:source.projectId,uris:[source.uri],entryId:'build',
+      sessions:[{id:first,title:'Pinned run',pinnedAt:4,updatedAt:12},{id:third,title:'Recent run',pinnedAt:0,updatedAt:40}]});
+    for(const owner of ['sort','other']){
+      const save=(name,keys,pins)=>{const key='studio.launchpad.'+name+'.joined:'+JSON.stringify(owner);
+        storage.store(key,keys,StorageScope.PROFILE,StorageTarget.MACHINE);
+        if(pins)storage.store(key+'.pins',pins,StorageScope.PROFILE,StorageTarget.MACHINE);};
+      const botKeys=[source,release,instance].map(p=>JSON.stringify([p.uri,p.projectId,p===instance?'':'main']));
+      save('botChats',botKeys,{[botKeys[1]]:50});
+      save('workflows',[JSON.stringify([source.uri,source.projectId,'build'])]);
+      const board=JSON.stringify([source.uri,source.projectId,'board']);
+      save('kanban',[board],{[board]:10});
+      save('folders',[JSON.stringify([plain.uri,'',''])]);
+    }
+    const profile=owner=>({...state,account:{workspaceOwner:owner},recent:[mixed,plain,release,instance],builtinProjects:[],workbenchScope:'rows-'+owner});
+    window.orderAccount=owner=>view.update(profile(owner));
+    window.longOrder=()=>{
+      const projects=Array.from({length:30},(_,i)=>({...plain,uri:'file:///scroll'+i,path:'/scroll'+i,name:'Scroll '+i}));
+      view.update({...profile('sort'),recent:projects});
+      view.addProjects(projects.map(item=>item.uri),false);
+    };
+    window.restartOrder=()=>{
+      view.dispose();view.element.remove();view=newView();document.body.append(view.element);
+      view.update({...profile('sort'),account:undefined,libraryPreview:true});
+    };
+    window.refreshOrder=()=>{groups[0].sessions[0].updatedAt++;view.refreshLibraryActivity();};
+    window.orderAccount('sort');
+  };
   window.instanceFixture=()=>{
     const owner='folder-instances';
     const directory={kind:'folder',uri:'file:///notes',name:'研发笔记',path:'/notes',artwork:{}};
@@ -510,9 +546,146 @@ async function checkSidebarScroll(page) {
   await scroll.evaluate(node => { node.scrollTop = 0; });
 }
 
+async function checkWorkbenchOrder(page) {
+  assert.deepEqual(inventory.launchpadWorkbench.manualOrder,['projects','pinned','pinned-chats']);
+  assert.equal(inventory.launchpadWorkbench.interactiveHover,true);
+  await page.setViewportSize({width:1280,height:1000});
+  await page.addStyleTag({content:'body{--vscode-foreground:#ddd;--vscode-descriptionForeground:#aaa;--vscode-editor-background:#121314;--vscode-editorWidget-background:#222;--vscode-sideBar-background:#171819;--vscode-textLink-foreground:#69ade5}'});
+  await page.evaluate(()=>orderFixture());
+  const tree=page.locator('.lp-chat-tree');
+  const projects=tree.locator('.lp-index-projects .lp-index-row');
+  const pinned=tree.locator('.lp-index-pinned .lp-index-row');
+  const records=tree.locator('.lp-index-pinned-chats .lp-chat-link');
+  const recent=tree.locator('.lp-index-recent .lp-chat-link');
+  const home=page.locator('.lp-workbench-home .lp-workbench-project');
+  const names=rows=>rows.locator('.lp-project-name').allTextContents();
+  const titles=rows=>rows.locator('.lp-chat-text > span').allTextContents();
+  const regular=['Research','Build','Notes','Reviewer'];
+  const reordered=['Reviewer','Research','Build','Notes'];
+  const recordTitles=['Instance chat','Pinned chat','Pinned run'];
+  const orderedRecords=['Pinned run','Instance chat','Pinned chat'];
+  const marker=page.locator('[data-order-drop]');
+  const drag=async(from,to,mode)=>{
+    const a=await from.boundingBox(), b=await to.boundingBox();
+    const offset=mode==='label'?70:14;
+    await page.mouse.move(a.x+offset,a.y+a.height/2);
+    await page.mouse.down();
+    await page.mouse.move(b.x+offset,b.y+b.height/2,{steps:10});
+    if(mode==='cancel'){await page.keyboard.press('Escape');}
+    else if(mode==='outside') await marker.waitFor({state:'detached'});
+    else {
+      await marker.waitFor();
+      if(mode==='label' && process.env.STUDIO_ORDER_SCREENSHOT) await tree.screenshot({path:process.env.STUDIO_ORDER_SCREENSHOT});
+    }
+    await page.mouse.up();
+    await marker.waitFor({state:'detached'});
+  };
+  const active=tree.locator('.lp-chat-history [aria-current=true]').filter({hasText:'Active chat'});
+  await active.waitFor();
+  assert.deepEqual(await names(projects),regular);
+  assert.deepEqual(await names(pinned),['Research','Board']);
+  assert.deepEqual(await titles(records),recordTitles);
+  const recents=await titles(recent);
+  const before=await page.evaluate(()=>actions.slice());
+  await drag(projects.last(),projects.first(),'cancel');
+  await drag(pinned.first(),records.first(),'outside');
+  assert.deepEqual(await names(projects),regular);
+  assert.deepEqual(await names(pinned),['Research','Board']);
+  await drag(projects.last(),projects.first());
+  assert.deepEqual(await names(projects),reordered);
+  await active.waitFor();
+  await drag(pinned.first(),pinned.last());
+  assert.deepEqual(await names(pinned),['Board','Research']);
+  await drag(records.last(),records.first(),'label');
+  assert.deepEqual(await titles(records),orderedRecords);
+  assert.deepEqual(await titles(recent),recents);
+  assert.equal(await recent.first().getAttribute('data-order-section'),null);
+  await records.first().press('Alt+ArrowDown');
+  assert.equal(await records.nth(1).evaluate(row=>row===document.activeElement),true);
+  await records.nth(1).press('Alt+ArrowUp');
+  await page.evaluate(()=>refreshOrder());
+  await active.waitFor();
+  assert.deepEqual(await titles(records),orderedRecords);
+  assert.deepEqual(await page.evaluate(()=>actions),before,'moving rows never navigates, pins or creates a new conversation');
+  await page.evaluate(()=>restartOrder());
+  await projects.first().waitFor();
+  assert.deepEqual(await names(projects),reordered);
+  assert.deepEqual(await names(pinned),['Board','Research']);
+  assert.deepEqual(await titles(records),orderedRecords);
+  await page.evaluate(()=>orderAccount('other'));
+  await projects.locator('..').locator('[data-kind=workflow]').waitFor();
+  assert.deepEqual(await names(projects),regular);
+  assert.deepEqual(await titles(records),recordTitles);
+  await page.evaluate(()=>orderAccount('sort'));
+  await active.waitFor();
+  assert.deepEqual(await names(projects),reordered);
+  assert.deepEqual(await titles(records),orderedRecords);
+  await page.locator('#lp-tab-workbench').click();
+  await home.first().waitFor();
+  assert.deepEqual(await home.locator('.lp-workbench-project-name > .lp-ellipsis').allTextContents(),
+    ['Research · Board','Research','Reviewer','Research','Research · Build','Notes']);
+  await drag(home.last(),home.nth(2));
+  assert.deepEqual(await names(projects),['Notes','Reviewer','Research','Build']);
+  const tip=page.locator('.lp-workbench-tip:popover-open');
+  const instance=projects.filter({hasText:'Reviewer'});
+  await instance.press('Alt+Enter');
+  await tip.waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(await instance.evaluate(row=>row===document.activeElement));
+  await instance.hover();
+  await tip.locator('[data-identity=source]').waitFor();
+  const previous=await instance.elementHandle();
+  await page.evaluate(()=>refreshOrder());
+  await page.waitForFunction(row=>!row.isConnected,previous);
+  assert.ok(await tip.isVisible(),'background history refresh must not dismiss an interactive hover');
+  // Traverse the neighbouring entry slowly on the way to the lower half of the card.
+  const a=await instance.boundingBox(), b=await tip.boundingBox();
+  for(let i=1;i<=12;i++){
+    await page.mouse.move(a.x+a.width/2+(b.x+32-a.x-a.width/2)*i/12,a.y+14+(b.y+b.height-54-a.y-14)*i/12);
+    await page.waitForTimeout(55);
+  }
+  await tip.locator('[data-identity=source]').waitFor();
+  if(process.env.STUDIO_CLICK_TIP_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_CLICK_TIP_SCREENSHOT});
+  await tip.locator('[data-identity=source]').click();
+  await page.locator('.lp-project-details [data-key="workbench:file:///source:bot:main"]').waitFor();
+  await page.locator('.lp-titlebar .lp-back-home').click();
+  await instance.hover();
+  await tip.locator('[data-identity=entry]').click();
+  await page.locator('.lp-chat-surface[data-uri="file:///source"]:not([inert])').waitFor();
+  await instance.hover();
+  await tip.locator('[data-identity=folder]').click();
+  await page.locator('.studio-folder:not([inert]) .sf-crumbs').getByText('Notes').waitFor();
+  await instance.hover();
+  await tip.locator('button').filter({hasText:'2 条对话'}).click();
+  await instance.locator('..').locator('.lp-chat-history').getByText('Active chat').waitFor();
+  await page.locator('#lp-tab-workbench').click();
+  await instance.hover();
+  await tip.getByText('/notes',{exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>folderOpens),['/notes']);
+  await instance.hover();
+  await page.evaluate(()=>{window.botSourceTarget.projectDirectory='/missing';});
+  await tip.locator('[data-identity=source]').click();
+  await page.waitForFunction(()=>actions.at(-1)[0]==='warn');
+  assert.ok(await home.first().isVisible(),'unavailable sources never select a different copy');
+  await page.evaluate(()=>longOrder());
+  await page.setViewportSize({width:1280,height:560});
+  const first=tree.locator('[data-uri="file:///scroll0"]');
+  await first.waitFor();
+  const scroll=page.locator('.lp-sidebar-scroll');
+  await scroll.evaluate(el=>{el.scrollTop=0;});
+  const start=await first.boundingBox(), bounds=await scroll.boundingBox();
+  await page.mouse.move(start.x+14,start.y+12);await page.mouse.down();
+  await page.mouse.move(start.x+14,bounds.y+bounds.height-8,{steps:8});
+  await page.waitForFunction(()=>document.querySelector('.lp-sidebar-scroll').scrollTop>150);
+  await page.keyboard.press('Escape');await page.mouse.up();
+  assert.equal(await projects.first().getAttribute('data-uri'),'file:///scroll0');
+  assert.equal(await marker.count(),0);
+  console.log('Workbench manual order, pinned history, scoped restore and interactive hover passed');
+}
+
 const browser = await chromium.launch({ headless: true, executablePath: process.env.STUDIO_START_TEST_BROWSER_PATH });
 try {
-  for (const lang of ['instances-zh', 'orbit-zh', 'update-zh', 'update', 'zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
+  for (const lang of ['order-zh', 'instances-zh', 'orbit-zh', 'update-zh', 'update', 'zh-cn', 'en', 'warm', 'warm-zh', 'folder-reload']) {
     const warm = lang.startsWith('warm'), zh = lang.endsWith('-zh');
     const page = await browser.newPage({ viewport: { width: 1280, height: 780 }, deviceScaleFactor: lang==='orbit-zh'||lang==='instances-zh'?2:1 });
     page.setDefaultTimeout(4000);
@@ -525,6 +698,11 @@ try {
     // Exercise foreground-only navigation on memory-constrained devices.
     await page.evaluate(memory => Object.defineProperty(navigator, 'deviceMemory', {value:memory, configurable:true}),warm?8:2);
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
+    if(lang==='order-zh'){
+      await checkWorkbenchOrder(page);
+      assert.deepEqual(errors,[]);
+      await page.evaluate(()=>stopChat());await page.close();continue;
+    }
     if (lang==='instances-zh') {
       assert.deepEqual(inventory.launchpadWorkbench.identityTrail,{row:'endpoints',hover:'all',deduplicateWorkingSource:true});
       const {directory,parent,instances}=await page.evaluate(()=>instanceFixture());
@@ -550,6 +728,7 @@ try {
       const tip=page.locator('.lp-workbench-tip:popover-open');
       const identityRows=tip.locator('[data-identity]');
       const hover=async row=>{
+        if(await tip.isVisible()) await page.keyboard.press('Escape');
         await row.hover();
         await tip.waitFor();
         return identityRows.evaluateAll(lines=>lines.map(line=>[line.dataset.identity,line.children[1].textContent,
@@ -1202,7 +1381,7 @@ try {
     await variant('source').click();
     assert.equal(await list.locator('.lp-chat-history').count(),1);
     await variant('release').hover();
-    await page.locator('.lp-workbench-tip:popover-open .lp-index-pin').waitFor();
+    await page.locator('.lp-workbench-tip:popover-open [data-identity=entry]').waitFor();
     assert.deepEqual(await tip.locator('[data-identity] small').allTextContents(),lang==='zh-cn'?['项目','Bot 入口']:['Project','Bot entry']);
     if(lang==='zh-cn' && process.env.STUDIO_PROJECT_TIP_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_PROJECT_TIP_SCREENSHOT});
     await page.keyboard.press('Escape');
