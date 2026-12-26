@@ -213,7 +213,16 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       managed('helper','校对助手',directory),
       managed('tools','代码审查',parent,{icon:'git-branch',iconBackgroundColor:'#6d28d9'}),
       managed('copy','校对助手',directory),
+      managed('local','工具箱 · 代码修复',parent),
     ];
+    instances[0].botSource={name:'写作工具',entryName:'文档助手',entryAvatarUrl:instances[0].avatarUrl};
+    instances[0].avatarUrl=projectAvatarDataUrl({icon:'database',iconBackgroundColor:'#0e7490'});
+    instances[2].botSource={name:'研发助手',entryName:'评审 Bot',entryAvatarUrl:instances[2].avatarUrl};
+    instances[2].avatarUrl=projectAvatarDataUrl(assistantManifest.projectCard,'bot');
+    instances[3].botSource={name:'写作工具',entryName:'校对'.repeat(100)};
+    instances[3].avatarUrl=instances[0].avatarUrl;
+    instances[4].botSource={name:parent.name,entryName:'代码修复',sameDirectory:true,entryAvatarUrl:projectAvatarDataUrl(assistantManifest.entries[0].projectCard,'bot')};
+    instances[4].avatarUrl=parent.avatarUrl;
     for(const item of instances)groups.push({key:item.uri,uris:[item.uri],projectId:source.projectId,entryId:'main',sessions:[]});
     view.update({...state,platform:true,account:{workspaceOwner:owner},workbenchScope:owner,recent:[directory,...instances,parent],builtinProjects:[]});
     window.addInstance=uri=>CommandsRegistry.getCommand('studio.internalAddToWorkbench').handler({},owner,uri,true);
@@ -517,6 +526,7 @@ try {
     await page.evaluate(memory => Object.defineProperty(navigator, 'deviceMemory', {value:memory, configurable:true}),warm?8:2);
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
     if (lang==='instances-zh') {
+      assert.deepEqual(inventory.launchpadWorkbench.identityTrail,{row:'endpoints',hover:'all',deduplicateWorkingSource:true});
       const {directory,parent,instances}=await page.evaluate(()=>instanceFixture());
       const rail=page.locator('.lp-chat-tree'), rows=rail.locator('.lp-index-projects > .lp-index-list > .lp-index-line > .lp-index-row');
       const add=async item=>{
@@ -525,7 +535,7 @@ try {
       };
       const marks=()=>rows.evaluateAll(rows=>rows.map(row=>[...row.querySelectorAll(':scope > img,:scope > .codicon-folder')].map(icon=>icon.src??'folder')));
       const bot=await page.evaluate(()=>typeIcon('bot'));
-      const expected=[['folder',instances[0].avatarUrl],['folder',bot],[parent.avatarUrl,instances[2].avatarUrl]];
+      const expected=[['folder',instances[0].botSource.entryAvatarUrl],['folder',bot],[parent.avatarUrl,instances[2].botSource.entryAvatarUrl]];
       await add(instances[0]);
       await page.locator('#lp-tab-workbench').click();
       await page.locator('.lp-workbench-project').filter({hasText:instances[0].name}).click();
@@ -537,13 +547,60 @@ try {
       assert.deepEqual(await marks(),[['folder'],...expected]);
       assert.equal(await rail.locator('.lp-index-branch,.lp-chat-none').count(),0);
       if(process.env.STUDIO_INSTANCE_SCREENSHOT) await rail.locator('.lp-index-projects').screenshot({path:process.env.STUDIO_INSTANCE_SCREENSHOT});
+      const tip=page.locator('.lp-workbench-tip:popover-open');
+      const identityRows=tip.locator('[data-identity]');
+      const hover=async row=>{
+        await row.hover();
+        await tip.waitFor();
+        return identityRows.evaluateAll(lines=>lines.map(line=>[line.dataset.identity,line.children[1].textContent,
+          line.querySelector('small').textContent,line.querySelector('img')?.src??'folder']));
+      };
+      const target=rows.filter({hasText:'代码审查'});
+      const trail=[['folder',parent.name,'工作目录',parent.avatarUrl],['source','研发助手','来源项目',instances[2].avatarUrl],
+        ['entry','评审 Bot','Bot 入口',instances[2].botSource.entryAvatarUrl]];
+      assert.deepEqual(await hover(target),trail);
+      assert.match(await target.getAttribute('aria-description'),/研发助手.*评审 Bot/);
+      assert.equal(await tip.getByText('/tools',{exact:true}).count(),1);
+      if(process.env.STUDIO_ORIGIN_SCREENSHOT) {
+        const listBox=await rail.boundingBox(), tipBox=await tip.boundingBox();
+        await page.screenshot({path:process.env.STUDIO_ORIGIN_SCREENSHOT,clip:{x:0,y:listBox.y-12,
+          width:tipBox.x+tipBox.width+22,height:tipBox.y+tipBox.height-listBox.y+34}});
+      }
+      await tip.locator('.lp-index-pin').click();
+      const pinned=rail.locator('.lp-index-pinned .lp-index-row');
+      await pinned.waitFor();
+      assert.deepEqual(await pinned.locator(':scope > img').evaluateAll(nodes=>nodes.map(image=>image.src)),expected[2]);
+      assert.deepEqual(await hover(pinned),trail);
+      await tip.locator('.lp-index-pin').click();
+      await target.waitFor();
+      assert.deepEqual((await hover(rows.first())).map(item=>item[0]),['folder']);
+      assert.deepEqual((await hover(rows.nth(1))).map(item=>item[0]),['folder','source','entry']);
+      assert.deepEqual((await hover(rows.nth(2))).map(item=>item[0]),['folder','instance']);
+      await page.keyboard.press('Escape');
+      await tip.waitFor({state:'hidden'});
       await add(instances[3]);
       const twins=rows.filter({hasText:instances[1].name});
       assert.deepEqual((await twins.locator('.lp-variant-location').allTextContents()).sort(),['研发笔记 · 1','研发笔记 · 2']);
-      await page.waitForFunction(()=>instanceRows()?.length===5);
+      await add(instances[4]);
+      assert.deepEqual((await hover(rows.last())).map(item=>item[0]),['workingProject','entry']);
+      await page.keyboard.press('Escape');
+      await page.setViewportSize({width:360,height:400});
+      await page.locator('.lp-window-controls .lp-tool').click();
+      await twins.last().scrollIntoViewIfNeeded();
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const longTrail=await hover(twins.last());
+      assert.equal(longTrail.at(-1)[3],bot,'an unconfigured Bot entry does not inherit the source icon');
+      assert.ok(await tip.evaluate(node=>node.scrollWidth<=node.clientWidth && node.scrollHeight>node.clientHeight));
+      await tip.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      assert.ok(await tip.evaluate(node=>node.scrollTop>0),'scrolling the origin panel must keep it open');
+      await page.setViewportSize({width:1280,height:780});
+      await page.waitForFunction(()=>instanceRows()?.length===6);
+      assert.equal(await page.evaluate(()=>instanceRows().some(row=>row.botSource||row.identities)),false);
       await page.evaluate(()=>restartInstances());
       await rows.first().waitFor();
-      assert.deepEqual(await marks(),[['folder'],...expected,['folder',bot]],'startup preserves both icons without inherited Bot artwork');
+      assert.deepEqual(await marks(),[['folder'],...expected,['folder',bot],[parent.avatarUrl,instances[4].botSource.entryAvatarUrl]],
+        'startup preserves both endpoint icons without inherited Bot artwork');
       assert.deepEqual(errors,[]);
       console.log('Independent folders and instances: flat rows, custom icons, duplicate names and cached restart passed');
       await page.evaluate(()=>stopChat());await page.close();continue;
@@ -566,6 +623,12 @@ try {
       const main=page.locator('.lp-chat-surface:not([inert])[data-board="file:///orbit#main"]');
       await main.waitFor();
       await checkEntries(members);
+      await rows.first().hover();
+      const tip=page.locator('.lp-workbench-tip:popover-open');
+      await tip.waitFor();
+      assert.deepEqual(await tip.locator('[data-identity]').evaluateAll(items=>items.map(item=>[item.dataset.identity,item.querySelector('img').src])),
+        [['project',orbit.avatarUrl],['entry',orbit.entries[0].avatarUrl]]);
+      await page.keyboard.press('Escape');
       for(const id of ['atlas','pilot']){
         assert.equal(await page.evaluate(id=>followEntry(id),id),1);
         await checkEntries(members);
@@ -1140,6 +1203,7 @@ try {
     assert.equal(await list.locator('.lp-chat-history').count(),1);
     await variant('release').hover();
     await page.locator('.lp-workbench-tip:popover-open .lp-index-pin').waitFor();
+    assert.deepEqual(await tip.locator('[data-identity] small').allTextContents(),lang==='zh-cn'?['项目','Bot 入口']:['Project','Bot entry']);
     if(lang==='zh-cn' && process.env.STUDIO_PROJECT_TIP_SCREENSHOT) await page.screenshot({path:process.env.STUDIO_PROJECT_TIP_SCREENSHOT});
     await page.keyboard.press('Escape');
     const expected = lang === 'zh-cn' ? ['重命名','置顶','导出对话','存档对话'] : ['Rename','Pin to top','Export conversation','Archive conversation'];

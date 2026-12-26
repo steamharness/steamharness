@@ -198,8 +198,10 @@ const bundle = await build({ stdin: { resolveDir: kernel, contents: `
       const file = 'Folder Bot ' + (folderBots.length + 1), uri = URI.file('/profile/'+file+'.code-workspace').toString();
       const name = folderBots.length === 0 ? ${JSON.stringify(primaryFolderBotName)} : file;
       const avatarUrl=projectAvatarDataUrl({icon:'brain',iconColor:'#eef2ff',iconBackgroundColor:'#4338ca'},'bot');
-      window.folderBotAvatar=avatarUrl;
-      folderBots.push({uri,name,kind:'workspace',managed:true,parentUri:args[0],path:URI.parse(args[0]).fsPath,projectType:'bot',avatarUrl});
+      const entryAvatarUrl=projectAvatarDataUrl({icon:'bot',iconColor:'#f0f9ff',iconBackgroundColor:'#0369a1'},'bot');
+      window.folderBotAvatar=entryAvatarUrl;
+      folderBots.push({uri,name,kind:'workspace',managed:true,parentUri:args[0],path:URI.parse(args[0]).fsPath,projectType:'bot',avatarUrl,
+        botSource:{name:zh?'研发助手':'Developer assistant',entryName:zh?'开发助手':'Developer Bot',entryAvatarUrl}});
       kernelCommand('LibraryProjectCategoryChanged');
       return {workspace:uri};
     }
@@ -1563,6 +1565,14 @@ try {
         assert.equal(await rail.locator('.lp-chat-link[aria-current=true]').count(),1);
         const avatarSrc=await instance.locator(':scope > img').getAttribute('src');
         assert.equal(avatarSrc,await page.evaluate(()=>window.folderBotAvatar));
+        await instance.hover();
+        const origin=page.locator('.lp-workbench-tip:popover-open');
+        await origin.waitFor();
+        assert.deepEqual(await origin.locator('[data-identity] small').allTextContents(),language==='zh-cn'
+          ? ['工作目录','来源项目','Bot 入口']:['Working directory','Source project','Bot entry']);
+        assert.notEqual(await origin.locator('[data-identity=source] img').getAttribute('src'),avatarSrc);
+        assert.equal(await origin.locator('[data-identity=entry] img').getAttribute('src'),avatarSrc);
+        await page.keyboard.press('Escape');
         assert.equal(avatarSrc,await rail.locator('.lp-index-pinned-chats .lp-chat-link img').getAttribute('src'));
         await page.mouse.move(700,200);
         await page.locator('.lp-sidebar').screenshot({path:fileURLToPath(new URL(stem+'-folder-instance.png',proof))});
