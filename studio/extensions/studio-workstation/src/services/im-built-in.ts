@@ -134,6 +134,12 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
   const notifySocial = (candidate: Scope) => {
     if (current(candidate)) void Promise.resolve(commands.executeCommand('studio.internalStudioSocialChanged')).catch(() => undefined);
   };
+  const refreshInbox = (candidate: Scope) => {
+    candidate.recent = undefined;
+    candidate.directory = undefined;
+    notifyLaunchpad(false);
+    candidate.refresh?.();
+  };
 
   function restorePreview(): ChatPreview | undefined {
     const saved = context.globalState?.get<ChatPreview>(previewStorage);
@@ -269,6 +275,8 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
     candidate.ready = Promise.resolve().then(() => openStudioImSession(connection, candidate.abort.signal)).then(async session => {
       if (!current(candidate)) { void session.dispose(); return; }
       candidate.session = session;
+      // A shared QR code must use the IM space, never the window's loopback preview lease.
+      session.binding.bootstrap = { ...imRecord(session.binding.bootstrap), publicEntry: new URL('./', session.binding.apiBaseUrl).href };
       const key = inboxKey(connection.serverUrl, session.binding.apiBaseUrl, session.userId);
       if (candidate.preview?.key === key) seedChatView(session, candidate.preview.conversations);
       else candidate.preview = undefined;
@@ -462,11 +470,7 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
         return current(candidate);
       } finally {
         candidate.clearingUnread = false;
-        if (current(candidate)) {
-          candidate.recent = undefined; candidate.directory = undefined;
-          notifyLaunchpad(false);
-          candidate.refresh?.();
-        }
+        if (current(candidate)) refreshInbox(candidate);
       }
     }),
     commands.registerCommand('studio.getLaunchpadInbox', async () => {
@@ -506,6 +510,10 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
       const result = await candidate.directory.result;
       if (current(candidate)) return result;
     }),
+    commands.registerCommand('studio.refreshLaunchpadInbox', () => {
+      const candidate = scope;
+      if (candidate?.session && current(candidate)) refreshInbox(candidate);
+    }),
     commands.registerCommand('studio.changeLaunchpadConversation', async raw => {
       const candidate = scope;
       const { id, setting, value } = imRecord(raw);
@@ -519,9 +527,7 @@ export function registerBuiltInIm({ context, vscode, output, account, sidebar, p
         candidate.unreadChangedAt = Date.now();
         if (value && candidate.latestUnreadNotice?.conversation === id) candidate.latestUnreadNotice = undefined;
       }
-      candidate.recent = undefined; candidate.directory = undefined;
-      notifyLaunchpad(false);
-      candidate.refresh?.();
+      refreshInbox(candidate);
     }),
     commands.registerCommand('studio.openLaunchpadInbox', async (requestId, conversation, user, action, title, verifyTarget) => {
       if (!scope && status === 'connecting') await restore();
