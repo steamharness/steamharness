@@ -11,8 +11,13 @@ export interface FolderBotWorkspace {
   description: string;
   projectId?: string;
   avatarUrl?: string;
+  /** Display only. Never substitute the source entry for the managed workspace's membership or runtime ID. */
+  botSource?: { name: string; entryName: string; entryAvatarUrl?: string; sameDirectory?: true };
   artwork?: { accentColor: string };
 }
+
+export type ReadFolderBotIdentity = (uri: string, projectId: string, entryId: string) =>
+  Promise<(Pick<FolderBotWorkspace, 'avatarUrl' | 'botSource'> & { accentColor?: string }) | undefined>;
 
 export interface SidebarProjectEntry {
   directory: string;

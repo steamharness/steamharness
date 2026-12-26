@@ -156,6 +156,29 @@ test('icons read the default registered entry without analyzing or executing pro
   assert.equal(f.reads.some(name => name.endsWith('.ts')), false);
 });
 
+test('folder Bots use the registered source and localized entry without leaking the rest of the catalogue', async t => {
+  const f = fixture(t), root = 'file:///projects/agent', pkg = declaration('bot');
+  f.vscode.env.language = 'zh-cn';
+  pkg.projectInfo = { localizedNames: { 'zh-CN': '研发工具' } };
+  pkg.projectCard = { icon: 'brain', iconBackgroundColor: '#4338ca' };
+  pkg.entries.push({entryId:'review',root:'review'},{entryId:'report',type:'workflow',name:'Report',entry:'report.ts',root:'.'});
+  pkg.defaultEntry = 'review';
+  const child = { type:'bot', name:'Review', entry:'index.ts', folderContext:true, projectInfo:{localizedNames:{'zh-CN':'代码审查'}},
+    projectCard:{icon:'git-branch',iconBackgroundColor:'#6d28d9'} };
+  f.files.set(root+'/steamharness.json',JSON.stringify(pkg));
+  f.files.set(root+'/review/steamharness.json',JSON.stringify(child));
+  const identity = await f.icons.folderBotIdentity(root,id,'review');
+  assert.match(decodeURIComponent(identity.avatarUrl), /#4338ca/);
+  assert.match(decodeURIComponent(identity.botSource.entryAvatarUrl), /#6d28d9/);
+  assert.deepEqual([identity.botSource.name,identity.botSource.entryName],['研发工具','代码审查']);
+  assert.doesNotMatch(JSON.stringify(identity),/file:\/\/|\.ts"|report|projectId|entryId/i);
+  assert.equal((await f.icons.folderBotIdentity(root,id,'main')).botSource.entryAvatarUrl,undefined,'a missing entry icon falls back by type');
+  for (const [projectId,entryId] of [[id,'report'],[id,'removed'],[crypto.randomUUID(),'review']]) {
+    assert.equal(await f.icons.folderBotIdentity(root,projectId,entryId),undefined);
+  }
+  assert.equal(f.reads.some(uri=>uri.endsWith('.ts')),false);
+});
+
 test('the launchpad watches external manifests and only exposes explicitly configured entry avatars', async t => {
   const f = fixture(t), root = 'file:///projects/demo', file = `${root}/steamharness.json`;
   const source = declaration('bot');

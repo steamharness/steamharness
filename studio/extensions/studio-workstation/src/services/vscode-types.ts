@@ -1,7 +1,7 @@
 import type { WebAppProvider } from "../web-app-types.ts";
 import type { AccountSectionProvider } from "../account-section-types.ts";
 import type { StartRecommendationsProvider } from "../start-page-recommendations-types.ts";
-import type { FolderBotWorkspace, HostedSidebarProject, SidebarProjectEntry } from "../project-sidebar-types.ts";
+import type { FolderBotWorkspace, HostedSidebarProject, ReadFolderBotIdentity, SidebarProjectEntry } from "../project-sidebar-types.ts";
 import type { UserModelCatalogProvider } from "../user-model-catalog-types.ts";
 
 export type Thenable<T> = PromiseLike<T>;
@@ -230,7 +230,7 @@ export interface InternalLayerHost {
     localAssistantDirectory?(): Promise<string>;
     readSidebarEntries?(directory: string): Promise<SidebarProjectEntry[]>;
     avatar?(uri: string): Promise<string | undefined>;
-    libraryIdentity?(uri: string): Promise<{ avatarUrl?: string; accentColor?: string }>;
+    libraryIdentity?: ReadFolderBotIdentity;
     recentFolderUris?(): string[];
     inspect(paths:string[],options:{signal:AbortSignal}):Promise<{projects:LocalProject[]}>;
     start(project:LocalProject & {uri:string},surface:'editor',signal:AbortSignal,options?: { background?: boolean; backgroundBotCredentials?: BackgroundBotCredentialAccess }):Promise<{

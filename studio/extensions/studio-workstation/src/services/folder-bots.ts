@@ -13,6 +13,8 @@ import type { InternalAccount, InternalLayerHost, LocalProject, SidebarProjectSo
 const assistantId = 'a3aca697-b086-459b-84e4-d357ad2d9fb2';
 const trustCommand = 'studio.internalSidebarProjectTrust';
 type BotTemplate = VscodeQuickPickItem & { source: FolderBotSource };
+type BotAppearance = Pick<FolderBotWorkspace, 'avatarUrl' | 'artwork' | 'botSource'>;
+type BotOrigin = { directory: string; appearance: BotAppearance };
 type RemoveWithIm = (folder: FolderBot, remove: () => Promise<void>) => Promise<void>;
 type FolderBotAccount = ReturnType<NonNullable<InternalAccount['workspace']>>;
 export const folderBotLevels = ['read-only', 'workspace', 'auto'] as const;
@@ -400,26 +402,32 @@ export class FolderBots {
     return { projects, hiddenUris: [...hiddenUris] };
   }
 
-  private async workspaceDetails(row: FolderBot, assistant?: Promise<Pick<FolderBotWorkspace, 'avatarUrl' | 'artwork'>>): Promise<FolderBotWorkspace> {
+  private async workspaceDetails(row: FolderBot, assistant?: Promise<BotOrigin | undefined>): Promise<FolderBotWorkspace> {
+    const source = row.source;
+    const origin = source.kind === 'project'
+      ? { directory: source.directory, appearance: await this.libraryIdentity(this.uri(source.directory), source.projectId, source.entryId) }
+      : await (assistant ?? this.assistantIdentity());
+    // Compare the actual copy locally. The source path must not travel with the display metadata.
+    const appearance = origin?.appearance;
     return { uri: this.uri(this.store.workspace(row.id)), kind: 'workspace', managed: true, projectType: 'bot',
       name: row.name, path: row.directory, description: this.t('文件夹 Bot 分身', 'Folder Bot'),
-      ...(row.source.kind === 'project' ? { projectId: row.source.projectId, ...await this.libraryIdentity(this.uri(row.source.directory)) }
-        : await (assistant ?? this.assistantIdentity())) };
+      ...(source.kind === 'project' && { projectId: source.projectId }), ...appearance,
+      ...(origin?.directory === row.directory && appearance?.botSource && { botSource: { ...appearance.botSource, sameDirectory: true } }) };
   }
 
-  private async assistantIdentity() {
+  private async assistantIdentity(): Promise<BotOrigin | undefined> {
     for (const directory of this.assistantDirectories()) {
-      const identity = await this.libraryIdentity(directory.toString());
-      if (identity.avatarUrl) return identity;
+      const appearance = await this.libraryIdentity(directory.toString(), assistantId, 'main');
+      if (appearance.botSource || appearance.avatarUrl) return { directory: directory.fsPath, appearance };
     }
-    return {};
   }
 
-  private async libraryIdentity(uri: string) {
+  private async libraryIdentity(uri: string, projectId: string, entryId: string): Promise<BotAppearance> {
     const { projects } = this.host;
     if (!projects.libraryIdentity) { return { avatarUrl: await projects.avatar?.(uri).catch(() => undefined) }; }
-    const identity = await projects.libraryIdentity(uri).catch(() => undefined);
-    return { avatarUrl: identity?.avatarUrl, ...(identity?.accentColor && { artwork: { accentColor: identity.accentColor } }) };
+    const identity = await projects.libraryIdentity(uri, projectId, entryId).catch(() => undefined);
+    return { avatarUrl: identity?.avatarUrl, ...(identity?.botSource && { botSource: identity.botSource }),
+      ...(identity?.accentColor && { artwork: { accentColor: identity.accentColor } }) };
   }
 
   private async sidebarDirectories(): Promise<Set<string>> {

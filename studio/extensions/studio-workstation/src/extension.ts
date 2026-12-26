@@ -371,10 +371,7 @@ export async function activate(
     prepareDownloadedProject: launcher.prepareDownloadedProject,
     readSidebarEntries: launcher.readSidebarEntries,
     async avatar(uri) { return (await icons.resolveMany([uri]))[0]?.avatarUrl; },
-    async libraryIdentity(uri) {
-      const [project] = await icons.resolveMany([uri]);
-      return { avatarUrl: project?.avatarUrl, accentColor: project?.artwork?.accentColor };
-    },
+    libraryIdentity: (uri, projectId, entryId) => icons.folderBotIdentity(uri, projectId, entryId),
     recentFolderUris: () => readProjectHistory(context).recent.filter(project => project.kind === 'folder' && project.uri.startsWith('file:')).map(project => project.uri),
   }, remoteProjects, services);
   const accountReady = account.waitForWorkspaceAccount();

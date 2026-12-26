@@ -161,18 +161,58 @@ test('assistant instances reuse the packaged assistant avatar without starting t
   const { vscode } = fixture(t);
   const context = { extensionUri: vscode.Uri.file(folder) };
   const avatarUrl = 'data:image/svg+xml,%3Csvg%2F%3E';
+  const botSource = { name:'Assistant', entryName:'Developer', entryAvatarUrl:'data:image/png;base64,YQ==' };
   const calls = [];
   const bots = new FolderBots({ context, vscode, projects: {
     localAssistantDirectory() { assert.fail('listing must not prepare a runtime'); },
-    async libraryIdentity(uri) { calls.push(uri); return { avatarUrl, accentColor:'#4935d3' }; },
+    async libraryIdentity(...args) { calls.push(args); return { avatarUrl, accentColor:'#4935d3', botSource }; },
   } }, folder);
   await bots.store.create(folder, 'My assistant', { kind:'assistant' });
   await bots.store.create(folder, 'Another assistant', { kind:'assistant' });
   const { projects } = await bots.list([pathToFileURL(folder).href]);
-  assert.deepEqual(calls,[pathToFileURL(path.join(folder,'dist','developer-assistant','project')).href]);
+  assert.deepEqual(calls,[[pathToFileURL(path.join(folder,'dist','developer-assistant','project')).href,'a3aca697-b086-459b-84e4-d357ad2d9fb2','main']]);
+  assert.deepEqual(projects.map(project=>project.botSource),[botSource,botSource]);
   assert.deepEqual(projects.map(project=>project.avatarUrl),[avatarUrl,avatarUrl]);
   assert.equal(projects[0].artwork.accentColor,'#4935d3');
   assert.equal(projects[0].projectId,undefined,'appearance must not change the membership key');
+  const packaged = path.join(folder,'dist','developer-assistant','project');
+  await mkdir(packaged,{recursive:true});
+  await bots.store.create(packaged,'Self',{kind:'assistant'});
+  const again = await bots.list();
+  assert.deepEqual(again.projects.filter(item=>item.botSource.sameDirectory).map(item=>item.name),['Self']);
+  assert.equal(calls.length,2,'all assistant instances share one read per catalogue refresh');
+});
+
+test('only the same directory collapses a source identity; a missing source never retargets an instance', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'studio-instance-source-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { vscode } = fixture(t);
+  const directory = path.join(root,'working'), other = path.join(root,'other');
+  await Promise.all([mkdir(directory),mkdir(other)]);
+  const source = { kind:'project', directory, projectId, entryId:'review' };
+  const botSource = { name:'Review tools', entryName:'Reviewer' };
+  const calls = [];
+  const bots = new FolderBots({ vscode, projects: {
+    async libraryIdentity(...args) {
+      calls.push(args);
+      if (args[2] === 'deleted') throw new Error('missing source');
+      return { botSource };
+    },
+  } },root);
+  await bots.store.create(directory,'Same',source);
+  await bots.store.create(other,'Different',source);
+  await bots.store.create(other,'Unavailable',{...source,entryId:'deleted'});
+  const { projects } = await bots.list();
+  assert.deepEqual(calls.map(args=>args[2]).sort(),['deleted','review','review']);
+  assert.ok(calls.every(([uri,id])=>uri===pathToFileURL(directory).href && id===projectId));
+  const byName = Object.fromEntries(projects.map(item=>[item.name,item]));
+  assert.deepEqual(byName.Same.botSource,{...botSource,sameDirectory:true});
+  assert.deepEqual(byName.Different.botSource,{name:'Review tools',entryName:'Reviewer'});
+  assert.equal(byName.Unavailable.botSource,undefined);
+  for (const item of projects) {
+    assert.equal(item.projectId,projectId);
+    assert.equal(item.entries,undefined);
+  }
 });
 
 test('a managed window binds the chosen Bot even when library commands conflict', async t => {
