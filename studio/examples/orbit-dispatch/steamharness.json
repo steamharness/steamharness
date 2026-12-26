@@ -12,27 +12,33 @@
   "entries": [
     {
       "entryId": "main", "type": "kanban", "root": ".", "name": "Dispatch console",
+      "projectCard": { "icon": "workflow", "iconColor": "#ffffff", "iconBackgroundColor": "#1d4ed8" },
       "projectInfo": { "localizedNames": { "zh-CN": "调度台 · 九种互调", "en": "Dispatch console" } }
     },
     {
       "entryId": "atlas", "type": "kanban", "root": ".", "name": "Port atlas",
+      "projectCard": { "icon": "database", "iconColor": "#ecfeff", "iconBackgroundColor": "#0e7490" },
       "projectInfo": { "localizedNames": { "zh-CN": "星港图鉴", "en": "Port atlas" } },
       "businessMethods": { "ports.lookup": { "entryId": "navigation", "entrypointId": "lookup" } }
     },
     {
       "entryId": "planner", "type": "workflow", "root": ".", "entry": "planner.ts", "name": "Flight planner",
+      "projectCard": { "icon": "file-text", "iconColor": "#fffbeb", "iconBackgroundColor": "#b45309" },
       "projectInfo": { "localizedNames": { "zh-CN": "航班计划", "en": "Flight planner" } }
     },
     {
       "entryId": "navigation", "type": "workflow", "root": ".", "entry": "navigation.ts", "name": "Navigation",
+      "projectCard": { "icon": "git-branch", "iconColor": "#f5f3ff", "iconBackgroundColor": "#6d28d9" },
       "projectInfo": { "localizedNames": { "zh-CN": "航程计算", "en": "Navigation" } }
     },
     {
       "entryId": "captain", "type": "bot", "root": ".", "entry": "captain.ts", "name": "Captain",
+      "projectCard": { "icon": "message-circle", "iconColor": "#fff1f2", "iconBackgroundColor": "#be123c" },
       "projectInfo": { "localizedNames": { "zh-CN": "值班船长", "en": "Captain" } }
     },
     {
       "entryId": "pilot", "type": "bot", "root": ".", "entry": "pilot.ts", "name": "Pilot",
+      "projectCard": { "icon": "bot", "iconColor": "#ecfdf5", "iconBackgroundColor": "#047857" },
       "projectInfo": { "localizedNames": { "zh-CN": "领航员", "en": "Pilot" } }
     }
   ]

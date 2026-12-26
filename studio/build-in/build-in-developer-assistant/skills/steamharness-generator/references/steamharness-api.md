@@ -148,7 +148,8 @@ steamharness 助手新建项目时，先从 `workflow-studio_studio_state` 的 `
 
 - `icon` 必须是注册的图标名：`workflow`、`message-circle`、`bot`、`sparkles`、`code`、`git-branch`、`boxes`、`zap`、`database`、`file-text`、`cpu`、`brain`。
 - `iconColor` 和 `iconBackgroundColor` 使用 `#RRGGBB`，前景和背景的对比度建议至少为 4.5:1。仅在用户指定自定义图片时填 `iconUrl`，只接受 `http://` 或 `https://`。不要写 `kind`。
-- 入口不会继承项目头像。单入口项目把同一份头像同时写入根和唯一入口；多入口按职责选用不同图标或底色。`root: "."` 的入口在 `entries[]` 内声明头像；子目录入口写入自己的 `steamharness.json`，父清单只登记 `entryId` 和 `root`。
+- 入口不会继承项目头像。`root: "."` 的入口在 `entries[]` 内声明头像；子目录入口写入自己的 `steamharness.json`，父清单只登记 `entryId` 和 `root`。
+- 单入口项目把同一份头像同时写入根和唯一入口。多入口项目在工作台并排显示项目图标和入口图标，尽量按职责选用不同的图形。例如，项目用 `boxes`，查询数据的 Workflow 用 `database`，生成报告的 Workflow 用 `file-text`。不要只换底色。
 - 交付前回读根清单和登记的入口声明，检查头像字段、图标名和颜色。用户另有要求时按其要求处理；不要顺手替换已有项目的自定义头像。
 
 ## Workflow 定时建议

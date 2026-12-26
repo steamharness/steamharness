@@ -1,6 +1,11 @@
 {
   "type": "workflow",
   "name": "Studio Control",
+  "projectCard": {
+    "icon": "cpu",
+    "iconColor": "#f8fafc",
+    "iconBackgroundColor": "#475569"
+  },
   "entry": "index.ts",
   "configuration": "configuration.json"
 }

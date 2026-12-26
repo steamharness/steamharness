@@ -40,3 +40,17 @@ test('built-in avatars use distinct icons, backgrounds, and accessible foregroun
     assert.ok(contrastRatio(card.iconColor, card.iconBackgroundColor) >= 4.5, card.icon);
   }
 });
+
+for (const directory of ['build-in/build-in-developer-assistant', 'examples/orbit-dispatch']) {
+  test(`${directory} distinguishes every entry from its project and siblings by shape`, async () => {
+    const declaration = async relative => JSON.parse(await readFile(path.join(root, directory, relative, 'steamharness.json'), 'utf8'));
+    const manifest = await declaration('.');
+    const icons = new Set([manifest.projectCard.icon]);
+    for (const entry of manifest.entries) {
+      const { projectCard } = entry.root === '.' ? entry : await declaration(entry.root);
+      assert.ok(projectCard && !icons.has(projectCard.icon), entry.entryId);
+      assert.ok(contrastRatio(projectCard.iconColor, projectCard.iconBackgroundColor) >= 4.5, entry.entryId);
+      icons.add(projectCard.icon);
+    }
+  });
+}

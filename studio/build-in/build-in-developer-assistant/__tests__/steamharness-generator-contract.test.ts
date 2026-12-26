@@ -242,6 +242,8 @@ describe("steamharness-generator contract", () => {
     const api = await readFile(path.join(skillRoot, "references/steamharness-api.md"), "utf8");
     expect(skill).toContain("默认设置项目和入口头像");
     expect(skill).toContain("脚手架生成的头像只是占位");
+    expect(skill).toContain("尽量为项目和各入口选用不同的图标");
+    expect(api).toContain("不要只换底色");
     expect(skill).not.toContain("项目卡片只在用户明确要求时写入");
     expect(api).not.toContain("只有用户明确要求品牌化展示信息时才写入");
     const example = api.match(/## 项目卡片[^]*?```json\s*([^]*?)```/u);
