@@ -26,7 +26,7 @@ const state = await run.wait();
 
 `call()` 直接返回业务结果，不创建原生运行记录。独立 Core、CLI 和 MCP 中的 Workflow 也能使用它。按目标操作声明的字段名传参，不传命令行参数数组。可用第三个参数 `{ signal }` 取消单次调用。
 
-需要确认、查看进度或保留历史时，在本地 CLI Web 或 Studio 中用 `start()`。`present()` 在父流程的结果中显示卡片，用户点击才会打开子任务。`wait()` 返回 `waiting_for_input` 时，请用户在该卡片指向的原生运行页处理。调用方不能代为确认。
+需要确认、查看进度或保留历史时，在本地 CLI Web 或 Studio 中用 `start()`。`present()` 在父流程结果中直接显示子任务进度和输出。点击标题在右侧打开原运行。`wait()` 返回 `waiting_for_input` 时，请用户在该卡片指向的原生运行页处理。调用方不能代为确认。
 
 保存 `run.id`，后续用 `await analysis.open(runId)` 重连。`snapshot()` 读取当前状态，`subscribe(listener)` 返回取消订阅函数，`page()` 和 `timeline()` 分别读取分页输出和时间线。取消 `wait({ signal })` 或调用 `dispose()` 只结束等待或订阅。要停止子任务，用 `stop()`。
 
@@ -87,7 +87,7 @@ await context.ui.present(board, { title: "本周迭代", preview: true });
 
 `call()` 直接返回业务结果，不新增运行记录。宿主检查看板方法和目标操作的权限。映射回调用方会触发 `ENTRY_CALL_CYCLE`。需要取消单次调用时，可传第三个参数 `{ signal }`。写操作超时后先核对结果。
 
-`present()` 把看板引用保存在当前运行里。默认只显示卡片，`preview: true` 展开预览。点击标题才会打开真实看板。同一次运行里使用相同的 `cardId` 会更新原卡片。
+`present()` 把看板引用保存在当前运行里。默认展开只读预览，`preview: false` 初始折叠。传入 `params` 可设置本次看板的展示参数。点击标题在右侧打开真实看板。同一次运行里使用相同的 `cardId` 会更新原卡片。
 
 要选中某个页面里的任务，在示例中点击卡片标题，记下看板标题旁的 `@` 编号。新建运行，选择 **Focus task**，填入该编号。只有对应的页面会选中 `QA-06`。
 

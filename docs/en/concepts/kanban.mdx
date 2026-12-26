@@ -77,7 +77,7 @@ await view.dispose();
 
 To control an open tab or a different embedded instance, list pages with `await board.instances()`. Let the user pick an item, then call `await board.invoke(selected, "focusTask", { id: "UX-12" })` with that item. An empty list does not open a page. List or mount again when the page reloads, closes or changes configuration. Check the outcome before retrying a timed-out write.
 
-See `studio/examples/kanban-kanban` for a side-by-side comparison and API-only queries. Vue and React components can pass `mount(container, { signal })` and abort on unmount, even before mounting finishes. Embedding supports ordinary boards in the same project. It excludes account web apps, circular embeds, static Server previews and resource cards.
+See `studio/examples/kanban-kanban` for a side-by-side comparison and API-only queries. Vue and React components can pass `mount(container, { signal })` and abort on unmount, even before mounting finishes. Only ordinary boards in the same project expose interactive page instances. A read-only preview does not register an instance. Account web apps, circular embeds and static Server previews are excluded.
 
 Use `getPresentation().instanceId` to distinguish live pages of the same board. Listen for `steamharness:kanban-presentation-change` to receive the ID assigned by the host. Read-only previews do not have this ID.
 
@@ -97,9 +97,21 @@ In Studio or local CLI Web, use `window.steamHarnessKanban.entries.workflow("api
 
 `await window.steamHarnessKanban.entries.list()` reads the local aggregate catalogue directly and returns `entryId`, `name`, `type`, and `status`. Show registered Conversations first, then load saved Bot profiles in the background. An entry does not imply that its profile or execution permissions are ready. Preserve the local list and retry guidance on failure.
 
-In an embedded Bot chat or Workflow result, click the title or open icon on a card created with `context.ui.present()`. Studio opens the board, original conversation or saved run from the same project in a new tab. Local CLI Web opens a browser tab.
+In an embedded Bot chat or Workflow result, `context.ui.present()` shows the target inline by default. A Bot preview follows one request. A Workflow preview has result, flow, log and attachment tabs. A board runs in an isolated sandbox. Scroll or expand content taller than 360 pixels. Pass `{ preview: false }` to start collapsed. Calling an entry without presenting it does not create a preview.
 
-Opening a card never resends a message or starts a run. Embedded views do not automatically expand board previews.
+Click the title to open the original chat, run or board from the same project on the right. Continue the chat or confirm a task there. Close the pane to return to the source. CLI Web also lets you open a separate tab from the pane toolbar. Viewing a record does not resend a message or start another run.
+
+To embed a read-only view in your own page, choose one of these calls. Set the container height and call `dispose()` on the returned view when unmounting.
+
+```ts
+const chatView = await chat.mount(container, { mode: "preview", requestId: receipt.requestId });
+const runView = await workflow.mount(container, { mode: "preview", runId: run.id });
+const mapView = await board.mount(container, {
+  mode: "preview", params: { port: "EMB", tons: 16 }
+});
+```
+
+Read `window.steamHarnessKanban.getPresentation().params` when the board loads and listen for `steamharness:kanban-presentation-change`. These values affect only this view, not saved configuration or other pages. Pass small, public JSON values. Do not include keys, HTML or access tokens.
 
 ### Mount a native Bot
 

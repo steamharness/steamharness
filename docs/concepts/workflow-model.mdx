@@ -461,7 +461,9 @@ Bot、Workflow 和看板都能调用这三类目标。`workflow.start()` 需要 
 
 要查看目标副本的其他本地历史，双方须为相应的 Bot 或 Workflow 入口声明 `allow: ["read", "readAllHistory"]`。用户还须在 [Studio 中单独授权](/guides/studio/create-import#管理项目依赖)。扩展范围只包括可识别副本的历史摘要和文本，不含 IM 会话、草稿、附件或执行跟踪。调用方不能续写、停止或删除其他来源的记录。
 
-`kanban.call()` 可以在没有页面时执行。在 Studio 中，`instances()` 只列出已挂载的看板实例。没有实例时返回 `[]`，不会打开目标项目。用 `invoke()` 调用页面方法时，请指定列表中的实例。页面关闭后，旧实例会返回 `KANBAN_METHOD_INSTANCE_UNAVAILABLE`。跨项目暂不支持 `mount()`。
+`kanban.call()` 可以在没有页面时执行。在 Studio 中，`instances()` 只列出已挂载的看板实例。没有实例时返回 `[]`，不会打开目标项目。用 `invoke()` 调用页面方法时，请指定列表中的实例。页面关闭后，旧实例会返回 `KANBAN_METHOD_INSTANCE_UNAVAILABLE`。
+
+跨项目可使用 `mount(container, { mode: "preview" })` 嵌入只读视图。展示运行时传入 `runId`，展示 Bot 问答时传入 `requestId`。调用方、目标和本机绑定都必须允许 `mount`。这项权限不授予读取历史、发送消息或代为审批的能力。读取运行还需 `read`；只有 `ask` 或 `send` 的调用方只能查看自己的请求回执。撤销或换绑后请重新获取客户端。
 
 从终端运行时，请用 [CLI 的 `deps bind`](/cli/steamharness#绑定本机项目依赖) 单独授权。独立 CLI 不读取 Studio 的绑定。`workflow.start()` 和 `chat.send()` 提交后，可从另一个终端[按回执查看任务](/cli/steamharness#在后台运行任务)。
 

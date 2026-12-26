@@ -77,7 +77,7 @@ await view.dispose();
 
 要操作已打开的标签或另一个嵌入实例，先用 `await board.instances()` 列出页面。让用户选择目标后，调用 `await board.invoke(selected, "focusTask", { id: "UX-12" })`。`selected` 是列表中的一项。列表为空时不自动打开页面；页面刷新、关闭或配置改变后，旧引用失效，重新列举或挂载。写操作超时后先核对结果。
 
-`studio/examples/kanban-kanban` 演示了双实例对照和纯 API 查询。Vue 和 React 组件可传入 `mount(container, { signal })`，卸载时取消信号，即使挂载尚未完成也能清理。嵌入仅支持同一项目的普通看板，不支持账号 Web 应用、循环嵌入、Server 静态预览或资源卡片。
+`studio/examples/kanban-kanban` 演示了双实例对照和纯 API 查询。Vue 和 React 组件可传入 `mount(container, { signal })`，卸载时取消信号，即使挂载尚未完成也能清理。可操作的页面实例仅支持同一项目内的普通看板。只读预览不注册页面实例。账号 Web 应用、循环嵌入和 Server 静态预览不支持这种调用。
 
 在真实看板里，`getPresentation().instanceId` 可用来区分同一入口的多个页面。监听 `steamharness:kanban-presentation-change` 获取宿主分配的编号。只读预览没有这个编号。
 
@@ -97,9 +97,21 @@ CLI Web 使用 `/entries/map/`；Studio 可以将入口打开为独立标签；�
 
 `await window.steamHarnessKanban.entries.list()` 直接读取本地聚合入口目录，返回 `entryId`、`name`、`type` 和 `status`。可以先显示本地 Bot，再后台读取已保存的 Bot 档案。入口存在不代表档案或执行权限已经就绪；加载失败时保留本地列表及重试指引。
 
-在看板内嵌的 Bot 对话或 Workflow 结果中，点击 `context.ui.present()` 生成的卡片标题或右侧的打开图标，即可查看同一项目的看板、原会话或运行记录。Studio 会打开新标签页，本地 CLI Web 会打开浏览器新标签页。
+在看板内嵌的 Bot 对话或 Workflow 结果中，`context.ui.present()` 默认就地显示目标。Bot 预览跟随指定请求，Workflow 可以切换结果、流程、日志和附件，看板在独立沙箱里显示。内容超过 360 像素时可以滚动或展开。传入 `{ preview: false }` 可让预览初始折叠。只调用入口、不调用 `present()` 不会自动显示预览。
 
-打开卡片不会重新发送消息或启动任务。嵌入视图不会自动展开看板预览。
+点击标题在右侧打开同一项目的原会话、运行记录或看板。需要继续对话或确认任务时，在右侧操作。关闭右侧页面可返回来源。CLI Web 还可以从右侧工具栏打开独立标签。查看记录不会重新发送消息或启动任务。
+
+需要在自己的页面只读展示时，使用下面三种挂载方式之一。为容器设置高度，卸载时调用返回对象的 `dispose()`。
+
+```ts
+const chatView = await chat.mount(container, { mode: "preview", requestId: receipt.requestId });
+const runView = await workflow.mount(container, { mode: "preview", runId: run.id });
+const mapView = await board.mount(container, {
+  mode: "preview", params: { port: "EMB", tons: 16 }
+});
+```
+
+看板用 `window.steamHarnessKanban.getPresentation().params` 读取本次展示参数。页面初始化时读取一次，再监听 `steamharness:kanban-presentation-change`。这些参数不会修改项目配置或其他已打开页面。只传简短的公开 JSON 数据，不要传密钥、HTML 或访问令牌。
 
 ### 挂载原生 Bot
 

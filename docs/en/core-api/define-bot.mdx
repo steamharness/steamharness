@@ -95,7 +95,7 @@ if (result.status === "success") console.log(result.text);
 await context.ui.present(result);
 ```
 
-`ask()` starts a separate conversation by default. To follow up, pass `{ conversationId: result.conversationId }` as the second argument. `present()` adds a card to the current reply. The review opens only when the user clicks the card.
+`ask()` starts a separate conversation by default. To follow up, pass `{ conversationId: result.conversationId }` as the second argument. `present()` shows the question and answer inline. The preview follows the original `conversationId` and `requestId`, so a follow-up does not replace the earlier answer. Click the title to open the conversation on the right.
 
 If the reviewer needs confirmation, `ask()` and `wait()` return `waiting_for_input`. Ask the user to open the card and decide, then check the same receipt again. If the task or queue is `paused`, check the target conversation. The caller cannot submit approvals, change permissions or access IM-managed conversations.
 
@@ -196,7 +196,7 @@ const result = await board.call("tasks.list", { team: "QA" });
 await context.ui.present(board, { title: "Weekly sprint" });
 ```
 
-`call()` works even when the page is closed. The current reply keeps a collapsed card. Click the title to open the board or the preview button to see a read-only view. Set `preview: true` to expand it immediately. Reusing a `cardId` updates the existing card in that reply. The default is `kanban:` followed by the entry ID.
+`call()` works even when the page is closed. The reply shows a read-only board by default. Pass `preview: false` to start collapsed. Pass `params: { team: "QA" }` to scope the view to this query. Clicking the title opens the board on the right with the same parameters. Reusing a `cardId` updates the existing card in that reply. The default is `kanban:` followed by the entry ID.
 
 To focus a task, list open pages with `await board.instances()`. Let the user choose one, then pass that item as `selected` to `await board.invoke(selected, "focusTask", { id: "QA-06" })`. The list is empty when no pages are open. Previews are not controllable instances. Ask the user to select again after a reload, closure or configuration change.
 

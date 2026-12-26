@@ -124,7 +124,7 @@ steamharness 助手新建项目时，先从 `workflow-studio_studio_state` 的 `
 
 `context.entries.list()` 列出注册入口。Bot 和 Workflow 使用 `const jobs = context.entries.workflow("jobs")`，`await jobs.operations()` 列操作。独立 Core、CLI 和 MCP 中的 Workflow 可用 `await jobs.call("refresh", { limit: 10 })`，不创建原生运行记录。使用 `runProject()` 复用当前上下文内的定义。禁止自调用和循环调用，嵌套调用上限 16。
 
-本地 CLI Web 或 Studio 中的 Bot 和 Workflow 调用同项目 Workflow 使用 `const jobs = context.entries.workflow("jobs")`，不要拼接 CLI 参数。`await jobs.call("estimate", { count: 3 })` 不写运行历史。用 `const run = await jobs.start("generate", { count: 3 }, { requestId, title })` 启动持久任务，保存 `run.id`。`await context.ui.present(run)` 在当前回复显示指向真实历史的卡片。用 `jobs.list()` 列出运行，`jobs.open(runId)` 重连。用 `run.snapshot()`、`run.subscribe(listener)`、`run.page()`、`run.timeline()` 读取状态和结果。`await run.wait({ signal })` 在完成或需要用户确认时返回；`waiting_for_input` 时让用户点击卡片进入原生界面，不能代审。取消等待或 `run.dispose()` 不停止任务；用户要求停止时才用 `run.stop()`。
+本地 CLI Web 或 Studio 中的 Bot 和 Workflow 调用同项目 Workflow 使用 `const jobs = context.entries.workflow("jobs")`，不要拼接 CLI 参数。`await jobs.call("estimate", { count: 3 })` 不写运行历史。用 `const run = await jobs.start("generate", { count: 3 }, { requestId, title })` 启动持久任务，保存 `run.id`。使用 `await context.ui.present(run)` 直接在当前回复展示运行状态和输出。Bot 的结果或回执引用具体请求，追问不会改写旧预览。工具声明 `present:true` 同样默认展开。传 `{preview:false}` 初始折叠。纯后台调用省略展示。需要操作时让用户点击标题在右侧打开。用 `jobs.list()` 列出运行，`jobs.open(runId)` 重连。用 `run.snapshot()`、`run.subscribe(listener)`、`run.page()`、`run.timeline()` 读取状态和结果。`await run.wait({ signal })` 在完成或需要用户确认时返回；`waiting_for_input` 时让用户点击卡片进入原生界面，不能代审。取消等待或 `run.dispose()` 不停止任务；用户要求停止时才用 `run.stop()`。
 
 模型工具先在 Bot 顶层 `tools` 声明同名权限，再在 `createTools` 中返回 `jobs.tools({ estimate_report: { call: "estimate" }, generate_report: { start: "generate", present: true, titleFrom: "topic" } })`。`titleFrom` 只能指定目标已声明的字符串字段。启动回执不代表任务成功。写操作超时先查询历史，不自动重放。
 
@@ -1489,7 +1489,7 @@ Workflow 从用户输入恢复时，同一次运行按原顺序执行的 Bot 调
 
 在调用方根 `steamharness.json` 声明 `"imports": { "inventory": { "entries": { "stock": { "type": "workflow", "allow": ["call"] } } } }`。在提供方根清单声明 `"exports": { "entries": { "stock": { "type": "workflow", "allow": ["call"] } } }`。导出的入口必须实际注册，且纳入发行包。不要记录具体副本、路径、凭据或授权。
 
-Bot 可声明 `ask`、`send`、`read`、`stop`、`manage`、`mount`；Workflow 可声明 `call`、`start`、`read`、`stop`、`mount`；Kanban 可声明 `call`、`instances`、`invoke`、`mount`。只选需要的动作。导出看板的 `call` 还需声明 `businessMethods`。跨项目 `mount()` 暂不可用。
+Bot 可声明 `ask`、`send`、`read`、`stop`、`manage`、`mount`；Workflow 可声明 `call`、`start`、`read`、`stop`、`mount`；Kanban 可声明 `call`、`instances`、`invoke`、`mount`。只选需要的动作。导出看板的 `call` 还需声明 `businessMethods`。跨项目通过 `entries.project(alias)` 获取已绑定客户端。用 `mount(container,{mode:"preview"})` 展示只读内容。声明、导出、授权都需要 `mount`。它不包含 `read`、`readAllHistory`、发送消息或批准工具的权限。
 
 `ask`、`send` 仅返回本次回复或回执。`read` 默认只读当前绑定的历史。只有用户明确需要查看目标副本的其他记录时，才在 Bot 或 Workflow 的 `read` 之外声明 `readAllHistory`。双方都要声明，用户还须在 Studio 单独打开开关。其他历史只读，不含 IM、草稿、附件或跟踪；不得替用户授权或审批工具。
 
@@ -1505,7 +1505,7 @@ Bot 可声明 `ask`、`send`、`read`、`stop`、`manage`、`mount`；Workflow �
 
 `await board.instances()` 只列出可操作的页面，用户选定后再调用 `await board.invoke(selected, "focusTask", { id })`。遇到 `KANBAN_METHOD_INSTANCE_UNAVAILABLE` 请用户重新选择，不自动打开或切到另一个页面。Workflow 不调用 `mount()`，只读预览和独立单次执行没有本地看板宿主。
 
-Agent Bot 和 LLM Bot 在本地交互式对话中用 `const board = context.entries.kanban("tasks")`。`await board.call("tasks.list", {})` 读取业务结果；`await context.ui.present(board, { title: "本周迭代" })` 在当前回复展示入口卡片，同一回复的 `cardId` 可更新。用户点击标题打开看板，预览只读。用 `await board.instances()` 列出真实页面，再用 `await board.invoke(selected, "focusTask", { id })` 控制用户选中的页面。刷新、关闭或切换配置后重新选择，不自动重放写操作。
+Agent Bot 和 LLM Bot 在本地交互式对话中用 `const board = context.entries.kanban("tasks")`。`await board.call("tasks.list", {})` 读取业务结果；`await context.ui.present(board, { title: "本周迭代" })` 在当前回复直接预览看板。可以传 `params:{team:"QA"}`，看板在启动时以及 `steamharness:kanban-presentation-change` 事件中通过 `getPresentation().params` 读取。不要写入配置或传凭据。同一回复的 `cardId` 可更新。用户点击标题打开看板，预览只读。用 `await board.instances()` 列出真实页面，再用 `await board.invoke(selected, "focusTask", { id })` 控制用户选中的页面。刷新、关闭或切换配置后重新选择，不自动重放写操作。
 
 工具名和权限在 Bot 顶层 `tools` 明确声明，`agent.createTools` 或 `llm.createTools` 返回 `board.tools({ list_tasks: "tasks.list", focus_task: { method: "focusTask", instance: selected } })`。没有选定页面时省略 `focus_task`。参数 Schema 来自 Workflow 操作和页面注册的方法。Bot 不调用 `mount()`；IM 托管对话和 Server 静态预览不提供该调用通道。
 

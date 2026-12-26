@@ -95,7 +95,7 @@ if (result.status === "success") console.log(result.text);
 await context.ui.present(result);
 ```
 
-`ask()` 默认新建独立会话。要追问，在第二个参数中传入 `{ conversationId: result.conversationId }`。`present()` 在本轮回复中放一张卡片，用户点击后才打开目标会话。
+`ask()` 默认新建独立会话。要追问，在第二个参数中传入 `{ conversationId: result.conversationId }`。`present()` 在本轮回复里显示目标问答。预览按 `conversationId` 和 `requestId` 定位，追问不会覆盖之前的回答。点击标题在右侧打开原会话。
 
 如果目标需要确认，`ask()` 和 `wait()` 会返回 `waiting_for_input`。请用户打开卡片处理，之后用原回执查询结果。`paused` 表示任务或队列已暂停，也需要在目标会话中检查。调用方不能替用户确认、修改权限或读取 IM 托管会话。
 
@@ -196,7 +196,7 @@ const result = await board.call("tasks.list", { team: "QA" });
 await context.ui.present(board, { title: "本周迭代" });
 ```
 
-`call()` 不需要打开页面。卡片随当前回复保存，默认不展开；点击标题打开真实看板，点击预览按钮查看只读内容。传 `preview: true` 可直接展开预览。同一回复中，使用相同的 `cardId` 会更新原卡片，默认 ID 为 `kanban:入口ID`。
+`call()` 不需要打开页面。当前回复默认显示只读看板。传 `preview: false` 可折叠预览。传 `params: { team: "QA" }` 可让看板按本次查询显示，点击标题在右侧打开时保留这些参数。同一回复中，使用相同的 `cardId` 会更新原卡片，默认 ID 为 `kanban:入口ID`。
 
 要定位任务，先用 `await board.instances()` 列出已打开的页面。让用户选定一个实例后，调用 `await board.invoke(selected, "focusTask", { id: "QA-06" })`，其中 `selected` 是选中的列表项。没有页面时返回空列表。预览不算可操作实例，刷新、关闭或切换配置后需要重新选择。
 
