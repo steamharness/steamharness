@@ -9,7 +9,7 @@ export async function dispatch(context: NodeContext, target: string, port: strin
   if (target === 'atlas') {
     const atlas = context.entries.kanban('atlas');
     const result = await atlas.call('ports.lookup', args) as typeof route;
-    await context.ui.present(atlas, { title: zh ? '星港图鉴' : 'Port atlas' });
+    await context.ui.present(atlas, { title: zh ? '星港图鉴' : 'Port atlas', params: args });
     return { text: manifestText(result, zh), link: { entryId: 'atlas' } };
   }
   if (target === 'navigation') {

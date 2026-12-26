@@ -67,6 +67,9 @@ try {
     await frame.waitForFunction(id => document.querySelector('#sessions').value && document.querySelector('#sessions').value !== id,session);
     await board.locator('#sessions').selectOption(session);
     await chat.getByText('Reply 2', { exact: true }).first().waitFor();
+    await board.locator('[data-mode=preview]').click();
+    await chat.locator('.entry-content').waitFor();
+    assert.equal(await chat.locator('#message').count(),0);
     await board.locator('[data-mode=api]').click();
     await board.locator('#output pre').waitFor();
     assert.equal(await board.locator('#native iframe').count(), 0);

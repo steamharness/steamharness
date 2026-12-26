@@ -5,7 +5,9 @@ let selected = null;
 const nodes = new Map();
 const ready = (async () => {
   const locale = await api.getRuntimeLocale(); document.documentElement.lang = locale;
-  const {tasks} = await api.entries.kanban('tasks').call('tasks.list',{locale});
+  const presentation = api.getPresentation();
+  const tasks = presentation.mode === 'card' ? presentation.params.tasks :
+    (await api.entries.kanban('tasks').call('tasks.list',{locale})).tasks;
   const labels = locale === 'zh-CN' ? ['待处理','进行中','已完成'] : ['To do','In progress','Done'];
   for (const [stage,label] of labels.entries()) {
     const column = document.createElement('section'), heading = document.createElement('h2');

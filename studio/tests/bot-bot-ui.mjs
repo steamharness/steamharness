@@ -1,3 +1,4 @@
+import { openPresentedEntry } from './helpers/open-presented-entry.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -47,11 +48,11 @@ try {
   const cards = page.locator('.resource-card[data-card-id^="bot:"]');
   const id = index => cards.nth(index).getAttribute('data-card-id');
   const open = async index => {
-    const [tab] = await Promise.all([context.waitForEvent('page'),cards.nth(index).locator('.resource-target').click()]);
+    const tab=await openPresentedEntry(page,cards.nth(index));
     await tab.locator('#message').waitFor();
     const url = new URL(tab.url());
     assert.equal(url.pathname,'/entries/reviewer/');
-    assert.equal('bot:'+url.searchParams.get('conversationId'),await id(index));
+    assert.equal(url.searchParams.get('conversationId'),(await id(index)).split(':')[1]);
     return tab;
   };
   await send('请独立审阅：我们将尽快回复。');
@@ -69,7 +70,7 @@ try {
     await cards.nth(index).waitFor();
     await page.getByText('审阅意见：把答复时间写具体。',{exact:true}).nth(index).waitFor();
   }
-  assert.notEqual(await id(0),await id(1));assert.equal(await id(1),await id(2));
+  assert.notEqual(await id(0),await id(1));assert.notEqual(await id(1),await id(2));assert.equal((await id(1)).split(':')[1],(await id(2)).split(':')[1]);
   await send('请在后台审阅这份文案');
   await page.locator('.prompt-primary:visible').waitFor();
   assert.equal(await cards.count(),3);

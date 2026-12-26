@@ -1,3 +1,4 @@
+import { openPresentedEntry } from './helpers/open-presented-entry.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -48,11 +49,11 @@ try {
     if(!await operation.evaluate(el=>el.open))await operation.locator('summary').click();
   };
   const open=async()=>{
-    const [tab]=await Promise.all([context.waitForEvent('page'),card.locator('.resource-target').click()]);
+    const tab=await openPresentedEntry(page,card);
     await tab.locator('#message').waitFor();
     const target=new URL(tab.url());
     assert.equal(target.pathname,'/entries/reviewer/');
-    assert.equal('bot:'+target.searchParams.get('conversationId'),await card.getAttribute('data-card-id'));
+    assert.equal(target.searchParams.get('conversationId'),(await card.getAttribute('data-card-id')).split(':')[1]);
     assert.equal(target.searchParams.get('createConversation'),null);
     return tab;
   };

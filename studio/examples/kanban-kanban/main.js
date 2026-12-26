@@ -1,10 +1,11 @@
-import { createIcons, PanelsTopLeft, PanelTop, Columns2, CodeXml, RefreshCw, Scan, MousePointerClick } from 'lucide';
+import { createIcons, Eye, PanelsTopLeft, PanelTop, Columns2, CodeXml, RefreshCw, Scan, MousePointerClick } from 'lucide';
 import './board.css';
-createIcons({icons:{ PanelsTopLeft, PanelTop, Columns2, CodeXml, RefreshCw, Scan, MousePointerClick }});
+createIcons({icons:{ Eye, PanelsTopLeft, PanelTop, Columns2, CodeXml, RefreshCw, Scan, MousePointerClick }});
 const $ = id => document.getElementById(id);
 const api = window.steamHarnessKanban;
 const board = api.entries.kanban('tasks');
 const labels = {
+  readonly:['只读预览','Preview'],
   sprint:['本周迭代','Weekly sprint'], one:['单看板','Board'], two:['对照','Compare'], reload:['重新加载','Reload'],
   target:['目标看板','Target board'], task:['任务','Task'], focus:['定位','Focus'], read:['读取选中项','Read selection'],
   empty:['未选中任务','No task selected'], unavailable:['请在 Studio 或本地 CLI Web 打开项目','Open the project in Studio or local CLI Web'],
@@ -34,6 +35,11 @@ async function show(next) {
   const {tasks} = await board.call('tasks.list',{locale});
   $('data').textContent = JSON.stringify(tasks,null,2);
   if (next === 'api') return;
+  if (next === 'preview') {
+    $('tools').hidden = true;
+    views = [await board.mount($('first'), {mode:'preview',params:{tasks}})];
+    return;
+  }
   $('task').replaceChildren(...tasks.map(task => new Option(`${task.id} · ${task.title}`,task.id)));
   $('target').hidden = next === 'one'; $('target').replaceChildren(new Option('A','0'),new Option('B','1'));
   const lifetime = new AbortController();

@@ -24,7 +24,7 @@ const locate = steamharness.defineProject<Input,RunOutputPayload>({
   name:'locateTask',async run({page,task},context) {
     const board = context.entries.kanban('tasks');
     const zh = steamharness.getRuntimeLocale() === 'zh-CN';
-    await context.ui.present(board,{title:zh ? '本周迭代' : 'Weekly sprint'});
+    await context.ui.present(board,{title:zh ? '本周迭代' : 'Weekly sprint',preview:false});
     const matches = (await board.instances()).filter(item => code(item.instanceId) === page);
     const unavailable = () => output(zh ? '页面编号已失效或不唯一，请重新选择。' : 'Page code expired or ambiguous. Choose a page again.');
     if (matches.length !== 1) return unavailable();

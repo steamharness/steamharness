@@ -1,3 +1,4 @@
+import { openPresentedEntry } from './helpers/open-presented-entry.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -45,14 +46,13 @@ try {
   await cards.first().waitFor();
   assert.equal(await cards.count(),1);
   assert.equal(context.pages().length,1);
-  assert.equal(await cards.locator('iframe').count(),0);
+  await cards.locator('.entry-content iframe').waitFor();
   assert.ok(requests[0].hasData);
   assert.deepEqual(requests[0].codes,[]);
   assert.equal(requests[0].tools.find(tool => tool.name === 'list_tasks').parameters.properties.team.type,'string');
   assert.equal(requests[0].tools.some(tool => tool.name === 'focus_task' || tool.name === 'selection'),false);
   assert.match(results[0],/QA-21/); assert.doesNotMatch(results[0],/UX-12/);
-  await cards.first().locator('[data-action=inline]').click();
-  const preview = cards.first().frameLocator('.resource-inline iframe').frameLocator('.resource-preview-content iframe');
+  const preview = cards.first().frameLocator('.entry-content iframe');
   await preview.locator('[data-id=UX-12]').waitFor();
   assert.equal(await preview.locator('#page').textContent(),'');
   if (process.env.STEAMHARNESS_BOARD_SCREENSHOT) await page.screenshot({path:process.env.STEAMHARNESS_BOARD_SCREENSHOT+'.png'});
@@ -62,7 +62,7 @@ try {
   await page.reload();
   await cards.nth(1).waitFor();
   const open = async () => {
-    const [tab] = await Promise.all([context.waitForEvent('page'),cards.last().locator('.resource-target').click()]);
+    const tab=await openPresentedEntry(page,cards.last());
     await tab.frameLocator('#kanban-preview').locator('[data-id=UX-12]').waitFor();
     assert.equal(new URL(tab.url()).pathname,'/entries/tasks/');
     return tab;

@@ -1,11 +1,12 @@
-import { createIcons, Bot, MessageSquare, PanelLeft, PanelRight, CodeXml, SlidersHorizontal, Plus, NotebookPen, Square, RotateCcw, Send, Activity, ListX } from 'lucide';
+import { createIcons, Eye, Bot, MessageSquare, PanelLeft, PanelRight, CodeXml, SlidersHorizontal, Plus, NotebookPen, Square, RotateCcw, Send, Activity, ListX } from 'lucide';
 import './board.css';
 
-createIcons({ icons: { Bot, MessageSquare, PanelLeft, PanelRight, CodeXml, SlidersHorizontal, Plus, NotebookPen, Square, RotateCcw, Send, Activity, ListX } });
+createIcons({ icons: { Eye, Bot, MessageSquare, PanelLeft, PanelRight, CodeXml, SlidersHorizontal, Plus, NotebookPen, Square, RotateCcw, Send, Activity, ListX } });
 const $ = id => document.getElementById(id);
 const bridge = window.steamHarnessKanban;
 const bot = bridge?.entries.bot('assistant');
 const copy = {
+  readonly: ['只读预览', 'Preview'],
   conversation: ['单会话', 'Chat'], workspace: ['工作区', 'Workspace'], snapshot: ['会话快照', 'Session snapshot'],
   controls: ['Bot 控制', 'Bot controls'], sessions: ['选择会话', 'Select chat'], create: ['新建会话', 'New chat'],
   messages: ['消息', 'Messages'], queued: ['排队中', 'Queued'], events: ['事件记录', 'Events'], clear: ['清空事件', 'Clear events'],
@@ -63,10 +64,12 @@ async function layout(next) {
   const current = client;
   switching = true;
   try {
+    if (mode === 'preview' || next === 'preview') { view?.dispose(); view = undefined; }
     if (next === 'api') { view?.dispose(); view = undefined; }
     else if (view) await view.setMode(next);
     else {
-      const mounted = await current.mount($('native'), { mode: next });
+      const requestId = next === 'preview' ? current.snapshot().messages.findLast(m => m.role === 'assistant')?.requestId : undefined;
+      const mounted = await current.mount($('native'), { mode: next, requestId });
       if (current !== client) { mounted.dispose(); return; }
       view = mounted;
     }

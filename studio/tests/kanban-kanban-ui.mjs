@@ -62,6 +62,9 @@ try {
   const actual = await api(async (_, targets) => Promise.all(targets.map(async target => (await window.steamHarnessKanban.entries.kanban('tasks').invoke(target,'selection')).id)),pair);
   assert.deepEqual(actual.sort(),['QA-06','UX-12']);
   if (screenshot) await page.screenshot({path:screenshot+'.compare.png'});
+  await root.locator('[data-mode=preview]').click();
+  await left.locator('[data-id=QA-06]').waitFor();
+  assert.deepEqual(await list(),[],'a preview is not an addressable page');
   await root.locator('[data-mode=api]').click();
   await root.locator('#data').filter({hasText:'QA-06'}).waitFor();
   assert.equal(await root.locator('#views iframe').count(),0);

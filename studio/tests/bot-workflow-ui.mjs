@@ -1,3 +1,4 @@
+import { openPresentedEntry } from './helpers/open-presented-entry.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -41,7 +42,7 @@ try {
   const cards = page.locator('.resource-card[data-card-id^="run:"]');
   const open = async index => {
     const card = cards.nth(index);
-    const [tab] = await Promise.all([context.waitForEvent('page'),card.locator('.resource-target').click()]);
+    const tab=await openPresentedEntry(page,card);
     await tab.locator('#run-title').waitFor();
     const url = new URL(tab.url());
     assert.equal(url.pathname,'/entries/analysis/');

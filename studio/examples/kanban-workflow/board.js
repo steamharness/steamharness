@@ -1,10 +1,11 @@
-import { createIcons, Workflow, PanelLeft, FileText, CodeXml, PanelRight, SlidersHorizontal, Calculator, Play, Square, History, RefreshCw } from 'lucide';
+import { createIcons, Eye, Workflow, PanelLeft, FileText, CodeXml, PanelRight, SlidersHorizontal, Calculator, Play, Square, History, RefreshCw } from 'lucide';
 import './board.css';
 
-createIcons({ icons: { Workflow, PanelLeft, FileText, CodeXml, PanelRight, SlidersHorizontal, Calculator, Play, Square, History, RefreshCw } });
+createIcons({ icons: { Eye, Workflow, PanelLeft, FileText, CodeXml, PanelRight, SlidersHorizontal, Calculator, Play, Square, History, RefreshCw } });
 const $ = id => document.getElementById(id);
 const bridge = window.steamHarnessKanban;
 const text = {
+  readonly: ['只读预览', 'Preview'],
   workspace: ['工作区', 'Workspace'], run: ['单次运行', 'Run'], controls: ['运行控制', 'Run controls'],
   topic: ['主题', 'Topic'], steps: ['报告段数', 'Sections'], review: ['生成前人工确认', 'Review before generating'],
   estimate: ['估算', 'Estimate'], start: ['生成报告', 'Generate'], stop: ['停止运行', 'Stop run'], refresh: ['刷新', 'Refresh'],
@@ -28,7 +29,7 @@ function controls() {
   $('stop').disabled = busy || !run || run.id !== activeId;
   $('start').disabled = busy || !workflow || !!activeId || !$('topic').value.trim();
   $('preview').disabled = busy || !workflow || !$('topic').value.trim();
-  document.querySelector('[data-mode=run]').disabled = !run;
+  document.querySelector('[data-mode=preview]').disabled = document.querySelector('[data-mode=run]').disabled = !run;
 }
 function action(task) {
   return async () => {
@@ -38,8 +39,10 @@ function action(task) {
   };
 }
 async function show(next) {
-  const mounted = next === 'api' ? undefined : await workflow.mount($('native'), { mode: next, runId: run?.id });
-  view?.dispose(); view = mounted; mode = next;
+  view?.dispose();
+  view = undefined;
+  if (next !== 'api') view = await workflow.mount($('native'), { mode: next, runId: run?.id });
+  mode = next;
   $('native').hidden = mode === 'api'; $('output').hidden = mode !== 'api';
   for (const button of document.querySelectorAll('[data-mode]')) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
   if (mode === 'api') await output();

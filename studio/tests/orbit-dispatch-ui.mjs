@@ -14,6 +14,40 @@ process.env.STEAMHARNESS_STUDIO_RUNTIME = '1';
 const { initI18n } = await import('../../shared/i18n/index.ts');
 const { projectFrameHtml } = await import('../extensions/studio-workstation/src/workflow-webview.ts');
 const hosted = process.argv.includes('--studio');
+const {entryNavigation,revealEntry}=await import('../extensions/studio-workstation/src/entry-navigation.ts');
+
+// Exercise both real wrappers, the extension's ready handshake and two live CLI pages.
+// The only adapter is the VS Code webview transport (no desktop window in daily CI).
+async function verifyDestination(context,nav,kind) {
+  const target=entryNavigation(nav,kind);
+  const destination=await context.newPage();
+  const source=new URL(app.url); source.pathname='/entries/'+nav.entryId+'/';
+  const shell=new URL('/studio-target-'+nav.requestId,app.origin).href;
+  const listeners=new Set();
+  const panel={
+    visible:true,onDidDispose:()=>({dispose(){}}),
+    webview:{
+      onDidReceiveMessage(fn){listeners.add(fn);return {dispose:()=>listeners.delete(fn)};},
+      postMessage:message=>destination.evaluate(data=>window.dispatchEvent(new MessageEvent('message',{data})),message),
+    },
+  };
+  await destination.exposeFunction('fromFrame',message=>{for(const fn of listeners)fn(message);});
+  const html=projectFrameHtml(source.href,'Orbit',projectDir,'light','orbit',locale,undefined,
+    nav.conversationId?'restore':undefined,false,false,true,
+    nav.conversationId?{id:nav.conversationId,entry:true,revision:crypto.randomUUID()}:undefined,
+    {showScheduledRun:nav.runId});
+  const adapter='<script nonce="orbit">window.acquireVsCodeApi=()=>({getState(){},setState(){},postMessage(message){if(["workflow-entry-ready","workflow-frame-ready"].includes(message.type))void window.fromFrame(message);}});</script>';
+  await destination.route(shell,route=>route.fulfill({contentType:'text/html',body:html.replace('</head>',adapter+'</head>')}));
+  try {
+    const ready=revealEntry(panel,target,false);
+    await Promise.all([destination.goto(shell),ready]);
+    assert.equal(listeners.size,0);
+    const frame=destination.frameLocator('#workflow-frame');
+    if(kind==='workflow') await frame.locator('#run-output').filter({hasText:'70'}).waitFor();
+    if(kind==='bot') await frame.getByText('Pilot · 12 + 4 t',{exact:true}).first().waitFor();
+    if(kind==='kanban') await frame.frameLocator('#kanban-preview').locator('#berth').filter({hasText:'C-12'}).waitFor();
+  } finally {await destination.close();}
+}
 const { startWebServer } = await import('../../cli/src/web/server.ts');
 const { offlineModel } = await import('../../cli/src/__tests__/offline-model.ts');
 const projectDir = process.env.STEAMHARNESS_TEST_PROJECT || path.resolve(import.meta.dirname, '../examples/orbit-dispatch');
@@ -117,30 +151,47 @@ try {
       const card = native.locator('.resource-card .resource-target');
       await card.waitFor();
       assert.equal(await card.isEnabled(), true, id);
-      assert.equal(await native.locator('.resource-inline').count(), 0);
+      const content = native.locator('.entry-content');
+      await content.waitFor();
+      if(to==='kanban') {
+        const inline = native.frameLocator('.entry-content iframe');
+        await inline.locator('#berth').filter({hasText:'C-12'}).waitFor();
+        assert.equal(await inline.locator('#trips').innerText(),'2');
+        assert.equal(await content.locator('iframe').getAttribute('sandbox'),'allow-scripts');
+      } else {
+        await content.filter({hasText:to==='bot'?'Pilot · 12 + 4 t':'70'}).waitFor();
+        assert.equal(await content.locator('textarea,input').count(),0);
+      }
+      await snapshot(id+'-preview');
+      await native.locator('[data-action=expand]').click();
+      await native.locator('.entry-content.expanded').waitFor();
       const cardId = await native.locator('.resource-card').getAttribute('data-card-id');
       const entry = { kanban: 'atlas', workflow: 'navigation', bot: 'pilot' }[to];
       assert.equal(context.pages().length, 1);
+      await card.click();
       if (hosted) {
-        assert.equal(await page.evaluate(() => window.opened.length), opened.size);
-        await native.locator('.resource-card .icon-button').click();
         await page.waitForFunction(count => window.opened.length > count, opened.size);
-        assert.deepEqual(await page.evaluate(() => window.opened.at(-1)), {
-          type: 'workflow-open-entry', version: 1, projectId: app.project.id, entryId: entry,
-          ...(to === 'workflow' && { runId: cardId.slice(4) }),
-          ...(to === 'bot' && { conversationId: cardId.slice(4) }),
-        });
+        const nav = await page.evaluate(() => window.opened.at(-1));
+        assert.equal(nav.projectId, app.project.id);
+        assert.equal(nav.entryId,entry);
+        if(to==='workflow') assert.equal(nav.runId,cardId.slice(4));
+        if(to==='bot') assert.equal(cardId,'bot:'+nav.conversationId+':'+nav.turnId);
+        if(to==='kanban') assert.deepEqual(nav.params,{port:'EMB',tons:16});
+        await verifyDestination(context,nav,to);
       } else {
-        const [tab] = await Promise.all([context.waitForEvent('page'), card.click()]);
-        try {
-          if (to === 'kanban') await tab.frameLocator('#kanban-preview').locator('#berth').waitFor();
-          if (to === 'workflow') await tab.locator('#run-output').filter({ hasText: '70' }).waitFor();
-          if (to === 'bot') await tab.getByText('Pilot · 12 + 4 t', { exact: true }).first().waitFor();
-          const url = new URL(tab.url());
-          assert.equal(url.pathname, `/entries/${entry}/`);
-          if (to === 'workflow') assert.equal(cardId, 'run:' + url.searchParams.get('projectRun'));
-          if (to === 'bot') assert.equal(cardId, 'bot:' + url.searchParams.get('conversationId'));
-        } finally { await tab.close(); }
+        const pane=project.locator('.entry-pane');
+        const tab=project.frameLocator('.entry-pane iframe');
+        if (to==='kanban') await tab.frameLocator('#kanban-preview').locator('#berth').filter({hasText:'C-12'}).waitFor();
+        if (to==='workflow') await tab.locator('#run-output').filter({hasText:'70'}).waitFor();
+        if (to==='bot') await tab.getByText('Pilot · 12 + 4 t',{exact:true}).first().waitFor();
+        await pane.locator('iframe[data-ready=true]').waitFor();
+        const url = new URL(await pane.locator('iframe').getAttribute('src'));
+        assert.equal(url.pathname,'/entries/'+entry+'/');
+        if (to==='workflow') assert.equal(cardId,'run:'+url.searchParams.get('projectRun'));
+        if (to==='bot') assert.equal(cardId.split(':')[1],url.searchParams.get('conversationId'));
+        await snapshot(id+'-beside');
+        await pane.locator('[data-action=close-entry]').click();
+        await pane.waitFor({state:'hidden'});
       }
       assert.equal(context.pages().length, 1);
       opened.add(id);
@@ -155,7 +206,7 @@ try {
       if (to === 'bot') {
         await native.locator('body').filter({ hasText: 'Pilot · 12 + 4 t' }).waitFor();
         const chatId = await native.locator('meta[name="steamharness-conversation-view"]').getAttribute('content');
-        assert.equal(cardId, 'bot:' + chatId);
+        assert.equal(cardId.split(':')[1],chatId);
       }
       assert.equal(await el('targetView').getAttribute('aria-pressed'), 'true');
     }

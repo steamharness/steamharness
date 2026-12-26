@@ -1,3 +1,4 @@
+import { openPresentedEntry } from './helpers/open-presented-entry.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -26,7 +27,7 @@ try {
   await page.goto(app.url);
   const output = page.locator('#run-output');
   const card = output.locator('.resource-card[data-card-id="kanban:tasks"]');
-  const preview = card.frameLocator('.resource-inline iframe').frameLocator('.resource-preview-content iframe');
+  const preview = card.frameLocator('.entry-content iframe');
   const run = async text => {
     await page.locator('#workflow-form[aria-busy=false]').waitFor();
     await page.locator('#run').click();
@@ -34,7 +35,7 @@ try {
     await card.waitFor();
   };
   const open = async () => {
-    const [tab] = await Promise.all([context.waitForEvent('page'),card.locator('.resource-target').click()]);
+    const tab=await openPresentedEntry(page,card);
     const board = tab.frameLocator('#kanban-preview');
     await board.locator('[data-id=UX-12]').waitFor();
     assert.equal(new URL(tab.url()).pathname,'/entries/tasks/');
@@ -61,7 +62,7 @@ try {
   await run(first.code);
   assert.deepEqual((await output.innerText()).match(/@[a-f0-9]{8}/g)?.sort(),[first.code,second.code].sort());
   await preview.locator('[data-id=QA-21]').waitFor();
-  const frame = card.locator('.resource-inline iframe');
+  const frame = card.locator('.entry-content iframe');
   const previous = await frame.getAttribute('src');
   await page.locator('#run-list .session').last().click();
   await output.filter({hasText:/暂无打开的看板|No open boards/}).waitFor();

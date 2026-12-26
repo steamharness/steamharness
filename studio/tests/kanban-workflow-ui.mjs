@@ -58,6 +58,9 @@ try {
   await native.locator('#run-list').filter({ hasText: 'Daily' }).waitFor();
   await native.locator('#run-output').filter({ hasText: 'Daily · 4/4' }).waitFor();
   if (process.env.STEAMHARNESS_WORKFLOW_SCREENSHOT) await page.screenshot({path: process.env.STEAMHARNESS_WORKFLOW_SCREENSHOT + '.workspace.png'});
+  await board.locator('[data-mode=preview]').click();
+  await native.locator('.entry-content').filter({hasText:'Daily · 4/4'}).waitFor();
+  assert.equal(await native.locator('#run').count(),0);
   await board.locator('[data-mode=api]').click();
   await board.locator('#output pre').filter({ hasText: 'Daily · 4/4' }).waitFor();
   assert.equal(await board.locator('#native iframe').count(), 0);

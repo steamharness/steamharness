@@ -33,6 +33,8 @@ await view.setMode("workspace");
 
 `container` 需要明确的高度。只用 API 时省略 `mount`，通过 `client.subscribe` 接收状态。`view.dispose()` 只卸载界面，`client.dispose()` 释放整个连接。释放连接不取消运行中的任务。
 
+切到「只读预览」可查看当前会话的一轮问答。示例把 `requestId` 传给 `mount()`，保留该轮内容。需要发送消息或处理确认时，切回「单会话」或「工作区」。
+
 直接等待一次回复用 `await bot.ask("检查这段文案")`。`await client.send(text)` 返回消息回执。用 `await receipt.wait()` 等待这条消息；保存回执后，可用 `await bot.reconnect(receipt)` 重新连接，不会重新发送。遇到 `waiting_for_input`，请用户到对应会话确认。
 
 原生 JavaScript 示例在 [board.js](board.js)。[Vue](adapters/vue.ts) 和 [React](adapters/react.ts) 各导出一个 `BotChat` 组件，传入 `entryId`、`conversationId` 和可选的 `mode`。两个组件共用 [connect.ts](adapters/connect.ts) 管理异步挂载和释放。

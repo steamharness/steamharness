@@ -21,7 +21,14 @@ const ready = (async () => {
     nav.append(button);
   }
   nav.hidden = false;
-  select('AZR', 16);
+  const present = () => {
+    const { port, tons } = api?.getPresentation()?.params ?? {};
+    if (!ports.some(item => item.code === port) || !Number.isInteger(tons) || tons < 1 || tons > 40) return false;
+    select(port, tons);
+    return true;
+  };
+  addEventListener('steamharness:kanban-presentation-change', present);
+  if (!present()) select('AZR', 16);
 })();
 
 let load = 16;
